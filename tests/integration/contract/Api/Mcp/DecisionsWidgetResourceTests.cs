@@ -40,7 +40,9 @@ public sealed class DecisionsWidgetResourceTests
         var resources = list.GetProperty("resources").EnumerateArray().ToList();
         // The Decisions widget plus the r2 widgets registered so far (task 034: ui://spaarke/briefing.html; task 035: ui://spaarke/search-results.html; task 037c: ui://spaarke/playbook-run.html; their own cases are in
         // BriefingWidgetResourceTests, SearchResultsWidgetResourceTests and PlaybookRunWidgetResourceTests).
-        resources.Select(r => r.GetProperty("uri").GetString()).Should().BeEquivalentTo([WidgetUri, "ui://spaarke/briefing.html", "ui://spaarke/search-results.html", "ui://spaarke/playbook-run.html"]);
+        // THROWAWAY SPIKE (#3257), branch spike/spe-file-probe only: two sample-file resources are served beside the widgets.
+        resources.Select(r => r.GetProperty("uri").GetString()).Should().BeEquivalentTo([WidgetUri, "ui://spaarke/briefing.html", "ui://spaarke/search-results.html", "ui://spaarke/playbook-run.html",
+            "spaarke-probe://file/small.docx", "spaarke-probe://file/large.docx"]);
         var widget = resources.Single(r => r.GetProperty("uri").GetString() == WidgetUri);
         widget.GetProperty("uri").GetString().Should().Be(WidgetUri);
         widget.GetProperty("mimeType").GetString().Should().Be(ExpectedMimeType);

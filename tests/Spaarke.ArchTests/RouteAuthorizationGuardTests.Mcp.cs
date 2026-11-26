@@ -88,6 +88,7 @@ public partial class RouteAuthorizationGuardTests
         ("Finance", McpToolsFinance),
         ("Email", McpToolsEmail),
         ("Spike", McpToolsSpike), // SPIKE BRANCH ONLY: specialist-legal-agents-r1, spike/specialist-agents-phase0, never merged
+        ("SpikeFileProbe", McpToolsSpikeFileProbe), // THROWAWAY SPIKE (#3257): branch spike/spe-file-probe only, never merged
     ];
 
     private static readonly Regex McpToolClass = new(
@@ -958,6 +959,7 @@ public partial class RouteAuthorizationGuardTests
             "Api/Mcp/LegalOperations/Briefing/BriefingWidgetResource.cs",
             "Api/Mcp/LegalOperations/Search/SearchResultsWidgetResource.cs",
             "Api/Mcp/LegalOperations/Playbooks/PlaybookRunWidgetResource.cs",
+            "Api/Mcp/LegalOperations/Spike/SpikeFileProbeResources.cs", // THROWAWAY SPIKE (#3257), branch spike/spe-file-probe only: the two sample-file resources
         }
             .Select(p => new SourceUnit(p, ReadRepoFile("src/server/api/Sprk.Bff.Api/" + p)!))
             .ToArray();
@@ -968,7 +970,7 @@ public partial class RouteAuthorizationGuardTests
         }
 
         Assert.Contains("ConfigureSessionOptions", ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!, StringComparison.Ordinal);
-        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,?\s*\}",
+        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,\s*SpikeFileProbeSmallWidgetResource\.Instance,\s*SpikeFileProbeLargeWidgetResource\.Instance,?\s*\}",
             ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!);
 
         // Task 030 widget exception (2026-11-14). Sanctioned: McpModule, a static Api/Mcp class, one Create(Read, ...), Read().

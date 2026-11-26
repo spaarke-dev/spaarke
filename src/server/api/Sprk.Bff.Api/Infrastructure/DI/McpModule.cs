@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Spike;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -79,12 +80,15 @@ public static class McpModule
                 // adds its own branch; a further legal-operations widget adds its resource here, the only sanctioned place.
                 if (string.Equals(area, McpEndpoints.LegalOperationsArea, StringComparison.OrdinalIgnoreCase))
                 {
+                    // THROWAWAY SPIKE (#3257), branch spike/spe-file-probe only: the last two entries are the probe's sample-file resources.
                     serverOptions.ResourceCollection = new McpServerResourceCollection
                     {
                         DecisionsWidgetResource.Instance,
                         BriefingWidgetResource.Instance,
                         SearchResultsWidgetResource.Instance,
                         PlaybookRunWidgetResource.Instance,
+                        SpikeFileProbeSmallWidgetResource.Instance,
+                        SpikeFileProbeLargeWidgetResource.Instance,
                     };
                 }
 

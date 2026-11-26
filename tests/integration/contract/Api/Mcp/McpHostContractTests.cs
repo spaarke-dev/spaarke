@@ -313,6 +313,7 @@ public sealed class McpHostContractTests
                 // G5 routing stubs (task 020/023), same branch.
                 "spike_review_agreement",
                 "spike_review_legal_hold",
+                "SpaarkeMCP_spike_return_file", // THROWAWAY SPIKE (#3257), layered on the specialist spike SHA af8a5547ef
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 
