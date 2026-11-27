@@ -72,6 +72,6 @@ About **12–17 working days**. W2 and W3 are the largest pieces.
 
 ## 6. Until then (ACME today)
 
-ACME already shows the curated story in every record grid. For a demo before W3, upload the 8 files in
-`scripts/demo-data/sample-documents/` through the Console by hand. That runs the real pipeline, but there are no AI
+ACME already shows the curated story in every record grid. W3 is built (`Load-DemoSampleData.ps1 -Files`); until it runs, upload files
+through the Console by hand. That runs the real pipeline, but there are no AI
 summaries until W2.

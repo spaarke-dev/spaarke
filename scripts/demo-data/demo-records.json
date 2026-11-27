@@ -4,7 +4,7 @@
   "datasetVersion": "2.0.0",
   "extensionPoints": {
     "ebilling": "OUT of v2 (owner decision F, 2026-11-25): invoices, budgets and billing events need the UTBMS billing codes and code sets first (data plan D5). To add them, append sections 'budgets', 'invoices' and 'billingEvents' after 'matters', add their specs to Get-DemoTableSpecs (create order: budgets, invoices, billingEvents) and their tables to the reset order, and borrow shapes from C:\\code_files\\SPAARKE-DATA-CLI\\output\\scenario-1-meridian\\{budgets,invoices,billing-events}.json. Invoice-family rows are written only by the BFF's InvoiceSubmissionPersister on a real stamp (write-path I-20/I-24), so a loader that writes them directly needs an owner decision first.",
-    "documentFiles": "v2 documents are metadata only. Files need the BFF upload endpoints with a user token for the stamp's BFF app (scripts/demo-data/README.md, 'Documents and files'). A document row may carry sampleFile (a file under scripts/demo-data/sample-documents/) so a future upload step can pair the two; the loader ignores it today."
+    "documentFiles": "A load writes document rows as metadata only. Every document names its content in 'file' (Markdown under scripts/demo-data/documents/); Load-DemoSampleData.ps1 -Files turns it into a .docx and attaches it through the stamp's BFF with the operator's own user token (scripts/demo-data/README.md, 'Documents and files')."
   },
 
   "organizations": [
@@ -1186,7 +1186,7 @@
       },
       "options": { "documentType": "Agreement", "documentStatus": "Working" },
       "links": { "matter": "mt-contoso" },
-      "sampleFile": "Contoso-Supply-Agreement-v3.2.txt"
+      "file": "dc-01.md"
     },
     {
       "key": "dc-02",
@@ -1195,7 +1195,8 @@
         "sprk_documentdescription": "Whitfield Hartman's redline of v3.2: liability cap, indexation and force majeure."
       },
       "options": { "documentType": "Agreement", "documentStatus": "Draft" },
-      "links": { "matter": "mt-contoso" }
+      "links": { "matter": "mt-contoso" },
+      "file": "dc-02.md"
     },
     {
       "key": "dc-03",
@@ -1205,7 +1206,7 @@
       },
       "options": { "documentType": "Agreement", "documentStatus": "In Review" },
       "links": { "matter": "mt-fabrikam" },
-      "sampleFile": "Fabrikam-Patent-License.txt"
+      "file": "dc-03.md"
     },
     {
       "key": "dc-04",
@@ -1215,7 +1216,7 @@
       },
       "options": { "documentType": "Invoice", "documentStatus": "Approved Final" },
       "links": { "matter": "mt-fabrikam" },
-      "sampleFile": "Q1-2026-Invoice-Fabrikam.txt"
+      "file": "dc-04.md"
     },
     {
       "key": "dc-05",
@@ -1225,7 +1226,7 @@
       },
       "options": { "documentType": "Agreement", "documentStatus": "In Review" },
       "links": { "matter": "mt-northwind" },
-      "sampleFile": "Northwind-DPA-GDPR.txt"
+      "file": "dc-05.md"
     },
     {
       "key": "dc-06",
@@ -1235,7 +1236,7 @@
       },
       "options": { "documentType": "Memo", "documentStatus": "Working" },
       "links": { "matter": "mt-adventure" },
-      "sampleFile": "NonCompete-Analysis.txt"
+      "file": "dc-06.md"
     },
     {
       "key": "dc-07",
@@ -1244,7 +1245,8 @@
         "sprk_documentdescription": "Demand to preserve devices, email and chat records of the former employee."
       },
       "options": { "documentType": "Letter", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-adventure" }
+      "links": { "matter": "mt-adventure" },
+      "file": "dc-07.md"
     },
     {
       "key": "dc-08",
@@ -1254,7 +1256,7 @@
       },
       "options": { "documentType": "Report", "documentStatus": "Working" },
       "links": { "matter": "mt-woodgrove" },
-      "sampleFile": "Woodgrove-Compliance-Checklist-2026.txt"
+      "file": "dc-08.md"
     },
     {
       "key": "dc-09",
@@ -1264,7 +1266,7 @@
       },
       "options": { "documentType": "Other", "documentStatus": "Approved Final" },
       "links": { "project": "pj-vendor" },
-      "sampleFile": "Vendor-Risk-Assessment-Template.txt"
+      "file": "dc-09.md"
     },
     {
       "key": "dc-10",
@@ -1274,7 +1276,7 @@
       },
       "options": { "documentType": "Memo", "documentStatus": "Approved Final" },
       "links": { "matter": "mt-pinnacle" },
-      "sampleFile": "Board-Minutes-March-2026.txt"
+      "file": "dc-10.md"
     },
     {
       "key": "dc-11",
@@ -1283,7 +1285,8 @@
         "sprk_documentdescription": "Court order construing the disputed claim terms of the three asserted patents."
       },
       "options": { "documentType": "Report", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-pinnacle" }
+      "links": { "matter": "mt-pinnacle" },
+      "file": "dc-11.md"
     },
     {
       "key": "dc-12",
@@ -1292,7 +1295,8 @@
         "sprk_documentdescription": "First of the three asserted patents."
       },
       "options": { "documentType": "Patent", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-pinnacle" }
+      "links": { "matter": "mt-pinnacle" },
+      "file": "dc-12.md"
     },
     {
       "key": "dc-13",
@@ -1301,7 +1305,8 @@
         "sprk_documentdescription": "Engagement terms and scope for the infringement expert."
       },
       "options": { "documentType": "Letter", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-pinnacle" }
+      "links": { "matter": "mt-pinnacle" },
+      "file": "dc-13.md"
     },
     {
       "key": "dc-14",
@@ -1310,7 +1315,8 @@
         "sprk_documentdescription": "Mutual non-disclosure agreement for Project Atlas diligence."
       },
       "options": { "documentType": "Non-Disclosure Agreement", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-atlas" }
+      "links": { "matter": "mt-atlas" },
+      "file": "dc-14.md"
     },
     {
       "key": "dc-15",
@@ -1319,7 +1325,8 @@
         "sprk_documentdescription": "Request list by category: corporate, IP, contracts, employment, litigation."
       },
       "options": { "documentType": "Report", "documentStatus": "Working" },
-      "links": { "project": "pj-atlas-dd" }
+      "links": { "project": "pj-atlas-dd" },
+      "file": "dc-15.md"
     },
     {
       "key": "dc-16",
@@ -1328,7 +1335,8 @@
         "sprk_documentdescription": "Instructions for the clearance search covering classes 7 and 42."
       },
       "options": { "documentType": "Trademark", "documentStatus": "Draft" },
-      "links": { "matter": "mt-trademark" }
+      "links": { "matter": "mt-trademark" },
+      "file": "dc-16.md"
     },
     {
       "key": "dc-17",
@@ -1337,7 +1345,8 @@
         "sprk_documentdescription": "Execution version of the equipment financing facility amendment with the revised borrowing base and covenants."
       },
       "options": { "documentType": "Agreement", "documentStatus": "In Review" },
-      "links": { "matter": "mt-financing" }
+      "links": { "matter": "mt-financing" },
+      "file": "dc-17.md"
     },
     {
       "key": "dc-18",
@@ -1346,7 +1355,8 @@
         "sprk_documentdescription": "Insurer's reservation of rights on the counterclaim."
       },
       "options": { "documentType": "Letter", "documentStatus": "Approved Final" },
-      "links": { "matter": "mt-insurance" }
+      "links": { "matter": "mt-insurance" },
+      "file": "dc-18.md"
     }
   ]
 }
