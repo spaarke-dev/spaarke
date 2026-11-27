@@ -264,7 +264,7 @@ public sealed class FirmNoticeComposerTests
             [
                 new FirmOutcomeItem(
                     FirmOutcomeDecision.RejectionFinding, null, null, null, null, ["The hourly rate is above the approved rate"], [],
-                    LineNumber: 7, ValuesRead: [new FirmOutcomeValueRead("Billed rate", "450.00")], ReasonCode: "approved_rate.above_approved"),
+                    LineNumber: 7, ValuesRead: [new FirmOutcomeValueRead("Rate", "450.00")], ReasonCode: "approved_rate.above_approved"),
                 new FirmOutcomeItem(FirmOutcomeDecision.RejectionFinding, null, null, null, null, ["The invoice repeats an earlier invoice"], []),
             ],
             false, NotShownCount: 3);
@@ -274,7 +274,7 @@ public sealed class FirmNoticeComposerTests
 
         result.Status.Should().Be(FirmNoticeStatus.Composed);
         var html = result.Draft!.Html;
-        html.Should().Contain("Line 7").And.Contain("Billed rate: 450.00").And.Contain("The hourly rate is above the approved rate");
+        html.Should().Contain("Line 7").And.Contain("Rate: 450.00").And.Contain("The hourly rate is above the approved rate");
         html.Should().Contain("The invoice repeats an earlier invoice");
         html.Should().Contain("3 more findings are not shown here.");
         html.Should().NotContain("approved_rate.above_approved", "the reason code is the projection's, not the firm's wording");
@@ -729,7 +729,10 @@ public sealed class FirmNoticeComposerTests
         // The notice takes only the fields of 130's allow-list DTO (model 7.4, R3, task 083). If a member is added to one of these types, this
         // test fails until the member is reviewed here: no override reason, Procedure name or id, rule-set name, document link or reviewer
         // identity may become something a notice could show.
-        Names<FirmOutcome>().Should().BeEquivalentTo("Kind", "TrackingNumber", "StatusLabel", "BilledTotal", "ApprovedTotal", "Items", "Degraded", "NotShownCount");
+        // 130g: NoticeProse (the prose of the notice a reviewer confirmed, shown to a firm on the outcome route) is reviewed and is NOT consumed by the
+        // notice: no composer path reads it, and FirmOutcomeNoticeProseTests.TheComposer_NeverEchoesTheStoredProse proves a new notice never carries it.
+        Names<FirmOutcome>().Should().BeEquivalentTo(
+            "Kind", "TrackingNumber", "StatusLabel", "BilledTotal", "ApprovedTotal", "Items", "Degraded", "NotShownCount", "NoticeProse");
         Names<FirmOutcomeItem>().Should().BeEquivalentTo(
             "Decision", "LineId", "Line", "Adjustment", "Reason", "FirmReasons", "Citations", "LineNumber", "ValuesRead", "ReasonCode");
         Names<FirmOutcomeLine>().Should().BeEquivalentTo("Date", "TimekeeperAsBilled", "DescriptionExcerpt", "BilledAmount", "ApprovedAmount");

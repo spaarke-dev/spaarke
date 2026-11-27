@@ -29,6 +29,10 @@
  * Browse order is the grid's loaded order (the server's query order, accumulated page by page); a column the user
  * sorts in the grid's own header is not reflected in it.
  *
+ * GRID SETTINGS (R4 task 032, FR-19). The user's column widths and sort are remembered per browser, per grid configuration id
+ * (`useGridSettings` over `services/gridSettingsStore`), and a "Clear all" command is added to the grid's toolbar after the
+ * host's own commands. The shared grid takes and reports plain settings through its opt-in props; the storage is the SPA's.
+ *
  * NO VIEW SELECTOR (unified-access-control-r2 task 157, owner round 4 item 7). That is a SECURITY setting, not a
  * cosmetic one. The shared grid enforces it itself inside this SPA (DataGridExternalHost: the provider at the
  * app root and the constant this SPA's Vite build defines), whatever props reach it, and it then never requests
@@ -43,10 +47,11 @@
  * wrapper's own file and any use of `<ExternalDataGrid>` here other than as a JSX tag.
  */
 import * as React from 'react';
-import { makeStyles, webLightTheme, type Theme } from '@fluentui/react-components';
-import { resolveCodePageTheme, setupCodePageThemeListener } from '@spaarke/ui-components/utils/themeStorage';
+import { makeStyles } from '@fluentui/react-components';
 import { gridDataverseClient } from '../services/gridDataverseClient';
+import { useAmbientTheme } from './useAmbientTheme';
 import { ExternalDataGrid } from './ExternalDataGrid';
+import { useGridSettings } from './useGridSettings';
 import { getRecordDetailEntity } from '../components/detail/RecordDetailFields';
 import { RecordTemplateModal } from '../components/record/RecordTemplateModal';
 import { getRecordTemplate } from '../components/record/recordTemplates';
@@ -84,15 +89,14 @@ interface DetailTarget {
  */
 export type GridHostCommands = React.ComponentProps<typeof ExternalDataGrid>['hostCommands'];
 
+/**
+ * The shared grid's per-host overrides (custom cell renderers keyed by column), read off the wrapper's props like
+ * {@link GridHostCommands}. R4 task 020: the Invoices grid passes a `sprk_reviewdetail` renderer through it.
+ */
+export type GridOverrides = React.ComponentProps<typeof ExternalDataGrid>['overrides'];
+
 /** The props of a grid widget body: the registry's `WidgetBodyProps` plus the optional host commands. */
 export type GridWidgetBodyProps = WidgetBodyProps & { hostCommands?: GridHostCommands };
-
-/** Resolves + live-tracks the ambient light/dark/Teams theme (same source as the app shell). */
-function useAmbientTheme(): Theme {
-  const [theme, setTheme] = React.useState<Theme>(() => resolveCodePageTheme() ?? webLightTheme);
-  React.useEffect(() => setupCodePageThemeListener(next => setTheme(next ?? webLightTheme)), []);
-  return theme;
-}
 
 /**
  * Builds a widget-body component bound to one `sprk_gridconfiguration` record id. The returned
@@ -100,8 +104,14 @@ function useAmbientTheme(): Theme {
  * OWN header from `sprk_configjson.display.title`) — matches `WidgetBodyComponent`'s contract so it
  * plugs into `widgetRegistry.ts`'s `lazyLoader` unchanged. The one extra, optional prop is `hostCommands`: commands
  * the host widget adds to the grid's toolbar (see {@link GridHostCommands}); the registry never passes it.
+ *
+ * The optional second argument is the grid's `overrides` (task 020, {@link GridOverrides}): a fixed value per widget,
+ * handed to the grid as is. Omitted (every widget but Invoices), the grid gets none, exactly as before.
  */
-export function createGridWidgetBody(configId: string): React.ComponentType<GridWidgetBodyProps> {
+export function createGridWidgetBody(
+  configId: string,
+  overrides?: GridOverrides
+): React.ComponentType<GridWidgetBodyProps> {
   const GridWidgetBody: React.FC<GridWidgetBodyProps> = ({ hostCommands }) => {
     const s = useStyles();
     const theme = useAmbientTheme();
@@ -115,6 +125,14 @@ export function createGridWidgetBody(configId: string): React.ComponentType<Grid
     // that forgets what was deleted before, so the stale row would otherwise stay in the grid and reopen as "no access").
     const [gridKey, setGridKey] = React.useState(0);
     const deletedRef = React.useRef(false);
+
+    // FR-19 (task 032): this grid's widths and sort are remembered per browser, and "Clear all" (which also clears the
+    // column filters) is a command of its toolbar, after the host's own (e.g. Submit invoice). The shared grid only reports and accepts the settings.
+    const { gridProps: settingsProps, resetCommand } = useGridSettings(configId);
+    const toolbarCommands = React.useMemo(
+      () => (hostCommands ? [...hostCommands, resetCommand] : [resetCommand]),
+      [hostCommands, resetCommand]
+    );
 
     const handleRecordsLoaded = React.useCallback((records: ReadonlyArray<Record<string, unknown>>) => {
       rowsRef.current = records;
@@ -156,7 +174,9 @@ export function createGridWidgetBody(configId: string): React.ComponentType<Grid
           theme={theme}
           onRecordsLoaded={handleRecordsLoaded}
           onRecordOpen={handleRecordOpen}
-          hostCommands={hostCommands}
+          hostCommands={toolbarCommands}
+          overrides={overrides}
+          {...settingsProps}
         />
         {detail && (
           <RecordTemplateModal

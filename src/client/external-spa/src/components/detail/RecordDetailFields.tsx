@@ -28,6 +28,7 @@ import { parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import type { DocumentRoot } from '../../api/web-api-client';
 import { eventRegardingLink, readEventRecord } from '../events/eventDetail';
 import { childRecordAttributesOf } from '../record/childRecord';
+import { REVIEW_DETAIL_COLUMN, reviewDetailFieldDisplay } from '../record/reviewDetail';
 
 // ---------------------------------------------------------------------------
 // Per-entity description
@@ -46,12 +47,24 @@ export interface DetailFieldLink {
   noun: string;
 }
 
+/** What a gated field shows: its value text (if any) and an explanation line under it. */
+export interface DetailFieldDisplay {
+  text?: string;
+  note?: string;
+}
+
 export interface DetailFieldDef {
   /** Dataverse logical name of the column (must be on the module's allow-list). */
   attribute: string;
   /** Row label. */
   label: string;
   kind?: DetailFieldKind;
+  /**
+   * Task 020 (FR-11). A field whose display is decided by more than its own value (the invoice's Review detail, gated on the
+   * invoice status). Given the read row, returns what to show, or `null` for a blank field: the whole row is then left out
+   * (no label with an empty value). Absent = the generic `formatDetailValue` row, as for every other field.
+   */
+  display?: (record: DetailRecord) => DetailFieldDisplay | null;
   /**
    * Task 015. Resolves the record this field's value points at, or null (no link for this row). The value is drawn as a
    * link-style button, only where the host passes `onOpenLink` to `RecordDetailFields`; with no handler (or a null link) it is
@@ -103,6 +116,11 @@ export const RECORD_DETAIL_ENTITIES: Readonly<Record<string, RecordDetailEntity>
       { attribute: 'sprk_projectname', label: 'Name' },
       { attribute: 'sprk_projectnumber', label: 'Number' },
       { attribute: 'statuscode', label: 'Status' },
+      // R4 task 031 (FR-18): the columns task 030 verified live and the owner approved, allow-listed for the Information section.
+      { attribute: 'sprk_practicearea', label: 'Practice area', kind: 'lookup' },
+      { attribute: 'sprk_assignedattorney1', label: 'Assigned attorney', kind: 'lookup' },
+      { attribute: 'sprk_assignedparalegal1', label: 'Assigned paralegal', kind: 'lookup' },
+      { attribute: 'sprk_projectdescription', label: 'Description' },
       { attribute: 'modifiedon', label: 'Last modified', kind: 'date' },
     ],
     documentsRoot: 'projects',
@@ -118,6 +136,16 @@ export const RECORD_DETAIL_ENTITIES: Readonly<Record<string, RecordDetailEntity>
       { attribute: 'sprk_mattername', label: 'Name' },
       { attribute: 'sprk_matternumber', label: 'Number' },
       { attribute: 'statuscode', label: 'Status' },
+      // R4 task 031 (FR-18): the columns task 030 verified live and the owner approved, allow-listed for the Information section.
+      // There is no open-date column; the owner chose `createdon` as the matter's open date (2026-11-23).
+      { attribute: 'createdon', label: 'Open date', kind: 'date' },
+      // Already on the matter allow-list before task 031; shown on the owner's go (2026-11-23).
+      { attribute: 'sprk_mattertype', label: 'Matter type', kind: 'lookup' },
+      { attribute: 'sprk_practicearea', label: 'Practice area', kind: 'lookup' },
+      { attribute: 'sprk_assignedattorney1', label: 'Assigned attorney', kind: 'lookup' },
+      { attribute: 'sprk_assignedparalegal1', label: 'Assigned paralegal', kind: 'lookup' },
+      { attribute: 'sprk_matterdescription', label: 'Description' },
+      { attribute: 'modifiedon', label: 'Last modified', kind: 'date' },
     ],
     documentsRoot: 'matters',
     invoicesBy: 'sprk_matter',
@@ -135,9 +163,17 @@ export const RECORD_DETAIL_ENTITIES: Readonly<Record<string, RecordDetailEntity>
       { attribute: 'sprk_responseduedate', label: 'Response due', kind: 'date' },
       { attribute: 'statuscode', label: 'Status' },
       { attribute: 'sprk_regardingproject', label: 'Project', kind: 'lookup' },
+      // R4 task 031 (FR-18): the columns task 030 verified live and the owner approved, allow-listed for the Information section.
+      { attribute: 'sprk_regardingmatter', label: 'Matter', kind: 'lookup' },
+      // Already on the work-assignment allow-list before task 031; shown on the owner's go (2026-11-23).
+      { attribute: 'sprk_mattertype', label: 'Matter type', kind: 'lookup' },
+      { attribute: 'sprk_assignedto', label: 'Assigned to', kind: 'lookup' },
+      { attribute: 'sprk_description', label: 'Description' },
     ],
     documentsRoot: 'workassignments',
-    // sprk_invoice has no work-assignment lookup (ExternalAccessModule.cs "invoices" dimensions: matter, project).
+    // No `invoicesBy`: the work assignment's template has no Invoices section (FR-01 layout). The invoices module does reach an
+    // invoice through its work assignment (scope dimension sprk_regardingworkassignment, ebilling-r1 130-0), so an Invoices
+    // section here would be a layout decision, not a missing lookup.
     showsEventsAndTasks: true,
   },
   sprk_document: {
@@ -153,6 +189,9 @@ export const RECORD_DETAIL_ENTITIES: Readonly<Record<string, RecordDetailEntity>
       { attribute: 'sprk_matter', label: 'Matter', kind: 'lookup' },
       { attribute: 'sprk_workassignment', label: 'Work assignment', kind: 'lookup' },
     ],
+    // Read, not shown (R4 task 022, FR-14): the file type decides whether the Preview section can show the file inline. On the
+    // documents module's allow-list (ExternalAccessModule.cs; the documents grid reads it), so it adds no new BFF column.
+    extraColumns: ['sprk_filetype'],
     showsEventsAndTasks: false,
   },
   sprk_invoice: {
@@ -165,6 +204,8 @@ export const RECORD_DETAIL_ENTITIES: Readonly<Record<string, RecordDetailEntity>
       { attribute: 'sprk_name', label: 'Name' },
       { attribute: 'sprk_invoicedate', label: 'Invoice date', kind: 'date' },
       { attribute: 'statuscode', label: 'Status' },
+      // R4 task 020 (FR-11, 082c): read with the record, shown only while the invoice is In Review (`record/reviewDetail.ts`).
+      { attribute: REVIEW_DETAIL_COLUMN, label: 'Review detail', display: reviewDetailFieldDisplay },
       { attribute: 'sprk_totalamount', label: 'Total amount', kind: 'money' },
       { attribute: 'sprk_project', label: 'Project', kind: 'lookup' },
       { attribute: 'sprk_matter', label: 'Matter', kind: 'lookup' },
@@ -359,6 +400,14 @@ const useStyles = makeStyles({
     // A long description keeps its line breaks.
     whiteSpace: 'pre-wrap',
   },
+  // The explanation line under a gated field's value (task 020).
+  note: {
+    display: 'block',
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase300,
+    whiteSpace: 'normal',
+  },
   // A value that opens another record: link-style, the same as a document name in a grid.
   linkButton: {
     margin: 0,
@@ -393,6 +442,24 @@ export const RecordDetailFields: React.FC<RecordDetailFieldsProps> = ({ cfg, rec
   return (
     <dl className={styles.list} aria-label={`${cfg.label} details`} data-testid="record-detail-fields">
       {cfg.fields.map(def => {
+        if (def.display) {
+          // A gated field (task 020): its own rule decides what shows; a blank one leaves no row at all.
+          const shown = def.display(record);
+          if (!shown) return null;
+          return (
+            <React.Fragment key={def.attribute}>
+              <dt className={styles.term}>{def.label}</dt>
+              <dd className={styles.definition} data-testid={`record-detail-field-${def.attribute}`}>
+                {shown.text}
+                {shown.note && (
+                  <span className={styles.note} data-testid={`record-detail-field-${def.attribute}-note`}>
+                    {shown.note}
+                  </span>
+                )}
+              </dd>
+            </React.Fragment>
+          );
+        }
         const text = formatDetailValue(record, def);
         const link = onOpenLink && def.link ? def.link(record) : null;
         return (

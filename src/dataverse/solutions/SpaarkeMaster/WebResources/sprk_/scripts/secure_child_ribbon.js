@@ -14,7 +14,8 @@
  *     filed under the host record:
  *       sprk_todo -> To Do wizard, sprk_event -> Event wizard, sprk_invoice -> Invoice wizard,
  *       sprk_reportcard -> Report Card wizard, sprk_document -> Document Upload wizard,
- *       sprk_communication -> the Communication page in compose mode (sent through the BFF),
+ *       sprk_communication -> "New Email": the email composer (sprk_emailpage) "Related to" the host, sent through the BFF
+ *       (#2908; it replaced the retired Communication page),
  *       sprk_budget, sprk_kpiassessment -> POST /api/v1/child-records/{table} (no wizard of their own),
  *       then the new row opens.
  *     sprk_billingevent is NOT served: ebilling-r1 task 096b (EB-D-201; before it 164a-1, uac-r2 Q6) - an invoice line's new
@@ -52,7 +53,7 @@ Spaarke.SecureChild = Spaarke.SecureChild || {};
 Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
 
 (function (ns) {
-    ns.VERSION = "1.0.0";
+    ns.VERSION = "1.1.0";
 
     var LOG = "[SecureChild.Ribbon v" + ns.VERSION + "]";
 
@@ -84,6 +85,20 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
      */
     ns.NATIVE_NEW_CLOSED = { sprk_invoice: true };
 
+    /**
+     * field-mapping-server-write-path-r1 task 051 (FR-24): tables whose platform subgrid "+ New" is redirected on EVERY host that
+     * can own them, secure or not. The platform command creates the row as the user, with no field mapping, owner rule or search
+     * default applied; the BFF command creates it through the one server-side create owner. A party host (never an ownership
+     * parent) and a form with no saved record (no parent to file under) keep the platform command, as before. Unlike
+     * NATIVE_NEW_CLOSED, the BFF command is offered on every saved host (not only on the core records), because each of these
+     * tables is filed under whatever host names it. The ribbon passes the table as a string parameter (the secure-child template
+     * does for every entity); a call with none behaves as before.
+     */
+    ns.NATIVE_NEW_REDIRECTED = {
+        sprk_todo: true, sprk_event: true, sprk_reportcard: true, sprk_document: true, sprk_communication: true,
+        sprk_budget: true, sprk_kpiassessment: true
+    };
+
     /** Wizard code pages (envelope: entityType / entityId / bffBaseUrl - sprk_wizard_commands.js). */
     ns.WIZARDS = {
         sprk_todo: { page: "sprk_createtodowizard", title: "Create New To Do" },
@@ -100,7 +115,9 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
      */
     ns.CREATE_THEN_OPEN = {
         sprk_budget: { label: "budget" },
-        sprk_kpiassessment: { label: "KPI assessment" }
+        sprk_kpiassessment: { label: "KPI assessment" },
+        // Task 051 (FR-24): the Event form's "Add Memo" (Spaarke.Event.AddMemo) creates the memo through the BFF, not a quick create.
+        sprk_memo: { label: "memo" }
     };
 
     /** Every child table this script serves (the template's per-entity instances must stay within it). */
@@ -108,7 +125,8 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         "sprk_kpiassessment"];
 
     var DIALOG_OPTIONS = { target: 2, width: { value: 60, unit: "%" }, height: { value: 70, unit: "%" } };
-    var COMPOSE_OPTIONS = { target: 2, width: { value: 85, unit: "%" }, height: { value: 85, unit: "%" } };
+    // The email composer's size: openEmailCompose uses the OOB create-form modal size (70% x 80%).
+    var COMPOSE_OPTIONS = { target: 2, width: { value: 70, unit: "%" }, height: { value: 80, unit: "%" } };
 
     function cleanId(id) {
         return String(id || "").replace(/[{}]/g, "").toLowerCase();
@@ -168,6 +186,9 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         if (!host || ns.PARTIES[host.entity]) {
             return true;
         }
+        if (table && ns.NATIVE_NEW_REDIRECTED[table]) {
+            return false;
+        }
         return ns.hostSecureFlag(primaryControl).then(function (flag) { return flag === false; });
     };
 
@@ -179,6 +200,9 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         }
         if (!host || ns.PARTIES[host.entity] || ns.NO_NEW_HOSTS[host.entity]) {
             return false;
+        }
+        if (table && ns.NATIVE_NEW_REDIRECTED[table]) {
+            return true;
         }
         return ns.hostSecureFlag(primaryControl).then(function (flag) { return flag !== false; });
     };
@@ -235,7 +259,14 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         }, function () { return "HTTP " + response.status; });
     }
 
-    /** The child's lookup to the host (from the subgrid's relationship) as a Web API bind key, via metadata. */
+    /**
+     * The child's lookup to the host (from the subgrid's relationship) as a Web API bind key, via metadata.
+     *
+     * A plain-script copy of the shared discoverNavProps in @spaarke/ui-components (PolymorphicResolverService.ts): a
+     * ribbon web resource has no module system and cannot import it (#2909). It follows the same rules: the logical
+     * names are lowercased, because the metadata endpoint answers a wrong-case name with HTTP 200 and an EMPTY list
+     * (SRFR-050), and an empty list is warned about, naming the table.
+     */
     function bindKeyFor(childTable, hostEntity, selectedControl) {
         var attribute = null;
         try {
@@ -243,14 +274,22 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
             attribute = relationship && relationship.attributeName;
         } catch (e) { /* fall through to metadata only */ }
 
-        var url = Xrm.Utility.getGlobalContext().getClientUrl() + "/api/data/v9.2/EntityDefinitions(LogicalName='" + childTable +
+        var childLower = String(childTable).toLowerCase();
+        var hostLower = String(hostEntity).toLowerCase();
+        var attributeLower = attribute ? String(attribute).toLowerCase() : null;
+        var url = Xrm.Utility.getGlobalContext().getClientUrl() + "/api/data/v9.2/EntityDefinitions(LogicalName='" + childLower +
             "')/ManyToOneRelationships?$select=ReferencingAttribute,ReferencingEntityNavigationPropertyName,ReferencedEntity";
         return fetch(url, { headers: { Accept: "application/json" }, credentials: "include" }).then(function (response) {
             if (!response.ok) throw new Error("metadata HTTP " + response.status);
             return response.json();
         }).then(function (body) {
-            var candidates = (body.value || []).filter(function (r) {
-                return r.ReferencedEntity === hostEntity && (!attribute || r.ReferencingAttribute === attribute);
+            var relationships = body.value || [];
+            if (relationships.length === 0) {
+                console.warn(LOG, "Nav-prop discovery returned zero entries for entity=\"" + childTable + "\" (normalized \"" +
+                    childLower + "\"). Verify it is a real entity logical name.");
+            }
+            var candidates = relationships.filter(function (r) {
+                return r.ReferencedEntity === hostLower && (!attributeLower || r.ReferencingAttribute === attributeLower);
             });
             if (candidates.length !== 1) {
                 throw new Error("the " + childTable + " -> " + hostEntity + " lookup is not unique (" + candidates.length + ")");
@@ -260,17 +299,29 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
     }
 
     function entitySetOf(logicalName) {
-        var url = Xrm.Utility.getGlobalContext().getClientUrl() + "/api/data/v9.2/EntityDefinitions(LogicalName='" + logicalName +
-            "')?$select=EntitySetName,PrimaryNameAttribute";
+        var url = Xrm.Utility.getGlobalContext().getClientUrl() + "/api/data/v9.2/EntityDefinitions(LogicalName='" +
+            String(logicalName).toLowerCase() + "')?$select=EntitySetName,PrimaryNameAttribute";
         return fetch(url, { headers: { Accept: "application/json" }, credentials: "include" }).then(function (response) {
             if (!response.ok) throw new Error("metadata HTTP " + response.status);
             return response.json();
         });
     }
 
-    /** sprk_budget: create through the BFF (owned by the team the rule names), then open the new record. */
-    function createThenOpen(childTable, host, primaryControl, selectedControl) {
+    /**
+     * Creates a child of the host through POST /api/v1/child-records/{table} (owned by the team the ownership rule names, mapped
+     * and stamped by the server) and resolves { id } of the new row, or null after telling the user why nothing was created.
+     * Never creates through Xrm.WebApi, and never falls back to it. Used by the subgrid commands (createThenOpen) and by
+     * Spaarke.Event.AddMemo / Spaarke.KpiRibbon (task 051, FR-24). `selectedControl` (the subgrid) is optional: without it the
+     * host lookup is found by metadata alone and must be unique.
+     */
+    ns.createChild = function (childTable, host, selectedControl) {
         var label = ns.CREATE_THEN_OPEN[childTable].label;
+        if (!helpersLoaded()) {
+            alert("New " + label,
+                "The sign-in helper for this command is not loaded on this form. Reload the page and try again; if it " +
+                "persists, ask an administrator to check the command's libraries. Nothing was created.");
+            return Promise.resolve(null);
+        }
         return Spaarke.AssignedAccess.getApiBaseUrl().then(function (baseUrl) {
             return Spaarke.BffAuth.getToken(baseUrl).then(function (token) {
                 if (!token) {
@@ -296,11 +347,23 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
                             });
                         }
                         return response.json().then(function (body) {
-                            refresh(selectedControl, primaryControl);
-                            return Xrm.Navigation.openForm({ entityName: childTable, entityId: cleanId(body.id) });
+                            return { id: cleanId(body.id) };
                         });
                     });
             });
+        }).catch(function (error) {
+            console.error(LOG, "createChild failed:", error);
+            alert("New " + label, "The record could not be created now. Try again in a moment. Nothing was created.");
+            return null;
+        });
+    };
+
+    /** sprk_budget, sprk_kpiassessment: create through the BFF (owned by the team the rule names), then open the new record. */
+    function createThenOpen(childTable, host, primaryControl, selectedControl) {
+        return ns.createChild(childTable, host, selectedControl).then(function (created) {
+            if (!created) return null;
+            refresh(selectedControl, primaryControl);
+            return Xrm.Navigation.openForm({ entityName: childTable, entityId: created.id });
         });
     }
 
@@ -343,9 +406,14 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
                         "Upload Documents", DIALOG_OPTIONS, selectedControl, primaryControl);
                 }
                 if (childTable === "sprk_communication") {
-                    return openPage("sprk_communicationpage",
-                        "mode=compose&associatedTo=" + encodeURIComponent(host.entity + ":" + host.id) + bff,
-                        "New Message", COMPOSE_OPTIONS, selectedControl, primaryControl);
+                    // #2908: the email composer (sprk_emailpage, the page openEmailCompose opens), "Related to" the host.
+                    // The parameter names mirror composeRegardingParams in @spaarke/ui-components (this script cannot
+                    // import it). The composer sends through the BFF.
+                    return openPage("sprk_emailpage",
+                        "compose=new&regardingType=" + encodeURIComponent(String(host.entity).toLowerCase()) +
+                        "&regardingId=" + encodeURIComponent(host.id) +
+                        "&regardingName=" + encodeURIComponent(hostName(primaryControl)),
+                        "New Email", COMPOSE_OPTIONS, selectedControl, primaryControl);
                 }
                 if (ns.CREATE_THEN_OPEN[childTable]) {
                     return createThenOpen(childTable, host, primaryControl, selectedControl);

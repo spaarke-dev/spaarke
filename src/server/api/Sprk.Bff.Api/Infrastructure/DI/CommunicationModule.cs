@@ -126,6 +126,9 @@ public static class CommunicationModule
         services.AddSingleton<CommunicationAccountService>();
         services.AddSingleton<ApprovedSenderValidator>();
         services.AddSingleton<CommunicationService>();
+        // ISS-010 part E (#3184; spec ADR Tensions, ADR-052 row): the deferred post-send work of a decision email, ONE ADR-004 job on
+        // the main queue (ServiceBusJobProcessor), scoped like the other queue handlers.
+        services.AddScoped<IJobHandler, CommunicationPostSendJobHandler>();
         // Budget Inquiry executor (ontology task 070): called by the decision commit route; scoped because it holds the
         // caller's IDataverseUserClient. The sender delegates to the singleton CommunicationService above.
         // Task 160 (D-181): the inquiry email's record link by recipient and the record's name for the footer, read at send time.
@@ -731,6 +734,13 @@ public static class CommunicationModule
         // Direct team for a Direct message filed under nothing) and the 1:1 pre-send check. Concrete singleton (ADR-010: one
         // implementation, no seam needed); CommunicationService and MessagingIngestor take it as an optional dependency.
         services.AddSingleton<DirectMessageOwnerStep>();
+        // field-mapping-server-write-path-r1 task 056b — the private-message gate: the record checks of both participants before a
+        // private message is sent, and the one writer of its record reference. Section 11: (1) existing — the probe, the No Access
+        // guard and the effective-flag read it calls; (2) extension — it only orders those questions, so it cannot live in one of
+        // them; (3) without it a Direct message cannot name a record without becoming a record message. Scoped like
+        // SecureShareNoAccessGuard, which it takes (AddExternalAccess registers it unconditionally); the singleton
+        // CommunicationService resolves it from the request's services.
+        services.AddScoped<PrivateMessageSendGate>();
         // task 041/043 — explicit participant/grant reader. Task 041 registered the ADR-032 Null-Object default
         // (no explicit grants); task 043 replaces it with the REAL Direct-topology reader (owner ∪ POA share).
         // For a Direct thread it returns the two participants; for any non-Direct thread it returns EMPTY, so

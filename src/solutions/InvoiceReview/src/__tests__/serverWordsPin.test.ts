@@ -29,6 +29,7 @@ import { staysInNoteDialog } from '../services/invoiceReviewApi';
 import { incompleteOutcome } from '../services/decisionModel';
 import { strandedApproval } from './testKit';
 import { CODE_NOTE_INVALID_CHARACTERS, CODE_NOTE_TOO_LONG, NOTE_ERROR_CODES, NOTE_MAX_CHARS } from '../services/noteModel';
+import { CODE_NOTICE_REFUSED, NOTICE_PROSE_MAX, NOTICE_SUBJECT_MAX, noticeKindOf } from '../services/noticeModel';
 
 const REPO = path.resolve(__dirname, '../../../../..');
 const BFF = 'src/server/api/Sprk.Bff.Api';
@@ -119,7 +120,7 @@ describe('the request bodies: `note` is the server\'s member name on every decis
 
   it('approve, reject and return, add and remove adjustment, override and blocked return, line decisions and corrections carry Note', () => {
     expect(recordMembers(finance('InvoiceApprovalEndpoints.cs'), 'InvoiceApprovalRequest')).toEqual(['Note']);
-    expect(recordMembers(finance('InvoiceRejectReturnEndpoints.cs'), 'InvoiceDecisionRequest')).toEqual(['Reason', 'Note']);
+    expect(recordMembers(finance('InvoiceRejectReturnEndpoints.cs'), 'InvoiceDecisionRequest')).toEqual(['Reason', 'Note', 'NoticeSubject', 'NoticeProse']);
     expect(recordMembers(finance('InvoiceAdjustmentEndpoints.cs'), 'AddAdjustmentRequest')).toEqual(['AdjustmentId', 'Method', 'Value', 'Reason', 'RuleId', 'Note']);
     expect(recordMembers(finance('InvoiceAdjustmentEndpoints.cs'), 'RemoveAdjustmentRequest')).toEqual(['Note']);
     expect(recordMembers(overrideSource(), 'BlockedDecisionRequest')).toEqual(['Reason', 'Note']);
@@ -272,6 +273,49 @@ describe('the 409 codes a dialog keeps open for a resend (review round 1)', () =
   });
 });
 
+describe('the notice to the firm (task 132ui; 131 draft route, 132 decide routes)', () => {
+  const composer = () => read(`${BFF}/Services/Finance/FirmNoticeComposer.cs`);
+  const endpoint = () => read(`${BFF}/Api/Finance/FirmNoticeEndpoints.cs`);
+
+  it('(control) the scan finds the limits and the refusal code in the server source', () => {
+    expect(intConst(composer(), 'MaxSubjectLength')).toBe(120);
+    expect(stringConsts(read(`${BFF}/Services/Finance/InvoiceRejectReturnService.cs`)).NoticeRefused).toBe('ebilling.notice_refused');
+  });
+
+  it('the limits the page counts are the server\'s FirmNoticeProse caps: the subject (without the tracking suffix) and the prose', () => {
+    expect(NOTICE_SUBJECT_MAX).toBe(intConst(composer(), 'MaxSubjectLength'));
+    expect(NOTICE_PROSE_MAX).toBe(intConst(composer(), 'MaxProseLength'));
+    // The tracking suffix is added by code and removed before the subject is counted, which is why the page does not count it.
+    expect(composer()).toMatch(/cleaned\.EndsWith\(suffix, StringComparison\.Ordinal\)/);
+  });
+
+  it('the refusal code is the server\'s InvoiceRejectReturnCodes.NoticeRefused, answered as a 400 before anything is decided', () => {
+    expect(CODE_NOTICE_REFUSED).toBe(stringConsts(read(`${BFF}/Services/Finance/InvoiceRejectReturnService.cs`)).NoticeRefused);
+    expect(read(`${BFF}/Api/Finance/InvoiceRejectReturnEndpoints.cs`)).toMatch(/StatusCodes\.Status400BadRequest,\s*InvoiceRejectReturnCodes\.NoticeRefused/);
+  });
+
+  it('the page posts to the draft route the server maps, and asks with the kind names the server parses', () => {
+    expect(endpoint()).toMatch(/MapPost\("\/invoices\/\{invoiceId:guid\}\/firm-notice\/draft",\s*Draft\)/);
+    expect(endpoint()).toMatch(/case nameof\(FirmNoticeKind\.ReturnedToFirm\):/);
+    expect(endpoint()).toMatch(/case nameof\(FirmNoticeKind\.InvoiceRejected\):/);
+    const kinds = /public enum FirmNoticeKind\s*\{([^}]*)\}/.exec(composer());
+    expect(kinds).not.toBeNull();
+    const names = kinds![1].split(',').map(k => k.trim()).filter(Boolean);
+    for (const kind of [noticeKindOf('reject'), noticeKindOf('return')]) expect(names).toContain(kind);
+  });
+
+  it('the draft the page reads has the server\'s members: Kind, Subject, Prose, Html, Source, ActionVersion, FallbackReason', () => {
+    const m = /record FirmNoticeDraftResponse\(([^)]*)\)/.exec(endpoint());
+    expect(m).not.toBeNull();
+    const members = m![1].split(',').map(p => p.trim().split(/\s+/).pop());
+    expect(members).toEqual(['Kind', 'Subject', 'Prose', 'Html', 'Source', 'ActionVersion', 'FallbackReason']);
+  });
+
+  it('(must-not-fire) a record that is not there is not found by the draft scan', () => {
+    expect(/record FirmNoticeDraftResponse\(([^)]*)\)/.exec('public sealed record Other(string Kind)')).toBeNull();
+  });
+});
+
 describe('Finish decision (ISS-032): the approval state\'s hint', () => {
   const src = () => read(`${BFF}/Services/Finance/InvoiceApprovalService.cs`);
 
@@ -286,5 +330,26 @@ describe('Finish decision (ISS-032): the approval state\'s hint', () => {
     expect(kinds![1].split(',').map(k => k.trim()).filter(Boolean)).toEqual(['Approve', 'Reject', 'Return']);
     expect(src()).toMatch(/new InvoiceIncompleteDecisionDto\(kind\.ToString\(\), step\)/);
     for (const verb of ['Approve', 'Reject', 'Return'] as const) expect(incompleteOutcome(strandedApproval(verb))).not.toBeNull();
+  });
+});
+
+describe('Set firm and the linked firms (095d-3): the request, the answer and the two routes the Billing firm field calls', () => {
+  const finance = (file: string) => read(`${BFF}/Api/Finance/${file}`);
+
+  it('the request carries FirmId and Note, the answer carries what the page reads, and both routes are mapped', () => {
+    expect(recordMembers(finance('InvoiceApprovalEndpoints.cs'), 'AssignFirmRequest')).toEqual(['FirmId', 'Note']);
+    expect(recordMembers(finance('InvoiceApprovalEndpoints.cs'), 'AssignFirmResponse')).toEqual([
+      'Outcome',
+      'DecisionId',
+      'TrackingNumber',
+      'PreviousTrackingNumber',
+      'RulesRerun',
+    ]);
+    expect(finance('InvoiceApprovalEndpoints.cs')).toMatch(/MapPost\("\/invoices\/\{invoiceId:guid\}\/firm",\s*AssignFirm\)/);
+    expect(finance('InvoiceSubmissionEndpoints.cs')).toMatch(/MapGet\("\/core-records\/\{entityType\}\/\{entityId:guid\}\/firms"/);
+  });
+
+  it('(must-not-fire) the helper finds nothing for a record the source does not have', () => {
+    expect(recordMembers(finance('InvoiceApprovalEndpoints.cs'), 'NoSuchRequest')).toBeNull();
   });
 });

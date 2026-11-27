@@ -63,6 +63,11 @@ public static class ExternalAccessModule
         Guid.Parse("42f4102c-1092-f111-b8dc-7ced8ddc4a05"), // Work Assignments
         Guid.Parse("583a2a33-1092-f111-b8dc-7ced8ddc4a05"), // Matters
         Guid.Parse("403e5d37-cb94-f111-b8db-00224835447a"), // Service Requests (workforce; CIAM only when the partner switch is on - task 028 / r3 task 011)
+        // spaarke-SPA-external-access-platform-r4 task 023b (owner 2026-11-22): the record template's Documents list, a NEW grid
+        // configuration row (not 3af4102c, which also backs the workspace widget). Defined in
+        // config/external-record-documents.gridconfiguration.json, created by scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1.
+        // Its rows come from the record route, not this module's fetch, so no scope, column or route change goes with it.
+        Guid.Parse("286be8b4-f96f-4d5a-b1d5-82fd83ca9693"), // External record documents
     };
 
     /// <summary>
@@ -468,6 +473,11 @@ public static class ExternalAccessModule
         // layoutXml cells and the configjson columns map); (c) the scope-dimension attributes; (d) the
         // /record default projection (primary id + primary name, from EntityDefinitions — each descriptor
         // DECLARES its PrimaryNameAttribute and Register refuses a list missing either). NOTHING ELSE.
+        // EXCEPTION to rule (a) (spaarke-SPA-external-access-platform-r4 task 023b, 2026-11-22): grid 286be8b4 ("External
+        // record documents") has a layout-only cell `sprk_summary`. That grid's rows come from the record route
+        // (/{root}/{id}/documents, which projects the summary itself), never from this module's fetch, so `sprk_summary` is
+        // deliberately NOT readable here. A re-derivation must not add it from that grid; widening the documents module to AI
+        // summaries needs its own UAC review.
         // Task 134's rule (b) — the columns of the internal MDA sibling views the grid's ViewSelector offered
         // — is GONE: inside the external SPA the shared DataGrid itself shows no view picker and never lists
         // the saved queries, whatever props reach it (DataGridExternalHost.tsx: the provider at the SPA root
@@ -506,6 +516,12 @@ public static class ExternalAccessModule
                 "sprk_projectid", "sprk_projectname", "sprk_projectnumber", "statuscode", "modifiedon",
                 // spaarke-SPA-external-access-platform-r3 task 002 (owner 2026-10-29): grid column on grid 61711823.
                 "sprk_projecttype_ref",
+                // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
+                // grid-derived: Information section. The description (Memo), the practice area (lookup to the reference table
+                // sprk_practicearea_ref, which has no module), and the assigned attorney and paralegal (lookups to contact, which has
+                // no module: the internal person's name comes only as the lookup's @formattedValues entry, owner 2026-11-08/11-23).
+                // UAC review: APPROVED by uac-r2 2026-11-23 (R4 notes/task-031-notes.md).
+                "sprk_projectdescription", "sprk_practicearea", "sprk_assignedattorney1", "sprk_assignedparalegal1",
             },
         });
 
@@ -627,6 +643,13 @@ public static class ExternalAccessModule
                 "sprk_responseduedate", "statuscode", "sprk_regardingproject",
                 // spaarke-SPA-external-access-platform-r3 task 002 (owner 2026-10-29): grid column on grid 42f4102c.
                 "sprk_mattertype", "modifiedon",
+                // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
+                // grid-derived: Information section. The description (Memo), the assignee (lookup to contact, which has no module:
+                // the internal person's name comes only as the lookup's @formattedValues entry), and the regarding matter (lookup
+                // to sprk_matter: its id and name only, never a matter read; like sprk_regardingproject above, the name shows
+                // whether or not the caller holds a grant on that matter - the disclosure question put to UAC).
+                // UAC review: sprk_description, sprk_assignedto APPROVED by uac-r2 2026-11-23; sprk_regardingmatter held by uac-r2, ACCEPTED by the owner 2026-11-23 (uac-r2 notes/decisions.md).
+                "sprk_description", "sprk_assignedto", "sprk_regardingmatter",
             },
         });
 
@@ -650,6 +673,13 @@ public static class ExternalAccessModule
                 "sprk_matterid", "sprk_mattername", "sprk_matternumber", "statuscode",
                 // spaarke-SPA-external-access-platform-r3 task 002 (owner 2026-10-29): grid column on grid 583a2a33.
                 "sprk_mattertype", "modifiedon",
+                // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
+                // grid-derived: Information section. The description (Memo), the practice area (lookup to the reference table
+                // sprk_practicearea_ref, which has no module), the assigned attorney and paralegal (lookups to contact, which has no
+                // module: the internal person's name comes only as the lookup's @formattedValues entry, owner 2026-11-08/11-23), and
+                // createdon, shown as the matter's open date (sprk_opendate does not exist; owner 2026-11-23).
+                // UAC review: APPROVED by uac-r2 2026-11-23 (R4 notes/task-031-notes.md).
+                "sprk_matterdescription", "sprk_practicearea", "sprk_assignedattorney1", "sprk_assignedparalegal1", "createdon",
             },
         });
 
@@ -791,7 +821,7 @@ public static class ExternalAccessModule
 
         // unified-access-control-r2 task 191c (#2179 design §3.4): THE predicate (task 191b) over the BFF's app-only readers —
         // the external plane's OData reader (the 065 rule, thread privacy), task 188's app-only document narrowing, the effective
-        // root flags, ebilling's caller-less (a′) decision and the Procedure Library container — and the External-team mode of the
+        // root flags and ebilling's caller-less (a′) decision — and the External-team mode of the
         // share synchronizer that asks it. The readers are built on the first decision, so a request that never decides builds no
         // client. SCOPED, like the synchronizer, the reconciler and the Restricted remover that take the engine as an optional
         // collaborator (default null in test compositions). Its writes are OFF unless ExternalAccess:ExternalTeamShare:WritesEnabled
@@ -811,7 +841,6 @@ public static class ExternalAccessModule
                         sp.GetRequiredService<AppOnlyDocumentNarrowing>(),
                         rootFlags,
                         (invoiceIds, token) => data.DecideInvoicesWithoutCallerAsync(invoiceIds, rootFlags, token),
-                        sp.GetRequiredService<IOptions<Sprk.Bff.Api.Configuration.FinanceOptions>>().Value.ProcedureLibraryContainerId,
                         sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer>>());
                 }
 

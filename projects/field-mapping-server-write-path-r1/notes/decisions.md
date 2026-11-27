@@ -1135,3 +1135,55 @@ Rules: (1) every change to an invoice's core record after create is refused (the
 - **The Create Matter wizard (owner, 2026-11-13: "Build 045g, remove Invoice here"):** 045g's inventory found one product flow that moves an invoice: the Create Matter wizard's "Associate To: Invoice" option creates the matter, then re-files the chosen invoice onto it. Under rule (1) that step can never succeed, so 045g also removes Invoice from the wizard's Associate To options in the shared library (`CreateMatterWizard.tsx`). The other Associate To options are unchanged. The wizard's owning project and ebilling-r1 are told.
 - **An approval or correction always names its invoice (owner, 2026-11-13):** asked whether a BFF write (child-record PATCH, chat tool, playbook update, output orchestrator, field-mapping push) may clear the invoice of an approval or correction, the owner answered that an invoice may be for zero, "but not blank": an approval or correction always names its invoice. Clearing `sprk_invoice` on `sprk_invoiceapproval` or `sprk_invoicecorrection` is refused, as a line's is (rule 3). A submission's and an external identifier's invoice may still be cleared: a submission exists before its invoice, and an external identifier may be filed under its core record alone. ebilling-r1's commit undo clears a submission's invoice through its own service write, which these rules do not reach.
 - **An approval or correction is created with its invoice (owner, 2026-11-13):** the create-side twin of the ruling above. A BFF create of `sprk_invoiceapproval` or `sprk_invoicecorrection` with no `sprk_invoice` is refused. ebilling-r1 supports it; every Finance writer sets the invoice on these creates. Submission and external-identifier creates are unchanged. Task 045g, fix round 4.
+
+## 2026-11-20 — Direct messaging and private messages in a record's thread stay in this project (owner, #2922, #2923)
+
+- **Owner decision, given in this session on 2026-11-20:** "file both issues, but also we need to ensure this is not deferred to another project".
+- **The requirement.** A user can send a personal/private message to a named user, either (a) inside a communication thread associated with a record, or (b) as a standalone direct message with no record. For (b), the first message creates the pair's thread and every later message between the two users goes to it; the user sees these non-record conversations in a "Messages" view.
+- **Supersedes** the 2026-11-09 line "private messages in a record's context are deferred to `messages-enhancements-r1`". Both pieces are built here.
+- **(b) — task 055, #2922.** The server is built (054 pieces 2b and 3; #2919). The work is the client: a "New direct message" entry point choosing one internal user, a Messages view of the user's Direct threads, and a live check on dev. A Direct pair is two internal users (systemusers); external contacts are out of scope.
+- **(a) — task 056, #2923.** A new access rule: a private message in a record's thread is readable by its sender and its named recipient only. Design first, reviewed by unified-access-control-r2 before code; open questions are listed in #2923 and the 056 POML.
+
+## 2026-11-22 — Task 056a: private messages in a record's context (owner answers, in fm's session; UAC-r2 conditions C1–C6)
+
+Design: `notes/task-056-private-message-design.md`. UAC-r2 approved its access parts on C1–C6 (2026-11-22).
+
+- **Approved as recommended:**
+  - **Q0:** the message is shown in the record's conversation for its two participants. It is stored in the pair's Direct thread with a non-filing reference to the record.
+  - **Q1:** other readers of the record see nothing.
+  - **Q2.1–Q2.3:** secure and Restricted records are allowed when both participants read the record and pass the No Access check. On an effectively Restricted record, an external participant is refused.
+  - **Q4:** owner and audience as for Direct messages: the Direct team and the stamped pair.
+  - **Q5:** filing later is explicit and confirmed, with the context record suggested.
+  - **Q6:** shown in the record's conversation view (the pair only) and in the Messages view.
+- **Q2.4 (after the send), owner:** "not required if easier to remove access when access type changes or user access changes". Either behaviour is acceptable, so the easier one is chosen.
+  - The message stays readable by both participants after a later Restricted flag, No Access entry or lost Read. It has no filing parent, so nothing revokes it.
+  - The record reference is hidden from a viewer who can no longer read the record (C6).
+  - Removing access instead would need new machinery that watches record and user access changes.
+- **Q3 (recipient cannot read the record), owner:** the send is refused with "Recipient does not have required record access".
+  - The text covers every recipient-side cause: no Read, the No Access wall, and external on Restricted. It never says which cause applied.
+  - The "Send as a direct message instead" offer is optional. It is built only if it is a small addition in 056b.
+
+## 2026-11-22 — A private message always stays 1:1 and is never filed (owner, in fm's session; supersedes 056a Q5)
+
+- **Owner decision:** "let's just solve the 1:1 which is it always stays 1:1 - no filing".
+- **The rule.** A private message (a Direct message with a record reference) is never filed and never moved to another thread. Its audience is its two participants for its whole life. Its record reference stays as written at create and only decides where the two participants see it.
+- **Supersedes** 056a Q5 ("filing later is explicit and confirmed"). The clear-on-file change in the re-file core is dropped.
+- **Why.** Filing makes a message a record message, readable by everyone who reads the record, and the reference would go with it. Field security on the reference columns governs writes only, so keeping the audience to the pair is what keeps the reference private.
+- **Owner of the rule.** One refusal in the re-file core, so it holds for every writer: the filing route, the AI update tools, push, Office reconcile, thread moves and inbound association. Placement and authorship are agreed with UAC-r2 before code.
+- **A participant who wants the record's team to see something** sends an ordinary message on the record.
+- **Follow-up, not built here:** invite-only conversations, where participants may add named people who each pass the record-access check. The conversation then widens only by invitation, never by filing. Filed for `messages-enhancements-r1`.
+
+## 2026-11-26 — Owner answers on 051 scope and the 4b/4c copy rule
+
+- **051 OQ-1:** memo and analysis New stay native. Report card New goes to the existing report card wizard if a launcher fits cleanly; budget and KPI assessment New stay native until their wizards are built (separate work, owner). No placeholder page in 051.
+- **051 home grid:** report card, budget and KPI assessment are created only in their parent matter's context: the platform New is hidden on their home grid and kept on the record command bar and subgrid. The seven redirected tables get the "+New X" launcher on the home grid.
+- **051 OQ-2 / OQ-3:** unchanged (invoice-family, ontology and service-request keep native New with Assign hidden; `sprk_procedureversion` stays in the 23).
+- **051 dev import:** approved ("yes can import 051").
+- **4b/4c reconfirmed:** "the copy should happen no matter of appendto - the mapping is a data consistency rule so should happen regardless of user's permissions." The 2026-10-27 decision stands and was never implemented (the create still drops a mapped ordinary lookup that fails the caller's AppendTo or field security). New task 064 implements it inside the 2026-10-27 boundaries: a mapped FILING lookup keeps the caller's AppendTo check (refuse); BFF-owned invariant columns are never copied; a field-secured source value is never copied into a non-field-secured target; the FR-04 source Read check stays as the caller.
+
+## 2026-11-26 — Owner: budget and KPI subgrid "+ New" stays the BFF create-then-open
+
+- The owner's answer was "Yes, keep it". On a matter or report card, the budget and KPI assessment subgrid "+ New" creates the row through `POST /api/v1/child-records/{table}`, so mapping and owner stay server-side, and then opens it. This is the behaviour before 051; the earlier "subgrid native" wording was corrected. Their form New stays native, and their home-grid New stays hidden.
+- Still open, and not blocking 051:
+  - OQ-4: should the home-grid and subgrid New close further?
+  - OQ-5: keep both "Add KPI Assessment" and "New KPI Assessment" on the KPI subgrid?

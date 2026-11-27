@@ -42,46 +42,51 @@ vi.mock('@spaarke/ui-components/utils/themeStorage', () => ({
   resolveCodePageTheme: () => null,
   setupCodePageThemeListener: () => () => undefined,
 }));
-vi.mock('../src/services/gridDataverseClient', () => ({ gridDataverseClient: {} }));
+// The Documents list's grid (task 023c) is the REAL grid over a stub client serving its committed configuration; the stand-in
+// below is every other (widget) grid.
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
 // The shared grid: reports its rows through `onRecordsLoaded` and opens one through `onRecordOpen` when its primary-name
 // button is clicked — the two callbacks the real grid fires (DataGrid.tsx).
 vi.mock('../src/widgets/ExternalDataGrid', async () => {
   const R = await import('react');
+  const { documentsGridOr } = await import('./documentsGridHarness');
   return {
-    ExternalDataGrid: (props: {
-      configId: string;
-      onRecordsLoaded?: (rows: ReadonlyArray<Record<string, unknown>>) => void;
-      onRecordOpen?: (id: string, row: Record<string, unknown>, ctx: Record<string, unknown>) => void;
-    }) => {
-      const spec = gridSpecs[props.configId];
-      const { onRecordsLoaded } = props;
-      R.useEffect(() => {
-        onRecordsLoaded?.(spec.rows);
-      }, [onRecordsLoaded, spec.rows]);
-      return R.createElement(
-        'ul',
-        { 'data-testid': 'fake-grid' },
-        spec.rows.map(row =>
-          R.createElement(
-            'li',
-            { key: String(row[spec.idAttribute]) },
+    ExternalDataGrid: await documentsGridOr(
+      (props: {
+        configId: string;
+        onRecordsLoaded?: (rows: ReadonlyArray<Record<string, unknown>>) => void;
+        onRecordOpen?: (id: string, row: Record<string, unknown>, ctx: Record<string, unknown>) => void;
+      }) => {
+        const spec = gridSpecs[props.configId];
+        const { onRecordsLoaded } = props;
+        R.useEffect(() => {
+          onRecordsLoaded?.(spec.rows);
+        }, [onRecordsLoaded, spec.rows]);
+        return R.createElement(
+          'ul',
+          { 'data-testid': 'fake-grid' },
+          spec.rows.map(row =>
             R.createElement(
-              'button',
-              {
-                onClick: () =>
-                  props.onRecordOpen?.(String(row[spec.idAttribute]), row, {
-                    configId: props.configId,
-                    entityName: spec.entityName,
-                    selectedIds: [],
-                  }),
-              },
-              String(row[spec.nameAttribute])
+              'li',
+              { key: String(row[spec.idAttribute]) },
+              R.createElement(
+                'button',
+                {
+                  onClick: () =>
+                    props.onRecordOpen?.(String(row[spec.idAttribute]), row, {
+                      configId: props.configId,
+                      entityName: spec.entityName,
+                      selectedIds: [],
+                    }),
+                },
+                String(row[spec.nameAttribute])
+              )
             )
           )
-        )
-      );
-    },
+        );
+      }
+    ),
   };
 });
 
@@ -245,6 +250,11 @@ interface Mocks {
   /** Rows the invoices rollup (still the module fetch) returns, keyed by `${parentAttribute}:${parentId}`. */
   invoices: Record<string, Array<Record<string, unknown>>>;
   events: Array<Record<string, unknown>>;
+  /**
+   * The caller's firms on `/me` (ebilling-r1 134, spa-r4 F1). Absent: a caller with no firms, who is not asked for an invoice's
+   * Outcome (the section is not in the invoice's layout for such a caller).
+   */
+  firms?: Array<{ firmId: string; name: string }>;
 }
 
 let mocks: Mocks;
@@ -268,7 +278,14 @@ function detailReadOf(body: { entityName: string; fetchXml: string }): { c: Case
  * and the record's documents (the task 031 routes). `undefined` = not one of them.
  */
 function sideReads(path: string): unknown {
-  if (path === '/api/v1/external/me') return { contactId: guid(7), email: 'me@example.test', projects: [] };
+  if (path === '/api/v1/external/me') {
+    return {
+      contactId: guid(7),
+      email: 'me@example.test',
+      projects: [],
+      ...(mocks.firms ? { firms: mocks.firms } : {}),
+    };
+  }
   if (/^\/api\/v1\/external\/(projects|matters|workassignments|servicerequests)\/[^/]+\/documents$/.test(path)) {
     return { value: [] };
   }
@@ -383,6 +400,7 @@ describe.each(CASES)('$label grid', c => {
     // Messages section into the New message dialog that its section header opens. So the record modal holds no input at all (a
     // stray input anywhere fails), and for an entity with a thread the dialog the section header opens holds exactly one
     // textbox - a textarea - which is not inside the Messages section (it is its own child dialog).
+    // The Documents grid (task 023c) is configured with selectionMode: none, so it draws no selection checkboxes either.
     const inputs = Array.from(dialog.querySelectorAll('input, textarea, select, [role="textbox"]'));
     expect(inputs).toHaveLength(0);
     expect(dialog.querySelectorAll('input[type="file"]')).toHaveLength(0);
@@ -904,7 +922,11 @@ describe('sections', () => {
     fireEvent.click(gridRow(c, 1));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('Only one');
-    expect(within(dialog).getByTestId('truncated-list-notice').textContent).toContain('This list is incomplete');
+    // The shared grid's own notice (task 023c) replaces the SPA's: singular noun for one row, and it is the only notice.
+    expect(within(dialog).getByTestId('datagrid-truncated-notice').textContent).toContain(
+      'This list is incomplete: only 1 document could be shown'
+    );
+    expect(within(dialog).queryByTestId('truncated-list-notice')).toBeNull();
   });
 
   it('says a rollup failed instead of showing an empty list', async () => {
@@ -975,6 +997,170 @@ describe('option-set labels', () => {
       expect(text).not.toBe(rawText);
     }
     expect(within(dialog).getByTestId('record-detail-fields').textContent).not.toMatch(/\b100000\d{3}\b/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R4 task 031 (FR-18) — the Information fields task 030 verified live and the owner approved
+// ---------------------------------------------------------------------------
+
+describe('Information fields (R4 task 031, FR-18)', () => {
+  // A lookup as the module fetch serialises it (FetchService.ProjectEntity, System.Text.Json Web defaults): an object with the
+  // id. `name` is null here on purpose, so the only source of the name is `@formattedValues` (the server's display value).
+  const lookup = (id: string, logicalName: string) => ({
+    id,
+    logicalName,
+    name: null,
+    keyAttributes: [],
+    rowVersion: null,
+  });
+  const CONTACT_A = '11111111-2222-4333-8444-555555555551';
+  const CONTACT_B = '11111111-2222-4333-8444-555555555552';
+  const PRACTICE = '11111111-2222-4333-8444-555555555553';
+  const MATTER = '11111111-2222-4333-8444-555555555554';
+  const MATTER_TYPE = '11111111-2222-4333-8444-555555555555';
+
+  const INFO_CASES = [
+    {
+      entity: 'sprk_matter',
+      raw: {
+        createdon: '2026-01-15T09:30:00Z',
+        sprk_practicearea: lookup(PRACTICE, 'sprk_practicearea_ref'),
+        sprk_assignedattorney1: lookup(CONTACT_A, 'contact'),
+        sprk_assignedparalegal1: lookup(CONTACT_B, 'contact'),
+        sprk_matterdescription: 'Defend the claim.\nPhase one: discovery.',
+        // Owner 2026-11-23: the already-allowed matter type and last-modified date are shown too.
+        sprk_mattertype: lookup(MATTER_TYPE, 'sprk_mattertype_ref'),
+        modifiedon: '2026-03-02T10:00:00Z',
+      },
+      formatted: {
+        createdon: '1/15/2026',
+        sprk_mattertype: 'Litigation',
+        sprk_practicearea: 'Employment',
+        sprk_assignedattorney1: 'Avery Attorney',
+        sprk_assignedparalegal1: 'Parker Paralegal',
+        modifiedon: '3/2/2026',
+      },
+      shown: [
+        ['createdon', 'Open date', '1/15/2026'],
+        ['sprk_mattertype', 'Matter type', 'Litigation'],
+        ['sprk_practicearea', 'Practice area', 'Employment'],
+        ['sprk_assignedattorney1', 'Assigned attorney', 'Avery Attorney'],
+        ['sprk_assignedparalegal1', 'Assigned paralegal', 'Parker Paralegal'],
+        ['sprk_matterdescription', 'Description', 'Defend the claim.\nPhase one: discovery.'],
+        ['modifiedon', 'Last modified', '3/2/2026'],
+      ],
+    },
+    {
+      entity: 'sprk_project',
+      raw: {
+        sprk_practicearea: lookup(PRACTICE, 'sprk_practicearea_ref'),
+        sprk_assignedattorney1: lookup(CONTACT_A, 'contact'),
+        sprk_assignedparalegal1: lookup(CONTACT_B, 'contact'),
+        sprk_projectdescription: 'Due diligence for the acquisition.',
+      },
+      formatted: {
+        sprk_practicearea: 'Corporate',
+        sprk_assignedattorney1: 'Avery Attorney',
+        sprk_assignedparalegal1: 'Parker Paralegal',
+      },
+      shown: [
+        ['sprk_practicearea', 'Practice area', 'Corporate'],
+        ['sprk_assignedattorney1', 'Assigned attorney', 'Avery Attorney'],
+        ['sprk_assignedparalegal1', 'Assigned paralegal', 'Parker Paralegal'],
+        ['sprk_projectdescription', 'Description', 'Due diligence for the acquisition.'],
+      ],
+    },
+    {
+      entity: 'sprk_workassignment',
+      raw: {
+        sprk_regardingmatter: lookup(MATTER, 'sprk_matter'),
+        sprk_assignedto: lookup(CONTACT_A, 'contact'),
+        sprk_description: 'Review the supplier contracts.',
+        sprk_mattertype: lookup(MATTER_TYPE, 'sprk_mattertype_ref'),
+      },
+      formatted: {
+        sprk_regardingmatter: 'Acme v. Contoso',
+        sprk_assignedto: 'Avery Attorney',
+        sprk_mattertype: 'Litigation',
+      },
+      shown: [
+        ['sprk_regardingmatter', 'Matter', 'Acme v. Contoso'],
+        ['sprk_mattertype', 'Matter type', 'Litigation'],
+        ['sprk_assignedto', 'Assigned to', 'Avery Attorney'],
+        ['sprk_description', 'Description', 'Review the supplier contracts.'],
+      ],
+    },
+  ] as const;
+
+  /** The detail read's FetchXML, as the SPA sent it. */
+  const detailFetchXmlOf = (entity: string): string | undefined =>
+    bffApiCall.mock.calls
+      .filter(call => String(call[0]).endsWith('/api/dataverse/fetch'))
+      .map(call => JSON.parse(String((call[1] as RequestInit).body)) as { entityName: string; fetchXml: string })
+      .find(
+        b => b.entityName === entity && b.fetchXml.includes(`attribute="${caseOf(entity).idAttribute}" operator="eq"`)
+      )?.fetchXml;
+
+  it.each(INFO_CASES)('$entity: reads each new column and shows it, lookups by their formatted name', async ic => {
+    const c = caseOf(ic.entity);
+    installDetailRead(ic.entity, id => ({
+      ...detailRow(c, id),
+      ...ic.raw,
+      '@formattedValues': ic.formatted,
+    }));
+    renderWidget(c.Body);
+    fireEvent.click(gridRow(c, 1));
+    const dialog = await screen.findByRole('dialog');
+    const fields = await within(dialog).findByTestId('record-detail-fields');
+
+    // The read asks for every new column (the BFF allow-list admits them: ExternalModuleColumnAllowListTests section 8).
+    const fetchXml = detailFetchXmlOf(ic.entity);
+    for (const [attribute] of ic.shown) expect(fetchXml).toContain(`<attribute name="${attribute}"/>`);
+
+    for (const [attribute, label, text] of ic.shown) {
+      const value = within(dialog).getByTestId(`record-detail-field-${attribute}`);
+      expect(value.textContent).toBe(text);
+      // The row's label is the <dt> right before its value.
+      expect(value.previousElementSibling?.textContent).toBe(label);
+    }
+    // A lookup never shows its id.
+    for (const id of [CONTACT_A, CONTACT_B, PRACTICE, MATTER]) expect(fields.textContent).not.toContain(id);
+  });
+
+  it.each(INFO_CASES)(
+    '$entity: a lookup with no formatted name and no name shows the em dash, never its GUID',
+    async ic => {
+      const c = caseOf(ic.entity);
+      // The new columns come back raw only: lookups carry an id and a null name, and there is no display value at all.
+      installDetailRead(ic.entity, id => ({ ...detailRow(c, id), ...ic.raw }));
+      renderWidget(c.Body);
+      fireEvent.click(gridRow(c, 1));
+      const dialog = await screen.findByRole('dialog');
+      const fields = await within(dialog).findByTestId('record-detail-fields');
+
+      for (const [attribute] of ic.shown) {
+        const raw = (ic.raw as Record<string, unknown>)[attribute];
+        if (raw && typeof raw === 'object') {
+          expect(within(dialog).getByTestId(`record-detail-field-${attribute}`).textContent).toBe('—');
+        }
+      }
+      for (const id of [CONTACT_A, CONTACT_B, PRACTICE, MATTER]) expect(fields.textContent).not.toContain(id);
+    }
+  );
+
+  it.each(INFO_CASES)('$entity: a record with none of the new columns set shows the em dash for each', async ic => {
+    const c = caseOf(ic.entity);
+    // Dataverse leaves a null column out of the row entirely.
+    installDetailRead(ic.entity, id => detailRow(c, id));
+    renderWidget(c.Body);
+    fireEvent.click(gridRow(c, 1));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('record-detail-fields');
+
+    for (const [attribute] of ic.shown) {
+      expect(within(dialog).getByTestId(`record-detail-field-${attribute}`).textContent).toBe('—');
+    }
   });
 });
 
@@ -1067,7 +1253,7 @@ describe('FR-01 template sections', () => {
     sprk_project: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
     sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
     sprk_workassignment: { left: ['information', 'documents'], right: ['messages', 'tasksEvents'] },
-    sprk_invoice: { left: ['information', 'files'], right: ['messages'] },
+    sprk_invoice: { left: ['information', 'outcome', 'files'], right: ['messages'] },
     sprk_servicerequest: { left: ['information', 'documents'], right: ['messages'] },
     sprk_document: { left: ['information', 'preview'], right: [] },
   };
@@ -1080,13 +1266,16 @@ describe('FR-01 template sections', () => {
   it.each(CASES.map(c => [c.entityName, c] as const))(
     '%s: the FR-01 left and right sections, in order',
     async (_e, c) => {
+      // The invoice's Outcome section is shown to a firm member only (spa-r4 F1), so this caller is one.
+      if (c.entityName === 'sprk_invoice') mocks.firms = [{ firmId: guid(500), name: 'Firm A' }];
       renderWidget(c.Body);
       fireEvent.click(gridRow(c, 1));
       const dialog = await screen.findByRole('dialog');
       const left = await within(dialog).findByTestId('record-template-left');
       const want = LAYOUT[c.entityName];
 
-      expect(sectionIds(left)).toEqual(want.left);
+      // `/me` arrives after the record, so the Outcome section appears once the caller context is in.
+      await waitFor(() => expect(sectionIds(left)).toEqual(want.left));
       if (want.right.length === 0) {
         // Document: no right column at all; the left one is full width.
         expect(within(dialog).queryByTestId('record-template-right')).toBeNull();
@@ -1101,6 +1290,19 @@ describe('FR-01 template sections', () => {
       }
     }
   );
+
+  it('sprk_invoice: a caller with no firm (a workforce user, a client-side collaborator) gets no Outcome section and no outcome call', async () => {
+    const c = caseOf('sprk_invoice');
+    mocks.firms = [];
+    renderWidget(c.Body);
+    fireEvent.click(gridRow(c, 1));
+    const dialog = await screen.findByRole('dialog');
+    const left = await within(dialog).findByTestId('record-template-left');
+    // Wait for the reads this opening makes (`/me` among them), then assert the absence.
+    await waitFor(() => expect(bffApiCall.mock.calls.some(call => call[0] === '/api/v1/external/me')).toBe(true));
+    await waitFor(() => expect(sectionIds(left)).toEqual(['information', 'files']));
+    expect(bffApiCall.mock.calls.some(call => String(call[0]).endsWith('/outcome'))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ import {
 import { DismissRegular, SearchRegular } from '@fluentui/react-icons';
 import { LookupField } from '../../LookupField/LookupField';
 import type { ILookupItem } from '../../../types/LookupTypes';
+import { closestDialogOrSelf, useFocusReturn } from '../../../utils/focusReturn';
 import {
   dateOrderMessage,
   fieldLabel,
@@ -76,6 +77,18 @@ interface FieldProps {
   action: DecisionAction;
 }
 
+/**
+ * A Person candidate's second line is its email (task 211, #3062), so same-name contacts can be told apart. A host that already
+ * names the email in `name` (the Console's inline search: "Name (email)") gets no second line, and a candidate with no email keeps
+ * none. A host that sets its own `secondaryText` keeps it.
+ */
+function withEmailLine(item: ILookupItem): ILookupItem {
+  if (item.secondaryText) return item;
+  const email = item.email?.trim();
+  if (!email || item.name.toLowerCase().includes(email.toLowerCase())) return item;
+  return { ...item, secondaryText: email };
+}
+
 const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
   const { draft, update, lookup, openLookup, item, locked } = useDecisionItem();
   const styles = useStyles();
@@ -87,7 +100,9 @@ const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
   const search = React.useCallback(
     (query: string) =>
       lookup
-        ? lookup({ kind, entity: parameter.lookupEntity, parameterCode: parameter.code, query })
+        ? lookup({ kind, entity: parameter.lookupEntity, parameterCode: parameter.code, query }).then(found =>
+            kind === 'Person' ? found.map(withEmailLine) : found
+          )
         : Promise.resolve([]),
     [lookup, kind, parameter.lookupEntity, parameter.code]
   );
@@ -107,6 +122,13 @@ const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
       mounted.current = false;
     };
   }, []);
+  // Focus return (task 200): the platform lookup pane leaves focus on <body> or on the link behind the dialog, so once
+  // it settles (pick, cancel or failure) focus goes back to the field's input, found after the re-render.
+  const paneFieldRef = React.useRef<HTMLDivElement>(null);
+  const returnFocus = useFocusReturn({
+    getRoot: () => paneFieldRef.current,
+    getRegion: () => closestDialogOrSelf(paneFieldRef.current),
+  });
   const openPane = React.useCallback(async () => {
     if (!openLookup || !paneEntity || picking.current) return;
     picking.current = true;
@@ -114,15 +136,19 @@ const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
     try {
       const picked = await openLookup({ kind, entity: paneEntity, parameterCode: parameter.code });
       // Cancelling (null) changes nothing; the pick fills the field exactly as the inline pick does.
-      if (picked?.id) update(d => withLookup(d, scope, parameter.code, { id: picked.id, name: picked.name }));
+      if (picked?.id)
+        update(d =>
+          withLookup(d, scope, parameter.code, { id: picked.id, name: picked.name, secondaryText: picked.email })
+        );
       // eslint-disable-next-line no-restricted-syntax -- a failed pane is a cancel: the field is unchanged and can be retried; the navigation adapter logs the failure
     } catch {
       // A pane that failed is treated as a cancel: the field is unchanged and can be tried again.
     } finally {
       picking.current = false;
       if (mounted.current) setPaneOpen(false);
+      returnFocus(() => paneFieldRef.current?.querySelector<HTMLElement>('input'));
     }
-  }, [openLookup, paneEntity, kind, parameter.code, update, scope]);
+  }, [openLookup, paneEntity, kind, parameter.code, update, scope, returnFocus]);
 
   // D-18: one candidate is pre-selected as a starting value; several are left for the user to pick.
   const preselected = React.useRef(false);
@@ -154,7 +180,7 @@ const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
 
   if (usePane) {
     return (
-      <div data-testid={`field-${parameter.code}`}>
+      <div data-testid={`field-${parameter.code}`} ref={paneFieldRef}>
         <Field label={parameter.label} required={parameter.required} hint={parameter.hint ?? undefined}>
           <Input
             readOnly
@@ -217,6 +243,10 @@ const LookupParameter: React.FC<FieldProps> = ({ parameter, scope }) => {
         onSearch={search}
         openOnFocus
         placeholder={`Search ${parameter.label.toLowerCase()}`}
+        // The host's optional seams (the MCP widget's search): a minimum length it will search, and the words for a failed search.
+        minSearchLength={lookup.minChars}
+        shortQueryHint={lookup.minChars && lookup.minChars > 1 ? `Type at least ${lookup.minChars} letters` : undefined}
+        searchErrorText={lookup.failureText}
       />
       {parameter.hint ? <Caption1 className={styles.prefilled}>{parameter.hint}</Caption1> : null}
     </div>

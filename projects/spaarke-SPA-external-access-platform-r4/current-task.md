@@ -1,32 +1,32 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-17 (task 016: dev SPA deployed, owner E2E pending)
+> **Last Updated**: 2026-11-26 ~19:00Z (task 043 done, PR open)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | **016** Event forms deploy + owner E2E, `tasks/016-event-forms-deploy-e2e.poml`. In progress (STANDARD, prescriptive) |
-| **Step** | Step 3: owner retest. Steps 1–2 done: dev SPA deployed from master `ed3a5c2752` (run 44153057447). Retest found a 500 on typed event create (D-21 #2892); fix PR #2894 merged as `08161cfb0e`; dev BFF `326781c50f` live 22:03Z with the fix; owner retest of items 1–6 next |
-| **Status** | 015 ✅ done: PR #2886 squash-merged to master as `242696586f` (CI 32 pass / 0 fail). Notes: `notes/task-015-notes.md` |
-| **Next Action** | Record the owner's retest results in `notes/task-016-notes.md` (table of 8 checks); file findings via /project-defer-issue-tracking or a follow-up task; then mark 016 done. SPA rollback = rerun deploy-external-spa.yml (dev) on `c1eb6e4a8e` |
+| **Active** | **Task 043 DONE** (FR-28 #2269), PR open — see In flight. Next task per TASK-INDEX after the owner's go. Full record: `notes/task-043-notes.md`. |
+| **In flight** | Task 043 PR #3267 (pushed; merge only on the owner's go). UAC APPROVED (uac-r2 2026-11-26); its note 1 fixed in 043 (sign-in Forbidden bind/create → 403 create_unavailable), note 2 = comment; #3264 narrowed to the resolver catch arms. After merge: BFF deploy via uac-r2 (owner go per SHA), then SPA deploy (owner's exact-SHA go). |
+| **Next action** | Owner: merge go for the 043 PR; then request the dev BFF deploy through uac-r2 and an SPA deploy SHA go. |
 
-## Task 015 outcome (for 016's E2E)
-- Add event: Event Type required (options = `creatableEventTypes`), Due Date required by type, Priority, Assigned To ("Me" first), Description. Add event hidden when no type is offered.
-- Event record: row opens a child record from row data; deep link `?record=event:{id}` (token amended from `sprk_event:`).
-- Edit / Change status per `canEdit` / `canChangeStatus` / `allowedStatuses`; Delete (creator only).
-- Known limits: Edit can't mark Due Date required (server 400 shown); multi-parent events: one parent's assignees (400 shown), Copy link may open not-found; truncated parent list → not-found on re-read; 403 then failed re-read replaces the page.
+## Live on dev
+- **BFF:** `d307d67e36` LIVE since ~18:00Z (uac-r2, owner's go); 30-min gate PASSED 18:31Z. Rollback `140c01219a`. Task 042's BFF part live since `6a2a569ac9`. Task 043 NOT deployed (not merged).
+- **SPA:** master `24d53fb333` LIVE since 2026-11-26 ~15:50Z. Rollback tag `external-spa-dev-rollback-0267ee64a2`. Dispatch SPA deploys from tag `external-spa-dev-<sha>` to build exactly the approved SHA; check the run's headSha.
 
-## Live state
-- **Dev BFF** `326781c50f` (uac-r2 deploy, live since 2026-11-17T22:03Z): live `e46b6b453b` + master `08161cfb0e` (#2894 D-21 fix) + #2884. Rollback = `e46b6b453b`. uac-r2 asks spa-r4 before any restart.
-- **Dev SPA** master `ed3a5c2752` (015 included; deployed 2026-11-17 ~18:56Z, run 44153057447). Rollback = redeploy `c1eb6e4a8e` (runs against the same BFF). Roll back to `04dbd8df05` only together with BFF `5a9b687a0b`.
+## Owner questions open
+- Track the raw filing-reference footer seen in an older PRJ-000046 system email?
+- Track the residual export-hardening gaps privately?
+- Docx preview as an Idea?
+- "The client is reviewing this invoice." beyond the Information field?
+- `useHostRowSource` row in `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
 
-## Coordination
-- uac-r2 (session `uac-r2`) reviews BFF PRs as a gate and deploys the dev BFF. The owner gives the merge go each time. Peer messages are not owner approval.
+## Filed
+- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265.
 
-## Open items
-- D-13 #2800, D-14 #2809, D-15 #2810, D-16 #2823; D-19 #2854, D-20 #2860.
-- Older owner questions: D-1 #2686, D-2 #2687, D-4 #2693, #2786 backfill.
-- Phase 2 (020/022/023/024/028) still open.
-- CI: office-scope legs sit at their 20-min cap (known #1474/#1718/#2767). Re-run on a cancel; not ours.
+## Housekeeping
+- Task 043 publish worktrees removed. PR #3267 open; portfolio synced (35/46).
+
+## Merge trap (seen 2026-11-22, again 2026-11-25)
+Master holds older squashes of this project's notes. On a master merge, keep the branch's copies of `projects/spaarke-SPA-external-access-platform-r4/**` (`git checkout --ours`). After a squash merge of this branch's PR, the next master merge conflicts on the same source lines; take ours only after checking that master's only commit to those files is that squash.

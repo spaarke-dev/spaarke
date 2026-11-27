@@ -185,7 +185,7 @@ public static class DecisionActionCatalog
                     LookupEntity: "sprk_organization"),
             ],
             [
-                "Sends the message above to the recipient",
+                "Sends the message to the recipient",
                 "Records the inquiry against the matter",
                 "The item stays open until the budget is revised or the variance approved",
             ],
@@ -196,7 +196,7 @@ public static class DecisionActionCatalog
         new("revise-budget", "Revise budget", DecisionLane.Decide, IsNextStep: false, WorkType: "fund",
             [
                 new("budget", "Budget to revise", DecisionParameterKind.Lookup, Required: true,
-                    Hint: "Pre-selected when the matter has one budget; the user picks one when it has several (D-18)",
+                    Hint: "Chosen automatically when the matter has one budget; pick the budget to revise when it has several.",
                     LookupEntity: "sprk_budget"),
                 new("amount", "New budget", DecisionParameterKind.Money, Required: true),
                 new("reason", "Reason for revision", DecisionParameterKind.TextArea, Required: true),
@@ -262,7 +262,7 @@ public static class DecisionActionCatalog
                     Hint: "Emails the person the task, and notifies them in Spaarke", DefaultValue: "true"),
             ],
             [
-                "Creates a task (an event of type Task) linked to the record, assigned to the person above, when the decision is recorded",
+                "Creates a task (an event of type Task) linked to the record, assigned to the person you choose, when the decision is recorded",
                 "With Send email notification on, emails the person the task and notifies them in Spaarke",
             ],
             Excludes: [],
@@ -292,14 +292,14 @@ public static class DecisionActionCatalog
                 new("assignee", "Reassign to", DecisionParameterKind.Person, Required: true),
                 new("note", "Note to them", DecisionParameterKind.TextArea, Required: false),
             ],
-            ["Assigns the item to the person above"],
+            ["Assigns the item to the person you choose"],
             Excludes: [],
             DecisionRecordClass.Routine)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
 
         new("send-reminder", "Send a reminder", DecisionLane.Do, IsNextStep: false, WorkType: null,
             MessageParameters,
-            ["Sends the message above to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
+            ["Sends the message to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), ResolvesSignal = false, SendsMessage = true, Composer = EmailComposer },
@@ -355,7 +355,7 @@ public static class DecisionActionCatalog
 
         new("send-email", "Send Notification Email", PlanLane: null, IsNextStep: true, WorkType: null,
             MessageParameters,
-            ["Sends the message above when the decision is recorded"],
+            ["Sends the message when the decision is recorded"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), SendsMessage = true, Composer = EmailComposer },
@@ -623,14 +623,14 @@ public static class DecisionActionCatalog
 
         new("pin-procedure", "Pin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Applies the Procedure to the record at the version above"],
+            ["Applies the Procedure to the record at the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },
 
         new("unpin-procedure", "Unpin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Removes the record's pin of the Procedure to the version above"],
+            ["Removes the record's pin of the Procedure to the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },

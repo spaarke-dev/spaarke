@@ -105,9 +105,12 @@ import {
  * from `defaultInvoiceMarking`; `validateInvoiceMarking` always gets the attachments).
  *
  * The core record starts as the record the email is already filed to ({@link InvoiceViewProps.filedRecord}, the Save
- * tab's "Filed to"): the server files the email under the chosen record, and refuses a record other than the one it is
- * filed under (contract §6 `document_core_record_mismatch`), so the view names the filed record when the user picks
- * another. An email that is not filed gets the Save picker's suggested-record cards (`fetchRelatedCandidates`).
+ * tab's "Filed to"). An email that is not filed gets the Save picker's suggested-record cards (`fetchRelatedCandidates`).
+ * That record is the NEWEST saved `.eml` copy's, while the server judges the email's communication (contract §6
+ * `document_core_record_mismatch`); an email saved twice to different records has two answers (task 135, seen on dev
+ * 2026-11-23). So the view only states the saved copy's record as a fact, never which record the server will accept,
+ * and a correction (whose record is fixed) shows nothing. The server's refusal is the one answer: its `filedUnder`
+ * names the record it judged, and a new invoice offers "Use {name}".
  *
  * An email that was already submitted says so at the top ({@link InvoiceViewProps.loadPreviousSubmission}, contract §11,
  * ebilling 095a): when, as what tracking number and by whom, and where it stands. One still being processed is followed
@@ -150,9 +153,10 @@ export interface InvoiceViewProps {
    */
   onBusyChange?: (busy: boolean) => void;
   /**
-   * The Matter, Project or Work Assignment the open email is already filed to ({@link invoiceFiledRecord} of the pane's
-   * email identity). Seeds the core record until the user picks one. Null or absent: not filed, not known yet, or filed
-   * to another kind of record.
+   * The Matter, Project or Work Assignment that the NEWEST saved copy of the open email is filed to
+   * ({@link invoiceFiledRecord} of the pane's email identity). It is not necessarily the record the server judges (the
+   * email's communication; task 135), so it only seeds the core record until the user picks one and is stated as a fact
+   * about the saved copy. Null or absent: not saved, not known yet, or filed to another kind of record.
    */
   filedRecord?: EntitySearchResult | null;
   /** The open email's latest submission (contract §11), read once when the view opens. Absent → nothing is shown. */
@@ -539,8 +543,10 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
       setFirmsReload(n => n + 1);
     }
     // A pending access pass is said by the panel itself (with its Retry); anything else is the server's own sentence.
-    const notice =
-      result.accessState === 'pending' ? null : (result.notice ?? `${firm.name} is on this record.`);
+    const notice = result.accessState === 'pending' ? null : (result.notice ?? `${firm.name} is on this record.`);
+    // Keep the panel mounted through the list update: added from the Firm field, it would otherwise go away the moment
+    // the record lists a firm, taking a pending add's Retry with it. A finished add closes it right after (`onClose`).
+    setAddFirmOpen(true);
     setAddedFirmNotice(notice);
     if (notice) announce(notice);
   };
@@ -621,6 +627,14 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
   const poTooLong = poNumber.trim().length > PO_NUMBER_MAX;
   const succeeded = outcome?.kind === 'success';
   const locked = submitting || succeeded;
+  /** The pane can add a firm to the chosen record (095g wired, a core record chosen). */
+  const firmLookupPossible = Boolean(
+    listLawFirms && addFirmToRecord && coreRecord && isCoreRecordType(coreRecord.entityType)
+  );
+  /** The chosen record's firms are listed, for this record, and there are none. */
+  const noFirmsListed = firms.status === 'ready' && firmsFor === firmsKey && firms.firms.length === 0;
+  /** The firm search stands in for the Firm field (owner UAT 2026-11-18). */
+  const firmLookupAvailable = firmLookupPossible && noFirmsListed && !locked;
   // Running, or showing the result of a submission the server accepted (it carries the tracking number).
   const busy = submitting || outcome?.kind === 'success' || outcome?.kind === 'ended';
   // While busy, the choices that decide which form shows (new or existing, the invoice, correction) are locked, so the
@@ -1126,7 +1140,19 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
       );
     }
     if (firms.firms.length === 0) {
-      // Nothing can be submitted for this record until a firm is added to it in Spaarke: say how, and link to the record.
+      // The firm search IS the Firm field (owner UAT 2026-11-18): `renderAddFirm` renders it, labelled "Firm".
+      if (firmLookupAvailable) return null;
+      // While a submission is running or done, the field stays put, read-only.
+      if (firmLookupPossible) {
+        return (
+          <Field label="Firm" required>
+            <Select disabled value="">
+              <option value="">Choose a firm</option>
+            </Select>
+          </Field>
+        );
+      }
+      // No firm search in this host: nothing can be submitted until a firm is added in Spaarke. Say how, and link to it.
       return (
         <>
           <Field label="Firm" required validationState="warning" validationMessage={NO_FIRM_LINKED_MESSAGE}>
@@ -1192,7 +1218,8 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
             <MessageBarBody>{addedFirmNotice}</MessageBarBody>
           </MessageBar>
         )}
-        {listedCount !== null && !addFirmOpen && (
+        {/* With no firm on the record the search below is the Firm field itself; the button is for a second firm. */}
+        {listedCount !== null && listedCount > 0 && !addFirmOpen && (
           <div>
             <Button
               appearance="transparent"
@@ -1208,12 +1235,15 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
               }}
               data-testid="invoice-add-firm"
             >
-              {listedCount === 0 ? 'Add a firm to this record' : 'Add another firm'}
+              Add another firm
             </Button>
           </div>
         )}
-        {addFirmOpen && !locked && (
+        {/* One slot for both forms: a pending add keeps the same panel (and its Retry) through the reload that lists
+            the new firm, when it stops being the Firm field. */}
+        {(addFirmOpen || firmLookupAvailable) && !locked && (
           <AddFirmPanel
+            asFirmField={firmLookupAvailable && !addFirmOpen}
             target={target}
             listLawFirms={listLawFirms}
             addFirmToRecord={addFirmToRecord}
@@ -1254,11 +1284,6 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
       <Text size={200} className={styles.note}>
         {"A correction keeps the original invoice's firm, record and firm invoice number."}
       </Text>
-      {filedRecord && !sameRecordId(filedRecord.id, c.coreRecord.entityId) && (
-        <Text size={200} className={styles.note} data-testid="invoice-filed-record-note">
-          {`This email is filed to ${filedRecord.displayInfo ? `${filedRecord.displayInfo} ` : ''}${filedRecord.name} in Spaarke, but this invoice is for ${c.coreRecord.name}. Spaarke accepts a correction only from an email filed to the invoice's record.`}
-        </Text>
-      )}
       {c.firm === null && (
         <>
           <Text size={200} className={styles.note} role="status" data-testid="invoice-correction-no-firm">
@@ -1397,10 +1422,11 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
           defaultType={filedRecord && isCoreRecordType(filedRecord.entityType) ? filedRecord.entityType : 'Matter'}
           disabled={locked}
         />
-        {/* Not while the Firm field's "No firm is linked" message is showing: its link opens this same record. */}
+        {/* Not while the Firm field's "No firm is linked" message is showing (no firm search here): its link opens this
+            same record. */}
         {coreRecord &&
           isCoreRecordType(coreRecord.entityType) &&
-          !(firms.status === 'ready' && firms.firms.length === 0 && firmsFor === firmsKey) &&
+          !(noFirmsListed && !firmLookupPossible) &&
           renderOpenInSpaarke(
             coreRecord.logicalName || LOGICAL_NAME_BY_CORE_TYPE[coreRecord.entityType],
             coreRecord.id,
@@ -1409,8 +1435,8 @@ export const InvoiceView: React.FC<InvoiceViewProps> = ({
         {filedRecord && coreRecord && (
           <Text size={200} className={styles.note} data-testid="invoice-filed-record-note">
             {sameRecordId(coreRecord.id, filedRecord.id)
-              ? 'This email is filed to this record in Spaarke.'
-              : `This email is filed to ${filedRecord.displayInfo ? `${filedRecord.displayInfo} ` : ''}${filedRecord.name} in Spaarke, so its invoice can only be submitted to that record.`}
+              ? 'A saved copy of this email is filed to this record in Spaarke.'
+              : `A saved copy of this email is filed to ${filedRecord.displayInfo ? `${filedRecord.displayInfo} ` : ''}${filedRecord.name} in Spaarke.`}
           </Text>
         )}
       </div>

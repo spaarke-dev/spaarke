@@ -45,6 +45,7 @@ import { FileUploadZone } from '../FileUpload/FileUploadZone';
 import { UploadedFileList } from '../FileUpload/UploadedFileList';
 import type { IUploadedFile, IFileValidationError } from '../FileUpload/fileUploadTypes';
 import { cleanGuid } from '../../utils/guid';
+import { closestDialogOrSelf, useFocusReturn } from '../../utils/focusReturn';
 import type { ILookupItem } from '../../types/LookupTypes';
 
 import type { ICreateRecordWizardProps, FollowOnActionId, AssociationResult } from './types';
@@ -62,6 +63,7 @@ import {
   CreateEventFollowOnStep,
   SendEmailFollowOnStep,
 } from '../WizardFollowOns';
+import { holdComposedEmailUploadsDuring, useDiscardComposedEmailUploadsOnClose } from '../EmailComposer/uploadDiscard';
 import type { FollowOnCardConfig, WorkAssignmentPriorityValue } from '../WizardFollowOns';
 import { EMPTY_COMPOSED_EMAIL, isComposedEmailReady, joinRecipientAddresses } from '../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../EmailComposer/composeOnlySend';
@@ -326,6 +328,9 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
   createEventAssignedToNameRef.current = createEventAssignedToName;
   const emailRef = React.useRef(email);
   emailRef.current = email;
+  // Task 220 (#2813): when the wizard closes (with or without Finish), delete the files the Send Email step uploaded that
+  // no sent email references. On close, never on reopen (the reopen resets the email).
+  useDiscardComposedEmailUploadsOnClose(open, emailRef);
   const selectedActionsRef = React.useRef(selectedActions);
   selectedActionsRef.current = selectedActions;
   const fileStateRef = React.useRef(fileState);
@@ -583,6 +588,14 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
   const handleClearErrors = React.useCallback(() => fileDispatch({ type: 'CLEAR_VALIDATION_ERRORS' }), []);
 
   // -- Existing-record picker (task 040) --------------------------------------
+  // Focus return (task 200): the platform lookup pane leaves focus on <body> or on the link behind the dialog, and the
+  // Select button is disabled while it is open (then replaced by Clear after a pick), so once the lookup settles focus
+  // goes to the one button the row renders, found after the re-render.
+  const existingRecordRowRef = React.useRef<HTMLDivElement>(null);
+  const returnFocus = useFocusReturn({
+    getRoot: () => existingRecordRowRef.current,
+    getRegion: () => closestDialogOrSelf(existingRecordRowRef.current),
+  });
   const handleSelectExistingRecord = React.useCallback(async () => {
     const picker = config.existingRecordPicker;
     if (!picker) return;
@@ -615,8 +628,9 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       );
     } finally {
       setExistingRecordLookupPending(false);
+      returnFocus(() => existingRecordRowRef.current?.querySelector<HTMLElement>('button'));
     }
-  }, [config.existingRecordPicker]);
+  }, [config.existingRecordPicker, returnFocus]);
 
   const handleClearExistingRecord = React.useCallback(() => {
     setExistingRecordLookupError(null);
@@ -721,7 +735,7 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
 
           {/* Existing-record picker (task 040) — opt-in via config.existingRecordPicker */}
           {config.existingRecordPicker && fileState.uploadedFiles.length === 0 && (
-            <div className={styles.existingRecordRow}>
+            <div className={styles.existingRecordRow} ref={existingRecordRowRef}>
               {existingRecordLookupError && (
                 <MessageBar intent="error" className={styles.errorBar}>
                   <MessageBarBody>{existingRecordLookupError}</MessageBarBody>
@@ -862,7 +876,9 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       ariaLabel={config.title}
       steps={stepConfigs}
       onClose={onClose}
-      onFinish={handleFinish}
+      // Task 220: the Send Email step's uploads are held from the first moment of Finish (record creation runs before
+      // the send), so closing during "Creating…" cannot delete what the send is about to carry.
+      onFinish={() => holdComposedEmailUploadsDuring(emailRef.current, handleFinish)}
       finishingLabel={config.finishingLabel ?? 'Creating\u2026'}
       finishLabel="Finish"
       {...(uiScale !== undefined ? { uiScale } : {})}

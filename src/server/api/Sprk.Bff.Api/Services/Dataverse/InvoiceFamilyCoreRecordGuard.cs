@@ -4,7 +4,7 @@
 //   (1) Existing — CoreAncestorResolver derives stamps from rows already written and refuses only two DIFFERENT records of
 //       one root type; an invoice naming both a matter and a project derives two stamps. TodoRegardingBuilder refuses a
 //       second regarding lookup on a to-do / event, but throws, knows only its own host tables and writes the pair with
-//       an optional record type. InvoiceReviewService.BuildInvoiceCreateFields writes the resolver fields for a matter only.
+//       an optional record type. (InvoiceReviewService.BuildInvoiceCreateFields, which wrote the resolver fields for a matter only, went with ebilling-r1 050a.)
 //   (2) Extension — the tables and record-type rules are reused (CoreAncestorResolver.StampColumnFor for the
 //       sprk_regarding{core} names, RegardingRecordType for the name / number / URL). CoreAncestorResolver itself cannot
 //       be the guard: it derives from a stored row, while FR-05 must refuse BEFORE the write (ADR-002, one owner).
@@ -61,6 +61,10 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// with <c>sprk_regardinginvoice</c> regards the invoice: its pair (<c>sprk_regardingrecordid</c> and the other four
 /// fields) describes the invoice, so the D-68 alternate key (firm, type, normalized value, record) never has an empty
 /// column. The invoice is never walked to its core record (that would name a record whose lookup is empty).</para>
+/// <para><b>Completeness (DEF-064, #2643).</b> Enforced by: <c>InvoiceFamilyCoreLookupWriterGuardTests</c> (ArchTests): every type that
+/// calls a deciding member of this class is on that test's roster and must keep calling one; every method that names a family table and
+/// one of these core lookups AND calls a Dataverse write must call a deciding member in that method, or be on the test's reviewed list
+/// with a reason. A new write path of a family row's core lookups calls the guard.</para>
 /// </remarks>
 public static class InvoiceFamilyCoreRecordGuard
 {

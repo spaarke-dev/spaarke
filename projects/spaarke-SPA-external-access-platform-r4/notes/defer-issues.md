@@ -17,6 +17,7 @@ marker with the issue number.
 | D-9 | 2026-11-11, task 006 review (F1, pre-existing, owner question) | ProjectPage offers creates the project list refused (workforce ceiling → 403) | Defect (user-visible) — **resolved in R4** (owner folded it in, 2026-11-11) | #2716 (closed) |
 | D-10 | 2026-11-11, task 006 | No server answer for the to-do PATCH right; status toggle hidden in the record view | Feature gap (BFF) | #2717 |
 | D-11 | 2026-11-11, task 006 review pass 2 (F2, out of scope) | Access-level label switch duplicated in five places | Maintainability | #2718 |
+| D-23 | 2026-11-20, wave 4 review (F2, out of task 022's scope) | Document preview and download each carry their own parent-order loop | Maintainability — fold into task 023 | #2928 |
 
 ## D-1 — External event create does not write the ADR-024 resolver fields
 
@@ -331,3 +332,192 @@ This under-lists, which fails closed.
 **Status.** Closed, not a defect (2026-11-17, ontology-r1; checked against the source). The Signals executors write through the child-records core, which runs `DataverseWriteItemMapper.MapWebApiPayloadAsync`; it matches each `@odata.bind` key to metadata case-insensitively (~305-333) and sends the metadata navigation name. The external create (D-21) posts directly without that mapper, which is why only it failed.
 
 **Where.** `Services/Signals/Actions/DecisionActionExecutors.cs` ~1509 (lowercase keys, mapped before the write).
+
+## D-23 — Document preview and download each carry their own parent-order loop (#2928)
+
+**Where.** `readDocumentFromParents` in `src/client/external-spa/src/components/record/sections/DocumentPreview.tsx` (task 022) mirrors `downloadDocumentFromParents` in `src/client/external-spa/src/components/DocumentLibrary.tsx`.
+
+**Why it matters.** A change to the parent rule in one copy only makes Preview and Download disagree on which parent serves the file.
+
+**Fix.** Task 023 hoists one `readFromParents(parents, read)` helper used by both (task 022 could not edit `DocumentLibrary.tsx`). **Done in task 023c** (2026-11-22): `readFromParents` in `DocumentLibrary.tsx`, used by `downloadDocumentFromParents` and `DocumentPreview`; the 023c PR closes #2928.
+
+## D-24 — Shared DataGrid: a failed FetchXML page load shows an empty list (#2939)
+
+**Where.** `src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx`: `useLazyLoad`'s `error` is never read (~:1149), so a failed row page renders "No records". Found by the task 023a implementer, 2026-11-22.
+
+**Why it matters.** Every grid on the FetchXML path (34 consumers) tells a user whose load failed that there are no records, with no retry prompt.
+
+**Fix.** Reuse task 023a's row-error banner for the FetchXML path, with a must-fire / must-not-fire test pair. It was kept out of 023a because it changes visible behaviour for every existing grid. Status: Open.
+
+## D-25 — Move the record Invoices section, Events list and invoice Files onto the shared grid seams (#2960)
+
+**What.** R4 task 023c put the external record Documents list on the shared DataGrid through the new host seams (rowSource, rowActions, truncateWithTooltip, rowNoun; task 023a). The record Invoices section, the Events list and the invoice Files list still use hand-rolled Fluent tables, so they lack column resize and ellipsis + tooltip, and each keeps its own width rules.
+
+**Why it matters.** Long names and summaries in those lists stay truncated with no way to read them, and columns overlap at narrow widths, the same faults #2490 fixed for Documents.
+
+**Fix.** One grid configuration per list (like config/external-record-documents.gridconfiguration.json plus its apply script and BFF id admission), rows from the existing record routes as rowSource, actions as rowActions. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2960 (board Type=Idea).
+
+## D-26 — Shared grid row actions do not name their row for screen readers (#2961)
+
+**What.** The shared DataGrid row-actions column (RowActionsCell.tsx, R4 task 023a) labels each button with the static action label. In the external Documents list every row has "Download", "Version history" and "Delete" buttons with the same accessible name. Before task 023c they were "Download <document name>".
+
+**Why it matters.** A screen-reader user moving by buttons, or reading the buttons list, hears N identical "Download, button" entries and cannot tell which document each acts on.
+
+**Fix.** Let DataGridRowAction take an optional ariaLabel(record) function (the tooltip keeps the short label); the Documents list passes "Download <name>". Additive, with a must-fire / must-not-fire test. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2961 (board Type=Bug).
+
+## D-27 — External Documents: Delete is offered to a workforce user whose role cannot delete documents (#2962)
+
+**What.** The external Documents list shows Delete on the caller's own rows when the list grants write (canCreate). For a workforce caller the server also applies the workforce role ceiling per privilege (WorkforceRoleCeilingGate), so a role with Create but not Delete on sprk_document gets a Delete that the server refuses.
+
+**Why it matters.** An offered action answers 403, which breaks the R4 rule that no action the UI offers may answer 403 (FR-07).
+
+**Fix.** The documents list answers a ceiling-aware canDelete beside canCreate; the SPA shows Delete only when it is true. Needs UAC review (uac-r2). Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2962 (board Type=Bug).
+
+## D-28 — The external record Documents grid configuration is not applied by the release or provisioning path (#2963)
+
+**What.** Since R4 task 023c the external record Documents list needs grid configuration 286be8b4-f96f-4d5a-b1d5-82fd83ca9693 in Dataverse. It is applied by scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1, which nothing runs automatically. Deploy-Release.ps1 already runs Apply-WorklistGridConfiguration.ps1 for the worklist grid, but not this one.
+
+**Why it matters.** In any environment where the row was not applied by hand (a newly provisioned customer), every record's Documents section shows a load error and no Upload.
+
+**Fix.** Add the apply + -Verify -RequireRow step to Deploy-Release.ps1 next to the worklist one, and to the customer provisioning run. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2963 (board Type=Bug).
+
+## D-29 — external-spa test suite: eight sign-in and Teams test files time out in a full run (#2964)
+
+**What.** In a full vitest run of src/client/external-spa, tests in invite-code, workforce-auth, workforce-home-auth, no-mock-identity, teams-home-auth, teams-real-msal, InvoiceSubmitPage and DocumentUploadPage.externalUpload intermittently fail after about 86 s. The same eight files pass 452/452 when run on their own. Seen twice on 2026-11-22 (R4 task 023c); not established whether it predates 023c. No CI workflow runs this suite (deploy-external-spa.yml only builds).
+
+**Why it matters.** A full local run is red for reasons unrelated to the change under test, so a real failure in those files can be dismissed as the known flake, and nothing in CI catches it.
+
+**Fix.** Find the slow shared setup (likely dynamic MSAL/app imports under worker contention): raise those files' timeout or isolate them (poolOptions / sequence), then add the suite to a CI job. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2964 (board Type=Bug).
+
+
+## D-30 — External SPA: move the remaining hand-rolled empty states onto the shared EmptyState (#2975)
+
+**What.** R4 task 024 (FR-17) moved the record lists (Documents, Events, Messages, Invoices, version history) onto the shared EmptyState from @spaarke/ui-components. Empty states outside FR-17's named files are still hand-rolled: OutsideCounselDashboard.tsx defines its own local EmptyState component (a copy of the shared one), and ContactsOrganizations.tsx, IssuedGrantsList.tsx, shell/NotificationBell.tsx, shell/QuickStartPane.tsx, shell/WidgetLibraryModal.tsx and shell/PortalWorkspaceShell.tsx each draw their own.
+
+**Why it matters.** The same "no items" state looks different from page to page in the external SPA, and some of these do not announce the state to assistive tech (no role="status"), so a screen-reader user is not told a list is empty. The local copy in OutsideCounselDashboard.tsx duplicates a shared component and drifts from it.
+
+**Fix.** Replace each with EmptyState (size compact for lists and panels), keeping wording and any action-conditional hint; delete the local copy and its emptyState* styles. Keep loading, error and truncated states as they are. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2975 (board Type=Idea).
+
+## D-31 — Shared DataGrid: column minimums cut short header labels at narrow widths (#3008)
+
+**What.** The shared DataGrid's column minimum is `max(80, 0.5 x configured width)`, applied to the border box. That leaves about 30px for the label once padding and the sort chevron are taken off. With the 128px row-actions column, or in a narrow container, every column sits at its minimum. In the external record Documents grid at 1000px, the headers read "Ty…"/"D…" and dates are cut. The fitting only started running with task 028's PR #3000, so every host now shows this squeeze at narrow widths.
+
+**Why it matters.** Users can't read the narrow columns' header names or dates without dragging them wider.
+
+**Fix.** Base the minimum on the header label (about label width + 56px). Give wide free-text columns a lower floor (e.g. 0.35 x width). Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3008 (board Type=Bug).
+
+## D-32 — External record Documents grid: empty band above the grid header (#3009)
+
+**What.** In the record modal, an empty rounded band is drawn above the Documents section's grid header (shared DataGrid with host row source). It was seen in the task 028 E2E on 2026-11-23. Not investigated yet. The likely cause is an empty toolbar or message wrapper rendered when the host turns the command bar off.
+
+**Why it matters.** It looks broken and wastes height in the record modal.
+
+**Fix.** Don't render the wrapper when it has no content, and add a test that nothing empty is drawn above the header. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3009 (board Type=Bug).
+
+## D-33 — FetchService comment says the client normalizes SDK values; it does not (#3010)
+
+**What.** The comment above `FetchService.ProjectEntity` (about lines 141-144) says `BffDataverseClient` normalizes SDK values. `BffDataverseClient.ts` (~:403) returns the JSON as is. So module-fetch rows carry option-set and Money values as `{ value: n, extensionData: null }`.
+
+**Why it matters.** The comment led task 020 to read bare numbers, which was the cause of the Review detail and closed-request Delete defects fixed in PR #3000. The next reader could repeat the mistake.
+
+**Fix.** Correct the comment and point it to `rawWholeNumberOf`. It's comment-only, so make it part of the next R4 BFF PR. Status: Done (task 031, 2026-11-23: the `ProjectEntity` remarks now state the wire shape and point to `rawWholeNumberOf`; its summary's wrong key name, `FormattedValues` for `@formattedValues`, is fixed too. The issue is closed by the main session). Issue: https://github.com/spaarke-dev/spaarke/issues/3010 (board Type=Bug).
+
+## D-34 — Shared DataGrid: CSV export writes option-set and nameless lookup cells as JSON (#3045)
+
+**What.** The shared DataGrid's export writes an option-set cell, and a lookup with no name, as raw JSON (`{"value":1,"extensionData":null}`). Module-fetch rows carry SDK objects; the grid shows the `@formattedValues` label, but `csvExport.ts`'s object fallback (~:80) stringifies the value. Task 033 fixed Money only (FR-20 scope); its render test pins the current behaviour.
+
+**Why it matters.** An exported status or type column holds JSON instead of the label the user sees.
+
+**Fix.** Extend the grid's `exportCellText` (added in task 033) to return the `@formattedValues` label, else the lookup name, for every column with one; update the pinned test. Needs the dataset-grid owners' OK. Status: **Done** (PR #3055, merged 2026-11-24 `8dd44cf528`: every cell exports the text it shows, dates as shown, export text hardening). Issue: https://github.com/spaarke-dev/spaarke/issues/3045 (board Type=Bug).
+
+## D-35 — Shared DataGrid: currency cells without a server label are always shown as USD (#3046)
+
+**What.** `renderCellValue`'s `currency` case (`DataGrid.tsx` ~:772-776) formats every amount that has no server label with `currency: 'USD'`. Since task 033 the CSV export reuses that text, so the "$" also reaches exported files.
+
+**Why it matters.** A euro or pound amount without a formatted label is shown and exported as dollars.
+
+**Fix.** Without a label, use the row's currency when known, else show the plain number. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3046 (board Type=Bug).
+
+## D-36 — Shared DataGrid: model-driven hosts may show option-set numbers (OData label annotations not read) (#3050)
+
+**What.** `formattedLabelOf` (`DataGrid.tsx` ~:728) reads labels only from `@formattedValues`. Rows from `XrmDataverseClient` carry `{column}@OData.Community.Display.V1.FormattedValue` annotations, which nothing in the DataGrid path maps, so under model-driven hosts an option set likely shows and exports its integer, and a `_x_value` lookup column may be empty. Found by the #3045 fix review (2026-11-24); medium confidence, not verified live.
+
+**Why it matters.** Model-driven grid users may see numbers instead of labels, in the cell and the export.
+
+**Fix.** Verify on a dev model-driven grid; if confirmed, read the annotation forms in `formattedLabelOf` with tests for both row shapes. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3050 (board Type=Bug).
+
+## D-37 — Shared DataGrid: Export to Excel ignores the on-screen sort (#3129)
+
+**What.** Found in the task 038 E2E (2026-11-25). The export writes rows in the order they were loaded, not the order the user sorted them on screen. On dev, Invoices sorted by Total Amount (Local) exported 10 rows in served order. The grid passes its loaded `records` to the command bar (`DataGrid.tsx` ~:1999). The export (`commandBar/CommandBar.tsx` `records`, ~:163 and ~:447, then `csvExport.ts` `exportCsv`) never sees the sort, which lives in DataGrid's `userSort` and Fluent's `sortState`.
+
+**Why it matters.** A user sorts by amount, exports, and gets a file in another order, so the export no longer matches what they saw.
+
+**Fix.** Pass the records sorted with the same `compare` the column uses (the active sort column and direction) to the command bar, or let the export take a sorted list. Add a test: the menu sort followed by export gives the sorted order. Needs the dataset-grid owners' OK (the shared export API). Effort: about half a day. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3129 (board Type=Bug).
+
+## D-38 — External SPA: three low-priority browser checks not run in task 038 (#3149)
+
+**What.** Three task 038 ui-test checks were not run on dev (2026-11-25). Each needs an owner-side change: (1) FR-19 with browser storage blocked (a Chrome site-data block for the portal; `services/gridSettingsStore.ts`, `widgets/useGridSettings.ts`); (2) FR-22, a thread message with a remote image does not load it (needs an internal email with a remote image filed to a portal thread; `components/detail/RecordMessages.tsx`); (3) the high-contrast theme (Windows contrast mode). The behaviour is covered by unit tests; only the live browser check is missing. The owner rated them low priority and closed 038 with them filed ("we can close these three issues (and these are really low priority)").
+
+**Why it matters.** A real-browser regression would not show in the unit tests: a grid that fails to load for a user who blocks site data, or a remote image loading in a portal thread.
+
+**Fix.** Run the three at the next SPA E2E or the R4 closing task, with the owner's OK for the storage block, the test email and contrast mode; file a Bug for any failure. Effort: about an hour. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3149 (board Type=Idea).
+
+## D-39 — External SPA: one entitlement code gates five record tabs against one Workforce-role table (#3153)
+
+**What.** Since task 040, `assigned-work` opens the five record tabs for CIAM partners and granted workforce contacts.
+
+The Workforce-role ceiling (`WorkforceRoleCeilingGate.cs` `ModuleTables` ~:273-278) maps the code to `sprk_workassignment` only. For a workforce contact this has two effects:
+- A role that reads work assignments but not, for example, invoices still shows the Invoices tab. Its list fetch is refused by the ceiling, and the grid shows its empty state ("No records to display"). The shared DataGrid never renders a row-fetch error, because `useLazyLoad`'s `error` is not read (`DataGrid.tsx` ~:2138).
+- A role without work-assignment Read hides all five tabs, even for a project-only grant.
+
+Security holds: every fetch is ceiling-checked per table and Tier-2-scoped. The case arises only for a misconfigured role; the prerequisite role reads all five tables. uac-r2 reviewed it (2026-11-25) and chose to accept it as a known limit for R4, with per-tab codes as the later fix.
+
+**Why it matters.** A workforce contact on a misconfigured role sees a tab that is silently empty, or loses tabs it could use.
+
+**Fix.**
+- Give each tab its own code, mapped to its own table, under the same grant rule.
+- Optionally, show a row-fetch 403 in the shared grid as "no access" (needs the dataset-grid owners' OK).
+- `WorkforceRoleCeilingGate` is uac-r2's file (task 186).
+
+Effort: about a day plus a UAC review. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3153 (board Type=Idea).
+
+## D-40 — External SPA: a licensed user linked to a WorkforceHome contact gets none of the contact's record grants (K3) (#3154)
+
+**What.** This is known limit K3 from R3 task 090, revisited in task 040 and kept. A licensed user whose systemuser is linked to a WorkforceHome contact's home identity resolves as the systemuser. The contact's grants (and since task 040 its record tabs) don't apply to that person on the external SPA.
+
+The fix would change principal precedence, which is escalation trigger 3 for task 040 (auth plane). uac-r2 agreed (2026-11-25) and asked for a cross-reference to the stored-link rule in ADR-028 A9.
+
+**Why it matters.** Such a person sees fewer records than the contact's grants give. The grants go unused. This fails closed.
+
+**Fix.** The auth plane needs to decide whether a linked licensed user gets the union of both sets of grants or stays on the licensed model. That needs an auth review and an ADR-028 check. Effort: unknown. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3154 (board Type=Idea).
+
+## D-41 — External SPA: decide whether a workforce contact may submit invoices (#3159)
+
+**What.** Since task 040, a workforce contact with record grants sees the Invoices tab. `/me` lists firms for any contact with organization memberships, on either plane, and ebilling never decided whether a workforce contact may submit. The submit routes also apply the Workforce-role ceiling, which `firms` does not reflect, so the command could be offered and then refused. Owner decision 2026-11-25: hide Submit invoice on the workforce plane for now (the Invoices grid command and the record view's action; `callerMaySubmitInvoices` in `src/client/external-spa/src/components/record/recordAccess.ts`).
+
+**Why it matters.** If workforce contacts should submit, they can't from the SPA until this is decided. If they shouldn't, the server should say so (for example `/me` sends no firms on the workforce plane) and the client rule becomes a backstop.
+
+**Fix.** ebilling-r1 decides, with uac-r2 for the ceiling: either (a) workforce contacts don't submit, and `ExternalUserContextEndpoint` sends no firms on the workforce plane; or (b) they do, and the offer also checks the ceiling's Create on the submission table and AppendTo on documents, after which the SPA's plane rule is removed. Effort: under a day either way, plus reviews. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3159 (board Type=Idea).
+## D-42 — External SPA: the email-missing screen offers no account link for a licensed user without an email claim (#3201)
+
+**What.** A licensed Spaarke user whose home token has no `email` claim (only a username) and whose silent link failed lands on "We could not read your email address", which has no "Link my account" action. The licensedUser hint needs an email, so it is false; the link route itself needs none, so linking would work. This predates task 042: before it, the person reached the same screen after submitting the form. Found by task 042's adversarial review (K1).
+
+**Why it matters.** Such a person waits for their admin to set the Email, though they could link now.
+
+**Fix.** A secondary action on the email-missing screen, "I already have a Spaarke account – link it", running the existing link step (popup only from the click; `/workforce/link` still proves the account). Needs a UX decision, since the person may not know whether they have a Spaarke account. Entry-points: `RegistrationPage.tsx` (`emailMissing` view, `link()`), `WorkforceHomeGate.tsx` (`afterSilentLinkFailure`). Effort: about half a day plus tests. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3201 (board Type=Idea).
+
+## D-43 — External sign-in: Dataverse exceptions in the workforce resolver answer 403; a privilege-refused bind retries forever (#3264)
+
+**What.** Found by task 043's adversarial review (pass 1), outside task 043's scope (the POML limits it to the three binder codes). (1) `WorkforcePrincipalResolver`'s catch arms (~:196-205, :283-293, :383-389, :422-428) answer a thrown Dataverse read with `principal_not_resolved`, which the caller resolver turns into a 403. (2) `ContactIdentityBinder` (~:1769, ~:1834) reports a write refused for a missing privilege (`StoreWriteStatus.Forbidden`) as `contact_bind_failed` / `contact_create_failed`, so since task 043 the caller sees an endless "try again" (it used to be an equally wrong 403); the registration route already answers that case with a non-retryable 500.
+
+**Why it matters.** (1) breaks ADR-028 (an indeterminate result is a retryable 503, never a 403): a workforce caller is told "denied" during a Dataverse blip. (2) makes a misconfigured environment look transient.
+
+**Fix.** (1) map those catch arms to a fault code in `CallerPrincipalResolution.IsBinderFault` (and the SPA's `BINDER_FAULT_CODES` if a new code). (2) DONE in task 043 (UAC review): a sign-in Forbidden bind/create now answers 403 `contact_create_unavailable`. Also: tell an inconsistent-read `lookup_failed` (`DecideIntent`) apart from a fault in the trail. Auth review by uac-r2. Effort: about a day. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3264 (board Type=Bug).
+
+## D-44 — Workforce principal resolver logs caller identifiers (#3265)
+
+**What.** Existing log lines in `WorkforcePrincipalResolver.cs` (~:200, :288, :307, :386, :406) include the object id and home tenant id. NFR-04 says logs carry no tenant, oid, UPN, email or token. Found by task 043's review; predates R4.
+
+**Why it matters.** Identifiers in log storage are personal data; the external plane's rule is codes only.
+
+**Fix.** Log the deny code and correlation id only (or a hash if support needs to match a caller); check no alert depends on the fields. uac-r2 owns the resolver. Effort: an hour or two. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3265 (board Type=Bug).
