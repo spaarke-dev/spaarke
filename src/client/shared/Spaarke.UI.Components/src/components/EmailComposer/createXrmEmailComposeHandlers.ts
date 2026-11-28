@@ -24,7 +24,6 @@ import type { IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTy
 import type {
   IRecordLookupTarget,
   IPickedRecord,
-  IRecipient,
   IRecipientLookupResult,
   IRecipientLookupSkip,
   IEmailTemplateSummary,
