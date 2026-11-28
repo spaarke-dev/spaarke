@@ -1,0 +1,68 @@
+# DEF-072 (#3336): add a law firm from inside the Create Invoice wizard (owner option b)
+
+> Status: design, for uac-r2 review before build. Owner chose option (b) on 2026-11-28 in the ebilling-r1 session: "Option b", meaning the user can link a firm inside the wizard, and uac-r2 reviews.
+
+## 1. Problem
+
+Create Invoice (internal) accepts only a firm already assigned to the record (D-106). With no firm on the record, the wizard lets the user pick the file and fill in the details, and then fails at submit with `NO_FIRM_LINKED` (`internalInvoiceSubmission.ts`). The owner wants the user to be able to add the firm right there.
+
+## 2. What already exists (no new server surface)
+
+Task 095g (EB-D-224, uac-r2 APPROVED 367e5b2876; built to uac-r2's six conditions) added:
+
+- `GET /api/finance/firms`: one page of the active law firms a record can be given (internal callers only).
+- `POST /api/finance/core-records/{entityType}/{entityId}/firms` with body `{ "add": "<guid>" }`. The server checks the caller as the user, writes as the app through the one server-side writer, records a ledger entry, fails closed and gives the uniform NFR-01 answer. It refuses Restricted, secure and limited records, inactive or non-law firms, and firms on the record's No Access list.
+
+The Outlook add-in's Invoice tab already uses both, add-only (`src/client/office-addins/shared/taskpane/services/invoiceSubmissionService.ts`: `listLawFirms`, `addFirmToRecord`). The answer texts per code are in `notes/095g-assign-firm.md`.
+
+DEF-072 (b) is client-only: it reuses these two routes exactly as the add-in does.
+
+## 3. Behaviour
+
+1. **When the wizard knows the record has no firm:**
+   - After the user picks a record and presses Next on the Record step.
+   - For a locked launch, at mount.
+   The wizard reads the record's firms with the existing §8 `GET .../core-records/{type}/{id}/firms`. With none, it shows the no-firm state **before** the upload, instead of failing at submit.
+2. **The no-firm state:**
+   - A warning: "No law firm is assigned to this record. An invoice can only be submitted from a firm assigned to the record."
+   - One action, **"Add a law firm…"**.
+   - Without the seam (section 4), only the warning and what to do: "Assign the firm on the record, then try again". This is option (a)'s state, used as the fallback.
+3. **Add a law firm:**
+   - An inline picker over `GET /api/finance/firms`, searchable and paged with lazy scroll (ADR-051).
+   - Before the add, a plain statement of the access effect, always shown: "Adding <firm> to <record> gives the firm's people access to this record, the same as assigning it on the record." The user must press **Add firm** to go on.
+   - The body is exactly `{ "add": firmId }`. **The wizard never sends `remove` or `confirmRevoke`, so it can never take a firm away or replace one** (the same rule as the add-in).
+4. **After the add:**
+   - The wizard re-reads the record's firms and continues to the upload.
+   - With exactly one firm, there is no firm step. With several, the existing firm step applies.
+5. **Refusals:**
+   - The wizard shows the 095g text for the code: restricted/secure/limited record, inactive or non-law firm, No Access list, `record_changed`, 503.
+   - For the uniform 404 (no permission, or not found) it shows "You can't add a firm to this record. Ask someone who can edit the record." The no-firm state stays.
+   - Never a reason code to a firm-facing surface. This wizard is internal only.
+6. **Not changed:** the submit still refuses with `NO_FIRM_LINKED` if the record lost its firm in between. The server stays the only judge.
+
+## 4. Placement (root §11)
+
+- `InvoiceSubmissionWizard` (shared, `@spaarke/ui-components`) gets one optional seam prop, `recordFirms?: { listLawFirms(query, page); addFirm(record, firmId) }`.
+  - **Existing:** `loadFirms` (it reads only); the add-in's `addFirmToRecord` (Office add-in package, not importable by ui-components, ADR-012).
+  - **Extension:** the seam extends the wizard's injected-client pattern (`loadRecords`, `loadFirms`, `submit`); no new service.
+  - **Cost of doing nothing:** a record with no firm fails only at submit, after the upload and the details (owner UAT 2026-11-28).
+- `internalInvoiceSubmission.ts` implements the seam on the two 095g routes. The external SPA host does not pass it, so a firm user never sees the add.
+- No BFF, Dataverse or schema change. No new endpoint, DI registration or package.
+
+## 5. Tests (planned)
+
+- Must-fire:
+  - The no-firm state shows before the upload (locked and unlocked launch).
+  - An add sends exactly `{add}`, re-reads the firms and continues.
+  - The access statement shows before the add, and the add is not sent without the press.
+  - Each refusal shows its text and keeps the no-firm state.
+- Must-not-fire:
+  - With no seam, there is no add button.
+  - A record with a firm shows no no-firm state.
+  - A correction launch shows nothing (its firm is the invoice's own).
+  - The body never carries `remove` or `confirmRevoke` (asserted on every call).
+
+## 6. Questions for uac-r2
+
+1. Is the in-wizard add acceptable under EB-D-224's conditions as they stand, given the same route, add-only, an internal-only surface, and the access effect stated before the add?
+2. Is any wording required for the access statement beyond the text in section 3.3?
