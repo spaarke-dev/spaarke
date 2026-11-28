@@ -107,11 +107,13 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     private static async Task<IResult> NotSavedAsync(
         DocumentUrlIdentityResolution.EmailKeys keys, Guid? matchedEmlId, HttpContext httpContext)
     {
-        var names = await ReadSavedAttachmentNamesAsync(
+        var saved = await ReadSavedAttachmentsAsync(
             savedEmlId: null, excludedDocumentId: matchedEmlId, keys, httpContext,
             httpContext.RequestServices.GetRequiredService<ILogger<DocumentEmailIdentityFilter>>(), httpContext.RequestAborted);
         var answer = DocumentIdentityResponse.NoIdentity(DocumentUrlIdentityResolution.ReasonNotSaved);
-        return TypedResults.Ok(names is { Count: > 0 } ? answer with { SavedAttachmentNames = names } : answer);
+        return TypedResults.Ok(saved is { Names.Count: > 0 }
+            ? answer with { SavedAttachmentNames = saved.Names, SavedAttachmentCounts = saved.Counts }
+            : answer);
     }
 
     /// <summary>
@@ -137,6 +139,27 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// behaviour.
     /// </remarks>
     internal static async Task<IReadOnlyList<string>?> ReadSavedAttachmentNamesAsync(
+        Guid? savedEmlId,
+        Guid? excludedDocumentId,
+        DocumentUrlIdentityResolution.EmailKeys keys,
+        HttpContext context,
+        ILogger logger,
+        CancellationToken ct)
+        => (await ReadSavedAttachmentsAsync(savedEmlId, excludedDocumentId, keys, context, logger, ct))?.Names;
+
+    /// <summary>
+    /// Task 145: the email's saved attachments the caller may read (<see cref="ReadSavedAttachmentNamesAsync"/>: same documents, same
+    /// <c>read</c> check, same fault rule), as their names and, per name, how many of those documents carry it.
+    /// </summary>
+    /// <param name="Names">The names, as <c>savedAttachmentNames</c> has always listed them.</param>
+    /// <param name="Counts">Per name (<c>sprk_documentname</c>, else <c>sprk_filename</c>; case-insensitive, the first spelling seen),
+    /// the number of those documents that carry it: <c>savedAttachmentCounts</c>. Counts documents the answer already lists, so it
+    /// reveals no document the names do not.</param>
+    internal sealed record SavedAttachments(IReadOnlyList<string> Names, IReadOnlyDictionary<string, int> Counts);
+
+    /// <summary>Task 145: <see cref="ReadSavedAttachmentNamesAsync"/> with the per-name counts (<see cref="SavedAttachments"/>), or
+    /// <see langword="null"/> when they cannot be read (both fields are then omitted).</summary>
+    internal static async Task<SavedAttachments?> ReadSavedAttachmentsAsync(
         Guid? savedEmlId,
         Guid? excludedDocumentId,
         DocumentUrlIdentityResolution.EmailKeys keys,
@@ -170,7 +193,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 .ToList();
             if (candidates.Count == 0)
             {
-                return Array.Empty<string>();
+                return new SavedAttachments(Array.Empty<string>(), new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
             }
 
             var authorizationService = services.GetRequiredService<IAuthorizationService>();
@@ -226,11 +249,28 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
             return null;
         }
 
-        static IReadOnlyList<string> NamesOf(IEnumerable<DocumentEntity> readableDocuments) =>
-            readableDocuments
+        static SavedAttachments NamesOf(IEnumerable<DocumentEntity> readableDocuments)
+        {
+            var documents = readableDocuments.ToList();
+            var names = documents
                 .SelectMany(Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SavedNamesOf)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            // One count per document, under its sprk_documentname (the worker writes the attachment's own name there and in
+            // sprk_filename), so two saved files named report.pdf count 2.
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var document in documents)
+            {
+                var name = !string.IsNullOrEmpty(document.Name) ? document.Name : document.FileName;
+                if (!string.IsNullOrEmpty(name))
+                {
+                    counts[name] = counts.TryGetValue(name, out var count) ? count + 1 : 1;
+                }
+            }
+
+            return new SavedAttachments(names, counts);
+        }
 
         static bool IsSystemFailure(AuthorizationResult decision) =>
             string.Equals(decision.ReasonCode, AuthorizationResult.SystemFailureReasonCode, StringComparison.Ordinal);
