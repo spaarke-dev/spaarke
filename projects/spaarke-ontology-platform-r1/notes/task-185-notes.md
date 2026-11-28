@@ -226,3 +226,14 @@ Deployed from master `ebdcdbb249` (deploy log, same date). Nothing was saved or 
 | Same | RelatedDocumentCount Similar Documents | **FAIL**: focus stays on the form card's "Open full viewer" button **behind** the dialog; the viewer frame stays on `<body>` and never tries |
 
 Cause of the FAIL: `focusReturn.ts` `topPageFocus` (line ~74) calls the top page "busy" when its focused element is anything but body or an iframe, and a framed surface never takes focus from a busy page. In the SemanticSearchControl host the button the platform focuses goes away (the page becomes "free"); in the RelatedDocumentCount host the card button stays, so the frame waits out its retries. Focus behind an open modal is not a user's own choice: the fix treats a top-level focus that lies outside the dialog hosting the frame as free (task 238 fix round).
+
+### Recheck after #3346 (viewer redeployed from master `486146eb53`, 22:57Z)
+
+Document form → Similar Documents card (RelatedDocumentCount host), same steps. Nothing was saved or sent.
+
+| Path | Focus ends on | Result |
+|---|---|---|
+| To → pane Cancel | the viewer's To button (the platform first puts focus on "Open full viewer"; the frame takes it back about 70 ms later) | PASS (was FAIL) |
+| To → stale "Jane Smith" → Add | To button; warning shown, nothing added | PASS |
+
+The SemanticSearchControl host was not re-run after #3346. The change only widens when the page counts as free, and that host already passed on a free page.

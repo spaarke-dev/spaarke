@@ -4,7 +4,7 @@
     <title>Task 185 leftovers (client): Smart To Do "New To Do" label, the composer tells the user when a picked recipient cannot be resolved, focus returns to To after a side-pane pick in the Document Relationship Viewer's composer</title>
     <phase>12 Create-wizard lookups and composer (UAT round 4) follow-up</phase>
     <gate>startable</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies shared .ts/.tsx in @spaarke/ui-components and a SmartTodo shared package.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -44,4 +44,5 @@ Live evidence: a Recent-records entry pointing at a deleted systemuser made retr
     <criterion testable="true">Negative: no new composer, lookup or focus helper component; existing hosts compile without changes beyond the opt-in.</criterion>
   </acceptance-criteria>
   <outputs><output type="code">PR to master</output></outputs>
+  <completion>Done 2026-11-28: PR #3337 merged to master as 3fc8f33bbd (label, recipient notice, framed focus return); follow-ups #3346 (1b76950bef: framed focus return also takes focus the platform leaves behind the hosting dialog, found in the dev check of the RelatedDocumentCount host) and #3347 (unused IRecipient import that failed the LegalWorkspace typecheck ratchet). Deployed to dev from master ebdcdbb249 (Smart To Do, Document Relationship Viewer, SpaarkeSemanticSearch 1.1.94, CommunicationActionsSolution 1.3.28, TrackingFieldTrioSolution 1.0.69; bundles recorded by #3342) and the viewer again from 486146eb53. Dev checks PASS: "+ New To Do"; the stale Recent-records pick shows "Could not add ..." and adds nothing (both hosts); focus returns to To after pane Cancel and after a pick in both the SemanticSearchControl and the RelatedDocumentCount hosts (notes/task-185-notes.md, 2026-11-28).</completion>
 </task>

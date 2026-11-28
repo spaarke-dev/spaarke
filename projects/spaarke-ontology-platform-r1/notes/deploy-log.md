@@ -1,5 +1,13 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-11-28 22:57Z — `sprk_documentrelationshipviewer` (task 238 follow-up #3346) to dev from master `486146eb53`
+
+- **Owner go:** "Yes after merge" (2026-11-28, ontology session), to redeploy the viewer after #3346 merged.
+- **Source:** the same detached worktree `C:\wtdep238`, moved to master `486146eb53` (contains #3346 `1b76950bef`; #3347 was still open, and it is a type-import-only change). Rebuilt `Spaarke.UI.Components`, then the viewer.
+- **D-126 clobber check:** live content was our own 21:02:55Z deploy (`c1553977625c`). Nothing else changed it in between.
+- **Deploy:** `Deploy-WebResourceInline.ps1` (PATCH by id + `PublishXml` of that web resource only). **Read-back:** the API content and the served page both equal the build `c753500826c1`.
+- **ui-test:** focus PASS on the RelatedDocumentCount host (notes/task-185-notes.md). No tenant-wide publish was run, and no other component was touched.
+
 ## 2026-11-28 21:02–21:05Z — task 238 client set to dev from master `ebdcdbb249`
 
 - **Owner go:** "Yes deploy after merge" (2026-11-28, ontology session), for Smart To Do, the Document Relationship Viewer and the SemanticSearchControl, CommunicationActions and TrackingFieldTrio PCFs once #3338 merged.
@@ -22,7 +30,7 @@
 - **Not deployed:**
   - The wizard code pages (`sprk_createprojectwizard`, `sprk_creatematterwizard`, `sprk_summarizefileswizard`) that bundle 239's `CreateProjectStep` were not in the go.
   - 239's server part reaches dev with uac-r2's next dev BFF build. uac-r2 cleared it for the candidate (2026-11-28); it waits for #3329 and the owner's exact-SHA go in uac-r2's session.
-- **ui-tests:** New To Do label, the recipient notice, and the viewer's To focus. Results: pending.
+- **ui-tests:** PASS for the label and the recipient notice. Focus failed in the RelatedDocumentCount host, and fix #3346 + redeploy then PASSED (entry above).
 
 ## 2026-11-27 21:58Z — `sprk_smarttodo` (task 234 client message) to dev from master `c55b9812d8`
 
