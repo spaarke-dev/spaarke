@@ -52,3 +52,10 @@ Five fix-now findings from the task 023 review, each with a test that failed bef
 5. **Comma lists.** `status` and `stage` containing `,` are 400 `INTAKE_INVALID_REQUEST` (`Enum.TryParse` read them as flag combinations: `status=completed,failed` was Failed). Tests: new rows of `ListRuns_WithAValueThatIsNotValid_Is400WithAStableErrorCode`.
 
 Still open: the scan could not be verified against a live broker here (the fake now models the documented behaviour). Receive rights for the engine queues' DLQs and the 011 columns are still infra prerequisites (above).
+
+## Re-check of the review fixes (2026-11-28): no F-class finding
+Known limits (K):
+- One scan per requested sequence number. A 50-item request against a DLQ of hundreds of messages runs many sequential abandons in one HTTP call and could pass the front-end timeout. The marker is already written, so a retry re-marks the run. Minimal fix if it is ever seen: one shared scan that collects every target.
+- The bound is 20 receive calls, not a guaranteed 1,000 messages. The SDK may return short batches. It is safe: the item is reported failed and nothing is lost.
+- Not exercised by tests: a fault mid-scan, an abandon that throws, and lock expiry. They are correct on reading, and the queue lock is 5 minutes.
+- Complete failing after a successful send leaves a duplicate on retry. This is pre-existing; the job's idempotency key holds.

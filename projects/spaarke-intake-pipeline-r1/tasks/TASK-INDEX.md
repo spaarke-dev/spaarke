@@ -29,7 +29,7 @@
 | 020 | Stage status on every step + opt-in status emails (FR-12) | 1 | 🔲 [open] | 013, 010, 006 | P1-E | sonnet / high |
 | 021 | Front Door door: request + run on submit, Front Door return (FR-13) | 1 | 🔲 [open] | 013, 010 | P1-F | opus / high |
 | 022 | Console "Submit as a request" + POST /api/intake/requests (FR-14) | 1 | 🔲 [open] | 013, 010 | P1-G | sonnet / high |
-| 023 | Run admin endpoints + DLQ re-drive (FR-15, §10.1 item 3) | 1 | 🔲 [open] | 013, 011 | P1-D | sonnet / high |
+| 023 | Run admin endpoints + DLQ re-drive (FR-15, §10.1 item 3; 2 review passes, notes `notes/023-run-admin.md`) | 1 | ✅ [done] | 013, 011 | P1-D | sonnet / high |
 | 024 | Run status API, internal + external (FR-16) | 1 | 🔲 [open] | 013 | P1-E | opus / high |
 | 029 | Phase 1 dev deploy + end-to-end (owner OK per live action) | 1 | 🔲 [open] | 010–024 | P1-H | opus / high |
 | 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔲 [open] | 029 | P2-A | opus / high |
