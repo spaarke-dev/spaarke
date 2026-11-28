@@ -11,8 +11,19 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../../../__mocks__/pcfMocks';
 import { FormModal } from '../FormModal';
 import { ConfirmModal } from '../ConfirmModal';
+import * as focusReturn from '../../../../utils/focusReturn';
 
 const noop = () => {};
+
+// A browser window keeps `document.hasFocus()` true when the focused button is disabled; jsdom turns it false on blur.
+// Every test models a focused window unless it says otherwise (the other-frame test sets false).
+let windowFocus: jest.SpyInstance<boolean, []>;
+beforeEach(() => {
+  windowFocus = jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
+afterEach(() => {
+  windowFocus.mockRestore();
+});
 
 /** Where a real browser leaves focus once the focused button is disabled. */
 function loseFocus() {
@@ -80,21 +91,41 @@ describe('FormModal: focus after a busy submit (ISS-058)', () => {
     expect(field).toHaveFocus();
   });
 
-  it('(must-not-fire) busy clears as the form closes: focus is not pulled into the closing form', async () => {
-    const { rerender } = renderWithProviders(<Form busy={false} />);
-    rerender(<Form busy />);
-    loseFocus();
-    rerender(<Form busy={false} open={false} />);
-    await settle();
-    const save = screen.queryByRole('button', { name: 'Override', hidden: true });
-    expect(save === null || document.activeElement !== save).toBe(true);
+  // Review round 1: in jsdom the closed surface unmounts at once, so "nothing got focus" cannot tell a guarded hook from an
+  // unguarded one. The hook's own return (the only caller passing a `fallback`; SprkModal's return to the opener passes none)
+  // must not even be scheduled.
+  it('(must-not-fire) busy clears as the form closes: no focus return into the closing form is scheduled', async () => {
+    const spy = jest.spyOn(focusReturn, 'scheduleFocusReturn');
+    try {
+      const { rerender } = renderWithProviders(<Form busy={false} />);
+      rerender(<Form busy />);
+      loseFocus();
+      spy.mockClear();
+      rerender(<Form busy={false} open={false} />);
+      await settle();
+      expect(spy.mock.calls.filter(([spec]) => spec.fallback !== undefined)).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
-  it('(must-not-fire) while still busy nothing is moved', async () => {
+  it('(must-not-fire) busy again before the return runs: the pending return is cancelled', async () => {
     const { rerender } = renderWithProviders(<Form busy={false} />);
     rerender(<Form busy />);
     loseFocus();
+    // Both updates land before the deferred attempt's timer (0 ms) can run.
+    rerender(<Form busy={false} />);
     rerender(<Form busy />);
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('(must-not-fire) the document lost focus to another frame while busy: focus is not taken back', async () => {
+    const { rerender } = renderWithProviders(<Form busy={false} />);
+    rerender(<Form busy />);
+    loseFocus();
+    windowFocus.mockReturnValue(false);
+    rerender(<Form busy={false} />);
     await settle();
     expect(document.activeElement).toBe(document.body);
   });

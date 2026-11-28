@@ -21,8 +21,6 @@ export function useFocusAfterBusy(
   secondaryRef: React.RefObject<HTMLButtonElement | null>
 ): void {
   const wasBusyRef = React.useRef(false);
-  const openRef = React.useRef(open);
-  openRef.current = open;
 
   React.useEffect(() => {
     const wasBusy = wasBusyRef.current;
@@ -34,8 +32,12 @@ export function useFocusAfterBusy(
       doc,
       target: () => primaryRef.current,
       fallback: () => secondaryRef.current,
-      isKept: active => !!active && active !== doc.body && active !== doc.documentElement && active.isConnected,
-      isActive: () => openRef.current,
+      // Review round 1: a document without focus (the user moved to another frame, e.g. the Console modal around an embedded
+      // page, while the submit ran) is left alone: its body is "active" there, but taking focus back would steal it from the
+      // user. Disabling a focused button does not take focus out of its document, so the case this hook exists for still runs.
+      // A close or a new busy cancels the pending return through this effect's cleanup (`open` and `busy` are deps).
+      isKept: active =>
+        !doc.hasFocus() || (!!active && active !== doc.body && active !== doc.documentElement && active.isConnected),
     });
   }, [busy, open, primaryRef, secondaryRef]);
 }
