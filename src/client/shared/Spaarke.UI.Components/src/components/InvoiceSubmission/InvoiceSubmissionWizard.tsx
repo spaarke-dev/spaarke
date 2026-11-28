@@ -20,6 +20,8 @@
  *              asked for the firm's records, and the first step after the firm step shows a check instead of the upload
  *              until the locked record is among a complete list (see {@link InvoiceSubmissionWizardProps.lockedRecord}).
  *   2. File    — one PDF. Type and size are checked here only as a convenience; the server is the authority.
+ *                With `recordFirms` (DEF-072, the internal host) the step first checks that the chosen record has a firm; a record
+ *                with none says so here, before the upload, and offers "Add a law firm…" (see {@link InvoiceSubmissionWizardProps.recordFirms}).
  *   3. Details — the firm invoice number (REQUIRED, D-91) and an optional PO number. Finish submits.
  *   4. Processing then Result — the success screen mounts {@link InvoiceSubmissionOutcome}, which polls `getStatus`
  *      and shows Accepted (tracking number), Rejected (reason + the host's report slot) or Failed (retry guidance). The
@@ -60,6 +62,7 @@ import type { IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardSh
 import { FileUploadZone, UploadedFileList } from '../FileUpload';
 import type { IFileValidationError, IUploadedFile } from '../FileUpload/fileUploadTypes';
 import { InvoiceSubmissionOutcome } from './InvoiceSubmissionOutcome';
+import { RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, RecordFirmAddPanel } from './RecordFirmAddPanel';
 import { createStatusStore, InvoiceResultIcon, InvoiceResultTitle } from './InvoiceSubmissionResultHeading';
 import { invoiceSubmissionErrorMessage } from './messages';
 import { correctionNoteCounterText, correctionNoteProblem, correctionNoteToSend } from './correctionNote';
@@ -69,6 +72,8 @@ import type {
   InvoiceCorrectionTarget,
   InvoiceCoreRecordOption,
   InvoiceFirmOption,
+  InvoiceRecordFirmAddOutcome,
+  InvoiceRecordFirms,
   InvoiceSubmissionAccepted,
   InvoiceSubmissionCallbacks,
   InvoiceSubmissionRecordRef,
@@ -88,6 +93,14 @@ const FIRM_CHOICE_NOTICE = 'Your account belongs to more than one firm. Choose t
 
 /** Shown (with a locked record) when the firm's COMPLETE record list does not include the locked record. Fixed text. */
 export const LOCKED_RECORD_MISSING_MESSAGE = "This record can't take invoices for the selected firm.";
+
+/** DEF-072: shown in place of the upload when the chosen record has no firm (with `recordFirms`). Fixed text. */
+export const NO_FIRM_ON_RECORD_MESSAGE =
+  'No law firm is assigned to this record. An invoice can only be submitted from a firm assigned to the record.';
+/** DEF-072: the 200 with a pending access pass (095g's own sentence). */
+export const RECORD_FIRM_ACCESS_PENDING_MESSAGE = 'Saved. Spaarke is still updating who can see this record.';
+/** DEF-072: a failed read of the record's firms whose error carried no sentence. */
+const RECORD_FIRMS_READ_FAILED = "The firms on this record couldn't be checked. Try again.";
 
 const KIND_LABEL: Readonly<Record<InvoiceCoreRecordKind, string>> = {
   matter: 'Matter',
@@ -229,6 +242,21 @@ export interface InvoiceSubmissionWizardProps extends InvoiceSubmissionCallbacks
    * Pass it when the wizard mounts; changing it later is not supported (the initial number and the steps are fixed at mount).
    */
   correction?: InvoiceCorrectionTarget;
+  /**
+   * Optional (ebilling-r1 DEF-072, owner option b; uac-r2 APPROVED 2026-11-28 with four conditions): the host's seam for a record with
+   * no firm. An internal host only; the external SPA passes none. ABSENT: the wizard behaves exactly as before. PRESENT (and no
+   * `correction`, whose firm is the invoice's own):
+   * - once a record is chosen (the locked one once its check passed), the wizard reads the record's firms (`loadRecordFirms`) and
+   *   shows the upload only when the record has one. While it reads, a spinner; a failed read shows its message with Retry;
+   * - a record with NO firm shows "No law firm is assigned to this record…" in place of the upload, with "Add a law firm…" (offered
+   *   only then, never to add a second firm). That opens a search over `listLawFirms`; choosing a firm shows the access statement, and
+   *   "Add firm" sends the one add (`addFirm`, body `{ add }` only). Nothing is sent before that press;
+   * - after the add the wizard shows the server's `notice` as returned (nothing about access when it is null), and for a pending access
+   *   pass "Saved. Spaarke is still updating who can see this record." with Retry (the same add again); it continues to the upload either
+   *   way. Without `firms` in the answer it reads them again;
+   * - a refusal shows its sentence in the search and keeps the no-firm state; the submit still checks the firm (the server decides).
+   */
+  recordFirms?: InvoiceRecordFirms;
   /** Optional (task 052): passed to the result screen (`InvoiceSubmissionOutcome.keepPolling`). */
   keepPolling?: (status: InvoiceSubmissionStatusView) => boolean;
   /** Optional (task 052): passed to the result screen (`InvoiceSubmissionOutcome.renderAccepted`). */
@@ -290,6 +318,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   lockedRecord: lockedRecordProp,
   lookupRecord,
   correction,
+  recordFirms,
   keepPolling,
   renderAccepted,
   onOpenInvoice,
@@ -451,6 +480,126 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
       : null
     : selected;
 
+  // ── Firm on the record (DEF-072: only with `recordFirms`, never for a correction) ──
+  // The chosen record's firms are read before the upload, so a record with no firm is said before the file and the details, not at
+  // submit. A new record shows the check; a read again of the same record (after an add, or a refusal that says the firms changed)
+  // keeps what is shown until the answer. `firmGate` holds the answer for one record (`key`); another record's answer never counts.
+  type FirmGateState = 'loading' | 'has' | 'none' | 'error';
+  const recordFirmsRef = React.useRef(recordFirms);
+  recordFirmsRef.current = recordFirms;
+  const gateRecord = recordFirms && !correction ? chosenRecord : null;
+  const gateKey = gateRecord ? lockedKey(gateRecord) : null;
+  const gateRecordRef = React.useRef(gateRecord);
+  gateRecordRef.current = gateRecord;
+  const [firmGate, setFirmGate] = React.useState<{ key: string; state: FirmGateState; message?: string } | null>(null);
+  const [firmGateReload, setFirmGateReload] = React.useState(0);
+  // The record whose "Add a law firm" search is open (null: closed).
+  const [addOpenKey, setAddOpenKey] = React.useState<string | null>(null);
+  // The answer of the add for one record: the server's notice, and whether its access pass is still pending (Retry sends the same add).
+  const [added, setAdded] = React.useState<{
+    key: string;
+    firm: InvoiceFirmOption;
+    notice: string | null;
+    pending: boolean;
+    retrying: boolean;
+    retryRefusal: string | null;
+  } | null>(null);
+  const retryingAddRef = React.useRef(false);
+  // Always mounted while the check applies: focus stays inside the step when the button the user pressed is replaced.
+  const firmGateRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    const seam = recordFirmsRef.current;
+    const record = gateRecordRef.current;
+    if (!open || !seam || !gateKey || !record) return undefined;
+    let cancelled = false;
+    setFirmGate(prev =>
+      prev && prev.key === gateKey && (prev.state === 'has' || prev.state === 'none')
+        ? prev
+        : { key: gateKey, state: 'loading' }
+    );
+    seam
+      .loadRecordFirms(record)
+      .then(firms => {
+        if (cancelled) return;
+        setFirmGate({ key: gateKey, state: firms.length > 0 ? 'has' : 'none' });
+        if (firms.length > 0) setAddOpenKey(null);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setFirmGate({
+          key: gateKey,
+          state: 'error',
+          message: err instanceof Error && err.message ? err.message : RECORD_FIRMS_READ_FAILED,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, gateKey, firmGateReload]);
+
+  const firmGateState: FirmGateState | null =
+    gateKey === null ? null : firmGate && firmGate.key === gateKey ? firmGate.state : 'loading';
+  // The upload, the details and the submit wait for a record that has a firm (no check without `recordFirms`).
+  const firmGateOk = firmGateState === null || firmGateState === 'has';
+  const addedHere = added && added.key === gateKey ? added : null;
+
+  const handleFirmAdded = React.useCallback(
+    (outcome: Extract<InvoiceRecordFirmAddOutcome, { kind: 'added' }>, firm: InvoiceFirmOption): void => {
+      if (!gateKey) return;
+      firmGateRef.current?.focus();
+      setAdded({
+        key: gateKey,
+        firm,
+        notice: outcome.notice,
+        pending: outcome.accessState === 'pending',
+        retrying: false,
+        retryRefusal: null,
+      });
+      setAddOpenKey(null);
+      if (outcome.firms === null) {
+        // The server could not read the firms back after the write: read them again (and show the check meanwhile).
+        setFirmGate({ key: gateKey, state: 'loading' });
+        setFirmGateReload(n => n + 1);
+      } else {
+        setFirmGate({ key: gateKey, state: outcome.firms.length > 0 ? 'has' : 'none' });
+      }
+    },
+    [gateKey]
+  );
+
+  // A pending access pass: the same add again finishes it (uac-r2 condition 3). The wizard has continued already.
+  const retryPendingAdd = async (): Promise<void> => {
+    const seam = recordFirmsRef.current;
+    const record = gateRecordRef.current;
+    const current = addedHere;
+    if (!seam || !record || !current || retryingAddRef.current) return;
+    retryingAddRef.current = true;
+    firmGateRef.current?.focus();
+    setAdded({ ...current, retrying: true, retryRefusal: null });
+    let outcome: InvoiceRecordFirmAddOutcome;
+    try {
+      outcome = await seam.addFirm(record, current.firm.firmId);
+    } catch {
+      // The seam never rejects; if a host's does, the add may have happened.
+      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: false };
+    } finally {
+      retryingAddRef.current = false;
+    }
+    setAdded(prev => {
+      if (!prev || prev.key !== current.key) return prev;
+      return outcome.kind === 'added'
+        ? {
+            ...prev,
+            notice: outcome.notice,
+            pending: outcome.accessState === 'pending',
+            retrying: false,
+            retryRefusal: null,
+          }
+        : { ...prev, retrying: false, retryRefusal: outcome.message };
+    });
+  };
+
   const visibleRecords = React.useMemo(() => {
     const needle = recordFilter.trim().toLowerCase();
     if (!records) return [];
@@ -525,6 +674,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     if (needsFirmStep && !chosenFirm) return;
     // A correction needs its note (the Submit button is off without one; this is the same rule where the request is made).
     if (correction && noteProblem !== null) return;
+    // DEF-072: never submit for a record whose firm check has not passed (the Submit button is off then; this is the same rule here).
+    if (!firmGateOk) return;
 
     setNotice(null);
     let accepted: InvoiceSubmissionAccepted;
@@ -591,6 +742,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     correction,
     correctionNoteTrimmed,
     noteProblem,
+    firmGateOk,
     submit,
     onSubmitted,
     getStatus,
@@ -822,6 +974,95 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     );
   };
 
+  // DEF-072: the firm check of the chosen record, shown above the upload (and in its place until the record has a firm).
+  const renderFirmGate = (): React.ReactNode => {
+    const seam = recordFirms;
+    const record = gateRecord;
+    if (!seam || !record || !gateKey || firmGateState === null) return null;
+    if (firmGateState === 'loading') return <Spinner size="small" label="Checking the firms on this record" />;
+    if (firmGateState === 'error') {
+      return (
+        <MessageBar intent="error" role="alert" data-testid="record-firms-read-failed">
+          <MessageBarBody>{firmGate?.message ?? RECORD_FIRMS_READ_FAILED}</MessageBarBody>
+          <MessageBarActions>
+            <Button
+              size="small"
+              onClick={() => {
+                firmGateRef.current?.focus();
+                setFirmGate({ key: gateKey, state: 'loading' });
+                setFirmGateReload(n => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      );
+    }
+    if (firmGateState === 'none') {
+      // uac-r2 condition 1: the add is offered only here, for a record with no firm.
+      return (
+        <>
+          <MessageBar intent="warning" role="alert" data-testid="record-no-firm">
+            <MessageBarBody>{NO_FIRM_ON_RECORD_MESSAGE}</MessageBarBody>
+            {addOpenKey !== gateKey && (
+              <MessageBarActions>
+                <Button size="small" onClick={() => setAddOpenKey(gateKey)} data-testid="record-firm-add-open">
+                  Add a law firm…
+                </Button>
+              </MessageBarActions>
+            )}
+          </MessageBar>
+          {addOpenKey === gateKey && (
+            <RecordFirmAddPanel
+              key={gateKey}
+              recordLabel={recordLabel(record)}
+              listLawFirms={seam.listLawFirms}
+              addFirm={firmId => seam.addFirm(record, firmId)}
+              onAdded={handleFirmAdded}
+              onFirmsMayHaveChanged={() => setFirmGateReload(n => n + 1)}
+              onCancel={() => {
+                firmGateRef.current?.focus();
+                setAddOpenKey(null);
+              }}
+            />
+          )}
+        </>
+      );
+    }
+    // 'has': after an add, only the server's own words about access (uac-r2 condition 3); none when there was no add here.
+    if (!addedHere) return null;
+    return (
+      <>
+        {addedHere.notice && (
+          <MessageBar intent="success" data-testid="record-firm-added-notice">
+            <MessageBarBody>{addedHere.notice}</MessageBarBody>
+          </MessageBar>
+        )}
+        {addedHere.pending && (
+          <MessageBar intent="warning" data-testid="record-firm-access-pending">
+            <MessageBarBody>{RECORD_FIRM_ACCESS_PENDING_MESSAGE}</MessageBarBody>
+            <MessageBarActions>
+              <Button
+                size="small"
+                disabled={addedHere.retrying}
+                onClick={() => void retryPendingAdd()}
+                data-testid="record-firm-access-retry"
+              >
+                Retry
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
+        {addedHere.retryRefusal && (
+          <MessageBar intent="error" role="alert" data-testid="record-firm-retry-refusal">
+            <MessageBarBody>{addedHere.retryRefusal}</MessageBarBody>
+          </MessageBar>
+        )}
+      </>
+    );
+  };
+
   const fileStep: IWizardStepConfig = {
     id: 'file',
     label: 'File',
@@ -841,7 +1082,12 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
             {lockedCheck !== null && lockedCheck !== 'ok' ? renderLockedGate() : null}
           </div>
         )}
-        {(lockedCheck === null || lockedCheck === 'ok') && (
+        {gateKey !== null && (
+          <div ref={firmGateRef} tabIndex={-1} className={styles.lockedGate} data-testid="record-firm-gate">
+            {renderFirmGate()}
+          </div>
+        )}
+        {(lockedCheck === null || lockedCheck === 'ok') && firmGateOk && (
           <>
             <Text size={400} weight="semibold">
               Upload the invoice PDF
@@ -864,7 +1110,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
         )}
       </div>
     ),
-    canAdvance: () => file !== null && (lockedCheck === null || lockedCheck === 'ok'),
+    canAdvance: () => file !== null && (lockedCheck === null || lockedCheck === 'ok') && firmGateOk,
   };
 
   const steps: IWizardStepConfig[] = [
@@ -944,7 +1190,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
         file !== null &&
         firmInvoiceNumberTrimmed.length > 0 &&
         (!needsFirmStep || chosenFirm !== null) &&
-        (correction === undefined || noteProblem === null),
+        (correction === undefined || noteProblem === null) &&
+        firmGateOk,
     },
   ];
 

@@ -294,6 +294,8 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
       lookupRecord={lookupRecord}
       loadRecords={client.loadRecords}
       loadFirms={client.loadFirms}
+      // DEF-072: a record with no firm says so before the upload, and the user can add a law firm there (internal host only).
+      recordFirms={client.recordFirms}
       submit={client.submit}
       getStatus={client.getStatus}
       renderReport={renderReport}

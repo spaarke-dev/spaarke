@@ -2918,7 +2918,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Owner chose (b) 2026-11-28: add a firm inside the wizard on the 095g routes (client only). Design `notes/def072-wizard-add-firm.md` sent to uac-r2 for review before build |
+| **Status** | Owner chose (b) 2026-11-28: add a firm inside the wizard on the 095g routes (client only). Design `notes/def072-wizard-add-firm.md`; uac-r2 APPROVED it 2026-11-28 with four conditions (design section 7). In build; uac-r2 checks the PR head before merge |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |

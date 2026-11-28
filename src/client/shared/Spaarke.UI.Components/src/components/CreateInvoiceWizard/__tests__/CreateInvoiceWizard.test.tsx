@@ -232,6 +232,8 @@ describe('CreateInvoiceWizard — the internal submission', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /Patent portfolio/ }));
     expect(screen.getByRole('radio', { name: /Acme v\. Roadrunner/ })).not.toBeChecked();
     fireEvent.click(next());
+    // DEF-072: the File step reads the record's firms first; the upload shows once it has one.
+    await waitFor(() => expect(t.container.querySelector('input[type="file"]')).not.toBeNull());
     fireEvent.change(t.container.querySelector('input[type="file"]') as HTMLInputElement, {
       target: { files: [pdf()] },
     });

@@ -10,6 +10,12 @@
  *   GET  /api/finance/core-records/{Matter|Project|WorkAssignment}/{id}/firms               (the active firms linked to the record)
  *   GET  /api/finance/submissions/{id}/blocked                                              (state, findings, canOverride, canReturn)
  *   POST /api/finance/submissions/{id}/override | /return                                   ({ reason })
+ *   GET  /api/finance/firms?search=&page=&pageSize=                                         (DEF-072: the law firms a record can be given)
+ *   POST /api/finance/core-records/{Matter|Project|WorkAssignment}/{id}/firms               (DEF-072: { add } ONLY, never remove)
+ *
+ * The two DEF-072 routes are ebilling 095g's (`projects/ebilling-r1/notes/095g-assign-firm.md`, "Contract for word-add-in-r1 (as
+ * built)"), used exactly as the Outlook add-in uses them (`invoiceSubmissionService.ts` `listLawFirms` / `addFirmToRecord`): the server
+ * makes every decision about the add; this adapter only ever sends `{ add }` and words the answer.
  *
  * Reads of the records the user may choose are Dataverse reads through the injected `IDataService` (the same reads the pickers of
  * the other wizards make); no write to Dataverse is made from here. The server decides everything that matters: the firm link
@@ -24,6 +30,9 @@
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
+import { cleanGuid } from '../../utils/guid';
+// No answer, or a 5xx with no sentence: the write may have happened, and the same add again is safe (one sentence, shared with the panel).
+import { RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE } from '../InvoiceSubmission/RecordFirmAddPanel';
 import {
   CORRECTION_NOT_ALLOWED_ERROR_CODE,
   CORRECTION_UNAVAILABLE_ERROR_CODE,
@@ -35,6 +44,9 @@ import {
   type InvoiceCoreRecordList,
   type InvoiceCoreRecordOption,
   type InvoiceFirmOption,
+  type InvoiceLawFirmPage,
+  type InvoiceRecordFirmAddOutcome,
+  type InvoiceRecordFirms,
   type InvoiceRecordQuery,
   type InvoiceSubmissionAccepted,
   type InvoiceSubmissionInput,
@@ -315,6 +327,131 @@ export function blockedDecisionErrorMessage(err: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
+// A firm for a record with none (DEF-072, 095g routes)
+// ---------------------------------------------------------------------------
+
+/** The page size the law-firm list asks for (the route allows 1-50), and the search bound (characters). */
+export const LAW_FIRM_PAGE_SIZE = 25;
+export const LAW_FIRM_SEARCH_MAX = 100;
+
+/**
+ * uac-r2 condition 4: ONE sentence for every 404 of the add (an unknown record, an unknown firm, no Read or Write or Append on the
+ * record, no Read or AppendTo on the firm). It names neither the record nor the firm as the cause.
+ */
+export const RECORD_FIRM_ADD_DENIED_MESSAGE =
+  "You can't add this firm to this record. Ask someone who can edit the record.";
+/** A 400, a 4xx code this build does not know, or a 2xx it cannot read: nothing was changed. */
+export const RECORD_FIRM_ADD_GENERIC_MESSAGE = "Spaarke couldn't add the firm right now. Nothing was changed.";
+/** The list's uniform 404 (no Read on organizations): not about a record or a firm. */
+export const LAW_FIRM_LIST_DENIED_MESSAGE = "You can't list law firms in Spaarke.";
+export const LAW_FIRM_LIST_GENERIC_MESSAGE = "Spaarke couldn't list the law firms right now. Try again.";
+const RECORD_FIRMS_READ_MESSAGE = "The firms on this record couldn't be checked. Try again.";
+const RECORD_FIRMS_CHANGED_MESSAGE = 'The firms on this record changed. Check them and try again.';
+
+/**
+ * 095g's sentences by `errorCode ?? reasonCode` (never `detail`), as the add-in words them. The 404 is not here: every 404 gets
+ * {@link RECORD_FIRM_ADD_DENIED_MESSAGE} whatever it carries. `slots_full` and `firm_already_assigned` can come only from a change made
+ * meanwhile (the add is offered for a record with no firm), so they read the firms again.
+ */
+const RECORD_FIRM_ADD_MESSAGES: Readonly<Record<string, { message: string; firmsMayHaveChanged?: true }>> = {
+  'ebilling.firm_assign.record_restricted': {
+    message: 'This record is Restricted to internal users, so no firm can be given access to it.',
+  },
+  'ebilling.firm_assign.record_secure': {
+    message:
+      'This record is secure, so assigning a firm would give it no access. Use Manage Access to add named people.',
+  },
+  'ebilling.firm_assign.record_limited': {
+    message:
+      'This record is limited, so assigning a firm would give it no access. Use Manage Access to add named people.',
+  },
+  'ebilling.firm_assign.firm_inactive': { message: 'This firm is inactive. Choose another firm.' },
+  'ebilling.firm_assign.not_a_law_firm': { message: 'This organization is not a law firm. Choose a law firm.' },
+  'ebilling.firm_assign.firm_no_access': { message: "This firm can't be given access to this record." },
+  'ebilling.firm_assign.slots_full': {
+    message: 'Two firms are already assigned to this record. Check them on the record.',
+    firmsMayHaveChanged: true,
+  },
+  'ebilling.firm_assign.firm_already_assigned': {
+    message: 'That firm is already assigned to this record.',
+    firmsMayHaveChanged: true,
+  },
+  'ebilling.firm_assign.record_changed': { message: RECORD_FIRMS_CHANGED_MESSAGE, firmsMayHaveChanged: true },
+  // The wizard never sends `remove`, so this cannot happen; if it does, the record changed.
+  'ebilling.firm_assign.revoke_confirmation_required': {
+    message: RECORD_FIRMS_CHANGED_MESSAGE,
+    firmsMayHaveChanged: true,
+  },
+  'ebilling.submission.record_unavailable': { message: "Spaarke couldn't do this right now. Try again." },
+  'ebilling.disabled': { message: 'Invoice submission is turned off in Spaarke.' },
+};
+
+/** What a failed answer carries: its status and `errorCode ?? reasonCode`. */
+interface FailedAnswer {
+  status: number | undefined;
+  code: string | undefined;
+}
+
+const codeOf = (problem: Record<string, unknown> | null): string | undefined => {
+  const errorCode = problem?.errorCode;
+  if (typeof errorCode === 'string' && errorCode) return errorCode;
+  const reasonCode = problem?.reasonCode;
+  return typeof reasonCode === 'string' && reasonCode ? reasonCode : undefined;
+};
+
+/** The sentence for a refused or failed add (uac-r2 condition 4: one text for every 404). */
+export function recordFirmAddRefusal(failed: FailedAnswer): Extract<InvoiceRecordFirmAddOutcome, { kind: 'refused' }> {
+  if (failed.status === 404) {
+    return { kind: 'refused', message: RECORD_FIRM_ADD_DENIED_MESSAGE, firmsMayHaveChanged: false };
+  }
+  const entry =
+    failed.code !== undefined && Object.prototype.hasOwnProperty.call(RECORD_FIRM_ADD_MESSAGES, failed.code)
+      ? RECORD_FIRM_ADD_MESSAGES[failed.code]
+      : undefined;
+  if (entry)
+    return { kind: 'refused', message: entry.message, firmsMayHaveChanged: entry.firmsMayHaveChanged === true };
+  // No answer, or a 5xx with no sentence: the write may have happened. Only a 4xx can say nothing was changed.
+  const unconfirmed = failed.status === undefined || failed.status >= 500;
+  return {
+    kind: 'refused',
+    message: unconfirmed ? RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE : RECORD_FIRM_ADD_GENERIC_MESSAGE,
+    firmsMayHaveChanged: false,
+  };
+}
+
+/** The sentence for a failed law-firm list (a search is not an add, so it never says "add the firm"). */
+export function lawFirmListErrorMessage(failed: FailedAnswer): string {
+  if (failed.status === 404) return LAW_FIRM_LIST_DENIED_MESSAGE;
+  if (failed.code === 'ebilling.disabled') return RECORD_FIRM_ADD_MESSAGES['ebilling.disabled'].message;
+  return LAW_FIRM_LIST_GENERIC_MESSAGE;
+}
+
+/**
+ * The search as it goes on the wire: trimmed, at most {@link LAW_FIRM_SEARCH_MAX} code points, with any lone surrogate dropped (so
+ * `encodeURIComponent` cannot throw). The add-in's `boundedSearch`, which this package cannot import.
+ */
+export function boundedLawFirmSearch(raw: string): string {
+  const wellFormed = Array.from(raw.trim()).filter(ch => {
+    const unit = ch.charCodeAt(0);
+    return ch.length === 2 || unit < 0xd800 || unit > 0xdfff;
+  });
+  return wellFormed.slice(0, LAW_FIRM_SEARCH_MAX).join('').trim();
+}
+
+/** Firm rows (`{ firmId, name }`) read tolerantly: a row without a string id and name is dropped. */
+function readFirmRows(value: unknown): InvoiceFirmOption[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(
+      (row): row is { firmId: string; name: string } =>
+        !!row && typeof row.firmId === 'string' && typeof row.name === 'string'
+    )
+    .map(row => ({ firmId: row.firmId, name: row.name }));
+}
+
+const GUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// ---------------------------------------------------------------------------
 // The client
 // ---------------------------------------------------------------------------
 
@@ -456,6 +593,8 @@ export interface InternalInvoiceSubmission {
   getStatus: (submissionId: string) => Promise<InvoiceSubmissionStatusView>;
   getBlocked: (submissionId: string) => Promise<BlockedSubmissionView>;
   decide: (verb: BlockedDecisionVerb, submissionId: string, reason: string) => Promise<BlockedDecisionResponse>;
+  /** DEF-072: the wizard's seam for a record with no firm (internal host only). */
+  recordFirms: InvoiceRecordFirms;
 }
 
 const asString = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -483,6 +622,28 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
         message: 'The answer of the server could not be read.',
       });
     }
+  }
+
+  /**
+   * One BFF call for the DEF-072 routes, which are worded by status and `errorCode ?? reasonCode`, never by `detail`. A thrown
+   * `ApiError` and a returned non-2xx answer both come back as `failed`; no answer at all has no status.
+   */
+  async function rawCall(
+    path: string,
+    init: RequestInit
+  ): Promise<{ ok: true; body: unknown } | { ok: false; failed: FailedAnswer }> {
+    let response: Response;
+    try {
+      response = await doFetch(`${root}${path}`, init);
+    } catch (err) {
+      if (isApiError(err)) return { ok: false, failed: { status: err.status, code: codeOf(problemOf(err)) } };
+      return { ok: false, failed: { status: undefined, code: undefined } };
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      return { ok: false, failed: { status: response.status, code: codeOf(isRecord(body) ? body : null) } };
+    }
+    return { ok: true, body };
   }
 
   // The firms linked to a record (D-106), by record, so the prefetch and the submit ask the server once.
@@ -633,5 +794,67 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ reason }),
       }),
+
+    recordFirms: {
+      async loadRecordFirms(record: InvoiceCoreRecordOption): Promise<InvoiceFirmOption[]> {
+        // Read fresh (an add, here or on the record, may have changed them); the submit then uses this answer.
+        firmsByRecord.delete(recordKey(record));
+        try {
+          return await firmsOf(record);
+        } catch {
+          throw new Error(RECORD_FIRMS_READ_MESSAGE);
+        }
+      },
+
+      async listLawFirms(args: { search?: string; page: number }): Promise<InvoiceLawFirmPage> {
+        const search = boundedLawFirmSearch(args.search ?? '');
+        const query = [
+          ...(search ? [`search=${encodeURIComponent(search)}`] : []),
+          `page=${args.page}`,
+          `pageSize=${LAW_FIRM_PAGE_SIZE}`,
+        ].join('&');
+        const answer = await rawCall(`${FINANCE}/firms?${query}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+        if (!answer.ok) throw new Error(lawFirmListErrorMessage(answer.failed));
+        // A 503 is never an empty list; neither is a body that is not a page.
+        if (!isRecord(answer.body) || !Array.isArray(answer.body.items)) throw new Error(LAW_FIRM_LIST_GENERIC_MESSAGE);
+        return { items: readFirmRows(answer.body.items), hasMore: answer.body.hasMore === true };
+      },
+
+      async addFirm(record: InvoiceCoreRecordOption, firmId: string): Promise<InvoiceRecordFirmAddOutcome> {
+        const add = cleanGuid(firmId);
+        const recordId = cleanGuid(record.recordId);
+        // ADR-044: both ids bare-lowercase. One that is not a GUID is refused here and nothing is sent.
+        if (!GUID_SHAPE.test(add) || !GUID_SHAPE.test(recordId)) {
+          return { kind: 'refused', message: RECORD_FIRM_ADD_GENERIC_MESSAGE, firmsMayHaveChanged: false };
+        }
+        // The body is exactly `{ add }`: never `remove` or `confirmRevoke`, so this can never take a firm, or its access, away.
+        const answer = await rawCall(
+          `${FINANCE}/core-records/${CORE_KINDS[record.kind].routeType}/${encodeURIComponent(recordId)}/firms`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ add }),
+          }
+        );
+        // Whatever the answer, the firms read before may be out of date: the submit reads them again.
+        firmsByRecord.delete(recordKey(record));
+        if (!answer.ok) return recordFirmAddRefusal(answer.failed);
+        // A 200 is read tolerantly: `firms` is null when the server could not read them back, `notice` is shown as returned.
+        const body = isRecord(answer.body) ? answer.body : null;
+        const access = body && isRecord(body.access) ? body.access : null;
+        const notice = typeof body?.notice === 'string' && body.notice.trim() ? body.notice.trim() : null;
+        const firms = body && Array.isArray(body.firms) ? readFirmRows(body.firms) : null;
+        if (firms) firmsByRecord.set(recordKey(record), firms);
+        return {
+          kind: 'added',
+          firms,
+          accessState: access?.state === 'pending' ? 'pending' : 'applied',
+          notice,
+        };
+      },
+    },
   };
 }
