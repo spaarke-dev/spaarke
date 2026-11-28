@@ -137,6 +137,11 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     [InlineData("top=0")]
     [InlineData("top=many")]
     [InlineData("page=0")]
+    [InlineData("status=completed,failed")] // a flag combination is not a status (it parsed as Failed)
+    [InlineData("status=1,2")]
+    [InlineData("status=completed,")]
+    [InlineData("stage=receive,store")] // nor a stage (it parsed as Classify)
+    [InlineData("stage=analyse,")]
     public async Task ListRuns_WithAValueThatIsNotValid_Is400WithAStableErrorCode(string query)
     {
         _fixture.Arrange();
@@ -339,6 +344,111 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     }
 
     [Fact]
+    public async Task Redrive_OfSeveralTerminalRuns_Is409Terminal_WithEveryItemRefused()
+    {
+        var bed = _fixture.Arrange();
+        var first = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(SeedRun(bed, 22, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow)), "Poisoned");
+        var second = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(SeedRun(bed, 23, ProcessingJobStatus.Failed, "Analyse", DateTime.UtcNow)), "Poisoned");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { first.SequenceNumber, second.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.Conflict, "every message was refused because its run is finished");
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunTerminalCode);
+        body["items"]!.AsArray().Select(i => i!["errorCode"]!.GetValue<string>()).Should().OnlyContain(c => c == IntakeRunsAdminEndpoints.RunTerminalCode).And.HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Redrive_OfATerminalRunAndAMessageThatFailedToSend_Is200WithPerMessageOutcomes_Not409()
+    {
+        var bed = _fixture.Arrange();
+        var live = SeedRun(bed, 24, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var finished = SeedRun(bed, 25, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow);
+        var failing = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(live), "Poisoned");
+        var terminal = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(finished), "Poisoned");
+        Bus.SendFault = _ => new ServiceBusException("the send was refused", ServiceBusFailureReason.ServiceBusy);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { failing.SequenceNumber, terminal.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK, "a message was tried and failed: the operator needs the per-message answer, not a refusal of the whole request");
+        body!["redriven"]!.GetValue<int>().Should().Be(0);
+        body["refused"]!.GetValue<int>().Should().Be(1);
+        body["failed"]!.GetValue<int>().Should().Be(1);
+        var outcomes = body["items"]!.AsArray().ToDictionary(i => i!["sequenceNumber"]!.GetValue<long>(), i => (i!["outcome"]!.GetValue<string>(), i["errorCode"]!.GetValue<string>()));
+        outcomes[failing.SequenceNumber].Should().Be(("failed", IntakeRunsAdminEndpoints.DlqRedriveFailedCode));
+        outcomes[terminal.SequenceNumber].Should().Be(("refused", IntakeRunsAdminEndpoints.RunTerminalCode));
+        Bus.Completed.Should().BeEmpty("the failed message stays dead-lettered");
+    }
+
+    [Fact]
+    public async Task Redrive_OfATerminalRunAndAMissingMessage_Is200WithPerMessageOutcomes_Not409()
+    {
+        var bed = _fixture.Arrange();
+        var finished = SeedRun(bed, 26, ProcessingJobStatus.Cancelled, "Analyse", DateTime.UtcNow);
+        var terminal = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(finished), "Poisoned");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { terminal.SequenceNumber, 999_998L } });
+
+        status.Should().Be(HttpStatusCode.OK, "not every message was refused as terminal");
+        body!["refused"]!.GetValue<int>().Should().Be(2);
+        body["items"]!.AsArray().Select(i => i!["errorCode"]!.GetValue<string>())
+            .Should().BeEquivalentTo(IntakeRunsAdminEndpoints.RunTerminalCode, IntakeRunsAdminEndpoints.DlqMessageNotFoundCode);
+    }
+
+    // A re-drive by sequence number on a real broker: a dead-lettered message is not deferred, so the broker's MessageNotFound on the
+    // deferred receive must not end the attempt, and the scan must reach a message deeper than its first batch (task 023 review).
+
+    [Fact]
+    public async Task Redrive_OfAMessageDeeperThanTheFirstScanBatch_IsFoundAndReDriven_AndTheOthersStayInTheDlq()
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 61, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        for (var i = 0; i < 59; i++)
+        {
+            Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, new JobContract { JobType = "SendCommunication", SubjectId = i.ToString() }, "Poisoned");
+        }
+
+        var target = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(runId), "Poisoned");
+        target.SequenceNumber.Should().BeGreaterThan(Bus.DeadLettersOf(IntakeAdminHostFixture.JobsQueue)[49].SequenceNumber, "the target is beyond the first batch of 50");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { target.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["redriven"]!.GetValue<int>().Should().Be(1);
+        Bus.Sent.Should().ContainSingle().Which.Queue.Should().Be(IntakeAdminHostFixture.JobsQueue);
+        Bus.Completed.Should().Equal((IntakeAdminHostFixture.JobsQueue, target.SequenceNumber));
+        Bus.DeadLettersOf(IntakeAdminHostFixture.JobsQueue).Should().HaveCount(59, "every other message stays in the DLQ");
+        Bus.Abandoned.Should().HaveCount(59, "the messages scanned past were released back, not completed or dropped");
+    }
+
+    [Fact]
+    public async Task Redrive_OfAMessageBeyondTheScanBound_FailsThatItem_AndSendsAndCompletesNothing()
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 62, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var fillers = DeadLetterQueueService.MaxScanMessages;
+        for (var i = 0; i < fillers; i++)
+        {
+            Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, new JobContract { JobType = "SendCommunication", SubjectId = i.ToString() }, "Poisoned");
+        }
+
+        var target = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(runId), "Poisoned");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { target.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["items"]![0]!["outcome"]!.GetValue<string>().Should().Be("failed", "the scan is bounded: the item is reported, not scanned for ever");
+        Bus.Sent.Should().BeEmpty();
+        Bus.Completed.Should().BeEmpty();
+        Bus.DeadLettersOf(IntakeAdminHostFixture.JobsQueue).Should().HaveCount(fillers + 1);
+        Bus.ReceiveBatches.Sum(b => b.Count).Should().Be(fillers, "no more than the bound is held at once");
+    }
+
+    [Fact]
     public async Task Redrive_OfSeveralMessages_AnswersPerMessage_AndOnlyTheAcceptedOnesAreSent()
     {
         var bed = _fixture.Arrange();
@@ -394,7 +504,18 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     {
         var bed = _fixture.Arrange();
         var runId = SeedRun(bed, 51, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
-        var message = Bus.AddDeadLetter(queue, new JobContract { JobType = jobType, SubjectId = runId.ToString("D") }, "MaxRetriesExceeded");
+        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, 1);
+        var failed = new JobContract
+        {
+            JobType = jobType,
+            SubjectId = runId.ToString("D"),
+            CorrelationId = IntakeRunTestBed.CorrelationId,
+            IdempotencyKey = dispatch.Key,
+            Attempt = 5, // dead-lettered after its attempts were spent
+            MaxAttempts = 5,
+            Payload = JsonDocument.Parse($"{{\"operation\":\"segment\",\"runId\":\"{runId:D}\",\"dispatchAttempt\":1}}"),
+        };
+        var message = Bus.AddDeadLetter(queue, failed, "MaxRetriesExceeded");
         using var client = _fixture.CreateAdminClient();
 
         var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { queue = logical, sequenceNumbers = new[] { message.SequenceNumber } });
@@ -405,6 +526,38 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         Bus.Sent.Should().ContainSingle().Which.Queue.Should().Be(queue);
         Bus.Sent[0].Message.Subject.Should().Be(jobType);
         Bus.ReceiverQueues.Should().OnlyContain(q => q == queue);
+
+        // The re-driven body is a fresh first attempt that the consumer's own envelope check accepts (a 0 or an unknown key would be
+        // dead-lettered InvalidFormat at once, so the re-drive would only move the message from one DLQ to the same one).
+        var sentBody = Bus.Sent[0].Message.Body.ToString();
+        JsonNode.Parse(sentBody)!["attempt"]!.GetValue<int>().Should().BeGreaterThanOrEqualTo(1);
+        if (jobType == IntakeEngineJobTypes.Request)
+        {
+            AssertPassesTheEngineEnvelope(sentBody, runId, dispatch.Key);
+        }
+    }
+
+    /// <summary>
+    /// A port of <c>entrypoint/envelope.py parse_request</c>'s checks on the envelope: the closed key set, types, positive attempt counts,
+    /// the job type, the payload's closed id set, and the subject and idempotency key agreeing with the payload.
+    /// </summary>
+    private static void AssertPassesTheEngineEnvelope(string body, Guid runId, string idempotencyKey)
+    {
+        var doc = JsonNode.Parse(body)!.AsObject();
+        var required = new[] { "jobId", "jobType", "subjectId", "correlationId", "idempotencyKey", "attempt", "maxAttempts", "payload", "createdAt" };
+        var allowed = required.Append("isAtMaxAttempts").ToHashSet();
+
+        doc.Select(p => p.Key).Where(k => !allowed.Contains(k)).Should().BeEmpty("the engine rejects an unknown field");
+        required.Where(k => !doc.ContainsKey(k)).Should().BeEmpty("the engine rejects a missing field");
+        doc["jobType"]!.GetValue<string>().Should().Be("IntakeEngineRun");
+        doc["attempt"]!.GetValue<int>().Should().BeGreaterThanOrEqualTo(1, "the engine rejects attempt < 1 as bad_attempt");
+        doc["maxAttempts"]!.GetValue<int>().Should().BeGreaterThanOrEqualTo(1);
+        DateTimeOffset.TryParse(doc["createdAt"]!.GetValue<string>(), out _).Should().BeTrue();
+        var payload = doc["payload"]!.AsObject();
+        payload.Select(p => p.Key).Should().BeEquivalentTo("operation", "runId", "dispatchAttempt");
+        payload["runId"]!.GetValue<string>().Should().Be(runId.ToString("D"));
+        doc["subjectId"]!.GetValue<string>().Should().Be(runId.ToString("D"));
+        doc["idempotencyKey"]!.GetValue<string>().Should().Be(idempotencyKey);
     }
 
     [Theory]

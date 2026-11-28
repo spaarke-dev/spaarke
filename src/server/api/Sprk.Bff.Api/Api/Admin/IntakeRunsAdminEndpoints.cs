@@ -202,7 +202,7 @@ public static class IntakeRunsAdminEndpoints
         group.MapPost("/dlq/redrive", RedriveAsync)
             .WithName("AdminIntakeDlqRedrive")
             .WithSummary("Re-drive selected dead-lettered intake messages")
-            .WithDescription("Body { queue?, sequenceNumbers[1..50] }. Each message is checked in turn: it exists (INTAKE_DLQ_MESSAGE_NOT_FOUND), it can be re-driven (INTAKE_DLQ_NOT_REDRIVABLE: a WrongQueue message never is), its run exists (INTAKE_RUN_NOT_FOUND) and is not Completed, Failed or Cancelled (INTAKE_RUN_TERMINAL). The re-drive marker is written on the run before the accepted messages are sent. 200 with one outcome per message when any was re-driven or none was refused as terminal; 409 INTAKE_RUN_TERMINAL (with the per-message outcomes) when nothing was re-driven and a run was terminal; 503 INTAKE_DLQ_UNAVAILABLE when the DLQ cannot be read or sent to.")
+            .WithDescription("Body { queue?, sequenceNumbers[1..50] }. Each message is checked in turn: it exists (INTAKE_DLQ_MESSAGE_NOT_FOUND), it can be re-driven (INTAKE_DLQ_NOT_REDRIVABLE: a WrongQueue message never is), its run exists (INTAKE_RUN_NOT_FOUND) and is not Completed, Failed or Cancelled (INTAKE_RUN_TERMINAL). The re-drive marker is written on the run before the accepted messages are sent. 200 with one outcome per message, unless every message was refused because its run is Completed, Failed or Cancelled: then 409 INTAKE_RUN_TERMINAL (with the per-message outcomes); 503 INTAKE_DLQ_UNAVAILABLE when the DLQ cannot be read or sent to.")
             .Produces<IntakeRedriveResultDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -591,9 +591,11 @@ public static class IntakeRunsAdminEndpoints
             "Intake DLQ re-drive by oid={Oid}: queue={Queue} requested={Requested} redriven={Redriven} refused={Refused} failed={Failed}",
             CallerResolution.ResolveObjectId(user) ?? "(unknown)", logical, sequenceNumbers.Count, redriven, refused, failed);
 
-        if (redriven == 0 && items.Any(i => i.ErrorCode == RunTerminalCode))
+        if (items.Count > 0 && items.All(i => i.Outcome == Refused && i.ErrorCode == RunTerminalCode))
         {
-            // Nothing was sent because a run is finished: the refusal is the answer, with each message's outcome.
+            // Every message was refused because its run is finished: nothing was sent, so the refusal is the answer, with each message's
+            // outcome. Any other mix (a message that was missing, not re-drivable, failed to send, or was re-driven) is a 200 with the
+            // per-message outcomes, so the operator is never told "finished" about a message that was not.
             return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunTerminalCode,
                 "The run is already finished, so its message was not re-driven.", new Dictionary<string, object?> { ["items"] = items });
         }
@@ -633,6 +635,12 @@ public static class IntakeRunsAdminEndpoints
             return true;
         }
 
+        // Enum.TryParse reads "a,b" as a flag combination (completed,failed is Failed): one status is asked for, never a list.
+        if (text.Contains(','))
+        {
+            return false;
+        }
+
         var normalized = text.Trim().Replace("-", string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty);
         if (int.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
         {
@@ -662,7 +670,8 @@ public static class IntakeRunsAdminEndpoints
             return true;
         }
 
-        if (Enum.TryParse<IntakeRunStage>(text.Trim(), ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+        // As for the status: "receive,store" is a flag combination to Enum.TryParse, not a stage.
+        if (!text.Contains(',') && Enum.TryParse<IntakeRunStage>(text.Trim(), ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
             && !int.TryParse(text.Trim(), out _))
         {
             name = parsed.ToString();

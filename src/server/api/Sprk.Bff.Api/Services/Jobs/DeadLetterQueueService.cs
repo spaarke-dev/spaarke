@@ -25,6 +25,18 @@ public class DeadLetterQueueService
     /// <summary>The dead-letter reason of a message that does not belong on the queue it was found on.</summary>
     public const string WrongQueueReason = "WrongQueue";
 
+    /// <summary>Messages received per batch when scanning a DLQ for one sequence number.</summary>
+    public const int ScanBatchSize = 50;
+
+    /// <summary>
+    /// The most batches one scan receives (and so the most messages it holds locked at once): a sequence number deeper than
+    /// <see cref="MaxScanMessages"/> messages into the DLQ is reported as not received rather than scanned for without end.
+    /// </summary>
+    public const int MaxScanBatches = 20;
+
+    /// <summary>The scan bound in messages: <see cref="ScanBatchSize"/> x <see cref="MaxScanBatches"/>.</summary>
+    public const int MaxScanMessages = ScanBatchSize * MaxScanBatches;
+
     private readonly ServiceBusClient _serviceBusClient;
     private readonly CommunicationTelemetry _telemetry;
     private readonly ILogger<DeadLetterQueueService> _logger;
@@ -53,8 +65,13 @@ public class DeadLetterQueueService
     /// <summary>The BFF jobs queue: the default of every operation.</summary>
     public string JobsQueueName => _queueName;
 
-    /// <summary>The intake engine's request queue (<c>IntakePipeline:Engine:RequestQueueName</c>), or null when none is configured.</summary>
-    public string? EngineRequestQueueName => Configured(_intakeOptions?.CurrentValue.Engine.RequestQueueName);
+    /// <summary>
+    /// The intake engine's request queue (<c>IntakePipeline:Engine:RequestQueueName</c>), or null when the engine is not deployed on this
+    /// stamp. The name has a default, so it says nothing by itself: the engine exists only when a staging endpoint is set
+    /// (<see cref="IntakeEngineOptions.IsConfigured"/>, the gate the dispatcher uses before it sends to this queue).
+    /// </summary>
+    public string? EngineRequestQueueName =>
+        _intakeOptions?.CurrentValue.Engine is { IsConfigured: true } engine ? Configured(engine.RequestQueueName) : null;
 
     /// <summary>The intake engine's completion queue (<c>ServiceBus:IntakeEngineCompletionQueueName</c>), or null on a stamp with no engine.</summary>
     public string? EngineCompletionQueueName => Configured(_serviceBusOptions.IntakeEngineCompletionQueueName);
@@ -269,7 +286,18 @@ public class DeadLetterQueueService
             {
                 try
                 {
-                    var message = await receiver.ReceiveDeferredMessageAsync(seqNum, ct);
+                    // A dead-lettered message is not a deferred one: the broker answers MessageNotFound (it does not return null),
+                    // which means "scan the DLQ for it", not "failed".
+                    ServiceBusReceivedMessage? message = null;
+                    try
+                    {
+                        message = await receiver.ReceiveDeferredMessageAsync(seqNum, ct);
+                    }
+                    catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessageNotFound)
+                    {
+                        // fall through to the peek-and-scan below
+                    }
+
                     if (message != null)
                     {
                         messagesToRedrive.Add(message);
@@ -386,7 +414,7 @@ public class DeadLetterQueueService
                         SubjectId = job.SubjectId,
                         CorrelationId = job.CorrelationId,
                         IdempotencyKey = job.IdempotencyKey,
-                        Attempt = 0, // Reset attempt count for re-drive
+                        Attempt = 1, // A re-driven message is a fresh first attempt: 1 is the job contract's own default (and the dispatcher's), and a consumer that requires attempt >= 1 (the intake engine) rejects 0
                         MaxAttempts = job.MaxAttempts,
                         Payload = job.Payload,
                         CreatedAt = job.CreatedAt
@@ -469,36 +497,51 @@ public class DeadLetterQueueService
     }
 
     /// <summary>
-    /// Attempts to receive a message by sequence number by receiving messages until found.
+    /// Receives a DLQ message by sequence number, which the broker offers only for deferred messages, by receiving batches of
+    /// <see cref="ScanBatchSize"/> until the target is among them, the DLQ is exhausted (an empty batch) or <see cref="MaxScanBatches"/>
+    /// batches have been received. The messages stay locked while the scan runs (an abandoned message returns to the head of the
+    /// DLQ, so releasing one per batch would only receive the same messages again); once it ends, every message but the target is
+    /// abandoned back to the DLQ. A target deeper than <see cref="MaxScanMessages"/> messages is not found (null).
     /// </summary>
     private async Task<ServiceBusReceivedMessage?> ReceiveBySequenceNumberAsync(
         ServiceBusReceiver receiver,
         long targetSequenceNumber,
         CancellationToken ct)
     {
-        // Receive a batch of messages and look for our target
-        var messages = await receiver.ReceiveMessagesAsync(50, TimeSpan.FromSeconds(2), ct);
-
-        foreach (var message in messages)
+        var held = new List<ServiceBusReceivedMessage>();
+        ServiceBusReceivedMessage? target = null;
+        try
         {
-            if (message.SequenceNumber == targetSequenceNumber)
+            for (var batchIndex = 0; batchIndex < MaxScanBatches && target is null; batchIndex++)
             {
-                // Found it - abandon all others
-                foreach (var other in messages.Where(m => m.SequenceNumber != targetSequenceNumber))
+                var batch = await receiver.ReceiveMessagesAsync(ScanBatchSize, TimeSpan.FromSeconds(2), ct);
+                if (batch.Count == 0)
                 {
-                    await receiver.AbandonMessageAsync(other, cancellationToken: ct);
+                    break;
                 }
-                return message;
+
+                held.AddRange(batch);
+                target = batch.FirstOrDefault(m => m.SequenceNumber == targetSequenceNumber);
+            }
+        }
+        finally
+        {
+            // Release everything that is not the target, also when the scan was cut short by a fault or cancellation.
+            foreach (var other in held.Where(m => !ReferenceEquals(m, target)))
+            {
+                try
+                {
+                    await receiver.AbandonMessageAsync(other, cancellationToken: CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is ServiceBusException or InvalidOperationException)
+                {
+                    // The lock already expired (or the receiver closed): the broker has released the message.
+                    _logger.LogDebug("A scanned DLQ message {SequenceNumber} could not be abandoned ({ExceptionType})", other.SequenceNumber, ex.GetType().Name);
+                }
             }
         }
 
-        // Not found in this batch - abandon all and return null
-        foreach (var message in messages)
-        {
-            await receiver.AbandonMessageAsync(message, cancellationToken: ct);
-        }
-
-        return null;
+        return target;
     }
 
     /// <summary>

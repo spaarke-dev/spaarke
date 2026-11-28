@@ -11,8 +11,10 @@ namespace Sprk.Bff.Api.Tests.Api.Admin;
 /// above it, the REAL <see cref="DeadLetterQueueService"/> with its allow-list included, runs as production does.
 /// </summary>
 /// <remarks>
-/// Receiving "by sequence number" returns the message when it is in the DLQ (the service's first attempt), and completing it removes
-/// it. <see cref="ReceiverFault"/> makes opening a DLQ receiver fail (an unavailable queue). Not thread safe: one test at a time.
+/// Behaves as the broker does for a dead-letter queue: receiving a deferred message by sequence number throws
+/// <see cref="ServiceBusFailureReason.MessageNotFound"/> (a dead-lettered message is not deferred), a batch receive peek-locks the
+/// messages it returns (a later receive on the same receiver skips them until they are abandoned), and completing one removes it.
+/// <see cref="ReceiverFault"/> makes opening a DLQ receiver fail (an unavailable queue). Not thread safe: one test at a time.
 /// </remarks>
 internal sealed class FakeDlqServiceBus
 {
@@ -29,6 +31,12 @@ internal sealed class FakeDlqServiceBus
     /// <summary>Every (queue, sequence number) completed (removed from its DLQ).</summary>
     public List<(string Queue, long Sequence)> Completed { get; } = new();
 
+    /// <summary>Every (queue, sequence number) abandoned (released back to its DLQ).</summary>
+    public List<(string Queue, long Sequence)> Abandoned { get; } = new();
+
+    /// <summary>Every receive-batch call: the queue and how many messages it returned.</summary>
+    public List<(string Queue, int Count)> ReceiveBatches { get; } = new();
+
     /// <summary>Every queue a receiver was opened on (the sub-queue is always the dead-letter queue).</summary>
     public List<string> ReceiverQueues { get; } = new();
 
@@ -37,6 +45,9 @@ internal sealed class FakeDlqServiceBus
 
     /// <summary>Reports whether the re-drive marker is written yet; read at the moment of every send.</summary>
     public Func<bool> MarkerWritten { get; set; } = () => false;
+
+    /// <summary>Returns an exception to throw when this message is sent (a send that fails), or null. Nothing is recorded for a failed send.</summary>
+    public Func<ServiceBusMessage, Exception?>? SendFault { get; set; }
 
     public ServiceBusClient Client { get; }
 
@@ -68,9 +79,12 @@ internal sealed class FakeDlqServiceBus
         _deadLetters.Clear();
         Sent.Clear();
         Completed.Clear();
+        Abandoned.Clear();
+        ReceiveBatches.Clear();
         ReceiverQueues.Clear();
         ReceiverFault = null;
         MarkerWritten = () => false;
+        SendFault = null;
     }
 
     public IReadOnlyList<ServiceBusReceivedMessage> DeadLettersOf(string queue) =>
@@ -123,24 +137,49 @@ internal sealed class FakeDlqServiceBus
         List<ServiceBusReceivedMessage> Messages() =>
             _deadLetters.TryGetValue(queue, out var list) ? list : (_deadLetters[queue] = new List<ServiceBusReceivedMessage>());
 
+        // Peek-lock: a received message is locked to this receiver until it is completed or abandoned, and a later receive does not return it
+        // (as the broker does). A receiver is per operation, so the lock set is per receiver.
+        var locked = new HashSet<long>();
+
         var receiver = new Mock<ServiceBusReceiver>();
         receiver.Setup(r => r.PeekMessagesAsync(It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
             .Returns((int max, long? from, CancellationToken _) => Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
                 Messages().Where(m => m.SequenceNumber >= (from ?? 0)).OrderBy(m => m.SequenceNumber).Take(max).ToList()));
+
+        // A dead-lettered message is not a deferred one: the broker answers MessageNotFound (it does not return null), so a caller that
+        // receives by sequence number from a DLQ must handle it and fall back to scanning.
         receiver.Setup(r => r.ReceiveDeferredMessageAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()))
-            .Returns((long sequence, CancellationToken _) => Task.FromResult(Messages().FirstOrDefault(m => m.SequenceNumber == sequence)!));
+            .Returns((long sequence, CancellationToken _) => Task.FromException<ServiceBusReceivedMessage>(
+                new ServiceBusException($"The message {sequence} was not found.", ServiceBusFailureReason.MessageNotFound)));
         receiver.Setup(r => r.ReceiveMessagesAsync(It.IsAny<int>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
-            .Returns((int max, TimeSpan? _, CancellationToken _) => Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
-                Messages().OrderBy(m => m.SequenceNumber).Take(max).ToList()));
+            .Returns((int max, TimeSpan? _, CancellationToken _) =>
+            {
+                var batch = Messages().Where(m => !locked.Contains(m.SequenceNumber)).OrderBy(m => m.SequenceNumber).Take(max).ToList();
+                locked.UnionWith(batch.Select(m => m.SequenceNumber));
+                ReceiveBatches.Add((queue, batch.Count));
+                return Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(batch);
+            });
         receiver.Setup(r => r.CompleteMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<CancellationToken>()))
             .Returns((ServiceBusReceivedMessage message, CancellationToken _) =>
             {
                 Messages().Remove(message);
+                locked.Remove(message.SequenceNumber);
                 Completed.Add((queue, message.SequenceNumber));
                 return Task.CompletedTask;
             });
         receiver.Setup(r => r.AbandonMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Returns((ServiceBusReceivedMessage message, IDictionary<string, object>? _, CancellationToken _) =>
+            {
+                locked.Remove(message.SequenceNumber);
+                Abandoned.Add((queue, message.SequenceNumber));
+                return Task.CompletedTask;
+            });
+        receiver.Setup(r => r.DisposeAsync()).Returns(() =>
+        {
+            // Closing a receiver releases its locks: what it still holds is back in the queue.
+            locked.Clear();
+            return ValueTask.CompletedTask;
+        });
         return receiver.Object;
     }
 
@@ -150,6 +189,11 @@ internal sealed class FakeDlqServiceBus
         sender.Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
             .Returns((ServiceBusMessage message, CancellationToken _) =>
             {
+                if (SendFault?.Invoke(message) is { } fault)
+                {
+                    return Task.FromException(fault);
+                }
+
                 Sent.Add(new SentMessage(queue, message, MarkerWritten()));
                 return Task.CompletedTask;
             });

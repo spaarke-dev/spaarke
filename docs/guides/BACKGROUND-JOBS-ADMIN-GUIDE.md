@@ -270,14 +270,15 @@ Operator endpoints for the intake pipeline's runs and dead-letter queues (DLQ). 
 
 | Route | Purpose |
 |---|---|
-| `GET /api/admin/intake/runs?stage=&status=&top=&page=` | Intake runs, newest first. `top` defaults to 50 (max 200). Filter by pipeline stage and run status (for example held runs). |
+| `GET /api/admin/intake/runs?stage=&status=&top=&page=` | Intake runs, newest first. `top` defaults to 50 (max 200). Filter by pipeline stage and run status (for example held runs); one value each, a comma list is 400 `INTAKE_INVALID_REQUEST`. |
 | `GET /api/admin/intake/runs/{runId}` | One run: stage progress, hold or error code, re-drive count and last re-drive time. 404 `INTAKE_RUN_NOT_FOUND` for an unknown id or a non-intake job. |
-| `GET /api/admin/intake/dlq?queue=&top=&fromSequenceNumber=` | Dead-lettered messages, intake job types only. `queue` is one of `jobs` (default job queue), `engine-requests` or `engine-completions`; omit it to list all three. A queue that cannot be read is reported as unavailable (`INTAKE_DLQ_UNAVAILABLE`) without failing the others. |
+| `GET /api/admin/intake/dlq?queue=&top=&fromSequenceNumber=` | Dead-lettered messages, intake job types only. `queue` is one of `jobs` (default job queue), `engine-requests` or `engine-completions`; omit it to list every configured queue (the engine queues exist only on a stamp where the intake engine is deployed: `IntakePipeline:Engine:StagingBlobEndpoint` set for the request queue, `ServiceBus:IntakeEngineCompletionQueueName` set for the completion queue; naming one that is not configured answers 503 `INTAKE_DLQ_UNAVAILABLE`). A queue that cannot be read is reported as unavailable (`INTAKE_DLQ_UNAVAILABLE`) without failing the others. |
 | `POST /api/admin/intake/dlq/redrive` | Body `{ "queue": "jobs", "sequenceNumbers": [..] }` (1 to 50). Re-drives each message to the queue it was dead-lettered from. |
 
 Re-drive rules:
 
-- The run's re-drive marker (`sprk_redrivecount`, `sprk_lastredriveon`) is written first, conditionally on the row version, and only then is the message sent. A run that has finished (Completed, Failed or Cancelled) is refused with `INTAKE_RUN_TERMINAL`; nothing is sent or marked. When every item is refused for that reason the response is 409, otherwise 200 with one outcome per message.
+- The run's re-drive marker (`sprk_redrivecount`, `sprk_lastredriveon`) is written first, conditionally on the row version, and only then is the message sent. A run that has finished (Completed, Failed or Cancelled) is refused with `INTAKE_RUN_TERMINAL`; nothing is sent or marked. The response is 409 only when every item was refused for that reason (it still lists each item); any other mix, including a finished run beside a message that was missing, not re-drivable or failed to send, is 200 with one outcome per message.
+- A re-driven message is a fresh first attempt (attempt count reset to 1), so the engine's own envelope check accepts it. Receiving by sequence number scans the dead-letter queue in batches of 50, up to 1,000 messages deep; a message deeper than that is reported `INTAKE_DLQ_REDRIVE_FAILED` and stays in the queue (clear or re-drive the earlier ones first).
 - A message dead-lettered as `WrongQueue` is never re-driven (`INTAKE_DLQ_NOT_REDRIVABLE`).
 - A re-driven held run resumes from its stored stage state; stages that already completed are not repeated.
 - Other per-item codes: `INTAKE_DLQ_MESSAGE_NOT_FOUND`, `INTAKE_RUN_NOT_FOUND`, `INTAKE_RUN_CHANGED` (the run was changing; retry), `INTAKE_DLQ_REDRIVE_FAILED`. A Service Bus fault answers 503.
