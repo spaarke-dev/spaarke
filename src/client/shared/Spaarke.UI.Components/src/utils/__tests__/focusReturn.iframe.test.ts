@@ -209,6 +209,78 @@ describe('scheduleFocusReturn in an iframe (task 238 c)', () => {
     }
   });
 
+  it('must fire: the frame sits in a role=dialog surface and the top focus is a button left BEHIND the dialog', () => {
+    // RelatedDocumentCount host: the platform leaves focus on the form card's button under the open dialog.
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+    dialog.appendChild(frame.iframe);
+    const cardButton = document.createElement('button');
+    document.body.appendChild(cardButton);
+    const restoreTop = setTopActiveElement(cardButton);
+    try {
+      const to = addButton(frame.doc);
+      frame.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: frame.doc, target: () => to });
+      advance(200);
+
+      expect(frame.winFocus).toHaveBeenCalled();
+      expect(frame.doc.activeElement).toBe(to);
+      expect(frame.topLevelFocus()).toBe(true);
+    } finally {
+      restoreTop();
+      cardButton.remove();
+      dialog.remove();
+    }
+  });
+
+  it('must not fire: the top focus is a button INSIDE the hosting dialog surface (its own Close button)', () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+    dialog.appendChild(frame.iframe);
+    const closeButton = document.createElement('button');
+    dialog.appendChild(closeButton);
+    const restoreTop = setTopActiveElement(closeButton);
+    try {
+      const to = addButton(frame.doc);
+      frame.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: frame.doc, target: () => to });
+      advance(10_000);
+
+      expect(frame.winFocus).not.toHaveBeenCalled();
+      expect(frame.doc.activeElement).not.toBe(to);
+    } finally {
+      restoreTop();
+      dialog.remove();
+    }
+  });
+
+  it('must not fire: the frame has no hosting dialog and the top focus is a real button', () => {
+    const wrapper = document.createElement('div'); // a plain wrapper, not a dialog surface
+    document.body.appendChild(wrapper);
+    wrapper.appendChild(frame.iframe);
+    const parentButton = document.createElement('button');
+    document.body.appendChild(parentButton);
+    const restoreTop = setTopActiveElement(parentButton);
+    try {
+      const to = addButton(frame.doc);
+      frame.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: frame.doc, target: () => to });
+      advance(10_000);
+
+      expect(frame.winFocus).not.toHaveBeenCalled();
+      expect(frame.doc.activeElement).not.toBe(to);
+    } finally {
+      restoreTop();
+      parentButton.remove();
+      wrapper.remove();
+    }
+  });
+
   it('does not take the focus back when the top page focused a real element after the frame landed', () => {
     const parentButton = document.createElement('button');
     document.body.appendChild(parentButton);
