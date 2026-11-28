@@ -93,6 +93,8 @@ import {
   hasUnsavedAttachments,
   mergeSavedAttachmentNames,
   partialSavedNotes,
+  storedNameCandidates,
+  storedNameOf,
   withoutNames,
   type SavedAttachmentCounts,
 } from '../services/savedEmailAttachments';
@@ -2758,13 +2760,17 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     // Task 143: also for an .eml KNOWN to be filed to no record (the add then sends none) — 141's dead end is gone.
     const canAdd = (view.record !== null || view.unfiled) && view.savedNames !== undefined;
     const notStored = new Set((view.notStoredNames ?? []).map(name => name.toLowerCase()));
+    // Task 145: matched through the stored-name candidates (an attached item is stored as `{name}.eml` / `.ics`).
     const nonSelectableIds = new Set(
-      attachments.filter(a => !canAdd || notStored.has(a.name.toLowerCase())).map(a => a.id)
+      attachments
+        .filter(a => !canAdd || storedNameCandidates(a).some(c => notStored.has(c.toLowerCase())))
+        .map(a => a.id)
     );
     const addable = attachments.filter(a => states.get(a.id) === 'unsaved' && !nonSelectableIds.has(a.id));
     const tickedIds = new Set(addable.filter(a => selectedAttachmentIds.has(a.id)).map(a => a.id));
     const tickedAddable = addable.filter(a => tickedIds.has(a.id));
-    const tickedNames = tickedAddable.map(a => a.name);
+    // Task 145: the add names each attachment by the name the server holds it under (an item: `{name}.eml`).
+    const tickedNames = tickedAddable.map(a => storedNameOf(a, view.savedNames));
     // Task 145: "1 of 2 files named … is already saved" for a name only partly saved (all of it stays tickable).
     const partialNotes = partialSavedNotes(attachments, states, view.savedCounts);
     return (

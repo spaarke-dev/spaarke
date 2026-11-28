@@ -337,13 +337,15 @@ export const SaveView: React.FC<SaveViewProps> = ({
   // fetch, unchanged — sending a body there would switch that fetch off and lose the attachments.
   const canCaptureEmailContent = hostAdapter?.getCapabilities().canGetAttachments ?? false;
   const captureEmailContent = useCallback<CaptureEmailContent>(
-    async (atts, selectedIds) => {
+    async (atts, selectedIds, options) => {
       if (!hostAdapter) {
         throw new Error("Couldn't read this email, so nothing was saved. Try again.");
       }
-      setSkippedAttachments([]);
+      // Task 145: a caller that reports the skipped ones itself (an add's hashing read) leaves the banner alone.
+      const reportSkipped = options?.reportSkipped !== false;
+      if (reportSkipped) setSkippedAttachments([]);
       const captured = await captureEmailContentFromReader(hostAdapterEmailReader(hostAdapter), atts, selectedIds);
-      setSkippedAttachments(captured.skipped);
+      if (reportSkipped) setSkippedAttachments(captured.skipped);
       return captured;
     },
     [hostAdapter]

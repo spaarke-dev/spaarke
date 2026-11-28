@@ -19,7 +19,7 @@ import {
   type EmailContentCapture,
   type SelectedAttachmentRef,
 } from '../services/emailContentCapture';
-import { nameKey } from '../services/savedEmailAttachments';
+import { storedNameKey } from '../services/savedEmailAttachments';
 import {
   readEmailFilingProblem,
   type EmailFilingOutcome,
@@ -314,7 +314,8 @@ export async function selectAddAttachments(
   const byId = new Map(attachments.map(a => [a.id, a] as const));
   const perName = new Map<string, number>();
   for (const attachment of attachments) {
-    perName.set(nameKey(attachment.name), (perName.get(nameKey(attachment.name)) ?? 0) + 1);
+    // The key is the STORED name's (an attached item is stored as `{name}.eml`), as the marks use.
+    perName.set(storedNameKey(attachment), (perName.get(storedNameKey(attachment)) ?? 0) + 1);
   }
   const selected: SelectedAttachmentRef[] = [];
   const keptNames: string[] = [];
@@ -322,7 +323,7 @@ export async function selectAddAttachments(
   for (let i = 0; i < target.attachmentFileNames.length; i++) {
     const name = target.attachmentFileNames[i] ?? '';
     const attachment = target.attachmentIds?.[i] ? byId.get(target.attachmentIds[i] ?? '') : undefined;
-    if (!attachment || (perName.get(nameKey(attachment.name)) ?? 0) < 2) {
+    if (!attachment || (perName.get(storedNameKey(attachment)) ?? 0) < 2) {
       selected.push({ fileName: name });
       keptNames.push(name);
       continue;
@@ -337,14 +338,16 @@ export async function selectAddAttachments(
       continue;
     }
     try {
-      const one = await capture([attachment], new Set([attachment.id]));
+      // `reportSkipped: false`: a skipped one is reported here (the outcome banner), not also by the provider's own banner.
+      const one = await capture([attachment], new Set([attachment.id]), { reportSkipped: false });
       const sent = one.attachments[0];
       if (!sent) {
         cannotRead(one.skipped[0]?.message);
         continue;
       }
+      // The name the capture stored it under (an item's `.eml` / `.ics`) — the same in both lists.
       selected.push({ fileName: sent.fileName, contentSha256: await sha256HexOfBase64(sent.contentBase64) });
-      keptNames.push(name);
+      keptNames.push(sent.fileName);
     } catch (err) {
       if (err instanceof EmailCaptureError && err.failure?.kind === 'attachment-unreadable') {
         cannotRead();
