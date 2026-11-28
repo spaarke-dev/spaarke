@@ -216,6 +216,8 @@ public class UploadFinalizationAttachmentsAddOutcomeTests
             services.AddScoped(_ => converter.Object);
             services.AddScoped(_ => new AttachmentFilterService(
                 Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
+            // Task 145 (D4): the add's already-saved check reads a repeated name's child bytes through it (as OfficeModule registers it).
+            services.AddScoped(_ => new Sprk.Bff.Api.Services.Office.OfficeStorageUploader(spe.Object, NullLogger<Sprk.Bff.Api.Services.Office.OfficeStorageUploader>.Instance));
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
             var provider = services.BuildServiceProvider();
 

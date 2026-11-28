@@ -401,7 +401,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(markedSha256);
         if (request.ContentType != SaveContentType.Email || request.Email is null
-            || request.Email.SelectedAttachmentFileNames is not { Count: 0 } || request.IdempotencyKey is not null)
+            || request.Email.SelectedAttachmentFileNames is not { Count: 0 } || request.Email.SelectedAttachments is not null
+            || request.IdempotencyKey is not null)
         {
             // Model §9.1 step 1 (uac-r2 F2-a): the submission's save never makes attachment Documents, and its duplicate key is the
             // server's own. The caller sets both; anything else is a defect, refused before any write.
@@ -464,7 +465,12 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // (an empty body) may replace that list, so the .eml is built from the sent list, and no attachment Document is made.
                 request = request with
                 {
-                    Email = enriched with { Attachments = sentEmail.Attachments, SelectedAttachmentFileNames = new List<string>() },
+                    Email = enriched with
+                    {
+                        Attachments = sentEmail.Attachments,
+                        SelectedAttachmentFileNames = new List<string>(),
+                        SelectedAttachments = null,
+                    },
                 };
             }
         }
@@ -1043,11 +1049,17 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                 ? request.Email! with
                                 {
                                     SelectedAttachmentFileNames = attachmentAdd.AttachmentNames.ToList(),
+                                    // Task 145: the parts to add by name and content, read from the stored .eml.
+                                    SelectedAttachments = RequestPicksOf(attachmentAdd),
                                     InternetMessageId = attachmentAdd.EmlMessageId,
                                     ExchangeItemId = null,
                                     ConversationId = attachmentAdd.EmlConversationIndex,
                                 }
-                                : request.Email! with { SelectedAttachmentFileNames = attachmentAdd.AttachmentNames.ToList() },
+                                : request.Email! with
+                                {
+                                    SelectedAttachmentFileNames = attachmentAdd.AttachmentNames.ToList(),
+                                    SelectedAttachments = RequestPicksOf(attachmentAdd),
+                                },
                         },
                         attachmentAdd.DriveId,
                         attachmentAdd.ItemId,
@@ -1891,10 +1903,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         if (submission is not null
             || request.ContentType != SaveContentType.Email
             || request.Email is null
-            || request.Email.SelectedAttachmentFileNames is { Count: 0 }
+            || EmailAttachmentAddPlanner.SelectedNamesOf(request.Email) is { Count: 0 }
             // The worker's own gate (OfficeJobQueue's HasAttachments): a save that names no attachments, in either
             // signal, creates no children, so its re-save has nothing to add and reads no file, as before.
-            || !(request.Email.Attachments?.Count > 0 || request.Email.SelectedAttachmentFileNames?.Count > 0)
+            || !(request.Email.Attachments?.Count > 0 || EmailAttachmentAddPlanner.SelectedNamesOf(request.Email)?.Count > 0)
             || existingJob.Status != JobStatus.Completed
             || existingJob.Result?.Artifact is not { Type: ArtifactType.Document } artifact
             || artifact.Id == Guid.Empty
@@ -1905,6 +1917,14 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
         return new EmailAttachmentAddCandidate(artifact.Id, artifact.SpeFileId);
     }
+
+    /// <summary>
+    /// Task 145: an add plan's parts (<see cref="EmailAttachmentAddPlanner.Plan.Picks"/>, by name and the hash of the stored part) as
+    /// the request's <c>SelectedAttachments</c>, which the job queue carries to the worker. Entries without an attachment id: the
+    /// worker matches them against the stored <c>.eml</c>.
+    /// </summary>
+    private static List<SelectedAttachmentReference> RequestPicksOf(EmailAttachmentAddPlanner.Plan plan) =>
+        plan.Picks.Select(p => new SelectedAttachmentReference { FileName = p.FileName, ContentSha256 = p.ContentSha256 }).ToList();
 
     /// <summary>
     /// Task 138 (#2209): the attachments a re-save adds under <paramref name="candidate"/>, or <see langword="null"/> for the
@@ -1934,7 +1954,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 request.Email!.SelectedAttachmentFileNames,
                 DocumentAssociationMap.ToLogicalName(request.TargetEntity?.EntityType),
                 request.TargetEntity?.EntityId ?? Guid.Empty,
-                cancellationToken);
+                cancellationToken,
+                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1964,13 +1985,14 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             (outcome, plan) = await _attachmentAddPlanner.PlanForSavedEmailAsync(
                 savedEmailId,
-                request.Email!.SelectedAttachmentFileNames!,
+                EmailAttachmentAddPlanner.SelectedNamesOf(request.Email!)!,
                 new EmailAttachmentAddPlanner.RequestEmailKeys(
                     OfficeEmailEnricher.ResolveRfcMessageId(request.Email!),
                     OfficeEmailEnricher.ResolveExchangeItemId(request.Email!)),
                 DocumentAssociationMap.ToLogicalName(request.TargetEntity?.EntityType),
                 request.TargetEntity?.EntityId ?? Guid.Empty,
-                cancellationToken);
+                cancellationToken,
+                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

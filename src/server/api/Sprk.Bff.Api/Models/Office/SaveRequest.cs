@@ -240,6 +240,18 @@ public record EmailMetadata
     public List<string>? SelectedAttachmentFileNames { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 145: the attachments to create as Documents, each named so that two different attachments
+    /// with one name can be told apart. When present it IS the selection and <see cref="SelectedAttachmentFileNames"/> is ignored
+    /// for it (an empty list selects none); absent, the selection is <see cref="SelectedAttachmentFileNames"/>, as before.
+    /// </summary>
+    /// <remarks>
+    /// In an email save each entry names an attachment of <see cref="Attachments"/> by its <c>attachmentId</c>; in an add
+    /// (<see cref="SavedDocumentId"/>), which carries no bytes, by its <c>fileName</c> and, for a name the email has more than once,
+    /// the <c>contentSha256</c> of its bytes. An entry the server cannot match is not saved and is reported, never guessed.
+    /// </remarks>
+    public List<SelectedAttachmentReference>? SelectedAttachments { get; init; }
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 141: the saved email's <c>.eml</c> <c>sprk_document</c> this save ADDS attachments to.
     /// When set, the save is an attachments add, not an email save: it creates no <c>.eml</c> and uploads nothing; it adds,
     /// as children of this document, exactly the attachments named in <see cref="SelectedAttachmentFileNames"/> that the
@@ -349,6 +361,30 @@ public record AttachmentReference
     /// Used for cid: references in HTML body.
     /// </summary>
     public string? ContentId { get; init; }
+}
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 145: one attachment an email save selects (<see cref="EmailMetadata.SelectedAttachments"/>).
+/// </summary>
+public record SelectedAttachmentReference
+{
+    /// <summary>
+    /// The Office.js attachment id: the <see cref="AttachmentReference.AttachmentId"/> of this request's attachment. Used in an
+    /// email save. Valid only within this request; never stored.
+    /// </summary>
+    [MaxLength(2048)]
+    public string? AttachmentId { get; init; }
+
+    /// <summary>The attachment's own name, as <see cref="AttachmentReference.FileName"/>.</summary>
+    [Required]
+    public required string FileName { get; init; }
+
+    /// <summary>
+    /// The lower-case hex SHA-256 of the attachment's decoded bytes. Used in an add (<see cref="EmailMetadata.SavedDocumentId"/>),
+    /// for a name the email has more than once.
+    /// </summary>
+    [MaxLength(64)]
+    public string? ContentSha256 { get; init; }
 }
 
 /// <summary>
