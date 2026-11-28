@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -336,10 +337,19 @@ internal sealed class InMemoryDataverse
                     Writes.Add(new WriteRecord(entity.LogicalName, entity.Id, entity.Attributes.ToDictionary(a => a.Key, a => (object?)a.Value)));
                     var row = Copy(entity);
                     row["versionnumber"] = ++_version;
+                    if (!row.Contains("createdon"))
+                    {
+                        row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
                     _rows[(entity.LogicalName, entity.Id)] = row;
                     return entity.Id;
                 }
             });
+
+        // Task 023: the run list. Equal conditions on one level, order expressions and a page, which is all the admin list asks.
+        Mock.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => Query(query));
 
         Mock.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
@@ -396,6 +406,64 @@ internal sealed class InMemoryDataverse
 
                 return Task.CompletedTask;
             });
+    }
+
+    private EntityCollection Query(QueryExpression query)
+    {
+        lock (_gate)
+        {
+            var rows = _rows.Where(r => r.Key.Item1 == query.EntityName).Select(r =>
+            {
+                var copy = Copy(r.Value);
+                copy.RowVersion = Convert.ToString(r.Value["versionnumber"]);
+                return copy;
+            }).ToList();
+
+            foreach (var condition in query.Criteria.Conditions)
+            {
+                if (condition.Operator != ConditionOperator.Equal)
+                {
+                    throw new NotSupportedException($"The in-memory Dataverse answers Equal conditions only, not {condition.Operator}.");
+                }
+
+                rows = rows.Where(row => Matches(row, condition.AttributeName, condition.Values[0])).ToList();
+            }
+
+            IOrderedEnumerable<Entity>? ordered = null;
+            foreach (var order in query.Orders)
+            {
+                object? Key(Entity row) => order.AttributeName == query.EntityName + "id" ? row.Id : row.Contains(order.AttributeName) ? row[order.AttributeName] : null;
+                ordered = ordered is null
+                    ? order.OrderType == OrderType.Descending ? rows.OrderByDescending(Key) : rows.OrderBy(Key)
+                    : order.OrderType == OrderType.Descending ? ordered.ThenByDescending(Key) : ordered.ThenBy(Key);
+            }
+
+            var sorted = (ordered ?? rows.OrderBy(_ => 0)).ToList();
+            var collection = new EntityCollection();
+            if (query.PageInfo is { Count: > 0 } paging)
+            {
+                var page = Math.Max(paging.PageNumber, 1);
+                collection.Entities.AddRange(sorted.Skip((page - 1) * paging.Count).Take(paging.Count));
+                collection.MoreRecords = sorted.Count > page * paging.Count;
+            }
+            else
+            {
+                collection.Entities.AddRange(sorted);
+            }
+
+            return collection;
+        }
+    }
+
+    private static bool Matches(Entity row, string attribute, object? expected)
+    {
+        if (!row.Contains(attribute))
+        {
+            return false;
+        }
+
+        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute];
+        return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
     }
 
     /// <summary>Every transaction applied, as the (table, id) of each row it wrote, in order.</summary>

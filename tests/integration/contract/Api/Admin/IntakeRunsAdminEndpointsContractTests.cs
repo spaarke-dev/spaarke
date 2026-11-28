@@ -1,0 +1,538 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Azure.Messaging.ServiceBus;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Api.Admin;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Engine;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Api.Admin;
+
+/// <summary>
+/// The wire contract and the safety rules of the intake run admin endpoints (spaarke-intake-pipeline-r1 task 023, FR-15, NFR-06):
+/// <c>GET /api/admin/intake/runs[/{runId}]</c>, <c>GET /api/admin/intake/dlq</c> and <c>POST /api/admin/intake/dlq/redrive</c>. The real
+/// BFF host (real <c>SystemAdmin</c> policy, real routes, real <c>DeadLetterQueueService</c> with its queue allow-list, real
+/// <see cref="IntakeRunStore"/> and <see cref="IntakeRunJobHandler"/>) over two doubled boundaries: Dataverse and Service Bus.
+/// </summary>
+/// <remarks>Maintain-class (ADR-038, endpoint contract and a write path that re-drives queue work). No test here reads a message body back out of a response.</remarks>
+public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<IntakeAdminHostFixture>
+{
+    private const string Base = "/api/admin/intake";
+    private const string SecretOne = "CONFIDENTIAL-PAYLOAD-ONE";
+    private const string SecretTwo = "CONFIDENTIAL-PAYLOAD-TWO";
+    private const string SecretThree = "CONFIDENTIAL-RAW-BODY-THREE";
+
+    private readonly IntakeAdminHostFixture _fixture;
+
+    public IntakeRunsAdminEndpointsContractTests(IntakeAdminHostFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    private FakeDlqServiceBus Bus => _fixture.Bus;
+
+    // ── Authorization: every route, 401 then 403 (ADR-008, FR-15a) ──────────────────────────────────────────
+
+    public static TheoryData<string, string> Routes() => new()
+    {
+        { "GET", $"{Base}/runs" },
+        { "GET", $"{Base}/runs/{Guid.NewGuid()}" },
+        { "GET", $"{Base}/dlq" },
+        { "POST", $"{Base}/dlq/redrive" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task EveryRoute_WithNoToken_Is401_AndTouchesNothing(string method, string path)
+    {
+        var bed = _fixture.Arrange();
+        using var client = _fixture.CreateUnauthenticatedClient();
+
+        var response = await client.SendAsync(Request(method, path));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        Bus.ReceiverQueues.Should().BeEmpty();
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task EveryRoute_ForANonAdministrator_Is403_AndTouchesNothing(string method, string path)
+    {
+        var bed = _fixture.Arrange();
+        using var client = _fixture.CreateNonAdminClient();
+
+        var response = await client.SendAsync(Request(method, path));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Bus.ReceiverQueues.Should().BeEmpty();
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    private static HttpRequestMessage Request(string method, string path) =>
+        new(new HttpMethod(method), path)
+        {
+            Content = method == "POST" ? JsonContent.Create(new { sequenceNumbers = new long[] { 1001 } }) : null,
+        };
+
+    // ── Runs: the list ──────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ListRuns_ByStatusAndStage_ReturnsOnlyMatchingIntakeRuns_NewestFirst_AndNeverAnOfficeJob()
+    {
+        var bed = _fixture.Arrange();
+        var now = DateTime.UtcNow;
+        var older = SeedRun(bed, 1, status: ProcessingJobStatus.InProgress, stage: "Analyse", createdOn: now.AddHours(-2));
+        var newer = SeedRun(bed, 2, status: ProcessingJobStatus.InProgress, stage: "Analyse", createdOn: now.AddHours(-1));
+        var otherStage = SeedRun(bed, 3, status: ProcessingJobStatus.InProgress, stage: "Classify", createdOn: now.AddMinutes(-30));
+        var done = SeedRun(bed, 4, status: ProcessingJobStatus.Completed, stage: "Record", createdOn: now.AddMinutes(-20));
+        var office = SeedRun(bed, 5, status: ProcessingJobStatus.InProgress, stage: "Analyse", createdOn: now, jobType: ProcessingJobType.DocumentSave);
+        using var client = _fixture.CreateAdminClient();
+
+        var filtered = await GetAsync(client, $"{Base}/runs?status=inprogress&stage=analyse");
+        var all = await GetAsync(client, $"{Base}/runs");
+
+        filtered.Status.Should().Be(HttpStatusCode.OK);
+        RunIds(filtered.Body).Should().Equal(newer, older);
+        RunIds(all.Body).Should().Equal(done, otherStage, newer, older);
+        RunIds(all.Body).Should().NotContain(office, "an Office job is never an intake run (FR-06b)");
+        filtered.Body!["runs"]![0]!["status"]!.GetValue<string>().Should().Be("InProgress");
+        filtered.Body["runs"]![0]!["currentStage"]!.GetValue<string>().Should().Be("Analyse");
+    }
+
+    [Fact]
+    public async Task ListRuns_WithATop_PagesNewestFirst_AndSaysWhetherThereIsMore()
+    {
+        var bed = _fixture.Arrange();
+        var now = DateTime.UtcNow;
+        var oldest = SeedRun(bed, 1, ProcessingJobStatus.Pending, "Receive", now.AddHours(-3));
+        var middle = SeedRun(bed, 2, ProcessingJobStatus.Pending, "Receive", now.AddHours(-2));
+        var newest = SeedRun(bed, 3, ProcessingJobStatus.Pending, "Receive", now.AddHours(-1));
+        using var client = _fixture.CreateAdminClient();
+
+        var first = await GetAsync(client, $"{Base}/runs?top=2&page=1");
+        var second = await GetAsync(client, $"{Base}/runs?top=2&page=2");
+
+        RunIds(first.Body).Should().Equal(newest, middle);
+        first.Body!["hasMore"]!.GetValue<bool>().Should().BeTrue();
+        RunIds(second.Body).Should().Equal(oldest);
+        second.Body!["hasMore"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("status=bogus")]
+    [InlineData("status=9")]
+    [InlineData("stage=bogus")]
+    [InlineData("stage=3")]
+    [InlineData("top=0")]
+    [InlineData("top=many")]
+    [InlineData("page=0")]
+    public async Task ListRuns_WithAValueThatIsNotValid_Is400WithAStableErrorCode(string query)
+    {
+        _fixture.Arrange();
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await GetAsync(client, $"{Base}/runs?{query}");
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.InvalidRequestCode);
+        body["correlationId"].Should().NotBeNull();
+    }
+
+    // ── Runs: one run ───────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetRun_OfAHeldRun_ShowsItsStagesAndAdminAttention_AndNoDocumentText()
+    {
+        var (bed, runId, _) = await HeldRunAsync();
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, text) = await GetAsync(client, $"{Base}/runs/{runId}");
+
+        status.Should().Be(HttpStatusCode.OK);
+        var run = body!["run"]!;
+        run["status"]!.GetValue<string>().Should().Be("InProgress");
+        run["adminAttention"]!["code"]!.GetValue<string>().Should().Be(IntakeRunCodes.HarnessDisabled);
+        run["adminAttention"]!["message"]!.GetValue<string>().Should().NotBeNullOrWhiteSpace();
+        body["held"]!["code"]!.GetValue<string>().Should().Be(IntakeRunCodes.HarnessDisabled);
+        var stages = body["stages"]!.AsArray().ToDictionary(s => s!["name"]!.GetValue<string>(), s => s!["completed"]!.GetValue<bool>());
+        stages.Keys.Should().Equal("Receive", "Store", "Classify", "Route", "Analyse", "Build", "Persist", "Approve", "Return", "Record");
+        stages["Classify"].Should().BeTrue("the AI stage ran before the hold");
+        stages["Build"].Should().BeFalse();
+        text.Should().NotContain(IntakeRunTestBed.SecretDocumentText).And.NotContain(IntakeRunTestBed.SecretReasoning);
+        bed.ClassifyCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetRun_ForAnOfficeJobOrAnUnknownId_Is404WithTheSameErrorCode()
+    {
+        var bed = _fixture.Arrange();
+        var office = SeedRun(bed, 7, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType: ProcessingJobType.DocumentSave);
+        using var client = _fixture.CreateAdminClient();
+
+        var officeAnswer = await GetAsync(client, $"{Base}/runs/{office}");
+        var unknownAnswer = await GetAsync(client, $"{Base}/runs/{Guid.NewGuid()}");
+
+        officeAnswer.Status.Should().Be(HttpStatusCode.NotFound);
+        unknownAnswer.Status.Should().Be(HttpStatusCode.NotFound);
+        officeAnswer.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+        unknownAnswer.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+    }
+
+    // ── DLQ: the list ───────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ListDlq_ShowsOnlyIntakeMessages_WithIdsReasonAndDeliveryCount_AndNeverABodyPropertiesOrErrorText()
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 11, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var intake = IntakeRunJobHandler.CreateJob(IntakeRunTestBed.RequestId, runId, IntakeRunTestBed.CorrelationId);
+        var intakeMessage = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, intake, "Poisoned", deliveryCount: 5, secret: SecretOne);
+        Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, new JobContract { JobType = "SendCommunication", SubjectId = "x" }, secret: SecretTwo);
+        Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, new JobContract { JobType = "SendCommunication", SubjectId = "y" }, "WrongQueue");
+        Bus.AddRaw(IntakeAdminHostFixture.RequestQueue, $"not a job contract {SecretThree}", "InvalidFormat");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, text) = await GetAsync(client, $"{Base}/dlq");
+
+        status.Should().Be(HttpStatusCode.OK);
+        text.Should().NotContain(SecretOne).And.NotContain(SecretTwo).And.NotContain(SecretThree)
+            .And.NotContainEquivalentOf("rawBody").And.NotContainEquivalentOf("properties").And.NotContainEquivalentOf("errorDescription");
+        var queues = body!["queues"]!.AsArray().ToDictionary(q => q!["queue"]!.GetValue<string>(), q => q!["messages"]!.AsArray());
+        queues.Keys.Should().BeEquivalentTo("jobs", "engine-requests", "engine-completions");
+
+        queues["jobs"].Should().ContainSingle("another job's message on the jobs queue is not intake's");
+        var listed = queues["jobs"][0]!;
+        listed["sequenceNumber"]!.GetValue<long>().Should().Be(intakeMessage.SequenceNumber);
+        listed["runId"]!.GetValue<Guid>().Should().Be(runId);
+        listed["jobId"]!.GetValue<Guid>().Should().Be(intake.JobId);
+        listed["jobType"]!.GetValue<string>().Should().Be(IntakeRunJobHandler.JobTypeName);
+        listed["reason"]!.GetValue<string>().Should().Be("Poisoned");
+        listed["deliveryCount"]!.GetValue<int>().Should().Be(5);
+        listed["redrivable"]!.GetValue<bool>().Should().BeTrue();
+
+        queues["engine-completions"].Should().ContainSingle();
+        queues["engine-completions"][0]!["redrivable"]!.GetValue<bool>().Should().BeFalse("a WrongQueue message is listed, never re-driven");
+        queues["engine-completions"][0]!["jobType"]!.GetValue<string>().Should().Be("other");
+        queues["engine-requests"].Should().ContainSingle("an unreadable message on an engine queue is listed by its reason alone");
+        queues["engine-requests"][0]!["redrivable"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ListDlq_ForANamedQueue_ReadsThatQueueOnly()
+    {
+        _fixture.Arrange();
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await GetAsync(client, $"{Base}/dlq?queue=engine-completions");
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["queues"]!.AsArray().Select(q => q!["queue"]!.GetValue<string>()).Should().Equal("engine-completions");
+        Bus.ReceiverQueues.Should().OnlyContain(q => q == IntakeAdminHostFixture.CompletionQueue);
+    }
+
+    [Fact]
+    public async Task ListDlq_WhenAQueueCannotBeRead_Is503ForThatQueue_AndAnUnavailableSectionInTheFullList()
+    {
+        _fixture.Arrange();
+        Bus.ReceiverFault = queue => queue == IntakeAdminHostFixture.RequestQueue
+            ? new ServiceBusException("the entity is not reachable", ServiceBusFailureReason.ServiceCommunicationProblem)
+            : null;
+        using var client = _fixture.CreateAdminClient();
+
+        var named = await GetAsync(client, $"{Base}/dlq?queue=engine-requests");
+        var full = await GetAsync(client, $"{Base}/dlq");
+
+        named.Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        named.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.DlqUnavailableCode);
+        full.Status.Should().Be(HttpStatusCode.OK);
+        var sections = full.Body!["queues"]!.AsArray().ToDictionary(q => q!["queue"]!.GetValue<string>());
+        sections["engine-requests"]!["available"]!.GetValue<bool>().Should().BeFalse();
+        sections["engine-requests"]!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.DlqUnavailableCode);
+        sections["jobs"]!["available"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ListDlq_ForAnUnknownQueueName_Is400_AndNoReceiverIsOpened()
+    {
+        _fixture.Arrange();
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await GetAsync(client, $"{Base}/dlq?queue=sdap-communication");
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.InvalidRequestCode);
+        Bus.ReceiverQueues.Should().BeEmpty();
+    }
+
+    // ── Re-drive ────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Redrive_OfAHeldRun_MarksTheRunBeforeSending_AndTheRunResumesWithoutRepeatingTheAiStage()
+    {
+        var (bed, runId, message) = await HeldRunAsync();
+        bed.Options.CurrentValue = new IntakePipelineOptions(); // the operator re-enabled the harness
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { message.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["redriven"]!.GetValue<int>().Should().Be(1);
+        var item = body["items"]![0]!;
+        item["outcome"]!.GetValue<string>().Should().Be("redriven");
+        item["runId"]!.GetValue<Guid>().Should().Be(runId);
+        item["redriveCount"]!.GetValue<int>().Should().Be(1);
+
+        var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        row.GetAttributeValue<int>(IntakeRunStore.RunRedriveCount).Should().Be(1);
+        row.GetAttributeValue<DateTime?>(IntakeRunStore.RunLastRedrive).Should().NotBeNull();
+        Bus.Sent.Should().ContainSingle();
+        var sent = Bus.Sent[0];
+        sent.Queue.Should().Be(IntakeAdminHostFixture.JobsQueue);
+        sent.MarkerWrittenBeforeSend.Should().BeTrue("the re-drive marker is written before the message is re-driven");
+        sent.Message.Subject.Should().Be(IntakeRunJobHandler.JobTypeName);
+        Bus.Completed.Should().Equal((IntakeAdminHostFixture.JobsQueue, message.SequenceNumber));
+
+        // The re-driven message is delivered to the real orchestrator: the run resumes from its stored state.
+        var redriven = JsonSerializer.Deserialize<JobContract>(sent.Message.Body.ToString(), FakeDlqServiceBus.Json)!;
+        redriven.SubjectId.Should().Be(runId.ToString("D"));
+        redriven.DeliveryCount = 1;
+        var outcome = await bed.CreateHandler().ProcessAsync(redriven, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+        bed.ClassifyCalls.Should().Be(1, "a stored classification is never paid for again after a re-drive (FR-15b)");
+        bed.TextReads.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(ProcessingJobStatus.Completed)]
+    [InlineData(ProcessingJobStatus.Failed)]
+    [InlineData(ProcessingJobStatus.Cancelled)]
+    public async Task Redrive_OfATerminalRun_Is409Terminal_AndSendsAndMarksNothing(ProcessingJobStatus terminal)
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 21, terminal, "Record", DateTime.UtcNow);
+        var message = Bus.AddDeadLetter(
+            IntakeAdminHostFixture.JobsQueue, IntakeRunJobHandler.CreateJob(IntakeRunTestBed.RequestId, runId, IntakeRunTestBed.CorrelationId), "Poisoned");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { message.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunTerminalCode);
+        body["items"]![0]!["outcome"]!.GetValue<string>().Should().Be("refused");
+        body["items"]![0]!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunTerminalCode);
+        Bus.Sent.Should().BeEmpty("nothing is re-driven for a finished run");
+        Bus.Completed.Should().BeEmpty("the message stays dead-lettered");
+        bed.Dataverse.Writes.Should().NotContain(w => w.Fields.ContainsKey(IntakeRunStore.RunRedriveCount), "a finished run is not marked");
+    }
+
+    [Fact]
+    public async Task Redrive_OfSeveralMessages_AnswersPerMessage_AndOnlyTheAcceptedOnesAreSent()
+    {
+        var bed = _fixture.Arrange();
+        var live = SeedRun(bed, 31, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var finished = SeedRun(bed, 32, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow);
+        var good = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(live), "Poisoned");
+        var terminal = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(finished), "Poisoned");
+        var foreign = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, new JobContract { JobType = "SendCommunication", SubjectId = live.ToString("D") }, "Poisoned");
+        var noRun = Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, JobFor(Guid.NewGuid()), "Poisoned");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive",
+            new { sequenceNumbers = new[] { good.SequenceNumber, terminal.SequenceNumber, foreign.SequenceNumber, noRun.SequenceNumber, 999_999L } });
+
+        status.Should().Be(HttpStatusCode.OK, "one message was re-driven");
+        body!["redriven"]!.GetValue<int>().Should().Be(1);
+        body["refused"]!.GetValue<int>().Should().Be(4);
+        var outcomes = body["items"]!.AsArray().ToDictionary(i => i!["sequenceNumber"]!.GetValue<long>(), i => i!["errorCode"]?.GetValue<string>());
+        outcomes[good.SequenceNumber].Should().BeNull();
+        outcomes[terminal.SequenceNumber].Should().Be(IntakeRunsAdminEndpoints.RunTerminalCode);
+        outcomes[foreign.SequenceNumber].Should().Be(IntakeRunsAdminEndpoints.DlqMessageNotFoundCode, "another job's message is not told apart from a missing one");
+        outcomes[noRun.SequenceNumber].Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+        outcomes[999_999L].Should().Be(IntakeRunsAdminEndpoints.DlqMessageNotFoundCode);
+        Bus.Sent.Should().ContainSingle().Which.Message.Subject.Should().Be(IntakeRunJobHandler.JobTypeName);
+        Bus.Completed.Should().Equal((IntakeAdminHostFixture.JobsQueue, good.SequenceNumber));
+    }
+
+    [Theory]
+    [InlineData(IntakeEngineJobTypes.Completed)]
+    [InlineData("SendCommunication")]
+    public async Task Redrive_OfAWrongQueueMessage_IsNeverSent_WhateverItsJobType(string jobType)
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 41, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var message = Bus.AddDeadLetter(
+            IntakeAdminHostFixture.CompletionQueue, new JobContract { JobType = jobType, SubjectId = runId.ToString("D") }, DeadLetterQueueService.WrongQueueReason);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive",
+            new { queue = "engine-completions", sequenceNumbers = new[] { message.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["items"]![0]!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.DlqNotRedrivableCode);
+        Bus.Sent.Should().BeEmpty();
+        Bus.Completed.Should().BeEmpty();
+        bed.Dataverse.Writes.Should().NotContain(w => w.Fields.ContainsKey(IntakeRunStore.RunRedriveCount));
+    }
+
+    [Theory]
+    [InlineData("engine-requests", IntakeAdminHostFixture.RequestQueue, IntakeEngineJobTypes.Request)]
+    [InlineData("engine-completions", IntakeAdminHostFixture.CompletionQueue, IntakeEngineJobTypes.Completed)]
+    public async Task Redrive_FromAnEngineQueue_GoesBackToThatQueue_NeverToTheJobsQueue(string logical, string queue, string jobType)
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 51, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        var message = Bus.AddDeadLetter(queue, new JobContract { JobType = jobType, SubjectId = runId.ToString("D") }, "MaxRetriesExceeded");
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { queue = logical, sequenceNumbers = new[] { message.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["queue"]!.GetValue<string>().Should().Be(logical);
+        body["items"]![0]!["outcome"]!.GetValue<string>().Should().Be("redriven");
+        Bus.Sent.Should().ContainSingle().Which.Queue.Should().Be(queue);
+        Bus.Sent[0].Message.Subject.Should().Be(jobType);
+        Bus.ReceiverQueues.Should().OnlyContain(q => q == queue);
+    }
+
+    [Theory]
+    [InlineData("{\"sequenceNumbers\":[]}")]
+    [InlineData("{\"sequenceNumbers\":[0]}")]
+    [InlineData("{\"sequenceNumbers\":[-4]}")]
+    [InlineData("{}")]
+    [InlineData("{\"queue\":\"sdap-communication\",\"sequenceNumbers\":[1001]}")]
+    [InlineData("not json")]
+    public async Task Redrive_WithABodyThatIsNotValid_Is400_AndReadsAndWritesNothing(string json)
+    {
+        var bed = _fixture.Arrange();
+        using var client = _fixture.CreateAdminClient();
+
+        var response = await client.PostAsync($"{Base}/dlq/redrive", new StringContent(json, Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReadAsync(response)).Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.InvalidRequestCode);
+        Bus.ReceiverQueues.Should().BeEmpty();
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Redrive_WithMoreThanTheBatchLimit_Is400()
+    {
+        _fixture.Arrange();
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive",
+            new { sequenceNumbers = Enumerable.Range(1001, IntakeRunsAdminEndpoints.MaxRedriveBatch + 1).Select(n => (long)n).ToArray() });
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.InvalidRequestCode);
+    }
+
+    [Fact]
+    public async Task Redrive_WhenTheDlqCannotBeRead_Is503_AndNothingIsMarkedOrSent()
+    {
+        var (bed, _, message) = await HeldRunAsync();
+        Bus.ReceiverFault = _ => new ServiceBusException("not reachable", ServiceBusFailureReason.ServiceTimeout);
+        using var client = _fixture.CreateAdminClient();
+        var before = bed.Dataverse.Writes.Count;
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/dlq/redrive", new { sequenceNumbers = new[] { message.SequenceNumber } });
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.DlqUnavailableCode);
+        Bus.Sent.Should().BeEmpty();
+        bed.Dataverse.Writes.Skip(before).Should().BeEmpty();
+    }
+
+    // ── The service: allow-listed queue, default unchanged ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DeadLetterQueueService_WithAQueueNotOnTheAllowList_IsRefusedBeforeAnyReceiverOpens()
+    {
+        _fixture.Arrange();
+        using var scope = _fixture.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<DeadLetterQueueService>();
+
+        var act = async () => await service.GetSummaryAsync(CancellationToken.None, "sdap-communication");
+        var redrive = async () => await service.RedriveMessagesAsync(new Sprk.Bff.Api.Models.Jobs.RedriveRequest { SequenceNumbers = [1] }, CancellationToken.None, "some-other-queue");
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        await redrive.Should().ThrowAsync<ArgumentException>();
+        Bus.ReceiverQueues.Should().BeEmpty();
+        service.AllowedQueueNames.Should().BeEquivalentTo(
+            IntakeAdminHostFixture.JobsQueue, IntakeAdminHostFixture.RequestQueue, IntakeAdminHostFixture.CompletionQueue);
+    }
+
+    [Fact]
+    public async Task DeadLetterQueueService_WithNoQueueName_StillReadsTheJobsQueue()
+    {
+        _fixture.Arrange();
+        using var scope = _fixture.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<DeadLetterQueueService>();
+
+        var summary = await service.GetSummaryAsync();
+
+        summary.QueueName.Should().Be(IntakeAdminHostFixture.JobsQueue);
+        Bus.ReceiverQueues.Should().Equal(IntakeAdminHostFixture.JobsQueue);
+    }
+
+    // ── Arrangement ─────────────────────────────────────────────────────────────────────────────────────────
+
+    private static JobContract JobFor(Guid runId) => IntakeRunJobHandler.CreateJob(IntakeRunTestBed.RequestId, runId, IntakeRunTestBed.CorrelationId);
+
+    /// <summary>
+    /// A run the real orchestrator took through Receive, Store, Classify (one AI call) and Route, then held at Analyse because its harness
+    /// was switched off; its job is dead-lettered on the jobs queue, as the processor does for a held run.
+    /// </summary>
+    private async Task<(IntakeRunTestBed Bed, Guid RunId, ServiceBusReceivedMessage Message)> HeldRunAsync()
+    {
+        var bed = _fixture.Arrange();
+        bed.Options.CurrentValue = new IntakePipelineOptions { Harnesses = { ["nda"] = false } };
+        var runId = await bed.CreateRunAsync();
+        var job = IntakeRunTestBed.Job(runId, deliveryCount: 5);
+        var held = await bed.CreateHandler().ProcessAsync(job, CancellationToken.None);
+        held.Status.Should().Be(JobStatus.Poisoned, "the run is held for an administrator");
+        return (bed, runId, Bus.AddDeadLetter(IntakeAdminHostFixture.JobsQueue, job, "Poisoned"));
+    }
+
+    private static Guid SeedRun(
+        IntakeRunTestBed bed, int number, ProcessingJobStatus status, string stage, DateTime createdOn, ProcessingJobType jobType = ProcessingJobType.IntakeRun)
+    {
+        var id = Guid.Parse($"02300000-0000-4000-8000-{number:D12}");
+        bed.Dataverse.Seed(new Entity(IntakeRunStore.RunEntity, id)
+        {
+            [IntakeRunStore.RunJobType] = new OptionSetValue((int)jobType),
+            [IntakeRunStore.RunStatus] = new OptionSetValue((int)status),
+            [IntakeRunStore.RunCurrentStage] = stage,
+            [IntakeRunStore.RunRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+            [IntakeRunStore.RunCreatedOn] = createdOn,
+        });
+        return id;
+    }
+
+    private static IEnumerable<Guid> RunIds(JsonNode? body) => body!["runs"]!.AsArray().Select(r => r!["runId"]!.GetValue<Guid>());
+
+    private static async Task<(HttpStatusCode Status, JsonObject? Body, string Text)> ReadAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text)?.AsObject(), text);
+    }
+
+    private static async Task<(HttpStatusCode Status, JsonObject? Body, string Text)> GetAsync(HttpClient client, string path) =>
+        await ReadAsync(await client.GetAsync(path));
+
+    private static async Task<(HttpStatusCode Status, JsonObject? Body, string Text)> PostAsync(HttpClient client, string path, object body) =>
+        await ReadAsync(await client.PostAsJsonAsync(path, body));
+}
