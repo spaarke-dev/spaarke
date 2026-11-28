@@ -1133,7 +1133,7 @@ function Get-DemoDocumentSourcePattern {
 
 function Get-DemoDocumentFileColumns {
     <# The columns -Files reads on a tagged document row (besides id and name). #>
-    return @('_sprk_matter_value', '_sprk_project_value', 'sprk_graphdriveid', 'sprk_graphitemid', '_createdby_value', 'sprk_searchindexed')
+    return @('_sprk_matter_value', '_sprk_project_value', 'sprk_graphdriveid', 'sprk_graphitemid', '_createdby_value', 'sprk_searchindexed', 'sprk_filename')
 }
 
 function ConvertTo-DemoUploadFileName {
@@ -1168,7 +1168,9 @@ function Get-DemoDocumentParent {
 
 function Get-DemoDocumentFilePlan {
     <#
-      One plan item per dataset document: @{ Key; Name; DocumentId; Action; Reason; ParentEntity; ParentId; Source; FileName }.
+      One plan item per dataset document: @{ Key; Name; DocumentId; Action; Reason; ParentEntity; ParentId; Source; FileName;
+      SetFileName }. SetFileName is the sprk_filename to write on the row before the profile and index (both read the file
+      type from it, as the Console's create writes it), or `$null when the row already has one.
         Action 'Attach'  - upload, attach, queue the profile, index.
                'Finish'  - the row already has a file but is not indexed: queue the profile and index again (a run that
                            stopped after the attach). Both calls are idempotent on the server.
@@ -1194,7 +1196,7 @@ function Get-DemoDocumentFilePlan {
     $plan = New-Object System.Collections.Generic.List[object]
     foreach ($doc in $DatasetDocuments) {
         $name = "$($doc.fields.sprk_documentname)"
-        $item = [ordered]@{ Key = "$($doc.key)"; Name = $name; DocumentId = $null; Action = 'Skip'; Reason = $null; ParentEntity = $null; ParentId = $null; Source = $null; FileName = $null }
+        $item = [ordered]@{ Key = "$($doc.key)"; Name = $name; DocumentId = $null; Action = 'Skip'; Reason = $null; ParentEntity = $null; ParentId = $null; Source = $null; FileName = $null; SetFileName = $null }
         $plan.Add($item)
         $file = "$($doc.file)"
         if (-not $file) { $item.Reason = "the dataset names no file for it"; continue }
@@ -1210,6 +1212,7 @@ function Get-DemoDocumentFilePlan {
         $hasFile = [bool]("$($raw.sprk_graphitemid)" -or "$($raw.sprk_graphdriveid)")
         if ($hasFile) {
             $item.Action = if ($raw.sprk_searchindexed -eq $true) { 'Done' } else { 'Finish' }
+            if ($item.Action -eq 'Finish' -and -not "$($raw.sprk_filename)") { $item.SetFileName = $item.FileName }
             continue
         }
         $parent = Get-DemoDocumentParent $raw
@@ -1221,6 +1224,7 @@ function Get-DemoDocumentFilePlan {
         if (-not $creatorOid -or $creatorOid -ne $CallerObjectId) { $item.Reason = 'created by another user: the BFF attaches a file only for the user who created the row'; continue }
         if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) { $item.Reason = "source file not found: $($item.Source)"; continue }
         $item.Action = 'Attach'
+        $item.SetFileName = $item.FileName
     }
     return @($plan | ForEach-Object { [pscustomobject]$_ })
 }

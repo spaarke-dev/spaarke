@@ -101,7 +101,13 @@ function Send-DemoDocumentFile {
     }
     $driveId = if ($drive.driveId) { "$($drive.driveId)" } else { "$($drive.parentReference.driveId)" }
     if (-not "$($drive.id)" -or -not $driveId) { throw "The upload answered without a drive and item id (fields: $(@($drive.PSObject.Properties.Name) -join ', '))." }
-    return Invoke-DemoBff -Method POST -Path "/api/v1/documents/$($Item.DocumentId)/file" -Body @{ driveId = $driveId; itemId = $drive.id }
+    $attached = Invoke-DemoBff -Method POST -Path "/api/v1/documents/$($Item.DocumentId)/file" -Body @{ driveId = $driveId; itemId = $drive.id }
+    # The attach writes only the pointer. The caller writes sprk_filename from the name the file actually got (a rename on
+    # a collision changes it), as the Console's create does: the profile and the index read the file type from it.
+    $uploadedName = if ("$($drive.name)") { "$($drive.name)" } else { "$($Item.FileName)" }
+    if ($null -eq $attached) { $attached = [pscustomobject]@{} }
+    $attached | Add-Member -NotePropertyName UploadedName -NotePropertyValue $uploadedName -Force
+    return $attached
 }
 
 function Request-DemoDocumentProfile {

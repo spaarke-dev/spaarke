@@ -591,11 +591,13 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
     It 'supports -WhatIf (SupportsShouldProcess) and every Invoke-DvWrite sits behind ShouldProcess (create) or a section''s -Approve callback (reset delete, redate patch)' {
         $text | Should Match 'SupportsShouldProcess'
         $writes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-DvWrite' }, $true)
-        @($writes).Count | Should Be 3
+        @($writes).Count | Should Be 4
         foreach ($w in $writes) {
             $gated = $false
             for ($p = $w.Parent; $p; $p = $p.Parent) {
                 if ($p -is [System.Management.Automation.Language.IfStatementAst] -and ($p.Clauses | Where-Object { $_.Item1.Extent.Text -match 'ShouldProcess\(' })) { $gated = $true }
+                # -Files: the sprk_filename write sits after "if (-not ShouldProcess) { ...; continue }" in the same per-document foreach body.
+                if ($p -is [System.Management.Automation.Language.ForEachStatementAst] -and $p.Body.Extent.Text -match 'if \(-not \$PSCmdlet\.ShouldProcess\(') { $gated = $true }
                 # The delete runs inside the -Delete callback; Invoke-DemoResetSection calls it only after -Approve (tested behaviourally below).
                 if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -in '$deleter', '$patcher') { $gated = $true }
             }
@@ -1819,6 +1821,20 @@ Describe 'Get-DemoDocumentFilePlan (which document gets its file)' {
         $p[0].Action | Should Be 'Done'
         $p[1].Action | Should Be 'Finish'
     }
+    It 'sets sprk_filename on an Attach and on a Finish row that has none; never on a Done row or a Finish row that has one' {
+        # The profile and the index take the file type from sprk_filename (falling back to the extension-less document
+        # name), so a row without it fails both with "File type '' is not supported" (ACME, 2026-11-28).
+        $p = Get-Plan @((New-Doc 'dc-01' 'Doc A'), (New-Doc 'dc-02' 'Doc B'), (New-Doc 'dc-03' 'Doc C'), (New-Doc 'dc-04' 'Doc D v3.2')) @(
+            (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me' }),
+            (New-Row 'id-b' 'Doc B' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $false }),
+            (New-Row 'id-c' 'Doc C' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $false; sprk_filename = 'Doc C.docx' }),
+            (New-Row 'id-d' 'Doc D v3.2' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $true }))
+        $p[0].SetFileName | Should Be 'Doc A.docx'
+        $p[1].SetFileName | Should Be 'Doc B.docx'
+        $p[2].SetFileName | Should BeNullOrEmpty
+        $p[3].SetFileName | Should BeNullOrEmpty
+        (Get-DemoDocumentFileColumns) -contains 'sprk_filename' | Should Be $true
+    }
     It 'skips: no row on the target, two rows with the name, no parent, two parents, no file named, a missing source' {
         $ok = @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me' }
         (Get-Plan (New-Doc 'dc-01' 'Doc A') @())[0].Reason | Should Match 'run the load first'
@@ -1907,6 +1923,21 @@ Describe 'BFF client and sign-in guards (scripts/demo-data/DemoBffClient.ps1, De
         $script:DemoBffSession = @{ BaseUrl = 'https://bff.invalid'; Token = @{ AccessToken = 'x'; ExpiresOn = [DateTimeOffset]::UtcNow.AddMinutes(-1) } }
         try { { Invoke-DemoBff -Method GET -Path '/ping' } | Should Throw 'has expired' }
         finally { $script:DemoBffSession = $null }
+    }
+    It 'Send-DemoDocumentFile reports the name the upload got (a rename on a collision included), for sprk_filename' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-1'; name = 'Doc A 1.docx'; parentReference = [pscustomobject]@{ driveId = 'drive-1' } } }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { [pscustomobject]@{ alreadyAttached = $false } }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc A.docx'; DocumentId = 'd-1' }
+        $r = Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1, 2, 3))
+        $r.UploadedName | Should Be 'Doc A 1.docx'
+        $r.alreadyAttached | Should Be $false
+    }
+    It 'the loader writes sprk_filename before it queues the profile (the profile reads the file type from it)' {
+        $text = Get-Content $script:Loader -Raw
+        $write = $text.IndexOf('-Method PATCH -Body $fileFields')
+        $write | Should BeGreaterThan 0
+        $write | Should BeLessThan $text.IndexOf('Request-DemoDocumentProfile -DocumentId $item.DocumentId')
+        $text | Should Match 'sprk_filename = "\$\(\$attached\.UploadedName\)"'
     }
     It 'calls only the Console''s own record-keyed upload routes, and never names a container' {
         $text = Get-Content $clientPath -Raw

@@ -522,7 +522,7 @@ if ($Files) {
     foreach ($item in $filePlan) {
         switch ($item.Action) {
             'Attach' { Write-Host ("  ATTACH   '{0}' -> {1} under {2}" -f $item.Name, $item.FileName, $item.ParentEntity) }
-            'Finish' { Write-Host "  REINDEX  '$($item.Name)' (has a file, indexing never finished)" }
+            'Finish' { Write-Host "  REINDEX  '$($item.Name)' (has a file, indexing never finished$(if ($item.SetFileName) { "; sets its file name to $($item.SetFileName)" }))" }
             'Done' { Write-Host "  DONE     '$($item.Name)' (has a file, indexed)" -ForegroundColor DarkGray; $counts.Done++ }
             default { Write-Host "  SKIP     '$($item.Name)': $($item.Reason)" -ForegroundColor Yellow; $counts.Skipped++ }
         }
@@ -536,13 +536,24 @@ if ($Files) {
             $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
             if (-not $PSCmdlet.ShouldProcess("sprk_document '$($item.Name)'", $what)) { $counts.Planned++; continue }
             try {
+                # The profile and the index read the file type from sprk_filename, which the attach does not write (the
+                # Console writes it when it creates the row). Write it, and the size when known, before queuing either.
+                $fileFields = $null
                 if ($item.Action -eq 'Attach') {
                     $markdown = Get-Content -LiteralPath $item.Source -Raw -Encoding UTF8
-                    $attached = Send-DemoDocumentFile -Item $item -Bytes (ConvertTo-DemoDocxBytes -Markdown $markdown -Title $item.Name)
+                    $bytes = ConvertTo-DemoDocxBytes -Markdown $markdown -Title $item.Name
+                    $attached = Send-DemoDocumentFile -Item $item -Bytes $bytes
                     Write-Host "  ATTACHED '$($item.Name)'$(if ($attached.alreadyAttached) { ' (already attached)' })" -ForegroundColor Green
                     $counts.Attached++
+                    $fileFields = @{ sprk_filename = "$($attached.UploadedName)"; sprk_filesize = $bytes.Length }
                 }
-                else { $counts.Reindexed++ }
+                else {
+                    $counts.Reindexed++
+                    if ($item.SetFileName) { $fileFields = @{ sprk_filename = "$($item.SetFileName)" } }
+                }
+                if ($fileFields) {
+                    Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($docSpec.EntitySet)($($item.DocumentId))" -Method PATCH -Body $fileFields
+                }
                 $null = Request-DemoDocumentProfile -DocumentId $item.DocumentId
                 $indexIds.Add($item.DocumentId)
             }
