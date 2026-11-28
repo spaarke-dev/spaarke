@@ -128,8 +128,8 @@ public class AccessTableAppOnlyWriterTests
             "sprk_submissionsequence", "sprk_previoussequence", "sprk_firminvoicenumber", "sprk_findingsjson",
         ],
 
-        // ebilling-r1 095c-4 review fix + task 095c-5 (uac-r2 2026-11-04): an invoice's firm and its own field-secured firm hold. Neither decides
-        // access; both decide whether the invoice can be approved and exported, and both have typed writers only (the persister; 095d's assign-firm).
+        // ebilling-r1 095c-4 review fix + task 095c-5 (uac-r2 2026-11-04): an invoice's firm and its own field-secured firm hold. The firm decides
+        // which firm's contacts see the invoice and the hold hides it from that firm; both decide whether it can be approved and exported, and both have typed writers only (the persister; 095d's assign-firm).
         // ebilling-r1 082c-2 fix round 1 (uac-r2 F4): + its review detail, derived from the open hold reasons; typed writers only.
         // ebilling-r1 task 166 fix round (EB-D-200, adversarial review F1): + its billed total and five derived totals, field-secured and typed-writer only.
         ["sprk_invoice"] =
@@ -674,7 +674,7 @@ public class AccessTableAppOnlyWriterTests
         // UAC review F4 / DEF-043: the frozen core record bounds a line Duplicate's invoice; uac-r2 re-check F1: the regarding pair
         // names the subject a Duplicate is judged by (SignalReadService). A playbook's Update Record node or output mapping must
         // not re-point any of them (their writer is SignalWriter's own client, at create). Both app-only generic writers are
-        // driven here; the field-mapping push runs as its caller and is not asked (APushRule_OntoAColumnTheCallersPrivilegesDecide_IsSentAsTheCaller),
+        // driven here; the field-mapping push refuses such a rule at rule selection (DI-053, PushRuleSelection.TypedWriterTargetRefusal),
         // and every other app-only writer calls the same InheritedAccessPermission.RefuseAppOnlyWrite pinned by
         // AnAccessColumn_InAnyForm_IsRefusedOnItsTable.
         foreach (var key in new[]
@@ -1026,8 +1026,8 @@ public class AccessTableAppOnlyWriterTests
         }
 
         InheritedAccessPermission.RefuseAppOnlyWrite(invoice, ["sprk_firmhold"])!.Reason
-            .Should().Contain("decides whether the invoice can be approved and exported").And.NotContain("who may see");
-        InheritedAccessPermission.RefuseAppOnlyWrite(invoice, ["sprk_vendororg"])!.Reason.Should().NotContain("who may see");
+            .Should().Contain("decides whether the invoice can be approved and exported").And.Contain("which firm's contacts see the invoice").And.NotContain("who may see");
+        InheritedAccessPermission.RefuseAppOnlyWrite(invoice, ["sprk_vendororg"])!.Reason.Should().Contain("which firm's contacts see the invoice").And.NotContain("who may see");
 
         // Must not fire: an ordinary invoice column, the same names on other tables, a neighbouring name, and the caller's own write.
         Code(invoice, "sprk_description").Should().BeNull("an ordinary column");
@@ -1419,6 +1419,9 @@ public class AccessTableAppOnlyWriterTests
     /// is sent as the caller, whose own Dataverse privileges and field security decide it. Task 022c (unified-access-control-r2,
     /// 2026-11-12): the access columns (a root's Access Permission, container, business unit, secure flag and access
     /// inheritance) are never a mapping target, so a push skips them on every table (<c>AccessColumnPushTargetTests</c>).
+    /// DI-053 (#3326): this drives the per-child loop directly. From the endpoint such a rule never reaches it: a rule whose
+    /// target the app-only identity is refused is refused at rule selection (<c>PushRuleSelection.TypedWriterTargetRefusal</c>;
+    /// <c>FieldMappingPushAuthorizationContractTests.TypedWriterTargets.cs</c>).
     /// </summary>
     [Theory]
     [InlineData("sprk_externalrecordaccess", "sprk_accesslevel")]
