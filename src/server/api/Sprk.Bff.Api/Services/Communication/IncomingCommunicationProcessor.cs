@@ -1207,7 +1207,11 @@ public sealed class IncomingCommunicationProcessor
         return fileAttachments;
     }
 
-    private async Task ProcessIncomingAttachmentsAsync(
+    /// <summary>
+    /// Uploads the message's file attachments and creates their <c>sprk_document</c> and <c>sprk_communicationattachment</c>
+    /// rows. Internal (not private) so the test assembly runs the real loop (InternalsVisibleTo), as task 145's same-name test does.
+    /// </summary>
+    internal async Task ProcessIncomingAttachmentsAsync(
         IList<Attachment> graphAttachments, string mailboxEmail, string graphMessageId,
         Guid communicationId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1290,6 +1294,11 @@ public sealed class IncomingCommunicationProcessor
             return;
         }
 
+        // Task 145 (D2): the names already taken under this communication's id, so two attachments of one email that share a name
+        // are stored apart (SpeUploadPath.UniqueFileName, the outbound archive's rule). Graph returns a message's attachments in the
+        // same order every time, so a retry of this message writes the same names again.
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var attachment in fileAttachments)
         {
             var fileName = attachment.Name ?? $"attachment_{processedCount + 1}";
@@ -1320,7 +1329,9 @@ public sealed class IncomingCommunicationProcessor
                 // '/' in an attachment name would make Graph create that folder inside the container, so an
                 // inbound email could mint folders in a customer's SPE container by naming an attachment
                 // "a/b.pdf". Folding the id in front does not protect it.
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(fileName)}";
+                // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
+                // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
+                var spePath = $"{communicationId:N}_{SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames)}";
                 using var stream = new MemoryStream(attachment.ContentBytes!);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ct);
 
