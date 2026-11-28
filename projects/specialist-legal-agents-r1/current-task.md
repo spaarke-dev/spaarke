@@ -9,7 +9,7 @@
 | Field | Value |
 |---|---|
 | **Phase** | Phase 0 in execution. 001–015 ✅; 020, 021, 025 🔄; 022–024, 026, 030, 031, 090 🔲 |
-| **Dev BFF** | `b84fa5f061` = spike tip `af8a5547ef` + mcp-r2 file probe (uac-r2, since 2026-11-28 ~04:15Z; gate PASSED; rollback `af8a5547ef`). tools/list = 10, all 4 spike tools. Spike branch `spike/specialist-agents-phase0` tip `af8a5547ef` (worktree `C:\wt-sla-spike`). Any dev deploy from master removes the spike tools: merge master into the spike branch, check `git patch-id` equals the reviewed spike (48c5630a3f…), send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
+| **Dev BFF** | `b84fa5f061` = spike tip `af8a5547ef` + mcp-r2 file probe (uac-r2, since 2026-11-28 ~04:15Z; gate PASSED; rollback `af8a5547ef`). tools/list = 10, all 4 spike tools. Spike branch `spike/specialist-agents-phase0` tip `d95045cd84` (= af8a5547ef + master 837969e9fd, sent to uac-r2 2026-11-28 as next candidate; NOT live) (worktree `C:\wt-sla-spike`). Any dev deploy from master removes the spike tools: merge master into the spike branch, check `git patch-id` equals the reviewed spike (48c5630a3f…; if a csproj context conflict changes it, compare the patch-id excluding the csproj, 0a30209559…, and the csproj +/- lines), send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
 | **Uncommitted** | none at checkpoint (last commit `458ad23e23`) |
 | **In flight** | none. Accelerator findings applied: `phase0/accelerator-findings.md` (Part A binding run prep; Part B scoring proposals wait for the owner before task 022) |
 
