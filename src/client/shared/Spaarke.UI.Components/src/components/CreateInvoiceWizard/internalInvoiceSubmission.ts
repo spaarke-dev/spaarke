@@ -32,13 +32,17 @@ import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 import { cleanGuid } from '../../utils/guid';
 // No answer, or a 5xx with no sentence: the write may have happened, and the same add again is safe (one sentence, shared with the panel).
-import { RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE } from '../InvoiceSubmission/RecordFirmAddPanel';
+import {
+  RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE,
+  RECORD_FIRMS_READ_FAILED_MESSAGE,
+} from '../InvoiceSubmission/RecordFirmAddPanel';
 import {
   CORRECTION_NOT_ALLOWED_ERROR_CODE,
   CORRECTION_UNAVAILABLE_ERROR_CODE,
   FIRM_REQUIRED_ERROR_CODE,
   InvoiceSubmissionError,
   invoiceSubmissionErrorMessage,
+  isEbillingDisabledError,
   type InvoiceCorrectionTarget,
   type InvoiceCoreRecordKind,
   type InvoiceCoreRecordList,
@@ -340,12 +344,15 @@ export const LAW_FIRM_SEARCH_MAX = 100;
  */
 export const RECORD_FIRM_ADD_DENIED_MESSAGE =
   "You can't add this firm to this record. Ask someone who can edit the record.";
-/** A 400, a 4xx code this build does not know, or a 2xx it cannot read: nothing was changed. */
+/** A 400, a 4xx code this build does not know, or an id that is not a GUID (nothing sent): nothing was changed. */
 export const RECORD_FIRM_ADD_GENERIC_MESSAGE = "Spaarke couldn't add the firm right now. Nothing was changed.";
 /** The list's uniform 404 (no Read on organizations): not about a record or a firm. */
 export const LAW_FIRM_LIST_DENIED_MESSAGE = "You can't list law firms in Spaarke.";
 export const LAW_FIRM_LIST_GENERIC_MESSAGE = "Spaarke couldn't list the law firms right now. Try again.";
-const RECORD_FIRMS_READ_MESSAGE = "The firms on this record couldn't be checked. Try again.";
+const RECORD_FIRMS_READ_MESSAGE = RECORD_FIRMS_READ_FAILED_MESSAGE;
+/** The record has a firm now (added meanwhile, elsewhere): the add is offered only for a record with none, so nothing is sent. */
+export const RECORD_FIRM_ADD_HAS_FIRM_MESSAGE =
+  'A law firm was assigned to this record meanwhile, so nothing was added. Check the firms on this record.';
 const RECORD_FIRMS_CHANGED_MESSAGE = 'The firms on this record changed. Check them and try again.';
 
 /**
@@ -410,12 +417,12 @@ export function recordFirmAddRefusal(failed: FailedAnswer): Extract<InvoiceRecor
       : undefined;
   if (entry)
     return { kind: 'refused', message: entry.message, firmsMayHaveChanged: entry.firmsMayHaveChanged === true };
-  // No answer, or a 5xx with no sentence: the write may have happened. Only a 4xx can say nothing was changed.
+  // No answer, or a 5xx with no sentence: the write may have happened, so the firms are read again. Only a 4xx can say nothing changed.
   const unconfirmed = failed.status === undefined || failed.status >= 500;
   return {
     kind: 'refused',
     message: unconfirmed ? RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE : RECORD_FIRM_ADD_GENERIC_MESSAGE,
-    firmsMayHaveChanged: false,
+    firmsMayHaveChanged: unconfirmed,
   };
 }
 
@@ -725,6 +732,8 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
       if (!firmId) {
         // The internal route needs the firm named. The server never picks one: this adapter names the record's only firm, and with
         // several asks the wizard (through `firm_required`) to let the user choose.
+        // Read fresh: a firm may have been added since the record was chosen, and the only firm read then would be named silently.
+        firmsByRecord.delete(recordKey(input.record));
         const firms = await firmsOf(input.record);
         if (firms.length === 0) {
           throw new InvoiceSubmissionError({
@@ -801,8 +810,11 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
         firmsByRecord.delete(recordKey(record));
         try {
           return await firmsOf(record);
-        } catch {
-          throw new Error(RECORD_FIRMS_READ_MESSAGE);
+        } catch (err) {
+          // Turned off is not a passing fault: "Try again" would never help.
+          throw new Error(
+            isEbillingDisabledError(err) ? invoiceSubmissionErrorMessage(err) : RECORD_FIRMS_READ_MESSAGE
+          );
         }
       },
 
@@ -830,6 +842,22 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
         if (!GUID_SHAPE.test(add) || !GUID_SHAPE.test(recordId)) {
           return { kind: 'refused', message: RECORD_FIRM_ADD_GENERIC_MESSAGE, firmsMayHaveChanged: false };
         }
+        // uac-r2 condition 1, checked again right before the send: the add is only for a record with no firm. The same firm again is
+        // allowed (Retry of a pending pass, or an add whose answer was lost); any other firm on the record refuses, and nothing is sent.
+        // (A firm added between this read and the POST is not caught here; the server has no "no firm yet" check on this route.)
+        // Read under the bare id the add is sent with; its cache entry is dropped again after the add.
+        const target: InvoiceCoreRecordOption = { ...record, recordId };
+        firmsByRecord.delete(recordKey(record));
+        firmsByRecord.delete(recordKey(target));
+        let current: InvoiceFirmOption[];
+        try {
+          current = await firmsOf(target);
+        } catch {
+          return { kind: 'refused', message: RECORD_FIRMS_READ_MESSAGE, firmsMayHaveChanged: true };
+        }
+        if (current.some(f => cleanGuid(f.firmId) !== add)) {
+          return { kind: 'refused', message: RECORD_FIRM_ADD_HAS_FIRM_MESSAGE, firmsMayHaveChanged: true };
+        }
         // The body is exactly `{ add }`: never `remove` or `confirmRevoke`, so this can never take a firm, or its access, away.
         const answer = await rawCall(
           `${FINANCE}/core-records/${CORE_KINDS[record.kind].routeType}/${encodeURIComponent(recordId)}/firms`,
@@ -841,6 +869,7 @@ export function createInternalInvoiceSubmission(options: InternalInvoiceSubmissi
         );
         // Whatever the answer, the firms read before may be out of date: the submit reads them again.
         firmsByRecord.delete(recordKey(record));
+        firmsByRecord.delete(recordKey(target));
         if (!answer.ok) return recordFirmAddRefusal(answer.failed);
         // A 200 is read tolerantly: `firms` is null when the server could not read them back, `notice` is shown as returned.
         const body = isRecord(answer.body) ? answer.body : null;

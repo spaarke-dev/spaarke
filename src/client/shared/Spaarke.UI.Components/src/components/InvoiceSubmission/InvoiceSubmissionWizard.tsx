@@ -62,7 +62,11 @@ import type { IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardSh
 import { FileUploadZone, UploadedFileList } from '../FileUpload';
 import type { IFileValidationError, IUploadedFile } from '../FileUpload/fileUploadTypes';
 import { InvoiceSubmissionOutcome } from './InvoiceSubmissionOutcome';
-import { RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, RecordFirmAddPanel } from './RecordFirmAddPanel';
+import {
+  RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE,
+  RECORD_FIRMS_READ_FAILED_MESSAGE as RECORD_FIRMS_READ_FAILED,
+  RecordFirmAddPanel,
+} from './RecordFirmAddPanel';
 import { createStatusStore, InvoiceResultIcon, InvoiceResultTitle } from './InvoiceSubmissionResultHeading';
 import { invoiceSubmissionErrorMessage } from './messages';
 import { correctionNoteCounterText, correctionNoteProblem, correctionNoteToSend } from './correctionNote';
@@ -99,8 +103,6 @@ export const NO_FIRM_ON_RECORD_MESSAGE =
   'No law firm is assigned to this record. An invoice can only be submitted from a firm assigned to the record.';
 /** DEF-072: the 200 with a pending access pass (095g's own sentence). */
 export const RECORD_FIRM_ACCESS_PENDING_MESSAGE = 'Saved. Spaarke is still updating who can see this record.';
-/** DEF-072: a failed read of the record's firms whose error carried no sentence. */
-const RECORD_FIRMS_READ_FAILED = "The firms on this record couldn't be checked. Try again.";
 
 const KIND_LABEL: Readonly<Record<InvoiceCoreRecordKind, string>> = {
   matter: 'Matter',
@@ -505,14 +507,31 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     retryRefusal: string | null;
   } | null>(null);
   const retryingAddRef = React.useRef(false);
+  // The record whose add is waiting for its answer (null: none). The add belongs to the wizard, not to the panel: Back unmounts the
+  // panel, and the answer must still count (the panel shown again stays locked until it arrives).
+  const [addInFlightKey, setAddInFlightKey] = React.useState<string | null>(null);
+  const addInFlightRef = React.useRef<string | null>(null);
+  const gateKeyRef = React.useRef(gateKey);
+  gateKeyRef.current = gateKey;
+  // Bumped by every read of the firms and by every applied add: an older read's answer never overwrites a newer state.
+  const gateSeqRef = React.useRef(0);
   // Always mounted while the check applies: focus stays inside the step when the button the user pressed is replaced.
   const firmGateRef = React.useRef<HTMLDivElement | null>(null);
+  // Cancel in the panel gives focus back to "Add a law firm…", once that button is rendered again.
+  const addOpenButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const [focusAddOpen, setFocusAddOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!focusAddOpen) return;
+    setFocusAddOpen(false);
+    (addOpenButtonRef.current ?? firmGateRef.current)?.focus();
+  }, [focusAddOpen]);
 
   React.useEffect(() => {
     const seam = recordFirmsRef.current;
     const record = gateRecordRef.current;
     if (!open || !seam || !gateKey || !record) return undefined;
     let cancelled = false;
+    const seq = ++gateSeqRef.current;
     setFirmGate(prev =>
       prev && prev.key === gateKey && (prev.state === 'has' || prev.state === 'none')
         ? prev
@@ -521,12 +540,12 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     seam
       .loadRecordFirms(record)
       .then(firms => {
-        if (cancelled) return;
+        if (cancelled || seq !== gateSeqRef.current) return;
         setFirmGate({ key: gateKey, state: firms.length > 0 ? 'has' : 'none' });
         if (firms.length > 0) setAddOpenKey(null);
       })
       .catch(err => {
-        if (cancelled) return;
+        if (cancelled || seq !== gateSeqRef.current) return;
         setFirmGate({
           key: gateKey,
           state: 'error',
@@ -544,29 +563,59 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   const firmGateOk = firmGateState === null || firmGateState === 'has';
   const addedHere = added && added.key === gateKey ? added : null;
 
-  const handleFirmAdded = React.useCallback(
-    (outcome: Extract<InvoiceRecordFirmAddOutcome, { kind: 'added' }>, firm: InvoiceFirmOption): void => {
-      if (!gateKey) return;
-      firmGateRef.current?.focus();
-      setAdded({
-        key: gateKey,
-        firm,
-        notice: outcome.notice,
-        pending: outcome.accessState === 'pending',
-        retrying: false,
-        retryRefusal: null,
-      });
-      setAddOpenKey(null);
-      if (outcome.firms === null) {
-        // The server could not read the firms back after the write: read them again (and show the check meanwhile).
-        setFirmGate({ key: gateKey, state: 'loading' });
-        setFirmGateReload(n => n + 1);
-      } else {
-        setFirmGate({ key: gateKey, state: outcome.firms.length > 0 ? 'has' : 'none' });
-      }
-    },
-    [gateKey]
-  );
+  // A 200 for the record `key`. When the user has moved to another record meanwhile, only the notice is kept for `key`: its firms are
+  // read again when it is chosen again (a new record always reads).
+  const applyFirmAdded = (
+    key: string,
+    outcome: Extract<InvoiceRecordFirmAddOutcome, { kind: 'added' }>,
+    firm: InvoiceFirmOption
+  ): void => {
+    setAdded({
+      key,
+      firm,
+      notice: outcome.notice,
+      pending: outcome.accessState === 'pending',
+      retrying: false,
+      retryRefusal: null,
+    });
+    setAddOpenKey(prev => (prev === key ? null : prev));
+    if (gateKeyRef.current !== key) return;
+    firmGateRef.current?.focus();
+    // Any read still on its way was sent before this write: its answer no longer counts.
+    gateSeqRef.current += 1;
+    if (outcome.firms === null || outcome.firms.length === 0) {
+      // The server could not read the firms back after the write (or read none): read them again, and show the check meanwhile.
+      setFirmGate({ key, state: 'loading' });
+      setFirmGateReload(n => n + 1);
+    } else {
+      setFirmGate({ key, state: 'has' });
+    }
+  };
+
+  // The panel's "Add firm": sent and applied here, so an answer that arrives after Back (the panel unmounted) still counts.
+  const sendRecordFirmAdd = async (firm: InvoiceFirmOption): Promise<InvoiceRecordFirmAddOutcome> => {
+    const seam = recordFirmsRef.current;
+    const record = gateRecordRef.current;
+    const key = gateKeyRef.current;
+    if (!seam || !record || !key || addInFlightRef.current !== null) {
+      return { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: true };
+    }
+    addInFlightRef.current = key;
+    setAddInFlightKey(key);
+    let outcome: InvoiceRecordFirmAddOutcome;
+    try {
+      outcome = await seam.addFirm(record, firm.firmId);
+    } catch {
+      // The seam never rejects; if a host's does, the add may have happened.
+      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: true };
+    } finally {
+      addInFlightRef.current = null;
+      setAddInFlightKey(null);
+    }
+    if (outcome.kind === 'added') applyFirmAdded(key, outcome, firm);
+    else if (outcome.firmsMayHaveChanged && gateKeyRef.current === key) setFirmGateReload(n => n + 1);
+    return outcome;
+  };
 
   // A pending access pass: the same add again finishes it (uac-r2 condition 3). The wizard has continued already.
   const retryPendingAdd = async (): Promise<void> => {
@@ -582,7 +631,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
       outcome = await seam.addFirm(record, current.firm.firmId);
     } catch {
       // The seam never rejects; if a host's does, the add may have happened.
-      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: false };
+      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: true };
     } finally {
       retryingAddRef.current = false;
     }
@@ -979,60 +1028,9 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     const seam = recordFirms;
     const record = gateRecord;
     if (!seam || !record || !gateKey || firmGateState === null) return null;
-    if (firmGateState === 'loading') return <Spinner size="small" label="Checking the firms on this record" />;
-    if (firmGateState === 'error') {
-      return (
-        <MessageBar intent="error" role="alert" data-testid="record-firms-read-failed">
-          <MessageBarBody>{firmGate?.message ?? RECORD_FIRMS_READ_FAILED}</MessageBarBody>
-          <MessageBarActions>
-            <Button
-              size="small"
-              onClick={() => {
-                firmGateRef.current?.focus();
-                setFirmGate({ key: gateKey, state: 'loading' });
-                setFirmGateReload(n => n + 1);
-              }}
-            >
-              Retry
-            </Button>
-          </MessageBarActions>
-        </MessageBar>
-      );
-    }
-    if (firmGateState === 'none') {
-      // uac-r2 condition 1: the add is offered only here, for a record with no firm.
-      return (
-        <>
-          <MessageBar intent="warning" role="alert" data-testid="record-no-firm">
-            <MessageBarBody>{NO_FIRM_ON_RECORD_MESSAGE}</MessageBarBody>
-            {addOpenKey !== gateKey && (
-              <MessageBarActions>
-                <Button size="small" onClick={() => setAddOpenKey(gateKey)} data-testid="record-firm-add-open">
-                  Add a law firm…
-                </Button>
-              </MessageBarActions>
-            )}
-          </MessageBar>
-          {addOpenKey === gateKey && (
-            <RecordFirmAddPanel
-              key={gateKey}
-              recordLabel={recordLabel(record)}
-              listLawFirms={seam.listLawFirms}
-              addFirm={firmId => seam.addFirm(record, firmId)}
-              onAdded={handleFirmAdded}
-              onFirmsMayHaveChanged={() => setFirmGateReload(n => n + 1)}
-              onCancel={() => {
-                firmGateRef.current?.focus();
-                setAddOpenKey(null);
-              }}
-            />
-          )}
-        </>
-      );
-    }
-    // 'has': after an add, only the server's own words about access (uac-r2 condition 3); none when there was no add here.
-    if (!addedHere) return null;
-    return (
+    // After an add, only the server's own words about access (uac-r2 condition 3), in EVERY state: a read of the firms that fails after
+    // the add must not hide that the add happened, or the pending pass's Retry. Nothing when there was no add here.
+    const addedBlock = addedHere ? (
       <>
         {addedHere.notice && (
           <MessageBar intent="success" data-testid="record-firm-added-notice">
@@ -1059,6 +1057,69 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
             <MessageBarBody>{addedHere.retryRefusal}</MessageBarBody>
           </MessageBar>
         )}
+      </>
+    ) : null;
+    let stateBlock: React.ReactNode = null;
+    if (firmGateState === 'loading') {
+      stateBlock = <Spinner size="small" label="Checking the firms on this record" />;
+    } else if (firmGateState === 'error') {
+      stateBlock = (
+        <MessageBar intent="error" role="alert" data-testid="record-firms-read-failed">
+          <MessageBarBody>{firmGate?.message ?? RECORD_FIRMS_READ_FAILED}</MessageBarBody>
+          <MessageBarActions>
+            <Button
+              size="small"
+              onClick={() => {
+                firmGateRef.current?.focus();
+                setFirmGate({ key: gateKey, state: 'loading' });
+                setFirmGateReload(n => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      );
+    } else if (firmGateState === 'none') {
+      // uac-r2 condition 1: the add is offered only here, for a record with no firm (the adapter checks again right before it sends).
+      stateBlock = (
+        <>
+          <MessageBar intent="warning" role="alert" data-testid="record-no-firm">
+            <MessageBarBody>{NO_FIRM_ON_RECORD_MESSAGE}</MessageBarBody>
+            {addOpenKey !== gateKey && (
+              <MessageBarActions>
+                <Button
+                  size="small"
+                  ref={addOpenButtonRef}
+                  onClick={() => setAddOpenKey(gateKey)}
+                  data-testid="record-firm-add-open"
+                >
+                  Add a law firm…
+                </Button>
+              </MessageBarActions>
+            )}
+          </MessageBar>
+          {addOpenKey === gateKey && (
+            <RecordFirmAddPanel
+              key={gateKey}
+              recordLabel={recordLabel(record)}
+              listLawFirms={seam.listLawFirms}
+              addFirm={sendRecordFirmAdd}
+              busy={addInFlightKey === gateKey}
+              onCancel={() => {
+                firmGateRef.current?.focus();
+                setAddOpenKey(null);
+                setFocusAddOpen(true);
+              }}
+            />
+          )}
+        </>
+      );
+    }
+    return (
+      <>
+        {addedBlock}
+        {stateBlock}
       </>
     );
   };

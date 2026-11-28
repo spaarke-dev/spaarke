@@ -7,8 +7,9 @@
  * does to access (uac-r2 condition 2) BEFORE anything is sent; "Add firm" sends the ONE add, and nothing is sent before that press. The
  * panel only ever adds: it has no remove, replace or clear, so it can never take a firm, or a firm's access, away.
  *
- * On a 200 the panel hands the answer to {@link RecordFirmAddPanelProps.onAdded} (the wizard shows the server's own words about access
- * and continues). A refusal shows its sentence here and keeps the panel open.
+ * The add is sent, and its answer applied, by the WIZARD ({@link RecordFirmAddPanelProps.addFirm}): Back unmounts this panel, and an
+ * answer that arrives after that must still count (on a 200 the wizard shows the server's own words about access and continues). A
+ * refusal shows its sentence here, while the panel is open, and keeps the panel open.
  *
  * Same behaviour as the Outlook add-in's `AddFirmPanel` (`src/client/office-addins/shared/taskpane/components/AddFirmPanel.tsx`), which
  * lives in the add-in package; this package cannot import it (ADR-012), and the wizard's access statement differs (uac-r2 condition 2).
@@ -43,6 +44,9 @@ const SENTINEL_ROOT_MARGIN = '200px';
 export const RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE =
   "Spaarke couldn't confirm the firm was added. Try again; adding the same firm again is safe.";
 
+/** The record's firms could not be read (one sentence for the wizard and the internal adapter). */
+export const RECORD_FIRMS_READ_FAILED_MESSAGE = "The firms on this record couldn't be checked. Try again.";
+
 /** Shown when a search finds no law firm. */
 export const NO_LAW_FIRMS_MESSAGE = 'No law firms match.';
 
@@ -63,7 +67,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalS,
     padding: tokens.spacingVerticalS,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     borderRadius: tokens.borderRadiusMedium,
   },
   scroller: {
@@ -81,12 +85,13 @@ export interface RecordFirmAddPanelProps {
   /** How the record is named in the access statement (its name, with its number when it has one). */
   recordLabel: string;
   listLawFirms: (args: { search?: string; page: number }) => Promise<InvoiceLawFirmPage>;
-  /** Sends the add of this firm to the record. Never rejects (a failure is a `refused` outcome). */
-  addFirm: (firmId: string) => Promise<InvoiceRecordFirmAddOutcome>;
-  /** Every 200, with the firm that was added. */
-  onAdded: (outcome: Extract<InvoiceRecordFirmAddOutcome, { kind: 'added' }>, firm: InvoiceFirmOption) => void;
-  /** A refusal that says the record's firms changed: the wizard reads them again. */
-  onFirmsMayHaveChanged?: () => void;
+  /**
+   * Sends the add of this firm to the record AND applies its answer (the wizard: a 200 closes this panel, a refusal that says the firms
+   * changed reads them again), whether or not this panel is still mounted. Never rejects (a failure is a `refused` outcome).
+   */
+  addFirm: (firm: InvoiceFirmOption) => Promise<InvoiceRecordFirmAddOutcome>;
+  /** An add for this record, sent before the panel was shown again, still waits for its answer: nothing can be sent meanwhile. */
+  busy?: boolean;
   onCancel: () => void;
 }
 
@@ -96,8 +101,7 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
   recordLabel,
   listLawFirms,
   addFirm,
-  onAdded,
-  onFirmsMayHaveChanged,
+  busy = false,
   onCancel,
 }) => {
   const styles = useStyles();
@@ -112,6 +116,7 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
   const [selected, setSelected] = React.useState<InvoiceFirmOption | null>(null);
   const [sending, setSending] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);
+  const locked = sending || busy;
 
   // A page is applied only if it belongs to the CURRENT search and the panel is still mounted.
   const generationRef = React.useRef(0);
@@ -165,12 +170,13 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
     }
   }, []);
 
-  // A new search starts the list again from its first page.
+  // A new search starts the list again from its first page, and drops the choice (it may not be in the new list).
   React.useEffect(() => {
     generationRef.current += 1;
     const generation = generationRef.current;
     inFlightRef.current = false;
     setItems([]);
+    setSelected(null);
     setHasMore(false);
     setNextPage(1);
     setLoadingMore(false);
@@ -224,21 +230,16 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
     setRefusal(null);
     let outcome: InvoiceRecordFirmAddOutcome;
     try {
-      outcome = await addFirm(firm.firmId);
+      outcome = await addFirm(firm);
     } catch {
-      // The seam never rejects; if a host's does, the add may have happened.
-      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: false };
+      // The wizard's add never rejects; if it does, the add may have happened.
+      outcome = { kind: 'refused', message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE, firmsMayHaveChanged: true };
     } finally {
       sendingRef.current = false;
       if (mountedRef.current) setSending(false);
     }
-    if (!mountedRef.current) return;
-    if (outcome.kind === 'refused') {
-      setRefusal(outcome.message);
-      if (outcome.firmsMayHaveChanged) onFirmsMayHaveChanged?.();
-      return;
-    }
-    onAdded(outcome, firm);
+    // A 200 was applied by the wizard (this panel closes); a refusal is said here.
+    if (mountedRef.current && outcome.kind === 'refused') setRefusal(outcome.message);
   };
 
   return (
@@ -251,7 +252,7 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
           value={searchText}
           onChange={(_e, data) => setSearchText(data.value)}
           placeholder="Firm name"
-          disabled={sending}
+          disabled={locked}
           data-testid="record-firm-search"
         />
       </Field>
@@ -276,7 +277,7 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
             data-testid="record-firm-list"
           >
             {items.map(firm => (
-              <Option key={firm.firmId} value={firm.firmId} text={firm.name} disabled={sending}>
+              <Option key={firm.firmId} value={firm.firmId} text={firm.name} disabled={locked}>
                 {firm.name}
               </Option>
             ))}
@@ -319,16 +320,18 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
       )}
 
       <div className={styles.actions}>
-        {sending && <Spinner size="tiny" label="Adding the firm…" />}
+        {locked && <Spinner size="tiny" label="Adding the firm…" />}
+        {/* disabledFocusable while an add waits: focus stays on the button the user pressed, so a refusal does not drop it to the page. */}
         <Button
           appearance="primary"
-          disabled={!selected || sending}
-          onClick={() => selected && void send(selected)}
+          disabled={!selected && !locked}
+          disabledFocusable={locked}
+          onClick={() => selected && !locked && void send(selected)}
           data-testid="record-firm-confirm"
         >
           Add firm
         </Button>
-        <Button appearance="secondary" disabled={sending} onClick={onCancel} data-testid="record-firm-cancel">
+        <Button appearance="secondary" disabled={locked} onClick={onCancel} data-testid="record-firm-cancel">
           Cancel
         </Button>
       </div>

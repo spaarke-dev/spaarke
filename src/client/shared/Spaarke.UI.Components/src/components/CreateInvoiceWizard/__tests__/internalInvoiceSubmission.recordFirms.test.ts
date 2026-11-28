@@ -11,6 +11,7 @@ import {
   LAW_FIRM_PAGE_SIZE,
   RECORD_FIRM_ADD_DENIED_MESSAGE,
   RECORD_FIRM_ADD_GENERIC_MESSAGE,
+  RECORD_FIRM_ADD_HAS_FIRM_MESSAGE,
   createInternalInvoiceSubmission,
 } from '../internalInvoiceSubmission';
 import { RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE } from '../../InvoiceSubmission/RecordFirmAddPanel';
@@ -39,11 +40,15 @@ function refuse(status: number, problem: Record<string, unknown> | null) {
 
 type Handler = (url: string, init?: RequestInit) => unknown;
 
-function setup(handler: Handler) {
+/**
+ * `readsFirms`: the handler answers the GET of the record's firms itself. Otherwise that GET (the add reads it right before it sends)
+ * answers "no firm", so the handler only has to answer the add.
+ */
+function setup(handler: Handler, opts: { readsFirms?: boolean } = {}) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const fetch = jest.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    const out = handler(url, init);
+    const out = !opts.readsFirms && url === FIRMS_GET && init?.method === 'GET' ? reply(200, []) : handler(url, init);
     if (out instanceof Error) throw out;
     return out as Response;
   });
@@ -75,11 +80,13 @@ describe('recordFirms.addFirm: the request', () => {
       { ...MATTER, recordId: `{${MATTER_ID.toUpperCase()}}` },
       `{${FIRM_A.toUpperCase()}}`
     );
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(FIRMS_GET);
-    expect(calls[0].init?.method).toBe('POST');
-    expect((calls[0].init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ add: FIRM_A });
+    // The record's firms are read first (condition 1, checked again), then the one add.
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ url: FIRMS_GET, init: { method: 'GET' } });
+    expect(calls[1].url).toBe(FIRMS_GET);
+    expect(calls[1].init?.method).toBe('POST');
+    expect((calls[1].init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ add: FIRM_A });
     expectAddOnlyBodies(calls);
   });
 
@@ -125,15 +132,18 @@ describe('recordFirms.addFirm: the 200', () => {
 
   it('after the add, the submit uses the firms the 200 returned (the old "no firm" answer is gone)', async () => {
     let firmsOnRecord: unknown[] = [];
-    const { client, calls } = setup((url, init) => {
-      if (url === FIRMS_GET && init?.method === 'GET') return reply(200, firmsOnRecord);
-      if (url === FIRMS_GET && init?.method === 'POST') {
-        firmsOnRecord = [{ firmId: FIRM_A, name: 'Alpha LLP' }];
-        return reply(200, { changed: true, firms: firmsOnRecord, access: { state: 'applied' }, notice: null });
-      }
-      if (url.includes('/invoice-submissions')) return reply(202, { submissionId: SUBMISSION_ID });
-      throw new Error(`unexpected ${url}`);
-    });
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') return reply(200, firmsOnRecord);
+        if (url === FIRMS_GET && init?.method === 'POST') {
+          firmsOnRecord = [{ firmId: FIRM_A, name: 'Alpha LLP' }];
+          return reply(200, { changed: true, firms: firmsOnRecord, access: { state: 'applied' }, notice: null });
+        }
+        if (url.includes('/invoice-submissions')) return reply(202, { submissionId: SUBMISSION_ID });
+        throw new Error(`unexpected ${url}`);
+      },
+      { readsFirms: true }
+    );
     expect(await client.recordFirms.loadRecordFirms(MATTER)).toEqual([]);
     await client.recordFirms.addFirm(MATTER, FIRM_A);
     await client.submit({ record: MATTER, file: new File(['%PDF'], 'a.pdf'), firmInvoiceNumber: 'INV-1' });
@@ -144,19 +154,23 @@ describe('recordFirms.addFirm: the 200', () => {
 
   it('after an add whose 200 has no firms, the submit reads the firms again', async () => {
     let firmsOnRecord: unknown[] = [];
-    const { client, calls } = setup((url, init) => {
-      if (url === FIRMS_GET && init?.method === 'GET') return reply(200, firmsOnRecord);
-      if (url === FIRMS_GET && init?.method === 'POST') {
-        firmsOnRecord = [{ firmId: FIRM_A, name: 'Alpha LLP' }];
-        return reply(200, { changed: true, firms: null });
-      }
-      if (url.includes('/invoice-submissions')) return reply(202, { submissionId: SUBMISSION_ID });
-      throw new Error(`unexpected ${url}`);
-    });
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') return reply(200, firmsOnRecord);
+        if (url === FIRMS_GET && init?.method === 'POST') {
+          firmsOnRecord = [{ firmId: FIRM_A, name: 'Alpha LLP' }];
+          return reply(200, { changed: true, firms: null });
+        }
+        if (url.includes('/invoice-submissions')) return reply(202, { submissionId: SUBMISSION_ID });
+        throw new Error(`unexpected ${url}`);
+      },
+      { readsFirms: true }
+    );
     await client.recordFirms.loadRecordFirms(MATTER);
     await client.recordFirms.addFirm(MATTER, FIRM_A);
     await client.submit({ record: MATTER, file: new File(['%PDF'], 'a.pdf'), firmInvoiceNumber: 'INV-1' });
-    expect(calls.filter(c => c.url === FIRMS_GET && c.init?.method === 'GET')).toHaveLength(2);
+    // At selection, right before the add, and at the submit (which never trusts an older answer).
+    expect(calls.filter(c => c.url === FIRMS_GET && c.init?.method === 'GET')).toHaveLength(3);
     expect(calls.find(c => c.url.includes('/invoice-submissions'))?.url).toContain(`firmId=${FIRM_A}`);
   });
 });
@@ -220,13 +234,18 @@ describe('recordFirms.addFirm: refusals (uac-r2 condition 4: one text for every 
   });
 
   it('no answer, or a 5xx with no known code: it may have been added, and the same add is safe', async () => {
+    // The add may have happened, so the wizard reads the firms again (it must not offer the add on a record that now has one).
     const network = setup(() => new TypeError('Failed to fetch'));
-    expect(await network.client.recordFirms.addFirm(MATTER, FIRM_A)).toMatchObject({
+    expect(await network.client.recordFirms.addFirm(MATTER, FIRM_A)).toEqual({
+      kind: 'refused',
       message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE,
+      firmsMayHaveChanged: true,
     });
     const fault = setup(() => refuse(500, null));
-    expect(await fault.client.recordFirms.addFirm(MATTER, FIRM_A)).toMatchObject({
+    expect(await fault.client.recordFirms.addFirm(MATTER, FIRM_A)).toEqual({
+      kind: 'refused',
       message: RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE,
+      firmsMayHaveChanged: true,
     });
   });
 });
@@ -265,16 +284,93 @@ describe('recordFirms.listLawFirms', () => {
 
 describe('recordFirms.loadRecordFirms', () => {
   it("reads the record's firms fresh every time (not the cached answer)", async () => {
-    const { client, calls } = setup(() => reply(200, [{ firmId: FIRM_A, name: 'Alpha LLP' }]));
+    const { client, calls } = setup(() => reply(200, [{ firmId: FIRM_A, name: 'Alpha LLP' }]), { readsFirms: true });
     await client.recordFirms.loadRecordFirms(MATTER);
     await client.recordFirms.loadRecordFirms(MATTER);
     expect(calls.filter(c => c.url === FIRMS_GET)).toHaveLength(2);
   });
 
   it('a failed read rejects with its sentence', async () => {
-    const { client } = setup(() => refuse(503, null));
+    const { client } = setup(() => refuse(503, null), { readsFirms: true });
     await expect(client.recordFirms.loadRecordFirms(MATTER)).rejects.toThrow(
       "The firms on this record couldn't be checked. Try again."
     );
+  });
+
+  it('turned off (503 ebilling.disabled) says so, not "Try again"', async () => {
+    const { client } = setup(() => refuse(503, { errorCode: 'ebilling.disabled' }), { readsFirms: true });
+    await expect(client.recordFirms.loadRecordFirms(MATTER)).rejects.toThrow('Invoice submission is not available.');
+  });
+});
+
+describe('recordFirms.addFirm: condition 1 checked again right before the send', () => {
+  const FIRM_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  it('(must-fire) the record has another firm now: refused, the firms are read again, and nothing is sent', async () => {
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') return reply(200, [{ firmId: FIRM_B, name: 'Beta LLP' }]);
+        throw new Error(`unexpected ${init?.method} ${url}`);
+      },
+      { readsFirms: true }
+    );
+    expect(await client.recordFirms.addFirm(MATTER, FIRM_A)).toEqual({
+      kind: 'refused',
+      message: RECORD_FIRM_ADD_HAS_FIRM_MESSAGE,
+      firmsMayHaveChanged: true,
+    });
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it('(must-not-fire) the record has only the same firm (Retry of a pending pass): the add is sent', async () => {
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') {
+          return reply(200, [{ firmId: FIRM_A.toUpperCase(), name: 'Alpha LLP' }]);
+        }
+        return reply(200, {
+          changed: false,
+          firms: [{ firmId: FIRM_A, name: 'Alpha LLP' }],
+          access: { state: 'applied' },
+        });
+      },
+      { readsFirms: true }
+    );
+    expect(await client.recordFirms.addFirm(MATTER, FIRM_A)).toMatchObject({ kind: 'added' });
+    expect(posts(calls)).toHaveLength(1);
+    expectAddOnlyBodies(calls);
+  });
+
+  it('the read fails: refused with its sentence, read again later, and nothing is sent', async () => {
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') return refuse(503, null);
+        throw new Error(`unexpected ${init?.method} ${url}`);
+      },
+      { readsFirms: true }
+    );
+    expect(await client.recordFirms.addFirm(MATTER, FIRM_A)).toEqual({
+      kind: 'refused',
+      message: "The firms on this record couldn't be checked. Try again.",
+      firmsMayHaveChanged: true,
+    });
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it('a submit with no firm named reads the firms fresh: a firm added since selection is not named silently', async () => {
+    let firmsOnRecord: unknown[] = [{ firmId: FIRM_A, name: 'Alpha LLP' }];
+    const { client, calls } = setup(
+      (url, init) => {
+        if (url === FIRMS_GET && init?.method === 'GET') return reply(200, firmsOnRecord);
+        throw new Error(`unexpected ${init?.method} ${url}`);
+      },
+      { readsFirms: true }
+    );
+    await client.recordFirms.loadRecordFirms(MATTER);
+    firmsOnRecord = [...firmsOnRecord, { firmId: FIRM_B, name: 'Beta LLP' }];
+    await expect(
+      client.submit({ record: MATTER, file: new File(['%PDF'], 'a.pdf'), firmInvoiceNumber: 'INV-1' })
+    ).rejects.toMatchObject({ errorCode: 'ebilling.submission.firm_required' });
+    expect(calls.some(c => c.url.includes('/invoice-submissions'))).toBe(false);
   });
 });

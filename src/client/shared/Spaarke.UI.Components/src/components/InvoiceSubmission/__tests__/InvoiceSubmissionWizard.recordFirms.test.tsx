@@ -316,3 +316,103 @@ describe('recordFirms: must-not-fire', () => {
     expect(next()).toBeDisabled();
   });
 });
+
+/** A promise the test resolves when it wants. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+const back = () => screen.getByRole('button', { name: /^back$/i });
+
+describe('recordFirms: review round (Back, a failed read after the add, focus, stale reads)', () => {
+  it('Back while the add waits: the answer still counts, and the File step shows it (no second add is offered)', async () => {
+    const answer = deferred<InvoiceRecordFirmAddOutcome>();
+    const firms = seam({ addFirm: jest.fn().mockReturnValue(answer.promise) });
+    const utils = mount({ lockedRecord: undefined }, firms);
+    fireEvent.click(await screen.findByRole('radio', { name: /Patent portfolio/ }));
+    await waitFor(() => expect(next()).toBeEnabled());
+    fireEvent.click(next());
+    await openPanelAndChoose();
+    fireEvent.click(confirmAdd());
+    fireEvent.click(back());
+    fireEvent.click(next());
+    // The panel shown again is locked while the first add waits: nothing more can be sent.
+    expect(await screen.findByTestId('record-firm-confirm')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(confirmAdd());
+    await act(async () => {
+      answer.resolve(added());
+    });
+    expect(await screen.findByTestId('record-firm-added-notice')).toHaveTextContent(NOTICE);
+    await waitFor(() => expect(fileInput(utils.container)).not.toBeNull());
+    expect(screen.queryByTestId('record-firm-add-open')).toBeNull();
+    expectAddCalls(firms, 1);
+  });
+
+  it('a 200 with no firms and a pending pass whose re-read fails: the notice and the Retry stay on screen', async () => {
+    const firms = seam({
+      loadRecordFirms: jest.fn().mockResolvedValueOnce([]).mockRejectedValue(new Error('Could not check.')),
+      addFirm: jest.fn().mockResolvedValue(added({ firms: null, accessState: 'pending' })),
+    });
+    mount({}, firms);
+    await openPanelAndChoose();
+    fireEvent.click(confirmAdd());
+    expect(await screen.findByTestId('record-firms-read-failed')).toHaveTextContent('Could not check.');
+    expect(screen.getByTestId('record-firm-added-notice')).toHaveTextContent(NOTICE);
+    expect(screen.getByTestId('record-firm-access-pending')).toHaveTextContent(RECORD_FIRM_ACCESS_PENDING_MESSAGE);
+    expect(screen.getByTestId('record-firm-access-retry')).toBeEnabled();
+  });
+
+  it('a refusal keeps keyboard focus on "Add firm" (it is never disabled under the focus)', async () => {
+    const answer = deferred<InvoiceRecordFirmAddOutcome>();
+    const firms = seam({ addFirm: jest.fn().mockReturnValue(answer.promise) });
+    mount({}, firms);
+    await openPanelAndChoose();
+    confirmAdd().focus();
+    fireEvent.click(confirmAdd());
+    expect(confirmAdd()).toHaveAttribute('aria-disabled', 'true');
+    expect(confirmAdd()).not.toBeDisabled();
+    await act(async () => {
+      answer.resolve({ kind: 'refused', message: 'Nope.', firmsMayHaveChanged: false });
+    });
+    expect(await screen.findByTestId('record-firm-refusal')).toHaveTextContent('Nope.');
+    expect(document.activeElement).toBe(confirmAdd());
+  });
+
+  it('Cancel gives focus back to "Add a law firm…"', async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId('record-firm-add-open'));
+    await screen.findByTestId('record-firm-add');
+    fireEvent.click(screen.getByTestId('record-firm-cancel'));
+    await waitFor(() => expect(document.activeElement).toBe(addOpen()));
+  });
+
+  it('an older read that answers after the add never puts the no-firm state back', async () => {
+    const reread = deferred<unknown[]>();
+    const firms = seam({
+      loadRecordFirms: jest
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockReturnValueOnce(reread.promise)
+        .mockResolvedValue([ALPHA]),
+      addFirm: jest
+        .fn()
+        .mockResolvedValueOnce({ kind: 'refused', message: 'The firms changed.', firmsMayHaveChanged: true })
+        .mockResolvedValue(added()),
+    });
+    const utils = mount({}, firms);
+    await openPanelAndChoose();
+    fireEvent.click(confirmAdd());
+    expect(await screen.findByTestId('record-firm-refusal')).toHaveTextContent('The firms changed.');
+    await waitFor(() => expect(firms.loadRecordFirms).toHaveBeenCalledTimes(2));
+    fireEvent.click(confirmAdd());
+    await waitFor(() => expect(fileInput(utils.container)).not.toBeNull());
+    await act(async () => {
+      reread.resolve([]);
+    });
+    expect(screen.queryByTestId('record-no-firm')).toBeNull();
+    expect(fileInput(utils.container)).not.toBeNull();
+  });
+});
