@@ -60,6 +60,9 @@ public static class McpEndpoints
         WarnIfWidgetMissing(startupLogger, mcpEnabled, SearchResultsWidgetResource.IsEmbedded, "search-results", SearchResultsWidgetResource.Uri, "spaarke-search-results");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, PlaybookRunWidgetResource.IsEmbedded, "playbook-run", PlaybookRunWidgetResource.Uri, "spaarke-playbook-run");
 
+        // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
+        McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);
+
         // The policy name is a literal on purpose: the health-probe policy guard (RouteAuthorizationGuardTests) reads only string literals.
         // Keep it equal to RateLimitingModule.McpPolicyName.
         app.MapMcp(LegalOperationsRoute)
