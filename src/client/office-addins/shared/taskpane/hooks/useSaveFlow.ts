@@ -1957,7 +1957,8 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
       for (const attachment of ticked) {
         let one: EmailContentCapture;
         try {
-          one = await captureEmailContent([attachment], new Set([attachment.id]));
+          // Task 145: `reportSkipped: false` — a skipped one is reported below, in the outcome, not also by the provider's banner.
+          one = await captureEmailContent([attachment], new Set([attachment.id]), { reportSkipped: false });
         } catch (err) {
           if (err instanceof EmailCaptureError && err.failure?.kind === 'attachment-unreadable') {
             failed.push({
