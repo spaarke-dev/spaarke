@@ -12,8 +12,14 @@ import {
 import { createSseConnection, type SseConnection, type SseEvent } from '../services/SseClient';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { toDocxFileName } from '../utils/documentFileName';
-import { EmailContentCaptureContext } from './emailContentCaptureContext';
-import { EmailCaptureError, type EmailContentCapture } from '../services/emailContentCapture';
+import { EmailContentCaptureContext, type CaptureEmailContent } from './emailContentCaptureContext';
+import {
+  EmailCaptureError,
+  sha256HexOfBase64,
+  type EmailContentCapture,
+  type SelectedAttachmentRef,
+} from '../services/emailContentCapture';
+import { nameKey } from '../services/savedEmailAttachments';
 import {
   readEmailFilingProblem,
   type EmailFilingOutcome,
@@ -243,6 +249,11 @@ export type SaveTarget =
        */
       record?: { entityType: string; id: string; name: string };
       attachmentFileNames: string[];
+      /**
+       * Task 145: the ids of the same ticked attachments, parallel to {@link attachmentFileNames}. With them the add can tell
+       * two attachments of one name apart (it hashes the ticked ones whose name is repeated). Absent: names only, as before.
+       */
+      attachmentIds?: string[];
     };
 
 /**
@@ -260,6 +271,11 @@ export interface AttachmentsOnlyOutcome {
    * the pane says just "Already in Spaarke". Optional: an outcome without it has none.
    */
   alreadyInSpaarke?: Array<{ name: string; existing?: { id: string; name: string } }>;
+  /**
+   * Task 145: set when this is not an attachments-only save but an ADD to a saved email that went ahead without the ones in
+   * `failed` (Outlook could not read them to tell them apart from a same-name attachment): the others were sent.
+   */
+  alongsideAdd?: true;
 }
 
 /**
@@ -274,6 +290,70 @@ export function existingDocumentOf(responseData: unknown): { id: string; name: s
   return typeof existing?.id === 'string' && existing.id && typeof existing.name === 'string' && existing.name
     ? { id: existing.id, name: existing.name }
     : undefined;
+}
+
+/**
+ * Task 145: what an ADD to a saved email sends as `email.selectedAttachments`. One entry per ticked attachment, by the file
+ * name the add was given; a ticked attachment whose name appears MORE THAN ONCE among the email's attachments (case-
+ * insensitive) also carries `contentSha256`, the SHA-256 of the bytes Outlook returns for it — read here with the existing
+ * capture, one attachment at a time on its own request budget — so the server can tell which of the same-name parts the
+ * user ticked. Attachments whose name appears once are never read. An attachment that cannot be read (Outlook refused, too
+ * large, a cloud link, or no reader at all) is returned in `unreadable` with the sentence that says so and is NOT in
+ * `selected`/`keptNames`: the others still go. `keptNames` are the add's names without the unreadable ones.
+ * Exported for its unit tests.
+ */
+export async function selectAddAttachments(
+  target: { attachmentFileNames: string[]; attachmentIds?: string[] },
+  attachments: readonly AttachmentInfo[],
+  capture: CaptureEmailContent | undefined
+): Promise<{
+  selected: SelectedAttachmentRef[];
+  keptNames: string[];
+  unreadable: Array<{ name: string; message: string }>;
+}> {
+  const byId = new Map(attachments.map(a => [a.id, a] as const));
+  const perName = new Map<string, number>();
+  for (const attachment of attachments) {
+    perName.set(nameKey(attachment.name), (perName.get(nameKey(attachment.name)) ?? 0) + 1);
+  }
+  const selected: SelectedAttachmentRef[] = [];
+  const keptNames: string[] = [];
+  const unreadable: Array<{ name: string; message: string }> = [];
+  for (let i = 0; i < target.attachmentFileNames.length; i++) {
+    const name = target.attachmentFileNames[i] ?? '';
+    const attachment = target.attachmentIds?.[i] ? byId.get(target.attachmentIds[i] ?? '') : undefined;
+    if (!attachment || (perName.get(nameKey(attachment.name)) ?? 0) < 2) {
+      selected.push({ fileName: name });
+      keptNames.push(name);
+      continue;
+    }
+    const cannotRead = (detail?: string) =>
+      unreadable.push({
+        name,
+        message: `Outlook could not read "${name}", so it was not saved. Try again.${detail ? ` (${detail})` : ''}`,
+      });
+    if (!capture) {
+      cannotRead();
+      continue;
+    }
+    try {
+      const one = await capture([attachment], new Set([attachment.id]));
+      const sent = one.attachments[0];
+      if (!sent) {
+        cannotRead(one.skipped[0]?.message);
+        continue;
+      }
+      selected.push({ fileName: sent.fileName, contentSha256: await sha256HexOfBase64(sent.contentBase64) });
+      keptNames.push(name);
+    } catch (err) {
+      if (err instanceof EmailCaptureError && err.failure?.kind === 'attachment-unreadable') {
+        cannotRead();
+        continue;
+      }
+      throw err;
+    }
+  }
+  return { selected, keptNames, unreadable };
 }
 
 /**
@@ -577,6 +657,12 @@ export interface VersionIdempotencyParts {
 export interface AddAttachmentsIdempotencyParts {
   savedDocumentId: string;
   attachmentFileNames: string[];
+  /**
+   * Task 145: the add's selection by identity. Part of the key only when a ticked attachment carries a content hash (a name
+   * that appears more than once): adding the first and later the second `image001.png` are two operations, and the names
+   * alone would make them one. Absent otherwise, so the canonical string of every other add is unchanged.
+   */
+  selectedAttachments?: SelectedAttachmentRef[];
   failedAttempts: number;
 }
 
@@ -615,6 +701,13 @@ export function buildIdempotencyCanonical(
           addAttachments: {
             savedDocumentId: addAttachments.savedDocumentId,
             attachmentFileNames: [...addAttachments.attachmentFileNames].sort(),
+            ...(addAttachments.selectedAttachments?.some(a => a.contentSha256)
+              ? {
+                  selectedAttachments: addAttachments.selectedAttachments
+                    .map(a => `${a.fileName}|${a.contentSha256 ?? ''}`)
+                    .sort(),
+                }
+              : {}),
             ...(addAttachments.failedAttempts > 0 ? { failedAttempts: addAttachments.failedAttempts } : {}),
           },
         }
@@ -738,7 +831,8 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
   const [savedDocumentId, setSavedDocumentId] = useState<string | null>(null);
   const [savedDocumentUrl, setSavedDocumentUrl] = useState<string | null>(null);
   const [attachmentsOnlyOutcome, setAttachmentsOnlyOutcome] = useState<AttachmentsOnlyOutcome | null>(null);
-  // Task 143: failed attachments-only attempts per file name (lower case), so a retry is a new key — never the key of a
+  // Task 143: failed attachments-only attempts per attachment (task 145: by its id, not its name — two attachments of one
+  // name must not share a counter), so a retry is a new key — never the key of a
   // failed attempt (the route's response cache replays an answer for a repeated key). Only grows, like the others.
   const attachmentOnlyFailuresRef = useRef<Map<string, number>>(new Map());
 
@@ -1411,6 +1505,10 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
         // `context.documentContentBase64` value otherwise. Declared here so the idempotency-key section
         // further down (which hashes this same content) can read it without re-invoking the capture.
         let documentContentForRequest: string | undefined;
+        // Task 145: an ADD's selection by identity (with a content hash for a repeated name) and the names it keeps, resolved
+        // in the Email branch below and read again by the idempotency key.
+        let addSelectedAttachments: SelectedAttachmentRef[] | undefined;
+        let addKeptNames: string[] | undefined;
 
         // Build request in server-expected format
         // Server requires: contentType, targetEntity, and type-specific metadata
@@ -1478,12 +1576,28 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
               : await captureEmailContent(context.attachments, selectedAttachmentIds)
             : undefined;
 
+          // Task 145: an add names each ticked attachment by identity too. A name that appears ONCE in the email is named by
+          // that name alone (the server's rule, unchanged). A ticked attachment whose name appears more than once is told
+          // apart by the SHA-256 of its bytes, read here — only for those, only for the ticked, on the same per-attachment
+          // budget as an attachments-only save. One that cannot be read is reported as not saved and left out; the rest go.
+          if (addTarget) {
+            const resolved = await selectAddAttachments(addTarget, context.attachments, captureEmailContent);
+            addSelectedAttachments = resolved.selected;
+            addKeptNames = resolved.keptNames;
+            if (resolved.unreadable.length > 0) {
+              if (resolved.selected.length === 0) {
+                throw new Error(resolved.unreadable.map(u => u.message).join(' '));
+              }
+              setAttachmentsOnlyOutcome({ saved: [], failed: resolved.unreadable, alongsideAdd: true });
+            }
+          }
+
           // Which attachments become Documents. Always sent when the email has attachments (an empty array means
           // "create no Documents"); undefined only when it has none at all. With a capture, these are the names
           // of the attachments actually sent (a skipped one is not in the .eml, so it cannot become a Document).
           // Task 141: an add sends exactly the names it was given (the ticked, unsaved ones).
           const selectedAttachmentFileNames = addTarget
-            ? [...addTarget.attachmentFileNames]
+            ? [...(addKeptNames ?? addTarget.attachmentFileNames)]
             : captured
               ? captured.selectedAttachmentFileNames
               : context.attachments.length > 0
@@ -1523,6 +1637,16 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
             // when no content was captured.
             ...(context.itemId ? { exchangeItemId: context.itemId } : {}),
             selectedAttachmentFileNames: selectedAttachmentFileNames, // Can be undefined, empty array, or array with names
+            // Task 145: the same selection by identity (the server uses it instead of the names when present, and a server
+            // that does not know it ignores it). An email save names each ticked attachment by the id its `attachments` entry
+            // carries; an add by file name and, for a repeated name, content hash. Absent without a capture.
+            ...(addTarget
+              ? addSelectedAttachments
+                ? { selectedAttachments: addSelectedAttachments }
+                : {}
+              : captured?.selectedAttachments
+                ? { selectedAttachments: captured.selectedAttachments }
+                : {}),
             // Task 141: the saved .eml this save adds the attachments to. Absent on every other save.
             ...(savedEmailDocumentId ? { savedDocumentId: savedEmailDocumentId } : {}),
           };
@@ -1608,7 +1732,8 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
           // save of the same email (see AddAttachmentsIdempotencyParts). Header only: the server needs no earlier job.
           idempotencyKey = await computeIdempotencyKey(request, undefined, {
             savedDocumentId: savedEmailDocumentId,
-            attachmentFileNames: addTarget.attachmentFileNames,
+            attachmentFileNames: addKeptNames ?? addTarget.attachmentFileNames,
+            ...(addSelectedAttachments ? { selectedAttachments: addSelectedAttachments } : {}),
             failedAttempts: addFailuresRef.current,
           });
         } else {
@@ -1879,10 +2004,11 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
 
       for (const attachment of capturedAttachments) {
         if (signal.aborted) return;
-        const nameKey = attachment.fileName.toLowerCase();
-        const failedAttempts = attachmentOnlyFailuresRef.current.get(nameKey) ?? 0;
+        // Task 145: counted per attachment (its id), never per name: two attachments of one name are two operations.
+        const failureKey = attachment.attachmentId;
+        const failedAttempts = attachmentOnlyFailuresRef.current.get(failureKey) ?? 0;
         const recordFailure = (message: string) => {
-          attachmentOnlyFailuresRef.current.set(nameKey, failedAttempts + 1);
+          attachmentOnlyFailuresRef.current.set(failureKey, failedAttempts + 1);
           failed.push({ name: attachment.fileName, message });
         };
         try {
