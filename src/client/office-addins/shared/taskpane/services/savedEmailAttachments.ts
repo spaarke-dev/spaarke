@@ -27,8 +27,89 @@ import type { AttachmentInfo } from '@shared/adapters/types';
 export type AttachmentSavedState = 'saved' | 'unsaved' | 'unknown' | 'notSaveable' | 'adding';
 
 /** The comparison key for a file name: case-insensitive, as the server's own rule. */
-function nameKey(name: string): string {
+export function nameKey(name: string): string {
   return name.toLowerCase();
+}
+
+/**
+ * Task 145: how many saved attachment documents of each name the server lists (`resolve-email-identity` →
+ * `savedAttachmentCounts`): one key per name (case-insensitive), the count the response already lists. It accompanies
+ * `savedAttachmentNames` and never replaces it. With it the pane can tell two same-name attachments apart by COUNT:
+ * all of a name saved (count >= attachments of that name), none (0 / absent), or in between ({@link partialSavedNotes}).
+ * `undefined` (an older server, or a read fault) = fall back to the name marks.
+ */
+export type SavedAttachmentCounts = Readonly<Record<string, number>>;
+
+/** The counts by comparison key; `undefined` when none were sent. Non-numeric or negative entries are ignored. */
+function countsByKey(counts: SavedAttachmentCounts | undefined): Map<string, number> | undefined {
+  if (!counts) return undefined;
+  const byKey = new Map<string, number>();
+  for (const [name, count] of Object.entries(counts)) {
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) continue;
+    const key = nameKey(name);
+    byKey.set(key, Math.max(byKey.get(key) ?? 0, Math.floor(count)));
+  }
+  return byKey;
+}
+
+/**
+ * Task 145: the file names the server may hold a document for this attachment under. A file attachment is stored under its
+ * own name. An attached Outlook item is converted when it is read (`toStoredAttachment` in emailContentCapture): its stored
+ * name is `{name}.eml` (an email) or `{name}.ics` (a calendar item), so — the format is not known until the item is read —
+ * both are candidates, `.eml` first (the default). A name that already ends in `.eml` / `.ics` is its own only candidate.
+ * Every comparison with a name the SERVER lists (saved, adding, not saveable, counts) goes through these.
+ */
+export function storedNameCandidates(attachment: Pick<AttachmentInfo, 'name' | 'attachmentType'>): string[] {
+  const name = attachment.name;
+  if (attachment.attachmentType !== 'item') return [name];
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.eml') || lower.endsWith('.ics')) return [name];
+  return [`${name}.eml`, `${name}.ics`];
+}
+
+/** The key two attachments share when they are stored under the same name: the first candidate, case-insensitive. */
+export function storedNameKey(attachment: Pick<AttachmentInfo, 'name' | 'attachmentType'>): string {
+  return nameKey(storedNameCandidates(attachment)[0] ?? attachment.name);
+}
+
+/**
+ * The name an add sends for this attachment: the candidate the server already lists as saved (another copy of the same
+ * name is saved), otherwise the first candidate — `{name}.eml` for an item, as `toStoredAttachment` does when it has no
+ * format. A file attachment: its own name.
+ */
+export function storedNameOf(
+  attachment: Pick<AttachmentInfo, 'name' | 'attachmentType'>,
+  savedNames: readonly string[] | undefined
+): string {
+  const candidates = storedNameCandidates(attachment);
+  const saved = new Set((savedNames ?? []).map(nameKey));
+  return candidates.find(candidate => saved.has(nameKey(candidate))) ?? candidates[0] ?? attachment.name;
+}
+
+/** The attachments of the open email grouped by {@link storedNameKey}: how many, and every key they may be stored under. */
+function attachmentGroups(
+  attachments: readonly AttachmentInfo[]
+): Map<string, { total: number; candidateKeys: Set<string> }> {
+  const groups = new Map<string, { total: number; candidateKeys: Set<string> }>();
+  for (const attachment of attachments) {
+    const key = storedNameKey(attachment);
+    const group = groups.get(key) ?? { total: 0, candidateKeys: new Set<string>() };
+    group.total += 1;
+    for (const candidate of storedNameCandidates(attachment)) group.candidateKeys.add(nameKey(candidate));
+    groups.set(key, group);
+  }
+  return groups;
+}
+
+/** The server's count for a group: the sum over its candidate keys the counts list; `undefined` when none is listed. */
+function groupCount(counts: Map<string, number> | undefined, candidateKeys: ReadonlySet<string>): number | undefined {
+  if (!counts) return undefined;
+  let total: number | undefined;
+  for (const key of candidateKeys) {
+    const count = counts.get(key);
+    if (count !== undefined) total = (total ?? 0) + count;
+  }
+  return total;
 }
 
 // ── The server's attachment noise filter, mirrored (task 141 review) ─────────────────────────────────────────────
@@ -98,33 +179,129 @@ export function isNeverSavedByTheServer(attachment: AttachmentInfo): boolean {
  * `savedNames` undefined every other attachment is `unknown`. Otherwise one the server reported it can never save
  * (`notSaveableNames`, an add's `attachmentsNotSaveable`) or that {@link isNeverSavedByTheServer} is `notSaveable`; the
  * rest are `unsaved`.
+ *
+ * Task 145: with `savedCounts` (the server's per-name counts) a name the counts cover is `saved` only when its count is at
+ * least the number of attachments of that name in the email; a smaller count (none, or some but not all) leaves every
+ * attachment of that name `unsaved` (tickable) — the server decides by content which one is already saved
+ * ({@link partialSavedNotes} says "1 of 2 …"). A name the counts do not mention, or no counts at all, keeps the name rule.
  */
 export function classifySavedAttachments(
   attachments: readonly AttachmentInfo[],
   savedNames: readonly string[] | undefined,
   notSaveableNames?: readonly string[],
-  addingNames?: readonly string[]
+  addingNames?: readonly string[],
+  savedCounts?: SavedAttachmentCounts
 ): Map<string, AttachmentSavedState> {
   const states = new Map<string, AttachmentSavedState>();
   const saved = new Set((savedNames ?? []).map(nameKey));
   const adding = new Set((addingNames ?? []).map(nameKey));
   const notSaveable = new Set((notSaveableNames ?? []).map(nameKey));
+  const counts = savedNames === undefined ? undefined : countsByKey(savedCounts);
+  const groups = counts ? attachmentGroups(attachments) : undefined;
+  // An attachment matches a server list through its stored-name candidates (an attached item is stored as `.eml` / `.ics`).
+  const listed = (names: ReadonlySet<string>, attachment: AttachmentInfo): boolean =>
+    storedNameCandidates(attachment).some(candidate => names.has(nameKey(candidate)));
+  const isSaved = (attachment: AttachmentInfo): boolean => {
+    const group = groups?.get(storedNameKey(attachment));
+    const count = group ? groupCount(counts, group.candidateKeys) : undefined;
+    return count === undefined ? listed(saved, attachment) : count >= (group?.total ?? 1);
+  };
   for (const attachment of attachments) {
-    const key = nameKey(attachment.name);
     states.set(
       attachment.id,
-      saved.has(key)
+      isSaved(attachment)
         ? 'saved'
-        : adding.has(key)
+        : listed(adding, attachment)
           ? 'adding'
           : savedNames === undefined
             ? 'unknown'
-            : notSaveable.has(key) || isNeverSavedByTheServer(attachment)
+            : listed(notSaveable, attachment) || isNeverSavedByTheServer(attachment)
               ? 'notSaveable'
               : 'unsaved'
     );
   }
   return states;
+}
+
+/** Task 145: the one-line note for a name only partly saved, e.g. "1 of 2 files named image001.png is already saved". */
+export function describePartiallySaved(name: string, savedCount: number, total: number): string {
+  return `${savedCount} of ${total} files named ${name} is already saved`;
+}
+
+/**
+ * Task 145: the note for each name the server lists SOME but not all of (0 < count < attachments of that name), one per
+ * name, in the email's order — shown while every attachment of that name stays tickable. A name whose attachments are not
+ * tickable now (being added, never saveable) gets none. Empty without counts.
+ */
+export function partialSavedNotes(
+  attachments: readonly AttachmentInfo[],
+  states: ReadonlyMap<string, AttachmentSavedState>,
+  savedCounts: SavedAttachmentCounts | undefined
+): string[] {
+  const counts = countsByKey(savedCounts);
+  if (!counts) return [];
+  const groups = attachmentGroups(attachments);
+  const notes: string[] = [];
+  const noted = new Set<string>();
+  for (const attachment of attachments) {
+    const key = storedNameKey(attachment);
+    if (noted.has(key)) continue;
+    const group = groups.get(key);
+    const count = group ? groupCount(counts, group.candidateKeys) : undefined;
+    const total = group?.total ?? 0;
+    if (count === undefined || count <= 0 || count >= total) continue;
+    if (!attachments.some(a => storedNameKey(a) === key && states.get(a.id) === 'unsaved')) continue;
+    noted.add(key);
+    notes.push(describePartiallySaved(attachment.name, count, total));
+  }
+  return notes;
+}
+
+/**
+ * Task 145: of the names an add queued, those the server's answer shows as ADDED. By name alone a name already saved once
+ * looks added even when the new copy was never made, so with the counts from before and after the add a name is added only
+ * when its count GREW. Without both counts it is the name rule: listed = added.
+ */
+export function namesAdded(
+  names: readonly string[],
+  serverNames: readonly string[],
+  countsBefore: SavedAttachmentCounts | undefined,
+  countsAfter: SavedAttachmentCounts | undefined
+): string[] {
+  const before = countsByKey(countsBefore);
+  const after = countsByKey(countsAfter);
+  const listed = new Set(serverNames.map(nameKey));
+  return names.filter(name => {
+    const key = nameKey(name);
+    return before && after ? (after.get(key) ?? 0) > (before.get(key) ?? 0) : listed.has(key);
+  });
+}
+
+/** Task 145: how many of `settledNames` {@link namesAdded} does not list. */
+export function countNotAdded(
+  settledNames: readonly string[],
+  serverNames: readonly string[],
+  countsBefore: SavedAttachmentCounts | undefined,
+  countsAfter: SavedAttachmentCounts | undefined
+): number {
+  return settledNames.length - namesAdded(settledNames, serverNames, countsBefore, countsAfter).length;
+}
+
+/**
+ * Task 145: the names (lower case) of the open email's attachments marked `saved` by {@link classifySavedAttachments} with
+ * these counts — a name only partly saved is NOT among them, so an add of its other copy still shows "Adding…".
+ */
+export function fullySavedNames(
+  attachments: readonly AttachmentInfo[],
+  savedNames: readonly string[] | undefined,
+  savedCounts: SavedAttachmentCounts | undefined
+): string[] {
+  const states = classifySavedAttachments(attachments, savedNames, undefined, undefined, savedCounts);
+  return [
+    ...new Set(
+      attachments.filter(a => states.get(a.id) === 'saved').flatMap(a => storedNameCandidates(a).map(nameKey))
+    ),
+  ];
 }
 
 /** True when any attachment is known to be unsaved. `unknown`, `notSaveable` and `adding` never count. */
