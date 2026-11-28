@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { SprkModal } from '../SprkModal';
+import { useFocusAfterBusy } from './useFocusAfterBusy';
 
 /**
  * ConfirmModal — a thin `SprkModal` config for a yes/no confirmation (spec FR-09).
@@ -11,7 +12,9 @@ import { SprkModal } from '../SprkModal';
  * hover/active) — never an inline color style (ADR-021). `busy` disables both
  * buttons and shows a spinner on Confirm while an async confirm is in flight
  * (P2 consolidation — restores the disabled/spinner parity the retired
- * `ActionConfirmationDialog` overlay had, task 042/040 findings).
+ * `ActionConfirmationDialog` overlay had, task 042/040 findings). When `busy`
+ * clears and the modal stays open, keyboard focus goes back to Confirm (or Cancel)
+ * if it was lost while the pressed button was disabled (ISS-058).
  *
  * Ported verbatim from the prototype `presets.tsx` `ConfirmModal` (design §6.1).
  */
@@ -82,6 +85,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   uiScale,
 }) => {
   const styles = useStyles();
+  const confirmRef = React.useRef<HTMLButtonElement>(null);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  useFocusAfterBusy(open, busy, confirmRef, cancelRef);
   return (
     <SprkModal
       open={open}
@@ -92,12 +98,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       maximizable={false}
       uiScale={uiScale}
       footerStart={
-        <Button appearance="secondary" onClick={onClose} disabled={busy}>
+        <Button ref={cancelRef} appearance="secondary" onClick={onClose} disabled={busy}>
           {cancelLabel}
         </Button>
       }
       footer={
         <Button
+          ref={confirmRef}
           appearance="primary"
           className={destructive ? styles.danger : undefined}
           onClick={onConfirm}

@@ -2364,7 +2364,7 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Not a browser bug (checked 2026-11-28); closes with the next push. The related real bug is ISS-058 |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-17 |
 | **Source** | 095f-2e2b test-flake investigation (finishAsOperator.test.tsx) |
@@ -2373,6 +2373,8 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 **Description**: when an open Override, blocked Return or Finish form stays open while a re-read clears the hold (iss034b round 1), its surface carries `aria-hidden="true"` in jsdom once the banner unmounts. If a browser does the same, a screen reader loses the form and its "saved in part: repeat it" message. Unconfirmed in a browser.
 
 **Entry-points**: `src/solutions/InvoiceReview/src/components/decision/BlockedBanner.tsx`; `src/solutions/InvoiceReview/src/__tests__/finishAsOperator.test.tsx` ("re-read shows the hold gone").
+
+**Outcome (2026-11-28)**: checked in a focused Chromium with the shared `FormModal` on a local page, through this exact sequence (busy submit, the banner unmounts, the error is shown): the open form is never aria-hidden and stays the active modal. The jsdom result is a test-environment artifact: Fluent's focus manager (tabster) hides every registered modal that is not the active one and activates a modal only on a focus event, which an unfocused document (jsdom, or a hidden browser pane) does not fire. In a focused browser 8 of 8 close-and-reopen patterns (keyed or not, 0 to 1500 ms apart) stayed visible; in an unfocused one, even a plain Fluent `Dialog` is hidden. The tests keep `hidden: true` for that reason (comment in `finishAsOperator.test.tsx` updated). The same check found a real, related bug: focus is lost to the page after a busy submit, filed and fixed as ISS-058.
 
 **Suggested fix**: browser check on dev first; if it reproduces, keep the modal container mounted independently of the banner.
 
@@ -2916,7 +2918,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open — waits on the owner's choice of option |
+| **Status** | Owner chose (b) 2026-11-28: add a firm inside the wizard on the 095g routes (client only). Design `notes/def072-wizard-add-firm.md` sent to uac-r2 for review before build |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
@@ -2929,5 +2931,45 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 **Entry-points**: `internalInvoiceSubmission.ts` (`NO_FIRM_LINKED`); `InvoiceSubmissionService.SubmitAsync`.
 
 **Estimated effort**: (1) half a day; (2) 1-2 days plus review. **Blockers**: owner decision. **Related**: D-106, ISS-057.
+
+---
+
+### ISS-058 — FormModal / ConfirmModal: keyboard focus is lost to the page after a busy submit that keeps the modal open
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed on work (local commit, 2026-11-28); closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | ISS-036 browser check (focused Chromium, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3343 |
+
+**Description**: `FormModal` and `ConfirmModal` disable the pressed Save / Confirm while `busy`. A real browser moves focus to `<body>` when the focused button is disabled, and nothing brought it back when the host cleared `busy` and kept the modal open (a refusal, a 503, "saved in part: repeat it"). A keyboard or screen-reader user was left outside the form. Same class as ISS-055 (#3262). Affects every consumer that keeps the modal open after a failed submit, Invoice Review's decision forms included.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/FormModal.tsx`, `ConfirmModal.tsx`, new `presets/useFocusAfterBusy.ts`; `utils/focusReturn.ts` (`scheduleFocusReturn`, reused).
+
+**Fix**: when `busy` goes from true to false and the modal is still open, focus goes back to the primary button (Cancel when the primary is disabled), only when focus was lost, through `scheduleFocusReturn`. Review round 1 (one Opus pass, no F1): the return is skipped when the document has no focus (the user moved to another frame while busy), the render-time ref write was removed, and the two tests that could not fail were replaced (a spy proves no return is scheduled for a closing form; a busy-again test proves the pending return is cancelled); each guard now has a test that fails without it. Known limit (K): focus returns to Save, not to a field the server refused. Buttons keep `disabled`, so consumers' `toBeDisabled` assertions are unchanged. Tests: `presets/__tests__/useFocusAfterBusy.test.tsx` (3 must-fire tests fail without the hook, 3 must-not-fire pass); verified in Chromium (focus back on Send after the error).
+
+**Estimated effort**: done. **Blockers**: none. **Related**: ISS-036, ISS-055, ADR-050.
+
+---
+
+### ISS-059 — SprkModal: the return to the opener on close can take focus from another frame
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Found in passing by the ISS-058 review (Opus, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3344 |
+
+**Description**: `SprkModal`'s `restoreFocusToOpener` treats `<body>` as "focus lost" without checking `doc.hasFocus()`. When a host closes the modal after an async step while the user is in another frame (the Console modal around an embedded page), the return focuses the opener in the unfocused frame and takes focus from the user. ISS-058's hook has the guard; this one does not.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx` (`restoreFocusToOpener`, `isKept`); `presets/useFocusAfterBusy.ts` (the guard).
+
+**Suggested fix**: add `!doc.hasFocus() ||` to that `isKept`; the SprkModal focus-return tests then need a focused-window mock (jsdom turns `hasFocus()` false on blur) and a must-not-fire test for an unfocused document.
+
+**Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: ISS-058, ISS-055.
 
 ---
