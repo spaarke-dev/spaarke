@@ -179,6 +179,8 @@ public partial class RouteAuthorizationGuardTests
             "/api/agent/* — the M365 Copilot gateway (sweep S-18, S-19, S-78; task 164)."),
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/jobs/* — background-job inspection and control, SystemAdmin."),
+        new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
+            "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -1314,7 +1316,10 @@ public partial class RouteAuthorizationGuardTests
     // 157 -> 158 (2026-11-28, spaarke-intake-pipeline-r1 task 017, FR-11). Net +1: Api/Intake/IntakeApprovalEndpoints.cs ADDED --
     // POST /api/v1/intake/requests/{requestId:guid}/claim. Classified by GovernedFiles (RouteLevelGate: the credited
     // AddEndpointFilter<IntakeApprovalAuthorizationFilter> below).
-    private const int ExpectedEndpointFileCount = 158;
+    // 158 -> 159 (2026-11-28, spaarke-intake-pipeline-r1 task 023, FR-15). Net +1: Api/Admin/IntakeRunsAdminEndpoints.cs ADDED --
+    // the /api/admin/intake group (runs list and detail, DLQ list and re-drive). Classified by GovernedFiles (RouteLevelGate: the group
+    // carries RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 159;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1894,6 +1899,17 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/enable",
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
+            }),
+        new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
+            "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
+            + "intake message are an operator control plane behind SystemAdmin (spaarke-intake-pipeline-r1 task 023, FR-15). Responses carry ids, "
+            + "stages, statuses and codes only; 401/403 proven by tests/integration/contract/Api/Admin/IntakeRunsAdminEndpointsContractTests.cs.",
+            new[]
+            {
+                "GET /api/admin/intake/runs",
+                "GET /api/admin/intake/runs/{runId:guid}",
+                "GET /api/admin/intake/dlq",
+                "POST /api/admin/intake/dlq/redrive",
             }),
         new AdminOnlyGroup("Api/Admin/MembershipAdminEndpoints.cs", SystemAdminPolicy,
             "Membership-field discovery audit and metadata-cache refresh: tenant-wide configuration diagnostics "

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
@@ -64,6 +65,11 @@ public class IntakeRunStore
     internal const string RunIdempotencyKey = "sprk_idempotencykey";
     internal const string RunName = "sprk_name";
     internal const string RunInitiatedBy = "sprk_initiatedby";
+    internal const string RunRedriveCount = "sprk_redrivecount";
+    internal const string RunLastRedrive = "sprk_lastredriveon";
+    internal const string RunCreatedOn = "createdon";
+    internal const string RunModifiedOn = "modifiedon";
+    internal const string RunPrimaryId = "sprk_processingjobid";
     internal const string RowVersionColumn = "versionnumber";
 
     internal const string RequestIntakeStage = "sprk_intakestage";
@@ -117,6 +123,16 @@ public class IntakeRunStore
     ];
 
     private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, RowVersionColumn];
+
+    // The admin reads (task 023) have their OWN column lists, so the orchestrator's read (RunColumns) never asks for the re-drive columns:
+    // a stamp where they are not created yet fails an admin read only, never a run.
+    private static readonly string[] AdminListColumns =
+    [
+        RunRequest, RunJobType, RunStatus, RunCurrentStage, RunHarnessKey, RunCorrelation, RunErrorCode, RunErrorMessage,
+        RunStarted, RunCompleted, RunCreatedOn, RunRedriveCount, RunLastRedrive,
+    ];
+
+    private static readonly string[] AdminDetailColumns = [.. AdminListColumns, RunModifiedOn, RunEngineExecution, RunState, RowVersionColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
@@ -217,6 +233,144 @@ public class IntakeRunStore
         var row = await RetrieveOrNullAsync(RunEntity, runId, RunColumns, ct).ConfigureAwait(false);
         return row is null ? null : ToRunSnapshot(row);
     }
+
+    // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// One page of intake runs, newest first, optionally of one status and one current stage. Only rows of job type Intake run are ever
+    /// read (an Office row never appears, FR-06b); <see cref="IntakeRunAdminView.State"/> is not read.
+    /// </summary>
+    /// <param name="status">A <see cref="ProcessingJobStatus"/> value, or null for every status.</param>
+    /// <param name="stage">An <see cref="IntakeRunStage"/> name (<c>sprk_currentstage</c>), or null for every stage.</param>
+    /// <param name="page">1-based.</param>
+    public virtual async Task<IntakeRunAdminPage> ListRunsAsync(int? status, string? stage, int pageSize, int page, CancellationToken ct)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(AdminListColumns),
+            PageInfo = new PagingInfo { Count = pageSize, PageNumber = page },
+        };
+        query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        if (status is { } s)
+        {
+            query.Criteria.AddCondition(RunStatus, ConditionOperator.Equal, s);
+        }
+
+        if (!string.IsNullOrWhiteSpace(stage))
+        {
+            query.Criteria.AddCondition(RunCurrentStage, ConditionOperator.Equal, stage);
+        }
+
+        // The primary id breaks ties, so a page boundary never repeats or skips rows created in the same instant.
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Descending));
+        query.Orders.Add(new OrderExpression(RunPrimaryId, OrderType.Descending));
+
+        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return new IntakeRunAdminPage(result.Entities.Select(row => ToAdminView(row, withState: false)).ToList(), result.MoreRecords);
+    }
+
+    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
+    public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
+    {
+        var row = await RetrieveOrNullAsync(RunEntity, runId, AdminDetailColumns, ct).ConfigureAwait(false);
+        return row is null || row.GetAttributeValue<OptionSetValue>(RunJobType)?.Value != (int)ProcessingJobType.IntakeRun
+            ? null
+            : ToAdminView(row, withState: true);
+    }
+
+    /// <summary>
+    /// The re-drive marker (task 023, FR-15 b): increments <c>sprk_redrivecount</c> (empty reads as 0) and stamps <c>sprk_lastredriveon</c>,
+    /// conditional on the row version read, and BEFORE the message is re-driven, so a re-drive that then fails still shows that one was
+    /// tried. A terminal run (Completed, Failed, Cancelled) is never marked, and the check is repeated on every re-read: a run that
+    /// finished while the marker was retried is refused. Only those two columns are written, never the state, so a live delivery's claim
+    /// is untouched (its next write re-reads on the new version).
+    /// </summary>
+    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var run = await ReadRunAdminAsync(runId, ct).ConfigureAwait(false);
+            if (run is null)
+            {
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotFound);
+            }
+
+            if (IsTerminalStatus(run.Status))
+            {
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Terminal);
+            }
+
+            if (run.RowVersion is null)
+            {
+                // A conditional write needs the version it is conditional on: never mark unconditionally (fail closed).
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Changed);
+            }
+
+            var next = run.RedriveCount + 1;
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
+                    new Dictionary<string, object>
+                    {
+                        [RunRedriveCount] = next,
+                        [RunLastRedrive] = _time.GetUtcNow().UtcDateTime,
+                    }, ct).ConfigureAwait(false);
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Marked, next);
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                // The live delivery or an engine completion wrote in between: read again and decide again.
+            }
+            catch (System.Data.DBConcurrencyException)
+            {
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Changed);
+            }
+        }
+    }
+
+    private static IntakeRunAdminView ToAdminView(Entity row, bool withState)
+    {
+        IntakeRunState? state = null;
+        var unreadable = false;
+        if (withState)
+        {
+            try
+            {
+                state = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState));
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                unreadable = true;
+            }
+        }
+
+        return new IntakeRunAdminView
+        {
+            RunId = row.Id,
+            RequestId = row.GetAttributeValue<EntityReference>(RunRequest)?.Id,
+            Status = row.GetAttributeValue<OptionSetValue>(RunStatus)?.Value,
+            CurrentStage = row.GetAttributeValue<string>(RunCurrentStage),
+            HarnessKey = row.GetAttributeValue<string>(RunHarnessKey),
+            CorrelationId = row.GetAttributeValue<string>(RunCorrelation),
+            ErrorCode = row.GetAttributeValue<string>(RunErrorCode),
+            ErrorMessage = row.GetAttributeValue<string>(RunErrorMessage),
+            CreatedOn = AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn)),
+            StartedOn = AsUtc(row.GetAttributeValue<DateTime?>(RunStarted)),
+            CompletedOn = AsUtc(row.GetAttributeValue<DateTime?>(RunCompleted)),
+            ModifiedOn = AsUtc(row.GetAttributeValue<DateTime?>(RunModifiedOn)),
+            RedriveCount = row.GetAttributeValue<int?>(RunRedriveCount) ?? 0,
+            LastRedriveOn = AsUtc(row.GetAttributeValue<DateTime?>(RunLastRedrive)),
+            EngineExecutionId = row.GetAttributeValue<string>(RunEngineExecution),
+            State = state,
+            StateUnreadable = unreadable,
+            RowVersion = row.RowVersion
+                ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
+        };
+    }
+
+    /// <summary>Dataverse returns UTC instants; a value of unspecified kind is read as UTC, never as the server's local time.</summary>
+    private static DateTimeOffset? AsUtc(DateTime? value) =>
+        value is { } v ? new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)) : null;
 
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)

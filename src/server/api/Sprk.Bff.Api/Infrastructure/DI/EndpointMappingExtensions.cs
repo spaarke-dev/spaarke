@@ -517,6 +517,14 @@ public static class EndpointMappingExtensions
         // Tasks 021 + 022 append their handlers to JobsEndpoints.cs in pre-reserved comment blocks.
         app.MapAdminJobsEndpoints();
 
+        // spaarke-intake-pipeline-r1 task 023 (FR-15) — intake runs and their dead-lettered messages.
+        // GET  /api/admin/intake/runs, /runs/{runId} — runs by stage and status; one run with its admin-attention text
+        // GET  /api/admin/intake/dlq                 — dead-lettered intake messages (jobs, engine request, engine completion queues)
+        // POST /api/admin/intake/dlq/redrive         — re-drive selected ones through DeadLetterQueueService (never a terminal run)
+        // Behind RequireAuthorization("SystemAdmin"), as the jobs group above. UNCONDITIONAL: IntakeRunStore and
+        // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
+        app.MapAdminIntakeRunsEndpoints();
+
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per
         // entity, grouped by role; supports filtering by roles/identityTypes + pagination.

@@ -11,11 +11,25 @@ namespace Sprk.Bff.Api.Services.Jobs;
 /// Service for managing dead-lettered messages in the Service Bus DLQ.
 /// Provides capabilities to list, inspect, and re-drive failed job messages.
 /// </summary>
+/// <remarks>
+/// <para><b>Which queue.</b> Every operation takes an optional trailing <c>queueName</c>; omitted, it is the BFF jobs queue
+/// (<c>ServiceBus:QueueName</c>), exactly as before. A name is accepted only when it is on the closed allow-list
+/// (<see cref="AllowedQueueNames"/>: the jobs queue and, for the intake pipeline, the engine request queue and the engine
+/// completion queue, all read from configuration); any other name throws <see cref="ArgumentException"/> before a receiver is
+/// opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).</para>
+/// <para><b>Never re-driven.</b> A message dead-lettered <c>WrongQueue</c> was judged by its consumer not to belong on that
+/// queue; re-sending it would put it back on the same queue, so it is refused on every queue and stays in the DLQ.</para>
+/// </remarks>
 public class DeadLetterQueueService
 {
+    /// <summary>The dead-letter reason of a message that does not belong on the queue it was found on.</summary>
+    public const string WrongQueueReason = "WrongQueue";
+
     private readonly ServiceBusClient _serviceBusClient;
     private readonly CommunicationTelemetry _telemetry;
     private readonly ILogger<DeadLetterQueueService> _logger;
+    private readonly ServiceBusOptions _serviceBusOptions;
+    private readonly IOptionsMonitor<IntakePipelineOptions>? _intakeOptions;
     private readonly string _queueName;
     private readonly string _dlqPath;
 
@@ -23,26 +37,60 @@ public class DeadLetterQueueService
         ServiceBusClient serviceBusClient,
         CommunicationTelemetry telemetry,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        ILogger<DeadLetterQueueService> logger)
+        ILogger<DeadLetterQueueService> logger,
+        IOptionsMonitor<IntakePipelineOptions>? intakeOptions = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-        var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
-        _queueName = options.QueueName;
+        _serviceBusOptions = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
+        _intakeOptions = intakeOptions;
+        _queueName = _serviceBusOptions.QueueName;
         _dlqPath = $"{_queueName}/$deadletterqueue";
+    }
+
+    /// <summary>The BFF jobs queue: the default of every operation.</summary>
+    public string JobsQueueName => _queueName;
+
+    /// <summary>The intake engine's request queue (<c>IntakePipeline:Engine:RequestQueueName</c>), or null when none is configured.</summary>
+    public string? EngineRequestQueueName => Configured(_intakeOptions?.CurrentValue.Engine.RequestQueueName);
+
+    /// <summary>The intake engine's completion queue (<c>ServiceBus:IntakeEngineCompletionQueueName</c>), or null on a stamp with no engine.</summary>
+    public string? EngineCompletionQueueName => Configured(_serviceBusOptions.IntakeEngineCompletionQueueName);
+
+    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the three above, as configured.</summary>
+    public IReadOnlyList<string> AllowedQueueNames =>
+        new[] { _queueName, EngineRequestQueueName, EngineCompletionQueueName }
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static string? Configured(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    /// <summary>The queue an operation targets: the jobs queue when <paramref name="queueName"/> is empty, else the allow-listed name.</summary>
+    private string ResolveQueue(string? queueName)
+    {
+        if (string.IsNullOrWhiteSpace(queueName))
+        {
+            return _queueName;
+        }
+
+        var allowed = AllowedQueueNames.FirstOrDefault(name => string.Equals(name, queueName.Trim(), StringComparison.OrdinalIgnoreCase));
+        return allowed ?? throw new ArgumentException("The queue is not on the dead-letter allow-list.", nameof(queueName));
     }
 
     /// <summary>
     /// Gets a summary of the DLQ status including message count and breakdown by reason.
     /// </summary>
-    public async Task<DlqSummary> GetSummaryAsync(CancellationToken ct = default)
+    public async Task<DlqSummary> GetSummaryAsync(CancellationToken ct = default, string? queueName = null)
     {
-        _logger.LogDebug("Getting DLQ summary for queue {QueueName}", _queueName);
+        var queue = ResolveQueue(queueName);
+        _logger.LogDebug("Getting DLQ summary for queue {QueueName}", queue);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -51,7 +99,7 @@ public class DeadLetterQueueService
 
         var summary = new DlqSummary
         {
-            QueueName = _queueName,
+            QueueName = queue,
             MessageCount = 0,
             SizeBytes = 0,
             OldestMessageTimestamp = null,
@@ -83,7 +131,7 @@ public class DeadLetterQueueService
 
         return new DlqSummary
         {
-            QueueName = _queueName,
+            QueueName = queue,
             MessageCount = count,
             SizeBytes = totalSize,
             OldestMessageTimestamp = oldestTimestamp,
@@ -97,14 +145,16 @@ public class DeadLetterQueueService
     public async Task<DlqListResponse> ListMessagesAsync(
         int maxMessages = 50,
         long fromSequenceNumber = 0,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogDebug(
             "Listing DLQ messages for queue {QueueName}, max {MaxMessages}, from sequence {FromSequence}",
-            _queueName, maxMessages, fromSequenceNumber);
+            queue, maxMessages, fromSequenceNumber);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -112,7 +162,7 @@ public class DeadLetterQueueService
             });
 
         var messages = new List<DlqMessage>();
-        var summary = await GetSummaryAsync(ct);
+        var summary = await GetSummaryAsync(ct, queue);
 
         // Peek messages starting from sequence number
         IReadOnlyList<ServiceBusReceivedMessage> peekedMessages;
@@ -150,14 +200,15 @@ public class DeadLetterQueueService
     /// <summary>
     /// Gets a specific DLQ message by its sequence number.
     /// </summary>
-    public async Task<DlqMessage?> GetMessageAsync(long sequenceNumber, CancellationToken ct = default)
+    public async Task<DlqMessage?> GetMessageAsync(long sequenceNumber, CancellationToken ct = default, string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogDebug(
             "Getting DLQ message {SequenceNumber} from queue {QueueName}",
-            sequenceNumber, _queueName);
+            sequenceNumber, queue);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -181,11 +232,13 @@ public class DeadLetterQueueService
     /// </summary>
     public async Task<RedriveResponse> RedriveMessagesAsync(
         RedriveRequest request,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogInformation(
             "Re-driving messages from DLQ for queue {QueueName}: SequenceNumbers={SequenceNumbers}, MaxMessages={MaxMessages}, ReasonFilter={ReasonFilter}",
-            _queueName,
+            queue,
             request.SequenceNumbers?.Count ?? 0,
             request.MaxMessages,
             request.ReasonFilter);
@@ -198,14 +251,14 @@ public class DeadLetterQueueService
         };
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
                 ReceiveMode = ServiceBusReceiveMode.PeekLock
             });
 
-        await using var sender = _serviceBusClient.CreateSender(_queueName);
+        await using var sender = _serviceBusClient.CreateSender(queue);
 
         var messagesToRedrive = new List<ServiceBusReceivedMessage>();
 
@@ -293,6 +346,27 @@ public class DeadLetterQueueService
         // Re-drive each message
         foreach (var message in messagesToRedrive)
         {
+            if (string.Equals(message.DeadLetterReason, WrongQueueReason, StringComparison.Ordinal))
+            {
+                // Never re-driven: the consumer judged it does not belong on this queue, so it would only come back (task 023).
+                response.FailureCount++;
+                response.Errors.Add(new RedriveError
+                {
+                    SequenceNumber = message.SequenceNumber,
+                    Error = "A WrongQueue message is not re-driven"
+                });
+                try
+                {
+                    await receiver.AbandonMessageAsync(message, cancellationToken: ct);
+                }
+                catch
+                {
+                    // Ignore abandon errors
+                }
+
+                continue;
+            }
+
             try
             {
                 // Parse job contract to update attempt count
@@ -389,7 +463,7 @@ public class DeadLetterQueueService
 
         _logger.LogInformation(
             "DLQ re-drive completed for queue {QueueName}: {SuccessCount} succeeded, {FailureCount} failed",
-            _queueName, response.SuccessCount, response.FailureCount);
+            queue, response.SuccessCount, response.FailureCount);
 
         return response;
     }

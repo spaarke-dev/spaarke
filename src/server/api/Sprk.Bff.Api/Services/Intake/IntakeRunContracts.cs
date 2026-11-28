@@ -210,6 +210,70 @@ public sealed record IntakeRunSnapshot
     public string? RowVersion { get; init; }
 }
 
+/// <summary>
+/// A run as an administrator reads it (task 023, FR-15): ids, stage and status values, closed codes, admin-attention text and times only.
+/// <see cref="State"/> is read for the detail view and is null in a list; neither it nor any other member ever carries document text.
+/// </summary>
+public sealed record IntakeRunAdminView
+{
+    public required Guid RunId { get; init; }
+    public Guid? RequestId { get; init; }
+    public int? Status { get; init; }
+    public string? CurrentStage { get; init; }
+    public string? HarnessKey { get; init; }
+    public string? CorrelationId { get; init; }
+
+    /// <summary>The closed code the run is held, failed or triaged with (<c>sprk_errorcode</c>), or null.</summary>
+    public string? ErrorCode { get; init; }
+
+    /// <summary>The admin-attention text (<c>sprk_errormessage</c>): ids and codes only, written by the orchestrator.</summary>
+    public string? ErrorMessage { get; init; }
+
+    public DateTimeOffset? CreatedOn { get; init; }
+    public DateTimeOffset? StartedOn { get; init; }
+    public DateTimeOffset? CompletedOn { get; init; }
+    public DateTimeOffset? ModifiedOn { get; init; }
+
+    /// <summary>The operator re-drives so far (<c>sprk_redrivecount</c>; the column is empty until the first, which reads as 0).</summary>
+    public int RedriveCount { get; init; }
+
+    public DateTimeOffset? LastRedriveOn { get; init; }
+
+    /// <summary>Detail only: the engine dispatch the run waits on.</summary>
+    public string? EngineExecutionId { get; init; }
+
+    /// <summary>Detail only: the stored state, or null in a list or when <see cref="StateUnreadable"/>.</summary>
+    public IntakeRunState? State { get; init; }
+
+    /// <summary>Detail only: the state column holds something that is not the stored shape (a hand edit): shown, never thrown.</summary>
+    public bool StateUnreadable { get; init; }
+
+    /// <summary>The row version as read, for the re-drive marker's conditional write.</summary>
+    public string? RowVersion { get; init; }
+}
+
+/// <summary>One page of <see cref="IntakeRunAdminView"/> rows, newest first.</summary>
+public sealed record IntakeRunAdminPage(IReadOnlyList<IntakeRunAdminView> Runs, bool HasMore);
+
+/// <summary>How <c>IntakeRunStore.RecordRedriveAsync</c> ended.</summary>
+public enum IntakeRedriveMarkOutcome
+{
+    /// <summary>The marker was written: the re-drive may go ahead.</summary>
+    Marked = 0,
+
+    /// <summary>No such row, or it is not an intake run (an Office row is never touched): nothing was written.</summary>
+    NotFound = 1,
+
+    /// <summary>The run is Completed, Failed or Cancelled: nothing was written and nothing may be re-driven.</summary>
+    Terminal = 2,
+
+    /// <summary>Other writers kept changing the row (the live delivery, an engine completion): nothing was written, try again.</summary>
+    Changed = 3,
+}
+
+/// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>
+public sealed record IntakeRedriveMark(IntakeRedriveMarkOutcome Outcome, int RedriveCount = 0);
+
 /// <summary>The request row as one delivery read it.</summary>
 public sealed record IntakeRequestSnapshot
 {

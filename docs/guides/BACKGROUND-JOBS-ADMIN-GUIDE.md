@@ -36,6 +36,7 @@
 - [What the Framework Does](#what-the-framework-does)
 - [Current Job Inventory](#current-job-inventory)
 - [Admin Endpoints](#admin-endpoints)
+- [Intake Run Admin](#intake-run-admin-spaarkebffapi)
 - [Common Operator Scenarios](#common-operator-scenarios)
 - [Configuration](#configuration)
 - [Retry and Idempotency Behavior](#retry-and-idempotency-behavior)
@@ -263,6 +264,26 @@ curl -s -X POST \
 
 ---
 
+## Intake Run Admin (Spaarke.Bff.Api)
+
+Operator endpoints for the intake pipeline's runs and dead-letter queues (DLQ). All are under `/api/admin/intake` and use the same `SystemAdmin` policy as the job endpoints (401 without a token, 403 without the role). Responses carry run ids, stages, status and codes only: never a message body, payload or document text.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/admin/intake/runs?stage=&status=&top=&page=` | Intake runs, newest first. `top` defaults to 50 (max 200). Filter by pipeline stage and run status (for example held runs). |
+| `GET /api/admin/intake/runs/{runId}` | One run: stage progress, hold or error code, re-drive count and last re-drive time. 404 `INTAKE_RUN_NOT_FOUND` for an unknown id or a non-intake job. |
+| `GET /api/admin/intake/dlq?queue=&top=&fromSequenceNumber=` | Dead-lettered messages, intake job types only. `queue` is one of `jobs` (default job queue), `engine-requests` or `engine-completions`; omit it to list all three. A queue that cannot be read is reported as unavailable (`INTAKE_DLQ_UNAVAILABLE`) without failing the others. |
+| `POST /api/admin/intake/dlq/redrive` | Body `{ "queue": "jobs", "sequenceNumbers": [..] }` (1 to 50). Re-drives each message to the queue it was dead-lettered from. |
+
+Re-drive rules:
+
+- The run's re-drive marker (`sprk_redrivecount`, `sprk_lastredriveon`) is written first, conditionally on the row version, and only then is the message sent. A run that has finished (Completed, Failed or Cancelled) is refused with `INTAKE_RUN_TERMINAL`; nothing is sent or marked. When every item is refused for that reason the response is 409, otherwise 200 with one outcome per message.
+- A message dead-lettered as `WrongQueue` is never re-driven (`INTAKE_DLQ_NOT_REDRIVABLE`).
+- A re-driven held run resumes from its stored stage state; stages that already completed are not repeated.
+- Other per-item codes: `INTAKE_DLQ_MESSAGE_NOT_FOUND`, `INTAKE_RUN_NOT_FOUND`, `INTAKE_RUN_CHANGED` (the run was changing; retry), `INTAKE_DLQ_REDRIVE_FAILED`. A Service Bus fault answers 503.
+- Prerequisite on a stamp: the BFF identity needs receive rights on the engine queues, and the re-drive columns on the run table must exist before the admin reads work.
+
+---
 ## Common Operator Scenarios
 
 ### Scenario 1: "Last night's daily briefings didn't send"
