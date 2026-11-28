@@ -1,5 +1,29 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-11-28 21:02–21:05Z — task 238 client set to dev from master `ebdcdbb249`
+
+- **Owner go:** "Yes deploy after merge" (2026-11-28, ontology session), for Smart To Do, the Document Relationship Viewer and the SemanticSearchControl, CommunicationActions and TrackingFieldTrio PCFs once #3338 merged.
+- **Source:** fresh detached worktree `C:\wtdep238` at master `ebdcdbb249` (contains 238 `3fc8f33bbd` and 239 `ebdcdbb249`). Shared builds: `Spaarke.Auth` → `Spaarke.UI.Components`; `Spaarke.SmartTodo.Components` and `Spaarke.Communication.Components` installed. `Spaarke.SdapClient` no longer exists (folded into ui-components by #3071), so it is gone from the build order.
+- **D-126 clobber check:**
+  - `sprk_smarttodo` was last modified 2026-11-27 21:58Z by our own task 234 deploy from master `c55b9812d8`, which is an ancestor of this build. No live string was missing from the build.
+  - `sprk_documentrelationshipviewer` was last modified 2026-11-27 21:20Z, in field-mapping-r1's bulk import window. Six live strings are missing from the build, and each was removed on master on 11-24 or 11-25 (#3071, #3093/#3132, #3145, task 028). So live was older master code, and the check passed.
+  - The PCFs on dev were SpaarkeSemanticSearch 1.1.93, CommunicationActionsSolution 1.3.27 and TrackingFieldTrioSolution 1.0.68. Master had the same versions, except that SemanticSearchControl's manifests already read 1.1.94 while its `pack.ps1` read 1.1.93.
+- **Code pages** (PATCH by id + `PublishXml` naming only that web resource):
+  - `Deploy-SmartTodo.ps1` (21:02:39Z) and `Deploy-WebResourceInline.ps1` for the viewer (21:02:55Z).
+  - **Read-back:** the API content and the served `/WebResources/…` both equal the build SHA-256: Smart To Do `25a04769be4c`, viewer `c1553977625c`.
+  - Markers: "New To Do" is in Smart To Do, and "Could not add" is in both pages.
+- **PCFs:**
+  - Built with `build:prod` (`Invoke-PcfBuildProd.ps1`: Succeeded ×3), packed, and imported with `Import-SolutionScoped.ps1` (no `--publish-changes`; scoped publish only).
+  - Versions: SpaarkeSemanticSearch **1.1.94**, CommunicationActionsSolution **1.3.28**, TrackingFieldTrioSolution **1.0.69**.
+  - **Read-back:** the solution versions are new, each importjob progress is 100, and the served `cc_…/bundle.js` matches each build (`fa1f2cec4b78`, `8bfcb11b0c2b`, `b4e246060c39`).
+  - The scoped publish also republished the web resources these solutions contain (1, 2 and 2).
+  - Versions and bundles are recorded to master in chore PR #3342 (auto-merge on).
+- **No tenant-wide publish was run.** The BFF was not touched. The Console had already auto-deployed both `3fc8f33bbd` and `ebdcdbb249` (`deploy-spaarke-ai.yml` success).
+- **Not deployed:**
+  - The wizard code pages (`sprk_createprojectwizard`, `sprk_creatematterwizard`, `sprk_summarizefileswizard`) that bundle 239's `CreateProjectStep` were not in the go.
+  - 239's server part reaches dev with uac-r2's next dev BFF build. uac-r2 cleared it for the candidate (2026-11-28); it waits for #3329 and the owner's exact-SHA go in uac-r2's session.
+- **ui-tests:** New To Do label, the recipient notice, and the viewer's To focus. Results: pending.
+
 ## 2026-11-27 21:58Z — `sprk_smarttodo` (task 234 client message) to dev from master `c55b9812d8`
 
 - **Owner go:** "Yes deploy" (2026-11-27, main session chat), for the SmartTodo + LegalWorkspace code pages carrying #3293's client change.
