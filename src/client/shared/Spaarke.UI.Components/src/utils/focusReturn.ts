@@ -30,10 +30,12 @@
  *    past the first window. After it lands a framed surface is checked once more (FRAMED_FOCUS_CONFIRM_MS) and retried
  *    if the frame lost focus in between; the "do not fight a host that chose another element" rule is unchanged, and
  *    it extends to the top page: a frame that lacks the top-level focus takes it back only while the top document's
- *    activeElement is null, <body> or an <iframe> (what is left after the platform pane closes). A real element there
- *    (the closing pane's own input, a button in the parent dialog) skips that attempt without a focus call and the
- *    schedule goes on, counted against the same budget, so a pane that lets go is followed by a re-focus and a choice
- *    that stands is never taken; an unreadable top document (cross-origin) ends the retries.
+ *    activeElement is null, <body> or an <iframe> (what is left after the platform pane closes), or a real element
+ *    in no dialog at all while the frame sits in a modal dialog of that same top document (left there by the platform;
+ *    the host card's button under the dialog). A real element elsewhere (the closing pane's own input, a button in the
+ *    hosting dialog or any other dialog, anything when the frame is nested in another frame) skips that attempt without
+ *    a focus call and the schedule goes on, counted against the same budget, so a pane that lets go is followed by a
+ *    re-focus and a choice that stands is never taken; an unreadable top document (cross-origin) ends the retries.
  */
 
 import * as React from 'react';
@@ -61,19 +63,45 @@ type TopPageFocus = 'free' | 'busy' | 'unreadable';
 
 /**
  * Framed surface whose frame lacks the top-level focus: may we take it back? 'free' when the top page's focused
- * element is "nobody" (null or <body>) or an iframe (what the page shows once the platform pane has closed); 'busy'
- * when a real element holds it (the closing pane's own input, a button in the parent dialog, a platform dialog) - this
- * attempt is skipped and a later one looks again; 'unreadable' when the top document cannot be read (cross-origin) -
- * not fought, the retries end.
+ * element is "nobody" (null or <body>) or an iframe (what the page shows once the platform pane has closed), or when
+ * it is a real element left BEHIND the modal dialog that hosts this frame, in no dialog itself (the platform hands focus
+ * back to whatever opened the dialog, such as a card button under it, and that element stays put; a keyboard user
+ * cannot see it, so it is not a choice to respect). 'busy' when a real element holds it that is not behind the hosting
+ * dialog: the closing pane's own input, a button inside the hosting dialog (its Close button) or any other dialog (a
+ * platform confirm), or any real element when the frame has no hosting dialog or is nested in another frame - this attempt is skipped and a later one looks again; 'unreadable' when the top
+ * document cannot be read (cross-origin) - not fought, the retries end.
  */
 function topPageFocus(win: Window): TopPageFocus {
   try {
     const topDoc = win.top?.document;
     if (!topDoc) return 'unreadable';
     const topActive = topDoc.activeElement;
-    return !topActive || topActive === topDoc.body || topActive.tagName === 'IFRAME' ? 'free' : 'busy';
+    if (!topActive || topActive === topDoc.body || topActive.tagName === 'IFRAME') return 'free';
+    return isBehindHostingDialog(win, topActive) ? 'free' : 'busy';
   } catch {
     return 'unreadable';
+  }
+}
+
+const DIALOG_SURFACE = '[role="dialog"],[role="alertdialog"]';
+
+/**
+ * True when `win` is framed inside a modal dialog surface of the TOP document (role dialog / alertdialog) and `active`
+ * (the top document's focused element) lies outside every dialog surface, so it was left behind the open dialog. False
+ * when the frame element is unreadable (cross-origin), the frame has no hosting dialog, the hosting dialog is not in
+ * the top document (a nested frame: the surface's parent is itself a frame, so `active` cannot be compared with it),
+ * or `active` is inside any dialog surface or `aria-modal` region (the hosting dialog's own Close button, a platform
+ * confirm dialog, a lookup pane that carries a dialog role). (Not `closestDialogOrSelf`: that falls back to the element
+ * itself and ignores alertdialog.)
+ */
+function isBehindHostingDialog(win: Window, active: Element): boolean {
+  try {
+    const frameElement = win.frameElement;
+    if (!frameElement || frameElement.ownerDocument !== active.ownerDocument) return false;
+    if (active.closest(`${DIALOG_SURFACE},[aria-modal="true"]`)) return false;
+    return !!frameElement.closest(DIALOG_SURFACE);
+  } catch {
+    return false;
   }
 }
 
