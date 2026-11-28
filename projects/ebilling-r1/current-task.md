@@ -13,6 +13,11 @@
 - **CHECKPOINT 2026-11-28 ~22:10Z — read first.**
   - **#3339 MERGED** 22:00Z at c767c2a663 (merge commit; owner "Yes merge" typed in this session). The Console auto-deploy is Deploy SpaarkeAi run 46194474779 (head c767c2a663), in progress at the checkpoint: check its conclusion. The page deploys (`sprk_createinvoicewizard`, `sprk_rulereviewpage`), the web resource `sprk_/scripts/apexport_ribbon.js` (via uac-r2) and the `sprk_ruleset` ribbon-only import all still need the owner's go. NOT asked yet.
   - **ISS-058 commits pushed** to work at ed726c0d3e (e461793a12 + review round ed726c0d3e). They need a follow-up master PR, merged on the owner's go. ISS-059 #3344 filed (SprkModal return-to-opener `hasFocus` guard, open). ISS-036 #2891: close it with a comment pointing to the notes outcome (not done yet).
+  - **Update ~22:20Z:**
+    - The Console deploy run 46194474779 SUCCEEDED, so DEF-071 and ISS-055 (Console modals) are live; checklist AB was updated.
+    - ISS-036 #2891 is closed ("not planned", with a comment).
+    - The DEF-072 design `notes/def072-wizard-add-firm.md` (d5874ed5c4) was SENT to uac-r2 (message f859601d). **Do not build until uac-r2 answers.**
+    - A follow-up master PR for ISS-058 and the notes is opened next. Merge needs the owner's go.
   - **DEF-072 #3336: the owner chose (b)**, link a firm inside the Create Invoice wizard, reviewed by uac-r2. Findings so far:
     - No new server surface is needed. Task 095g (EB-D-224, uac-r2 APPROVED 367e5b2876) gives `GET /api/finance/firms` (internal-only active law firms, paged) and `POST /api/finance/core-records/{type}/{id}/firms` with body `{add}`.
     - Reference client: the Outlook add-in, `src/client/office-addins/shared/taskpane/services/invoiceSubmissionService.ts` (`listLawFirms`, `addFirmToRecord`, add-only, never `remove`/`confirmRevoke`) and `views/InvoiceView` add-firm, with tests `*addFirm*`. Error texts: `notes/095g-assign-firm.md` (~line 480-505).

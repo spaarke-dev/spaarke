@@ -263,9 +263,9 @@ Merged to master 2026-11-27 21:28Z (#3274, merge commit c55b9812d8). Both parts 
 
 When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 
-## AB. Create Invoice and Rule Review fixes (work/ebilling-r1, 2026-11-28): NOT on dev yet
+## AB. Create Invoice and Rule Review fixes (#3339, merged 2026-11-28 22:00Z at c767c2a663): PART on dev
 
-These need a master PR (your go), then the Console (automatic on the master push), the `sprk_createinvoicewizard` and `sprk_rulereviewpage` pages, the `sprk_/scripts/apexport_ribbon.js` web resource, and a ribbon import of the Rule Set table (your go). I'll say when each is live.
+**Live now (Console auto-deploy, run 46194474779, success):** DEF-071 (Create Invoice in the Console, opens in-app) and ISS-055 in the Console's own modals (Invoice Review browse). **Not live yet (need your go):** ISS-057 (form launch uses the `sprk_createinvoicewizard` page), ISS-055 in pages outside the Console, DEF-069 (`sprk_rulereviewpage` page, `sprk_/scripts/apexport_ribbon.js` web resource, and a ribbon import of the Rule Set table).
 
 - [ ] **Invoice locked to the record (ISS-057, #3334):** on a matter, Billing tab > "+ New Invoice". The wizard opens on the file upload: there is no "Choose the record" step and no way to pick another record. Same from a project and a work assignment.
 - [ ] **Create Invoice in the Console (DEF-071, #3335):** in the Console, open Quick Start. A "Create Invoice" card is there. It opens the wizard in the Console's own modal (Console-styled title bar, not the white Dataverse dialog). The Record step has "Choose a record": it opens the Dataverse lookup over matters, projects and work assignments; the one you pick shows as "Selected: name · kind" and Next becomes available. Cancelling the lookup keeps what was selected. The list below still works too.
