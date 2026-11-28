@@ -212,3 +212,17 @@ ebilling-r1 took all four items and files them under its own project.
     - item 2, the Console Quick Start "Create Invoice" in-app with a "Choose a record" lookup: DEF-071 #3335. The same PR trims the reconciliation "Create a record" chooser to Matter, Project and Assign Work.
   - **Item 3, no linked firm:** DEF-072 #3336, waiting on the owner's choice.
   - **Item 4:** recorded above as a platform limit.
+
+## Dev checks after the task 238 deploy (main session, owner's Chrome, own tab, 2026-11-28 ~21:15Z)
+
+Deployed from master `ebdcdbb249` (deploy log, same date). Nothing was saved or sent: the composer was abandoned with To empty.
+
+| Check | Host | Result |
+|---|---|---|
+| Smart To Do primary button | standalone `sprk_smarttodo` | PASS: reads "+ New To Do" (inside the Console not checked; the Console auto-deployed the same package) |
+| Pick "Jane Smith" from Recent records (stale deleted user) | viewer composer via SemanticSearchControl Find Similar (matter MAT-000113) | PASS: warning "Could not add Jane Smith: the record could not be read. It may have been deleted, or you may not have access to it."; nothing added |
+| Same | viewer composer via RelatedDocumentCount's Similar Documents card (document form) | PASS: same warning, nothing added |
+| Focus after pane Cancel, and after the failed pick | SemanticSearchControl Find Similar | PASS: the platform first focuses the row's "More actions" button behind the dialog, then the hand-back focuses the viewer frame and its To button (~350 ms) |
+| Same | RelatedDocumentCount Similar Documents | **FAIL**: focus stays on the form card's "Open full viewer" button **behind** the dialog; the viewer frame stays on `<body>` and never tries |
+
+Cause of the FAIL: `focusReturn.ts` `topPageFocus` (line ~74) calls the top page "busy" when its focused element is anything but body or an iframe, and a framed surface never takes focus from a busy page. In the SemanticSearchControl host the button the platform focuses goes away (the page becomes "free"); in the RelatedDocumentCount host the card button stays, so the frame waits out its retries. Focus behind an open modal is not a user's own choice: the fix treats a top-level focus that lies outside the dialog hosting the frame as free (task 238 fix round).
