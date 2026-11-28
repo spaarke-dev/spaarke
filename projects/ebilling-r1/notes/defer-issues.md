@@ -1989,7 +1989,7 @@ The worklist passes its ordered invoice ids; the page hosts the review in `Brows
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work e18a1c2222 (page opens a given rule set; "Rule Review" form command in sprk_ruleset RibbonDiff + Spaarke.ApExport.Ribbon.openRuleReview). Not on dev: needs a page redeploy, the apexport_ribbon.js web resource and a ribbon-only import of sprk_ruleset (owner go) |
+| **Status** | Done 2026-11-28: on master (#3339 c767c2a663), page + web resource live on dev via uac-r2 from 486146eb53, sprk_ruleset ribbon-only import applied and verified (scripts/ebilling/Deploy-EbillingRuleSetRibbon.ps1). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Task 079 (owner chose the least-impact path, 2026-11-25; notes/079-wp3-deploy.md) |
@@ -2822,7 +2822,7 @@ A line-decision call holds the invoice's processing lock for a fixed 2 minutes a
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work 8913c642f4 (SprkModal moves lost focus after a nav move; InvoiceReviewModal workaround removed). Closes when it reaches master |
+| **Status** | Done 2026-11-28: on master (#3339), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-26 |
 | **Source** | Task 195 adversarial review (2026-11-26), finding 4 |
@@ -2880,7 +2880,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work c59501b9ad; closes when it reaches master and the page and Console are redeployed |
+| **Status** | Done 2026-11-28: on master (#3339), page sprk_createinvoicewizard live on dev from 486146eb53 (uac-r2). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1): matter form > Billing tab > + New Invoice |
@@ -2900,7 +2900,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work 80e996f6b0 (Quick Start card, in-app host case, Record-step lookup). Not on dev: master PR, then Console and page redeploys |
+| **Status** | Done 2026-11-28: on master (#3339), Console live on dev (runs 46194474779, 46198671270). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
@@ -2918,7 +2918,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Owner chose (b) 2026-11-28: add a firm inside the wizard on the 095g routes (client only). Design `notes/def072-wizard-add-firm.md`; uac-r2 APPROVED it 2026-11-28 with four conditions (design section 7). In build; uac-r2 checks the PR head before merge |
+| **Status** | Built on work (f2bb94b961 + review round 308f50b9cc; one Opus adversarial pass, its F-class findings fixed). uac-r2 checks the PR head before merge; merge needs the owner go |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
@@ -2938,7 +2938,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work (local commit, 2026-11-28); closes when it reaches master |
+| **Status** | Done 2026-11-28: on master (#3345, 486146eb53), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | ISS-036 browser check (focused Chromium, 2026-11-28) |
