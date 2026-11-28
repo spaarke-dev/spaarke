@@ -119,7 +119,7 @@ never from the tier; leave an existing row's type unchanged on an upgrade run. C
 
 | Field | Value |
 |---|---|
-| **Status** | Open, accepted from spaarke-intake-pipeline-r1 2026-11-26. Starts after its Phase 0/1 Bicep is on master |
+| **Status** | Open, accepted from spaarke-intake-pipeline-r1 2026-11-26. Unblocked 2026-11-28: its Phase 0 Bicep is on master (`a7712744d4`, PR #3253; `intake-engine-job.bicep`, `intake-staging-storage.bicep`). Not started; the ACR grant still needs the owner's OK |
 | **Urgency** | next-round (no stamp can use the intake pipeline until it lands) |
 | **Filed** | 2026-11-26 (by spaarke-intake-pipeline-r1; handed to this project) |
 | **Source** | intake-pipeline-r1 message 2026-11-26; `infrastructure/bicep/modules/intake-engine-job.bicep` on `work/spaarke-intake-pipeline-r1` |
