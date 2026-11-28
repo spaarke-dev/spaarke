@@ -3,7 +3,7 @@
   <metadata>
     <title>Two different attachments with the same name in one email: store both, select either, mark each correctly</title>
     <phase>Phase 7: fixes before close (owner 2026-11-28, task 144 Q7)</phase>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Two data-loss fixes in BFF upload paths, an additive change to the save and identity contracts, pane marks; many tests.</rigor-reason>
     <model-tier>opus</model-tier>

@@ -2,7 +2,9 @@
 
 > **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives + gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log + `notes/handoff-history/` (do not load on recovery).
 
-> **Last Updated**: 2026-11-28. Task 143 (PR #3330) merged, waiting on the dev BFF deploy + owner Outlook check. Next task: **145** (same-name attachments), then 144. This project runs in the **Claude Desktop session `word-add-in-r1`**; the owner works over Remote Control (closing messages stand alone and end with any question plus its choices).
+> **Last Updated**: 2026-11-28. Task 143 (PR #3330) merged, waiting on the dev BFF deploy + owner Outlook check. **Task 145 IN PROGRESS** (owner go "Yes start 145"), then 144.
+
+> **Task 145 state:** FULL, opus/high. Wire contract fixed by the main session: `notes/145-wire-contract.md` (request `email.selectedAttachments[{attachmentId?, fileName, contentSha256?}]`, response `savedAttachmentCounts`; pane also keeps sending `selectedAttachmentFileNames`). Delegated (Step 8.0: server and pane touch separate files, joined only by the contract): server agent `t145-server` (opus) in **`C:\wt145`** branch `fix/word-addin-145`; pane agent `t145-pane` (sonnet) in **`C:\wt145p`** branch `fix/word-addin-145-pane`; both from master c767c2a663, no pushes yet. Coordination: field-mapping-r1 "No objection … Go ahead"; mcp-bff-api-r2 (session "mcp-r2: project-pipeline and Phase 0") told about the one FileAccessEndpoints response field, no reply yet. Conflict check: only mcp-r2 task 023 (a08889ac93, not on master) on FileAccessEndpoints. **Next:** on both reports → merge pane branch into `fix/word-addin-145`, joint gates, code-review + adr-check (Step 9.5), one adversarial review, publish delta vs fresh master, PR (owner merge go needed), tell uac-r2 (BFF change). This project runs in the **Claude Desktop session `word-add-in-r1`**; the owner works over Remote Control (closing messages stand alone and end with any question plus its choices).
 
 ## Quick Recovery (READ THIS FIRST)
 
