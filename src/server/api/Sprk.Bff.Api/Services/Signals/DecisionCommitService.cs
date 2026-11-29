@@ -1404,22 +1404,7 @@ public sealed class DecisionCommitService
             }
 
             if (refused is not null)
-            {
-                return new DecisionCommitResult
-                {
-                    // Task 017 (ADR-032): an action switched off by its kill switch is 503, nothing written; no existing action returns it.
-                    Status = refused.ReasonCode switch
-                    {
-                        DecisionActionReasons.NotAuthorized => DecisionCommitStatus.Forbidden,
-                        DecisionActionReasons.Disabled => DecisionCommitStatus.Unavailable,
-                        _ => DecisionCommitStatus.Refused,
-                    },
-                    ReviewId = reviewId,
-                    ActionCode = step.Def.Code,
-                    ReasonCode = refused.ReasonCode,
-                    Detail = refused.Detail,
-                };
-            }
+                return RefusalResult(reviewId, step.Def.Code, refused);
         }
 
         // ---- (1d') Ontology task 225 (D-212, #2630): the record's privilege flag, derived from the communications the covered Signals are
@@ -1520,6 +1505,23 @@ public sealed class DecisionCommitService
             if (outcome.Status != DecisionActionStatus.Done)
             {
                 accessWindow.Close();
+
+                // Task 240: the executor's own re-check refused (a right, a state or a switch changed since the preflight just above, or
+                // the check could not be answered) before anything was written, and no step ran before it. That is the preflight's
+                // refusal arriving late: the same answer, nothing stored, so the review id is free for a fresh attempt (a Failed outcome
+                // here would be stored, and a repeat would only get that failure back). A refusal after an earlier step ran, or one that
+                // names a record, is not this case: it keeps the Failed outcome below. Nor is a refusal that names the WRITE
+                // (write_failed): that is a clean failure of the write phase, which stays a resumable Failed.
+                if (outcome is { Status: DecisionActionStatus.Refused, Written.Count: 0, PossiblyWritten.Count: 0 }
+                    && outcome.ReasonCode != DecisionActionReasons.WriteFailed
+                    && executed.Count == 1)
+                {
+                    _logger.LogWarning(DecisionCommitEvents.StepFailed,
+                        "Decision commit: step {Phase} ({Code}) was refused at execute time for review {ReviewId}: {ReasonCode}. Nothing was written; the review id is free.",
+                        step.Phase, step.Def.Code, reviewId, outcome.ReasonCode);
+                    return RefusalResult(reviewId, step.Def.Code, outcome);
+                }
+
                 var failed = Failure(reviewId, step, outcome, executed, p);
                 _logger.LogError(DecisionCommitEvents.StepFailed,
                     "Decision commit: step {Phase} ({Code}) {Status} for review {ReviewId}: {ReasonCode}. No record written; {Landed} write(s) landed.",
@@ -2842,6 +2844,27 @@ public sealed class DecisionCommitService
         static object? Canonical(IReadOnlyDictionary<string, JsonElement>? values) =>
             values?.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => new[] { v.Key, v.Value.GetRawText() }).ToArray();
     }
+
+    /// <summary>
+    /// The result of an executor's refusal, nothing written: the ONE mapping of its reason to a status, used when the preflight refuses
+    /// and (task 240) when the executor's own re-check refuses at execute time before anything landed. NotAuthorized is 403; the
+    /// action's kill switch (task 017, ADR-032) or a check that could not be answered (<see cref="DecisionCommitReasons.StepFailed"/>,
+    /// the code a faulted preflight already answers with) is 503, never a "no"; any other refusal is 422.
+    /// </summary>
+    private static DecisionCommitResult RefusalResult(Guid reviewId, string actionCode, DecisionActionOutcome refused) =>
+        new()
+        {
+            Status = refused.ReasonCode switch
+            {
+                DecisionActionReasons.NotAuthorized => DecisionCommitStatus.Forbidden,
+                DecisionActionReasons.Disabled or DecisionCommitReasons.StepFailed => DecisionCommitStatus.Unavailable,
+                _ => DecisionCommitStatus.Refused,
+            },
+            ReviewId = reviewId,
+            ActionCode = actionCode,
+            ReasonCode = refused.ReasonCode,
+            Detail = refused.Detail,
+        };
 
     private static DecisionCommitResult Refused(Guid reviewId, string reason, string detail, string? action = null) =>
         new() { Status = DecisionCommitStatus.Refused, ReviewId = reviewId, ReasonCode = reason, Detail = detail, ActionCode = action };

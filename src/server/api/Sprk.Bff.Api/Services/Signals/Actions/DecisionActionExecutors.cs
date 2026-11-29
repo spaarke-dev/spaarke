@@ -364,7 +364,9 @@ internal static class DecisionExec
 /// The shape every executor but <c>approve-variance</c>, <c>revise-budget</c> and the messages shares: <see cref="PreflightAsync"/>
 /// holds ALL the refusals (no write), <see cref="WriteAsync"/> only writes, and <see cref="ExecuteAsync"/> is the two in order.
 /// An exception during the write (a timeout, a fault) is reported as <see cref="DecisionActionStatus.Failed"/> naming
-/// <see cref="PossiblyWritten"/>, never thrown: the commit route needs to say what might have landed.
+/// <see cref="PossiblyWritten"/>, never thrown: the commit route needs to say what might have landed. An exception in the
+/// re-run of the preflight is before any write, so it is reported as a refusal that could not be checked
+/// (<see cref="DecisionCommitReasons.StepFailed"/>, answered 503 like a faulted route preflight), naming nothing as written.
 /// </summary>
 public abstract class DecisionExecutorBase : IDecisionActionExecutor
 {
@@ -380,7 +382,20 @@ public abstract class DecisionExecutorBase : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        if (await PreflightAsync(request, ct).ConfigureAwait(false) is { } refusal)
+        DecisionActionOutcome? refusal;
+        try
+        {
+            refusal = await PreflightAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: no write has happened yet, so nothing "may have been applied": the check could not be answered, and the
+            // route answers it as it answers a faulted preflight (503, nothing written, the review id free). The exception is not
+            // reported: its text can carry record content.
+            return Refuse(DecisionCommitReasons.StepFailed, "The action could not be checked right now; nothing was done.");
+        }
+
+        if (refusal is not null)
         {
             return refusal;
         }

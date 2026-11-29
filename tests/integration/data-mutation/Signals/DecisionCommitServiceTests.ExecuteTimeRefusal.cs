@@ -1,0 +1,212 @@
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Sprk.Bff.Api.Api.Signals;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
+
+/// <summary>
+/// Ontology task 240 (found in the intake-pipeline-r1 task 017 review): the commit route re-runs every executor's checks when it
+/// executes (the base class runs <c>PreflightAsync</c> again), and a condition can change between the route's preflight and that
+/// re-check. Two executor-wide defects, fixed here for every action:
+/// <list type="number">
+/// <item>A step refused cleanly at execute time (nothing written, nothing possibly written, no earlier step landed) answers what
+/// the preflight would have answered (403 / 422 / 503) and frees the review id, instead of a resumable Failed / 500.</item>
+/// <item>A preflight that THROWS at execute time (before any write) is a clean 503: nothing claimed as possibly written, review id
+/// reusable; it used to end "may have been applied", not resumable, and a retry met 409.</item>
+/// </list>
+/// Must-not-fire: a refusal after an earlier step landed, or one that names a possibly-written record, keeps its Failed outcome.
+/// D-17 on every path: no Decision Record and no Signal change.
+/// </summary>
+public sealed partial class DecisionCommitServiceTests
+{
+    private static void AssertNoRecordAndNoSignalChange(Rig rig, string because)
+    {
+        rig.Records.Should().BeEmpty(because);
+        rig.SignalUpdates.Should().BeEmpty(because);
+        rig.Status(Primary).Should().Be(Open, because);
+    }
+
+    private static int StatusOf(DecisionCommitResult result) =>
+        DecisionResultMapper.ToHttp(result, Http()).Should().BeOfType<ProblemHttpResult>().Subject.StatusCode;
+
+    [Theory]
+    [InlineData(DecisionActionReasons.NotAuthorized, DecisionCommitStatus.Forbidden, StatusCodes.Status403Forbidden)]
+    [InlineData(DecisionActionReasons.InvalidState, DecisionCommitStatus.Refused, StatusCodes.Status422UnprocessableEntity)]
+    [InlineData(DecisionActionReasons.Disabled, DecisionCommitStatus.Unavailable, StatusCodes.Status503ServiceUnavailable)]
+    public async Task Task240_ARefusalAtExecuteTime_AnswersTheStatusThePreflightWouldHaveGiven_AndFreesTheReviewId(
+        string reason, DecisionCommitStatus expected, int httpStatus)
+    {
+        var rig = IntakeRig();
+        var review = IntakeReview();
+        // The preflight passed (no Refusal scripted); the executor's own re-check refuses, with nothing written.
+        rig.Executors["approve-intake"].Result = DecisionActionOutcome.Refused("approve-intake", reason, "Changed since the check.");
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(expected);
+        result.ReasonCode.Should().Be(reason);
+        result.ActionCode.Should().Be("approve-intake");
+        result.Resumable.Should().BeFalse("there is nothing to resume: the review id is free for a fresh attempt");
+        result.Landed.Should().BeEmpty();
+        result.PossiblyLanded.Should().BeEmpty();
+        StatusOf(result).Should().Be(httpStatus);
+        AssertNoRecordAndNoSignalChange(rig, "a step refused at execute time wrote nothing (D-17)");
+
+        // The condition now allows it: the SAME review id is a fresh review, not a stored failure.
+        rig.Executors["approve-intake"].Result = null;
+        var retried = await rig.CommitAsync(review);
+
+        retried.Status.Should().Be(DecisionCommitStatus.Recorded, retried.Detail);
+        retried.Replayed.Should().BeFalse("the first attempt left no stored outcome");
+        rig.Records.Should().ContainSingle();
+        rig.Status(Primary).Should().Be(Resolved);
+    }
+
+    [Fact]
+    public async Task Task240_APreflightThatThrowsAtExecuteTime_Is503_NothingPossiblyWritten_AndTheReviewIdIsReusable()
+    {
+        var rig = IntakeRig();
+        var executor = new ScriptedBaseExecutor("approve-intake", rig);
+        rig.RealExecutors = [executor];
+        // The route's own preflight (call 1) answers; the re-check inside ExecuteAsync (call 2) faults.
+        executor.PreflightFaults.Enqueue(null);
+        executor.PreflightFaults.Enqueue(new TimeoutException("no answer"));
+        var review = IntakeReview();
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        result.Resumable.Should().BeFalse();
+        result.Landed.Should().BeEmpty();
+        result.PossiblyLanded.Should().BeEmpty("the fault was before any write, so nothing may have been applied");
+        result.Detail.Should().NotContain("may have been applied").And.NotContain("no answer");
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        executor.WriteCalls.Should().Be(0, "a fault in the check never reaches the write");
+        AssertNoRecordAndNoSignalChange(rig, "a faulted check wrote nothing (D-17)");
+
+        var retried = await rig.CommitAsync(review);
+
+        retried.Status.Should().Be(DecisionCommitStatus.Recorded, retried.Detail);
+        retried.Replayed.Should().BeFalse("a retry is not a 409 against a stored failure");
+        executor.WriteCalls.Should().Be(1);
+        rig.Records.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Task240_ACancelledCallerToken_DuringTheExecuteTimeCheck_IsNeverSwallowed()
+    {
+        // The writes run on the route's uncancellable token, so the base is asked directly: a preflight cancelled by the CALLER's
+        // token still propagates; only a fault is turned into a clean answer.
+        var rig = IntakeRig();
+        var executor = new ScriptedBaseExecutor("approve-intake", rig);
+        using var cts = new CancellationTokenSource();
+        executor.PreflightFaults.Enqueue(new OperationCanceledException(cts.Token));
+        cts.Cancel();
+
+        var act = () => executor.ExecuteAsync(
+            new DecisionActionRequest(Http(), Primary, new DecisionRecordRef("sprk_servicerequest", IntakeRequest), null, null, new Dictionary<string, string?>()),
+            cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        executor.WriteCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Task240_MustNotFire_ARefusalAfterAnEarlierStepLanded_StaysAResumableFailed500()
+    {
+        // The revision landed; the next step then refuses with a reason the preflight maps to 403. Landed work is never freed.
+        var rig = new Rig();
+        rig.Executors["add-todo"].Result = DecisionActionOutcome.Refused("add-todo", DecisionActionReasons.NotAuthorized, "no");
+        var review = PathBReview(inquiry: false);
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Failed);
+        result.Resumable.Should().BeTrue("a step that was refused wrote nothing; what landed is resumed, never repeated");
+        result.Landed.Select(l => l.Entity).Should().Contain("sprk_budgetrevision");
+        StatusOf(result).Should().Be(StatusCodes.Status500InternalServerError);
+        AssertNoRecordAndNoSignalChange(rig, "no Decision Record on a failed review (D-17)");
+
+        // The same review id is still the stored failure: a repeat returns it and runs nothing again.
+        var again = await rig.CommitAsync(review);
+        again.Replayed.Should().BeTrue();
+        rig.Log.Count(l => l == "execute:revise-budget").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Task240_MustNotFire_AStepThatNamesAPossiblyWrittenRecord_StaysAFailed500()
+    {
+        var rig = IntakeRig();
+        var subject = new DecisionRecordRef("sprk_servicerequest", IntakeRequest);
+        rig.Executors["approve-intake"].Result = DecisionActionOutcome.Failed(
+            "approve-intake", DecisionActionReasons.WriteFailed, "It may have been applied.", possiblyWritten: [subject]);
+
+        var result = await rig.CommitAsync(IntakeReview());
+
+        result.Status.Should().Be(DecisionCommitStatus.Failed);
+        result.Resumable.Should().BeFalse();
+        result.PossiblyLanded.Should().ContainSingle().Which.Id.Should().Be(IntakeRequest);
+        StatusOf(result).Should().Be(StatusCodes.Status500InternalServerError);
+        AssertNoRecordAndNoSignalChange(rig, "no Decision Record on a failed review (D-17)");
+    }
+
+    [Fact]
+    public async Task Task240_APreflightFaultAtExecuteTime_AfterAnEarlierStepLanded_NamesNothingPossiblyWritten_AndResumes()
+    {
+        // add-todo is a real base executor: its re-check faults after revise-budget landed. The fault is before add-todo's write, so
+        // it is not "may have been applied"; the landed revision is kept and the review resumes (it is never repeated).
+        var rig = new Rig();
+        var todo = new ScriptedBaseExecutor("add-todo", rig);
+        rig.RealExecutors = rig.Executors.Values.Where(e => e.Code != "add-todo").Cast<IDecisionActionExecutor>().Append(todo).ToList();
+        todo.PreflightFaults.Enqueue(null);
+        todo.PreflightFaults.Enqueue(new TimeoutException("no answer"));
+        var review = PathBReview(inquiry: false);
+
+        var failed = await rig.CommitAsync(review);
+
+        failed.Status.Should().Be(DecisionCommitStatus.Failed);
+        failed.Landed.Select(l => l.Entity).Should().Contain("sprk_budgetrevision");
+        failed.PossiblyLanded.Should().BeEmpty();
+        failed.Resumable.Should().BeTrue();
+        StatusOf(failed).Should().Be(StatusCodes.Status500InternalServerError);
+        AssertNoRecordAndNoSignalChange(rig, "no Decision Record on a failed review (D-17)");
+
+        var resumed = await rig.CommitAsync(review with { Retry = true });
+
+        resumed.Status.Should().Be(DecisionCommitStatus.Recorded, resumed.Detail);
+        rig.Log.Count(l => l == "execute:revise-budget").Should().Be(1, "what landed is never repeated");
+        todo.WriteCalls.Should().Be(1);
+    }
+
+    /// <summary>A real <see cref="DecisionExecutorBase"/>: <see cref="DecisionExecutorBase.ExecuteAsync"/> re-runs its preflight, which
+    /// answers (or faults) as scripted, one entry per call; its write only counts.</summary>
+    private sealed class ScriptedBaseExecutor(string code, Rig rig) : DecisionExecutorBase
+    {
+        public override string Code => code;
+
+        /// <summary>One entry per preflight call, in order: null answers "would proceed", an exception is thrown.</summary>
+        public Queue<Exception?> PreflightFaults { get; } = new();
+
+        public int WriteCalls { get; private set; }
+
+        public override Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
+        {
+            rig.Log.Add($"preflight:{code}");
+            if (PreflightFaults.Count > 0 && PreflightFaults.Dequeue() is { } fault)
+                throw fault;
+            return Task.FromResult<DecisionActionOutcome?>(null);
+        }
+
+        protected override Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
+        {
+            WriteCalls++;
+            rig.Log.Add($"execute:{code}");
+            return Task.FromResult(DecisionActionOutcome.Done(code));
+        }
+    }
+}
