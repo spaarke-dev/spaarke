@@ -190,6 +190,9 @@ const CorrectionHost: React.FC<ICorrectionHostProps> = ({
     <InvoiceSubmissionWizard
       open={open}
       embedded={embedded}
+      // Embedded = a code page under the platform dialog (navigateTo target 2), which draws its own title bar and close button: the
+      // wizard draws none (ISS-061; the same as Create Matter, CreateRecordWizard `hideTitle={embedded}`). The Console modal is not embedded.
+      hideTitle={embedded}
       title="Submit corrected invoice"
       onClose={onClose}
       correction={state.target}
@@ -298,6 +301,7 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
     <InvoiceSubmissionWizard
       open={open}
       embedded={embedded}
+      hideTitle={embedded}
       uiScale={uiScale}
       title="Create New Invoice"
       onClose={onClose}
