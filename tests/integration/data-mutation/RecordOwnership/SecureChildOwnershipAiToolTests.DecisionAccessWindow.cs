@@ -58,14 +58,18 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     /// <summary>The four-action commit's caller-access calls WITHOUT the window: part 1's profile (design §1: 32 / 18 / 8).</summary>
-    private static readonly AccessCalls WithoutWindow = new(17, 15, 8, 10, 8, 25, TotalWithout);
+    private static readonly AccessCalls WithoutWindow = new(17, 15, 8, 10, 8, MetadataReads, TotalWithout);
 
     /// <summary>The same commit WITH the window (design §5, "C as recommended": 23 / 10 / 2).</summary>
-    private static readonly AccessCalls WithWindow = new(10, 13, 4, 6, 2, 25, TotalWith);
+    private static readonly AccessCalls WithWindow = new(10, 13, 4, 6, 2, MetadataReads, TotalWith);
 
     // ISS-010 D1 (#3184): 11 fewer than part C measured (137 / 114): the request reads the business unit and teams once (14 reads, 3).
-    private const int TotalWithout = 126;
-    private const int TotalWith = 103;
+    // ISS-010 step 3½ (#3184): 4 fewer again: the work assignment's defaults re-map reads its table metadata from the request's memo.
+    private const int TotalWithout = 122;
+    private const int TotalWith = 99;
+
+    /// <summary>The four-action commit's table-metadata reads: one per distinct path (21), none repeated.</summary>
+    private const int MetadataReads = 21;
 
     /// <summary>
     /// The profile: with the window, the four-action decision asks each record-access question once per step (window 0 holds

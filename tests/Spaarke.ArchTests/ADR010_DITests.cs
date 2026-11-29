@@ -426,6 +426,11 @@ public class ADR010_DITests
         // routes, and the MCP tools in tasks 022–024). The tools' tests fake its outcomes to prove the isError and Partial mapping
         // without a Dataverse world. Accepted on NAMED IMMINENT consumers, as IDecisionLookupSearch is. Falsifiable: if 022–024
         // complete without a double of it, register the concrete and lower by 1.
+        // ───────── Ceiling unchanged at 172, 2026-11-29 (spaarkeai-mcp-bff-api-r1 ISS-010 #3184; entry added, no new interface) ─────────
+        // ICallerClientView -> DecisionAccessWindowCallerClient (ISS-010 part C, #3272). It entered within existing headroom, so it had no
+        // entry until now. It is not a DI seam (nothing registers or resolves it): it lets CallerMetadataReadMemo.For, in Infrastructure,
+        // see the client a decorator wraps without naming the Signals type that implements it (the layer would otherwise reach up into
+        // Services/Signals). Falsifiable: if the memo's gate names the concrete view instead, delete the interface and lower by 1.
         const int knownOneToOneCeiling = 172;
 
         Assert.True(

@@ -382,8 +382,10 @@ internal sealed partial class RecordCreationService
 
         // Task 049c (NFR-02, option a): steps 2 and 3 read the same table metadata as the caller — step 3's merge re-reads the
         // table's relationships and the entity sets step 2 just read. Within these two steps each such read is asked once
-        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). Step 3½, step 5
-        // (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads are asked as before.
+        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). ISS-010 (#3184):
+        // step 3½ (the table's defaults, fitted and re-mapped over the step-3 item) makes the same reads and uses the same
+        // client. Step 5 (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads
+        // are asked as before.
         var mappingClient = user is null ? null : CallerMetadataReadMemo.For(user, request.MetadataReads);
 
         // Task 049c (NFR-02, option b): step 3's reads for a source the caller NAMED depend on nothing steps 2 and 3 decide, so
@@ -613,7 +615,7 @@ internal sealed partial class RecordCreationService
                 defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
-                var fitting = await FittingDefaultsAsync(user, table, unfilled, defaultColumns, mappingWarnings, ct)
+                var fitting = await FittingDefaultsAsync(mappingClient!, table, unfilled, defaultColumns, mappingWarnings, ct)
                     .ConfigureAwait(false);
 
                 // Fix round (K-4): mapped over the step-3 item, so a default that does not map costs only itself — the
@@ -624,7 +626,7 @@ internal sealed partial class RecordCreationService
                     var warningsBeforeMerge = mappingWarnings.Count;
                     try
                     {
-                        withDefaults = await MapMergedAsync(user, table, item, fitting, mappingWarnings, ct, defaultColumns)
+                        withDefaults = await MapMergedAsync(mappingClient!, table, item, fitting, mappingWarnings, ct, defaultColumns)
                             .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
