@@ -46,6 +46,13 @@ public sealed record IntakeHarnessRequest
 
     /// <summary>End-to-end correlation id (door → run → engine → return).</summary>
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// For an external step: the engine dispatch attempt to send it under (<c>IntakeEngineDispatchRequest.DispatchAttempt</c>, #3353). 1
+    /// the first time the step starts; one higher each time it starts again after its wait ended without a result and an administrator
+    /// re-drove the run. A repeat delivery of the same start keeps the number. 1 for a step that is not external.
+    /// </summary>
+    public int DispatchAttempt { get; init; } = 1;
 }
 
 /// <summary>Which FR-07 stage a harness step belongs to (it is shown as the run's current stage while it runs).</summary>

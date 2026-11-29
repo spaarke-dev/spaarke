@@ -289,7 +289,12 @@ public class IntakeRunStore
     /// finished while the marker was retried is refused. Only those two columns are written, never the state, so a live delivery's claim
     /// is untouched (its next write re-reads on the new version).
     /// </summary>
-    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct)
+    /// <param name="requireHeld">
+    /// True for the run re-drive (#3353): the run must also be held for an administrator, checked on every re-read, so a run that was
+    /// resumed while the marker was retried is refused (<see cref="IntakeRedriveMarkOutcome.NotHeld"/>). False for the DLQ re-drive, whose
+    /// message is the run's own delivery.
+    /// </param>
+    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct, bool requireHeld = false)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -302,6 +307,11 @@ public class IntakeRunStore
             if (IsTerminalStatus(run.Status))
             {
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Terminal);
+            }
+
+            if (requireHeld && (run.StateUnreadable || run.State?.Held is null))
+            {
+                return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotHeld);
             }
 
             if (run.RowVersion is null)

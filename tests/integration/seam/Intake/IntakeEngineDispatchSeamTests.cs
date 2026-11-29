@@ -520,6 +520,52 @@ public sealed class IntakeEngineDispatchSeamTests
         bed.Continuations.Should().BeEmpty("the run is not continued");
     }
 
+    [Fact]
+    public async Task ReDrive_AfterATimeoutHold_DispatchesTheStepUnderTheNextAttempt_AndOnlyItsCompletionContinuesTheRun()
+    {
+        // #3353: the timeout completed its own message, so the administrator's run re-drive sends a new IntakeRun job (delivered here).
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Single().Job, CancellationToken.None);
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.Timeout);
+
+        var resumed = await bed.Advance(runId);
+
+        resumed.Status.Should().Be(JobStatus.Completed);
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:segment:2");
+        bed.Timeouts.Should().HaveCount(2, "the new attempt has its own hard timeout");
+        var run = bed.Run.Run(runId);
+        run.State.Held.Should().BeNull("the re-drive's claim cleared the hold");
+        run.State.Awaiting.Should().BeEquivalentTo(new { Step = Segment, Dispatched = true });
+        run.State.DispatchAttempts[Segment].Should().Be(2);
+        run.EngineExecutionId.Should().Be($"IntakeEngine:{runId:D}:segment:2");
+
+        var late = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1), CancellationToken.None);
+        late.Status.Should().Be(JobStatus.Completed);
+        bed.Run.Run(runId).State.Steps.Should().BeEmpty("a completion of the spent attempt is not recorded against the new one");
+        bed.Continuations.Should().BeEmpty();
+
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 2), CancellationToken.None);
+        bed.Run.Run(runId).State.Steps.Should().ContainKey(Segment);
+        bed.Continuations.Should().ContainSingle("the new attempt's completion continues the run");
+    }
+
+    [Fact]
+    public async Task ReDelivery_OfAStepMarkedButNeverRecordedAsSent_KeepsItsAttempt()
+    {
+        // The send of redline attempt 1 threw after the timeout was scheduled; the next delivery repeats attempt 1, it does not spend 2.
+        var bed = new EngineBed();
+        var runId = await bed.StartWithFaultedRedlineDispatchAsync();
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:redline:1");
+        bed.Run.Run(runId).State.DispatchAttempts.Should().Equal(new Dictionary<string, int> { [Segment] = 1, [Redline] = 1 });
+        bed.Run.Run(runId).EngineExecutionId.Should().Be($"IntakeEngine:{runId:D}:redline:1");
+    }
+
     [Fact(DisplayName = "Seeding proof: remove the terminal-status check of the completion handler and this fails (the completion would be retried, not settled)")]
     public async Task Completion_ForAFailedRunThatStillHasItsWaitSet_IsSettledAsANoChange()
     {
@@ -1098,7 +1144,6 @@ internal sealed class EngineBed
     public Action? OnSchedule { get; set; }
     public Action? OnRequest { get; set; }
     public int SourceOpens;
-    public int Attempt = 1;
 
     public EngineBed(bool engineConfigured = true)
     {
@@ -1281,7 +1326,7 @@ internal sealed class NdaLikeHarness(EngineBed bed) : IIntakeHarness
         IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps,
         CancellationToken cancellationToken) =>
         bed.Dispatcher.DispatchAsync(
-            bed.Request(request.RunId, step.Name, bed.Attempt) with { CorrelationId = request.CorrelationId }, cancellationToken);
+            bed.Request(request.RunId, step.Name, request.DispatchAttempt) with { CorrelationId = request.CorrelationId }, cancellationToken);
 
     public Task<IntakeHarnessPersistResult> PersistAsync(
         IntakeHarnessRequest request,
