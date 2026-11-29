@@ -273,7 +273,7 @@ When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 - [ ] **Rule Review from a rule set (DEF-069, #3112):** open a rule set record. The command bar has "Rule Review"; it is not there on a new, unsaved rule set. It opens the Rule Review page in a dialog straight on that rule set (not the list). Back in the page shows the list. Closing the dialog refreshes the rule set form. A user without the billing administrator right sees the page's read-only notice.
 - [ ] **Keyboard after a refused or partial save (ISS-058, #3343; merged in #3345):** in any form modal that stays open after a failed Save (for example Invoice Review > Override… on a held invoice when the service answers an error), press Enter on the Save / Override button. After the error appears, keyboard focus is back on that button (Tab moves inside the form), not on the page behind it. The same for a confirm modal that stays open after an error.
 
-## AC. Add a law firm inside Create Invoice (DEF-072, #3336): NOT on dev yet (on work at 308f50b9cc after its review round; next master PR, then uac-r2 checks the head and you give the merge go)
+## AC. Add a law firm inside Create Invoice (DEF-072, #3336): merged to master 2026-11-29 (PR #3348, e14c0dab84). Console: LIVE on dev (run 46207638756 succeeded), ready to check there. Form launch: waits for the `sprk_createinvoicewizard` page deploy via uac-r2
 
 Live in the Console about 5 minutes after the merge (auto-deploy). In the form launch (`sprk_createinvoicewizard`), live only after that page is deployed (your go, via uac-r2). Needs ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses).
 

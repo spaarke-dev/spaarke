@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-11-28 ~23:40Z (DEF-072 review round done at 308f50b9cc; #3339 + #3345 all live on dev; Rule Set ribbon applied)
+> **Last Updated:** 2026-11-29 ~00:45Z (PR #3348 merged at e14c0dab84; #3339 + #3345 all live on dev; Rule Set ribbon applied)
 > History: `notes/handoff-history/current-task-2026-11-28a.md` (the state before today's evening), plus `-2026-11-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -10,13 +10,10 @@
 
 ## Now — read first
 
-- **DEF-072 #3336 (owner option b): BUILT and REVIEWED, not merged.**
-  - Commits on work: f2bb94b961 (build) and 308f50b9cc (review round). Design and the uac-r2 conditions are in `notes/def072-wizard-add-firm.md` sections 7 and 8.
-  - Tests: InvoiceSubmission + CreateInvoiceWizard suites 340/340, tsc 0, eslint 0. Mutation checks pass.
-  - NEXT: push, open the master PR, bind it. Send uac-r2 the PR head for its client-only check (the seam, the `{add}` body, the texts, the external host not passing the seam).
-  - Name the K limit to uac-r2: the server has no "record must have no firm" check, so a firm added between the re-read and the POST is not caught.
-  - Merge needs uac-r2's check AND the owner's go.
-  - Checklist AC (after merge: the Console auto-deploys; the form launch needs a `sprk_createinvoicewizard` page deploy via uac-r2).
+- **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
+  - uac-r2 confirmed the merged source matches the reviewed head (same patch ids, 20 files identical) and its page-redeploy pre-check is clean; it is asking the owner for the page go in its session. Console auto-deploy run 46207638756 from the push: succeeded (DEF-072 live in the Console on dev).
+  - NEXT: the `sprk_createinvoicewizard` page redeploy from e14c0dab84 (uac-r2 asks the owner in its session); then checklist AC; close #3336 once the page is live and AC passes.
+  - The DEF-069 ribbon script (5393a37335) went in with this PR; the ribbon itself was already applied on dev.
 - **#3339 + #3345 (master 486146eb53): ALL LIVE on dev 2026-11-28.**
   - Console: run 46198671270.
   - Pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and web resource `sprk_/scripts/apexport_ribbon.js`: deployed by uac-r2 at 23:11Z, read back by hash. Rollback hashes are in uac-r2's message.
