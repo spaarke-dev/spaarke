@@ -532,3 +532,33 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | Wording, user-visible. `RecordFamilyActionPanel.tsx` `SKIPPED_RULES_TEXT` says skipped fields are copied only at create; since #3326 a push also skips a rule whose target is server-managed, which is never copied by a mapping. |
 | **Need** | One fixed line covering both reasons; update its tests; rebuild the consumers that bundle the shared library. |
 | **Status** | Filed. Shared-library change with its own deploy; not in #3326. |
+
+## DI-055 — Wizard step title and subtitle run together on one line
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review (023/024/027). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3358 |
+| **Class** | Pre-existing, user-visible, shared library. Fluent v9 `Text` is inline unless `block`; the step header's title and subtitle have no `block`. About 23 step files. |
+| **Need** | `block` on both (or one shared step header), a render test, and a rebuild of the code pages that bundle the library. |
+| **Status** | Filed. Not caused by this project. |
+
+## DI-056 — Console invoice wizard warns that some records could not be loaded
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review (screenshot of the Quick Start invoice wizard). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3359 |
+| **Class** | Functional, user-visible; ebilling-r1's wizard. One of the three record-kind reads in `internalInvoiceSubmission.ts` `loadRecords` fails. Suspect (unconfirmed): the project `$select` column names. |
+| **Need** | Find the failing read's error, fix it, test each kind's `$select`. |
+| **Status** | Filed. Not caused by this project. |
+
+## DI-057 — Record-launched wizards: light platform frame in dark mode; double header on the invoice wizard
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review. |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3360 |
+| **Class** | Pre-existing, user-visible. Record launches use the platform dialog frame (light title bar); the invoice wizard adds its own header and close inside it; its firm list's scrollbar is light; the dark palette differs between hosts. |
+| **Need** | Part of a theme and modal review (owner, 2026-11-29: a rigorous top-tier review, outside this project). |
+| **Status** | Filed. Not caused by this project. |

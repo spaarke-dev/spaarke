@@ -108,3 +108,7 @@ Dev test rows left: report cards 45edd549…, 737f7880… (failed check) and db9
 ## Left
 
 - The owner's dark-mode look.
+
+## Owner's dark-mode look (2026-11-29)
+
+PASS for the wizard: the owner switched the Spaarke theme light → dark → light, and the wizard followed it. Seen with the issues it shares with the other wizards: when launched from a record, the platform dialog frame stays light (#3360, DI-057), and the step title and subtitle run together (#3358, DI-055). Neither is caused by this task.
