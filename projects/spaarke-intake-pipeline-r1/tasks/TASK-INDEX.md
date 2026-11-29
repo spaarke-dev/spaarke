@@ -22,7 +22,7 @@
 | 013 | Orchestrator IJobHandler: stages, resume, atomic claim, terminal-last, kill switches (FR-07) | 1 | ✅ (22d2ff128d + Task 182 entry; dev ownership live; ArchTests 2845/2845; follow-up #3310) | 004, 010, 011, 012 | P1-B | opus / high |
 | 014 | Engine dispatch + completion: blob staging, ids-only dispatch, completion handler, timeout | 1 | ✅ [done] | 013, 001, 002 | P1-C | sonnet / xhigh |
 | 015 | NDA harness: outputs + clause table, check_outputs, version stamp, prior markup preserved (FR-09) | 1 | 🔲 [open] | 014, 004, 008 | P1-E | opus / high |
-| 016 | Manual-triage path (FR-10) | 1 | 🔲 [open] | 013 | P1-D | sonnet / high |
+| 016 | Manual-triage path (FR-10; Decide-lane Signal + non-resolving `complete-triage`; review + re-check, ontology-r1 + uac-r2 OK; notes `notes/016-triage.md`) | 1 | ✅ [done] | 013 | P1-D | sonnet / high |
 | 017 | Approval on the Decide lane: intake Signal, claim, approve-intake / reject-intake, review Decision Record (FR-11; rewritten 2026-11-28; second-cycle defect #3340 before the doors) | 1 | ✅ [done] | 013, 010, 014 | P1-C | opus / high |
 | 018 | MDA Approve/Reject/Claim ribbon on `sprk_servicerequest` (FR-11; POML to be revised for the Decide lane after 017) | 1 | 🔲 [open] | 017 | P1-D | sonnet / high |
 | 019 | Console approval card on the Work Item (FR-11; POML to be revised for the Decide lane after 017) | 1 | 🔲 [open] | 017 | P1-D | sonnet / high |

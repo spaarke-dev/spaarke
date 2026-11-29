@@ -706,8 +706,10 @@ public class IntakeRunStore
     /// engine completion) finds it and does NOT write the stage again, it only re-sends the trigger (the same key). A stage check alone
     /// cannot tell these apart: In review is the stage both before triage and after <c>complete-triage</c>, so a re-drive that arrived
     /// after someone completed the triage would put the request back in Needs triage and raise a second Work Item. A crash between the
-    /// stage write and the marker leaves no marker, so the next pass writes the stage again (the same value: nobody can have completed a
-    /// triage whose item was never raised).</para>
+    /// stage write and the marker leaves no marker, so the next pass writes the stage again. That is usually the same value, because this
+    /// path's own trigger was not sent yet; but the nightly pass can raise the item inside that window, and if someone completes the
+    /// triage before the re-drive, the re-drive puts the request back in Needs triage (a known limit: two sequential writes, a crash
+    /// between them, and a completion before the re-drive).</para>
     /// </remarks>
     /// <returns>
     /// False when the trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> never throws and answers false): the
