@@ -453,6 +453,7 @@ function Test-DemoDataset {
             }
         }
     }
+    foreach ($e in @(Test-DemoPersonas -Dataset $Dataset)) { $errors.Add($e) }
     return $errors.ToArray()
 }
 
@@ -1302,5 +1303,233 @@ function Invoke-DemoDocumentFiles {
     }
     catch { $counts.Errors++; $null = & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
     $null = & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
+    return $counts
+}
+
+# --- Personas (-Personas, demo environment plan W6) --------------------------------------------------------------------
+#
+# A demo is shown AS someone. The Console decides "mine" by owner (My Work: _ownerid_value = the user) and, for To Do and
+# the Daily Briefing, by the user's linked contact (systemuser.sprk_primarycontact; To Do filters _sprk_assignedto_value
+# on it). A load gives every row to the customer unit's default team, so nobody has anything of their own.
+#
+# A persona is one of the dataset's internal people (a contact key) who has a real user on the stamp. -Personas:
+#   1. matches each persona to ONE enabled human user of the customer's business unit by name (Dataverse shows guests
+#      with no licence as '# Name', so a leading '#' is ignored), or by e-mail / UPN given in -PersonaUser;
+#   2. links that user to the persona's tagged contact (sprk_primarycontact), unless the user is linked to some other
+#      contact already: that is left alone and reported;
+#   3. gives each tagged row the dataset already files under the persona to the persona's user: matters and projects by
+#      links.assignedToInternal, events and to-dos by links.assignedTo, documents by their matter or project.
+#      Communications stay with the team (Basic User reads them at Basic depth). Nothing in the dataset changes; a row of
+#      an unmatched persona stays with the team.
+# Only tagged rows are ever re-owned. A reset keeps a persona's contact while a user links to it (an untagged row points
+# at it), which is what lets a reload find the contact and the link again.
+
+function Get-DemoPersonaRules {
+    <# Which link names the person a row belongs to (Own), and which rows follow their matter or project (Inherit). #>
+    return @{
+        Own     = [ordered]@{ matters = 'assignedToInternal'; projects = 'assignedToInternal'; events = 'assignedTo'; todos = 'assignedTo' }
+        # Communications stay with the team: Basic User reads sprk_communication at Basic depth (ACME, scripts/demo-data/README.md
+        # "Who owns the rows"), so a communication owned by one persona would vanish for every other user of the unit.
+        Inherit = [ordered]@{ documents = @('matter', 'project') }
+    }
+}
+
+function ConvertTo-DemoPersonName {
+    <# Comparable form of a person's name: no leading '#' (Dataverse's unlicensed-guest prefix), single spaces, lower case. #>
+    param([AllowEmptyString()][string]$Name)
+    return (($Name -replace '^[\s#]+', '') -replace '\s+', ' ').Trim().ToLowerInvariant()
+}
+
+function Test-DemoPersonas {
+    <# Errors in the optional 'personas' section (key, contact = a contacts row key, role). Empty = valid or absent. #>
+    param([Parameter(Mandatory)]$Dataset)
+    $errors = New-Object System.Collections.Generic.List[string]
+    $prop = $Dataset.PSObject.Properties['personas']
+    if (-not $prop) { return @() }
+    $contactKeys = @{}
+    foreach ($c in @($Dataset.contacts)) { if ($c -and $c.key) { $contactKeys["$($c.key)"] = $true } }
+    $seenKeys = @{}; $seenContacts = @{}
+    foreach ($p in @($prop.Value)) {
+        if ($null -eq $p) { continue }
+        $k = "$($p.key)"
+        if (-not $k) { $errors.Add('personas: an entry has no key.'); continue }
+        if ($seenKeys.ContainsKey($k)) { $errors.Add("personas/$k : duplicate persona key."); continue }
+        $seenKeys[$k] = $true
+        if (-not "$($p.role)") { $errors.Add("personas/$k : role is missing.") }
+        $c = "$($p.contact)"
+        if (-not $contactKeys.ContainsKey($c)) { $errors.Add("personas/$k : contact '$c' is not a row key in section 'contacts'.") }
+        elseif ($seenContacts.ContainsKey($c)) { $errors.Add("personas/$k : contact '$c' is already persona '$($seenContacts[$c])'.") }
+        else { $seenContacts[$c] = $k }
+    }
+    return $errors.ToArray()
+}
+
+function Get-DemoPersonaRowOwners {
+    <# Section -> @{ row key -> persona key } for every dataset row a persona owns (Get-DemoPersonaRules). #>
+    param([Parameter(Mandatory)]$Dataset)
+    $rules = Get-DemoPersonaRules
+    $byContact = @{}
+    foreach ($p in @($Dataset.personas)) { if ($p) { $byContact["$($p.contact)"] = "$($p.key)" } }
+    $owners = [ordered]@{}
+    foreach ($section in $rules.Own.Keys) {
+        $owners[$section] = @{}
+        foreach ($row in @($Dataset.$section)) {
+            if ($null -eq $row) { continue }
+            $c = "$((Get-DemoRowProperty $row 'links')[$rules.Own[$section]])"
+            if ($c -and $byContact.ContainsKey($c)) { $owners[$section]["$($row.key)"] = $byContact[$c] }
+        }
+    }
+    $specs = @{}
+    foreach ($s in (Get-DemoTableSpecs)) { $specs[$s.Section] = $s }
+    foreach ($section in $rules.Inherit.Keys) {
+        $owners[$section] = @{}
+        foreach ($row in @($Dataset.$section)) {
+            if ($null -eq $row) { continue }
+            $links = Get-DemoRowProperty $row 'links'
+            foreach ($l in $rules.Inherit[$section]) {
+                if (-not $links.Contains($l)) { continue }
+                $parentSection = $specs[$section].Links[$l].Section
+                $pk = $owners[$parentSection]["$($links[$l])"]
+                if ($pk) { $owners[$section]["$($row.key)"] = $pk }
+                break
+            }
+        }
+    }
+    return $owners
+}
+
+function Resolve-DemoPersonaUsers {
+    <#
+      Matches each persona to one user. -Users are the candidate users (enabled, human, in the customer's business unit) as
+      read: systemuserid, fullname, internalemailaddress, domainname, _sprk_primarycontact_value. -Overrides maps a persona
+      key to an e-mail address or UPN (matched case-insensitively on internalemailaddress or domainname); otherwise the
+      user's full name must equal the persona contact's 'firstname lastname'. A persona with no match, two matches, or a
+      user another persona also matches gets a Problem and owns nothing. Returns Bindings (Key, Role, ContactKey, Name,
+      UserId, UserName, PrimaryContactId, Problem) and Problems (override keys that name no persona).
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Personas,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Contacts,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Users,
+        [hashtable]$Overrides = @{}
+    )
+    $contactByKey = @{}
+    foreach ($c in $Contacts) { if ($c) { $contactByKey["$($c.key)"] = $c } }
+    $problems = New-Object System.Collections.Generic.List[string]
+    $known = @($Personas | ForEach-Object { "$($_.key)" })
+    foreach ($k in $Overrides.Keys) { if ("$k" -notin $known) { $problems.Add("-PersonaUser names '$k', which is not a persona (personas: $($known -join ', ')).") } }
+    $bindings = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $Personas) {
+        $f = Get-DemoRowProperty $contactByKey["$($p.contact)"] 'fields'
+        $name = ("$($f['firstname']) $($f['lastname'])").Trim()
+        $b = [ordered]@{ Key = "$($p.key)"; Role = "$($p.role)"; ContactKey = "$($p.contact)"; Name = $name; UserId = $null; UserName = $null; PrimaryContactId = $null; Problem = $null }
+        if ($Overrides.ContainsKey($b.Key)) {
+            $want = "$($Overrides[$b.Key])".Trim()
+            $found = @($Users | Where-Object { $want -and ("$($_.internalemailaddress)" -ieq $want -or "$($_.domainname)" -ieq $want) })
+            $how = "with e-mail or UPN '$want'"
+        }
+        else {
+            $want = ConvertTo-DemoPersonName $name
+            $found = @($Users | Where-Object { $want -and (ConvertTo-DemoPersonName "$($_.fullname)") -eq $want })
+            $how = "named '$name'"
+        }
+        if ($found.Count -eq 0) { $b.Problem = "no enabled user $how in the customer's business unit" }
+        elseif ($found.Count -gt 1) { $b.Problem = "$($found.Count) users $how; name one with -PersonaUser @{ '$($b.Key)' = '<e-mail or UPN>' }" }
+        else {
+            $b.UserId = "$($found[0].systemuserid)".ToLowerInvariant()
+            $b.UserName = ("$($found[0].fullname)" -replace '^[\s#]+', '').Trim()
+            if ($found[0]._sprk_primarycontact_value) { $b.PrimaryContactId = "$($found[0]._sprk_primarycontact_value)".ToLowerInvariant() }
+        }
+        $bindings.Add([pscustomobject]$b)
+    }
+    foreach ($g in @($bindings | Where-Object { $_.UserId } | Group-Object UserId | Where-Object { $_.Count -gt 1 })) {
+        $keys = @($g.Group | ForEach-Object { $_.Key }) -join ', '
+        foreach ($b in $g.Group) { $b.UserId = $null; $b.UserName = $null; $b.Problem = "the same user matches personas $keys" }
+    }
+    return [pscustomobject]@{ Bindings = $bindings.ToArray(); Problems = $problems.ToArray() }
+}
+
+function Get-DemoPersonaPlan {
+    <#
+      What -Personas does. -Bindings from Resolve-DemoPersonaUsers; -RowOwners from Get-DemoPersonaRowOwners; -Rows maps
+      section -> @{ row key -> @{ Id; Name; OwnerId; EntitySet; Logical } } for the TAGGED rows on the target (a dataset row
+      not loaded is absent); -ContactIds maps a contact row key -> the tagged contact's id; -LoadOwnerId is the team a load
+      gives rows to. Only a row that team still owns is re-owned: one someone gave to another owner by hand is left alone.
+      Items, links first:
+        Link    Action Link | Done | Conflict (linked to another contact) | Skip (contact not loaded) | Unbound
+        Assign  Action Assign | Done | Changed (owned by someone else) | Missing (row not loaded) | Unbound (no user)
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Bindings,
+        [Parameter(Mandatory)]$RowOwners,
+        [Parameter(Mandatory)][hashtable]$Rows,
+        [Parameter(Mandatory)][hashtable]$ContactIds,
+        [Parameter(Mandatory)][string]$LoadOwnerId
+    )
+    $items = New-Object System.Collections.Generic.List[object]
+    $byKey = @{}
+    foreach ($b in $Bindings) {
+        $byKey[$b.Key] = $b
+        $item = [ordered]@{ Kind = 'Link'; Action = $null; Persona = $b.Key; Name = $b.Name; UserId = $b.UserId; UserName = $b.UserName; ContactId = $null; Reason = $null }
+        $cid = $ContactIds[$b.ContactKey]
+        if ($b.Problem) { $item.Action = 'Unbound'; $item.Reason = $b.Problem }
+        elseif (-not $cid) { $item.Action = 'Skip'; $item.Reason = "the persona's contact ($($b.ContactKey)) is not loaded on the target; run a load first" }
+        else {
+            $item.ContactId = "$cid".ToLowerInvariant()
+            if ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
+            elseif ($b.PrimaryContactId) { $item.Action = 'Conflict'; $item.Reason = "the user is already linked to another contact ($($b.PrimaryContactId)); left alone, so To Do and the Daily Briefing will not show this persona's items" }
+            else { $item.Action = 'Link' }
+        }
+        $items.Add([pscustomobject]$item)
+    }
+    foreach ($section in $RowOwners.Keys) {
+        foreach ($rowKey in @($RowOwners[$section].Keys | Sort-Object)) {
+            $b = $byKey[$RowOwners[$section][$rowKey]]
+            $row = if ($Rows.ContainsKey($section)) { $Rows[$section][$rowKey] } else { $null }
+            $item = [ordered]@{ Kind = 'Assign'; Action = $null; Persona = $b.Key; Section = $section; RowKey = $rowKey; Name = $(if ($row) { $row.Name } else { $rowKey }); RowId = $null; EntitySet = $null; Logical = $null; UserId = $b.UserId; UserName = $b.UserName; Reason = $null }
+            if (-not $row) { $item.Action = 'Missing'; $item.Reason = 'not loaded on the target' }
+            elseif (-not $b.UserId) { $item.Action = 'Unbound'; $item.Reason = "persona '$($b.Key)' has no user" }
+            else {
+                $item.RowId = $row.Id; $item.EntitySet = $row.EntitySet; $item.Logical = $row.Logical
+                $current = "$($row.OwnerId)".ToLowerInvariant()
+                if ($current -eq $b.UserId) { $item.Action = 'Done' }
+                elseif ($current -ne $LoadOwnerId.ToLowerInvariant()) { $item.Action = 'Changed'; $item.Reason = "owned by someone other than the load's team ($current); left alone" }
+                else { $item.Action = 'Assign' }
+            }
+            $items.Add([pscustomobject]$item)
+        }
+    }
+    return $items.ToArray()
+}
+
+function Invoke-DemoPersonas {
+    <#
+      Runs a Get-DemoPersonaPlan through callbacks (as Invoke-DemoResetSection does), so the tests drive the same code:
+      -Link { param($Item) } writes the user's sprk_primarycontact, -Assign { param($Item) } the row's owner, each only after
+      -Approve said yes for that item. A failed link does not stop that persona's assigns (ownership alone already fills
+      My Work). Callback output is discarded. Returns Linked / Assigned / Done / Planned / Skipped / Errors.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Link,
+        [Parameter(Mandatory)][scriptblock]$Assign,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Linked = 0; Assigned = 0; Done = 0; Planned = 0; Skipped = 0; Errors = 0 }
+    foreach ($item in $Items) {
+        if ($item.Action -eq 'Done') { $counts.Done++; continue }
+        if ($item.Action -notin 'Link', 'Assign') { $counts.Skipped++; continue }
+        if ($item.Kind -eq 'Link') {
+            if (-not (& $Approve "systemuser '$($item.UserName)'" "Link to the demo contact '$($item.Name)' (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $Link $item; $counts.Linked++; $null = & $Say "  LINKED   $($item.UserName) -> contact '$($item.Name)'" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    link $($item.UserName): $($_.Exception.Message)" 'Red' }
+        }
+        else {
+            if (-not (& $Approve "$($item.Logical) '$($item.Name)'" "Give to $($item.UserName) (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $Assign $item; $counts.Assigned++; $null = & $Say "  ASSIGNED $($item.Section) '$($item.Name)' -> $($item.UserName)" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    assign $($item.Section) '$($item.Name)': $($_.Exception.Message)" 'Red' }
+        }
+    }
     return $counts
 }

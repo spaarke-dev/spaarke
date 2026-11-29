@@ -70,6 +70,20 @@
     BFF attaches a file only for the row's creator). A row that has a file already is left alone, or only re-indexed if
     its indexing never finished. Same demo guard as a load. Honours -WhatIf (prints the plan, signs in to nothing).
 
+.PARAMETER Personas
+    Give the demo's people their own data instead of loading (demo environment plan W6). The dataset's 'personas' section
+    names the internal people (General Counsel, Associate General Counsel, Legal Operations Manager). Each is matched to
+    one enabled user of the customer's business unit with the same name (or the user -PersonaUser names), that user is
+    linked to the persona's contact (systemuser.sprk_primarycontact, which To Do and the Daily Briefing read), and the
+    tagged rows the dataset already files under that person become theirs (My Work reads the owner): matters and projects
+    by their internal lawyer, events and to-dos by their assignee, documents by their matter or project (communications
+    stay with the team: users read them at Basic depth). Only rows the load's team still owns are re-owned; a persona with no matching user is reported and its rows
+    stay with the team. Re-running changes nothing. Same demo guard as a load. Honours -WhatIf.
+
+.PARAMETER PersonaUser
+    With -Personas: persona key -> the e-mail address or UPN of the user to use instead of the name match, for example
+    @{ gc = 'sarah.chen@contoso.com' }.
+
 .PARAMETER BffUrl
     With -Files (or a -Reset that meets documents with files): the stamp BFF, https://<host>. Default: the registry row's
     App Service default host.
@@ -124,6 +138,10 @@
     # Shift the tagged dates to today. Running it again the same day changes nothing.
 
 .EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Personas -WhatIf
+    # Print which users the personas match and which rows would become theirs. Writes nothing.
+
+.EXAMPLE
     .\Load-DemoSampleData.ps1 -CustomerId acme -Files -WhatIf
     # Print which documents would get a file and why the others would not. Signs in to nothing, writes nothing.
 
@@ -147,7 +165,10 @@ param(
     [switch]$Reset,
     [switch]$Redate,
     [switch]$Files,
+    [switch]$Personas,
     [switch]$Apply,
+
+    [hashtable]$PersonaUser,
 
     [string]$BffUrl,
     [string]$BffAppId,
@@ -392,7 +413,8 @@ Write-Host '  Spaarke demo data loader (dataset v2)' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 
 if ([bool]$CustomerId -eq [bool]$DataverseUrl) { throw 'Give exactly one of -CustomerId or -DataverseUrl.' }
-if (@($Redate, $Reset, $Files | Where-Object { $_ }).Count -gt 1) { throw '-Reset, -Redate and -Files are different modes: give one.' }
+if (@($Redate, $Reset, $Files, $Personas | Where-Object { $_ }).Count -gt 1) { throw '-Reset, -Redate, -Files and -Personas are different modes: give one.' }
+if ($PersonaUser -and -not $Personas) { throw '-PersonaUser belongs to -Personas.' }
 if ($Apply -and -not $Redate) { throw '-Apply belongs to -Redate (a load and a reset write by default; use -WhatIf for a dry run of those).' }
 if (-not (Test-Path $DataFile)) { throw "Data file not found: $DataFile" }
 
@@ -444,6 +466,7 @@ foreach ($w in $guard.Warnings) { Write-Host "WARNING: $w" -ForegroundColor Yell
 if ($Redate -and $WhatIfPreference) { Write-Host 'Mode:        REDATE DRY RUN (reads only, writes nothing; add -Apply to write)' -ForegroundColor Yellow }
 elseif ($WhatIfPreference) { Write-Host 'Mode:        WHATIF (reads only, writes nothing)' -ForegroundColor Yellow }
 elseif ($Files) { Write-Host 'Mode:        FILES (uploads and attaches the document files through the stamp BFF)' -ForegroundColor Green }
+elseif ($Personas) { Write-Host 'Mode:        PERSONAS (links the persona users to their contacts and gives them their rows)' -ForegroundColor Green }
 elseif ($Reset) { Write-Host 'Mode:        RESET (deletes tagged demo rows)' -ForegroundColor Yellow }
 elseif ($Redate) { Write-Host 'Mode:        REDATE (-Apply: shifts the dates of tagged demo rows)' -ForegroundColor Yellow }
 else { Write-Host 'Mode:        LOAD' -ForegroundColor Green }
@@ -567,6 +590,67 @@ if ($Files) {
             -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
         foreach ($k in 'Attached', 'Reindexed', 'Planned', 'Errors') { $counts[$k] += $run[$k] }
     }
+}
+
+# ============================================================================
+# PERSONAS
+# ============================================================================
+
+elseif ($Personas) {
+    Write-Section 'Personas'
+    if (-not $dataset.PSObject.Properties['personas'] -or @($dataset.personas).Count -eq 0) { throw 'The dataset names no personas (section "personas").' }
+    if ($OwnerIsOperator) { throw '-Personas matches users of the customer''s business unit and re-owns rows the unit''s team owns; it does not go with -OwnerIsOperator.' }
+    $owner = Resolve-OwnerTeam -Url $targetUrl -Plan (Get-DemoOwnerPlan -RegistryRow $registryRow -OwnerBusinessUnitName $OwnerBusinessUnitName -OwnerTeamName $OwnerTeamName)
+    Write-Host "Unit:        '$($owner.BusinessUnitName)', team '$($owner.TeamName)' (persona users are matched in this unit; rows this team owns can become theirs)"
+    $navRows = @(& $reader (ConvertTo-DemoQuery -Set "EntityDefinitions(LogicalName='systemuser')/ManyToOneRelationships" -Select 'ReferencingAttribute,ReferencingEntityNavigationPropertyName' -Filter "ReferencingAttribute eq 'sprk_primarycontact'"))
+    if ($navRows.Count -ne 1) { throw 'The target has no systemuser.sprk_primarycontact lookup (To Do and the Daily Briefing find the user''s contact through it). Is SpaarkeMaster current?' }
+    $userNav = "$($navRows[0].ReferencingEntityNavigationPropertyName)"
+    $users = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid,fullname,internalemailaddress,domainname,_sprk_primarycontact_value' -Filter "_businessunitid_value eq $($owner.BusinessUnitId) and isdisabled eq false and applicationid eq null"))
+    $match = Resolve-DemoPersonaUsers -Personas @($dataset.personas) -Contacts @($dataset.contacts) -Users $users -Overrides $(if ($PersonaUser) { $PersonaUser } else { @{} })
+    if ($match.Problems.Count -gt 0) {
+        foreach ($p in $match.Problems) { Write-Host "  $p" -ForegroundColor Red }
+        throw 'Fix -PersonaUser; nothing was written.'
+    }
+    foreach ($b in $match.Bindings) {
+        if ($b.Problem) { Write-Host ("  {0,-9} {1}: NOT MATCHED, {2}" -f $b.Key, $b.Name, $b.Problem) -ForegroundColor Yellow }
+        else { Write-Host ("  {0,-9} {1} -> user '{2}'" -f $b.Key, $b.Name, $b.UserName) }
+    }
+
+    # The tagged rows on the target, by dataset key (natural key match, as a load does).
+    $rowOwners = Get-DemoPersonaRowOwners -Dataset $dataset
+    foreach ($s in $skip) { if ($rowOwners.Contains($s)) { $rowOwners.Remove($s) } }
+    $rowsBySection = @{}
+    $contactIds = @{}
+    foreach ($spec in @(Get-DemoTableSpecs | Where-Object { $_.Section -in (@($rowOwners.Keys) + 'contacts') })) {
+        $tagged = @{}
+        foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $spec -ExtraColumns '_ownerid_value')) { $tagged[$r.Name.ToLowerInvariant()] = $r }
+        $rowsBySection[$spec.Section] = @{}
+        foreach ($row in @($dataset.($spec.Section))) {
+            $t = $tagged[(Get-DemoNaturalKeyValue -Spec $spec -Row $row).ToLowerInvariant()]
+            if (-not $t) { continue }
+            if ($spec.Section -eq 'contacts') { $contactIds["$($row.key)"] = $t.Id; continue }
+            $display = if ($spec.DisplayName) { "$((Get-DemoRowProperty $row 'fields')[$spec.DisplayName])" } else { $t.Name }
+            $rowsBySection[$spec.Section]["$($row.key)"] = @{ Id = $t.Id; Name = $display; OwnerId = "$($t.Raw._ownerid_value)"; EntitySet = $spec.EntitySet; Logical = $spec.Logical }
+        }
+    }
+    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -LoadOwnerId "$($owner.TeamId)")
+    foreach ($i in $personaPlan) {
+        $who = if ($i.UserName) { $i.UserName } else { "persona $($i.Persona)" }
+        $what = if ($i.Kind -eq 'Link') { "$who -> contact '$($i.Name)'" } else { "$($i.Section) '$($i.Name)' -> $who" }
+        switch ($i.Action) {
+            'Link' { Write-Host "  LINK     $what" }
+            'Assign' { Write-Host "  ASSIGN   $what" }
+            'Done' { Write-Host "  DONE     $what" -ForegroundColor DarkGray }
+            'Unbound' { if ($i.Kind -eq 'Link') { Write-Host "  SKIP     persona $($i.Persona) ($($i.Name)): $($i.Reason); its rows stay with the team" -ForegroundColor Yellow } }
+            default { Write-Host "  SKIP     $($what): $($i.Reason)" -ForegroundColor Yellow }
+        }
+    }
+    # Every write is a callback Invoke-DemoPersonas (DemoDataLib.ps1) calls only after -Approve (ShouldProcess) said yes for that item.
+    $summary['personas'] = Invoke-DemoPersonas -Items $personaPlan `
+        -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+        -Link { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "systemusers($($Item.UserId))" -Method PATCH -Body @{ "$userNav@odata.bind" = "/contacts($($Item.ContactId))" } } `
+        -Assign { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($Item.EntitySet)($($Item.RowId))" -Method PATCH -Body @{ 'ownerid@odata.bind' = "/systemusers($($Item.UserId))" } } `
+        -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
 }
 
 # ============================================================================
@@ -777,6 +861,7 @@ if ($WhatIfPreference) {
     if ($Reset) { Write-Host '  (WhatIf: WouldDelete = would be deleted; nothing was deleted.)' -ForegroundColor Yellow }
     elseif ($Redate) { Write-Host '  (Dry run: WouldShift = would be shifted; nothing was written. Add -Apply to write.)' -ForegroundColor Yellow }
     elseif ($Files) { Write-Host '  (WhatIf: Planned = would get its file or be re-indexed; no sign-in, nothing was written.)' -ForegroundColor Yellow }
+    elseif ($Personas) { Write-Host '  (WhatIf: Planned = would be linked or re-owned; nothing was written.)' -ForegroundColor Yellow }
     else { Write-Host '  (WhatIf: Planned = would be created; nothing was written.)' -ForegroundColor Yellow }
 }
 if ($Redate) {
