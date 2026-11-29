@@ -1,10 +1,14 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Logging;
+using Moq;
 using Sprk.Bff.Api.Api.Signals;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
+using IntakeBed = Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 
@@ -75,6 +79,8 @@ public sealed partial class DecisionCommitServiceTests
         // The route's own preflight (call 1) answers; the re-check inside ExecuteAsync (call 2) faults.
         executor.PreflightFaults.Enqueue(null);
         executor.PreflightFaults.Enqueue(new TimeoutException("no answer"));
+        var log = new ListLogger();
+        rig.CommitLogger = log;
         var review = IntakeReview();
 
         var result = await rig.CommitAsync(review);
@@ -84,7 +90,11 @@ public sealed partial class DecisionCommitServiceTests
         result.Resumable.Should().BeFalse();
         result.Landed.Should().BeEmpty();
         result.PossiblyLanded.Should().BeEmpty("the fault was before any write, so nothing may have been applied");
-        result.Detail.Should().NotContain("may have been applied").And.NotContain("no answer");
+        result.Detail.Should().Be(DecisionExec.CheckFaultDetail).And.NotContain("may have been applied").And.NotContain("no answer");
+        // The exception (type and stack) reaches the log, with the review id and the action: the answer carries only the fixed text.
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.EventId == DecisionCommitEvents.StepFailed
+            && e.Exception is TimeoutException && e.Message.Contains(review.ReviewId.ToString("D"), StringComparison.OrdinalIgnoreCase)
+            && e.Message.Contains("approve-intake"));
         StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
         executor.WriteCalls.Should().Be(0, "a fault in the check never reaches the write");
         AssertNoRecordAndNoSignalChange(rig, "a faulted check wrote nothing (D-17)");
@@ -165,11 +175,16 @@ public sealed partial class DecisionCommitServiceTests
         rig.RealExecutors = rig.Executors.Values.Where(e => e.Code != "add-todo").Cast<IDecisionActionExecutor>().Append(todo).ToList();
         todo.PreflightFaults.Enqueue(null);
         todo.PreflightFaults.Enqueue(new TimeoutException("no answer"));
+        var log = new ListLogger();
+        rig.CommitLogger = log;
         var review = PathBReview(inquiry: false);
 
         var failed = await rig.CommitAsync(review);
 
         failed.Status.Should().Be(DecisionCommitStatus.Failed);
+        // The stored failure's detail is read by the person with a landed revision beside it: it must not say nothing was done.
+        failed.Detail.Should().Be(DecisionExec.CheckFaultDetail).And.NotContain("nothing was done");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.EventId == DecisionCommitEvents.StepFailed && e.Exception is TimeoutException);
         failed.Landed.Select(l => l.Entity).Should().Contain("sprk_budgetrevision");
         failed.PossiblyLanded.Should().BeEmpty();
         failed.Resumable.Should().BeTrue();
@@ -181,6 +196,132 @@ public sealed partial class DecisionCommitServiceTests
         resumed.Status.Should().Be(DecisionCommitStatus.Recorded, resumed.Detail);
         rig.Log.Count(l => l == "execute:revise-budget").Should().Be(1, "what landed is never repeated");
         todo.WriteCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Task240_ACheckFaultOutcome_FromAnyExecutor_Is503_ReviewIdFree_AndItsExceptionIsLogged()
+    {
+        // The shape every executor that overrides ExecuteAsync answers (revise-budget, the messages, the inquiry): DecisionExec.CheckFault.
+        var rig = IntakeRig();
+        var log = new ListLogger();
+        rig.CommitLogger = log;
+        rig.Executors["approve-intake"].Result = DecisionExec.CheckFault("approve-intake", new TimeoutException("no answer"));
+        var review = IntakeReview();
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        result.Resumable.Should().BeFalse();
+        result.PossiblyLanded.Should().BeEmpty();
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        log.Entries.Should().ContainSingle(e => e.Exception is TimeoutException && e.Message.Contains(review.ReviewId.ToString("D"), StringComparison.OrdinalIgnoreCase));
+        AssertNoRecordAndNoSignalChange(rig, "a faulted check wrote nothing (D-17)");
+
+        rig.Executors["approve-intake"].Result = null;
+        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded);
+    }
+
+    // -- A resume whose only step is refused at execute time (the one path with landed writes and executed.Count == 1) --------
+
+    [Fact]
+    public async Task Task240_AResumeOfALandedInquiry_WhoseExecuteIsRefused_AnswersTheStatus_KeepsTheStoredFailure_AndTheUnfinishedPointer()
+    {
+        var rig = new Rig();
+        var inquiry = rig.Executors["send-budget-inquiry"];
+        inquiry.Result = InquiryFailed(DecisionSendFailure.NotSent);
+        var review = PathBReview(inquiry: true, revise: false, todo: false);
+
+        var failed = await rig.CommitAsync(review);
+        failed.Resumable.Should().BeTrue("the service request landed and the email provably did not go out");
+        failed.Landed.Should().Contain(new DecisionCommitRef("sprk_servicerequest", ServiceRequestId));
+
+        // The retry sends only (SendOnlyAsync); its own validation refuses (a nothing-written Invalid, as ToOutcome maps it).
+        inquiry.Result = DecisionActionOutcome.Refused("send-budget-inquiry", DecisionActionReasons.InvalidParameter, "The inquiry is not complete; nothing was created or sent.");
+        var refused = await rig.CommitAsync(review with { Retry = true });
+
+        refused.Status.Should().Be(DecisionCommitStatus.Refused);
+        refused.Replayed.Should().BeFalse("the retry ran");
+        StatusOf(refused).Should().Be(StatusCodes.Status422UnprocessableEntity);
+        rig.Records.Should().BeEmpty();
+        rig.SignalUpdates.Should().BeEmpty();
+        rig.Status(Primary).Should().Be(Open);
+        (await rig.Service().ReadUnfinishedAsync(Http(), Primary, CancellationToken.None)).Should().NotBeNull(
+            "the landed service request is still unrecorded, so the item stays held");
+
+        // The stored failure was put back: a repeat without Retry returns it, and runs nothing.
+        var repeat = await rig.CommitAsync(review);
+        repeat.Status.Should().Be(DecisionCommitStatus.Failed);
+        repeat.Replayed.Should().BeTrue();
+        repeat.Landed.Should().Contain(new DecisionCommitRef("sprk_servicerequest", ServiceRequestId));
+        Count(rig, "execute:send-budget-inquiry").Should().Be(2);
+
+        // A further Retry resumes with the SAME landed service request: no second one is ever created.
+        inquiry.Result = null;
+        var finished = await rig.CommitAsync(review with { Retry = true });
+
+        finished.Status.Should().Be(DecisionCommitStatus.Recorded, finished.Detail);
+        inquiry.Requests.Skip(1).Should().OnlyContain(r => r.Landed != null && r.Landed.SequenceEqual(new[] { LandedServiceRequest }));
+        rig.Records.Should().ContainSingle();
+    }
+
+    // -- The intake transitions re-run their checks inside the write (task 240 item 6) --------------------------------------
+
+    /// <summary>The route over the REAL intake executors on a service double whose checks pass: the transition's own answer is scripted.</summary>
+    private static (Rig Rig, Mock<IntakeApprovalService> Service) IntakeRouteRig()
+    {
+        var rig = IntakeRig();
+        var service = new IntakeBed().ServiceMock();
+        service.Setup(s => s.CheckAsync(It.IsAny<HttpContext>(), It.IsAny<Guid>(), It.IsAny<IntakeApprovalAction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IntakeApprovalResult(IntakeApprovalOutcome.Done));
+        rig.RealExecutors = [new ApproveIntakeExecutor(service.Object), new RejectIntakeExecutor(service.Object)];
+        return (rig, service);
+    }
+
+    [Fact]
+    public async Task Task240_AnIntakeApproval_WhoseWriteReReadFaults_Is503_NothingPossiblyWritten_AndTheReviewIdIsReusable()
+    {
+        var (rig, service) = IntakeRouteRig();
+        var calls = 0;
+        // The transition's check or its read of the approved versions faulted, before it wrote anything.
+        service.Setup(s => s.ApproveAsync(It.IsAny<HttpContext>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++calls == 1
+                ? new IntakeApprovalResult(IntakeApprovalOutcome.Unavailable, Detail: "The request could not be read right now; nothing was written.") { NothingWritten = true }
+                : new IntakeApprovalResult(IntakeApprovalOutcome.Done));
+        var review = IntakeReview();
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        result.Resumable.Should().BeFalse();
+        result.Landed.Should().BeEmpty();
+        result.PossiblyLanded.Should().BeEmpty("the fault was before the transition wrote anything");
+        result.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        AssertNoRecordAndNoSignalChange(rig, "a faulted check wrote nothing (D-17)");
+
+        var retried = await rig.CommitAsync(review);
+
+        retried.Status.Should().Be(DecisionCommitStatus.Recorded, retried.Detail);
+        retried.Replayed.Should().BeFalse("the first attempt left no stored outcome (not a 409)");
+        calls.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Task240_MustNotFire_AnIntakeApproval_WhoseWriteFaults_StaysAFailed500_NamingTheRequestAsPossiblyWritten()
+    {
+        var (rig, service) = IntakeRouteRig();
+        service.Setup(s => s.ApproveAsync(It.IsAny<HttpContext>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IntakeApprovalResult(IntakeApprovalOutcome.Unavailable, Detail: "The approval could not be saved right now; try again."));
+
+        var result = await rig.CommitAsync(IntakeReview());
+
+        result.Status.Should().Be(DecisionCommitStatus.Failed);
+        result.PossiblyLanded.Should().ContainSingle().Which.Id.Should().Be(IntakeRequest);
+        result.Resumable.Should().BeFalse();
+        StatusOf(result).Should().Be(StatusCodes.Status500InternalServerError);
+        AssertNoRecordAndNoSignalChange(rig, "no Decision Record on a failed review (D-17)");
     }
 
     /// <summary>A real <see cref="DecisionExecutorBase"/>: <see cref="DecisionExecutorBase.ExecuteAsync"/> re-runs its preflight, which

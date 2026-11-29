@@ -118,6 +118,10 @@ public sealed record DecisionActionOutcome(
     /// <see cref="DecisionActionStatus.Failed"/>.</summary>
     public IReadOnlyList<DecisionRecordRef> PossiblyWritten => PossiblyWrittenRecords ?? [];
 
+    /// <summary>Task 240: the exception behind a refusal that could not be answered (<see cref="DecisionExec.CheckFault"/>), carried to the
+    /// commit route for its log only. Never mapped to a result: its text can carry record content.</summary>
+    internal Exception? Fault { get; init; }
+
     public static DecisionActionOutcome Done(string code, params DecisionRecordRef[] written) =>
         new(code, DecisionActionStatus.Done, written);
 
@@ -225,6 +229,19 @@ internal static class DecisionExec
     internal const string WorkAssignmentSet = "sprk_workassignments";
     internal const string ContactSet = "contacts";
     internal const string EventTypeRefSet = EventTypeRef.EntitySet;
+
+    /// <summary>Task 240: what a step answers when its own check could not be run (a read faulted or timed out). Step-scoped: when an
+    /// earlier step already landed, this text is also the stored failure's detail, so it never says "nothing was done".</summary>
+    internal const string CheckFaultDetail = "This action could not be checked right now, so it was not carried out.";
+
+    /// <summary>
+    /// Task 240: an executor's own pre-write check threw (a read timed out or faulted). Nothing was written by this step, so it is a
+    /// refusal that could not be answered (<see cref="DecisionCommitReasons.StepFailed"/>, which the commit route answers 503 like a
+    /// faulted route preflight), not a Failed step that "may have been applied". The exception rides to the route for its log.
+    /// Use ONLY around the check phase of an executor, never around a write.
+    /// </summary>
+    internal static DecisionActionOutcome CheckFault(string code, Exception ex) =>
+        DecisionActionOutcome.Refused(code, DecisionCommitReasons.StepFailed, CheckFaultDetail) with { Fault = ex };
 
     /// <summary>The Task row of <c>sprk_eventtype_ref</c> (task 159, D-178). Since spaarke-SPA-external-access-platform-r4 task
     /// 008 (uac-r2 review B) this is <see cref="EventTypeRef.TaskId"/>, the ONE definition Signals and the external event create
@@ -390,9 +407,8 @@ public abstract class DecisionExecutorBase : IDecisionActionExecutor
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Task 240: no write has happened yet, so nothing "may have been applied": the check could not be answered, and the
-            // route answers it as it answers a faulted preflight (503, nothing written, the review id free). The exception is not
-            // reported: its text can carry record content.
-            return Refuse(DecisionCommitReasons.StepFailed, "The action could not be checked right now; nothing was done.");
+            // route answers it as it answers a faulted preflight (503, nothing written, the review id free).
+            return DecisionExec.CheckFault(Code, ex);
         }
 
         if (refusal is not null)
@@ -474,7 +490,18 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var (refusal, plan) = await PlanAsync(request, ct).ConfigureAwait(false);
+        DecisionActionOutcome? refusal;
+        Plan? plan;
+        try
+        {
+            (refusal, plan) = await PlanAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: the plan is the check phase (reads only); a fault here is before any write.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         if (refusal is not null || plan is null)
             return refusal ?? DecisionActionOutcome.Refused(Code, DecisionActionReasons.InvalidParameter, "The revision could not be planned.");
 
@@ -841,6 +868,9 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
         IntakeApprovalOutcome.NotFound or IntakeApprovalOutcome.Forbidden =>
             Refuse(DecisionActionReasons.NotAuthorized, "You cannot decide this request."),
         IntakeApprovalOutcome.Disabled => Refuse(DecisionActionReasons.Disabled, result.Detail ?? "Approval is switched off right now."),
+        // Task 240: the service's own re-check (or its read of the approved versions) faulted before it wrote anything: not a write
+        // fault. A refusal that could not be answered, like a faulted preflight (503, the review id free); the service logged the fault.
+        IntakeApprovalOutcome.Unavailable when result.NothingWritten => Refuse(DecisionCommitReasons.StepFailed, DecisionExec.CheckFaultDetail),
         // At write time a fault (a timeout included) may have landed after the commit: the request is named as possibly written, and a
         // retry of the review re-reads and finds the decision recorded, or records it.
         IntakeApprovalOutcome.Unavailable => DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed,
@@ -1175,7 +1205,18 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var (refusal, send) = await PrepareAsync(request, ct).ConfigureAwait(false);
+        DecisionActionOutcome? refusal;
+        SendCommunicationRequest? send;
+        try
+        {
+            (refusal, send) = await PrepareAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: the preparation is the check phase (reads only, before the send); a fault here sent nothing.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         if (refusal is not null || send is null)
             return refusal ?? DecisionActionOutcome.Refused(Code, DecisionActionReasons.InvalidParameter, "The message could not be prepared.");
 
@@ -1708,7 +1749,15 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         if (LandedServiceRequest(request) is { } landed)
             return ToOutcome(await _inquiry.SendOnlyAsync(inquiry, landed, ct).ConfigureAwait(false), _logger);
 
-        return ToOutcome(await _inquiry.ExecuteAsync(inquiry, ct).ConfigureAwait(false), _logger);
+        try
+        {
+            return ToOutcome(await _inquiry.ExecuteAsync(inquiry, ct).ConfigureAwait(false), _logger);
+        }
+        catch (InquiryCheckFaultException ex)
+        {
+            // Task 240: only the inquiry's read of the matter's record type, before the service request is created, throws this.
+            return DecisionExec.CheckFault(Code, ex.InnerException ?? ex);
+        }
     }
 
     /// <summary>D-223: the service request an earlier attempt of this step created, from the route's stored step; null otherwise.</summary>

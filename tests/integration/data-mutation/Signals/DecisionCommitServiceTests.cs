@@ -3076,16 +3076,18 @@ public sealed partial class DecisionCommitServiceTests
         // Adversarial review F (pass 2): Bob's mark-complete failed transiently and is stored resumable; a manager then reassigns the
         // To Do to Alice, outside the decision. Bob's Retry must not complete Alice's item as Bob.
         var rig = new Rig();
-        rig.AddSignal(DoSignal, DecisionLane.Do, Matter, DoVersion, subjectEntity: "sprk_todo", subjectId: ItemTodo);
-        rig.Executors["mark-complete"].Result = DecisionActionOutcome.Refused("mark-complete", DecisionActionReasons.WriteFailed, "no");
-        var review = MarkComplete();
+        rig.AddSignal(DoSignal, DecisionLane.Do, Matter, ReminderVersion, subjectEntity: "sprk_todo", subjectId: ItemTodo);
+        // Task 240: a refusal that is a review's ONLY step now answers its status and stores nothing, so a stored resumable failure needs
+        // a step that ran before the refused one: mark-complete is Done, then the reminder is refused.
+        rig.Executors["send-reminder"].Result = DecisionActionOutcome.Refused("send-reminder", DecisionActionReasons.WriteFailed, "no");
+        var review = new DecisionReview { ReviewId = Guid.NewGuid(), Confirmed = true, Actions = [Take("mark-complete"), Take("send-reminder", ReminderValues)] };
         var failed = await rig.CommitAsync(review, DoSignal);
         failed.Status.Should().Be(DecisionCommitStatus.Failed, failed.Detail);
         failed.Resumable.Should().BeTrue();
         failed.Steps.Should().NotContain(s => s.Code == "reassign", "no reassign of this review landed: the item moved outside the decision");
         var writes = rig.Writes.ToList();
         rig.CallerNotMine.Add(ItemTodo);
-        rig.Executors["mark-complete"].Result = null;
+        rig.Executors["send-reminder"].Result = null;
 
         var retried = await rig.CommitAsync(review with { Retry = true }, DoSignal);
 
@@ -3684,7 +3686,12 @@ public sealed partial class DecisionCommitServiceTests
     {
         var rig = new Rig { ActiveBudgets = 0 };
         rig.Executors["add-todo"].Result = DecisionActionOutcome.Refused("add-todo", DecisionActionReasons.WriteFailed, "no");
-        var review = CreateBudgetReview(create: false) with { NextSteps = [new DecisionReviewNextStep { Code = "add-todo", Values = TodoValues }] };
+        // Task 240: the approval (record-only, Done) runs before the To Do is refused; a lone refused step is no stored failure any more.
+        var review = CreateBudgetReview(create: false) with
+        {
+            Actions = [Skip("send-budget-inquiry"), Skip("create-budget"), Take("approve-variance", ApproveValues)],
+            NextSteps = [new DecisionReviewNextStep { Code = "add-todo", Values = TodoValues }],
+        };
 
         var failed = await rig.CommitAsync(review);
         failed.Resumable.Should().BeTrue(failed.Detail);
@@ -3934,8 +3941,9 @@ public sealed partial class DecisionCommitServiceTests
         // Task 191 fix round 1 (D-222): the window bounds a resume whose first attempt landed NOTHING. One whose writes landed is an
         // unfinished review and keeps its start (AnUnfinishedReview_FinishedAfterThePlanReadWindow_StillReclosesTheSignalTheTriggerClosed_Acted).
         var rig = new Rig();
-        rig.Executors["revise-budget"].Result = DecisionActionOutcome.Refused("revise-budget", DecisionActionReasons.WriteFailed, "no");
-        var review = PathBReview(inquiry: false);
+        // Task 240: the approval (record-only, Done, writes nothing) runs first, so the To Do's refusal is a stored failure that landed nothing.
+        rig.Executors["add-todo"].Result = DecisionActionOutcome.Refused("add-todo", DecisionActionReasons.WriteFailed, "no");
+        var review = PathBReview(inquiry: false, revise: false, approve: true);
         var first = await rig.CommitAsync(review);
         first.Resumable.Should().BeTrue(); // the review started at Now
         first.Landed.Should().BeEmpty();
@@ -3946,7 +3954,7 @@ public sealed partial class DecisionCommitServiceTests
         rig.Signals[Primary]["sprk_resolvedon"] = Now.UtcDateTime.AddMinutes(30);
         rig.Versions[Primary]++;
         rig.Clock.Advance(TimeSpan.FromHours(5));
-        rig.Executors["revise-budget"].Result = null;
+        rig.Executors["add-todo"].Result = null;
 
         var retried = await rig.CommitAsync(review with { Retry = true });
 

@@ -189,6 +189,12 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
 internal sealed class InquiryEmailNotSentException(Exception inner)
     : Exception("The inquiry email was not handed to the communication core.", inner);
 
+/// <summary>Task 240: the inquiry's read of the matter's record type threw in <see cref="BudgetInquiryExecutor.ExecuteAsync"/>, before the
+/// service request was created, so nothing was written. <see cref="DecisionActionExecutors"/>' inquiry executor answers it as a check that
+/// could not be run; the cause is the inner exception.</summary>
+internal sealed class InquiryCheckFaultException(Exception inner)
+    : Exception("The inquiry could not be checked before it was created.", inner);
+
 /// <summary>
 /// The Inquiry (spec FR-36; task 070): creates a <c>sprk_servicerequest</c> with direction Outbound AS THE CALLER and
 /// sends the inquiry email. Called by the decision commit route as its LAST external step; it writes no Decision Record
@@ -327,7 +333,17 @@ public sealed class BudgetInquiryExecutor(
         if (Validate(request) is { } invalid)
             return invalid;
 
-        var typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        (Guid TypeId, BudgetInquiryResult? Refusal) typed;
+        try
+        {
+            typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: a read, before the create: nothing is written. Marked so the action executor can tell it from a fault in the create.
+            throw new InquiryCheckFaultException(ex);
+        }
+
         if (typed.Refusal is not null)
             return typed.Refusal;
 

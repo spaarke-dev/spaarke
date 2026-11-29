@@ -57,6 +57,9 @@ public class DecisionActionExecutorsTests
         public int PatchStatus { get; set; } = 204;
         public Exception? PatchThrows { get; set; }
 
+        /// <summary>Task 240: every GET throws this (a read that timed out or faulted).</summary>
+        public Exception? GetThrows { get; set; }
+
         public FakeUserClient OnGet(string prefix, object body)
         {
             _gets.Add((prefix, DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(body))));
@@ -66,6 +69,7 @@ public class DecisionActionExecutorsTests
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Gets.Add(relativePath);
+            if (GetThrows is not null) throw GetThrows;
             var hit = _gets.FirstOrDefault(g => relativePath.StartsWith(g.Prefix, StringComparison.Ordinal));
             return Task.FromResult(hit.Prefix is null ? DataverseUserResponse.Fail(404, "not_found", "no") : hit.Response);
         }
@@ -2407,5 +2411,111 @@ public class DecisionActionExecutorsTests
         var act = () => new ReviseBudgetExecutor(Probe(CanWrite).Object, BudgetUser(MatterId), writer.Build(), Owner().Object,
             new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance).ExecuteAsync(Request(ReviseParams()), cts.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Task 240: a read that throws in an executor's own pre-write check is a refusal that could not be answered (503 StepFailed
+    // at the commit route), never a thrown exception the route would report as "may have been applied". Only the check phase:
+    // a fault in the write stays Failed (the tests above).
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static void AssertCheckCouldNotBeRun(DecisionActionOutcome outcome, string code)
+    {
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.Code.Should().Be(code);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty("the fault was before any write");
+        outcome.Fault.Should().BeOfType<TimeoutException>("the route logs the exception");
+    }
+
+    [Fact]
+    public async Task ReviseBudget_AReadThatThrowsInThePlan_IsACheckThatCouldNotBeRun_NothingWritten()
+    {
+        var user = BudgetUser(MatterId);
+        user.GetThrows = new TimeoutException("no answer");
+        var writer = new WriterHarness();
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, writer.Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var outcome = await executor.ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "revise-budget");
+        writer.Attempted.Should().BeEmpty();
+        user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReviseBudget_AWriteThatTimesOut_StaysFailed_MustNotFire()
+    {
+        var user = BudgetUser(MatterId);
+        var writer = new WriterHarness { ThrowWith = new TimeoutException("no answer") };
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, writer.Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var outcome = await executor.ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReviseBudget_ACallerCancelledPlanRead_IsNeverSwallowed()
+    {
+        using var cts = new CancellationTokenSource();
+        var user = BudgetUser(MatterId);
+        user.GetThrows = new OperationCanceledException(cts.Token);
+        cts.Cancel();
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, new WriterHarness().Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var act = () => executor.ExecuteAsync(Request(ReviseParams()), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task SendReminder_AReadThatThrowsInThePreparation_IsACheckThatCouldNotBeRun_NothingSent()
+    {
+        var user = new FakeUserClient { GetThrows = new TimeoutException("no answer") };
+        var sent = new List<SendCommunicationRequest>();
+        var cores = SendingCores(sent);
+        var executor = new SendReminderExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object);
+
+        // No recipient typed, so the preparation reads the subject's law firm.
+        var outcome = await executor.ExecuteAsync(Request(Message(null), WorkAssignmentItem), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "send-reminder");
+        sent.Should().BeEmpty("a fault before the send sends nothing");
+    }
+
+    [Fact]
+    public async Task SendEmail_ASendThatThrows_StaysFailedAndMayHaveBeenSent_MustNotFire()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.SendCommunicationAsync(It.IsAny<HttpContext>(), It.IsAny<SendCommunicationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+        var executor = new SendEmailExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, new FakeUserClient(), cores.Object);
+
+        var outcome = await executor.ExecuteAsync(Request(Message("counsel@firm.example"), WorkAssignmentItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task BudgetInquiry_TheMatterTypeReadThrowing_IsACheckThatCouldNotBeRun_NoServiceRequestCreated()
+    {
+        var user = new FakeUserClient { GetThrows = new TimeoutException("no answer") };
+        var inquiry = new BudgetInquiryExecutor(user, Owner().Object, new InquiryEmailSender(null!, new HttpContextAccessor()),
+            new HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
+        var parameters = new Dictionary<string, string?> { ["to"] = "billing@firm.example", ["subject"] = "Budget", ["body"] = "Please confirm" };
+
+        var outcome = await new BudgetInquiryActionExecutor(inquiry).ExecuteAsync(Request(parameters), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, BudgetInquiryExecutor.ActionCode);
+        user.Gets.Should().ContainSingle("the matter's record type was the read that faulted, before any create");
     }
 }

@@ -1510,20 +1510,19 @@ public sealed class DecisionCommitService
                 // the check could not be answered) before anything was written, and no step ran before it. That is the preflight's
                 // refusal arriving late: the same answer, nothing stored, so the review id is free for a fresh attempt (a Failed outcome
                 // here would be stored, and a repeat would only get that failure back). A refusal after an earlier step ran, or one that
-                // names a record, is not this case: it keeps the Failed outcome below. Nor is a refusal that names the WRITE
-                // (write_failed): that is a clean failure of the write phase, which stays a resumable Failed.
+                // names a record, is not this case: it keeps the Failed outcome below. Every executor that writes reports a failed
+                // write as Failed, never Refused, so a Refused first step has written nothing.
                 if (outcome is { Status: DecisionActionStatus.Refused, Written.Count: 0, PossiblyWritten.Count: 0 }
-                    && outcome.ReasonCode != DecisionActionReasons.WriteFailed
                     && executed.Count == 1)
                 {
-                    _logger.LogWarning(DecisionCommitEvents.StepFailed,
+                    _logger.LogWarning(DecisionCommitEvents.StepFailed, outcome.Fault,
                         "Decision commit: step {Phase} ({Code}) was refused at execute time for review {ReviewId}: {ReasonCode}. Nothing was written; the review id is free.",
                         step.Phase, step.Def.Code, reviewId, outcome.ReasonCode);
                     return RefusalResult(reviewId, step.Def.Code, outcome);
                 }
 
                 var failed = Failure(reviewId, step, outcome, executed, p);
-                _logger.LogError(DecisionCommitEvents.StepFailed,
+                _logger.LogError(DecisionCommitEvents.StepFailed, outcome.Fault,
                     "Decision commit: step {Phase} ({Code}) {Status} for review {ReviewId}: {ReasonCode}. No record written; {Landed} write(s) landed.",
                     step.Phase, step.Def.Code, outcome.Status, reviewId, outcome.ReasonCode, failed.Landed.Count);
                 OntologyWriterTelemetry.RecordFailure("decision_commit_step_failed");
