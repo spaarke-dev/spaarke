@@ -80,7 +80,7 @@ export const RECORD_PAGE_SIZE = 200;
 const FINANCE = '/api/finance';
 
 /** The three core-record kinds: Dataverse entity, route segment, firms-route type name and the columns read for the picker. */
-const CORE_KINDS: Readonly<
+export const CORE_KINDS: Readonly<
   Record<
     InvoiceCoreRecordKind,
     { entity: string; segment: string; routeType: string; id: string; name: string; number: string }
@@ -99,8 +99,8 @@ const CORE_KINDS: Readonly<
     segment: 'projects',
     routeType: 'Project',
     id: 'sprk_projectid',
-    name: 'sprk_name',
-    number: 'sprk_referencenumber',
+    name: 'sprk_projectname',
+    number: 'sprk_projectnumber',
   },
   workassignment: {
     entity: 'sprk_workassignment',
