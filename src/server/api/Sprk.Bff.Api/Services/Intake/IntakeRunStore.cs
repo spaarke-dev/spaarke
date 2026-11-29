@@ -700,6 +700,15 @@ public class IntakeRunStore
     /// <c>signal-eval-intake-needs-triage-{request}-{run}</c>). Shared by the orchestrator's triage step and the engine-fail path, so the
     /// item is raised the same way from both and never waits for the nightly pass.
     /// </summary>
+    /// <remarks>
+    /// <para><b>The stage is written once per run (task 016 review finding 3).</b> After the stage write the run records the
+    /// <see cref="TriageStagedMarker"/> marker; a later pass of the same run (a retry, a re-drive after the run was held, a redelivered
+    /// engine completion) finds it and does NOT write the stage again, it only re-sends the trigger (the same key). A stage check alone
+    /// cannot tell these apart: In review is the stage both before triage and after <c>complete-triage</c>, so a re-drive that arrived
+    /// after someone completed the triage would put the request back in Needs triage and raise a second Work Item. A crash between the
+    /// stage write and the marker leaves no marker, so the next pass writes the stage again (the same value: nobody can have completed a
+    /// triage whose item was never raised).</para>
+    /// </remarks>
     /// <returns>
     /// False when the trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> never throws and answers false): the
     /// caller treats that as a retryable failure and never ends the run without its trigger. The stage write is idempotent and the
@@ -707,9 +716,21 @@ public class IntakeRunStore
     /// </returns>
     public virtual async Task<bool> RaiseNeedsTriageAsync(Guid requestId, Guid runId, string? correlationId, CancellationToken ct)
     {
-        await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false);
+        var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
+        if (run?.State.Markers.ContainsKey(TriageStagedMarker) == true)
+        {
+            _logger.LogInformation("Intake run {RunId}: its triage stage was already written; only the trigger is sent again", runId);
+        }
+        else if (await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false))
+        {
+            await MarkContinuationEnqueuedAsync(runId, TriageStagedMarker, $"intake-triage-staged:{runId:N}", ct).ConfigureAwait(false);
+        }
+
         return await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The run state marker written once its request's stage was moved to Needs triage (<see cref="RaiseNeedsTriageAsync"/>).</summary>
+    internal const string TriageStagedMarker = "triage-staged";
 
     /// <summary>
     /// The second half of a <see cref="IntakeExternalStopKind.Fail"/>, after the fence write held the run: the request moves to Needs
@@ -760,7 +781,8 @@ public class IntakeRunStore
     /// <summary>
     /// Records that the continuation of an engine completion was enqueued (<paramref name="marker"/> → <paramref name="key"/>), so a
     /// duplicate of that completion enqueues nothing. Written after the send: a failure here costs one extra, harmless
-    /// <c>IntakeRun</c> job on the duplicate, never a lost one.
+    /// <c>IntakeRun</c> job on the duplicate, never a lost one. Also the triage step's post-stage marker
+    /// (<see cref="TriageStagedMarker"/>): one marker, written once, on a run that is not terminal.
     /// </summary>
     public virtual async Task MarkContinuationEnqueuedAsync(Guid runId, string marker, string key, CancellationToken ct)
     {
@@ -914,34 +936,41 @@ public class IntakeRunStore
     }
 
     /// <summary>
-    /// Task 016: the triage write (<c>complete-triage</c>): the request's stage from Needs triage to In review, ONE update conditional on the
-    /// row version the checks read (<paramref name="request"/>), so a stage, claimer or owner that changed in between refuses
-    /// (<see cref="IntakeApprovalWriteResult.Changed"/>) and nothing is written. Only the stage column is written; the claimer stays (the
-    /// person who triaged it). A request that is not in Needs triage, or a missing version, is never written.
+    /// Task 016: the triage write (<c>complete-triage</c>): the request's stage from Needs triage to In review AND the
+    /// <see cref="TriageCompletedMarker"/> (<paramref name="reviewKey"/>, the review that completed it) on its current run, in ONE transaction
+    /// conditional on both rows as the checks read them (see <see cref="RecordApprovalAsync"/>), so a stage, claimer or owner that changed
+    /// in between refuses (<see cref="IntakeApprovalWriteResult.Changed"/>) and nothing is written. On the request only the stage column is
+    /// written; the claimer stays (the person who triaged it). The stamp is what lets a retry of the same review tell that its own write
+    /// landed (task 016 review finding 1). A request that is not in Needs triage, a run that is not its current one, or a missing version
+    /// is never written.
     /// </summary>
-    public virtual async Task<IntakeApprovalWriteResult> CompleteTriageAsync(IntakeApprovalRequestSnapshot request, CancellationToken ct)
+    public virtual async Task<IntakeApprovalWriteResult> CompleteTriageAsync(
+        IntakeApprovalRequestSnapshot request, IntakeRunSnapshot run, string reviewKey, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(request.RowVersion) || request.IntakeStage != IntakeRequestStages.NeedsTriage)
+        ArgumentException.ThrowIfNullOrWhiteSpace(reviewKey);
+        if (string.IsNullOrEmpty(request.RowVersion) || request.IntakeStage != IntakeRequestStages.NeedsTriage
+            || run.RowVersion is null || request.CurrentRunId != run.RunId)
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
 
+        var state = run.State;
+        state.Markers[TriageCompletedMarker] = reviewKey;
         try
         {
-            await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, request.RequestId, request.RowVersion,
-                new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) }, ct).ConfigureAwait(false);
-            return IntakeApprovalWriteResult.Written;
-        }
-        catch (Exception ex) when (ex is System.Data.DBConcurrencyException
-            || (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRowVersionMismatch(ex)))
-        {
-            return IntakeApprovalWriteResult.Changed;
+            return await WriteDecisionAsync(
+                run, new Dictionary<string, object> { [RunState] = Serialize(state) },
+                request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) },
+                ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
     }
+
+    /// <summary>The run state marker of a completed triage: the key of the review that completed it (<see cref="CompleteTriageAsync"/>).</summary>
+    internal const string TriageCompletedMarker = "triage-completed";
 
     /// <summary>
     /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction

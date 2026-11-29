@@ -171,6 +171,79 @@ public sealed class IntakeTriageStepTests
         bed.ClassifyCalls.Should().Be(1, "the stored classification is never computed again");
     }
 
+    // ── Review finding 3: a re-drive never undoes a completed triage ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ARedriveAfterTheTriageWasCompleted_LeavesTheStageInReview_AndOnlyResendsTheSameTrigger()
+    {
+        var approvals = new IntakeApprovalTestBed();
+        var bed = approvals.Run;
+        approvals.SetRequestColumn(IntakeRunStore.RequestType, new OptionSetValue(100000002)); // no harness: triaged
+        bed.Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var runId = await bed.CreateRunAsync();
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId, deliveryCount: 5), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.Run(runId).State.Markers.Should().ContainKey(IntakeRunStore.TriageStagedMarker, "the stage write is recorded on the run");
+
+        // Before the administrator re-drives the held run, the item is raised (the nightly pass) and the claimer completes the triage.
+        approvals.SetClaimer(IntakeApprovalTestBed.Alice.ContactId);
+        (await approvals.Service().CompleteTriageAsync(IntakeApprovalTestBed.Http(IntakeApprovalTestBed.Alice), IntakeRunTestBed.RequestId, Guid.NewGuid(), CancellationToken.None))
+            .Outcome.Should().Be(IntakeApprovalOutcome.Done);
+        bed.RequestStage().Should().Be(IntakeRequestStages.InReview);
+
+        bed.Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) => bed.Triggers.Add((kind, entity, subject, source)))
+            .ReturnsAsync(true);
+        var writes = bed.Dataverse.Writes.Count;
+        var redriven = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        redriven.Status.Should().Be(JobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.InReview,
+            "the completed triage stands: the request is not put back in Needs triage, so the evaluation raises no second item");
+        approvals.WritesSince(writes).Should().NotContain(w => w.Entity == IntakeRunStore.RequestEntity, "the stage is not written again");
+        bed.Triggers.Should().ContainSingle().Which.Should().Be(
+            (SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId, runId), "the same key is sent again");
+        bed.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Completed);
+    }
+
+    [Fact]
+    public async Task RaiseNeedsTriage_ASecondPassOfTheSameRun_AfterTheTriageWasCompleted_WritesNoStage_TheEngineFailPathToo()
+    {
+        // RaiseNeedsTriageAsync is shared by the triage step and the engine-fail path (IntakeRunStore.FailFencedRunAsync), so the
+        // marker guards both: a redelivered engine failure after the triage was completed is the same second pass.
+        var approvals = await new IntakeApprovalTestBed().NeedsTriageAsync();
+        approvals.SetClaimer(IntakeApprovalTestBed.Alice.ContactId);
+        (await approvals.Service().CompleteTriageAsync(IntakeApprovalTestBed.Http(IntakeApprovalTestBed.Alice), IntakeRunTestBed.RequestId, Guid.NewGuid(), CancellationToken.None))
+            .Outcome.Should().Be(IntakeApprovalOutcome.Done);
+        approvals.Run.Triggers.Clear();
+        var writes = approvals.Run.Dataverse.Writes.Count;
+
+        var queued = await approvals.Run.Store.RaiseNeedsTriageAsync(IntakeRunTestBed.RequestId, approvals.RunId, null, CancellationToken.None);
+
+        queued.Should().BeTrue();
+        approvals.Run.RequestStage().Should().Be(IntakeRequestStages.InReview);
+        approvals.WritesSince(writes).Should().BeEmpty("neither the stage nor the marker is written again");
+        approvals.Run.Triggers.Should().ContainSingle().Which.SourceId.Should().Be(approvals.RunId);
+    }
+
+    [Fact]
+    public async Task MustNotFire_RaiseNeedsTriage_OnARunThatNeverStagedIt_WritesTheStage_AndRecordsTheMarker()
+    {
+        var bed = Bed(100000002, 0.93, true);
+        var runId = await bed.CreateRunAsync();
+        // The run received the request (it is the request's current run), as the orchestrator's Receive step leaves it.
+        (await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, CancellationToken.None))
+            .Should().BeTrue();
+        bed.Run(runId).State.Markers.Should().NotContainKey(IntakeRunStore.TriageStagedMarker);
+
+        (await bed.Store.RaiseNeedsTriageAsync(IntakeRunTestBed.RequestId, runId, null, CancellationToken.None)).Should().BeTrue();
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.Run(runId).State.Markers[IntakeRunStore.TriageStagedMarker].Should().Be($"intake-triage-staged:{runId:N}");
+    }
+
     [Theory]
     [InlineData(0.95, 0.93, true)] // a configured stricter threshold triages a 0.93
     [InlineData(0.90, 0.93, false)]

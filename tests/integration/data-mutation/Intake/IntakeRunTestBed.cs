@@ -402,6 +402,12 @@ internal sealed class InMemoryDataverse
                         Apply(update.Target.LogicalName, update.Target.Id, expectedVersion: null,
                             update.Target.Attributes.ToDictionary(a => a.Key, a => a.Value ?? (object)DBNull.Value));
                     }
+
+                    // Task 016 review: the transaction committed, then the answer was lost (a timeout after the commit).
+                    if (TransactionFaultAfterCommit is { } late && late() is { } lost)
+                    {
+                        throw lost;
+                    }
                 }
 
                 return Task.CompletedTask;
@@ -471,6 +477,9 @@ internal sealed class InMemoryDataverse
 
     /// <summary>When set and it returns an exception, the next transaction throws it and applies nothing (a fault, or a timeout).</summary>
     public Func<Exception?>? TransactionFault { get; set; }
+
+    /// <summary>When set and it returns an exception, the next transaction is APPLIED and then throws it (a timeout after the commit).</summary>
+    public Func<Exception?>? TransactionFaultAfterCommit { get; set; }
 
     /// <summary>Arms a crash: the first run write that turns <paramref name="condition"/> true is applied, then throws.</summary>
     public void CrashAfter(Func<IntakeRunState, bool> condition) => _crash = condition;

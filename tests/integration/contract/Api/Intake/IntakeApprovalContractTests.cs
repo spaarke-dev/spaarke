@@ -171,6 +171,23 @@ public sealed class IntakeApprovalContractTests
 
         status.Should().Be(HttpStatusCode.Conflict);
         body!["reasonCode"]!.GetValue<string>().Should().Be(IntakeApprovalEndpoints.WrongStateCode);
+        body["detail"]!.GetValue<string>().Should().Be("The request is not waiting for approval or triage.");
+    }
+
+    [Fact]
+    public async Task Claim_ATriageRequestNoLongerInNeedsTriage_Is409WrongState_WithTheNeutralFixedText()
+    {
+        // Task 016 review finding 4: the route claims a triage too, so its wrong-state text never says "approval" alone.
+        var bed = await new IntakeApprovalTestBed().NeedsTriageAsync();
+        bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, new OptionSetValue(IntakeRequestStages.InReview));
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var (status, body) = await ClaimAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["reasonCode"]!.GetValue<string>().Should().Be(IntakeApprovalEndpoints.WrongStateCode);
+        body["detail"]!.GetValue<string>().Should().Be("The request is not waiting for approval or triage.");
+        bed.WritesSince(before).Should().BeEmpty();
     }
 
     [Fact]

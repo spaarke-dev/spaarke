@@ -643,11 +643,14 @@ public sealed class IntakeEngineDispatchSeamTests
         await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
 
         var writes = bed.Run.Dataverse.Writes.Skip(before).ToList();
-        writes.Select(w => w.Entity).Should().Equal(IntakeRunStore.RunEntity, IntakeRunStore.RequestEntity, IntakeRunStore.RunEntity);
+        writes.Select(w => w.Entity).Should().Equal(IntakeRunStore.RunEntity, IntakeRunStore.RequestEntity, IntakeRunStore.RunEntity, IntakeRunStore.RunEntity);
         writes[0].Fields.Should().NotContainKey(IntakeRunStore.RunStatus, "the first run write is the fence, not the terminal status");
         IntakeRunState.Parse((string?)writes[0].Fields[IntakeRunStore.RunState]).Held!.Code.Should().Be(IntakeEngineCodes.InputInvalid);
         ((OptionSetValue)writes[1].Fields[IntakeRunStore.RequestIntakeStage]!).Value.Should().Be(IntakeRequestStages.NeedsTriage);
-        ((OptionSetValue)writes[2].Fields[IntakeRunStore.RunStatus]!).Value.Should().Be((int)ProcessingJobStatus.Failed, "the terminal status is the LAST write");
+        // Task 016 review finding 3: the stage write is recorded on the run, so a redelivered failure never writes the stage again.
+        writes[2].Fields.Keys.Should().Equal(IntakeRunStore.RunState);
+        IntakeRunState.Parse((string?)writes[2].Fields[IntakeRunStore.RunState]).Markers.Should().ContainKey(IntakeRunStore.TriageStagedMarker);
+        ((OptionSetValue)writes[3].Fields[IntakeRunStore.RunStatus]!).Value.Should().Be((int)ProcessingJobStatus.Failed, "the terminal status is the LAST write");
         bed.Run.Run(runId).State.Held.Should().BeNull("a failed run is not also held");
     }
 

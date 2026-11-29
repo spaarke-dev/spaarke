@@ -1395,7 +1395,7 @@ public sealed class DecisionCommitService
             DecisionActionOutcome? refused;
             try
             {
-                refused = await executor.PreflightAsync(Request(http, p, step, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
+                refused = await executor.PreflightAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1503,7 +1503,7 @@ public sealed class DecisionCommitService
             accessWindow.BeginStep(executor);
             try
             {
-                outcome = await executor.ExecuteAsync(Request(http, p, step, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
+                outcome = await executor.ExecuteAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -2470,14 +2470,16 @@ public sealed class DecisionCommitService
 
     // ── Steps and the record ─────────────────────────────────────────────────────────────────────────────────────────
 
-    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, IReadOnlyList<DecisionRecordRef>? landed = null) =>
+    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, Guid reviewId, IReadOnlyList<DecisionRecordRef>? landed = null) =>
         new(http,
             p.Primary.Id,
             p.Primary.SubjectEntity is { Length: > 0 } entity && p.Primary.SubjectId is { } id ? new DecisionRecordRef(entity, id) : null,
             p.Core,
             p.MatterId,
             step.Values,
-            landed);
+            landed,
+            // spaarke-intake-pipeline-r1 task 016 review: the review's identity, so complete-triage can tell a retry of its own step.
+            reviewId);
 
     /// <summary>Step status for an inquiry the person chose to record without sending (D-223). Carried forward like Done.</summary>
     internal const string NotSentByChoiceStatus = "NotSentByChoice";

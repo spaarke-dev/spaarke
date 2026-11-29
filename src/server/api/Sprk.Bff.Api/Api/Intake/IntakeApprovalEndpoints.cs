@@ -41,6 +41,9 @@ public static class IntakeApprovalEndpoints
     /// <summary>The fixed 404 detail: the same for every record-check failure.</summary>
     internal const string NotFoundDetail = "The requested record was not found.";
 
+    /// <summary>The fixed 409 detail of a request in the wrong state, for an approval claim and a triage claim alike.</summary>
+    internal const string WrongStateDetail = "The request is not waiting for approval or triage.";
+
     public static void MapIntakeApprovalEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/v1/intake/requests")
@@ -78,7 +81,8 @@ public static class IntakeApprovalEndpoints
         IntakeApprovalOutcome.Forbidden => Problem(httpContext, StatusCodes.Status403Forbidden, "Forbidden", ForbiddenCode, "You cannot claim or decide this request."),
         IntakeApprovalOutcome.Disabled => Problem(httpContext, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", DisabledCode, "Approval of this request is switched off right now. Try again later."),
         IntakeApprovalOutcome.AlreadyClaimed => Problem(httpContext, StatusCodes.Status409Conflict, "Conflict", AlreadyClaimedCode, "Someone else has claimed this request."),
-        IntakeApprovalOutcome.WrongState => Problem(httpContext, StatusCodes.Status409Conflict, "Conflict", WrongStateCode, "The request is not waiting for approval."),
+        // Task 016 review: the route claims an approval AND a triage, so the fixed text names both (never the service's detail).
+        IntakeApprovalOutcome.WrongState => Problem(httpContext, StatusCodes.Status409Conflict, "Conflict", WrongStateCode, WrongStateDetail),
         _ => Problem(httpContext, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", UnavailableCode, "The request could not be claimed right now. Try again."),
     };
 

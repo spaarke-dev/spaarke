@@ -69,9 +69,7 @@ public enum IntakeApprovalOutcome
 public sealed record IntakeApprovalContext(IntakeApprovalRequestSnapshot Request, Guid CallerContactId, IntakeRunSnapshot? Run);
 
 /// <summary>An answer of <see cref="IntakeApprovalService"/>: the outcome, the context when the checks passed, and a fixed detail.</summary>
-/// <param name="TriggerNotQueued">Task 016: a completed triage whose re-evaluation trigger was not queued (the write landed; the item closes at
-/// the nightly pass instead). Only ever set on a Done <c>complete-triage</c>.</param>
-public sealed record IntakeApprovalResult(IntakeApprovalOutcome Outcome, IntakeApprovalContext? Context = null, string? Detail = null, bool TriggerNotQueued = false)
+public sealed record IntakeApprovalResult(IntakeApprovalOutcome Outcome, IntakeApprovalContext? Context = null, string? Detail = null)
 {
     public bool IsDone => Outcome == IntakeApprovalOutcome.Done;
 }
@@ -118,7 +116,6 @@ public class IntakeApprovalService
     private readonly ISpeFileOperations _files;
     private readonly JobSubmissionService _jobs;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
-    private readonly SignalEvaluationTrigger _signals;
     private readonly ILogger<IntakeApprovalService> _logger;
 
     public IntakeApprovalService(
@@ -129,10 +126,8 @@ public class IntakeApprovalService
         ISpeFileOperations files,
         JobSubmissionService jobs,
         IOptionsMonitor<IntakePipelineOptions> options,
-        SignalEvaluationTrigger signals,
         ILogger<IntakeApprovalService> logger)
     {
-        _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _identity = identity ?? throw new ArgumentNullException(nameof(identity));
@@ -153,7 +148,18 @@ public class IntakeApprovalService
     /// the state check for <paramref name="action"/>. Writes nothing. <see cref="IntakeApprovalOutcome.Done"/> carries the context the
     /// transition acts on.
     /// </summary>
-    public virtual async Task<IntakeApprovalResult> CheckAsync(HttpContext http, Guid requestId, IntakeApprovalAction action, CancellationToken ct)
+    public virtual Task<IntakeApprovalResult> CheckAsync(HttpContext http, Guid requestId, IntakeApprovalAction action, CancellationToken ct) =>
+        CheckAsync(http, requestId, action, reviewId: Guid.Empty, ct);
+
+    /// <summary>
+    /// <see cref="CheckAsync(HttpContext, Guid, IntakeApprovalAction, CancellationToken)"/> for a step of the decision commit route:
+    /// <paramref name="reviewId"/> is the review being carried out. Only <c>complete-triage</c> reads it (task 016 review finding 1): a request
+    /// already in In review whose run carries THIS review's <see cref="IntakeRunStore.TriageCompletedMarker"/>, claimed by the caller, is the
+    /// retry of a completion whose write landed (a timeout after the commit), and is let through so the commit records it. Any other review
+    /// (the same person's second completion included) and any other person is refused as before. Approve's equivalent is its
+    /// <see cref="IntakeRunState.ApprovedOn"/> stamp; a triage needs the review id as well because its Signal stays open after the record.
+    /// </summary>
+    public virtual async Task<IntakeApprovalResult> CheckAsync(HttpContext http, Guid requestId, IntakeApprovalAction action, Guid reviewId, CancellationToken ct)
     {
         var authorized = await AuthorizeAsync(http, requestId, action, ct).ConfigureAwait(false);
         if (!authorized.IsDone)
@@ -163,11 +169,31 @@ public class IntakeApprovalService
 
         var context = authorized.Context!;
 
-        // Task 016: a request in Needs triage is claimed and completed on the request alone. A triage run produced no output and has no
-        // harness, so there is no run to read and no harness switch to apply (nothing leaves Spaarke); the state is the request's stage.
+        // Task 016: a request in Needs triage is claimed and completed on the request; there is no harness switch to apply (a triage
+        // produced no output and nothing leaves Spaarke). Completing it reads the request's current run, which the write stamps.
         if (action == IntakeApprovalAction.CompleteTriage
             || (action == IntakeApprovalAction.Claim && context.Request.IntakeStage == IntakeRequestStages.NeedsTriage))
         {
+            if (action == IntakeApprovalAction.CompleteTriage)
+            {
+                IntakeRunSnapshot? triaged;
+                try
+                {
+                    triaged = context.Request.CurrentRunId is { } triageRunId ? await _store.ReadRunAsync(triageRunId, ct).ConfigureAwait(false) : null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning("Intake triage: the run of request {RequestId} could not be read ({ExceptionType})", requestId, ex.GetType().Name);
+                    return Refuse(IntakeApprovalOutcome.Unavailable, "The request could not be read right now; nothing was written.");
+                }
+
+                context = context with { Run = triaged is { } r && r.RequestId == requestId ? r : null };
+                if (IsTriageCompletedBy(context, reviewId))
+                {
+                    return new IntakeApprovalResult(IntakeApprovalOutcome.Done, context);
+                }
+            }
+
             return TriageStateOf(action, context) is { } triageRefusal ? triageRefusal : new IntakeApprovalResult(IntakeApprovalOutcome.Done, context);
         }
 
@@ -346,10 +372,29 @@ public class IntakeApprovalService
                 : null;
         }
 
-        return context.Request.ClaimedByContactId is null
-            ? Refuse(IntakeApprovalOutcome.WrongState, "Claim the request before completing its triage.")
-            : null;
+        if (context.Request.ClaimedByContactId is null)
+        {
+            return Refuse(IntakeApprovalOutcome.WrongState, "Claim the request before completing its triage.");
+        }
+
+        // A request is put in Needs triage only by its current run (IntakeRunStore.RaiseNeedsTriageAsync), whose state the completion stamps.
+        return context.Run is null ? Refuse(IntakeApprovalOutcome.WrongState, "The request has no intake run waiting for triage.") : null;
     }
+
+    /// <summary>
+    /// Task 016 review finding 1: the request already left Needs triage through THIS review's own completion: In review, claimed by the
+    /// caller, and its run stamped with the key of <paramref name="reviewId"/> AND the caller's own contact (written in the same transaction
+    /// as the stage), so another person who names the same review id never matches. No review id (not the commit route) never matches.
+    /// </summary>
+    private static bool IsTriageCompletedBy(IntakeApprovalContext context, Guid reviewId) =>
+        reviewId != Guid.Empty
+        && context.Request.IntakeStage == IntakeRequestStages.InReview
+        && context.Request.ClaimedByContactId == context.CallerContactId
+        && context.Run?.State.Markers.TryGetValue(IntakeRunStore.TriageCompletedMarker, out var key) == true
+        && key == TriageReviewKey(reviewId, context.CallerContactId);
+
+    /// <summary>The value of <see cref="IntakeRunStore.TriageCompletedMarker"/>: the review that completed the triage, and who completed it.</summary>
+    internal static string TriageReviewKey(Guid reviewId, Guid contactId) => $"intake-triage-review:{reviewId:N}:{contactId:N}";
 
     // ── The transitions ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -476,28 +521,49 @@ public class IntakeApprovalService
 
     /// <summary>
     /// Task 016: completes the triage (the <c>complete-triage</c> executor's write, after its preflight ran the same checks): the checks run
-    /// again, then the request moves from Needs triage to In review in ONE write conditional on the row version they read (a change in
-    /// between is WrongState, nothing written), then ONE <see cref="SignalTriggerKind.IntakeNeedsTriage"/> trigger about the request, keyed by
-    /// <paramref name="sourceId"/> (the Signal being decided, so a retry re-sends the same key), so the re-evaluation closes the item
-    /// ConditionCleared. The trigger never throws; a false is a delay (the nightly pass closes it), reported as
-    /// <see cref="IntakeApprovalResult.TriggerNotQueued"/>, never as a failure: the stage has moved.
+    /// again, then ONE transaction moves the request from Needs triage to In review and stamps <paramref name="reviewId"/>'s key on its run
+    /// (<see cref="IntakeRunStore.TriageCompletedMarker"/>), conditional on both rows as the checks read them (a change in between is
+    /// WrongState, nothing written). It only writes (task 016 review finding 2): the <see cref="SignalTriggerKind.IntakeNeedsTriage"/>
+    /// re-evaluation that closes the item ConditionCleared is the commit route's follow-up, after the record links the Signal.
     /// </summary>
-    public virtual async Task<IntakeApprovalResult> CompleteTriageAsync(HttpContext http, Guid requestId, Guid sourceId, CancellationToken ct)
+    /// <remarks>
+    /// <para><b>A write that landed and still faulted (review finding 1).</b> A timeout can come after the transaction committed. The request
+    /// and run are then read again: In review, claimed by the caller, and stamped with this review's key is the write having landed, so the
+    /// completion is Done and the commit records it. Anything else (or a read that fails too) is Unavailable, named as possibly written. A
+    /// later attempt of the SAME review finds the stamp at its checks and is Done with nothing written again
+    /// (<see cref="CheckAsync(HttpContext, Guid, IntakeApprovalAction, Guid, CancellationToken)"/>).</para>
+    /// </remarks>
+    public virtual async Task<IntakeApprovalResult> CompleteTriageAsync(HttpContext http, Guid requestId, Guid reviewId, CancellationToken ct)
     {
-        var check = await CheckAsync(http, requestId, IntakeApprovalAction.CompleteTriage, ct).ConfigureAwait(false);
+        var check = await CheckAsync(http, requestId, IntakeApprovalAction.CompleteTriage, reviewId, ct).ConfigureAwait(false);
         if (!check.IsDone)
         {
             return check;
         }
 
+        var context = check.Context!;
+        if (context.Request.IntakeStage != IntakeRequestStages.NeedsTriage)
+        {
+            // The checks let a request that left Needs triage through only for this review's own landed completion: nothing to write.
+            _logger.LogInformation("Intake triage: completion of request {RequestId} was already written by this review", requestId);
+            return check;
+        }
+
+        var key = TriageReviewKey(reviewId, context.CallerContactId);
         IntakeApprovalWriteResult written;
         try
         {
-            written = await _store.CompleteTriageAsync(check.Context!.Request, ct).ConfigureAwait(false);
+            written = await _store.CompleteTriageAsync(context.Request, context.Run!, key, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake triage: completion of request {RequestId} faulted ({ExceptionType})", requestId, ex.GetType().Name);
+            if (await TriageLandedAsync(context, key, ct).ConfigureAwait(false))
+            {
+                _logger.LogInformation("Intake triage: completion of request {RequestId} faulted after it was written; it stands", requestId);
+                return check;
+            }
+
             return Refuse(IntakeApprovalOutcome.Unavailable, "The triage could not be saved right now; try again.");
         }
 
@@ -507,10 +573,29 @@ public class IntakeApprovalService
             return Refuse(IntakeApprovalOutcome.WrongState, "The request changed while its triage was being completed; nothing was changed.");
         }
 
-        var queued = await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, requestId, sourceId, ct: ct)
-            .ConfigureAwait(false);
-        _logger.LogInformation("Intake triage: request {RequestId} moved to In review (re-evaluation queued: {Queued})", requestId, queued);
-        return check with { TriggerNotQueued = !queued };
+        _logger.LogInformation("Intake triage: request {RequestId} moved to In review", requestId);
+        return check;
+    }
+
+    /// <summary>Review finding 1: after a faulted completion, whether it landed anyway (read again, app-only). A read that fails is "not known": false.</summary>
+    private async Task<bool> TriageLandedAsync(IntakeApprovalContext context, string key, CancellationToken ct)
+    {
+        try
+        {
+            var request = await _store.ReadApprovalRequestAsync(context.Request.RequestId, ct).ConfigureAwait(false);
+            var run = await _store.ReadRunAsync(context.Run!.RunId, ct).ConfigureAwait(false);
+            return request is { IntakeStage: IntakeRequestStages.InReview }
+                && request.ClaimedByContactId == context.CallerContactId
+                && request.CurrentRunId == context.Run.RunId
+                && run?.State.Markers.TryGetValue(IntakeRunStore.TriageCompletedMarker, out var stamped) == true
+                && stamped == key;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake triage: request {RequestId} could not be read again after a faulted completion ({ExceptionType})",
+                context.Request.RequestId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>The current SPE version id of every output document (ADR-007, through the SpeFileStore facade); null when any cannot be read.</summary>

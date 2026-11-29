@@ -83,6 +83,10 @@ public sealed record DecisionCoreRecord(string Entity, Guid Id, Guid? RecordType
 /// <param name="Parameters">The wizard's answers, keyed by the catalog's parameter codes.</param>
 /// <param name="Landed">Ontology task 191 (D-223): on a resume, the records an earlier attempt of THIS step confirmed (the budget
 /// inquiry's service request, from the route's stored step); null on a first attempt. Never from the request body.</param>
+/// <param name="ReviewId">spaarke-intake-pipeline-r1 task 016 review: the review id the commit route is carrying out (the same id on a
+/// retry of the same review, a new one for a new review), so an executor whose write can land and still time out can tell a retry of
+/// ITS OWN step from a second decision. <see cref="Guid.Empty"/> when the caller is not the commit route. Identity only: the route's
+/// semantics are unchanged.</param>
 public sealed record DecisionActionRequest(
     HttpContext Http,
     Guid SignalId,
@@ -90,7 +94,8 @@ public sealed record DecisionActionRequest(
     DecisionCoreRecord? Core,
     Guid? MatterId,
     IReadOnlyDictionary<string, string?> Parameters,
-    IReadOnlyList<DecisionRecordRef>? Landed = null)
+    IReadOnlyList<DecisionRecordRef>? Landed = null,
+    Guid ReviewId = default)
 {
     public string? Param(string code) =>
         Parameters.TryGetValue(code, out var value) && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
@@ -796,7 +801,8 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
             return Refuse(DecisionActionReasons.SubjectUnsupported, "This action applies to an intake request only.");
         }
 
-        var check = await _approvals.CheckAsync(request.Http, subject.Id, Action, ct).ConfigureAwait(false);
+        // The review id lets complete-triage tell a retry of its own step whose write landed from a second completion (task 016 review).
+        var check = await _approvals.CheckAsync(request.Http, subject.Id, Action, request.ReviewId, ct).ConfigureAwait(false);
         if (check.Outcome == IntakeApprovalOutcome.Unavailable)
         {
             // A read could not be answered: the commit route turns a preflight that throws into 503 StepFailed, nothing written (a
@@ -811,18 +817,9 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
     {
         var subject = request.Subject!;
         var result = await TransitionAsync(_approvals, request, subject.Id, ct).ConfigureAwait(false);
-        if (!result.IsDone)
-        {
-            return Map(result, subject);
-        }
-
-        // Task 016: a completed triage whose re-evaluation was not queued is done (the stage moved); the item closes at the nightly pass.
-        var done = DecisionActionOutcome.Done(Code, subject);
-        return result.TriggerNotQueued ? done with { Warning = IntakeTriageTriggerNotQueuedWarning } : done;
+        // The subject is the step's landed write: the commit route's follow-ups key complete-triage's re-evaluation on it (task 016 review).
+        return result.IsDone ? DecisionActionOutcome.Done(Code, subject) : Map(result, subject);
     }
-
-    /// <summary>Task 016: the commit warning of a completed triage whose re-evaluation trigger was not queued.</summary>
-    public const string IntakeTriageTriggerNotQueuedWarning = "intake_triage_reevaluation_not_queued";
 
     private DecisionActionOutcome Map(IntakeApprovalResult result, DecisionRecordRef subject) => result.Outcome switch
     {
@@ -873,9 +870,11 @@ public sealed class RejectIntakeExecutor(IntakeApprovalService approvals) : Inta
 /// spaarke-intake-pipeline-r1 task 016: <c>complete-triage</c>, the intake triage Work Item's action. The same checks as approve (the record as
 /// the caller, the request's owning team, the caller's own existing claim), run at preflight and again at execute; the preflight also checks the
 /// stage is Needs triage, so a second completion (the item is still listed until its re-evaluation closes it) is a clean 422, never an
-/// execute-time failure. The write moves the request to In review, conditional on the row version the checks read, and queues the
-/// re-evaluation that closes the item ConditionCleared (the catalog's <c>ResolvesSignal</c> is false: the commit route leaves it Acknowledged).
-/// The trigger is keyed by the Signal being decided, so a retry re-sends the same key.
+/// execute-time failure. The write moves the request to In review, conditional on the row version the checks read, and stamps the review
+/// id on the run. It ONLY writes (task 016 review finding 2): the re-evaluation that closes the item ConditionCleared is queued by the
+/// commit route's follow-ups AFTER the record and the Signal's link (<see cref="DecisionCommitFollowUps"/>), never before them (the catalog's
+/// <c>ResolvesSignal</c> is false: the commit route leaves the Signal Acknowledged). A retry of the SAME review whose write landed (a
+/// timeout after the commit) is Done with nothing written again; a second completion is still a clean preflight refusal.
 /// </summary>
 public sealed class CompleteTriageExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
 {
@@ -884,7 +883,7 @@ public sealed class CompleteTriageExecutor(IntakeApprovalService approvals) : In
     protected override IntakeApprovalAction Action => IntakeApprovalAction.CompleteTriage;
 
     protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
-        approvals.CompleteTriageAsync(request.Http, requestId, request.SignalId, ct);
+        approvals.CompleteTriageAsync(request.Http, requestId, request.ReviewId, ct);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

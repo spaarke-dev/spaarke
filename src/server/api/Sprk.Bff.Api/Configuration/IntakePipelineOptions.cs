@@ -41,9 +41,12 @@ public sealed class IntakePipelineOptions
     /// <summary>
     /// Task 016 (FR-10, spec Assumptions): below this classification confidence a request goes to manual triage instead of a harness.
     /// App setting <c>IntakePipeline__TriageConfidenceThreshold</c>. Read through <see cref="EffectiveTriageConfidenceThreshold"/>, which
-    /// bounds it to <see cref="MinTriageConfidenceThreshold"/>..<see cref="MaxTriageConfidenceThreshold"/>: a value outside that range (or
-    /// not a number) is a setting mistake and falls back to <see cref="DefaultTriageConfidenceThreshold"/>, so a typo can never route a
-    /// barely-classified document to a harness.
+    /// bounds it to <see cref="MinTriageConfidenceThreshold"/>..<see cref="MaxTriageConfidenceThreshold"/>: a number outside that range
+    /// (or <c>NaN</c>) is a setting mistake and falls back to <see cref="DefaultTriageConfidenceThreshold"/>, so a typo in the number can
+    /// never route a barely-classified document to a harness. A value that is not a number at all does NOT fall back: the
+    /// <c>Configure&lt;IntakePipelineOptions&gt;</c> binding throws when <c>IOptionsMonitor.CurrentValue</c> is read, so every intake run
+    /// and approval that reads the options fails until the setting is corrected (this class has no validation path, so the mistake is
+    /// not caught at start).
     /// </summary>
     public double TriageConfidenceThreshold { get; set; } = DefaultTriageConfidenceThreshold;
 

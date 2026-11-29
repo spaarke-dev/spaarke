@@ -128,7 +128,6 @@ internal sealed class IntakeApprovalTestBed
             Files.Object,
             Run.Jobs.Object,
             Run.Options,
-            Run.Signals.Object,
             Run.Logs.CreateLogger<IntakeApprovalService>())
         { CallBase = true };
         service.Setup(s => s.ResolveCallerContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -152,12 +151,13 @@ internal sealed class IntakeApprovalTestBed
     }
 
     /// <summary>The decision commit route's request to an intake executor, as the caller.</summary>
-    public static DecisionActionRequest ActionRequest(Caller caller, IReadOnlyDictionary<string, string?>? parameters = null) =>
+    public static DecisionActionRequest ActionRequest(Caller caller, IReadOnlyDictionary<string, string?>? parameters = null, Guid? reviewId = null) =>
         new(Http(caller), Guid.NewGuid(),
             new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
             new DecisionCoreRecord(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
             MatterId: null,
-            parameters ?? new Dictionary<string, string?>());
+            parameters ?? new Dictionary<string, string?>(),
+            ReviewId: reviewId ?? Guid.NewGuid());
 
     public Guid? ClaimedBy() =>
         Run.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId).GetAttributeValue<EntityReference>(IntakeRunStore.RequestClaimedBy)?.Id;

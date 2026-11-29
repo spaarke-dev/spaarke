@@ -77,29 +77,33 @@ public sealed class IntakeTriageServiceTests
     // ── Complete triage ─────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task CompleteTriage_TheClaimer_MovesTheStageToInReview_InOneWrite_AndQueuesOneReEvaluation()
+    public async Task CompleteTriage_TheClaimer_MovesTheStageToInReview_AndStampsTheReview_InOneTransaction_AndQueuesNothing()
     {
         var bed = await ClaimedBy(Alice);
         var before = bed.Run.Dataverse.Writes.Count;
-        var signalId = Guid.NewGuid();
+        var transactions = bed.Run.Dataverse.Transactions.Count;
+        var reviewId = Guid.NewGuid();
 
-        var result = await bed.Service().CompleteTriageAsync(Http(Alice), IntakeRunTestBed.RequestId, signalId, CancellationToken.None);
+        var result = await bed.Service().CompleteTriageAsync(Http(Alice), IntakeRunTestBed.RequestId, reviewId, CancellationToken.None);
 
         result.Outcome.Should().Be(IntakeApprovalOutcome.Done);
-        result.TriggerNotQueued.Should().BeFalse();
         Stage(bed).Should().Be(IntakeRequestStages.InReview);
-        var write = bed.WritesSince(before).Should().ContainSingle().Subject;
-        write.Entity.Should().Be(IntakeRunStore.RequestEntity);
-        write.Fields.Keys.Should().Equal(IntakeRunStore.RequestIntakeStage);
-        bed.Run.Triggers.Should().ContainSingle().Which.Should().Be(
-            (SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId, signalId));
+        bed.Run.Dataverse.Transactions.Skip(transactions).Should().ContainSingle()
+            .Which.Should().Equal((IntakeRunStore.RunEntity, bed.RunId), (IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId));
+        var writes = bed.WritesSince(before);
+        writes.Should().HaveCount(2);
+        writes.Single(w => w.Entity == IntakeRunStore.RequestEntity).Fields.Keys.Should().Equal(IntakeRunStore.RequestIntakeStage);
+        writes.Single(w => w.Entity == IntakeRunStore.RunEntity).Fields.Keys.Should().Equal(IntakeRunStore.RunState);
+        bed.Run.Run(bed.RunId).State.Markers[IntakeRunStore.TriageCompletedMarker].Should().Be(IntakeApprovalService.TriageReviewKey(reviewId, Alice.ContactId));
+        // Review finding 2: the executor only writes. The re-evaluation is the commit route's follow-up, after the record links the Signal.
+        bed.Run.Triggers.Should().BeEmpty();
         bed.Run.Enqueued.Should().BeEmpty("no job, no Action dispatch, no outbound message");
         bed.Run.Harness.StepCalls.Should().BeEmpty();
         bed.Run.Door.Keys.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task CompleteTriageExecutor_TheClaimer_IsDone_ThroughTheRealPreflightAndWrite()
+    public async Task CompleteTriageExecutor_TheClaimer_IsDone_ThroughTheRealPreflightAndWrite_AndNamesTheRequestAsWritten()
     {
         var bed = await ClaimedBy(Alice);
         var executor = new CompleteTriageExecutor(bed.Service());
@@ -110,9 +114,99 @@ public sealed class IntakeTriageServiceTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
         outcome.Warning.Should().BeNull();
+        outcome.Written.Should().ContainSingle().Which.Should().Be(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+            "the commit route's follow-up keys the re-evaluation on this landed write");
         executor.Code.Should().Be(DecisionActionCatalog.CompleteTriageCode);
         Stage(bed).Should().Be(IntakeRequestStages.InReview);
-        bed.Run.Triggers.Should().ContainSingle().Which.SourceId.Should().Be(request.SignalId, "a retry of the same commit re-sends the same key");
+        bed.Run.Triggers.Should().BeEmpty("the executor sends no trigger (review finding 2)");
+    }
+
+    // ── Review finding 1: a write that lands and still times out ────────────────────────────────
+
+    [Fact]
+    public async Task CompleteTriageExecutor_AWriteThatLandsAndThenTimesOut_IsDone_SoTheCommitRecordsIt()
+    {
+        var bed = await ClaimedBy(Alice);
+        var faulted = 0;
+        bed.Run.Dataverse.TransactionFaultAfterCommit = () => Interlocked.Exchange(ref faulted, 1) == 0 ? new TimeoutException("no answer") : null;
+        var transactions = bed.Run.Dataverse.Transactions.Count;
+
+        var outcome = await new CompleteTriageExecutor(bed.Service()).ExecuteAsync(ActionRequest(Alice), CancellationToken.None);
+
+        faulted.Should().Be(1, "the transaction committed and then timed out");
+        outcome.Status.Should().Be(DecisionActionStatus.Done, "the request was read again and the completion had landed");
+        outcome.PossiblyWritten.Should().BeEmpty();
+        Stage(bed).Should().Be(IntakeRequestStages.InReview);
+        bed.Run.Dataverse.Transactions.Skip(transactions).Should().ContainSingle("nothing is written a second time");
+    }
+
+    [Fact]
+    public async Task CompleteTriageExecutor_ALandedWriteWhoseReReadAlsoFails_IsPossiblyWritten_AndARetryOfTheSameReview_IsDoneWithNothingWrittenAgain()
+    {
+        var bed = await ClaimedBy(Alice);
+        var service = bed.Service();
+        var executor = new CompleteTriageExecutor(service);
+        var reviewId = Guid.NewGuid();
+        var faulted = 0;
+        bed.Run.Dataverse.TransactionFaultAfterCommit = () =>
+        {
+            if (Interlocked.Exchange(ref faulted, 1) != 0)
+                return null;
+            // The outage outlasts the write: the read that would tell whether it landed fails as well.
+            bed.Run.Dataverse.RunReadGate = () => throw new TimeoutException("still no answer");
+            return new TimeoutException("no answer");
+        };
+
+        var first = await executor.ExecuteAsync(ActionRequest(Alice, reviewId: reviewId), CancellationToken.None);
+
+        first.Status.Should().Be(DecisionActionStatus.Failed);
+        first.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        first.PossiblyWritten.Should().ContainSingle().Which.Id.Should().Be(IntakeRunTestBed.RequestId);
+        Stage(bed).Should().Be(IntakeRequestStages.InReview, "the write landed");
+
+        // Dataverse answers again; the commit route carries out the SAME review again (its outcome was not stored).
+        bed.Run.Dataverse.RunReadGate = null;
+        var before = bed.Run.Dataverse.Writes.Count;
+        var retry = ActionRequest(Alice, reviewId: reviewId);
+
+        (await executor.PreflightAsync(retry, CancellationToken.None)).Should().BeNull("a retry of the review whose write landed is let through");
+        var again = await executor.ExecuteAsync(retry, CancellationToken.None);
+
+        again.Status.Should().Be(DecisionActionStatus.Done);
+        bed.WritesSince(before).Should().BeEmpty("the completion is not written twice");
+    }
+
+    [Fact]
+    public async Task CompleteTriageExecutor_AfterACompletion_ANewReviewOrAnotherPerson_IsStillRefusedCleanlyAtPreflight()
+    {
+        var bed = await ClaimedBy(Alice);
+        var executor = new CompleteTriageExecutor(bed.Service());
+        var reviewId = Guid.NewGuid();
+        (await executor.ExecuteAsync(ActionRequest(Alice, reviewId: reviewId), CancellationToken.None)).Status.Should().Be(DecisionActionStatus.Done);
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        // The same claimer under a NEW review (a second completion after the recorded one, the item still listed): 422.
+        (await executor.PreflightAsync(ActionRequest(Alice), CancellationToken.None))!.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        // Another member, even naming the first review's id: not the claimer, 403.
+        (await executor.PreflightAsync(ActionRequest(Bob, reviewId: reviewId), CancellationToken.None))!.ReasonCode.Should().Be(DecisionActionReasons.NotAuthorized);
+        // The claim moved to that member since (an edit on the form), and they name the first review's id: the stamp names who completed it.
+        bed.SetClaimer(Bob.ContactId);
+        (await executor.PreflightAsync(ActionRequest(Bob, reviewId: reviewId), CancellationToken.None))!.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        bed.WritesSince(before).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CompleteTriage_MustNotFire_ARequestInReviewForAnotherReason_IsNotTakenAsThisReviewsCompletion()
+    {
+        // In review is also the stage BEFORE a triage (and after a reject): with no stamp of this review on the run, it is not "already written".
+        var bed = await ClaimedBy(Alice);
+        bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, new OptionSetValue(IntakeRequestStages.InReview));
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var refusal = await new CompleteTriageExecutor(bed.Service()).PreflightAsync(ActionRequest(Alice), CancellationToken.None);
+
+        refusal!.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        bed.WritesSince(before).Should().BeEmpty();
     }
 
     [Fact]
@@ -222,20 +316,6 @@ public sealed class IntakeTriageServiceTests
         result.Outcome.Should().Be(IntakeApprovalOutcome.WrongState, "the write is conditional on the row version the checks read");
         bed.WritesSince(before).Should().BeEmpty();
         bed.Run.Triggers.Should().BeEmpty("nothing changed, so nothing is re-evaluated");
-    }
-
-    [Fact]
-    public async Task CompleteTriageExecutor_TheReEvaluationWasNotQueued_IsDoneWithAWarning_BecauseTheStageHasMoved()
-    {
-        var bed = await ClaimedBy(Alice);
-        bed.Run.Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        var outcome = await new CompleteTriageExecutor(bed.Service()).ExecuteAsync(ActionRequest(Alice), CancellationToken.None);
-
-        outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Warning.Should().Be(IntakeApprovalExecutorBase.IntakeTriageTriggerNotQueuedWarning, "the nightly pass closes the item instead");
-        Stage(bed).Should().Be(IntakeRequestStages.InReview);
     }
 
     [Fact]
