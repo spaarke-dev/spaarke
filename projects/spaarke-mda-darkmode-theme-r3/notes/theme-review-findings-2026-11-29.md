@@ -3,7 +3,7 @@
 > **Status**: Review complete. Nothing was changed in code, Dataverse or any environment.
 > **Method**: four review agents at the top model tier (Fable): A theme module and consumers, B Theme command inventory, C wizard launch paths, D platform research. The main session then checked the load-bearing claims against the code. The full agent reports, with every file:line, are in [`evidence/`](evidence/). B ran read-only GETs against dev; nothing else touched an environment.
 > **Scope**: the light/dark theme system built by `mda-darkmode-theme` (2025) and `spaarke-mda-darkmode-theme-r2` (2026-03), checked against ADR-021, ADR-050, ADR-051, `.claude/constraints/theme-consistency.md` (the r2 protocol, task 040), `docs/standards/MODAL-DESIGN-SYSTEM.md` and `src/client/shared/CLAUDE.md`. Filed issues folded in: #3358, #3360. Mentioned, not owned here: #3359.
-> **Fix plan**: [`../design.md`](../design.md).
+> **Fix plan**: [`../design.md`](../design.md). The owner set decisions D1–D5 on 2026-11-29: an in-app record launch is the target, Auto is removed, the Theme switch goes on views, main forms and custom pages only, stock Fluent themes, and a separate project.
 
 Paths are relative to the repo root. `UIC` = `src/client/shared/Spaarke.UI.Components/src`. **V** = verified by reading the code (or live on dev, for B). **S** = suspected: the code path was read, but the outcome depends on runtime state nobody has observed.
 
@@ -53,7 +53,7 @@ Each finding gives what the user sees, the evidence, the rule it breaks, the fix
 - **User sees:** the platform frame title and close, then "Create New Invoice" with a second close. The same happens for "Submit corrected invoice".
 - **Evidence:** `UIC/components/CreateInvoiceWizard/CreateInvoiceWizard.tsx:285-289` and `:188-191` pass `embedded` but not `hideTitle`, so `UIC/components/Wizard/WizardShell.tsx:596` draws its own title bar. Every other wizard passes `hideTitle={embedded}` (e.g. `CreateRecordWizard.tsx:874`).
 - **Rule:** ADR-050 MUST "render `WizardShell` embedded with `hideTitle` on a page shown under platform chrome (no double header)"; `MODAL-DESIGN-SYSTEM.md` single title source.
-- **Status:** open PR #3369 (ebilling-r1, ISS-061 / #3365) adds `hideTitle={embedded}` to both mounts, with header tests. That PR also replaces the firm radio list (the light scrollbar in #3360) with the side-pane lookup.
+- **Status:** PR #3369 (ebilling-r1, ISS-061 / #3365; merged 2026-11-29) adds `hideTitle={embedded}` to both mounts, with header tests. That PR also replaces the firm radio list (the light scrollbar in #3360) with the side-pane lookup.
 - **Left for Theme r3:** a guard so the next embedded wizard cannot repeat it (finding 14).
 
 ### 3. Light platform title bar over a dark wizard on every record launch (V as platform chrome; no in-repo fix)
@@ -68,7 +68,7 @@ Each finding gives what the user sees, the evidence, the rule it breaks, the fix
   - (b) Sign a CLAUDE.md §6.5 exception to recolour the frame from the page. `sprk_todo_hide_tabnav.js` v1.7.0 already does this for the To Do form; it is unsupported and can break on any platform update.
   - (c) Open the context-free "New" launches with `target: 1` (full page, no frame).
 
-  Opening wizards in-app from the record form would need a form-level React host, which a PCF cannot be (PCFs run React 16). Do not build that now.
+  Opening wizards in-app from the record form would need a form-level React host. **Correction (2026-11-29, after the owner's D1 question):** the earlier claim that "a PCF cannot be that host because it runs React 16" does not hold. `SprkModal` is exported from the React 16/17-safe `dist/pcf-safe` barrel and already runs in the CommunicationConversationPanel PCF. The wizard folders use no React 18-only APIs, and `wizardLaunchers.ts` already has the in-app host seam. A form-level wizard host is now the target (design.md D1, spike A, phase 6).
 - **Owner:** Theme r3, for the decision and documentation.
 
 ### 4. Step title and subtitle run together (#3358) (V)
