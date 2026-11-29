@@ -3084,7 +3084,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In progress: seed set fixed on work (dacfce0d3b; AiContent tests 17/17), goes with the next master PR (provisioning-r1 reviews). Live removals wait for the owner's typed OK: dev here; ACME by provisioning-r1 after the merge (PB-013 was seeded there 2026-11-27); future stamps after provisioning-r1's L2 redeploy |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |
