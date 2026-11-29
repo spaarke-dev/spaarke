@@ -1331,7 +1331,7 @@ public class DecisionActionExecutorsTests
     }
 
     [Fact]
-    public async Task CreateBudget_WhenTheMattersEntitySetCannotBeResolved_IsFailed_NothingIsCreated_K3()
+    public async Task CreateBudget_WhenTheMattersEntitySetCannotBeResolved_IsACheckThatCouldNotBeRun_NothingIsCreated_K3()
     {
         var cores = Cores();
         var entities = new Mock<IGenericEntityService>();
@@ -1340,10 +1340,13 @@ public class DecisionActionExecutorsTests
         var outcome = await new CreateBudgetExecutor(Probe(CanCreate).Object, cores.Object, entities.Object, new FakeTimeProvider(Now), Sources().Object).ExecuteAsync(
             Request(CreateBudgetParams(), null, MatterCore), CancellationToken.None);
 
-        outcome.Status.Should().Be(DecisionActionStatus.Failed);
-        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
-        outcome.Detail.Should().Be("The matter could not be resolved; nothing was created.");
+        // Task 240: a read before the create: Refused(step_failed), so the commit route answers 503 and frees the review id (it was Failed).
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Fault.Should().BeOfType<InvalidOperationException>();
         outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
         cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never,
             "a budget that cannot be filed under its matter is never created");
     }
@@ -2517,5 +2520,94 @@ public class DecisionActionExecutorsTests
 
         AssertCheckCouldNotBeRun(outcome, BudgetInquiryExecutor.ActionCode);
         user.Gets.Should().ContainSingle("the matter's record type was the read that faulted, before any create");
+    }
+
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Task 240 (final review F4): reads that run inside the base write's try, before the first outbound write.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateBudget_TheSecondReadOfTheLiveOptions_Throwing_IsACheckThatCouldNotBeRun_NoCreateAttempted()
+    {
+        // ExecuteAsync runs the checks (the first ExtendColumnsAsync), then the write runs it AGAIN: the second read faults.
+        var sources = Sources();
+        sources.SetupSequence(s => s.OptionsAsync(It.IsAny<HttpContext>(), "metadata:sprk_budget.sprk_budgetcategory", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<DecisionParameterOption> { new("100000000", "Fees") })
+            .ReturnsAsync((IReadOnlyList<DecisionParameterOption>?)null);
+        var cores = Cores();
+        var parameters = CreateBudgetParams();
+        parameters["category"] = "100000000";
+
+        var outcome = await new CreateBudgetExecutor(Probe(CanCreate).Object, cores.Object, Entities(), new FakeTimeProvider(Now), sources.Object)
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
+        outcome.Fault.Should().BeOfType<InvalidOperationException>();
+        cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddTodo_TheFilingEntitySetReadThrowing_IsACheckThatCouldNotBeRun_NoCreateAttempted()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_matter", It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("no answer"));
+        var cores = Cores();
+        var parameters = new Dictionary<string, string?> { ["title"] = "t", ["assignee"] = ContactId.ToString("D"), ["dueDate"] = "2026-11-02" };
+
+        var outcome = await new AddTodoExecutor(Probe(CanCreate).Object, cores.Object, entities.Object)
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "add-todo");
+        cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddTodo_ACreateThatThrows_StaysFailedAndMayHaveBeenApplied_MustNotFire()
+    {
+        // The create is outside the new try: the base's write catch still reports it as a possibly-written failure.
+        var cores = Cores();
+        cores.Setup(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+        var parameters = new Dictionary<string, string?> { ["title"] = "t", ["assignee"] = ContactId.ToString("D"), ["dueDate"] = "2026-11-02" };
+
+        var outcome = await new AddTodoExecutor(Probe(CanCreate).Object, cores.Object, Entities())
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RecordTheResponse_TheTimeZoneReadThrowing_IsACheckThatCouldNotBeRun_NoPatchSent()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.TodayForCallerAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("no answer"));
+        var user = new FakeUserClient();
+
+        var outcome = await new RecordTheResponseExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object)
+            .ExecuteAsync(Request(new() { ["response"] = "no-longer-needed" }, WorkAssignmentItem), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "record-the-response");
+        user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecordTheResponse_APatchThatThrows_StaysFailedAndNamesTheItem_MustNotFire()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.TodayForCallerAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DateOnly(2026, 10, 9));
+        var user = new FakeUserClient { PatchThrows = new TimeoutException("no answer") };
+
+        var outcome = await new RecordTheResponseExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object)
+            .ExecuteAsync(Request(new() { ["response"] = "no-longer-needed" }, WorkAssignmentItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.PossiblyWritten.Should().ContainSingle().Which.Should().Be(WorkAssignmentItem);
     }
 }

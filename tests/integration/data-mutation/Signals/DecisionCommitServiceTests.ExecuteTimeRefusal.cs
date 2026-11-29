@@ -265,6 +265,51 @@ public sealed partial class DecisionCommitServiceTests
         rig.Records.Should().ContainSingle();
     }
 
+    [Fact]
+    public async Task Task240_ARealCreateExecutor_WhoseReReadInTheWriteFaults_Is503_NothingPossiblyWritten_AndTheReviewIdIsReusable()
+    {
+        // add-todo is a real ChildCreateExecutorBase: the core's entity-set read faults at execute time, before its create (F4).
+        var rig = new Rig();
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        var reads = 0;
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_matter", It.IsAny<CancellationToken>()))
+            .Returns(() => ++reads == 1 ? Task.FromException<string>(new TimeoutException("no answer")) : Task.FromResult("sprk_matters"));
+        var creates = 0;
+        var cores = new Mock<DecisionRouteCores> { CallBase = false };
+        cores.Setup(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<System.Text.Json.JsonElement>(), It.IsAny<CancellationToken>()))
+            .Callback(() => creates++)
+            .ReturnsAsync(new RouteReply(201, System.Text.Json.JsonSerializer.SerializeToElement(new { id = TodoId }), null, null));
+        var probe = new Mock<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(
+            new HttpClient(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>.Instance, null!, null!)
+        { CallBase = false };
+        probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Spaarke.Dataverse.AccessRights.Read | Spaarke.Dataverse.AccessRights.Write | Spaarke.Dataverse.AccessRights.AppendTo);
+        probe.Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Caller);
+        Rig.AnswerAccessWindowFormsFromThePlainQuestions(probe);
+        rig.ProbeOverride = probe.Object; // the commit's access window answers the executor's rights asks from the route's own probe
+        var todo = new AddTodoExecutor(probe.Object, cores.Object, entities.Object);
+        rig.RealExecutors = rig.Executors.Values.Where(e => e.Code != "add-todo").Cast<IDecisionActionExecutor>().Append(todo).ToList();
+        // The route's own preflight of add-todo reads nothing of the entity set; the write's read is the first (and faulting) one.
+        var review = PathBReview(inquiry: false, revise: false);
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        result.Resumable.Should().BeFalse();
+        result.PossiblyLanded.Should().BeEmpty();
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        creates.Should().Be(0, "the create was never attempted");
+        rig.Records.Should().BeEmpty();
+        rig.SignalUpdates.Should().BeEmpty();
+
+        // The condition clears: the SAME review id is a fresh review (not a 409), and the create now runs once.
+        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded);
+        creates.Should().Be(1);
+    }
+
     // -- The intake transitions re-run their checks inside the write (task 240 item 6) --------------------------------------
 
     /// <summary>The route over the REAL intake executors on a service double whose checks pass: the transition's own answer is scripted.</summary>

@@ -789,9 +789,10 @@ public sealed class CreateBudgetExecutor : ChildCreateExecutorBase
         {
             set = await Entities.GetEntitySetNameAsync(core.Entity, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed, "The matter could not be resolved; nothing was created.");
+            // Task 240: a read before the create: nothing was written, so a check that could not be run, not a failed write.
+            return DecisionExec.CheckFault(Code, ex);
         }
 
         payload["sprk_matter@odata.bind"] = $"/{set}({core.Id:D})";
@@ -1157,7 +1158,17 @@ public sealed class RecordTheResponseExecutor : DoLaneExecutor
     {
         var outcome = OutcomeValues[request.Param("response")!];
         var subject = request.Subject!;
-        var today = await Cores.TodayForCallerAsync(request.Http, ct).ConfigureAwait(false);
+        DateOnly today;
+        try
+        {
+            today = await Cores.TodayForCallerAsync(request.Http, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: a read of the caller's time zone, before the PATCH: nothing is written, so a check that could not be run.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         var patch = await Dataverse.PatchAsync(
             $"{DecisionExec.WorkAssignmentSet}({subject.Id:D})",
             JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -1470,7 +1481,7 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
 
     /// <summary>Files the new row under the Signal's core record: the typed <c>sprk_regarding{type}</c> lookup and the ADR-024 pair,
     /// as a To Do, event or work assignment carries them. A table whose filing lookup is named differently overrides this (a budget
-    /// is filed through <c>sprk_matter</c>). Returns a failure outcome when the core's entity set cannot be resolved, else null.</summary>
+    /// is filed through <c>sprk_matter</c>). Returns a check-fault outcome (task 240) when the core's entity set cannot be resolved, else null.</summary>
     protected virtual async Task<DecisionActionOutcome?> FileUnderAsync(DecisionCoreRecord core, IDictionary<string, object?> payload, CancellationToken ct)
     {
         // The typed lookup is named sprk_regarding{type}, for every core type, on To Dos and events alike.
@@ -1480,9 +1491,10 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
         {
             set = await Entities.GetEntitySetNameAsync(core.Entity, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed, "The record this is filed under could not be resolved; nothing was created.");
+            // Task 240: a read before the create: nothing was written, so a check that could not be run, not a failed write.
+            return DecisionExec.CheckFault(Code, ex);
         }
 
         payload[$"sprk_regarding{suffix}@odata.bind"] = $"/{set}({core.Id:D})";
@@ -1499,14 +1511,24 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
     protected sealed override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (BuildColumns(request, payload) is { } refusal)
-            return refusal;
+        try
+        {
+            if (BuildColumns(request, payload) is { } refusal)
+                return refusal;
 
-        if (await ExtendColumnsAsync(request, payload, ct).ConfigureAwait(false) is { } extended)
-            return extended;
+            if (await ExtendColumnsAsync(request, payload, ct).ConfigureAwait(false) is { } extended)
+                return extended;
 
-        if (request.Core is { } core && await FileUnderAsync(core, payload, ct).ConfigureAwait(false) is { } failed)
-            return failed;
+            if (request.Core is { } core && await FileUnderAsync(core, payload, ct).ConfigureAwait(false) is { } failed)
+                return failed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: everything above only reads (the columns' live option sets, the entity set): nothing is written until the
+            // create below, so a fault here is a check that could not be run, not "may have been applied". The create itself is
+            // outside this try (the base's write catch still covers it).
+            return DecisionExec.CheckFault(Code, ex);
+        }
 
         var reply = await _cores.CreateChildAsync(request.Http, Table, DecisionExec.Json(payload), ct).ConfigureAwait(false);
         if (!reply.IsSuccess)
