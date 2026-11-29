@@ -4,7 +4,7 @@
     <title>Decision commit route: a step refused cleanly at execute time answers the preflight status and frees the review id; a preflight fault at execute time is a clean 503</title>
     <phase>Decision commit route hardening (found in the intake-pipeline-r1 task 017 review)</phase>
     <gate>blocked until intake-pipeline-r1 task 017 is merged to master (same file, DecisionCommitService.cs)</gate>
-    <status>pending</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF .cs change to the single decision commit route (D-17) and the executor base used by every action.</rigor-reason>
     <model-tier>sonnet</model-tier>
