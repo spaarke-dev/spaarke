@@ -14,8 +14,9 @@
  *   1. Record  — choose an accessible core record (matter / project / work assignment), from `loadRecords`. The host is
  *                asked for the records linked to the invoice's firm (D-106: the one firm, or the chosen one), and again
  *                when the choice changes. A capped or partly failed read is said on screen, not hidden.
- *              With `lookupRecord` (a host that can open a Dataverse lookup) the step also has a "Choose a record" button, so a record
- *              outside the first page of the list can be picked; the list stays as the fallback and the choice is shown as selected.
+ *              With `lookupRecord` (a host that can open a Dataverse lookup) the step is ONLY a "Choose a record" button (the lookup)
+ *              and the chosen record (def073): the list is neither read nor shown, so `loadRecords` is not called. Without it (the
+ *              external SPA) the step is the searchable list.
  *              With `lockedRecord` (the host fixed the record) there is NO Record step: the host's `loadRecords` is still
  *              asked for the firm's records, and the first step after the firm step shows a check instead of the upload
  *              until the locked record is among a complete list (see {@link InvoiceSubmissionWizardProps.lockedRecord}).
@@ -221,11 +222,12 @@ export interface InvoiceSubmissionWizardProps extends InvoiceSubmissionCallbacks
    */
   lockedRecord?: InvoiceCoreRecordOption;
   /**
-   * Optional (ebilling-r1 def071): opens the host's record lookup (a Dataverse lookup side pane) and resolves with the record the user
-   * chose, or `null` when the user cancelled. ABSENT: the Record step is exactly as before (the list only; the external SPA has no
-   * Xrm and passes none). PRESENT, with no `lockedRecord` or `correction`: the Record step shows a "Choose a record" button above the
-   * list. A chosen record is shown as selected and counts for Next even when the list does not offer it; a cancel keeps the previous
-   * selection; a rejection shows a message and keeps the list. The server still decides whether the record can take the invoice.
+   * Optional (ebilling-r1 def071, def073): opens the host's record lookup (a Dataverse lookup side pane) and resolves with the record the
+   * user chose, or `null` when the user cancelled. ABSENT: the Record step is the searchable list (the external SPA has no Xrm and
+   * passes none). PRESENT, with no `lockedRecord` or `correction`: the Record step is ONLY a "Choose a record" button and the chosen
+   * record, and `loadRecords` is not called (a list does not scale to thousands of records). A cancel keeps the previous selection; a
+   * rejection shows a message with Retry. A record looked up under one firm is dropped when another firm is chosen. The server still
+   * decides whether the record can take the invoice and is linked to the firm.
    */
   lookupRecord?: () => Promise<InvoiceCoreRecordOption | null>;
   /**
@@ -335,6 +337,9 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   // A correction fixes the record to the invoice's own (the host's `lockedRecord` still wins) and never asks for the firm.
   const lockedRecord = lockedRecordProp ?? correction?.record;
   const loadFirms = correction ? undefined : loadFirmsProp;
+  // def073: with a host lookup the Record step is the lookup alone: no list is read or shown. A locked record has no Record step, and
+  // its check reads the records, so it never takes this branch.
+  const lookupOnly = lookupRecord !== undefined && !lockedRecord;
 
   // ── Firm step (only for a caller with more than one firm) ───────────────
   // WizardShell fixes its step list when it mounts, so the shell is not mounted until the firm list is known: the step
@@ -423,8 +428,18 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     setRecords(null);
     setRecordsError(null);
     if (needsFirmStep && !recordFirmId) return;
-    let cancelled = false;
     const firmKey = recordFirmId ?? '';
+    if (lookupOnly) {
+      // No list to read. A record looked up under another firm is dropped (the firm changed); any other choice stays: the server decides.
+      const looked = lookedUpRef.current;
+      setSelected(prev =>
+        prev && looked && looked.key === recordKey(prev) && looked.firmKey !== '' && looked.firmKey !== firmKey
+          ? null
+          : prev
+      );
+      return;
+    }
+    let cancelled = false;
     loadRecordsRef
       .current(recordFirmId ? { firmId: recordFirmId } : {})
       .then(result => {
@@ -454,7 +469,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     return () => {
       cancelled = true;
     };
-  }, [open, firmsKnown, needsFirmStep, recordFirmId, recordsReload]);
+  }, [open, firmsKnown, needsFirmStep, recordFirmId, recordsReload, lookupOnly]);
 
   // ── Locked record (the host fixed the record: no Record step) ───────────
   // The check is derived, never stored. `recordsFirmKey` (the firm the held answer was read for) is DEFENCE IN DEPTH: the
@@ -671,7 +686,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
         setSelected(chosen);
       }
     } catch {
-      setLookupError('The record lookup could not be opened. Choose a record from the list instead.');
+      setLookupError('The record lookup could not be opened. Try again.');
     } finally {
       setLookingUp(false);
     }
@@ -876,7 +891,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
           Choose the record this invoice is for
         </Text>
 
-        {lookupRecord && (
+        {lookupOnly && (
           <div className={styles.lookupRow}>
             <Button
               appearance="secondary"
@@ -896,6 +911,16 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
         {lookupError && (
           <MessageBar intent="warning" role="alert" data-testid="record-lookup-error">
             <MessageBarBody>{lookupError}</MessageBarBody>
+            <MessageBarActions>
+              <Button
+                size="small"
+                disabled={lookingUp}
+                onClick={() => void handleLookupRecord()}
+                data-testid="record-lookup-retry"
+              >
+                Retry
+              </Button>
+            </MessageBarActions>
           </MessageBar>
         )}
 
@@ -904,12 +929,13 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
             <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
         )}
-        {recordsError && (
+        {/* def073: the list below is the fallback of a host with no record lookup (the external SPA); a lookup host never reads or shows it. */}
+        {!lookupOnly && recordsError && (
           <MessageBar intent="error" role="alert">
             <MessageBarBody>{recordsError}</MessageBarBody>
           </MessageBar>
         )}
-        {!recordsError && records === null && <Spinner size="small" label="Loading your records" />}
+        {!lookupOnly && !recordsError && records === null && <Spinner size="small" label="Loading your records" />}
         {records !== null && recordsPartial && (
           <MessageBar intent="warning" data-testid="records-partial">
             <MessageBarBody>
@@ -1104,6 +1130,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
               key={gateKey}
               recordLabel={recordLabel(record)}
               listLawFirms={seam.listLawFirms}
+              lookupFirm={seam.lookupFirm}
               addFirm={sendRecordFirmAdd}
               busy={addInFlightKey === gateKey}
               onCancel={() => {

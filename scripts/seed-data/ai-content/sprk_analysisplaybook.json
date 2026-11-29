@@ -52,28 +52,6 @@
       "sprk_version": null
     },
     {
-      "sprk_analysisplaybookid": "1e657651-9308-f111-8407-7c1e520aa4df",
-      "sprk_configjson": null,
-      "sprk_continueonerror": false,
-      "sprk_description": "AI-powered invoice processing for legal matters. Extracts invoice header and line item data, generates AI summary, and updates Matter financials with total spend tracking. Designed for Finance Intelligence Module R1 MVP.",
-      "sprk_ispublic": true,
-      "sprk_issystemplaybook": null,
-      "sprk_istemplate": false,
-      "sprk_jps_matching_metadata": null,
-      "sprk_maxparallelnodes": null,
-      "sprk_name": "Finance Invoice Processing",
-      "sprk_outputtypeid": null,
-      "sprk_playbookcapabilities": null,
-      "sprk_playbookcode": "PB-013",
-      "sprk_playbookid": "1e657651-9308-f111-8407-7c1e520aa4df",
-      "sprk_playbookmode": 1,
-      "sprk_playbooktype": 0,
-      "sprk_tags": null,
-      "sprk_triggerconfigjson": null,
-      "sprk_triggertype": 2,
-      "sprk_version": null
-    },
-    {
       "sprk_analysisplaybookid": "2d660cad-d418-f111-8343-7ced8d1dc988",
       "sprk_configjson": null,
       "sprk_continueonerror": false,

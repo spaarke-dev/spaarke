@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-11-28 ~23:40Z (DEF-072 review round done at 308f50b9cc; #3339 + #3345 all live on dev; Rule Set ribbon applied)
+> **Last Updated:** 2026-11-29 ~18:00Z (PR #3369 open with the DEF-073/ISS-060/ISS-061/DEF-075 batch; earlier: #3348 merged at e14c0dab84)
 > History: `notes/handoff-history/current-task-2026-11-28a.md` (the state before today's evening), plus `-2026-11-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -10,13 +10,24 @@
 
 ## Now — read first
 
-- **DEF-072 #3336 (owner option b): BUILT and REVIEWED, not merged.**
-  - Commits on work: f2bb94b961 (build) and 308f50b9cc (review round). Design and the uac-r2 conditions are in `notes/def072-wizard-add-firm.md` sections 7 and 8.
-  - Tests: InvoiceSubmission + CreateInvoiceWizard suites 340/340, tsc 0, eslint 0. Mutation checks pass.
-  - NEXT: push, open the master PR, bind it. Send uac-r2 the PR head for its client-only check (the seam, the `{add}` body, the texts, the external host not passing the seam).
-  - Name the K limit to uac-r2: the server has no "record must have no firm" check, so a firm added between the re-read and the POST is not caught.
-  - Merge needs uac-r2's check AND the owner's go.
-  - Checklist AC (after merge: the Console auto-deploys; the form launch needs a `sprk_createinvoicewizard` page deploy via uac-r2).
+- **2026-11-29 owner test round (AA/AB/AC feedback + go-aheads):**
+  - DONE: T (ISS-051 backfill) applied on dev: 80 lines / 139 slots, 0 conflict; 17 invoices re-indexed (correlation ebilling-iss022-sweep-20261129T165124Z); uac-r2 BEFORE/AFTER sent. Checklist results: Y W S V D M A Q X R pass; Z untestable; L I not tested; MAT-000113 pass.
+  - Filed from the feedback: ISS-060 #3363 (project list uses non-existent columns `sprk_name`/`sprk_referencenumber`; real: `sprk_projectname`/`sprk_projectnumber` — cause of "some records could not be loaded"), DEF-073 #3364 (lookup-only record step, side-pane firm lookup, added firm also = Billing firm), ISS-061 #3365 (double title bar on form launch), ISS-062 #3366 (~2 min wait after submit), DEF-074 #3367 (Invoice Review: command bar + record header, shared grid, one indicator column), DEF-075 #3368 (retire PB-013 FinanceExtraction: dev rows + AI content package).
+  - **Master PR #3369 OPEN (head 841f6a64ec), waits for the owner's merge go.** Carries 7513b3eb46 ISS-060, 41458f55ab DEF-073 a+b, 05ca46f71d ISS-061, 211fa94470 DEF-073 c (billing firm when empty; also on replace), 841f6a64ec review fixes (lookup `disableMru`, corrected-invoice header test), dacfce0d3b DEF-075 seed set, docs. Opus adversarial review: no F-class. uac-r2 PASSED 211fa94470 and was told the head. jest 27 suites / 373 pass; tsc clean; CoreRecordFirm 161 pass. Open K items for the owner: K1 billing firm also set by a slot-2 add (not only "no firm before"); K2 no backfill of Billing firm for existing records. Known limit left: missing/duplicate LAWFIRM type row shows the general lookup error with Retry. AFTER MERGE: merge SHA to uac-r2 (page `sprk_createinvoicewizard` deploy, owner's go in its session) and provisioning-r1 (ACME PB-013 delete + L2 redeploy); check the Console auto-deploy run; owner hand check, then close ISS-060/ISS-061/DEF-073 and DEF-072 #3336. The fix/ebilling-def073 agent worktree can be removed with Remove-WorktreeSafe.ps1 (merged).
+  - DEF-074 design SAVED: `notes/def074-invoice-review-layout.md` (b82bc411fa). Verdict: keep the local grid + shared `HeaderCellContent` for sort/filter (shared DataGrid needs 4-5 extensions + a config record; file a DataGrid follow-up); extend `RecordCommandBar` with a labelled variant; new shared `RecordFormHeader`. Owner decisions D1 (disabled for passing states), D2 (Decide invoice primary blue?), D3 ("Added" into the indicator column?) asked 2026-11-29.
+  - DEF-075 seed set: done on work dacfce0d3b (AiContent tests 17/17), provisioning-r1 REVIEWED OK; after merge send it the merge SHA (it deletes PB-013 on ACME + redeploys L2 with the owner's OK). Dev rows delete waits for the owner's typed choice (delete vs deactivate).
+  - 117 Apply: dev has 0 rule sets and 0 assignments (no effect today). uac-r2 asks the owner in ITS session; it sets `RecordRuleSetRetireSweep__Apply=true` at its next restart.
+  - P / DEF-075: asked provisioning-r1 who changes the package; dev rows = playbook 1e657651… (PB-013, active), 1 node "AI Analysis", 2 action links (Extract Entities, Calculate Values — shared actions stay). Delete needs the owner's confirm of that list.
+  - ISS-042: nothing to apply (on the dev BFF since 2026-11-24; firm labels show after spa-r4's portal deploy).
+  - 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only, `ProcedureEndpoints.cs`); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
+  - 161: data scripts are PowerShell, but scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
+  - Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
+
+- **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
+  - uac-r2 confirmed the merged source matches the reviewed head (same patch ids, 20 files identical) and its page-redeploy pre-check is clean; it is asking the owner for the page go in its session. Console auto-deploy run 46207638756 from the push: succeeded (DEF-072 live in the Console on dev).
+  - Page `sprk_createinvoicewizard` LIVE on dev from e14c0dab84 (uac-r2, owner's go in its session; published 01:40:28Z, sha256 2ac5e003…c2f5, 1,027,743 B). Rollback = the 486146eb53 build kept by uac-r2 in C:\wtpg35.
+  - NEXT: the owner's hand check, checklist AC; close #3336 when it passes.
+  - The DEF-069 ribbon script (5393a37335) went in with this PR; the ribbon itself was already applied on dev.
 - **#3339 + #3345 (master 486146eb53): ALL LIVE on dev 2026-11-28.**
   - Console: run 46198671270.
   - Pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and web resource `sprk_/scripts/apexport_ribbon.js`: deployed by uac-r2 at 23:11Z, read back by hash. Rollback hashes are in uac-r2's message.
@@ -24,7 +35,7 @@
   - Closed: ISS-055 #3262, ISS-057 #3334, DEF-071 #3335, ISS-058 #3343, DEF-069 #3112. Checklist AB is ready for the owner's hand check.
 - ontology-r1 fixed master's `IRecipient` tsc break in #3347 (auto-merge).
 - ISS-059 #3344 open (SprkModal return-to-opener lacks the `!doc.hasFocus()` guard; 1-2 h). DEF-070 #3124 closes when checklist AA passes.
-- Dev BFF b84fa5f061 (uac-r2). SpaarkeMaster 1.3.3.0; before the NEXT export remove `sprk_DocumentDelete.js` from the dev solution.
+- Dev BFF 5fb5cfb389 (uac-r2, live 2026-11-29 03:34Z; contains the 095g firm routes AC needs). SpaarkeMaster 1.3.3.0; before the NEXT export remove `sprk_DocumentDelete.js` from the dev solution.
 - Dev reader-role finding: sent to uac-r2 privately; owner: leave it.
 
 ## Tasks left (10)
