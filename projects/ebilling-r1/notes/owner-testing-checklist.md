@@ -1,6 +1,6 @@
 # eBilling R1 — owner testing checklist
 
-Updated 2026-11-21. Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
+Updated 2026-11-29 (dev BFF 5fb5cfb389). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
 
 ## A. Testable on dev now (pane from #2789 / #2793, plus #2913 live 2026-11-18)
 
@@ -275,7 +275,7 @@ When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 
 ## AC. Add a law firm inside Create Invoice (DEF-072, #3336): merged to master 2026-11-29 (PR #3348, e14c0dab84). ALL LIVE on dev, ready to check: Console (run 46207638756) and the form launch (`sprk_createinvoicewizard` deployed by uac-r2 from e14c0dab84, published 2026-11-29 01:40Z)
 
-Live in the Console about 5 minutes after the merge (auto-deploy). In the form launch (`sprk_createinvoicewizard`), live only after that page is deployed (your go, via uac-r2). Needs ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses).
+Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses); 5fb5cfb389 carries them.
 
 - [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
 - [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.
