@@ -12,7 +12,8 @@
 
 - **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
   - uac-r2 confirmed the merged source matches the reviewed head (same patch ids, 20 files identical) and its page-redeploy pre-check is clean; it is asking the owner for the page go in its session. Console auto-deploy run 46207638756 from the push: succeeded (DEF-072 live in the Console on dev).
-  - NEXT: the `sprk_createinvoicewizard` page redeploy from e14c0dab84 (uac-r2 asks the owner in its session); then checklist AC; close #3336 once the page is live and AC passes.
+  - Page `sprk_createinvoicewizard` LIVE on dev from e14c0dab84 (uac-r2, owner's go in its session; published 01:40:28Z, sha256 2ac5e003…c2f5, 1,027,743 B). Rollback = the 486146eb53 build kept by uac-r2 in C:\wtpg35.
+  - NEXT: the owner's hand check, checklist AC; close #3336 when it passes.
   - The DEF-069 ribbon script (5393a37335) went in with this PR; the ribbon itself was already applied on dev.
 - **#3339 + #3345 (master 486146eb53): ALL LIVE on dev 2026-11-28.**
   - Console: run 46198671270.
