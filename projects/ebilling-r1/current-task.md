@@ -10,6 +10,17 @@
 
 ## Now — read first
 
+- **2026-11-29 owner test round (AA/AB/AC feedback + go-aheads):**
+  - DONE: T (ISS-051 backfill) applied on dev: 80 lines / 139 slots, 0 conflict; 17 invoices re-indexed (correlation ebilling-iss022-sweep-20261129T165124Z); uac-r2 BEFORE/AFTER sent. Checklist results: Y W S V D M A Q X R pass; Z untestable; L I not tested; MAT-000113 pass.
+  - Filed from the feedback: ISS-060 #3363 (project list uses non-existent columns `sprk_name`/`sprk_referencenumber`; real: `sprk_projectname`/`sprk_projectnumber` — cause of "some records could not be loaded"), DEF-073 #3364 (lookup-only record step, side-pane firm lookup, added firm also = Billing firm), ISS-061 #3365 (double title bar on form launch), ISS-062 #3366 (~2 min wait after submit), DEF-074 #3367 (Invoice Review: command bar + record header, shared grid, one indicator column), DEF-075 #3368 (retire PB-013 FinanceExtraction: dev rows + AI content package).
+  - IN FLIGHT: implementer agent (worktree, base 510ac82295) building ISS-060 + DEF-073 + ISS-061; Plan agent (Opus) writing the DEF-074 design note → save as `notes/def074-invoice-review-layout.md`.
+  - 117 Apply: dev has 0 rule sets and 0 assignments (no effect today). uac-r2 asks the owner in ITS session; it sets `RecordRuleSetRetireSweep__Apply=true` at its next restart.
+  - P / DEF-075: asked provisioning-r1 who changes the package; dev rows = playbook 1e657651… (PB-013, active), 1 node "AI Analysis", 2 action links (Extract Entities, Calculate Values — shared actions stay). Delete needs the owner's confirm of that list.
+  - ISS-042: nothing to apply (on the dev BFF since 2026-11-24; firm labels show after spa-r4's portal deploy).
+  - 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only, `ProcedureEndpoints.cs`); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
+  - 161: data scripts are PowerShell, but scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
+  - Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
+
 - **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
   - uac-r2 confirmed the merged source matches the reviewed head (same patch ids, 20 files identical) and its page-redeploy pre-check is clean; it is asking the owner for the page go in its session. Console auto-deploy run 46207638756 from the push: succeeded (DEF-072 live in the Console on dev).
   - Page `sprk_createinvoicewizard` LIVE on dev from e14c0dab84 (uac-r2, owner's go in its session; published 01:40:28Z, sha256 2ac5e003…c2f5, 1,027,743 B). Rollback = the 486146eb53 build kept by uac-r2 in C:\wtpg35.
