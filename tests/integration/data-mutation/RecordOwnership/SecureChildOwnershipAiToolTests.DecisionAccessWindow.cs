@@ -112,7 +112,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     /// <summary>
     /// K4 off switch, must-fire: <c>Signals:DecisionAccessWindow:Enabled=false</c> makes the commit ask the wire every time (the profile
-    /// is back at the no-window counts: 32 record-access, 18 privilege-set, 8 catalog, 126 calls since D1), with the same writes and the same
+    /// is back at the no-window counts: 32 record-access, 18 privilege-set, 8 catalog, 122 calls since D1 and step 3½), with the same writes and the same
     /// response as the window-on commit. Fails if the switch is not read (the window then saves its 23 calls).
     /// </summary>
     [Fact]

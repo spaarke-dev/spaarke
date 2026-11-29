@@ -19,7 +19,8 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// <para><b>For how long, for whom.</b> One instance wraps one caller's client for one create's step 5, and (task 049c) a
 /// second instance for the same create's steps 2 and 3 (the caller's payload, then the merge of the mapped values, which
 /// re-read the table's relationships and the entity sets step 2 read) and (ISS-010, #3184) step 3½ (the table's defaults,
-/// fitted and re-mapped over the step-3 item, the same reads again); each is then dropped (locals of
+/// fitted and re-mapped over the step-3 item, the same reads again), and a third for step 4½'s regarding-pair rewrite (a
+/// local of <c>CompleteTypeOnlyRegardingPairAsync</c>); each is then dropped (locals of
 /// <c>RecordCreationService.DecideAsync</c>). A create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) keeps its own
 /// answers: nothing is shared across those groups, creates, requests or callers. On that path (ISS-010, #3184), which the
 /// decision commit from the MCP complete-decision tool also takes (<c>DecisionRouteCores.CreateChildAsync</c>), the instances are built

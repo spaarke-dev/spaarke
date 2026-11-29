@@ -258,8 +258,9 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [Fact]
     public async Task PostMappingDefault_WhenTheDefaultsMergeIsRefused503_TheMappedValuesStand_AndOnlyTheDefaultIsDropped()
     {
-        // Re-check F3: the realistic failure — a non-throwing 429/503 on the mapper's relationship and entity-set reads
-        // after the defaults' own column read (step 3½). The step-3 mapped values were mapped before it and must stand.
+        // Re-check F3: the realistic failure — a non-throwing 429/503 on the mapper's entity-set read of the default's target
+        // after the defaults' own column read (step 3½; the table's relationships come from the create's memo, read at step 2).
+        // The step-3 mapped values were mapped before it and must stand.
         MatterToEventProfile();
         var defaultsRead = false;
         _user.FailOn = path =>
