@@ -217,6 +217,8 @@ export function createInvoiceFirmLookup(
     const results = await navigationService.openLookup({
       entityType: LAW_FIRM_ORGANIZATION.entity,
       allowMultiSelect: false,
+      // The recent-records list need not apply `filters`: without this a recently viewed client organization could be offered.
+      disableMru: true,
       filters: [
         {
           entityLogicalName: LAW_FIRM_ORGANIZATION.entity,

@@ -34,6 +34,61 @@ function mount(embedded: boolean) {
   );
 }
 
+const INVOICE_ID = '44444444-4444-4444-8444-444444444444';
+const correctionFetch = jest.fn(async (url: string) =>
+  url.endsWith(`/api/finance/invoices/${INVOICE_ID}/correction-prefill`)
+    ? {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          invoiceId: INVOICE_ID,
+          firm: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Alpha LLP' },
+          coreRecord: {
+            entityType: 'Matter',
+            entityId: '11111111-1111-4111-8111-111111111111',
+            name: 'Acme v. Roadrunner',
+          },
+          invoiceStatus: 'InReview',
+          trackingNumber: 'INV-9.1',
+          firmInvoiceNumber: 'INV-9',
+          canCorrect: true,
+          reason: null,
+        }),
+      }
+    : { ok: false, status: 404, json: async () => ({ errorCode: 'test.unrouted' }) }
+);
+
+function mountCorrection(embedded: boolean) {
+  return renderWithProviders(
+    <CreateInvoiceWizard
+      open
+      embedded={embedded}
+      onClose={jest.fn()}
+      dataService={dataService}
+      authenticatedFetch={correctionFetch as unknown as typeof fetch}
+      bffBaseUrl="https://bff.example.test"
+      correctionInvoiceId={INVOICE_ID}
+    />
+  );
+}
+
+describe('CreateInvoiceWizard — corrected-invoice title bar', () => {
+  it('must fire: embedded, the corrected-invoice wizard draws no title of its own', async () => {
+    mountCorrection(true);
+    // The wizard root is still named by its title (aria-label), but no visible title text or close button is drawn.
+    await screen.findByLabelText('Submit corrected invoice');
+    expect(screen.queryByText('Submit corrected invoice')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^close$/i })).toBeNull();
+  });
+
+  it('must not fire: not embedded (the Console modal), the corrected-invoice wizard keeps its title and close button', async () => {
+    mountCorrection(false);
+    await screen.findByLabelText('Submit corrected invoice');
+    expect(screen.getByText('Submit corrected invoice')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
+  });
+});
+
 describe('CreateInvoiceWizard — title bar', () => {
   it('must fire: embedded (the dialog host) draws no title bar and no close button of its own', async () => {
     mount(true);

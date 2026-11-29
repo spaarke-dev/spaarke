@@ -49,6 +49,8 @@ describe('createInvoiceFirmLookup', () => {
     const options = openLookup.mock.calls[0][0];
     expect(options.entityType).toBe('sprk_organization');
     expect(options.allowMultiSelect).toBe(false);
+    // The recent-records list need not apply the filter; it is turned off so only active law firms are offered.
+    expect(options.disableMru).toBe(true);
     expect(options.filters).toEqual([
       {
         entityLogicalName: 'sprk_organization',
