@@ -229,15 +229,19 @@ export function classifySavedAttachments(
   for (const attachment of attachments) {
     states.set(
       attachment.id,
-      isSaved(attachment)
-        ? 'saved'
-        : listed(adding, attachment)
-          ? 'adding'
-          : savedNames === undefined
-            ? 'unknown'
-            : listed(notSaveable, attachment) || isNeverSavedByTheServer(attachment)
-              ? 'notSaveable'
-              : 'unsaved'
+      // Task 145 review: a cloud link is never saved by any path (the pane skips it on every save), so once the saved
+      // names are known it is `notSaveable` — never "saved", never "unsaved" (no warning), whatever its name matches.
+      savedNames !== undefined && attachment.attachmentType === 'cloud'
+        ? 'notSaveable'
+        : isSaved(attachment)
+          ? 'saved'
+          : listed(adding, attachment)
+            ? 'adding'
+            : savedNames === undefined
+              ? 'unknown'
+              : listed(notSaveable, attachment) || isNeverSavedByTheServer(attachment)
+                ? 'notSaveable'
+                : 'unsaved'
     );
   }
   return states;
