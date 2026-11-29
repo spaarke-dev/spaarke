@@ -207,7 +207,11 @@ public sealed class SemanticSearchService : ISemanticSearchService
             var totalResults = results.Count;
 
             // Step 7b: Enrich results with Dataverse metadata (createdBy, summary, tldr)
+            var resultsBeforeEnrichment = results.Count;
             results = await EnrichResultsWithDataverseMetadataAsync(results, cancellationToken);
+
+            // Documents deleted in Dataverse were dropped; the count follows the page.
+            totalResults -= resultsBeforeEnrichment - results.Count;
 
             // Step 7c: Apply server-side score threshold so the total count reflects
             // what the UI will actually show. Before this, the count included low-relevance
@@ -609,7 +613,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 }
                 else
                 {
-                    enriched.Add(result);
+                    // The document no longer exists in Dataverse: the index still holds chunks of it, but it is not a result.
+                    _logger.LogDebug("Dropped search result for document {DocumentId}: it no longer exists in Dataverse", result.DocumentId);
                 }
             }
             catch (Exception ex)

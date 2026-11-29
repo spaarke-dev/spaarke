@@ -511,12 +511,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             // Use the full mapping method that includes email and lookup fields (safely handles missing fields)
             return MapToDocumentEntityWithLookups(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("0x80040217") || // Object doesn't exist error code
-                                   ex.Message.Contains("sprk_document With Id") ||  // Specific record not found message
-                                   (ex.Message.Contains("does not exist") && !ex.Message.Contains("attribute"))) // Not found but not attribute error
+        catch (Exception ex) when (IsRecordNotFound(ex))
         {
-            // Dataverse returns FaultException when record doesn't exist
-            _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Document {Id} does not exist in Dataverse. Error: {Error}", id, ex.Message);
+            // A document that no longer exists is an answer (null), not a fault: search results can still name a deleted document.
+            _logger.LogDebug("[DATAVERSE-DEBUG] GetDocumentAsync: Document {Id} does not exist in Dataverse.", id);
             return null;
         }
         catch (Exception ex)
@@ -3988,6 +3986,44 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 && fault.Detail?.ErrorCode == unchecked((int)0x80060891))
                 return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="ex"/> (or any inner exception) is the Dataverse answer for a by-id retrieve of a row that
+    /// does not exist: <see cref="FaultException{TDetail}"/> of <see cref="OrganizationServiceFault"/> with
+    /// <see cref="OrganizationServiceFault.ErrorCode"/> <c>0x80040217</c> ("Entity '…' With Id = … Does Not Exist").
+    /// <para>
+    /// The typed fault is matched anywhere in the chain, so a wrapper exception does not hide it. When no typed fault is present
+    /// (a wrapper that kept only the text), a case-insensitive text fallback matches <c>0x80040217</c> or "does not exist", except
+    /// a message that names an attribute (a missing column is a schema fault, not a missing row).
+    /// </para>
+    /// <para>
+    /// This is the by-id answer; the alternate-key answer (<c>0x80060891</c>) is <see cref="IsAlternateKeyNoMatch"/>.
+    /// </para>
+    /// </summary>
+    public static bool IsRecordNotFound(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> fault
+                && fault.Detail?.ErrorCode == unchecked((int)0x80040217))
+                return true;
+        }
+
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            // A typed fault with another code has said what it is (a key that matches no row, say), whatever its text.
+            if (e is FaultException<OrganizationServiceFault> { Detail.ErrorCode: not 0 })
+                continue;
+
+            var m = e.Message;
+            if (m.Contains("0x80040217", StringComparison.OrdinalIgnoreCase)
+                || (m.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+                    && !m.Contains("attribute", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
         return false;
     }
 
