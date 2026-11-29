@@ -155,16 +155,29 @@ public static class DecisionActionCatalog
     /// <summary>The <see cref="DecisionActionDefinition.Composer"/> value for the shared EmailComposer (task 160, D-179).</summary>
     public const string EmailComposer = "email";
 
-    /// <summary>spaarke-intake-pipeline-r1 task 017: the intake approval actions. A plan that offers either is an intake approval plan
-    /// (<see cref="IsIntakeApprovalPlan"/>), which the commit route never lets be dismissed or resolved alongside other items.</summary>
+    /// <summary>spaarke-intake-pipeline-r1 task 017: the intake approval actions. A plan that offers either is an intake decision plan
+    /// (<see cref="IsIntakeDecisionPlan"/>), which the commit route never lets be dismissed or resolved alongside other items.</summary>
     public const string ApproveIntakeCode = "approve-intake";
 
     /// <inheritdoc cref="ApproveIntakeCode"/>
     public const string RejectIntakeCode = "reject-intake";
 
-    /// <summary>True when <paramref name="actionCodes"/> names an intake approval action (task 017).</summary>
-    public static bool IsIntakeApprovalPlan(IEnumerable<string> actionCodes) =>
-        actionCodes.Any(code => code is ApproveIntakeCode or RejectIntakeCode);
+    /// <summary>spaarke-intake-pipeline-r1 task 016: the intake triage Work Item's one action (moves the request from Needs triage to In
+    /// review). An intake decision code (<see cref="IsIntakeDecisionPlan"/>), and the one that leaves its Signal open
+    /// (<see cref="DecisionActionDefinition.ResolvesSignal"/> false): the re-evaluation closes it ConditionCleared.</summary>
+    public const string CompleteTriageCode = "complete-triage";
+
+    /// <summary>Tasks 016/017: every intake decision code, the ONE list <see cref="IsIntakeDecisionPlan"/> reads. Only the intake policies'
+    /// definition kind (<c>scripts/Apply-DoLanePolicies.ps1</c>, <c>intake-approval-policies</c>) may author them.</summary>
+    public static readonly IReadOnlyList<string> IntakeDecisionCodes = [ApproveIntakeCode, RejectIntakeCode, CompleteTriageCode];
+
+    /// <summary>
+    /// True when <paramref name="actionCodes"/> names an intake decision action (task 017's approve/reject, task 016's complete-triage). THE
+    /// one rule (ontology-r1, 2026-11-28) behind three refusals that must never drift apart: the plan offers no dismissal reason
+    /// (<see cref="DecisionPlanService"/>), and the commit route refuses a dismissal and any Also resolve of such an item.
+    /// </summary>
+    public static bool IsIntakeDecisionPlan(IEnumerable<string> actionCodes) =>
+        actionCodes.Any(code => IntakeDecisionCodes.Contains(code, StringComparer.Ordinal));
 
     private const string ApproveVarianceEffect = "The Decision Record is the approval; nothing else is written";
 
@@ -285,6 +298,21 @@ public static class DecisionActionCatalog
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
+
+        // spaarke-intake-pipeline-r1 task 016 (owner decision 2026-11-28; ontology-r1 guidance): the intake triage Work Item's one action,
+        // about the request. ResolvesSignal = false, the non-resolving Decide semantics (D-119's inquiry, D-128's reminder): the Signal stays
+        // open, Acknowledged and linked to the review's record, and the re-evaluation the executor queues closes it ConditionCleared once the
+        // stage has left Needs triage. Never Acted, so a later Needs triage of the same request raises a NEW episode (no #3340 re-raise gap).
+        // WorkType null for the same reason as the approval's (task 019).
+        new(CompleteTriageCode, "Complete triage", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("note", "Triage note", DecisionParameterKind.TextArea, Required: false)],
+            [
+                "Moves the request from Needs triage to In review",
+                "The item closes once the request has left Needs triage",
+            ],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true), ResolvesSignal = false },
 
         // D-178 (task 159): the no-budget decision creates a Task (a sprk_event of type Task), not a Work Assignment. A Decide-lane plan
         // action only: Add To Do and Assign Work are what the plan offers as its Next steps.

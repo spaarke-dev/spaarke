@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Creates or verifies the intake approval policy (sprk_policy + its published sprk_policyversion) of spaarke-intake-pipeline-r1
-    task 017: a Decide-lane rule over the service request that holds while its intake stage is Awaiting approval.
+    task 017: a Decide-lane rule over the service request that holds while its intake stage is Awaiting approval. Task 016 adds the
+    intake triage policy (POL-INTAKE-TRIAGE: the stage is Needs triage; plan complete-triage) to the same definition, applied the same way.
 
 .DESCRIPTION
     Source of truth: config/intake-approval.policies.json. This script is a thin wrapper: it runs scripts/Apply-DoLanePolicies.ps1
@@ -10,7 +11,7 @@
       - the policy and its version have FIXED ids, so a re-run is an upsert and changes nothing when the rows are in sync;
       - the policy is created with sprk_enabled = No and the script never changes sprk_enabled afterwards (the owner turns it on);
       - a published version is immutable (FR-49, D-14): a changed body, plan or template is a NEW version entry in the definition;
-      - the lint (kind 'intake-approval-policies') accepts only the approve-intake and reject-intake actions, no Next steps, and
+      - the lint (kind 'intake-approval-policies') accepts only the approve-intake, reject-intake and complete-triage actions, no Next steps, and
         allows the work type to be empty (the Console shows the item under Other until task 019 adds an approval work type).
     The rule body, template and plan are also checked offline by IntakeApprovalPolicyDefinitionTests, which read the same file.
 

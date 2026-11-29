@@ -188,9 +188,10 @@ public sealed class DecisionPlanService
             nextSteps.Add(step);
         }
 
-        // Task 017 (review F1): an intake approval plan is never dismissed (the commit route refuses it, by the same catalog predicate),
-        // so the plan offers no dismissal reason: the wizard shows Approve and Reject only, never a Dismiss that is always a 422.
-        var dismissalReasons = DecisionActionCatalog.IsIntakeApprovalPlan(actionCodes)
+        // Task 017 (review F1), extended by task 016: an intake decision plan (approval or triage) is never dismissed (the commit route refuses
+        // it, by the same catalog predicate), so the plan offers no dismissal reason: the wizard shows the intake actions only, never a
+        // Dismiss that is always a 422.
+        var dismissalReasons = DecisionActionCatalog.IsIntakeDecisionPlan(actionCodes)
             ? []
             : DecisionActionCatalog.DismissalReasons(lane);
         return new DecisionPlanResolution(new ResolvedDecisionPlan(actions, nextSteps, dismissalReasons), null);

@@ -64,6 +64,9 @@ public static class IntakeRunCodes
     public const string TriageNotAgreement = "triage.not_an_agreement";
     public const string TriageLowConfidence = "triage.low_confidence";
     public const string TriageNoHarness = "triage.no_harness";
+
+    /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
+    public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>

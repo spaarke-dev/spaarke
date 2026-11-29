@@ -97,7 +97,8 @@ $KindRules = @{
     # spaarke-intake-pipeline-r1 task 017 (config/intake-approval.policies.json, run through scripts/intake/Apply-IntakeApprovalPolicy.ps1): the intake
     # approval plan offers only its own two actions and no Next steps, and its policy may leave workType empty (the Console shows it under Other
     # until task 019 adds an approval work type). The intake codes are in no other kind's list, so no other plan can offer them.
-    'intake-approval-policies' = @{ Lane = 'Decide'; NextSteps = @(); Codes = @('approve-intake', 'reject-intake'); AllowNoWorkType = $true }
+    # Task 016 adds the triage policy (POL-INTAKE-TRIAGE) to the same definition and kind: its plan offers complete-triage alone.
+    'intake-approval-policies' = @{ Lane = 'Decide'; NextSteps = @(); Codes = @('approve-intake', 'reject-intake', 'complete-triage'); AllowNoWorkType = $true }
 }
 $MaxHeadline = 200; $MaxProposedAction = 400; $MaxShortName = 100
 

@@ -1372,6 +1372,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ClaimRequestAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the one claimer column (RequestClaimedBy, a contact reference built here), " +
             "conditioned on the row version; never an owner, a link column or an Access Permission.",
+        // spaarke-intake-pipeline-r1 task 016: complete-triage's stage write, conditional on the row version the checks read.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::CompleteTriageAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage (RequestIntakeStage, the In review option built here), " +
+            "conditioned on the row version; never an owner, a link column or an Access Permission.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",

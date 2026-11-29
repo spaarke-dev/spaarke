@@ -97,6 +97,15 @@ internal sealed class IntakeApprovalTestBed
         });
     }
 
+    /// <summary>Task 016: runs the real orchestrator on a request type with no harness, so the run ends in Needs triage (Completed, no-op).</summary>
+    public async Task<IntakeApprovalTestBed> NeedsTriageAsync()
+    {
+        SetRequestColumn(IntakeRunStore.RequestType, new OptionSetValue(100000002)); // policy question: no intake harness
+        RunId = await Run.CreateRunAsync();
+        await Run.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(RunId), CancellationToken.None);
+        return this;
+    }
+
     /// <summary>Runs the real orchestrator until the run waits in Awaiting approval.</summary>
     public async Task<IntakeApprovalTestBed> AwaitingApprovalAsync()
     {
@@ -119,6 +128,7 @@ internal sealed class IntakeApprovalTestBed
             Files.Object,
             Run.Jobs.Object,
             Run.Options,
+            Run.Signals.Object,
             Run.Logs.CreateLogger<IntakeApprovalService>())
         { CallBase = true };
         service.Setup(s => s.ResolveCallerContactAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))

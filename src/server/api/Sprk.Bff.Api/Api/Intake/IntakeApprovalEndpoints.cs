@@ -51,11 +51,12 @@ public static class IntakeApprovalEndpoints
         group.MapPost("/{requestId:guid}/claim", ClaimAsync)
             .AddEndpointFilter<IntakeApprovalAuthorizationFilter>()
             .WithName("ClaimIntakeRequest")
-            .WithSummary("Claim an intake request waiting for approval")
+            .WithSummary("Claim an intake request waiting for approval or triage")
             .WithDescription("A member of the request's owning team, with Read and Write on it, sets themselves (their own linked "
-                + "contact) as the request's claimer. Only the claimer may then approve or reject it through the decision commit route. "
-                + "404 for any failed record check; 403 for a non-member or a caller with no single linked contact; 409 when the request "
-                + "is not waiting for approval or someone else claimed it; 503 when the run's harness is switched off.")
+                + "contact) as the request's claimer. Only the claimer may then approve or reject it, or complete its triage, through the "
+                + "decision commit route. 404 for any failed record check; 403 for a non-member or a caller with no single linked contact; "
+                + "409 when the request is not waiting for approval or triage, or someone else claimed it; 503 when the run's harness is "
+                + "switched off (approval only: a triage has no harness).")
             .Produces<IntakeClaimResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)

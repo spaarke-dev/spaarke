@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
@@ -25,12 +26,16 @@ namespace Sprk.Bff.Api.Services.Intake;
 //   Cost of doing nothing: a run that needs approval stays in Awaiting approval for ever; FR-11, FR-13(b) and the door's Return never happen.
 // =====================================================================================================================
 
-/// <summary>The three intake approval actions.</summary>
+/// <summary>The intake decision actions: the approval's claim, approve and reject (task 017), and the triage's completion (task 016).
+/// A claim of a request in Needs triage is the triage's claim.</summary>
 public enum IntakeApprovalAction
 {
     Claim,
     Approve,
     Reject,
+
+    /// <summary>Task 016: <c>complete-triage</c>, Needs triage → In review.</summary>
+    CompleteTriage,
 }
 
 /// <summary>How an approval check or transition ended. Every value but <see cref="Done"/> wrote nothing.</summary>
@@ -64,7 +69,9 @@ public enum IntakeApprovalOutcome
 public sealed record IntakeApprovalContext(IntakeApprovalRequestSnapshot Request, Guid CallerContactId, IntakeRunSnapshot? Run);
 
 /// <summary>An answer of <see cref="IntakeApprovalService"/>: the outcome, the context when the checks passed, and a fixed detail.</summary>
-public sealed record IntakeApprovalResult(IntakeApprovalOutcome Outcome, IntakeApprovalContext? Context = null, string? Detail = null)
+/// <param name="TriggerNotQueued">Task 016: a completed triage whose re-evaluation trigger was not queued (the write landed; the item closes at
+/// the nightly pass instead). Only ever set on a Done <c>complete-triage</c>.</param>
+public sealed record IntakeApprovalResult(IntakeApprovalOutcome Outcome, IntakeApprovalContext? Context = null, string? Detail = null, bool TriggerNotQueued = false)
 {
     public bool IsDone => Outcome == IntakeApprovalOutcome.Done;
 }
@@ -111,6 +118,7 @@ public class IntakeApprovalService
     private readonly ISpeFileOperations _files;
     private readonly JobSubmissionService _jobs;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
+    private readonly SignalEvaluationTrigger _signals;
     private readonly ILogger<IntakeApprovalService> _logger;
 
     public IntakeApprovalService(
@@ -121,8 +129,10 @@ public class IntakeApprovalService
         ISpeFileOperations files,
         JobSubmissionService jobs,
         IOptionsMonitor<IntakePipelineOptions> options,
+        SignalEvaluationTrigger signals,
         ILogger<IntakeApprovalService> logger)
     {
+        _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _identity = identity ?? throw new ArgumentNullException(nameof(identity));
@@ -152,6 +162,15 @@ public class IntakeApprovalService
         }
 
         var context = authorized.Context!;
+
+        // Task 016: a request in Needs triage is claimed and completed on the request alone. A triage run produced no output and has no
+        // harness, so there is no run to read and no harness switch to apply (nothing leaves Spaarke); the state is the request's stage.
+        if (action == IntakeApprovalAction.CompleteTriage
+            || (action == IntakeApprovalAction.Claim && context.Request.IntakeStage == IntakeRequestStages.NeedsTriage))
+        {
+            return TriageStateOf(action, context) is { } triageRefusal ? triageRefusal : new IntakeApprovalResult(IntakeApprovalOutcome.Done, context);
+        }
+
         IntakeRunSnapshot? run;
         try
         {
@@ -310,6 +329,28 @@ public class IntakeApprovalService
             : null;
     }
 
+    /// <summary>Task 016: the triage state refusal for <paramref name="action"/> (claim or complete-triage), or null when it is allowed. The same
+    /// claim rules as the approval's: someone else's claim is AlreadyClaimed, and completing needs the caller's own existing claim (the claimer
+    /// check itself is <see cref="AuthorizeAsync"/>'s: Forbidden).</summary>
+    private static IntakeApprovalResult? TriageStateOf(IntakeApprovalAction action, IntakeApprovalContext context)
+    {
+        if (context.Request.IntakeStage != IntakeRequestStages.NeedsTriage)
+        {
+            return Refuse(IntakeApprovalOutcome.WrongState, "The request is not waiting for triage.");
+        }
+
+        if (action == IntakeApprovalAction.Claim)
+        {
+            return context.Request.ClaimedByContactId is { } claimer && claimer != context.CallerContactId
+                ? Refuse(IntakeApprovalOutcome.AlreadyClaimed, "Someone else has claimed this request.")
+                : null;
+        }
+
+        return context.Request.ClaimedByContactId is null
+            ? Refuse(IntakeApprovalOutcome.WrongState, "Claim the request before completing its triage.")
+            : null;
+    }
+
     // ── The transitions ──────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>Claims the request for the caller (self-assignment only). A claim the caller already holds is Done with no write.</summary>
@@ -431,6 +472,45 @@ public class IntakeApprovalService
         }
 
         return check;
+    }
+
+    /// <summary>
+    /// Task 016: completes the triage (the <c>complete-triage</c> executor's write, after its preflight ran the same checks): the checks run
+    /// again, then the request moves from Needs triage to In review in ONE write conditional on the row version they read (a change in
+    /// between is WrongState, nothing written), then ONE <see cref="SignalTriggerKind.IntakeNeedsTriage"/> trigger about the request, keyed by
+    /// <paramref name="sourceId"/> (the Signal being decided, so a retry re-sends the same key), so the re-evaluation closes the item
+    /// ConditionCleared. The trigger never throws; a false is a delay (the nightly pass closes it), reported as
+    /// <see cref="IntakeApprovalResult.TriggerNotQueued"/>, never as a failure: the stage has moved.
+    /// </summary>
+    public virtual async Task<IntakeApprovalResult> CompleteTriageAsync(HttpContext http, Guid requestId, Guid sourceId, CancellationToken ct)
+    {
+        var check = await CheckAsync(http, requestId, IntakeApprovalAction.CompleteTriage, ct).ConfigureAwait(false);
+        if (!check.IsDone)
+        {
+            return check;
+        }
+
+        IntakeApprovalWriteResult written;
+        try
+        {
+            written = await _store.CompleteTriageAsync(check.Context!.Request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake triage: completion of request {RequestId} faulted ({ExceptionType})", requestId, ex.GetType().Name);
+            return Refuse(IntakeApprovalOutcome.Unavailable, "The triage could not be saved right now; try again.");
+        }
+
+        if (written != IntakeApprovalWriteResult.Written)
+        {
+            _logger.LogInformation("Intake triage: completion of request {RequestId} not written ({Result})", requestId, written);
+            return Refuse(IntakeApprovalOutcome.WrongState, "The request changed while its triage was being completed; nothing was changed.");
+        }
+
+        var queued = await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, requestId, sourceId, ct: ct)
+            .ConfigureAwait(false);
+        _logger.LogInformation("Intake triage: request {RequestId} moved to In review (re-evaluation queued: {Queued})", requestId, queued);
+        return check with { TriggerNotQueued = !queued };
     }
 
     /// <summary>The current SPE version id of every output document (ADR-007, through the SpeFileStore facade); null when any cannot be read.</summary>

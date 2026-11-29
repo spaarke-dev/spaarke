@@ -787,7 +787,7 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
 
     protected abstract IntakeApprovalAction Action { get; }
 
-    protected abstract Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, HttpContext http, Guid requestId, CancellationToken ct);
+    protected abstract Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct);
 
     public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
     {
@@ -810,9 +810,19 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         var subject = request.Subject!;
-        var result = await TransitionAsync(_approvals, request.Http, subject.Id, ct).ConfigureAwait(false);
-        return result.IsDone ? DecisionActionOutcome.Done(Code, subject) : Map(result, subject);
+        var result = await TransitionAsync(_approvals, request, subject.Id, ct).ConfigureAwait(false);
+        if (!result.IsDone)
+        {
+            return Map(result, subject);
+        }
+
+        // Task 016: a completed triage whose re-evaluation was not queued is done (the stage moved); the item closes at the nightly pass.
+        var done = DecisionActionOutcome.Done(Code, subject);
+        return result.TriggerNotQueued ? done with { Warning = IntakeTriageTriggerNotQueuedWarning } : done;
     }
+
+    /// <summary>Task 016: the commit warning of a completed triage whose re-evaluation trigger was not queued.</summary>
+    public const string IntakeTriageTriggerNotQueuedWarning = "intake_triage_reevaluation_not_queued";
 
     private DecisionActionOutcome Map(IntakeApprovalResult result, DecisionRecordRef subject) => result.Outcome switch
     {
@@ -843,8 +853,8 @@ public sealed class ApproveIntakeExecutor(IntakeApprovalService approvals) : Int
 
     protected override IntakeApprovalAction Action => IntakeApprovalAction.Approve;
 
-    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, HttpContext http, Guid requestId, CancellationToken ct) =>
-        approvals.ApproveAsync(http, requestId, ct);
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.ApproveAsync(request.Http, requestId, ct);
 }
 
 /// <summary><c>reject-intake</c>: ends the run (Cancelled, never Failed) and moves the request back to In review. The reason is the
@@ -855,8 +865,26 @@ public sealed class RejectIntakeExecutor(IntakeApprovalService approvals) : Inta
 
     protected override IntakeApprovalAction Action => IntakeApprovalAction.Reject;
 
-    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, HttpContext http, Guid requestId, CancellationToken ct) =>
-        approvals.RejectAsync(http, requestId, ct);
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.RejectAsync(request.Http, requestId, ct);
+}
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 016: <c>complete-triage</c>, the intake triage Work Item's action. The same checks as approve (the record as
+/// the caller, the request's owning team, the caller's own existing claim), run at preflight and again at execute; the preflight also checks the
+/// stage is Needs triage, so a second completion (the item is still listed until its re-evaluation closes it) is a clean 422, never an
+/// execute-time failure. The write moves the request to In review, conditional on the row version the checks read, and queues the
+/// re-evaluation that closes the item ConditionCleared (the catalog's <c>ResolvesSignal</c> is false: the commit route leaves it Acknowledged).
+/// The trigger is keyed by the Signal being decided, so a retry re-sends the same key.
+/// </summary>
+public sealed class CompleteTriageExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.CompleteTriageCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.CompleteTriage;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.CompleteTriageAsync(request.Http, requestId, request.SignalId, ct);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

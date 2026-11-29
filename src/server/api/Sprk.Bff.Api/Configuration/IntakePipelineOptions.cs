@@ -38,6 +38,30 @@ public sealed class IntakePipelineOptions
     /// </summary>
     public int ClaimHeartbeatSeconds { get; set; } = 20;
 
+    /// <summary>
+    /// Task 016 (FR-10, spec Assumptions): below this classification confidence a request goes to manual triage instead of a harness.
+    /// App setting <c>IntakePipeline__TriageConfidenceThreshold</c>. Read through <see cref="EffectiveTriageConfidenceThreshold"/>, which
+    /// bounds it to <see cref="MinTriageConfidenceThreshold"/>..<see cref="MaxTriageConfidenceThreshold"/>: a value outside that range (or
+    /// not a number) is a setting mistake and falls back to <see cref="DefaultTriageConfidenceThreshold"/>, so a typo can never route a
+    /// barely-classified document to a harness.
+    /// </summary>
+    public double TriageConfidenceThreshold { get; set; } = DefaultTriageConfidenceThreshold;
+
+    /// <summary>0.85: the <c>agreement-classify</c> confirm threshold (spec Assumptions).</summary>
+    public const double DefaultTriageConfidenceThreshold = 0.85;
+
+    /// <summary>The lowest threshold accepted: below it, a coin-flip classification would reach a harness.</summary>
+    public const double MinTriageConfidenceThreshold = 0.5;
+
+    /// <summary>The highest threshold accepted: 1.0 sends every request that is not a certain classification to triage.</summary>
+    public const double MaxTriageConfidenceThreshold = 1.0;
+
+    /// <summary>The threshold in force: <see cref="TriageConfidenceThreshold"/> when within the bounds, else the default.</summary>
+    public double EffectiveTriageConfidenceThreshold() =>
+        TriageConfidenceThreshold is >= MinTriageConfidenceThreshold and <= MaxTriageConfidenceThreshold
+            ? TriageConfidenceThreshold
+            : DefaultTriageConfidenceThreshold;
+
     /// <summary>The engine job's plumbing (task 014): its request queue, the staging container and the hard timeout.</summary>
     public IntakeEngineOptions Engine { get; set; } = new();
 

@@ -47,8 +47,8 @@ public class DecisionActionCatalogScriptListsTests
         return QuotedCodes(m.Groups[1].Value);
     }
 
-    /// <summary>spaarke-intake-pipeline-r1 task 017: the intake approval actions belong to their own definition kind only.</summary>
-    private static readonly string[] IntakeApprovalCodes = [DecisionActionCatalog.ApproveIntakeCode, DecisionActionCatalog.RejectIntakeCode];
+    /// <summary>spaarke-intake-pipeline-r1 tasks 017 and 016: the intake actions (approval and triage) belong to their own definition kind only.</summary>
+    private static readonly IReadOnlyList<string> IntakeApprovalCodes = DecisionActionCatalog.IntakeDecisionCodes;
 
     [Theory]
     [InlineData("do-lane-policies", DecisionLane.Do, false)]

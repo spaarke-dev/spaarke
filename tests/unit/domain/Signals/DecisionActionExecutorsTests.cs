@@ -956,6 +956,8 @@ public class DecisionActionExecutorsTests
             // tests only); their behaviour is pinned in tests/integration/data-mutation/Intake and tests/integration/auth/Intake.
             new ApproveIntakeExecutor(UnrunIntakeApprovals()),
             new RejectIntakeExecutor(UnrunIntakeApprovals()),
+            // Task 016: the intake triage action.
+            new CompleteTriageExecutor(UnrunIntakeApprovals()),
         ];
     }
 

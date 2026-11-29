@@ -891,6 +891,36 @@ public class IntakeRunStore
     }
 
     /// <summary>
+    /// Task 016: the triage write (<c>complete-triage</c>): the request's stage from Needs triage to In review, ONE update conditional on the
+    /// row version the checks read (<paramref name="request"/>), so a stage, claimer or owner that changed in between refuses
+    /// (<see cref="IntakeApprovalWriteResult.Changed"/>) and nothing is written. Only the stage column is written; the claimer stays (the
+    /// person who triaged it). A request that is not in Needs triage, or a missing version, is never written.
+    /// </summary>
+    public virtual async Task<IntakeApprovalWriteResult> CompleteTriageAsync(IntakeApprovalRequestSnapshot request, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(request.RowVersion) || request.IntakeStage != IntakeRequestStages.NeedsTriage)
+        {
+            return IntakeApprovalWriteResult.NotApplicable;
+        }
+
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, request.RequestId, request.RowVersion,
+                new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) }, ct).ConfigureAwait(false);
+            return IntakeApprovalWriteResult.Written;
+        }
+        catch (Exception ex) when (ex is System.Data.DBConcurrencyException
+            || (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRowVersionMismatch(ex)))
+        {
+            return IntakeApprovalWriteResult.Changed;
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return IntakeApprovalWriteResult.NotApplicable;
+        }
+    }
+
+    /// <summary>
     /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction
     /// conditional on BOTH rows as they were read (ontology-r1 (b)): the run at <paramref name="run"/>'s row version, and the request at
     /// <paramref name="request"/>'s, so a request whose stage or claimer changed since the checks read it refuses the approval. The

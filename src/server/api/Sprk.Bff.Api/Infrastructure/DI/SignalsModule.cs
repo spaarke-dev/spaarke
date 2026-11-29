@@ -120,6 +120,8 @@ public static class SignalsModule
         // spaarke-intake-pipeline-r1 task 017: the intake approval's two actions, adapters over IntakeApprovalService (JobProcessingModule).
         services.AddScoped<IDecisionActionExecutor, ApproveIntakeExecutor>();
         services.AddScoped<IDecisionActionExecutor, RejectIntakeExecutor>();
+        // spaarke-intake-pipeline-r1 task 016: the intake triage Work Item's one action, the same adapter shape.
+        services.AddScoped<IDecisionActionExecutor, CompleteTriageExecutor>();
         services.AddScoped<DecisionActionExecutors>();
         // Task 043: the decision commit route's service and its after-record step (032 trigger, 034 suppression).
         services.AddScoped<DecisionCommitFollowUps>();

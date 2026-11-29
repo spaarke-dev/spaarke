@@ -27,6 +27,12 @@ public enum SignalTriggerKind
     /// request (<c>sprk_servicerequest</c>, the subject) to Awaiting approval. The intake approval policy may now hold; the source is the
     /// run (<c>sprk_processingjob</c>). Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
     IntakeAwaitingApproval,
+
+    /// <summary>spaarke-intake-pipeline-r1 task 016: an intake request's Needs triage stage changed. Raised by the run when it moves the
+    /// request (<c>sprk_servicerequest</c>, the subject) to Needs triage (the source is the run), so the intake triage policy raises its
+    /// Work Item; and by <c>complete-triage</c> after it moves the request on to In review (the source is the review), so the item closes
+    /// ConditionCleared. Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
+    IntakeNeedsTriage,
 }
 
 /// <summary>Stable <see cref="EventId"/>s for the event triggers (task 032). Kept beside the trigger, not in
@@ -149,6 +155,7 @@ public class SignalEvaluationTrigger
         SignalTriggerKind.AssociationConfirmed => "association-confirmed",
         SignalTriggerKind.InquiryDisposition => "inquiry-disposition",
         SignalTriggerKind.IntakeAwaitingApproval => "intake-awaiting-approval",
+        SignalTriggerKind.IntakeNeedsTriage => "intake-needs-triage",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown trigger kind."),
     };
 

@@ -1727,12 +1727,12 @@ public sealed class DecisionCommitService
                 };
             }
 
-            if (otherPlan.Plan is not { } p || DecisionActionCatalog.IsIntakeApprovalPlan(p.Actions.Select(a => a.Code)))
+            if (otherPlan.Plan is not { } p || DecisionActionCatalog.IsIntakeDecisionPlan(p.Actions.Select(a => a.Code)))
                 return new DecisionCommitResult
                 {
                     Status = DecisionCommitStatus.Refused,
                     ReasonCode = DecisionCommitReasons.AlsoResolveNotAllowed,
-                    Detail = "An intake approval is decided on its own; remove it from Also resolve.",
+                    Detail = "An intake approval or triage item is decided on its own; remove it from Also resolve.",
                 };
         }
 
@@ -1782,11 +1782,11 @@ public sealed class DecisionCommitService
         if (resolution.Plan is not { } plan)
             return No(DecisionCommitReasons.PlanRefused, "This item's decision plan does not resolve against the action catalog.");
 
-        // spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)): an intake approval item (its plan offers approve-intake or
-        // reject-intake) is decided on its own: it resolves no other item, and no other decision resolves it. Both before any write.
-        var intakeApproval = DecisionActionCatalog.IsIntakeApprovalPlan(plan.Actions.Select(a => a.Code));
+        // spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)), task 016: an intake decision item (its plan offers approve-intake,
+        // reject-intake or complete-triage) is decided on its own: it resolves no other item, and no other decision resolves it. Both before any write.
+        var intakeApproval = DecisionActionCatalog.IsIntakeDecisionPlan(plan.Actions.Select(a => a.Code));
         if (rows.Count > 1 && intakeApproval)
-            return No(DecisionCommitReasons.AlsoResolveNotAllowed, "An intake approval is decided on its own; it cannot resolve other items.");
+            return No(DecisionCommitReasons.AlsoResolveNotAllowed, "An intake approval or triage item is decided on its own; it cannot resolve other items.");
         if (rows.Count > 1 && await IntakeApprovalAmongAsync(rows.Skip(1), ct).ConfigureAwait(false) is { } intakeRefusal)
             return (intakeRefusal, null);
 
@@ -1925,7 +1925,7 @@ public sealed class DecisionCommitService
             // Task 017 (ontology-r1 condition (c)): an intake approval is approved or rejected, never dismissed (and so never counted
             // toward suppression, D-11).
             if (intakeApproval)
-                return No(DecisionCommitReasons.DismissalNotAllowed, "An intake approval cannot be dismissed; approve or reject it.");
+                return No(DecisionCommitReasons.DismissalNotAllowed, "An intake approval or triage item cannot be dismissed; take one of its actions.");
             if (review.Dismissal is not { Code: { Length: > 0 } code } dismissal)
                 return No(DecisionCommitReasons.DismissalReasonRequired, "Taking nothing is a dismissal, and a dismissal needs a reason.");
             var reason = DecisionActionCatalog.DismissalReasons(lane).FirstOrDefault(r => r.Code == code);
