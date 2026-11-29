@@ -2,6 +2,9 @@
  * RecordFirmAddPanel — adds a law firm to a record that has none, from inside the invoice wizard (ebilling-r1 DEF-072, owner option b;
  * design `projects/ebilling-r1/notes/def072-wizard-add-firm.md`, uac-r2 APPROVED 2026-11-28 with four conditions).
  *
+ * With `lookupFirm` (def073: a host that can open a Dataverse lookup) the firm is chosen with the host's side-pane lookup and the search
+ * list below is neither read nor shown; it is the fallback of a host with no Xrm. Everything after the choice is the same.
+ *
  * A search box (debounced) over the active law firms ({@link RecordFirmAddPanelProps.listLawFirms}); the list loads more pages as the
  * user scrolls (ADR-051: a bottom sentinel and an IntersectionObserver, no pager and no "Load more"). Choosing a firm shows what the add
  * does to access (uac-r2 condition 2) BEFORE anything is sent; "Add firm" sends the ONE add, and nothing is sent before that press. The
@@ -47,6 +50,9 @@ export const RECORD_FIRM_ADD_UNCONFIRMED_MESSAGE =
 /** The record's firms could not be read (one sentence for the wizard and the internal adapter). */
 export const RECORD_FIRMS_READ_FAILED_MESSAGE = "The firms on this record couldn't be checked. Try again.";
 
+/** The host's law-firm lookup could not be opened (def073). */
+export const LAW_FIRM_LOOKUP_FAILED_MESSAGE = 'The law firm lookup could not be opened. Try again.';
+
 /** Shown when a search finds no law firm. */
 export const NO_LAW_FIRMS_MESSAGE = 'No law firms match.';
 
@@ -78,6 +84,7 @@ const useStyles = makeStyles({
   sentinel: { height: '1px' },
   status: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, padding: tokens.spacingVerticalXS },
   note: { color: tokens.colorNeutralForeground3 },
+  lookupRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
   actions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: tokens.spacingHorizontalS },
 });
 
@@ -85,6 +92,12 @@ export interface RecordFirmAddPanelProps {
   /** How the record is named in the access statement (its name, with its number when it has one). */
   recordLabel: string;
   listLawFirms: (args: { search?: string; page: number }) => Promise<InvoiceLawFirmPage>;
+  /**
+   * Optional (def073): opens the host's law-firm lookup and resolves with the chosen firm, or `null` when cancelled. PRESENT: the panel
+   * is a "Choose a law firm" button and the chosen firm instead of the search and the list, and `listLawFirms` is never called. ABSENT:
+   * the search and list. The access statement and "Add firm" are the same either way.
+   */
+  lookupFirm?: () => Promise<InvoiceFirmOption | null>;
   /**
    * Sends the add of this firm to the record AND applies its answer (the wizard: a 200 closes this panel, a refusal that says the firms
    * changed reads them again), whether or not this panel is still mounted. Never rejects (a failure is a `refused` outcome).
@@ -100,11 +113,14 @@ type ListState = { status: 'loading' } | { status: 'ready' } | { status: 'error'
 export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
   recordLabel,
   listLawFirms,
+  lookupFirm,
   addFirm,
   busy = false,
   onCancel,
 }) => {
   const styles = useStyles();
+  // def073: with a host lookup the panel never reads the list.
+  const useLookup = lookupFirm !== undefined;
   const [searchText, setSearchText] = React.useState('');
   /** The trimmed search the list is for (the box's text once it has been still for the debounce). */
   const [query, setQuery] = React.useState('');
@@ -124,10 +140,15 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
   const sendingRef = React.useRef(false);
   const mountedRef = React.useRef(true);
   const searchRef = React.useRef<HTMLInputElement | null>(null);
+  const lookupButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const lookupRef = React.useRef(lookupFirm);
+  lookupRef.current = lookupFirm;
+  const [lookingUp, setLookingUp] = React.useState(false);
+  const [lookupError, setLookupError] = React.useState<string | null>(null);
 
-  // The user opened the panel with a button that is now gone: focus goes to the search box.
+  // The user opened the panel with a button that is now gone: focus goes to the search box (or the lookup button).
   React.useEffect(() => {
-    searchRef.current?.focus();
+    (searchRef.current ?? lookupButtonRef.current)?.focus();
   }, []);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -172,6 +193,7 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
 
   // A new search starts the list again from its first page, and drops the choice (it may not be in the new list).
   React.useEffect(() => {
+    if (useLookup) return undefined; // def073: the host's lookup is the only way to choose; nothing is listed
     generationRef.current += 1;
     const generation = generationRef.current;
     inFlightRef.current = false;
@@ -184,14 +206,15 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
     return () => {
       generationRef.current += 1;
     };
-  }, [query, fetchPage]);
+  }, [query, fetchPage, useLookup]);
 
   React.useEffect(() => {
+    if (useLookup) return undefined;
     const trimmed = searchText.trim();
     if (trimmed === query) return undefined;
     const timer = setTimeout(() => setQuery(trimmed), RECORD_FIRM_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [searchText, query]);
+  }, [searchText, query, useLookup]);
 
   // A CALLBACK ref held in state: the sentinel's arrival must re-run the observer effect (an object ref would leave the list on page 1
   // when the sentinel mounts after the effect ran).
@@ -223,6 +246,25 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
     }
   };
 
+  // The host's lookup (def073). A cancel (null) keeps the previous choice; a rejection says so, with Retry, and keeps it.
+  const handleLookup = async (): Promise<void> => {
+    const lookup = lookupRef.current;
+    if (!lookup) return;
+    setLookingUp(true);
+    setLookupError(null);
+    try {
+      const firm = await lookup();
+      if (firm && mountedRef.current) {
+        setSelected(firm);
+        setRefusal(null);
+      }
+    } catch {
+      if (mountedRef.current) setLookupError(LAW_FIRM_LOOKUP_FAILED_MESSAGE);
+    } finally {
+      if (mountedRef.current) setLookingUp(false);
+    }
+  };
+
   const send = async (firm: InvoiceFirmOption): Promise<void> => {
     if (sendingRef.current) return;
     sendingRef.current = true;
@@ -244,69 +286,109 @@ export const RecordFirmAddPanel: React.FC<RecordFirmAddPanelProps> = ({
 
   return (
     <div className={styles.panel} role="group" aria-label="Add a law firm to this record" data-testid="record-firm-add">
-      <Field label="Search law firms">
-        <SearchBox
-          ref={el => {
-            searchRef.current = el;
-          }}
-          value={searchText}
-          onChange={(_e, data) => setSearchText(data.value)}
-          placeholder="Firm name"
-          disabled={locked}
-          data-testid="record-firm-search"
-        />
-      </Field>
+      {useLookup && (
+        <>
+          <div className={styles.lookupRow}>
+            <Button
+              appearance="secondary"
+              ref={lookupButtonRef}
+              onClick={() => void handleLookup()}
+              disabled={locked || lookingUp}
+              data-testid="record-firm-lookup"
+            >
+              Choose a law firm
+            </Button>
+            {selected && (
+              <Text size={300} data-testid="record-firm-selected">
+                {`Selected: ${selected.name}`}
+              </Text>
+            )}
+          </div>
+          {lookupError && (
+            <MessageBar intent="error" layout="multiline" role="alert" data-testid="record-firm-lookup-error">
+              <MessageBarBody>{lookupError}</MessageBarBody>
+              <MessageBarActions>
+                <Button
+                  appearance="outline"
+                  size="small"
+                  disabled={lookingUp}
+                  onClick={() => void handleLookup()}
+                  data-testid="record-firm-lookup-retry"
+                >
+                  Retry
+                </Button>
+              </MessageBarActions>
+            </MessageBar>
+          )}
+        </>
+      )}
+      {!useLookup && (
+        <Field label="Search law firms">
+          <SearchBox
+            ref={el => {
+              searchRef.current = el;
+            }}
+            value={searchText}
+            onChange={(_e, data) => setSearchText(data.value)}
+            placeholder="Firm name"
+            disabled={locked}
+            data-testid="record-firm-search"
+          />
+        </Field>
+      )}
 
-      <div className={styles.scroller} ref={scrollerRef}>
-        {list.status === 'loading' && (
-          <div className={styles.status}>
-            <Spinner size="tiny" />
-            <Text size={200}>Loading law firms…</Text>
-          </div>
-        )}
-        {list.status === 'ready' && items.length === 0 && (
-          <Text size={200} className={styles.note} data-testid="record-firm-empty">
-            {NO_LAW_FIRMS_MESSAGE}
-          </Text>
-        )}
-        {items.length > 0 && (
-          <Listbox
-            aria-label="Law firms"
-            selectedOptions={selected ? [selected.firmId] : []}
-            onOptionSelect={handleSelect}
-            data-testid="record-firm-list"
-          >
-            {items.map(firm => (
-              <Option key={firm.firmId} value={firm.firmId} text={firm.name} disabled={locked}>
-                {firm.name}
-              </Option>
-            ))}
-          </Listbox>
-        )}
-        {loadingMore && (
-          <div className={styles.status}>
-            <Spinner size="tiny" />
-            <Text size={200}>Loading more law firms…</Text>
-          </div>
-        )}
-        {list.status === 'error' && (
-          <MessageBar intent="error" layout="multiline" role="alert" data-testid="record-firm-list-error">
-            <MessageBarBody>{list.message}</MessageBarBody>
-            <MessageBarActions>
-              <Button
-                appearance="outline"
-                size="small"
-                onClick={() => void fetchPage(list.page, query, generationRef.current)}
-              >
-                Retry
-              </Button>
-            </MessageBarActions>
-          </MessageBar>
-        )}
-        {list.status === 'ready' && hasMore && (
-          <div ref={sentinelRef} className={styles.sentinel} aria-hidden="true" data-testid="record-firm-sentinel" />
-        )}
-      </div>
+      {!useLookup && (
+        <div className={styles.scroller} ref={scrollerRef}>
+          {list.status === 'loading' && (
+            <div className={styles.status}>
+              <Spinner size="tiny" />
+              <Text size={200}>Loading law firms…</Text>
+            </div>
+          )}
+          {list.status === 'ready' && items.length === 0 && (
+            <Text size={200} className={styles.note} data-testid="record-firm-empty">
+              {NO_LAW_FIRMS_MESSAGE}
+            </Text>
+          )}
+          {items.length > 0 && (
+            <Listbox
+              aria-label="Law firms"
+              selectedOptions={selected ? [selected.firmId] : []}
+              onOptionSelect={handleSelect}
+              data-testid="record-firm-list"
+            >
+              {items.map(firm => (
+                <Option key={firm.firmId} value={firm.firmId} text={firm.name} disabled={locked}>
+                  {firm.name}
+                </Option>
+              ))}
+            </Listbox>
+          )}
+          {loadingMore && (
+            <div className={styles.status}>
+              <Spinner size="tiny" />
+              <Text size={200}>Loading more law firms…</Text>
+            </div>
+          )}
+          {list.status === 'error' && (
+            <MessageBar intent="error" layout="multiline" role="alert" data-testid="record-firm-list-error">
+              <MessageBarBody>{list.message}</MessageBarBody>
+              <MessageBarActions>
+                <Button
+                  appearance="outline"
+                  size="small"
+                  onClick={() => void fetchPage(list.page, query, generationRef.current)}
+                >
+                  Retry
+                </Button>
+              </MessageBarActions>
+            </MessageBar>
+          )}
+          {list.status === 'ready' && hasMore && (
+            <div ref={sentinelRef} className={styles.sentinel} aria-hidden="true" data-testid="record-firm-sentinel" />
+          )}
+        </div>
+      )}
 
       {selected && (
         <MessageBar intent="warning" layout="multiline" data-testid="record-firm-access-statement">

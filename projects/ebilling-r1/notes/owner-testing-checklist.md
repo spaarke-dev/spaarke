@@ -1,6 +1,6 @@
 # eBilling R1 — owner testing checklist
 
-Updated 2026-11-21. Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
+Updated 2026-11-29 (dev BFF 5fb5cfb389). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
 
 ## A. Testable on dev now (pane from #2789 / #2793, plus #2913 live 2026-11-18)
 
@@ -273,9 +273,9 @@ When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 - [ ] **Rule Review from a rule set (DEF-069, #3112):** open a rule set record. The command bar has "Rule Review"; it is not there on a new, unsaved rule set. It opens the Rule Review page in a dialog straight on that rule set (not the list). Back in the page shows the list. Closing the dialog refreshes the rule set form. A user without the billing administrator right sees the page's read-only notice.
 - [ ] **Keyboard after a refused or partial save (ISS-058, #3343; merged in #3345):** in any form modal that stays open after a failed Save (for example Invoice Review > Override… on a held invoice when the service answers an error), press Enter on the Save / Override button. After the error appears, keyboard focus is back on that button (Tab moves inside the form), not on the page behind it. The same for a confirm modal that stays open after an error.
 
-## AC. Add a law firm inside Create Invoice (DEF-072, #3336): NOT on dev yet (on work at 308f50b9cc after its review round; next master PR, then uac-r2 checks the head and you give the merge go)
+## AC. Add a law firm inside Create Invoice (DEF-072, #3336): merged to master 2026-11-29 (PR #3348, e14c0dab84). ALL LIVE on dev, ready to check: Console (run 46207638756) and the form launch (`sprk_createinvoicewizard` deployed by uac-r2 from e14c0dab84, published 2026-11-29 01:40Z)
 
-Live in the Console about 5 minutes after the merge (auto-deploy). In the form launch (`sprk_createinvoicewizard`), live only after that page is deployed (your go, via uac-r2). Needs ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses).
+Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses); 5fb5cfb389 carries them.
 
 - [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
 - [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.

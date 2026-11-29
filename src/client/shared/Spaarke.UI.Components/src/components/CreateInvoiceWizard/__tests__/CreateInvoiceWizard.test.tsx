@@ -223,8 +223,8 @@ describe('CreateInvoiceWizard — the internal submission', () => {
       sprk_project: [
         {
           sprk_projectid: '22222222-2222-4222-8222-222222222222',
-          sprk_name: 'Patent portfolio',
-          sprk_referencenumber: 'P-77',
+          sprk_projectname: 'Patent portfolio',
+          sprk_projectnumber: 'P-77',
         },
       ],
     });

@@ -38,6 +38,36 @@ public sealed class IntakePipelineOptions
     /// </summary>
     public int ClaimHeartbeatSeconds { get; set; } = 20;
 
+    /// <summary>
+    /// Task 016 (FR-10, spec Assumptions): below this classification confidence a request goes to manual triage instead of a harness.
+    /// App setting <c>IntakePipeline__TriageConfidenceThreshold</c>. Read through <see cref="EffectiveTriageConfidenceThreshold"/>, which
+    /// bounds it to <see cref="MinTriageConfidenceThreshold"/>..<see cref="MaxTriageConfidenceThreshold"/>: a number outside that range
+    /// (or <c>NaN</c>) is a setting mistake and falls back to <see cref="DefaultTriageConfidenceThreshold"/>, so a typo in the number can
+    /// never route a barely-classified document to a harness. A value that is not a number at all does NOT fall back: the
+    /// <c>Configure&lt;IntakePipelineOptions&gt;</c> binding throws when <c>IOptionsMonitor.CurrentValue</c> is read, so every intake run
+    /// and approval that reads the options fails until the setting is corrected (this class has no validation path, so the mistake is
+    /// not caught at start).
+    /// </summary>
+    public double TriageConfidenceThreshold { get; set; } = DefaultTriageConfidenceThreshold;
+
+    /// <summary>0.85: the <c>agreement-classify</c> confirm threshold (spec Assumptions).</summary>
+    public const double DefaultTriageConfidenceThreshold = 0.85;
+
+    /// <summary>The lowest threshold accepted: below it, a coin-flip classification would reach a harness.</summary>
+    public const double MinTriageConfidenceThreshold = 0.5;
+
+    /// <summary>The highest threshold accepted: 1.0 sends every request that is not a certain classification to triage.</summary>
+    public const double MaxTriageConfidenceThreshold = 1.0;
+
+    /// <summary>The threshold in force: <see cref="TriageConfidenceThreshold"/> when within the bounds, else the default.</summary>
+    public double EffectiveTriageConfidenceThreshold() =>
+        TriageConfidenceThreshold is >= MinTriageConfidenceThreshold and <= MaxTriageConfidenceThreshold
+            ? TriageConfidenceThreshold
+            : DefaultTriageConfidenceThreshold;
+
+    /// <summary>The engine job's plumbing (task 014): its request queue, the staging container and the hard timeout.</summary>
+    public IntakeEngineOptions Engine { get; set; } = new();
+
     /// <summary>True unless <see cref="Doors"/> sets <paramref name="door"/> to false.</summary>
     public bool IsDoorEnabled(string door) => IsEnabled(Doors, door);
 
@@ -57,4 +87,70 @@ public sealed class IntakePipelineOptions
 
         return true;
     }
+}
+
+/// <summary>
+/// How the BFF reaches the intake engine job (spaarke-intake-pipeline-r1 task 014, FR-01, FR-07, NFR-03, NFR-05), bound from
+/// <c>IntakePipeline:Engine</c>. The completion queue is <c>ServiceBus:IntakeEngineCompletionQueueName</c>: the engine sends there
+/// and the BFF consumes it, so it is a Service Bus setting, not an intake one.
+/// </summary>
+/// <remarks>
+/// <para><b>Not configured is a state, not a DI failure.</b> An empty <see cref="StagingBlobEndpoint"/> means the stamp has no
+/// engine (<c>deployIntakeEngine=false</c>): a dispatch holds the run with an admin-attention code and sends nothing.</para>
+/// <para>§11: <i>Existing</i> - <c>FinanceFileStoreOptions</c> (a blob endpoint for one store) and <c>ServiceBusOptions</c> (queue
+/// names). <i>Extension</i> - neither names the engine's staging container, its request queue or its timeout, and they belong with
+/// the intake kill switches. <i>Cost of doing nothing</i> - the dispatcher would hard-code names that differ per stamp.</para>
+/// </remarks>
+public sealed class IntakeEngineOptions
+{
+    /// <summary>The queue the engine job consumes requests from (task 002). App setting <c>IntakePipeline__Engine__RequestQueueName</c>.</summary>
+    public string RequestQueueName { get; set; } = "intake-engine-requests";
+
+    /// <summary>
+    /// The stamp's blob endpoint holding the staging container, e.g. <c>https://{account}.blob.core.windows.net</c>: a bare https
+    /// endpoint, never a connection string, key or SAS (managed identity only, ADR-028). Empty: no engine on this stamp.
+    /// </summary>
+    public string StagingBlobEndpoint { get; set; } = string.Empty;
+
+    /// <summary>The private staging container (task 002; a 7-day lifecycle rule deletes its blobs).</summary>
+    public string StagingContainer { get; set; } = "intake-staging";
+
+    /// <summary>
+    /// The hard timeout in minutes: how long a dispatched step may wait for its completion before the run is held for an
+    /// administrator ("engine timeout", NFR-05). Never below <see cref="MinimumTimeout"/> (two engine executions plus the first
+    /// back-off: a shorter timeout holds runs the job is still working on). Not positive: <see cref="DefaultTimeoutMinutes"/>.
+    /// </summary>
+    public int TimeoutMinutes { get; set; } = DefaultTimeoutMinutes;
+
+    /// <summary>
+    /// 30: a normal pass takes about two minutes; this leaves room for one engine-job timeout (10 minutes), the first back-off
+    /// (1 minute) and a second full run (the <see cref="MinimumTimeout"/> of 21 minutes) with nine minutes to spare.
+    /// </summary>
+    public const int DefaultTimeoutMinutes = 30;
+
+    /// <summary>
+    /// The engine job's hard stop per execution: <c>replicaTimeoutSeconds</c> (600) in <c>infrastructure/bicep/modules/intake-engine-job.bicep</c>
+    /// (spec NFR-05, 10 minutes). Keep it equal to that value: a change there is a change here.
+    /// </summary>
+    public static readonly TimeSpan EngineReplicaTimeout = TimeSpan.FromSeconds(600);
+
+    /// <summary>
+    /// The floor of <see cref="TimeoutMinutes"/>: the longest a dispatch can legitimately take before its completion arrives, which is
+    /// one execution that hangs to the replica timeout (<see cref="EngineReplicaTimeout"/>), the first Service Bus back-off
+    /// (<c>JobContract.RetryDelay(1)</c>, 1 minute: the job's <c>replicaRetryLimit</c> is 0 and redelivery is the retry), and a
+    /// second full execution, i.e. 2 x 10 + 1 = 21 minutes. Any shorter timeout holds a run whose engine is still working or about
+    /// to be redelivered. (It is not the whole redelivery window: the engine job's redeliveries are its own, and an engine that
+    /// fails every delivery ends in its dead-letter queue, which the timeout then reports.)
+    /// </summary>
+    public static TimeSpan MinimumTimeout => (2 * EngineReplicaTimeout) + Sprk.Bff.Api.Services.Jobs.JobContract.RetryDelay(1);
+
+    /// <summary>The timeout in force: configured, bounded below by <see cref="MinimumTimeout"/>.</summary>
+    public TimeSpan EffectiveTimeout()
+    {
+        var configured = TimeSpan.FromMinutes(TimeoutMinutes > 0 ? TimeoutMinutes : DefaultTimeoutMinutes);
+        return configured < MinimumTimeout ? MinimumTimeout : configured;
+    }
+
+    /// <summary>True when a staging endpoint is set (an engine exists on this stamp).</summary>
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(StagingBlobEndpoint);
 }

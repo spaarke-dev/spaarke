@@ -4,7 +4,7 @@
     <title>FR-10: Manual-triage path — no harness or confidence below 0.85 → request stage Needs triage, one Work Item to the owning legal team, no AI output, run Completed (no-op)</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>blocked — task 013</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF .cs (orchestrator triage slot + new triage step) with an idempotency requirement (exactly one Work Item).</rigor-reason>
     <model-tier>sonnet</model-tier>

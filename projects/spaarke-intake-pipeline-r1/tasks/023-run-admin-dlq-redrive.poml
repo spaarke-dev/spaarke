@@ -4,7 +4,7 @@
     <title>FR-15 + §10.1 item 3: Run admin endpoints (list/detail by stage and status, held and dead-lettered runs) and DLQ re-drive wiring the existing DeadLetterQueueService</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:013,011</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and authorization; adds admin endpoints (.cs) that re-drive queue work.</rigor-reason>
     <model-tier>sonnet</model-tier>
