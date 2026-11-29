@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="241" project="spaarke-ontology-platform-r1">
+  <metadata>
+    <title>Budget inquiry: a create fault names the service request as possibly written; a check fault is a clean step_failed refusal (DI-183)</title>
+    <phase>Decision commit route hardening (found in the task 240 reviews)</phase>
+    <gate>Unblocked 2026-11-29: mcp-r1 PR #3362 (RecordCreationService step 3½) merged to master as 3a072be4ed. Owner go 2026-11-29 ("Yes, start DI-183").</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>BFF .cs change to the decision commit route's budget inquiry action and to the shared RecordCreationService request contract.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scoped change with file:line map, three named outcomes and a reference pattern (ReviseBudgetExecutor's pre-chosen id).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>commit-route-hardening-2026-11-29</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Touches RecordCreationService.cs (request record + id line only), BudgetInquiryExecutor.cs, the budget inquiry arm of DecisionActionExecutors.cs, and their tests.</parallel-reason>
+    <deps>240 (merged #3354), mcp-r1 #3362 (merged)</deps>
+    <tags>bff-api, api, testing</tags>
+    <estimated-effort>0.5 day</estimated-effort>
+  </metadata>
+  <prompt>DI-183, GitHub issue #3356 (read it and its comment in full; it is the spec). Owner go given 2026-11-29.</prompt>
+  <role>Implementer agent, worktree off origin/master, PR to master.</role>
+  <goal>The budget inquiry action's create step ends in one of three truthful outcomes. (1) A RecordCreationService check fault or Unavailable refusal before the create (nothing written by the service's contract) answers Refused(step_failed) through DecisionExec.CheckFault, so the review is freed (task 240 early return). (2) A create that faulted after it may have landed, including an HttpClient timeout (TaskCanceledException while the caller's token is not cancelled), answers Failed, non-resumable, with sprk_servicerequest and the pre-chosen id in PossiblyLanded, and text that does not claim the row was not created. (3) A known refusal keeps today's mapping.</goal>
+  <context><background>
+Paths at origin/master 3a072be4ed (re-verify): RecordCreationService.cs:220 `var id = Guid.NewGuid();`; :253 create fault propagates ("may have landed"); :2742 `internal sealed record RecordCreationRequest(string Table, RecordCreationPayload Payload)`. Call sites of `new RecordCreationRequest`: AnalysisEndpoints.cs:196, ChildRecordEndpoints.cs:316, EventEndpoints.cs:747, DataverseCreateRecordHandler.cs:530, BudgetInquiryExecutor.cs:362 (plus any others found by grep). BudgetInquiryExecutor's create catch (~369-382) maps every fault to BudgetInquiryOutcome.CreateFailed; ToOutcome's default arm (DecisionActionExecutors.cs, ~1859) turns CreateFailed into a non-resumable Failed. Reference for a pre-chosen id: ReviseBudgetExecutor's revision id. Reference for the check-fault answer: DecisionExec.CheckFault and InquiryCheckFaultException (task 240). The create runs on writeCt (CancellationToken.None), so an OperationCanceledException there is a timeout unless the caller's ct is cancelled.
+  </background></context>
+  <constraints>
+    <constraint source="D-17">One commit route, record last; no Decision Record and no Signal close on any refused or failed path.</constraint>
+    <constraint source="CLAUDE.md 11">Modify existing surface. The optional pre-chosen id on RecordCreationRequest is the only new surface (an optional parameter defaulting to a new Guid); justify it in the PR in three sentences. No new endpoint, service or reason code.</constraint>
+    <constraint source="shared surface">The other RecordCreationRequest call sites behave exactly as before; do not change them. The RecordCreationService change is reviewed by mcp-r1 (its last editor) before merge.</constraint>
+    <constraint source="project gotcha 2026-11-24">Run dotnet test with --filter "FullyQualifiedName~Signals" and update contract baselines in the same PR if any change; also run RecordCreation tests (--filter "FullyQualifiedName~RecordCreation") and tests/Spaarke.ArchTests in full.</constraint>
+    <constraint source="process">Do not edit current-task.md, TASK-INDEX.md, POMLs or defer-issues.md. No git stash. No sub-agents. No --no-verify. Never run the unfiltered Sprk.Bff.Api.Tests.</constraint>
+    <constraint source="public repo">No environment ids, user names or mailbox addresses in code, tests, commits or PR.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step order="1">Write failing tests: create throws a generic exception after landing → Failed, non-resumable, PossiblyLanded holds sprk_servicerequest + the pre-chosen id; same for a TaskCanceledException with the caller's token not cancelled; a RecordCreationService check fault / Unavailable refusal → Refused(step_failed), nothing possibly written, review freed; caller's own cancellation still propagates.</step>
+    <step order="2">Add the optional pre-chosen id to RecordCreationRequest and use it at RecordCreationService.cs:220 when present.</step>
+    <step order="3">BudgetInquiryExecutor: choose the id before the create; split the catch three ways; add the create-outcome-unknown outcome carrying the id. ToOutcome: map it to Failed naming the row.</step>
+    <step order="4">Must-not-fire: the other call sites and the known-refusal mapping are unchanged (existing tests green).</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">The new tests fail before the fix and pass after; the Signals filter, the RecordCreation filter and ArchTests pass.</criterion>
+    <criterion testable="true">Negative: no Decision Record written and no Signal state change on any of the three paths; a create-outcome-unknown result is never resumable; RecordCreationService with no pre-chosen id generates a fresh id exactly as before.</criterion>
+  </acceptance-criteria>
+  <outputs><output type="code">PR to master; dev BFF deploy goes through uac-r2</output></outputs>
+</task>
