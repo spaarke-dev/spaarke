@@ -1,5 +1,39 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-11-29 14:06Z — Wizard code pages (task 239 "Generate with AI") to dev from master `e8ed55895f`
+
+- **Owner go:** "Yes deploy them now" (2026-11-29, ontology session), for `sprk_createprojectwizard`, `sprk_creatematterwizard` and `sprk_summarizefileswizard`.
+- **Source and build:** fresh detached worktree `C:\wtdepwiz` at master `e8ed55895f` (contains 239 `ebdcdbb249`). Built `Spaarke.Auth`, then `Spaarke.UI.Components`, then each page with a clean `dist/` (Vite single-file). Only these three `dist/` folders existed, so the script skipped every other page.
+- **D-126 clobber check:**
+  - Live copies were last modified 2026-11-27 ~21:20Z, in field-mapping-r1's bulk-import window.
+  - User-facing string literals were compared. Create Matter and Summarize Files: no live string missing from the build.
+  - Create Project: one live-only string, "Couldn't get a response from the Spaarke server. Check your network connection." Master removed it on 2026-11-25 (#3145, task 220 email-composer wording). So live was older master code, and the check passed.
+  - `sprk_wizard_commands` (always sent by the script) was byte-identical to live.
+  - Live was re-read just before the write and equalled the snapshot.
+- **Write:** `Deploy-WizardCodePages.ps1` 14:06:20–14:06:40Z. Each page was updated by id, then one `PublishXml` named only those four ids. No `PublishAllXml`, no solution import, no other Dataverse write.
+- **Read-back:** the API content and the served `/WebResources/…` both equal the build SHA-256:
+  - `sprk_creatematterwizard` `ee21900e6396` → **`5718e96441df`**
+  - `sprk_createprojectwizard` `a9c5d4f7300e` → **`5a70b36412ee`**
+  - `sprk_summarizefileswizard` `229f1b4b60e9` → **`2d257e8f3457`**
+  - `sprk_wizard_commands` `2b99bcaaf27e` (unchanged)
+- **Rollback:** pre-deploy copies are in the session scratchpad (`wizsnap/`).
+- **ui-test (owner's Chrome, own tab; nothing saved):**
+  - Standalone Create Project → Skip → Skip → Enter Info, with name "zz-185 …" → "Generate with AI": **PASS**, a two-paragraph description streamed into Project Description. The wizard was then cancelled.
+  - Standalone Create Matter → Enter Info: the "Generate with AI" button is present (disabled until a name is entered), as in the Console. Not run; the matter path is unchanged and passed in the Console check (entry below).
+  - Summarize Files: not clicked through.
+- **Cleanup:** `C:\wtdepwiz` was removed with `Remove-WorktreeSafe.ps1 -Force`.
+
+## 2026-11-29 14:02Z — mcp-r1 ISS-010 Part C timing rerun on the live dev BFF (last known `5fb5cfb389`): PASS
+
+- **Owner go:** "Yes run it" (2026-11-29, ontology session), for the zz- test data.
+- **Run:** same shape as 2026-11-27 20:41Z. Console Decide lane, a POL-MATTER-NOBUDGET Work Item on the non-secure test matter "Test New Matter via Workspace". One commit with Create budget + Assign Task (email notification off) + Add To Do + Assign Work, recorded as a judgement.
+- **Result:** `POST /api/v1/signals/{signalId}/decision` returned 200 in **14,285 ms** server-side (request in at 14:02:23.758Z; the client saw 14.46 s). For comparison, 11-27 was 15.4 s and the pre-Part C baseline was 26.9 s. Operation id `0565b0dd8a5a9e82b8b1e14ebc09a6eb`.
+  - Dependencies: HTTP 76 (RetrievePrincipalAccess 25, of which 5 were the known 400s, DI-131 #2405; EntityDefinitions 30; WhoAmI 1; other 20). WCF 54. AAD GetToken 54 (in-process). Redis 46.
+  - No exceptions. The only Warning was the per-request token line.
+  - All 4 children were team-owned. The Decision Record was written (14:02:37Z), and the Signal was resolved (Acted) and linked.
+- **Cleanup:** the budget, Task event, `zz-240` To Do and `zz-240` work assignment were deleted (204) and confirmed gone (404). The Decision Record stays (append-only). The fetch timing hook was removed and the tab closed. mcp-r1 confirmed it meets the 15 s target.
+- **Not checked:** the BFF dll version was not re-read for this run.
+
 ## 2026-11-29 04:12–04:25Z — Task 237 re-check and task 239 server check on dev BFF `5fb5cfb389`: PASS
 
 - **Build:** uac-r2 deployed `5fb5cfb389` (live 03:34:05Z; GATE PASS 04:06Z). It contains 237 `bf7d6a969f` and 239 `ebdcdbb249`.
