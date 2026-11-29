@@ -1627,7 +1627,7 @@ public class DecisionActionExecutorsTests
         outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr));
         outcome.Written.Should().BeEmpty("it is not known to have landed");
         outcome.SendFailure.Should().BeNull("no send was attempted, and a send classification is what lets the route resume an inquiry");
-        outcome.Detail.Should().Be($"The inquiry request may have been created; check before trying again. Nothing was sent. ({DecisionActionReasons.WriteFailed})");
+        outcome.Detail.Should().Be($"The service request may have been created; check before trying again. Nothing was sent. ({DecisionActionReasons.WriteFailed})");
         outcome.Detail.Should().NotContain("could not be created", "it may exist");
     }
 

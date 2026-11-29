@@ -362,7 +362,7 @@ public sealed class BudgetInquiryExecutor(
         // No request (or no service) creates nothing (NFR-01, no fallback); the email below needs the request too.
         // DI-183 (#3356): the id is chosen HERE, before the create is sent (as revise-budget chooses its revision id), so a create that
         // faults or times out after Dataverse committed it can still be named.
-        var chosenId = Guid.NewGuid();
+        var chosenId = FreshRecordId.Create(); // one per create: the create is an upsert by id
 
         HttpContext context;
         RecordCreationService creator;
@@ -400,8 +400,8 @@ public sealed class BudgetInquiryExecutor(
             // "may have been created", which stays true.
             logger.LogWarning(ex,
                 "Budget inquiry service request create did not answer; it may exist | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId}",
-                request.MatterId, chosenId);
-            return new(BudgetInquiryOutcome.CreateOutcomeUnknown, chosenId,
+                request.MatterId, chosenId.Value);
+            return new(BudgetInquiryOutcome.CreateOutcomeUnknown, chosenId.Value,
                 Error: "The service request create did not answer; it may have been created.");
         }
 

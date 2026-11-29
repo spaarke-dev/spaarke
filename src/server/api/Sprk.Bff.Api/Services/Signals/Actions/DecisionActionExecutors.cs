@@ -1888,7 +1888,7 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 // "not created". Named by the id the create was sent with. Failed with no SendFailure, so the route does not resume it
                 // (a retry could create a second row).
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
-                    Fixed("The inquiry request may have been created; check before trying again. Nothing was sent.", DecisionActionReasons.WriteFailed),
+                    Fixed("The service request may have been created; check before trying again. Nothing was sent.", DecisionActionReasons.WriteFailed),
                     possiblyWritten: result.ServiceRequestId is { } unknown ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, unknown)] : null);
         }
 
