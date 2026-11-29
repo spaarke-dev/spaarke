@@ -4,7 +4,7 @@
     <title>Task 185 leftover: Create Project's Description gets the same "Generate with AI" control as Create Matter, by extending the existing summary endpoint (owner UAT round 4, A1)</title>
     <phase>12 Create-wizard lookups and composer (UAT round 4) follow-up</phase>
     <gate>startable</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF endpoint change (.cs) plus shared wizard .tsx.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -42,4 +42,5 @@ Reference implementation: src/client/shared/Spaarke.UI.Components/src/components
     <criterion testable="true">Negative: no second streaming helper; no new endpoint unless the PR states why extension was impossible.</criterion>
   </acceptance-criteria>
   <outputs><output type="code">PR to master</output></outputs>
+  <completion>Done 2026-11-29: PR #3338 squash-merged to master as ebdcdbb249. BFF part live on dev in 5fb5cfb389 (uac-r2, GATE PASS 04:06Z). Console in-app check PASS: Create Project streams a description, and Create Matter is unchanged (notes/deploy-log.md 2026-11-29). The code-page hosts (sprk_createprojectwizard, sprk_creatematterwizard, sprk_summarizefileswizard) still need the owner go to deploy; that is tracked under 185.</completion>
 </task>

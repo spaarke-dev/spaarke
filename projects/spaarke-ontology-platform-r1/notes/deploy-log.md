@@ -1,5 +1,22 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-11-29 04:12–04:25Z — Task 237 re-check and task 239 server check on dev BFF `5fb5cfb389`: PASS
+
+- **Build:** uac-r2 deployed `5fb5cfb389` (live 03:34:05Z; GATE PASS 04:06Z). It contains 237 `bf7d6a969f` and 239 `ebdcdbb249`.
+- **Owner go:** "Yes run check" (2026-11-27), for the 237 re-check. The 239 check is read-only: the wizards were cancelled and nothing was saved.
+- **237 data:** two test To Dos on the open outbound inquiry used for 234: `zz-237 Record the outcome (test)` (the derived outcome id with the notes hint) and `zz-237 ordinary To Do (test)`.
+- **237 route** (`PATCH /api/v1/child-records/sprk_todo/{id}`, as the owner's signed-in Console session, in our own Chrome tab):
+  - Outcome To Do with `{"statecode":"1","statuscode":"2"}` (strings): **409 `inquiry.disposition_required`**. On 11-27 this same body returned 204 and completed the To Do.
+  - `{"statuscode":"659490002"}`, `{"statecode":"garbage"}`, raw `{"statecode":1.0,"statuscode":2}` and raw `{"statecode":1e0,"statuscode":2}`: all **409**, with the same reason code.
+  - Ordinary To Do with string values: 204, and it read back Completed (must-not-fire).
+  - The outcome To Do read back still open. The inquiry is still open with an empty disposition.
+- **237 cleanup:** both To Dos were deleted (204) and confirmed gone (404). The fetch hook was removed and the tab closed; the token stayed in the page.
+- **239 (Console in-app wizards):**
+  - Create New Project → Enter Info: "Generate with AI" sits beside Project Description and is disabled until a name is entered. With the name `zz-239 …` it streamed a project description into the field, which stays editable. PASS.
+  - Create New Matter → Enter Info: "Generate with AI" still streams a matter description (must-not-fire). PASS.
+  - Both wizards were cancelled. No project or matter was created; checked by query.
+- **Not checked:** the AI error path ("Create Matter keeps text on failure"), because an AI failure can't be forced on dev. Jest covers it. The code-page hosts (`sprk_createprojectwizard`, `sprk_creatematterwizard`, `sprk_summarizefileswizard`) are not yet deployed with 239; that needs the owner's go.
+
 ## 2026-11-28 22:57Z — `sprk_documentrelationshipviewer` (task 238 follow-up #3346) to dev from master `486146eb53`
 
 - **Owner go:** "Yes after merge" (2026-11-28, ontology session), to redeploy the viewer after #3346 merged.
