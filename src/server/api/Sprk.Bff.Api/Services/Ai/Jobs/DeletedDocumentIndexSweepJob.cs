@@ -33,8 +33,11 @@ public sealed class DeletedDocumentIndexSweepOptions
     /// <summary>Configuration section name.</summary>
     public const string SectionName = "DeletedDocumentIndexSweep";
 
-    /// <summary>Whether the job is enabled at startup. Default true.</summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Whether the job is enabled. Default false, as for the record sync job: the pass deletes the chunks of every document this
+    /// environment's Dataverse does not hold, so it is turned on only where the search service and tenant serve this one environment.
+    /// </summary>
+    public bool Enabled { get; set; }
 }
 
 /// <summary>
@@ -46,14 +49,14 @@ public sealed class DeletedDocumentIndexSweepOptions
 /// after the last one read, so no offset limit applies), then every <c>sprk_document</c> id Dataverse holds (inactive documents
 /// included). Each indexed id that is a GUID and is missing from Dataverse's list is read back on its own, and only a "not found" answer
 /// makes it deleted. The index is listed first, so a document created during the run is never taken for deleted. Only after every
-/// candidate of the index is confirmed are that index's chunks of those documents deleted, round after round, until a search finds none.</para>
+/// candidate of the index is confirmed are that index's chunks of those documents deleted (every key collected first, then deleted).</para>
 /// <para><b>Nothing is removed</b> from an index when Dataverse cannot be read (the run fails and is retried), when Dataverse returns no
 /// documents while the index lists some, when a document missing from the list still exists (the list was incomplete), or when a
 /// read-back is refused. Chunks whose document id is not a GUID, and other tenants' chunks, are never touched.</para>
 /// <para><b>ADR-036 A1.</b> Registered through <c>AddScheduledJob</c> (rule 6); one dispatch per tick under the host's lease (rule 1);
 /// one heartbeat per attempt (rule 5). Rule 3, idempotency: deleting a chunk that is already gone succeeds, so a re-run, a retried
 /// attempt or a manual "Run Now" converges on the same state, and a run over an index with no stale chunks writes nothing. Rule 4,
-/// retry: it THROWS when Dataverse cannot be read or every index pass faulted (no progress was possible), and otherwise counts the
+/// retry: it THROWS when Dataverse cannot be read, the knowledge-index pass faulted or every index pass faulted, and otherwise counts the
 /// faulted passes and completes, because the next run repeats them.</para>
 /// </remarks>
 public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
@@ -70,9 +73,6 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
     private const string DocumentIdColumn = "sprk_documentid";
     private const int IndexPageSize = 1000;
     private const int DataversePageSize = 5000;
-
-    /// <summary>Most search-and-delete rounds (of up to 1,000 chunks) for one document in one run; reaching it leaves the document for the next run. A test may lower it.</summary>
-    internal int MaxDeleteRounds { get; init; } = 1000;
 
     private static readonly JsonSerializerOptions ResultJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -209,10 +209,11 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
             }
         }
 
-        if (counts.IndexFaults == counts.IndexesAttempted)
+        // The knowledge index is the one search reads; a run that could not sweep it made no progress that matters, so the host retries.
+        if (passes.Count > 0 && (counts.IndexFaults == counts.IndexesAttempted || passes[0].Faulted))
         {
             throw new InvalidOperationException(
-                $"Every index pass of the deleted-document sweep failed ({counts.IndexFaults} of {counts.IndexesAttempted}); the host retries the run.");
+                $"The deleted-document sweep could not sweep the knowledge index ({counts.IndexFaults} of {counts.IndexesAttempted} index passes failed); the host retries the run.");
         }
     }
 
@@ -332,53 +333,61 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
     }
 
     /// <summary>
-    /// Deletes this index's chunks of one document: search by document, delete by key, repeat until a search finds none. A round that
-    /// removes nothing (every delete refused) stops the document, which the next run repeats.
+    /// Deletes this index's chunks of one document. Every key is collected first and deleted afterwards: the index applies deletes
+    /// with a delay, so searching again after a delete could return the same keys (the approach of <c>RagService</c>'s file-chunk
+    /// trim). A rejected delete leaves the chunk, and the next run finds it again.
     /// </summary>
     private async Task DeleteDocumentChunksAsync(IndexPass pass, string tenantId, string documentId, SweepCounts counts, CancellationToken ct)
     {
         var filter = $"tenantId eq '{Escape(tenantId)}' and documentId eq '{Escape(documentId)}'";
-        var removedForDocument = 0;
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        for (var round = 0; round < MaxDeleteRounds; round++)
+        for (var skip = 0; ; skip += IndexPageSize)
         {
             ct.ThrowIfCancellationRequested();
 
-            var options = new SearchOptions { Filter = filter, Size = IndexPageSize };
+            var options = new SearchOptions { Filter = filter, Size = IndexPageSize, Skip = skip };
             options.Select.Add("id");
             var response = await pass.Client.SearchAsync<KnowledgeDocument>("*", options, ct).ConfigureAwait(false);
-            var keys = new List<string>();
+            var returned = 0;
+            var added = 0;
             await foreach (var result in response.Value.GetResultsAsync().WithCancellation(ct).ConfigureAwait(false))
             {
-                if (!string.IsNullOrEmpty(result.Document.Id))
+                returned++;
+                if (!string.IsNullOrEmpty(result.Document.Id) && seen.Add(result.Document.Id))
                 {
                     keys.Add(result.Document.Id);
+                    added++;
                 }
             }
 
-            if (keys.Count == 0)
-            {
-                counts.DocumentsRemoved++;
-                counts.ChunksRemoved += removedForDocument;
-                return;
-            }
-
-            var batch = IndexDocumentsBatch.Delete("id", keys);
-            var outcome = await pass.Client.IndexDocumentsAsync(batch, new IndexDocumentsOptions { ThrowOnAnyError = false }, ct).ConfigureAwait(false);
-            var removed = outcome.Value.Results.Count(r => r.Succeeded);
-            removedForDocument += removed;
-            if (removed == 0)
+            if (returned < IndexPageSize || added == 0)
             {
                 break;
             }
         }
 
-        // A rejected delete leaves the chunk; the next run finds it again.
-        counts.ChunksRemoved += removedForDocument;
+        var removed = 0;
+        for (var offset = 0; offset < keys.Count; offset += IndexPageSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batch = IndexDocumentsBatch.Delete("id", keys.Skip(offset).Take(IndexPageSize));
+            var outcome = await pass.Client.IndexDocumentsAsync(batch, new IndexDocumentsOptions { ThrowOnAnyError = false }, ct).ConfigureAwait(false);
+            removed += outcome.Value.Results.Count(r => r.Succeeded);
+        }
+
+        counts.ChunksRemoved += removed;
+        if (removed == keys.Count)
+        {
+            counts.DocumentsRemoved++;
+            return;
+        }
+
         counts.DocumentsPartial++;
         _logger.LogWarning(
-            "Deleted-document sweep: index {IndexName} still holds chunks of a deleted document after {Removed} removals; kept for the next run.",
-            pass.IndexName, removedForDocument);
+            "Deleted-document sweep: index {IndexName} kept {Kept} of {Total} chunks of a deleted document (deletes refused); the next run repeats.",
+            pass.IndexName, keys.Count - removed, keys.Count);
     }
 
     private static string Escape(string value) => value.Replace("'", "''");
@@ -430,24 +439,10 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
             await entities.RetrieveAsync(DocumentTable, documentId, [DocumentIdColumn], ct).ConfigureAwait(false);
             return false;
         }
-        catch (Exception ex) when (IsTypedNotFound(ex))
+        catch (Exception ex) when (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
         {
             return true;
         }
-    }
-
-    private static bool IsTypedNotFound(Exception ex)
-    {
-        for (Exception? e = ex; e is not null; e = e.InnerException)
-        {
-            if (e is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> fault
-                && fault.Detail?.ErrorCode == unchecked((int)0x80040217))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     // ── result ───────────────────────────────────────────────────────────────────────────────────────────────────

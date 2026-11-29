@@ -63,8 +63,7 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
         bool discoveryRegistered = true,
         bool aiRegistered = true,
         string? tenant = Tenant,
-        bool enabled = true,
-        int maxDeleteRounds = 1000)
+        bool enabled = true)
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Service);
@@ -93,10 +92,7 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
             configuration,
             Mock.Of<IOptionsMonitor<DeletedDocumentIndexSweepOptions>>(o => o.CurrentValue == new DeletedDocumentIndexSweepOptions { Enabled = enabled }),
             _time,
-            _logger)
-        {
-            MaxDeleteRounds = maxDeleteRounds,
-        };
+            _logger);
     }
 
     private static JobRunContext Run() => new(Guid.NewGuid(), "corr-3351", JobRunTrigger.Scheduled, new Dictionary<string, object>());
@@ -337,20 +333,36 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
     public async Task ExecuteAsync_WhenADocumentMissingFromTheListStillExists_RemovesNothingFromThatIndexOnly()
     {
         // U exists but the Dataverse listing leaves it out (the identity lost read access to part of the table). It is in the
-        // knowledge index only, so that pass is refused, and the discovery pass is unaffected.
+        // discovery index only, so that pass is refused, and the knowledge pass is unaffected.
         var unlisted = Doc(7);
         _dataverse.Live.Add(Doc(1));
         _dataverse.Unlisted.Add(unlisted);
-        _knowledge.Add("unlisted", Tenant, unlisted.ToString());
+        _discovery.Add("unlisted", Tenant, unlisted.ToString());
         SeedBoth("gone", Doc(2).ToString());
 
         var result = await RunJobAsync();
 
         result.Success.Should().BeTrue();
         result.ErrorMessage.Should().Contain("1 of 2", "an incomplete list is reported, not only logged");
-        _knowledge.Rows.Keys.Should().BeEquivalentTo(["unlisted", "gone"], "an incomplete list is no proof of deletion, so not even the deleted document goes");
-        _discovery.Rows.Should().BeEmpty("the discovery index lists only the deleted document");
-        _logger.Errors.Should().ContainSingle().Which.Should().Contain(KnowledgeName);
+        _discovery.Rows.Keys.Should().BeEquivalentTo(["unlisted", "gone"], "an incomplete list is no proof of deletion, so not even the deleted document goes");
+        _knowledge.Rows.Should().BeEmpty("the knowledge index lists only the deleted document");
+        _logger.Errors.Should().ContainSingle().Which.Should().Contain(DiscoveryName);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenOnlyTheKnowledgePassIsRefused_TheRunFailsAfterTheDiscoveryIndexIsSwept()
+    {
+        var unlisted = Doc(7);
+        _dataverse.Live.Add(Doc(1));
+        _dataverse.Unlisted.Add(unlisted);
+        _knowledge.Add("unlisted", Tenant, unlisted.ToString());
+        SeedBoth("gone", Doc(2).ToString());
+
+        var act = () => CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>("the knowledge index is the one search reads, so the host retries the run");
+        _knowledge.Rows.Keys.Should().BeEquivalentTo(["unlisted", "gone"], "an incomplete list is no proof of deletion");
+        _discovery.Rows.Should().BeEmpty("the discovery pass still ran before the run failed");
     }
 
     [Fact]
@@ -495,7 +507,7 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
     }
 
     [Theory]
-    [InlineData(null, true)]
+    [InlineData(null, false)]
     [InlineData("true", true)]
     [InlineData("false", false)]
     public void TheJobIsRegisteredWithItsScheduleAndTheEnabledSwitch(string? enabled, bool expectedEnabled)
@@ -565,6 +577,17 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
     {
         DataverseServiceClientImpl.IsRecordNotFound(Fault(code, reason)).Should().BeFalse(
             "a typed fault says what it is; only 0x80040217 is a missing row");
+    }
+
+    [Fact]
+    public void IsRecordNotFound_AWrapperWhoseTextRepeatsAnotherFaultsMessage_IsNotAMissingRow()
+    {
+        // The shape this class's own upsert wrappers take: the text says "does not exist", the inner typed fault says "no key match".
+        var inner = Fault(unchecked((int)0x80060891), "A record with the specified key values does not exist in sprk_document entity");
+        var wrapper = new InvalidOperationException(
+            "Failed to upsert sprk_document: A record with the specified key values does not exist in sprk_document entity", inner);
+
+        DataverseServiceClientImpl.IsRecordNotFound(wrapper).Should().BeFalse("the inner fault's code decides, not the wrapper's text");
     }
 
     [Fact]
@@ -762,10 +785,11 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
             var select = root["select"]?.GetValue<string>();
             var top = root["top"]?.GetValue<int>() ?? 50;
 
-            if (root["skip"] is null && top == 1000)
+            var skip = root["skip"]?.GetValue<int>() ?? 0;
+            if (top == 1000)
             {
                 var listing = Listing().Match(filterText);
-                if (listing.Success && orderBy == "documentId asc" && select == "documentId")
+                if (listing.Success && root["skip"] is null && orderBy == "documentId asc" && select == "documentId")
                 {
                     ListingPages++;
                     var tenant = Unescape(listing.Groups[1].Value);
@@ -793,6 +817,7 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
                     var hits = Rows.Values
                         .Where(row => row["tenantId"]!.GetValue<string>() == tenant && row["documentId"]?.GetValue<string>() == documentId)
                         .OrderBy(row => row["id"]!.GetValue<string>(), StringComparer.Ordinal)
+                        .Skip(skip)
                         .Take(top)
                         .Select(row => (JsonNode?)new JsonObject { ["@search.score"] = 1.0, ["id"] = row["id"]!.GetValue<string>() })
                         .ToArray();

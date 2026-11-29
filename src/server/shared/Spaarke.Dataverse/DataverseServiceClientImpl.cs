@@ -4011,12 +4011,16 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 return true;
         }
 
+        // A typed fault anywhere in the chain has said what it is (a key that matches no row, say), so its code decides: a wrapper whose
+        // text repeats the inner fault's message must not override it.
         for (var e = ex; e is not null; e = e.InnerException)
         {
-            // A typed fault with another code has said what it is (a key that matches no row, say), whatever its text.
             if (e is FaultException<OrganizationServiceFault> { Detail.ErrorCode: not 0 })
-                continue;
+                return false;
+        }
 
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
             var m = e.Message;
             if (m.Contains("0x80040217", StringComparison.OrdinalIgnoreCase)
                 || (m.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
