@@ -1958,7 +1958,7 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered by task 195 (master #3274 at c55b9812d8; Console and page live on dev 2026-11-27). Close once owner checklist AA passes |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Owner review of the Invoice Review page on dev, 2026-11-25 (point 1 of 4; points 2-4 fixed on branch `task/ebilling-ir-review`) |
@@ -1989,7 +1989,7 @@ The worklist passes its ordered invoice ids; the page hosts the review in `Brows
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-11-28: on master (#3339 c767c2a663), page + web resource live on dev via uac-r2 from 486146eb53, sprk_ruleset ribbon-only import applied and verified (scripts/ebilling/Deploy-EbillingRuleSetRibbon.ps1). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Task 079 (owner chose the least-impact path, 2026-11-25; notes/079-wp3-deploy.md) |
@@ -2364,7 +2364,7 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Not a browser bug (checked 2026-11-28); closes with the next push. The related real bug is ISS-058 |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-17 |
 | **Source** | 095f-2e2b test-flake investigation (finishAsOperator.test.tsx) |
@@ -2373,6 +2373,8 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 **Description**: when an open Override, blocked Return or Finish form stays open while a re-read clears the hold (iss034b round 1), its surface carries `aria-hidden="true"` in jsdom once the banner unmounts. If a browser does the same, a screen reader loses the form and its "saved in part: repeat it" message. Unconfirmed in a browser.
 
 **Entry-points**: `src/solutions/InvoiceReview/src/components/decision/BlockedBanner.tsx`; `src/solutions/InvoiceReview/src/__tests__/finishAsOperator.test.tsx` ("re-read shows the hold gone").
+
+**Outcome (2026-11-28)**: checked in a focused Chromium with the shared `FormModal` on a local page, through this exact sequence (busy submit, the banner unmounts, the error is shown): the open form is never aria-hidden and stays the active modal. The jsdom result is a test-environment artifact: Fluent's focus manager (tabster) hides every registered modal that is not the active one and activates a modal only on a focus event, which an unfocused document (jsdom, or a hidden browser pane) does not fire. In a focused browser 8 of 8 close-and-reopen patterns (keyed or not, 0 to 1500 ms apart) stayed visible; in an unfocused one, even a plain Fluent `Dialog` is hidden. The tests keep `hidden: true` for that reason (comment in `finishAsOperator.test.tsx` updated). The same check found a real, related bug: focus is lost to the page after a busy submit, filed and fixed as ISS-058.
 
 **Suggested fix**: browser check on dev first; if it reproduces, keep the modal container mounted independently of the banner.
 
@@ -2820,7 +2822,7 @@ A line-decision call holds the invoice's processing lock for a fixed 2 minutes a
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-11-28: on master (#3339), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-26 |
 | **Source** | Task 195 adversarial review (2026-11-26), finding 4 |
@@ -2871,5 +2873,103 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 **Estimated effort**: half a day with tests.
 **Blockers**: none (#3270 merged 2026-11-26 at 77433e5660).
 **Related**: ontology D-229, D-106; branch `fix/ebilling-3276-billing-dr-inline-share`; uac-r2 reviews.
+
+---
+
+### ISS-057 — Create Invoice wizard: the launch record is not locked in record context
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), page sprk_createinvoicewizard live on dev from 486146eb53 (uac-r2). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1): matter form > Billing tab > + New Invoice |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3334 |
+
+**Description**: the form launch sends `entityType`/`entityId` (secure_child_ribbon.js `WIZARDS.sprk_invoice`) and `useWizardPageBootstrap` sets `lockAssociation`, but `CreateInvoiceWizard` passed the record to `InvoiceSubmissionWizard` only as `initialRecord`, so the Record step still showed (a one-item searchable list). The owner wants the record fixed in record context.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/CreateInvoiceWizard/CreateInvoiceWizard.tsx` (the `lockedRecord` prop).
+
+**Fix**: pass `lockedRecord` when `lockAssociation` (no Record step; the wizard opens on the File step). Tests updated; 9 fail without the fix.
+
+**Estimated effort**: done. **Blockers**: none. **Related**: tasks 052, 095f; DEF-071, DEF-072.
+
+---
+
+### DEF-071 — Create Invoice: no Console Get Started / Quick Start entry and no in-app launch
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), Console live on dev (runs 46194474779, 46198671270). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3335 |
+
+**Description**: the owner wants "Create Invoice" in the Console's Get Started / Quick Start, opened in-app (ADR-050). The card list is in SpaarkeAi `ContextPaneController.tsx` and `QuickStartModal.tsx`; `Wizard/InAppWizardHost.tsx` has no case for `sprk_createinvoicewizard` (the `sprk_createtodowizard` case is the pattern). With no record context the Record step should offer a lookup, not a first-page list. Failure without it: an invoice can be started only from a record form.
+
+**Entry-points**: `src/solutions/SpaarkeAi/src/**/ContextPaneController.tsx`, `QuickStartModal.tsx`; `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx`; `InvoiceSubmission/InvoiceSubmissionWizard.tsx` (record step).
+
+**Estimated effort**: 1-2 days with tests; Console redeploy. **Blockers**: none. **Related**: ISS-057, ADR-050.
+
+---
+
+### DEF-072 — Create Invoice: a record with no linked firm fails only at submit
+
+| Field | Value |
+|---|---|
+| **Status** | Built on work (f2bb94b961 + review round 308f50b9cc; one Opus adversarial pass, its F-class findings fixed). uac-r2 checks the PR head before merge; merge needs the owner go |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3336 |
+
+**Description**: with no firm linked to the record, the wizard lets the user upload and fill the details, then fails at submit with `NO_FIRM_LINKED` (`internalInvoiceSubmission.ts`). The server accepts only a firm assigned to the record (D-106). The owner wants the user able to choose a firm.
+
+**Options**: (1) show the no-firm state before the upload, with what to do, and no new write path; (2) link a firm from inside the wizard through the existing record-firm assignment path, then continue (a new write from the wizard; uac-r2 reviews the access).
+
+**Entry-points**: `internalInvoiceSubmission.ts` (`NO_FIRM_LINKED`); `InvoiceSubmissionService.SubmitAsync`.
+
+**Estimated effort**: (1) half a day; (2) 1-2 days plus review. **Blockers**: owner decision. **Related**: D-106, ISS-057.
+
+---
+
+### ISS-058 — FormModal / ConfirmModal: keyboard focus is lost to the page after a busy submit that keeps the modal open
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3345, 486146eb53), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | ISS-036 browser check (focused Chromium, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3343 |
+
+**Description**: `FormModal` and `ConfirmModal` disable the pressed Save / Confirm while `busy`. A real browser moves focus to `<body>` when the focused button is disabled, and nothing brought it back when the host cleared `busy` and kept the modal open (a refusal, a 503, "saved in part: repeat it"). A keyboard or screen-reader user was left outside the form. Same class as ISS-055 (#3262). Affects every consumer that keeps the modal open after a failed submit, Invoice Review's decision forms included.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/FormModal.tsx`, `ConfirmModal.tsx`, new `presets/useFocusAfterBusy.ts`; `utils/focusReturn.ts` (`scheduleFocusReturn`, reused).
+
+**Fix**: when `busy` goes from true to false and the modal is still open, focus goes back to the primary button (Cancel when the primary is disabled), only when focus was lost, through `scheduleFocusReturn`. Review round 1 (one Opus pass, no F1): the return is skipped when the document has no focus (the user moved to another frame while busy), the render-time ref write was removed, and the two tests that could not fail were replaced (a spy proves no return is scheduled for a closing form; a busy-again test proves the pending return is cancelled); each guard now has a test that fails without it. Known limit (K): focus returns to Save, not to a field the server refused. Buttons keep `disabled`, so consumers' `toBeDisabled` assertions are unchanged. Tests: `presets/__tests__/useFocusAfterBusy.test.tsx` (3 must-fire tests fail without the hook, 3 must-not-fire pass); verified in Chromium (focus back on Send after the error).
+
+**Estimated effort**: done. **Blockers**: none. **Related**: ISS-036, ISS-055, ADR-050.
+
+---
+
+### ISS-059 — SprkModal: the return to the opener on close can take focus from another frame
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Found in passing by the ISS-058 review (Opus, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3344 |
+
+**Description**: `SprkModal`'s `restoreFocusToOpener` treats `<body>` as "focus lost" without checking `doc.hasFocus()`. When a host closes the modal after an async step while the user is in another frame (the Console modal around an embedded page), the return focuses the opener in the unfocused frame and takes focus from the user. ISS-058's hook has the guard; this one does not.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx` (`restoreFocusToOpener`, `isKept`); `presets/useFocusAfterBusy.ts` (the guard).
+
+**Suggested fix**: add `!doc.hasFocus() ||` to that `isKept`; the SprkModal focus-return tests then need a focused-window mock (jsdom turns `hasFocus()` false on blur) and a must-not-fire test for an unfocused document.
+
+**Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: ISS-058, ISS-055.
 
 ---

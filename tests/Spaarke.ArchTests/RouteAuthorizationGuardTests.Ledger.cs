@@ -79,7 +79,7 @@ public partial class RouteAuthorizationGuardTests
             + "DocumentEmailIdentityFilter with it since word-add-in task 120). ADR-008 Amendment A1 (word-add-in task 141): "
             + "resolve-email-identity's savedAttachmentNames lists the saved .eml's children and (task 143) the email's "
             + "standalone attachment documents, which only the route's own lookups find; "
-            + "DocumentEmailIdentityFilter.ReadSavedAttachmentNamesAsync (shared by the handler and the not_saved answer) checks "
+            + "DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync (shared by the handler and the not_saved answer; task 145 adds the per-name savedAttachmentCounts of the same documents) checks "
             + "Read on each through InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync before naming it (refused = left out; "
             + "a fault omits the field)."),
         new GovernedFile("Api/DataverseDocumentsEndpoints.cs", Scope.RouteLevelGate,

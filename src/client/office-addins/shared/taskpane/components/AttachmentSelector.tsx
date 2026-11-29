@@ -168,6 +168,11 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     marginTop: tokens.spacingVerticalXS,
   },
+  partialSavedNote: {
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    marginTop: tokens.spacingVerticalXS,
+  },
 });
 
 /**
@@ -313,6 +318,11 @@ export interface AttachmentSelectorProps {
    * email is not filed to a record, or the stored email does not hold them).
    */
   nonSelectableIds?: ReadonlySet<string>;
+  /**
+   * Task 145: one line for each name only partly saved ("1 of 2 files named image001.png is already saved"). Every
+   * attachment of such a name stays tickable; the server decides by content which one is already saved. Shown below the list.
+   */
+  partialSavedNotes?: readonly string[];
   /** Accessible label for screen readers */
   'aria-label'?: string;
   /** Class name for custom styling */
@@ -363,6 +373,7 @@ export const AttachmentSelector: React.FC<AttachmentSelectorProps> = props => {
     showHeader = true,
     savedStates,
     nonSelectableIds,
+    partialSavedNotes,
     'aria-label': ariaLabel,
     className,
   } = props;
@@ -559,6 +570,13 @@ export const AttachmentSelector: React.FC<AttachmentSelectorProps> = props => {
           );
         })}
       </div>
+
+      {/* Task 145: a name only partly saved — its attachments stay tickable. */}
+      {partialSavedNotes?.map(note => (
+        <span key={note} className={styles.partialSavedNote} data-testid="attachment-partial-saved-note">
+          {note}
+        </span>
+      ))}
 
       {/* Error Message */}
       {errorMessage && (

@@ -492,7 +492,7 @@ public static class DocumentUrlIdentityResolution
     /// </summary>
     /// <remarks>
     /// App-only, like every read in this type: the caller decides which of them may be named to the user
-    /// (<c>DocumentEmailIdentityFilter.ReadSavedAttachmentNamesAsync</c>, ADR-008 A1). A read that faults throws; that caller
+    /// (<c>DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync</c>, ADR-008 A1). A read that faults throws; that caller
     /// omits the field. The single attachment save stores no message id of its own: the communication link is its only link to
     /// the email, so an attachment saved before its email was identified (created Restricted, unlinked) is not found.
     /// </remarks>

@@ -40,7 +40,7 @@ public class OfficeEmailAttachmentsAddContainerRefusalTests
         using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var client = factory.CreateClient();
         var emlId = await FirstSave(client, world, target: null);
-        world.Documents[emlId].DriveId = "b!another-container-143";
+        KeepEmlIn(world, emlId, "b!another-container-143");
 
         var response = await client.SendAsync(Add(emlId, target: null, "add-no-record-elsewhere"));
 
@@ -62,7 +62,7 @@ public class OfficeEmailAttachmentsAddContainerRefusalTests
         using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var client = factory.CreateClient();
         var emlId = await FirstSave(client, world, MatterA);
-        world.Documents[emlId].DriveId = "b!another-container-143";
+        KeepEmlIn(world, emlId, "b!another-container-143");
 
         var response = await client.SendAsync(Add(emlId, MatterA, "add-record-elsewhere"));
 
@@ -76,6 +76,18 @@ public class OfficeEmailAttachmentsAddContainerRefusalTests
     }
 
     // ── Helpers (as OfficeEmailAttachmentsAddUnfiledEmlTests) ──────────────────────────────────────────────────────
+
+    /// <summary>The saved <c>.eml</c> is kept in <paramref name="drive"/>: its file is in that drive and its row points there (task 145:
+    /// the pointer check verifies the row's pointer before the add reads the file, so the file must really be where the row says).</summary>
+    private static void KeepEmlIn(OfficeVersionSaveWorld world, Guid emlId, string drive)
+    {
+        var row = world.Documents[emlId];
+        var stored = world.SpeItems[row.ItemId!];
+        var moved = new OfficeVersionSaveWorld.SpeItem { DriveId = drive, Id = stored.Id, Name = stored.Name };
+        moved.Versions.AddRange(stored.Versions);
+        world.SpeItems[stored.Id] = moved;
+        row.DriveId = drive;
+    }
 
     /// <summary>The first save to <paramref name="target"/> (or none), with only <see cref="A"/> ticked, then its child.</summary>
     private static async Task<Guid> FirstSave(HttpClient client, OfficeVersionSaveWorld world, SaveEntityReference? target)
