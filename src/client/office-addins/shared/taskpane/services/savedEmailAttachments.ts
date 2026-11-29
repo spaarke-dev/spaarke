@@ -86,15 +86,33 @@ export function storedNameOf(
   return candidates.find(candidate => saved.has(nameKey(candidate))) ?? candidates[0] ?? attachment.name;
 }
 
-/** The attachments of the open email grouped by {@link storedNameKey}: how many, and every key they may be stored under. */
+/**
+ * Task 145 review (P2): whether this attachment can ever be one of the documents the server's per-name count counts: an
+ * attachment the server never saves ({@link isNeverSavedByTheServer}: inline, filtered, no content) or that the pane cannot
+ * carry (a cloud link: it is skipped on every email save, `emailContentCapture`) is not. The count N a name's saved count K
+ * is compared with is over the countable attachments only; otherwise K could never reach N and "1 of 2 files named x is
+ * already saved" and the saved bar's warning would never clear. (The add's "send a hash when the name repeats" rule is a
+ * different, wider question and stays over every attachment of the email — see `selectAddAttachments`.)
+ */
+function countsTowardSaved(attachment: AttachmentInfo): boolean {
+  return attachment.attachmentType !== 'cloud' && !isNeverSavedByTheServer(attachment);
+}
+
+/**
+ * The attachments of the open email grouped by {@link storedNameKey}: how many the server can save ({@link countsTowardSaved}),
+ * the first of those's name, and every key they may be stored under.
+ */
 function attachmentGroups(
   attachments: readonly AttachmentInfo[]
-): Map<string, { total: number; candidateKeys: Set<string> }> {
-  const groups = new Map<string, { total: number; candidateKeys: Set<string> }>();
+): Map<string, { total: number; name: string; candidateKeys: Set<string> }> {
+  const groups = new Map<string, { total: number; name: string; candidateKeys: Set<string> }>();
   for (const attachment of attachments) {
     const key = storedNameKey(attachment);
-    const group = groups.get(key) ?? { total: 0, candidateKeys: new Set<string>() };
-    group.total += 1;
+    const group = groups.get(key) ?? { total: 0, name: attachment.name, candidateKeys: new Set<string>() };
+    if (countsTowardSaved(attachment)) {
+      if (group.total === 0) group.name = attachment.name;
+      group.total += 1;
+    }
     for (const candidate of storedNameCandidates(attachment)) group.candidateKeys.add(nameKey(candidate));
     groups.set(key, group);
   }
@@ -204,7 +222,9 @@ export function classifySavedAttachments(
   const isSaved = (attachment: AttachmentInfo): boolean => {
     const group = groups?.get(storedNameKey(attachment));
     const count = group ? groupCount(counts, group.candidateKeys) : undefined;
-    return count === undefined ? listed(saved, attachment) : count >= (group?.total ?? 1);
+    if (count === undefined) return listed(saved, attachment);
+    // Task 145 review (P2): the counts speak for the attachments the server can save; one it never saves is not "saved".
+    return countsTowardSaved(attachment) && count >= (group?.total ?? 1);
   };
   for (const attachment of attachments) {
     states.set(
@@ -250,9 +270,10 @@ export function partialSavedNotes(
     const count = group ? groupCount(counts, group.candidateKeys) : undefined;
     const total = group?.total ?? 0;
     if (count === undefined || count <= 0 || count >= total) continue;
-    if (!attachments.some(a => storedNameKey(a) === key && states.get(a.id) === 'unsaved')) continue;
+    if (!attachments.some(a => storedNameKey(a) === key && countsTowardSaved(a) && states.get(a.id) === 'unsaved'))
+      continue;
     noted.add(key);
-    notes.push(describePartiallySaved(attachment.name, count, total));
+    notes.push(describePartiallySaved(group?.name ?? attachment.name, count, total));
   }
   return notes;
 }

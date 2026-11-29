@@ -3363,6 +3363,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         {renderEmailFilingNotice(saved.emailFilingProblem)}
         {renderAttachmentsNotStoredNotice(saved.attachmentsNotStored)}
         {renderAttachmentsNotSaveableNotice(saved.attachmentsNotSaveable)}
+        {/* Task 145 review (P1): an add completes into THIS state, so the attachments it went ahead without (Outlook could
+            not read them) are named here — the pre-save form that also renders the outcome is not on screen any more. */}
+        {attachmentsOnlyOutcome?.alongsideAdd ? renderAttachmentsOnlyOutcome() : null}
         {/* Task 141 (owner point 3): an email has no header — its lines are in the section above. */}
         {canSaveNewVersion && renderDocumentHeader('locked', lockedName)}
         <div className={styles.section}>
