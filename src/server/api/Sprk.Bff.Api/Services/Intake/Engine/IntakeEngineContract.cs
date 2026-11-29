@@ -134,7 +134,8 @@ public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operatio
 
     /// <summary>
     /// Position in a run's dispatch history: later attempts are "ahead", and within an attempt <c>redline</c> follows <c>segment</c>.
-    /// A harness numbers its dispatches so this order is the order it sends them in.
+    /// A harness numbers its dispatches so this order is the order it sends them in; the orchestrator's run-wide numbering
+    /// (<c>IntakeRunState.BeginExternalStep</c>) does this, including after a re-drive.
     /// </summary>
     internal (int Attempt, int Operation) Position => (DispatchAttempt, IntakeEngineOperations.Order(Operation));
 

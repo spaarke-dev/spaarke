@@ -84,7 +84,9 @@ public sealed class IntakeEngineDispatchSeamTests
         again.Kind.Should().Be(IntakeHarnessStepOutcomeKind.Dispatched);
         again.ExecutionId.Should().Be($"IntakeEngine:{runId:D}:segment:1");
         bed.Requests.Should().ContainSingle("a repeat dispatch sends no second request");
-        bed.Timeouts.Should().ContainSingle("and schedules no second timeout");
+        bed.Timeouts.Select(t => t.Job.IdempotencyKey).Should().Equal(
+            new[] { $"IntakeEngineTimeout:{runId:D}:segment:1", $"IntakeEngineTimeout:{runId:D}:segment:1" },
+            "the repeat schedules the same dispatch's timeout again (#3353): the first may have run while the send was unrecorded");
         bed.Blobs.Calls.Count(c => c.StartsWith("create ")).Should().Be(storageCallsBefore, "the staged inputs are not rewritten");
         bed.SourceOpens.Should().Be(1, "the draft is read from SharePoint Embedded only when it is not staged yet");
     }
@@ -564,6 +566,95 @@ public sealed class IntakeEngineDispatchSeamTests
             $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:redline:1");
         bed.Run.Run(runId).State.DispatchAttempts.Should().Equal(new Dictionary<string, int> { [Segment] = 1, [Redline] = 1 });
         bed.Run.Run(runId).EngineExecutionId.Should().Be($"IntakeEngine:{runId:D}:redline:1");
+    }
+
+    [Fact]
+    public async Task ReDrive_OfTheSegment_NumbersTheRedlineAfterIt_SoNeitherCompletionIsDroppedOrDeadLettered()
+    {
+        // #3353 review F1: attempts are numbered across the run. A redline numbered 1 after a re-driven segment/2 ranks behind it, so its
+        // completion, arriving before the orchestrator recorded its send, was dropped as superseded; and a late duplicate of segment/2
+        // after the redline was recorded ranked ahead of it and was retried until it dead-lettered.
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Single().Job, CancellationToken.None);
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed); // the re-drive sends segment/2
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 2), CancellationToken.None);
+
+        // The redline is marked awaiting and sent, but recording the send fails: the run still names segment/2.
+        bed.Run.Dataverse.RunWriteHook = (state, _) =>
+            state.Awaiting is { Dispatched: true } awaiting && awaiting.Step == Redline ? new InvalidOperationException("Dataverse is down") : null;
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed);
+        bed.Run.Dataverse.RunWriteHook = null;
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:segment:2", $"IntakeEngine:{runId:D}:redline:2");
+        bed.Run.Run(runId).State.DispatchAttempts.Should().Equal(new Dictionary<string, int> { [Segment] = 2, [Redline] = 2 });
+
+        var early = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, check: "passed"), CancellationToken.None);
+        early.Status.Should().Be(JobStatus.Failed, "ahead of the recorded segment/2: retried until the send is recorded, never dropped");
+        bed.Run.Run(runId).State.Steps.Should().NotContainKey(Redline);
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed); // the redelivery records the send of redline/2
+        bed.Requests.Should().HaveCount(3, "the repeat of redline/2 sends nothing");
+        (await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, check: "passed"), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        bed.Run.Run(runId).State.Steps[Redline].Reference.Should().Be($"{runId:D}/out/redline/2/");
+
+        var lateSegment = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 2), CancellationToken.None);
+        lateSegment.Status.Should().Be(JobStatus.Completed, "a late duplicate of the earlier dispatch is settled, not retried into the DLQ");
+    }
+
+    [Fact]
+    public async Task ReDrive_OfARunHeldExhaustedAfterAnUnrecordedSend_SchedulesTheTimeoutAgain_SoTheRunCannotWaitForever()
+    {
+        // #3353 review F2: the request went out, recording the send failed on every delivery and the last one held the run Exhausted;
+        // that dispatch's timeout then ran against a held run and changed nothing. The re-drive repeats the same attempt (nothing is
+        // sent again), so without a new timeout the run would wait with no completion and no timeout left.
+        var bed = new EngineBed();
+        var runId = await bed.Run.CreateRunAsync();
+        bed.Run.Dataverse.RunWriteHook = (state, _) => state.Awaiting is { Dispatched: true } ? new InvalidOperationException("Dataverse is down") : null;
+        (await bed.Advance(runId, deliveryCount: JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Poisoned);
+        bed.Run.Dataverse.RunWriteHook = null;
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeRunCodes.Exhausted);
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Single().Job, CancellationToken.None);
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeRunCodes.Exhausted, "the timeout of a held run changes nothing");
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed); // the administrator's re-drive
+
+        bed.Requests.Should().ContainSingle("the same attempt is never sent twice");
+        bed.Timeouts.Select(t => t.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngineTimeout:{runId:D}:segment:1", $"IntakeEngineTimeout:{runId:D}:segment:1");
+        bed.Run.Run(runId).State.Awaiting.Should().BeEquivalentTo(new { Step = Segment, Dispatched = true });
+
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Last().Job, CancellationToken.None);
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.Timeout, "the run goes back to an administrator instead of waiting forever");
+    }
+
+    [Fact]
+    public async Task Timeout_LeftOverFromAnEarlierUnrecordedAttempt_DoesNotHoldTheReDrivenAttempt()
+    {
+        // #3353 re-check K1: no send is ever recorded (the execution column stays empty). Attempt 1's repeat left a second attempt-1
+        // timeout pending; the first one held the run and the re-drive sent attempt 2. The leftover must not hold attempt 2 early.
+        var bed = new EngineBed();
+        var runId = await bed.Run.CreateRunAsync();
+        bed.Run.Dataverse.RunWriteHook = (state, _) => state.Awaiting is { Dispatched: true } ? new InvalidOperationException("Dataverse is down") : null;
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed);
+        (await bed.Advance(runId, deliveryCount: 2)).Status.Should().Be(JobStatus.Failed); // the repeat: a second attempt-1 timeout
+        await bed.Timeout.ProcessAsync(bed.Timeouts[0].Job, CancellationToken.None);
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.Timeout);
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed); // the re-drive sends attempt 2; recording it fails too
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal($"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:segment:2");
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+        bed.Run.Run(runId).EngineExecutionId.Should().BeNullOrEmpty();
+        var writes = bed.Run.Dataverse.Writes.Count;
+
+        await bed.Timeout.ProcessAsync(bed.Timeouts[1].Job, CancellationToken.None); // the leftover attempt-1 timeout
+
+        bed.Run.Dataverse.Writes.Count.Should().Be(writes, "an earlier attempt's timeout never stops the current one");
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Last().Job, CancellationToken.None); // attempt 2's own timeout still applies
+        bed.Timeouts.Last().Job.IdempotencyKey.Should().Be($"IntakeEngineTimeout:{runId:D}:segment:2");
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.Timeout);
     }
 
     [Fact(DisplayName = "Seeding proof: remove the terminal-status check of the completion handler and this fails (the completion would be retried, not settled)")]

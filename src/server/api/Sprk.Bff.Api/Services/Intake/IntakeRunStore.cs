@@ -615,7 +615,8 @@ public class IntakeRunStore
     /// <param name="step">The awaited step the dispatch belongs to (an engine step is named by its operation).</param>
     /// <param name="acceptUnrecordedExecution">
     /// True for the timeout: a dispatch whose execution id was never recorded still times out, but only while the run's execution
-    /// column is EMPTY; a column naming another dispatch is that dispatch's wait, not this one's.
+    /// column is EMPTY and the dispatch is the step's current attempt; a column naming another dispatch is that dispatch's wait, not
+    /// this one's.
     /// </param>
     public virtual async Task<IntakeExternalWriteResult> StopAwaitedStepAsync(
         Guid runId, string step, string executionId, bool acceptUnrecordedExecution, IntakeExternalStop stop, CancellationToken ct)
@@ -676,8 +677,18 @@ public class IntakeRunStore
         }
 
         return (awaiting.Dispatched && run.EngineExecutionId == executionId)
-            || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId));
+            || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId));
     }
+
+    /// <summary>
+    /// #3353: with no execution id recorded, only the timeout of the step's CURRENT attempt applies. A leftover timeout of an earlier
+    /// attempt (its send was never recorded either, and the run was re-driven onto the next attempt) must not hold the new one early.
+    /// A state with no attempt for the step (written before attempts were stored) keeps the earlier step-only rule.
+    /// </summary>
+    private static bool IsCurrentAttempt(IntakeRunState state, string step, string executionId) =>
+        !state.DispatchAttempts.TryGetValue(step, out var current)
+        || !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch)
+        || dispatch.DispatchAttempt == current;
 
     /// <summary>
     /// Finishes a <see cref="IntakeExternalStopKind.Fail"/> whose fence was written but whose second half did not complete (a fault or
