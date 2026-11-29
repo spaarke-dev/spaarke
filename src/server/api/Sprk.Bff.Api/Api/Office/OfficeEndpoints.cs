@@ -535,7 +535,8 @@ public static class OfficeEndpoints
                 // nothing it could add, and it never falls back to an email save. Task 143: the record is optional — with
                 // none, the service adds only under a saved email filed to no record (EmailAttachmentAddPlanner.IsFiledToNoRecord).
                 if (OfficeService.SavedEmailAttachmentAddDocumentId(request) is not null
-                    && (request.Email.SelectedAttachmentFileNames is not { Count: > 0 } names
+                    // Task 145: the names of SelectedAttachments when the request sends it, else SelectedAttachmentFileNames.
+                    && (Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SelectedNamesOf(request.Email) is not { Count: > 0 } names
                         || names.Any(string.IsNullOrWhiteSpace)))
                 {
                     logger.LogWarning(

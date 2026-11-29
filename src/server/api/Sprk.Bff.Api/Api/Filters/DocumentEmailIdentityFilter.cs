@@ -101,25 +101,37 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// <summary>
     /// The <c>not_saved</c> answer, for both the no-match and the refused-match branch, built by ONE call so the two cannot
     /// drift apart. Task 143: it carries <c>savedAttachmentNames</c> — the email's standalone attachment documents the caller
-    /// may read (<see cref="ReadSavedAttachmentNamesAsync"/>, never the children of a refused <c>.eml</c>) — only when there is
+    /// may read (<see cref="ReadSavedAttachmentsAsync"/>, never the children of a refused <c>.eml</c>) — only when there is
     /// at least one, so the answer without any is byte for byte today's, and a read or check that did not decide omits it.
     /// </summary>
     private static async Task<IResult> NotSavedAsync(
         DocumentUrlIdentityResolution.EmailKeys keys, Guid? matchedEmlId, HttpContext httpContext)
     {
-        var names = await ReadSavedAttachmentNamesAsync(
+        var saved = await ReadSavedAttachmentsAsync(
             savedEmlId: null, excludedDocumentId: matchedEmlId, keys, httpContext,
             httpContext.RequestServices.GetRequiredService<ILogger<DocumentEmailIdentityFilter>>(), httpContext.RequestAborted);
         var answer = DocumentIdentityResponse.NoIdentity(DocumentUrlIdentityResolution.ReasonNotSaved);
-        return TypedResults.Ok(names is { Count: > 0 } ? answer with { SavedAttachmentNames = names } : answer);
+        return TypedResults.Ok(saved is { Names.Count: > 0 }
+            ? answer with { SavedAttachmentNames = saved.Names, SavedAttachmentCounts = saved.Counts }
+            : answer);
     }
+
+    /// <summary>
+    /// Task 145: the email's saved attachments the caller may read (<see cref="ReadSavedAttachmentsAsync"/>: same documents, same
+    /// <c>read</c> check, same fault rule), as their names and, per name, how many of those documents carry it.
+    /// </summary>
+    /// <param name="Names">The names, as <c>savedAttachmentNames</c> has always listed them.</param>
+    /// <param name="Counts">Per name (<c>sprk_documentname</c>, else <c>sprk_filename</c>; case-insensitive, the first spelling seen),
+    /// the number of those documents that carry it: <c>savedAttachmentCounts</c>. Counts documents the answer already lists, so it
+    /// reveals no document the names do not.</param>
+    internal sealed record SavedAttachments(IReadOnlyList<string> Names, IReadOnlyDictionary<string, int> Counts);
 
     /// <summary>
     /// Task 141, widened by task 143: the names (<see cref="Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SavedNamesOf"/>,
     /// the planner's one name rule) of the email's saved attachments the CALLER may read — the children of the saved
     /// <c>.eml</c> <paramref name="savedEmlId"/> (when the caller may read it), and the email's standalone attachment documents
-    /// (<see cref="DocumentUrlIdentityResolution.FindStandaloneEmailAttachmentsAsync"/>) — or <see langword="null"/> (the field is
-    /// omitted) when they cannot be read.
+    /// (<see cref="DocumentUrlIdentityResolution.FindStandaloneEmailAttachmentsAsync"/>) — with (task 145) the per-name counts
+    /// (<see cref="SavedAttachments"/>), or <see langword="null"/> (both fields are omitted) when they cannot be read.
     /// </summary>
     /// <param name="savedEmlId">The saved <c>.eml</c> the caller may read, whose children are listed; <see langword="null"/> on
     /// <c>not_saved</c>.</param>
@@ -136,7 +148,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// does not throw), omits the whole field, so the pane never claims an attachment is unsaved on a guess and keeps today's
     /// behaviour.
     /// </remarks>
-    internal static async Task<IReadOnlyList<string>?> ReadSavedAttachmentNamesAsync(
+    internal static async Task<SavedAttachments?> ReadSavedAttachmentsAsync(
         Guid? savedEmlId,
         Guid? excludedDocumentId,
         DocumentUrlIdentityResolution.EmailKeys keys,
@@ -170,7 +182,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 .ToList();
             if (candidates.Count == 0)
             {
-                return Array.Empty<string>();
+                return new SavedAttachments(Array.Empty<string>(), new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
             }
 
             var authorizationService = services.GetRequiredService<IAuthorizationService>();
@@ -226,11 +238,28 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
             return null;
         }
 
-        static IReadOnlyList<string> NamesOf(IEnumerable<DocumentEntity> readableDocuments) =>
-            readableDocuments
+        static SavedAttachments NamesOf(IEnumerable<DocumentEntity> readableDocuments)
+        {
+            var documents = readableDocuments.ToList();
+            var names = documents
                 .SelectMany(Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SavedNamesOf)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            // One count per document, under its sprk_documentname (the worker writes the attachment's own name there and in
+            // sprk_filename), so two saved files named report.pdf count 2.
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var document in documents)
+            {
+                var name = !string.IsNullOrEmpty(document.Name) ? document.Name : document.FileName;
+                if (!string.IsNullOrEmpty(name))
+                {
+                    counts[name] = counts.TryGetValue(name, out var count) ? count + 1 : 1;
+                }
+            }
+
+            return new SavedAttachments(names, counts);
+        }
 
         static bool IsSystemFailure(AuthorizationResult decision) =>
             string.Equals(decision.ReasonCode, AuthorizationResult.SystemFailureReasonCode, StringComparison.Ordinal);

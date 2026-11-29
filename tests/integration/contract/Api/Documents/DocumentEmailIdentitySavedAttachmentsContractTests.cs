@@ -30,8 +30,8 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 [Trait("status", "task-141-word-add-in-r1")]
 public class DocumentEmailIdentitySavedAttachmentsContractTests
 {
-    private const string Route = "/api/documents/resolve-email-identity";
-    private const string MessageId = "<CAF0-141-identity@mail.example.com>";
+    internal const string Route = "/api/documents/resolve-email-identity";
+    internal const string MessageId = "<CAF0-141-identity@mail.example.com>";
 
     [Fact]
     public async Task ResolveEmail_ListsTheNamesOfTheSavedChildren_TheCallerMayRead()
@@ -146,7 +146,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static DocumentEntity Child(string name, string? fileName = null) => new()
+    internal static DocumentEntity Child(string name, string? fileName = null) => new()
     {
         Id = Guid.NewGuid().ToString("D"),
         Name = name,
@@ -155,7 +155,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
 
     /// <param name="children">The children read's answer; <see langword="null"/> = the read throws.</param>
     /// <param name="faultFor">A child whose access-source read throws (the authorization service answers a system-failure deny).</param>
-    private static WebApplicationFactory<Program> Host(
+    internal static WebApplicationFactory<Program> Host(
         Guid emlId, Dictionary<Guid, AccessRights> rights, DocumentEntity[]? children, Guid? faultFor = null)
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
@@ -200,14 +200,14 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
         }));
     }
 
-    private static HttpClient Client(WebApplicationFactory<Program> host)
+    internal static HttpClient Client(WebApplicationFactory<Program> host)
     {
         var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         return client;
     }
 
-    private static async Task<JsonElement> Resolve(WebApplicationFactory<Program> host)
+    internal static async Task<JsonElement> Resolve(WebApplicationFactory<Program> host)
     {
         var response = await Client(host).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
         response.StatusCode.Should().Be(HttpStatusCode.OK);

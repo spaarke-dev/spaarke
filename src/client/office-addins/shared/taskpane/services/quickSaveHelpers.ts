@@ -4,7 +4,7 @@ import { mapProblemDetailsToMessage, type ProblemDetails } from '../utils/errorM
 import type { DocumentIdentityOutcome } from './documentIdentityService';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { buildOpenRecordUrl } from './openRecordLauncher';
-import type { CapturedAttachment, EmailContentCapture } from './emailContentCapture';
+import type { CapturedAttachment, EmailContentCapture, SelectedAttachmentRef } from './emailContentCapture';
 
 /**
  * quickSaveHelpers.ts
@@ -70,6 +70,11 @@ export interface OfficeSaveRequestBody {
     exchangeItemId?: string;
     /** Undefined = "all" (server rule); with a capture, the names of the attachments actually sent. */
     selectedAttachmentFileNames: string[] | undefined;
+    /**
+     * Task 145: the same selection by attachment identity (the id and name its `attachments` entry carries). Absent when no
+     * capture was read; the server then selects by `selectedAttachmentFileNames`, as before.
+     */
+    selectedAttachments?: SelectedAttachmentRef[];
   };
   idempotencyKey: string;
 }
@@ -129,6 +134,7 @@ export function buildEmailSaveRequest(
       internetMessageId: context.internetMessageId,
       ...(context.exchangeItemId ? { exchangeItemId: context.exchangeItemId } : {}),
       selectedAttachmentFileNames: content?.selectedAttachmentFileNames,
+      ...(content?.selectedAttachments ? { selectedAttachments: content.selectedAttachments } : {}),
     },
     idempotencyKey,
   };

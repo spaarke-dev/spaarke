@@ -1387,14 +1387,23 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>The root business unit: it owns every row and stamps every drive in this world.</summary>
     public static readonly Guid PointerRootBusinessUnit = Guid.Parse("17140000-0000-4000-8000-0000000000b0");
 
+    /// <summary>
+    /// Task 145: items another person uploaded, so the pointer check's ITEM half does not verify a row naming them. Empty by
+    /// default (every pointer verifies, as before).
+    /// </summary>
+    public HashSet<string> UnverifiedPointerItems { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Who created an item (Graph <c>createdBy</c>) — the pointer check's ITEM half.</summary>
     internal SpeItemCreator? ItemCreator(string driveId, string itemId)
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
-                ? new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null)
-                : null;
+            if (!SpeItems.TryGetValue(itemId, out var item) || !string.Equals(item.DriveId, driveId, StringComparison.Ordinal))
+                return null;
+
+            return UnverifiedPointerItems.Contains(itemId)
+                ? new SpeItemCreator(item.Name, "17140000-0000-4000-8000-0000000000ff", ApplicationId: null)
+                : new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null);
         }
     }
 
@@ -2123,11 +2132,15 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDownloads { get; set; }
 
     /// <summary>Task 047: the item's CURRENT content (its newest version); <c>null</c> for an unknown item (the facade's 404 shape).</summary>
+    /// <summary>Task 145: every item whose content was read, in order (one entry per <see cref="Download"/> call).</summary>
+    public List<string> DownloadedItemIds { get; } = new();
+
     internal Stream? Download(string itemId)
     {
         lock (_gate)
         {
             DownloadCalls++;
+            DownloadedItemIds.Add(itemId);
             if (FailDownloads)
                 throw new InvalidOperationException("Test: Failed to download file: Graph refused the read.");
             return SpeItems.TryGetValue(itemId, out var item) ? new MemoryStream(item.Versions[^1].ToArray()) : null;

@@ -475,7 +475,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         await UpdateJobStatusAsync(message.JobId, JobStatus.Running, "AddingAttachments", 50, cancellationToken);
 
-        await ProcessEmailAttachmentsAsync(
+        var notCreatedByContent = await ProcessEmailAttachmentsAsync(
             driveId,
             itemId,
             emlDocumentId,
@@ -486,9 +486,15 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         // Task 141 review (F2): the create loop above logs and swallows a failed attachment (an SPE upload or row create that
         // failed, an owner team that could not be resolved), so whether the add worked is read from what is STORED: every name
-        // it was queued with must now have a child under the .eml.
-        var notCreated = await AttachmentNamesWithoutAChildAsync(
-            emlDocumentId, payload.EmailMetadata?.SelectedAttachmentFileNames, cancellationToken);
+        // it was queued with must now have a child under the .eml. Task 145: a REPEATED name already had a child before this
+        // add, so the name check cannot see it; the create step reports each such attachment it did not create (a failed
+        // upload or create, a saved state it could not read, a pick no stored part matches, or a fault before the loop).
+        var queuedNames = payload.EmailMetadata?.SelectedAttachments?.Select(p => p.FileName).ToList()
+            ?? payload.EmailMetadata?.SelectedAttachmentFileNames;
+        var notCreated = (await AttachmentNamesWithoutAChildAsync(emlDocumentId, queuedNames, cancellationToken))
+            .Concat(notCreatedByContent)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         await MarkAsProcessedAsync(message.IdempotencyKey, emlDocumentId, cancellationToken);
 
@@ -1142,7 +1148,14 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// Uses AttachmentFilterService to filter out noise (signatures, tracking pixels).
     /// </para>
     /// </remarks>
-    private async Task ProcessEmailAttachmentsAsync(
+    /// <returns>Task 145: in an attachments-only add, the names of queued attachments this run did not create that the caller's
+    /// name check (<see cref="AttachmentNamesWithoutAChildAsync"/>) cannot see, because a child of a REPEATED name
+    /// (<see cref="EmailAttachmentAddPlanner.IsRepeatedName"/>) already exists: a repeated-name part whose upload or create failed or
+    /// whose saved state could not be read (<see cref="EmailAttachmentAddPlanner.DecideAddAsync"/>), a pick that matched no stored
+    /// part, and — when the run stopped before deciding (the <c>.eml</c> could not be read, or a fault) — every queued pick that
+    /// carries a hash. Decided from what this run did, never by re-reading an attachment's stream after its upload. Empty on a
+    /// first save.</returns>
+    private async Task<IReadOnlyList<string>> ProcessEmailAttachmentsAsync(
         string driveId,
         string itemId,
         Guid parentDocumentId,
@@ -1155,6 +1168,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             "Processing email attachments for document {DocumentId}",
             parentDocumentId);
 
+        // Task 145 (review S1): what an add did not create that the caller's name check cannot see (see the returns).
+        var notCreated = new List<string>();
+        var hashedPicks = new List<string>();
         try
         {
             // SpeFileStore, IEmailToEmlConverter and AttachmentFilterService are Scoped — resolve them
@@ -1170,13 +1186,18 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // - null: Process all attachments (backward compatible)
             // - empty array: Process NO attachments (user deselected all)
             // - array with names: Process only those attachments
-            if (payload.EmailMetadata?.SelectedAttachmentFileNames is { Count: 0 })
+            // Task 145: SelectedAttachments, when present, IS the selection (empty = none); otherwise the names are, as before.
+            var picks = payload.EmailMetadata?.SelectedAttachments;
+            hashedPicks = payload.AttachmentsOnly && picks is not null
+                ? picks.Where(p => !string.IsNullOrEmpty(p.ContentSha256)).Select(p => p.FileName).ToList()
+                : new List<string>();
+            if (picks is { Count: 0 } || (picks is null && payload.EmailMetadata?.SelectedAttachmentFileNames is { Count: 0 }))
             {
                 // User explicitly deselected all attachments
                 _logger.LogInformation(
                     "User deselected all attachments for document {DocumentId} - no attachment Documents will be created",
                     parentDocumentId);
-                return; // Skip all attachment processing
+                return Array.Empty<string>(); // Skip all attachment processing
             }
 
             // Download the .eml file from SPE
@@ -1186,7 +1207,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 _logger.LogWarning(
                     "Failed to download .eml from SPE for attachment extraction. DriveId={DriveId}, ItemId={ItemId}",
                     driveId, itemId);
-                return;
+                return NotCreatedNames(hashedPicks);
             }
 
             // Task 138: the ONE selection (extract, drop noise, apply the user's selection, keep what can become a document),
@@ -1195,24 +1216,30 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             using (emlStream)
             {
                 chosen = EmailAttachmentAddPlanner.SelectAttachments(
-                    emlStream, emlConverter, attachmentFilterService, payload.EmailMetadata?.SelectedAttachmentFileNames);
+                    emlStream, emlConverter, attachmentFilterService, payload.EmailMetadata?.SelectedAttachmentFileNames, picks);
             }
 
             var attachments = chosen.All;
+            var saveable = chosen.Saveable;
             var filteredAttachments = chosen.Wanted;
             var filteredCount = attachments.Count - filteredAttachments.Count;
+            if (payload.AttachmentsOnly)
+            {
+                // Task 145: a hashed pick no stored part matches is never guessed, and never created.
+                notCreated.AddRange(chosen.UnmatchedPicks.Where(p => !string.IsNullOrEmpty(p.ContentSha256)).Select(p => p.FileName));
+            }
 
             if (attachments.Count == 0)
             {
                 _logger.LogDebug("No attachments found in .eml for document {DocumentId}", parentDocumentId);
-                return;
+                return NotCreatedNames(notCreated);
             }
 
             _logger.LogInformation(
                 "Extracted {Count} attachments from .eml for document {DocumentId}",
                 attachments.Count, parentDocumentId);
 
-            if (payload.EmailMetadata?.SelectedAttachmentFileNames != null)
+            if (picks is not null || payload.EmailMetadata?.SelectedAttachmentFileNames != null)
             {
                 _logger.LogInformation(
                     "User selected {SelectedCount} attachments for document {DocumentId}: {SelectedNames}",
@@ -1228,17 +1255,29 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     parentDocumentId);
             }
 
+            List<DocumentEntity>? existingChildren = null;
             if (payload.AttachmentsOnly)
             {
                 // Task 138: a re-save adds only what the .eml does not already have. Read just before creating, so a
                 // second add of the same attachment that runs after this one creates nothing (two at the same moment
                 // upload to the same drive item, and the second create is refused by sprk_graphitemid_uk).
-                var existingChildren = await _documentService.GetDocumentsByParentAsync(parentDocumentId, cancellationToken);
-                var notYetSaved = EmailAttachmentAddPlanner.ExcludeAlreadySaved(filteredAttachments, existingChildren);
+                // Task 145 (D4): a repeated name is counted saved by content; a saved state that cannot be read is never created.
+                existingChildren = (await _documentService.GetDocumentsByParentAsync(parentDocumentId, cancellationToken)).ToList();
+                // A saved child's pointer is verified before its file is read app-only (round 72 rule; DecideAddAsync).
+                var decision = await EmailAttachmentAddPlanner.DecideAddAsync(
+                    filteredAttachments,
+                    saveable,
+                    existingChildren,
+                    scope.ServiceProvider.GetRequiredService<OfficeStorageUploader>(),
+                    scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>(),
+                    cancellationToken);
+                notCreated.AddRange(decision.Undecided.Select(a => a.FileName));
                 _logger.LogInformation(
-                    "Attachments-only finalization for document {DocumentId}: {AlreadySaved} already saved, {ToCreate} to create",
-                    parentDocumentId, filteredAttachments.Count - notYetSaved.Count, notYetSaved.Count);
-                filteredAttachments = notYetSaved;
+                    "Attachments-only finalization for document {DocumentId}: {AlreadySaved} already saved, {ToCreate} to create, "
+                    + "{Undecided} not decided",
+                    parentDocumentId, filteredAttachments.Count - decision.ToAdd.Count - decision.Undecided.Count, decision.ToAdd.Count,
+                    decision.Undecided.Count);
+                filteredAttachments = decision.ToAdd;
             }
 
             _logger.LogInformation(
@@ -1248,7 +1287,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (filteredAttachments.Count == 0)
             {
                 _logger.LogDebug("All attachments were filtered out for document {DocumentId}", parentDocumentId);
-                return;
+                return NotCreatedNames(notCreated);
             }
 
             // Get container ID from drive ID
@@ -1270,8 +1309,14 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     att.Content?.Dispose(); // nothing below will consume them
                 }
 
-                return;
+                notCreated.AddRange(filteredAttachments.Where(a => EmailAttachmentAddPlanner.IsRepeatedName(saveable, a.FileName))
+                    .Select(a => a.FileName));
+                return payload.AttachmentsOnly ? NotCreatedNames(notCreated) : Array.Empty<string>();
             }
+
+            // Task 145 (D1): each attachment's stored name, so two of one name never share an SPE path (StoredNamesAsync).
+            var storedNames = await StoredNamesAsync(
+                saveable, filteredAttachments, existingChildren, parentDocumentId, driveId, speFileStore, cancellationToken);
 
             // Process each attachment (sequential to avoid overwhelming SPE)
             var uploadedCount = 0;
@@ -1281,8 +1326,15 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             {
                 try
                 {
+                    if (!storedNames.TryGetValue(attachment, out var storedName))
+                    {
+                        // Its free name could not be established (StoredNamesAsync): never upload over a saved child's file.
+                        throw new InvalidOperationException($"No free stored name for attachment '{attachment.FileName}'");
+                    }
+
                     await ProcessSingleAttachmentAsync(
                         attachment,
+                        storedName,
                         parentDocumentId,
                         payload.FileName,
                         itemId,
@@ -1307,16 +1359,17 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     _logger.LogWarning(ex,
                         "Failed to process attachment '{AttachmentName}' for document {DocumentId}",
                         attachment.FileName, parentDocumentId);
-                }
-                finally
-                {
-                    // Dispose the attachment stream
-                    attachment.Content?.Dispose();
+
+                    // Task 145 (review S1): a repeated name already has a child, so the caller's name check would count this one
+                    // added; it is reported here. A name present once is left to that check, as before.
+                    if (EmailAttachmentAddPlanner.IsRepeatedName(saveable, attachment.FileName))
+                    {
+                        notCreated.Add(attachment.FileName);
+                    }
                 }
             }
 
-            // Dispose filtered-out attachment streams
-            foreach (var att in attachments.Except(filteredAttachments))
+            foreach (var att in attachments)
             {
                 att.Content?.Dispose();
             }
@@ -1324,14 +1377,91 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             _logger.LogInformation(
                 "Attachment processing complete for document {DocumentId}: {UploadedCount} uploaded, {FailedCount} failed",
                 parentDocumentId, uploadedCount, failedCount);
+            return payload.AttachmentsOnly ? NotCreatedNames(notCreated) : Array.Empty<string>();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex,
                 "Error processing attachments for document {DocumentId}",
                 parentDocumentId);
-            // Don't rethrow - attachment failures should not fail the main job
+            // Don't rethrow - attachment failures should not fail the main job. Task 145 (review S1): an add that stopped here
+            // reports every hashed pick it was queued with as not created (the name check cannot see a repeated name's).
+            return NotCreatedNames(notCreated.Concat(hashedPicks));
         }
+    }
+
+    /// <summary>Task 145: the distinct names (case-insensitive, the first spelling) an add reports not created.</summary>
+    private static IReadOnlyList<string> NotCreatedNames(IEnumerable<string> names) =>
+        names.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>
+    /// Task 145 (D1): the stored name of each attachment that becomes a document (<paramref name="saveable"/>, in <c>.eml</c>
+    /// order) under its parent document — the name its SPE path is <c>{parentDocumentId:N}_{name}</c> of — by
+    /// <see cref="SpeUploadPath.UniqueFileName"/>, the outbound archive's rule. The names that are not repeated among the saved
+    /// parts (<see cref="EmailAttachmentAddPlanner.IsRepeatedName"/>) are taken first, so each keeps exactly today's path
+    /// (<c>{parentDocumentId:N}_{sanitized name}</c>) — whatever filtered part shares it, and even when a repeated name's suffix
+    /// would spell it ("x (2).pdf") — unless two of them sanitize to one name (then, before task 145, the second replaced the
+    /// first's file; it now gets " (n)"). Each repeated name's parts then get the name, " (2)", … in <c>.eml</c> order. The stored
+    /// <c>.eml</c> never changes, so a retry of the same save gets the same names and its path-keyed PUT overwrites its own
+    /// earlier upload (no third file).
+    /// </summary>
+    /// <remarks>
+    /// In an attachments-only add (<paramref name="existingChildren"/> given, with children), the path of EVERY attachment it
+    /// creates is probed first (one lookup each; review S8): a child saved before may already hold it — before task 145 every child
+    /// was stored at <c>{parentDocumentId:N}_{sanitized name}</c>, and two names can sanitize to one. Such an attachment takes the
+    /// next free name instead, so the add never writes over a saved child's file. An item at the path that no child points at (an
+    /// upload whose create failed) is reused. A lookup that throws leaves that attachment without a name: it is not created (and is
+    /// reported), never uploaded over a child. A first save makes no lookup.
+    /// </remarks>
+    private async Task<Dictionary<EmailAttachmentInfo, string>> StoredNamesAsync(
+        IReadOnlyList<EmailAttachmentInfo> saveable,
+        IReadOnlyList<EmailAttachmentInfo> toCreate,
+        IReadOnlyList<DocumentEntity>? existingChildren,
+        Guid parentDocumentId,
+        string driveId,
+        SpeFileStore speFileStore,
+        CancellationToken cancellationToken)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<EmailAttachmentInfo, string>(ReferenceEqualityComparer.Instance);
+        foreach (var part in saveable
+                     .Where(p => !EmailAttachmentAddPlanner.IsRepeatedName(saveable, p.FileName))
+                     .Concat(saveable.Where(p => EmailAttachmentAddPlanner.IsRepeatedName(saveable, p.FileName))))
+        {
+            names[part] = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(part.FileName), used);
+        }
+
+        if (existingChildren is not { Count: > 0 })
+        {
+            return names;
+        }
+
+        var childItems = existingChildren
+            .Select(c => c.GraphItemId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var part in toCreate.Where(names.ContainsKey))
+        {
+            try
+            {
+                while (await speFileStore.GetDriveItemByPathAsync(driveId, $"{parentDocumentId:N}_{names[part]}", cancellationToken)
+                           is { } item
+                       && childItems.Contains(item.Id))
+                {
+                    names[part] = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(part.FileName), used);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "Could not check whether a saved attachment of document {DocumentId} holds the stored name of '{AttachmentName}'; "
+                    + "it is not created",
+                    parentDocumentId, part.FileName);
+                names.Remove(part);
+            }
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -1364,8 +1494,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <summary>
     /// Process a single attachment: upload to SPE and create child Document record.
     /// </summary>
+    /// <param name="storedName">Task 145: the attachment's stored name under its parent (<see cref="StoredNamesAsync"/>): its own
+    /// sanitized name, or that name with " (n)" when another saved attachment of the email, or a saved child, already has it.</param>
     private async Task ProcessSingleAttachmentAsync(
         EmailAttachmentInfo attachment,
+        string storedName,
         Guid parentDocumentId,
         string parentFileName,
         string parentGraphItemId,
@@ -1405,7 +1538,13 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // SANITIZED 2026-08-29: attachment.FileName originates in an email the mailbox RECEIVED, so it is
         // attacker-influenced. A '/' in it makes Graph create that folder; folding the parent id in front
         // does not stop it ("{id}_a/b.png" mints "{id}_a").
-        var attachmentPath = $"{parentDocumentId:N}_{SpeUploadPath.SanitizeFileName(attachment.FileName)}";
+        //
+        // Task 145 (D1): that id kept two EMAILS apart, not two attachments of ONE email: two different "report.pdf" shared this
+        // path, the second replaced the first and its create was refused by sprk_graphitemid_uk. The stored name now differs
+        // for each ("report (2).pdf"). A name present once among the parts that become documents keeps exactly the path it had
+        // before, unless another such name sanitizes to the same one or (an add) a saved child's file is there. Re-sanitizing
+        // it is a no-op.
+        var attachmentPath = $"{parentDocumentId:N}_{SpeUploadPath.SanitizeFileName(storedName)}";
 
         // SpeFileStore is Scoped — resolve it per-operation from a scope (R1).
         using var scope = _scopeFactory.CreateScope();
