@@ -23,7 +23,7 @@ The triage confidence threshold is `IntakePipelineOptions.TriageConfidenceThresh
 1. **No `CreateTaskAsync`, no direct Signal write** (owner decision 1): the Work Item is the evaluation's.
 2. **Seed, not run.** `POL-INTAKE-TRIAGE` is added to `config/intake-approval.policies.json` (fixed ids, created disabled) and the `intake-approval-policies` lint kind accepts `complete-triage`. Written, not run (owner's go needed).
 3. **No harness switch on triage claim/complete.** A triage has no harness, so ADR-032's per-harness switch has nothing to gate; nothing leaves Spaarke on this path.
-4. **Closure link.** Guidance point 2 says the ConditionCleared record "replaces the review's link". On the Decide lane the re-evaluation's close is record-free (`RecordConditionClearedAsync` runs for the Do lane only), so the Signal keeps the review's link. No shared Signals code was changed; pinned in `SignalReevaluationJobTests.IntakeTriage`. ontology-r1 to confirm.
+4. **Closure link.** Guidance point 2 says the ConditionCleared record "replaces the review's link". On the Decide lane the re-evaluation's close is record-free (`RecordConditionClearedAsync` runs for the Do lane only), so the Signal keeps the review's link. No shared Signals code was changed; pinned in `SignalReevaluationJobTests.IntakeTriage`. Confirmed by ontology-r1 (2026-11-28) as intended, not a gap: D-145b (task 153) puts ConditionCleared closure records on the Do lane only; Decide-lane non-resolving items (the budget inquiry, the reminder) already close by re-evaluation without one, and the person's decision is on the review's own Decision Record.
 5. **WorkType null** (as 017): the item shows under Other until task 019. The DecisionWizard empty-dismissal gap carried into 019 now also covers the triage plan.
 
 ## Known limits (K-class)
@@ -35,6 +35,8 @@ The two limits first written here were wrong and are replaced (see "Review fixes
 - **Crash between the stage write and the `triage-staged` marker.** No marker, so the next pass writes the stage again; it is the same value, since no item was raised yet that anyone could complete.
 - **Follow-up trigger key.** The follow-up sees the landed write, not the Signal, so its source is the request id (`...-{request}-{request}`), not the run id or the Signal id. Same kind, same family; the evaluation dedupes by its own key.
 - The 017 known limits apply unchanged to the triage claim and completion.
+- **Work Item owner vs claim check** (as 017). The item's owner comes from the ownership resolver (the request's business-unit default team); the claim and completion check the request's own owning team. When they differ, someone can see the item and still be refused (403 at preflight, nothing written): fails closed. ontology-r1 (2026-11-28): keep the claim check as the authority and do not special-case the Signal owner (the resolver is uac-r2's, D-129/D-191). If it proves common in practice, file it as a deferred issue and copy uac-r2.
+- **Peer reviews.** ontology-r1 OK on the Signals parts and uac-r2 OK on the access parts, both 2026-11-28 at `7c42d229d9`.
 
 ## Open items found (not fixed here, out of scope)
 

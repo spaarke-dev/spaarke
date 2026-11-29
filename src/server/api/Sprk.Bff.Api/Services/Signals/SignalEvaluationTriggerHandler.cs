@@ -30,8 +30,8 @@ public enum SignalTriggerKind
 
     /// <summary>spaarke-intake-pipeline-r1 task 016: an intake request's Needs triage stage changed. Raised by the run when it moves the
     /// request (<c>sprk_servicerequest</c>, the subject) to Needs triage (the source is the run), so the intake triage policy raises its
-    /// Work Item; and by <c>complete-triage</c> after it moves the request on to In review (the source is the review), so the item closes
-    /// ConditionCleared. Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
+    /// Work Item; and by the <c>complete-triage</c> commit follow-up after the request moved on to In review (the source is the request
+    /// itself: the follow-up knows the landed write, not the Signal), so the item closes ConditionCleared. Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
     IntakeNeedsTriage,
 }
 
