@@ -472,3 +472,6 @@ shared/taskpane/services/__tests__/documentIdentityService.savedAttachmentCounts
 shared/taskpane/services/__tests__/emailContentCapture.sameName.test.ts
 shared/taskpane/services/__tests__/savedEmailAttachments.itemAttachments.test.ts
 shared/taskpane/services/__tests__/savedEmailAttachments.sameName.test.ts
+shared/taskpane/components/__tests__/SaveFlow.unreadableAddVisible.test.tsx
+shared/taskpane/services/__tests__/savedEmailAttachments.countsOnlySaveable.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.cloudLinks.test.ts
