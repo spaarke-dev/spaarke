@@ -455,3 +455,23 @@ shared/taskpane/hooks/__tests__/useSaveFlow.attachmentsAddWatch.test.ts
 shared/taskpane/services/__tests__/savedEmailAttachments.adding.test.ts
 shared/taskpane/components/__tests__/SaveFlow.attachmentsAddResume.test.tsx
 shared/taskpane/hooks/__tests__/useSaveFlow.attachmentsAddGiveUp.test.ts
+# task 143 (attachments without the email or a record; duplicate attachments reported, identity gated)
+shared/taskpane/components/__tests__/SaveFlow.attachmentsAlreadyInSpaarke.test.tsx
+shared/taskpane/components/__tests__/SaveFlow.attachmentsOnly.test.tsx
+shared/taskpane/components/__tests__/SaveFlow.unfiledEmailAdd.test.tsx
+shared/taskpane/services/__tests__/documentIdentityService.standaloneAttachments.test.ts
+# task 145 (two same-name attachments in one email; attached items by stored name)
+shared/taskpane/components/__tests__/SaveFlow.itemAttachments.test.tsx
+shared/taskpane/components/__tests__/SaveFlow.sameNameAddFinished.test.tsx
+shared/taskpane/components/__tests__/SaveFlow.sameNameAttachments.test.tsx
+shared/taskpane/components/views/__tests__/SaveView.skippedBanner.test.tsx
+shared/taskpane/hooks/__tests__/useSaveFlow.attachmentsOnlySkipped.test.ts
+shared/taskpane/hooks/__tests__/useSaveFlow.itemAttachments.test.ts
+shared/taskpane/hooks/__tests__/useSaveFlow.sameNameAttachments.test.ts
+shared/taskpane/services/__tests__/documentIdentityService.savedAttachmentCounts.test.ts
+shared/taskpane/services/__tests__/emailContentCapture.sameName.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.itemAttachments.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.sameName.test.ts
+shared/taskpane/components/__tests__/SaveFlow.unreadableAddVisible.test.tsx
+shared/taskpane/services/__tests__/savedEmailAttachments.countsOnlySaveable.test.ts
+shared/taskpane/services/__tests__/savedEmailAttachments.cloudLinks.test.ts

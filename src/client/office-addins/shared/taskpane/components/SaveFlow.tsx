@@ -16,6 +16,8 @@ import {
   Textarea,
   Input,
   Tooltip,
+  Checkbox,
+  Link,
 } from '@fluentui/react-components';
 import {
   DocumentRegular,
@@ -40,6 +42,7 @@ import {
   useSaveFlow,
   type SaveFlowContext,
   type SaveTarget,
+  type AttachmentsOnlyOutcome,
   type StageStatus,
   type UseSaveFlowOptions,
   type SaveAttachmentsAnswer,
@@ -84,9 +87,16 @@ import { stripDocumentExtension } from '../utils/documentFileName';
 import { copyText } from '../utils/copyText';
 import {
   classifySavedAttachments,
+  countNotAdded,
+  fullySavedNames,
+  namesAdded,
   hasUnsavedAttachments,
   mergeSavedAttachmentNames,
+  partialSavedNotes,
+  storedNameCandidates,
+  storedNameOf,
   withoutNames,
+  type SavedAttachmentCounts,
 } from '../services/savedEmailAttachments';
 
 /** True inside the browser test harness (taskpane-test.html sets the flag). */
@@ -450,6 +460,8 @@ interface PendingSaveSnapshot {
    */
   tracksAttachments?: boolean;
   priorSavedAttachmentNames?: string[];
+  /** Task 145: the server's per-name counts that came with `priorSavedAttachmentNames`. */
+  priorSavedAttachmentCounts?: SavedAttachmentCounts;
   /** Task 141 review (F2): the names earlier adds queued whose jobs have not finished — kept across adds. */
   priorAttachmentsAdding?: string[];
   /** Round 2: the jobs of the earlier adds that have not settled — kept across adds. */
@@ -490,6 +502,12 @@ export interface SavedDocumentState {
    * is no warning.
    */
   savedAttachmentNames?: string[];
+  /**
+   * Task 145: the server's per-name counts of the saved attachments (`savedAttachmentCounts`), the same SERVER answer as
+   * {@link savedAttachmentNames} and present only when the server sent them. They tell two same-name attachments apart:
+   * all of a name saved, none, or some ("1 of 2 files named … is already saved").
+   */
+  savedAttachmentCounts?: SavedAttachmentCounts;
   /**
    * Task 141 review (F2): the names an add's answer said it QUEUED (`attachmentsAdded`) whose job has not finished. They
    * show "Adding…": not ticked, not counted as unsaved, never offered to Save. When the job finishes they leave this list
@@ -565,6 +583,48 @@ function relatedRecordNumber(view: RelatedRecordView): string | null {
   return view.displayName && view.number ? view.number : null;
 }
 
+/**
+ * Task 143: what an attachments-only save's outcome says. Success only when every attachment was saved; a partial failure
+ * is a warning naming how many were saved (never "all saved"); nothing saved is an error. Exported for its unit tests.
+ */
+export function describeAttachmentsOnlyOutcome(outcome: AttachmentsOnlyOutcome): {
+  intent: 'success' | 'warning' | 'error' | 'info';
+  title: string;
+} {
+  // Owner A1: an attachment already in Spaarke counts as neither saved nor failed; each is named on its own line.
+  const saved = outcome.saved.length;
+  const total = saved + outcome.failed.length;
+  const already = outcome.alreadyInSpaarke?.length ?? 0;
+  const noun = (n: number) => (n === 1 ? 'attachment' : 'attachments');
+  // Task 145: an add that went ahead without the attachments Outlook could not read — the others were sent, so this is
+  // neither "nothing saved" nor a success.
+  if (outcome.alongsideAdd) {
+    return {
+      intent: 'warning',
+      title:
+        outcome.failed.length === 1
+          ? 'One attachment was not saved:'
+          : `${outcome.failed.length} attachments were not saved:`,
+    };
+  }
+  if (total === 0 && already > 0) {
+    return {
+      intent: 'info',
+      title:
+        already === 1
+          ? 'The attachment is already in Spaarke. Nothing new was saved, and the email was not saved.'
+          : 'These attachments are already in Spaarke. Nothing new was saved, and the email was not saved.',
+    };
+  }
+  if (outcome.failed.length === 0) {
+    return { intent: 'success', title: `${saved} ${noun(saved)} saved to Spaarke. The email was not saved.` };
+  }
+  if (saved === 0) {
+    return { intent: 'error', title: total === 1 ? 'The attachment was not saved.' : 'No attachments were saved.' };
+  }
+  return { intent: 'warning', title: `${saved} of ${total} attachments saved. These were not saved:` };
+}
+
 /** Task 141: the friendly save type of a record's logical name (the save route takes `Matter` / `Project`). */
 const SAVE_TYPE_BY_LOGICAL_NAME: Record<string, EntityType> = { sprk_matter: 'Matter', sprk_project: 'Project' };
 
@@ -577,6 +637,8 @@ interface SavedEmailAttachmentsView {
   documentId: string;
   name: string;
   savedNames: string[] | undefined;
+  /** Task 145: the server's per-name counts that came with `savedNames`; undefined = name marks. */
+  savedCounts?: SavedAttachmentCounts | undefined;
   notStoredNames: string[] | undefined;
   /** Task 141 review: the names the server said no save can ever create. */
   notSaveableNames: string[] | undefined;
@@ -585,6 +647,11 @@ interface SavedEmailAttachmentsView {
   /** Round 2: the jobs creating `addingNames`. */
   addJobs: AttachmentsAddJob[] | undefined;
   record: { entityType: string; id: string; name: string } | null;
+  /**
+   * Task 143: the saved `.eml` is KNOWN to be filed to no record — an add then sends no record (the server accepts it only
+   * for an `.eml` filed to none). False when it is filed, or when its filing is unknown or withheld.
+   */
+  unfiled: boolean;
   filedTo: FiledTo;
   filedToNumber: string | null;
   filedRecord: FiledRecordRef | null;
@@ -690,6 +757,14 @@ export interface SaveFlowProps {
    * override; `undefined` means identity does not apply (Outlook) → a plain create save, as before.
    */
   documentIdentity?: DocumentIdentityState;
+  /**
+   * Task 143: for an email NOT saved as an `.eml`, the names of its attachments saved on their own (the email lookup's
+   * `not_saved` answer). In the first save those show as saved and cannot be ticked. Undefined = nothing can be said: no
+   * saved/unsaved marks (task 141's rule).
+   */
+  standaloneSavedAttachmentNames?: string[];
+  /** Task 145: the per-name counts of those attachments (two same-name attachments are told apart by count). */
+  standaloneSavedAttachmentCounts?: SavedAttachmentCounts;
   /**
    * Task 111: called after the pane FILED the open (already-in-Spaarke, known-unfiled) document to a record, so the
    * host can put that record into its identity state — the card and the confirmation box then show it without a
@@ -830,6 +905,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     captureDocumentContent,
     resolvedDocumentId,
     documentIdentity,
+    standaloneSavedAttachmentNames,
+    standaloneSavedAttachmentCounts,
     onRetryDocumentIdentity,
     onDocumentFiled,
     canOpenRecord = false,
@@ -870,6 +947,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const updateSavedState = onSavedStateChange ?? setInternalSavedState;
   const { savedDocument, profileRefreshSignal, contentChangedSinceSave } = savedStateBundle;
   const pendingSaveRef = useRef<PendingSaveSnapshot | null>(null);
+  // Task 145: the open email's attachments, read by callbacks built before them (see onComplete's "Adding…" names).
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   // Task 141 review: read by onComplete (built before the hook) — the SERVER's answer about the completed save's
   // attachments. Set below, after the hook, to the hook's stable getter.
   const attachmentsAnswerGetterRef = useRef<(() => SaveAttachmentsAnswer) | undefined>(undefined);
@@ -911,11 +991,16 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         const answer = attachmentsAnswerGetterRef.current?.() ?? { added: [], notSaveable: [] };
         const savedAttachmentNames =
           pending?.tracksAttachments && isAdd ? pending.priorSavedAttachmentNames : undefined;
+        const savedAttachmentCounts =
+          pending?.tracksAttachments && isAdd ? pending.priorSavedAttachmentCounts : undefined;
         const adding =
           pending?.tracksAttachments && isAdd
             ? withoutNames(
                 mergeSavedAttachmentNames(pending.priorAttachmentsAdding ?? [], answer.added) ?? [],
-                savedAttachmentNames
+                // Task 145: with counts, a name only partly saved is not saved yet — its other copy is what is being added.
+                savedAttachmentCounts
+                  ? fullySavedNames(attachmentsRef.current, savedAttachmentNames, savedAttachmentCounts)
+                  : savedAttachmentNames
               )
             : [];
         // Round 2: the jobs creating the "Adding…" names, kept so a pane that was left and returned to can watch them again.
@@ -945,6 +1030,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             ...(notStored.length ? { attachmentsNotStored: notStored } : {}),
             ...(notSaveable.length ? { attachmentsNotSaveable: notSaveable } : {}),
             ...(savedAttachmentNames ? { savedAttachmentNames } : {}),
+            ...(savedAttachmentNames && savedAttachmentCounts ? { savedAttachmentCounts } : {}),
             ...(adding.length ? { attachmentsAdding: adding } : {}),
             ...(addJobs.length ? { attachmentsAddJobs: addJobs } : {}),
           },
@@ -968,7 +1054,13 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         if (requestAttachmentsRefresh(documentId, names)) return;
         updateSavedState(prev => {
           if (!prev.savedDocument || prev.savedDocument.documentId !== documentId) return prev;
-          const { savedAttachmentNames: _known, attachmentsAdding, attachmentsAddJobs, ...rest } = prev.savedDocument;
+          const {
+            savedAttachmentNames: _known,
+            savedAttachmentCounts: _knownCounts,
+            attachmentsAdding,
+            attachmentsAddJobs,
+            ...rest
+          } = prev.savedDocument;
           const stillAdding = withoutNames(attachmentsAdding ?? [], names);
           const jobsLeft = withoutSettledNames(attachmentsAddJobs ?? [], names);
           // No re-read path: what was stored is not known, so the outcome is not either (the title is the plain one).
@@ -1032,6 +1124,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     retry,
     getAttachmentsAnswer,
     watchAttachmentsAdd,
+    saveAttachmentsOnly,
+    attachmentsOnlyOutcome,
+    clearAttachmentsOnlyOutcome,
   } = useSaveFlow(saveFlowOptions);
   attachmentsAnswerGetterRef.current = getAttachmentsAnswer;
 
@@ -1593,13 +1688,16 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // children of the saved .eml, filed to the record it is filed to — never a second save of the email, and without the
   // user picking the record. `names` is never empty (the button is disabled then; the hook refuses it as well).
   const handleAddAttachments = useCallback(
-    (view: SavedEmailAttachmentsView, names: string[]) => {
-      if (!view.record || names.length === 0) return;
+    (view: SavedEmailAttachmentsView, names: string[], ids: string[]) => {
+      // Task 143: an .eml known to be filed to no record takes an add too, with no record sent.
+      if ((!view.record && !view.unfiled) || names.length === 0) return;
       const target: SaveTarget = {
         mode: 'addAttachments',
         savedDocumentId: view.documentId,
-        record: view.record,
+        ...(view.record ? { record: view.record } : {}),
         attachmentFileNames: names,
+        // Task 145: the ticked attachments by id, parallel to `names`, so two same-name attachments are told apart.
+        attachmentIds: ids,
       };
       setSubmittedTarget(target);
       pendingSaveRef.current = {
@@ -1610,6 +1708,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         mode: 'addAttachments',
         tracksAttachments: true,
         ...(view.savedNames ? { priorSavedAttachmentNames: view.savedNames } : {}),
+        ...(view.savedNames && view.savedCounts ? { priorSavedAttachmentCounts: view.savedCounts } : {}),
         ...(view.notStoredNames ? { priorAttachmentsNotStored: view.notStoredNames } : {}),
         ...(view.notSaveableNames ? { priorAttachmentsNotSaveable: view.notSaveableNames } : {}),
         ...(view.addingNames ? { priorAttachmentsAdding: view.addingNames } : {}),
@@ -1620,6 +1719,115 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     },
     [buildSaveContext, startSave, announce]
   );
+
+  // Task 143 (owner 2026-11-27): the first save of an email can leave the email out — "Save the email", ticked by default
+  // (ticked = the email save exactly as before). Unticked, Save saves only the ticked attachments, each as its own document,
+  // filed to the picked record or to none. Only in an Outlook first save with attachments.
+  const [saveEmail, setSaveEmail] = useState(true);
+  const firstSaveMode = hostType === 'outlook' && savedDocument === null && !isExistingMode && attachments.length > 0;
+  const attachmentsOnly = firstSaveMode && !saveEmail;
+  // Task 143: the attachments saved on their own (the email lookup's not_saved answer) show as saved, never tickable.
+  // No names → no marks at all (task 141's rule), and every attachment tickable as before.
+  const firstSaveStates = useMemo(
+    () =>
+      standaloneSavedAttachmentNames !== undefined
+        ? classifySavedAttachments(
+            attachments,
+            standaloneSavedAttachmentNames,
+            undefined,
+            undefined,
+            standaloneSavedAttachmentCounts
+          )
+        : undefined,
+    [attachments, standaloneSavedAttachmentNames, standaloneSavedAttachmentCounts]
+  );
+  // Task 145: a name only partly saved on its own keeps every attachment of it tickable, with its one-line note.
+  const firstSavePartialNotes = useMemo(
+    () => (firstSaveStates ? partialSavedNotes(attachments, firstSaveStates, standaloneSavedAttachmentCounts) : []),
+    [attachments, firstSaveStates, standaloneSavedAttachmentCounts]
+  );
+  const firstSaveSavedIds = useMemo(
+    () => new Set(attachments.filter(a => firstSaveStates?.get(a.id) === 'saved').map(a => a.id)),
+    [attachments, firstSaveStates]
+  );
+  // A tick on an attachment the server now says is saved is dropped, so it is never sent again.
+  useEffect(() => {
+    if (!firstSaveMode || firstSaveSavedIds.size === 0) return;
+    if ([...selectedAttachmentIds].some(id => firstSaveSavedIds.has(id))) {
+      setSelectedAttachmentIds(new Set([...selectedAttachmentIds].filter(id => !firstSaveSavedIds.has(id))));
+    }
+  }, [firstSaveMode, firstSaveSavedIds, selectedAttachmentIds, setSelectedAttachmentIds]);
+  const tickedAttachmentCount = attachments.filter(
+    a => selectedAttachmentIds.has(a.id) && !firstSaveSavedIds.has(a.id)
+  ).length;
+
+  const handleSaveAttachmentsOnly = useCallback(() => {
+    if (tickedAttachmentCount === 0) return;
+    announce(
+      tickedAttachmentCount === 1 ? 'Saving 1 attachment.' : `Saving ${tickedAttachmentCount} attachments.`,
+      'polite'
+    );
+    void saveAttachmentsOnly(buildSaveContext());
+  }, [tickedAttachmentCount, announce, saveAttachmentsOnly, buildSaveContext]);
+
+  // Task 143: once an attachments-only save ends, say what happened and re-read the email's identity, whose
+  // savedAttachmentNames mark what the server now holds. The email itself was not saved, so no identity is adopted.
+  const reportedOutcomeRef = useRef<object | null>(null);
+  useEffect(() => {
+    if (!attachmentsOnlyOutcome || reportedOutcomeRef.current === attachmentsOnlyOutcome) return;
+    reportedOutcomeRef.current = attachmentsOnlyOutcome;
+    announce(describeAttachmentsOnlyOutcome(attachmentsOnlyOutcome).title, 'polite');
+    if (attachmentsOnlyOutcome.saved.length > 0) onRetryDocumentIdentity?.();
+  }, [attachmentsOnlyOutcome, announce, onRetryDocumentIdentity]);
+
+  const renderAttachmentsOnlyOutcome = () => {
+    if (!attachmentsOnlyOutcome) return null;
+    const { intent, title } = describeAttachmentsOnlyOutcome(attachmentsOnlyOutcome);
+    return (
+      <MessageBar intent={intent} layout="multiline" data-testid="attachments-only-outcome">
+        <MessageBarBody>
+          <MessageBarTitle>{title}</MessageBarTitle>
+          {attachmentsOnlyOutcome.failed.map(f => (
+            <Text key={f.name} size={200} className={styles.savedBarDetail}>
+              {f.name}: {f.message}
+            </Text>
+          ))}
+          {/* Owner A1: the existing document is named and linked only when the server let the caller see it. */}
+          {attachmentsOnlyOutcome.alreadyInSpaarke?.map(a => (
+            <Text
+              key={`already-${a.name}`}
+              size={200}
+              className={styles.savedBarDetail}
+              data-testid="attachments-only-already-in-spaarke"
+            >
+              {a.name}:{' '}
+              {a.existing ? (
+                <>
+                  Already in Spaarke as{' '}
+                  <Link
+                    inline
+                    onClick={() => {
+                      const existing = a.existing;
+                      if (existing) void handleOpenAlreadyInSpaarke(existing.id, existing.name);
+                    }}
+                  >
+                    {a.existing.name}
+                  </Link>
+                </>
+              ) : (
+                'Already in Spaarke'
+              )}
+            </Text>
+          ))}
+          {alreadyInSpaarkeOpenError && (
+            <Text size={200} className={styles.collisionError}>
+              {alreadyInSpaarkeOpenError}
+            </Text>
+          )}
+        </MessageBarBody>
+      </MessageBar>
+    );
+  };
 
   // Cancel = clear the current selection + fields (wizard "Cancel" pattern), and return the save mode to
   // the identity's default. Task 088: in the saved state it also leaves that state — the pane returns to an
@@ -1702,16 +1910,44 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     }
     if (!pending.sawChecking) return;
     attachmentsRefreshRef.current = null;
-    const serverNames =
+    const identityOfThisDocument =
       documentIdentity !== undefined &&
       documentIdentity.kind === 'resolved' &&
-      cleanGuid(documentIdentity.documentId) === pending.documentId &&
+      cleanGuid(documentIdentity.documentId) === pending.documentId;
+    const serverNames =
+      identityOfThisDocument &&
+      documentIdentity.kind === 'resolved' &&
       Array.isArray(documentIdentity.savedAttachmentNames)
         ? documentIdentity.savedAttachmentNames
         : undefined;
+    // Task 145: the per-name counts that came with those names (absent from an older server: name marks as before).
+    const serverCounts =
+      serverNames && identityOfThisDocument && documentIdentity.kind === 'resolved'
+        ? documentIdentity.savedAttachmentCounts
+        : undefined;
+    // Task 143 (fix B; owner 2026-11-27: an email's .eml and its communication are always filed to the same record): the
+    // filing the identity route reports — the .eml's own record, else its communication's — replaces the one this pane
+    // saved with, so the add the view then offers (to that record, or with none only when neither is filed) is the add the
+    // server's one "filed" rule accepts. A record not known (withheld, unknown) changes nothing.
+    const refreshedFiling =
+      identityOfThisDocument &&
+      (resolvedRelatedRecord.kind === 'associated' || resolvedRelatedRecord.kind === 'unassociated')
+        ? {
+            filedTo: resolvedRelatedRecord.kind === 'associated' ? relatedRecordLabel(resolvedRelatedRecord) : null,
+            filedToNumber:
+              resolvedRelatedRecord.kind === 'associated' ? relatedRecordNumber(resolvedRelatedRecord) : null,
+            filedRecord: relatedRecordRef(resolvedRelatedRecord),
+          }
+        : {};
     updateSavedState(prev => {
       if (!prev.savedDocument || prev.savedDocument.documentId !== pending.documentId) return prev;
-      const { savedAttachmentNames: _previous, attachmentsAdding, attachmentsAddJobs, ...rest } = prev.savedDocument;
+      const {
+        savedAttachmentNames: _previous,
+        savedAttachmentCounts: countsBefore,
+        attachmentsAdding,
+        attachmentsAddJobs,
+        ...rest
+      } = prev.savedDocument;
       // Only names still "Adding…" are settled here (a finish that arrives after an earlier read already settled a name must
       // not count it twice).
       const adding = attachmentsAdding ?? [];
@@ -1719,9 +1955,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       // Round 2: the names of an add whose watch stopped waiting without a final phase (`unconfirmed`) are settled by what
       // the server lists: one it lists is saved. One it does not list stays "Adding…" — it is not a failure.
       const unconfirmedNames = (attachmentsAddJobs ?? []).filter(job => job.unconfirmed).flatMap(job => job.names);
-      const listedNames = serverNames
-        ? withoutNames(unconfirmedNames, withoutNames(unconfirmedNames, serverNames))
-        : [];
+      const listedNames = serverNames ? namesAdded(unconfirmedNames, serverNames, countsBefore, serverCounts) : [];
       const settledNames = mergeSavedAttachmentNames(finishedNow, listedNames) ?? [];
       const stillAdding = withoutNames(adding, settledNames);
       const jobsLeft = withoutSettledNames(attachmentsAddJobs ?? [], pending.finished.concat(listedNames));
@@ -1729,14 +1963,18 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       const finishedOutcome: AttachmentsAddOutcome | undefined = settledNames.length
         ? {
             total: settledNames.length,
-            notAdded: serverNames ? withoutNames(settledNames, serverNames).length : null,
+            // Task 145: a name saved once already is listed even when its new copy was never made, so with counts a name is
+            // added only when its count grew.
+            notAdded: serverNames ? countNotAdded(settledNames, serverNames, countsBefore, serverCounts) : null,
           }
         : undefined;
       return {
         ...prev,
         savedDocument: {
           ...rest,
+          ...refreshedFiling,
           ...(serverNames ? { savedAttachmentNames: serverNames } : {}),
+          ...(serverNames && serverCounts ? { savedAttachmentCounts: serverCounts } : {}),
           ...(stillAdding.length ? { attachmentsAdding: stillAdding } : {}),
           ...(jobsLeft.length ? { attachmentsAddJobs: jobsLeft } : {}),
           ...(finishedOutcome
@@ -1816,6 +2054,54 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     setOpenFileBusy(false);
   }, [error]);
 
+  // Task 143 (owner A1): the open itself, shared by the collision prompt and an attachment already in Spaarke. Throws an
+  // Error whose message says why the file did not open; announces when it did.
+  const openDocumentById = useCallback(
+    async (documentId: string, displayName: string | null | undefined, mode: 'desktop' | 'browser') => {
+      if (!apiBaseUrl) {
+        throw new Error("Couldn't open the file: the pane isn't fully configured. Reload and try again.");
+      }
+      let res: Response;
+      try {
+        const token = await getAccessToken();
+        res = await authenticatedJsonFetch(
+          `${apiBaseUrl}/api/documents/${encodeURIComponent(cleanGuid(documentId))}/open-links`,
+          { headers: { 'Content-Type': 'application/json' } },
+          token,
+          { getRetryToken: getAccessToken }
+        );
+      } catch {
+        throw new Error("Couldn't reach Spaarke to open the file. Check your connection and try again.");
+      }
+      if (!res.ok) {
+        throw new Error((await describeFetchFailure(res)).message);
+      }
+      const links = (await res.json()) as { webUrl?: string | null; desktopUrl?: string | null };
+      if (mode === 'desktop') {
+        if (!links.desktopUrl) {
+          throw new Error('Spaarke did not return a desktop link for this file.');
+        }
+        const result = openDesktopUrl(links.desktopUrl);
+        if (!result.opened) {
+          throw new Error(result.reason ?? "Couldn't open the file in Word.");
+        }
+        announce(`Opening ${displayName ?? 'the existing file'} in Word.`, 'polite');
+        return;
+      }
+      if (!links.webUrl) {
+        throw new Error('Spaarke did not return a link for this file.');
+      }
+      // Task 120: the opener follows the host's actual OpenBrowserWindowApi support, not `canOpenRecord` — that
+      // prop is now true on Office on the web too (window.open), where openBrowserWindow does not exist.
+      const result = openInBrowserTab(links.webUrl);
+      if (!result.opened) {
+        throw new Error(result.reason ?? "Couldn't open the file.");
+      }
+      announce(`Opened ${displayName ?? 'the existing file'}.`, 'polite');
+    },
+    [apiBaseUrl, getAccessToken, announce]
+  );
+
   const handleOpenCollisionFile = useCallback(
     async (mode: 'desktop' | 'browser') => {
       const documentId = error?.collisionExistingDocumentId;
@@ -1823,46 +2109,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       setOpenFileBusy(true);
       setOpenFileError(null);
       try {
-        if (!apiBaseUrl) {
-          throw new Error("Couldn't open the file: the pane isn't fully configured. Reload and try again.");
-        }
-        let res: Response;
-        try {
-          const token = await getAccessToken();
-          res = await authenticatedJsonFetch(
-            `${apiBaseUrl}/api/documents/${encodeURIComponent(cleanGuid(documentId))}/open-links`,
-            { headers: { 'Content-Type': 'application/json' } },
-            token,
-            { getRetryToken: getAccessToken }
-          );
-        } catch {
-          throw new Error("Couldn't reach Spaarke to open the file. Check your connection and try again.");
-        }
-        if (!res.ok) {
-          throw new Error((await describeFetchFailure(res)).message);
-        }
-        const links = (await res.json()) as { webUrl?: string | null; desktopUrl?: string | null };
-        if (mode === 'desktop') {
-          if (!links.desktopUrl) {
-            throw new Error('Spaarke did not return a desktop link for this file.');
-          }
-          const result = openDesktopUrl(links.desktopUrl);
-          if (!result.opened) {
-            throw new Error(result.reason ?? "Couldn't open the file in Word.");
-          }
-          announce(`Opening ${error?.collisionExistingDocumentName ?? 'the existing file'} in Word.`, 'polite');
-          return;
-        }
-        if (!links.webUrl) {
-          throw new Error('Spaarke did not return a link for this file.');
-        }
-        // Task 120: the opener follows the host's actual OpenBrowserWindowApi support, not `canOpenRecord` — that
-        // prop is now true on Office on the web too (window.open), where openBrowserWindow does not exist.
-        const result = openInBrowserTab(links.webUrl);
-        if (!result.opened) {
-          throw new Error(result.reason ?? "Couldn't open the file.");
-        }
-        announce(`Opened ${error?.collisionExistingDocumentName ?? 'the existing file'}.`, 'polite');
+        await openDocumentById(documentId, error?.collisionExistingDocumentName, mode);
       } catch (err) {
         const message = err instanceof Error && err.message ? err.message : "Couldn't open the file.";
         setOpenFileError(message);
@@ -1871,7 +2118,27 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         setOpenFileBusy(false);
       }
     },
-    [error, apiBaseUrl, getAccessToken, announce]
+    [error, openDocumentById, announce]
+  );
+
+  // Task 143 (owner A1): "Already in Spaarke as {name}" opens that document in the browser. A failure is shown under the
+  // outcome; the outcome itself is unchanged.
+  const [alreadyInSpaarkeOpenError, setAlreadyInSpaarkeOpenError] = useState<string | null>(null);
+  useEffect(() => {
+    setAlreadyInSpaarkeOpenError(null);
+  }, [attachmentsOnlyOutcome]);
+  const handleOpenAlreadyInSpaarke = useCallback(
+    async (documentId: string, displayName: string) => {
+      setAlreadyInSpaarkeOpenError(null);
+      try {
+        await openDocumentById(documentId, displayName, 'browser');
+      } catch (err) {
+        const message = err instanceof Error && err.message ? err.message : "Couldn't open the file.";
+        setAlreadyInSpaarkeOpenError(message);
+        announce(message, 'assertive');
+      }
+    },
+    [openDocumentById, announce]
   );
 
   // Handle entity selection (Confirm a card / select a search result / Change).
@@ -2170,9 +2437,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         <MessageBar intent="success" layout="multiline">
           <MessageBarBody>
             <MessageBarTitle>{bar.title}</MessageBarTitle>
+            {/* Task 143 (owner): the item is named as the email, so a subject such as "Document: …" is not read as an
+                attachment. */}
             {bar.itemDetails && showDocumentInfo && itemName && (
-              <Text weight="semibold" className={styles.savedBarDetail}>
-                {itemName}
+              <Text className={styles.savedBarDetail} data-testid="saved-bar-email-subject">
+                <Text size={200}>Email: </Text>
+                <Text weight="semibold">{itemName}</Text>
               </Text>
             )}
             {bar.itemDetails && showDocumentInfo && (senderDisplayName || senderEmail) && (
@@ -2349,11 +2619,14 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const unsavedAttachmentsIn = (
     savedNames: string[] | undefined,
     notSaveableNames?: string[],
-    addingNames?: string[]
+    addingNames?: string[],
+    savedCounts?: SavedAttachmentCounts
   ): boolean =>
     hostType === 'outlook' &&
     attachments.length > 0 &&
-    hasUnsavedAttachments(classifySavedAttachments(attachments, savedNames, notSaveableNames, addingNames));
+    hasUnsavedAttachments(
+      classifySavedAttachments(attachments, savedNames, notSaveableNames, addingNames, savedCounts)
+    );
 
   // The box for a save this pane just made.
   const savedBarOf = (saved: SavedDocumentState): SavedBarModel => {
@@ -2378,7 +2651,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       unsavedAttachments: unsavedAttachmentsIn(
         saved.savedAttachmentNames,
         saved.attachmentsNotSaveable,
-        saved.attachmentsAdding
+        saved.attachmentsAdding,
+        saved.savedAttachmentCounts
       ),
       ...(addUnconfirmed ? { checkAgain: true } : {}),
     };
@@ -2387,7 +2661,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // Task 111: the box for a document that was already in Spaarke when the pane opened. Copy Link copies the
   // document's Spaarke record link (task 117); without ORG_URL it is not shown. Task 141: it names the record's number
   // and opens the record itself — the separate "Filed to" card is gone from this state.
-  const resolvedBarOf = (identity: { documentId: string; savedAttachmentNames?: string[] }): SavedBarModel => ({
+  const resolvedBarOf = (identity: {
+    documentId: string;
+    savedAttachmentNames?: string[];
+    savedAttachmentCounts?: SavedAttachmentCounts;
+  }): SavedBarModel => ({
     documentId: identity.documentId,
     title: 'Saved to Spaarke',
     filedTo: resolvedRelatedRecord.kind === 'associated' ? relatedRecordLabel(resolvedRelatedRecord) : null,
@@ -2397,7 +2675,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     notFiledText: 'Not filed to a record yet.',
     copyUrl: documentRecordLinkOf(identity.documentId),
     itemDetails: !canSaveNewVersion,
-    unsavedAttachments: unsavedAttachmentsIn(identity.savedAttachmentNames),
+    unsavedAttachments: unsavedAttachmentsIn(
+      identity.savedAttachmentNames,
+      undefined,
+      undefined,
+      identity.savedAttachmentCounts
+    ),
   });
 
   // Task 141: the saved-email attachments section's view of a document already in Spaarke (the resolved identity).
@@ -2406,6 +2689,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     documentName: string;
     fileName: string;
     savedAttachmentNames?: string[];
+    savedAttachmentCounts?: SavedAttachmentCounts;
   }): SavedEmailAttachmentsView => {
     const record =
       resolvedRelatedRecord.kind === 'associated' && isSaveTargetType(resolvedRelatedRecord.type)
@@ -2419,11 +2703,13 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       documentId: identity.documentId,
       name: identity.documentName || identity.fileName,
       savedNames: identity.savedAttachmentNames,
+      savedCounts: identity.savedAttachmentCounts,
       notStoredNames: undefined,
       notSaveableNames: undefined,
       addingNames: undefined,
       addJobs: undefined,
       record,
+      unfiled: resolvedRelatedRecord.kind === 'unassociated',
       filedTo: resolvedRelatedRecord.kind === 'associated' ? relatedRecordLabel(resolvedRelatedRecord) : null,
       filedToNumber: resolvedRelatedRecord.kind === 'associated' ? relatedRecordNumber(resolvedRelatedRecord) : null,
       filedRecord: relatedRecordRef(resolvedRelatedRecord),
@@ -2441,11 +2727,14 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       documentId: saved.documentId,
       name: saved.savedName,
       savedNames: saved.savedAttachmentNames,
+      savedCounts: saved.savedAttachmentCounts,
       notStoredNames: saved.attachmentsNotStored,
       notSaveableNames: saved.attachmentsNotSaveable,
       addingNames: saved.attachmentsAdding,
       addJobs: saved.attachmentsAddJobs,
       record,
+      // A save this pane made with no record (`filedTo` null, not undefined = unknown).
+      unfiled: saved.filedTo === null,
       filedTo: saved.filedTo,
       filedToNumber: saved.filedToNumber ?? null,
       filedRecord: saved.filedRecord ?? null,
@@ -2458,18 +2747,32 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // withheld) lists them without checkboxes; so are names an add found the stored email does not hold.
   const renderSavedEmailAttachments = (view: SavedEmailAttachmentsView): React.ReactElement | null => {
     if (hostType !== 'outlook' || attachments.length === 0) return null;
-    const states = classifySavedAttachments(attachments, view.savedNames, view.notSaveableNames, view.addingNames);
+    const states = classifySavedAttachments(
+      attachments,
+      view.savedNames,
+      view.notSaveableNames,
+      view.addingNames,
+      view.savedCounts
+    );
     // Task 141 review (finding 5): Save-to-add is offered ONLY when the server sent `savedAttachmentNames`. That field is
     // new with the add, so its presence proves the server knows `savedDocumentId`; an older server would ignore it and
     // run a plain email save (a second, attachment-less .eml). `savedNames` is never a list the pane worked out itself.
-    const canAdd = view.record !== null && view.savedNames !== undefined;
+    // Task 143: also for an .eml KNOWN to be filed to no record (the add then sends none) — 141's dead end is gone.
+    const canAdd = (view.record !== null || view.unfiled) && view.savedNames !== undefined;
     const notStored = new Set((view.notStoredNames ?? []).map(name => name.toLowerCase()));
+    // Task 145: matched through the stored-name candidates (an attached item is stored as `{name}.eml` / `.ics`).
     const nonSelectableIds = new Set(
-      attachments.filter(a => !canAdd || notStored.has(a.name.toLowerCase())).map(a => a.id)
+      attachments
+        .filter(a => !canAdd || storedNameCandidates(a).some(c => notStored.has(c.toLowerCase())))
+        .map(a => a.id)
     );
     const addable = attachments.filter(a => states.get(a.id) === 'unsaved' && !nonSelectableIds.has(a.id));
     const tickedIds = new Set(addable.filter(a => selectedAttachmentIds.has(a.id)).map(a => a.id));
-    const tickedNames = addable.filter(a => tickedIds.has(a.id)).map(a => a.name);
+    const tickedAddable = addable.filter(a => tickedIds.has(a.id));
+    // Task 145: the add names each attachment by the name the server holds it under (an item: `{name}.eml`).
+    const tickedNames = tickedAddable.map(a => storedNameOf(a, view.savedNames));
+    // Task 145: "1 of 2 files named … is already saved" for a name only partly saved (all of it stays tickable).
+    const partialNotes = partialSavedNotes(attachments, states, view.savedCounts);
     return (
       <>
         <AttachmentSelector
@@ -2483,6 +2786,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           }}
           savedStates={states}
           nonSelectableIds={nonSelectableIds}
+          partialSavedNotes={partialNotes}
           disabled={isSaving}
           showHeader
           label="Attachments"
@@ -2492,7 +2796,13 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             <div className={styles.footerEnd}>
               <Button
                 appearance="primary"
-                onClick={() => handleAddAttachments(view, tickedNames)}
+                onClick={() =>
+                  handleAddAttachments(
+                    view,
+                    tickedNames,
+                    tickedAddable.map(a => a.id)
+                  )
+                }
                 disabled={isSaving || tickedNames.length === 0}
               >
                 {isSaving ? 'Saving...' : 'Save'}
@@ -2504,7 +2814,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     );
   };
 
-  // Render duplicate state
+  // Render duplicate state. Task 143 (owner A1): with no document named (one this caller may not see), nothing to open.
+  const duplicateDocumentId = duplicateInfo?.documentId;
   const renderDuplicateState = () => (
     <Card className={styles.duplicateCard}>
       <MessageBar intent="info">
@@ -2516,12 +2827,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       <div className={styles.duplicateActions}>
         {/* Task 088: this used to hand a document ID to a callback that expected a URL — a broken link. It now
             opens the existing document's Spaarke record, through the same opener and gate as View Document. */}
-        {openRecordAvailable && duplicateInfo && (
-          <Button
-            appearance="primary"
-            icon={<OpenRegular />}
-            onClick={() => openDocumentRecord(duplicateInfo.documentId)}
-          >
+        {openRecordAvailable && duplicateDocumentId && (
+          <Button appearance="primary" icon={<OpenRegular />} onClick={() => openDocumentRecord(duplicateDocumentId)}>
             View Existing Document
           </Button>
         )}
@@ -2676,6 +2983,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     const hideForCreate = relatedCreating && (!isExistingMode || showFilingPicker);
     return (
       <>
+        {/* Task 143: what an attachments-only save saved, and each attachment it did not. */}
+        {renderAttachmentsOnlyOutcome()}
+
         {/* Task 111: a document already in Spaarke says so with the same green box a save ends on. */}
         {!hideForCreate && showResolvedBox && resolvedIdentity && renderSavedBar(resolvedBarOf(resolvedIdentity))}
 
@@ -2756,11 +3066,31 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
 
             {/* Attachment Selector (Outlook only). Task 120: not while the email is shown as already saved — there is
                 nothing to send until the user chooses to save it again. */}
+            {/* Task 143: "Save the email" (ticked = the email save as before); unticked saves only the ticked attachments. */}
+            {firstSaveMode && (
+              <Checkbox
+                checked={saveEmail}
+                onChange={(_e, data) => {
+                  setSaveEmail(data.checked === true);
+                  clearAttachmentsOnlyOutcome();
+                }}
+                label="Save the email"
+                disabled={isSaving}
+                data-testid="save-the-email"
+              />
+            )}
             {hostType === 'outlook' && attachments.length > 0 && !isExistingMode && (
               <AttachmentSelector
                 attachments={attachments}
                 selectedIds={selectedAttachmentIds}
                 onSelectionChange={setSelectedAttachmentIds}
+                {...(firstSaveStates
+                  ? {
+                      savedStates: firstSaveStates,
+                      nonSelectableIds: firstSaveSavedIds,
+                      partialSavedNotes: firstSavePartialNotes,
+                    }
+                  : {})}
                 disabled={isSaving}
                 showHeader
                 label="Attachments"
@@ -2998,7 +3328,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               Open Document
             </Button>
           )}
-          <Button appearance="primary" onClick={handleSave} disabled={isSaving || !isValid || !activeTarget}>
+          {/* Task 143: with "Save the email" unticked, Save saves the ticked attachments only — never with none ticked. */}
+          <Button
+            appearance="primary"
+            onClick={attachmentsOnly ? handleSaveAttachmentsOnly : handleSave}
+            disabled={isSaving || !isValid || !activeTarget || (attachmentsOnly && tickedAttachmentCount === 0)}
+          >
             {isSaving ? 'Saving...' : 'Save'}
           </Button>
         </div>
@@ -3028,6 +3363,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         {renderEmailFilingNotice(saved.emailFilingProblem)}
         {renderAttachmentsNotStoredNotice(saved.attachmentsNotStored)}
         {renderAttachmentsNotSaveableNotice(saved.attachmentsNotSaveable)}
+        {/* Task 145 review (P1): an add completes into THIS state, so the attachments it went ahead without (Outlook could
+            not read them) are named here — the pre-save form that also renders the outcome is not on screen any more. */}
+        {attachmentsOnlyOutcome?.alongsideAdd ? renderAttachmentsOnlyOutcome() : null}
         {/* Task 141 (owner point 3): an email has no header — its lines are in the section above. */}
         {canSaveNewVersion && renderDocumentHeader('locked', lockedName)}
         <div className={styles.section}>

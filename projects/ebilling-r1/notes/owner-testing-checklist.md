@@ -237,3 +237,48 @@ Your review points: (2) UTBMS code without its description, (3) the highlight co
 - [ ] **A decision can't be left while it saves (ISS-016):** in Invoice Review, open an invoice decision (Approve, Reject or Return) and press Finish. While it saves, the ‹ › step buttons, ×, Escape, clicking outside and Cancel do nothing, and the extra buttons at the bottom left are greyed. When it finishes, the wizard closes or shows the result as before.
 - [ ] **Pages still open after the shared-code move (#2965), only if convenient:** AP Export, Invoice Files and the Rule Review page still open and load normally. Those three pages were not redeployed this time, so this check waits for our next page deploy.
 - Nothing else in batch 5 is visible: DEF-046 is a deploy-script fix, DEF-064 is a build check.
+
+## Z. Billing firm field in Invoice Review (#3211, merged 2026-11-26 04:37:54Z at 1459a14916): READY since 2026-11-26 12:15:10Z (page from 1459a14916, uac-r2's deploy; dev BFF unchanged 1e64e94168)
+
+Deployed by uac-r2 on your go in its session: `sprk_invoicereviewpage` live 12:15:10Z, sha256 e124c6d2…1306 (read-back equals the build). Rollback 49a8243a…9502.
+
+- [ ] **Set the firm from the header (095d-3):** open an invoice that has no firm. The header's firm value is a dropdown listing the firms linked to its matter; the note under the lines says to set the firm in the header. Pick a firm and save: the field shows the firm, and once the rules re-run finishes the lines, By-rule suggestions, corrections and Add line unlock without a reload. Needs a dev invoice with no firm; dev had none on 2026-11-26, so skip this if there still is none.
+- [ ] **Read-only otherwise:** on an invoice that already has a firm, or as a user who can't edit the invoice, the firm is plain text, not a dropdown.
+- [ ] **Pages still open after the shared-code move (#2965), only if convenient:** carried over from Y; AP Export, Invoice Files and Rule Review are not in this deploy either.
+
+## AA. Invoice Review in the Console's own modal, with browse (task 195): READY on dev
+
+Merged to master 2026-11-27 21:28Z (#3274, merge commit c55b9812d8). Both parts are on dev from that commit: the Console (`sprk_spaarkeai`, the modal and browse) since 21:33Z, deployed automatically by the Deploy SpaarkeAi workflow on the master push; the Invoice Review page (`sprk_invoicereviewpage`, the compact cards and the unsaved-work answer) since 21:44Z, deployed by uac-r2 on your go, read-back hash equal to the build. Hard-refresh (Ctrl+F5) before testing.
+
+- [ ] **Opens in the Console, not the platform dialog:** in the Console, open a billing item in the Worklist. Invoice Review opens in Spaarke's own modal: the title bar says "Invoice Review" in the Console's style (dark when the Console is dark), not the grey Dataverse dialog bar.
+- [ ] **Dark mode with no stored choice:** with the Console in dark mode and no theme picked in Spaarke's own theme menu, the page inside the modal is dark too.
+- [ ] **"N of M" browse:** the header shows "1 of 5" style counts over the billing items of the lane you clicked in (with its count filter, if one is on), one entry per invoice. Next and previous move to the neighbouring invoice. At the first invoice previous is greyed; at the last, next is. A lane with one invoice shows "1 of 1" with both greyed.
+- [ ] **Unsaved work is not lost:** type in a note box (don't save), then press next: you are asked "Discard what you haven't saved?". Cancel keeps you on the invoice with the text; Discard moves on. The same question comes with an open decision wizard, a firm chosen but not set, or a save still running. With nothing unsaved, next moves at once with no question. Opening "View decision" on a decided invoice is not unsaved work.
+- [ ] **Back button:** after a few next presses, the browser Back button does not change the invoice inside the modal while the count stays put.
+- [ ] **Keyboard at the ends:** using Tab and Enter on next until the last invoice, focus stays on a header button (previous, or close) instead of jumping out of the dialog.
+- [ ] **Closing refreshes the lanes:** close the modal with ×; the Worklist lanes reload (an invoice you decided moves or drops out).
+- [ ] **Nothing stuck after closing:** after closing, the Console responds to clicks and keys as normal (nothing stays greyed or unreachable). Open a different billing item next: the modal opens fresh on that one ("3 of 3", say), not on the one you closed.
+- [ ] **Count cards on one row:** at 1280 px wide or more, the five cards (All lines, Processing, To decide, Clean, Decided) sit on one row as shorter cards; count, label and the "done today" line stay readable.
+- [ ] **Navigator still there:** the Navigator side pane still registers on the page inside the modal, as it did in the old dialog.
+
+When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
+
+## AB. Create Invoice and Rule Review fixes (#3339 + #3345, master 486146eb53): ALL on dev, ready to check
+
+**Live on dev 2026-11-28:** the Console (auto-deploy run 46198671270, from 486146eb53); the pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and the web resource `sprk_/scripts/apexport_ribbon.js` (uac-r2, 23:11Z, read back by hash); the Rule Set ribbon import (the "Rule Review" command, ~23:14Z, verified in the ribbon). Nothing here has been opened in a browser yet.
+
+- [ ] **Invoice locked to the record (ISS-057, #3334):** on a matter, Billing tab > "+ New Invoice". The wizard opens on the file upload: there is no "Choose the record" step and no way to pick another record. Same from a project and a work assignment.
+- [ ] **Create Invoice in the Console (DEF-071, #3335):** in the Console, open Quick Start. A "Create Invoice" card is there. It opens the wizard in the Console's own modal (Console-styled title bar, not the white Dataverse dialog). The Record step has "Choose a record": it opens the Dataverse lookup over matters, projects and work assignments; the one you pick shows as "Selected: name · kind" and Next becomes available. Cancelling the lookup keeps what was selected. The list below still works too.
+- [ ] **Keyboard at the ends of any browse modal (ISS-055, #3262):** in any modal with ‹ › (Invoice Review, record browse in the portal, wizard browse), press Enter on › until the last record: focus moves to ‹ instead of leaving the dialog; the same at the first record with ‹. If both arrows are off, focus is on Close.
+- [ ] **Rule Review from a rule set (DEF-069, #3112):** open a rule set record. The command bar has "Rule Review"; it is not there on a new, unsaved rule set. It opens the Rule Review page in a dialog straight on that rule set (not the list). Back in the page shows the list. Closing the dialog refreshes the rule set form. A user without the billing administrator right sees the page's read-only notice.
+- [ ] **Keyboard after a refused or partial save (ISS-058, #3343; merged in #3345):** in any form modal that stays open after a failed Save (for example Invoice Review > Override… on a held invoice when the service answers an error), press Enter on the Save / Override button. After the error appears, keyboard focus is back on that button (Tab moves inside the form), not on the page behind it. The same for a confirm modal that stays open after an error.
+
+## AC. Add a law firm inside Create Invoice (DEF-072, #3336): NOT on dev yet (on work at 308f50b9cc after its review round; next master PR, then uac-r2 checks the head and you give the merge go)
+
+Live in the Console about 5 minutes after the merge (auto-deploy). In the form launch (`sprk_createinvoicewizard`), live only after that page is deployed (your go, via uac-r2). Needs ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses).
+
+- [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
+- [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.
+- [ ] **The add, then the invoice:** press "Add firm". Spaarke's own sentence about access appears (for example "<firm>'s people will get access to this record."), the upload appears, and the invoice submits as usual. On the matter, the firm is now assigned (the same as assigning it on the record).
+- [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
+- [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.

@@ -84,6 +84,8 @@ public class EmailAttachmentAddPlannerFinishedAddTests
             cache,
             new ConfigurationBuilder().Build(),
             TimeProvider.System,
+            new OfficeStorageUploader(spe.Object, NullLogger<OfficeStorageUploader>.Instance),
+                TestRecordContainerResolver.ForBusinessUnitContainers(_ => true),
             NullLogger<EmailAttachmentAddPlanner>.Instance);
     }
 }
