@@ -47,6 +47,7 @@ import {
   correctionPrefillErrorMessage,
   correctionTargetFromPrefill,
   createInternalInvoiceSubmission,
+  createInvoiceFirmLookup,
   createInvoiceRecordLookup,
   isBlockedStatus,
   resolveInitialInvoiceRecord,
@@ -81,10 +82,11 @@ export interface ICreateInvoiceWizardProps {
    */
   lockAssociation?: boolean;
   /**
-   * ebilling-r1 def071: the host's navigation service. With it the Record step gets a "Choose a record" button that picks a matter,
-   * project or work assignment with the Dataverse lookup (the list stays as the fallback). A host passes it only when its frame can
-   * actually open a lookup (the in-app host checks `Xrm.Utility.lookupObjects`; this component never touches Xrm, ADR-012). Absent: the
-   * Record step is the list only, as before. Not used by a locked or corrected launch.
+   * ebilling-r1 def071, def073: the host's navigation service. With it the Record step is ONLY a "Choose a record" button that picks a
+   * matter, project or work assignment with the Dataverse lookup (the record list is not read), and "Add a law firm…" chooses the firm
+   * with the same side-pane lookup over the law firms. A host passes it only when its frame can actually open a lookup (the in-app host
+   * checks `Xrm.Utility.lookupObjects`; this component never touches Xrm, ADR-012). Absent: the Record step is the list, and the firm is
+   * chosen from the search list. The Record step is not used by a locked or corrected launch; the firm lookup is.
    */
   navigationService?: INavigationService;
   /** The app-shell `--sprk-ui-scale` (the in-app host passes it), forwarded to the wizard's modal when not embedded. */
@@ -226,6 +228,12 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
   // def071: the Dataverse record lookup, only when the host gave a navigation service (undefined otherwise: the list is the only way).
   const lookupRecord = React.useMemo(() => createInvoiceRecordLookup(navigationService), [navigationService]);
 
+  // def073: the same side-pane lookup for "Add a law firm…" (over the law firms). Undefined without a navigation service: the panel keeps its search list.
+  const lookupFirm = React.useMemo(
+    () => createInvoiceFirmLookup(navigationService, dataService),
+    [navigationService, dataService]
+  );
+
   // One adapter per mount: it keeps the firms it has read for a record. Rebuilt only when the transport or the launch changes.
   const client = React.useMemo(
     () =>
@@ -239,6 +247,11 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
           })
         : null,
     [authFetch, bffBaseUrl, dataService, initialRecord, lockAssociation]
+  );
+
+  const recordFirms = React.useMemo(
+    () => (client ? (lookupFirm ? { ...client.recordFirms, lookupFirm } : client.recordFirms) : undefined),
+    [client, lookupFirm]
   );
 
   const renderReport = React.useCallback(
@@ -295,7 +308,7 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
       loadRecords={client.loadRecords}
       loadFirms={client.loadFirms}
       // DEF-072: a record with no firm says so before the upload, and the user can add a law firm there (internal host only).
-      recordFirms={client.recordFirms}
+      recordFirms={recordFirms}
       submit={client.submit}
       getStatus={client.getStatus}
       renderReport={renderReport}

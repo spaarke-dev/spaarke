@@ -234,6 +234,13 @@ export interface InvoiceRecordFirms {
   listLawFirms: (args: { search?: string; page: number }) => Promise<InvoiceLawFirmPage>;
   /** Adds the firm to the record (the body is exactly `{ add }`). Never rejects: a failure is a `refused` outcome. */
   addFirm: (record: InvoiceCoreRecordOption, firmId: string) => Promise<InvoiceRecordFirmAddOutcome>;
+  /**
+   * Optional (ebilling-r1 def073): opens the host's law-firm lookup (a Dataverse lookup side pane over the law firms) and resolves with
+   * the firm the user chose, or `null` when the user cancelled. PRESENT: "Add a law firm…" shows a "Choose a law firm" button in place of
+   * the search list, and `listLawFirms` is not called. ABSENT (a host with no Xrm): the in-panel search list. The server's add route
+   * still decides what may be added, so the lookup is a convenience and never a rule.
+   */
+  lookupFirm?: () => Promise<InvoiceFirmOption | null>;
 }
 
 /** The data callbacks a host provides (`loadFirms` is optional). */
