@@ -1405,7 +1405,8 @@ function Resolve-DemoPersonaUsers {
       key to an e-mail address or UPN (matched case-insensitively on internalemailaddress or domainname); otherwise the
       user's full name must equal the persona contact's 'firstname lastname'. A persona with no match, two matches, or a
       user another persona also matches gets a Problem and owns nothing. Returns Bindings (Key, Role, ContactKey, Name,
-      UserId, UserName, PrimaryContactId, Problem) and Problems (override keys that name no persona).
+      UserId, UserName, PrimaryContactId, Explicit, Problem) and Problems: override keys that name no persona, and
+      overrides that match no user or more than one (the operator named a user; a run that ignores it must not go on).
     #>
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Personas,
@@ -1422,8 +1423,8 @@ function Resolve-DemoPersonaUsers {
     foreach ($p in $Personas) {
         $f = Get-DemoRowProperty $contactByKey["$($p.contact)"] 'fields'
         $name = ("$($f['firstname']) $($f['lastname'])").Trim()
-        $b = [ordered]@{ Key = "$($p.key)"; Role = "$($p.role)"; ContactKey = "$($p.contact)"; Name = $name; UserId = $null; UserName = $null; PrimaryContactId = $null; Problem = $null }
-        if ($Overrides.ContainsKey($b.Key)) {
+        $b = [ordered]@{ Key = "$($p.key)"; Role = "$($p.role)"; ContactKey = "$($p.contact)"; Name = $name; UserId = $null; UserName = $null; PrimaryContactId = $null; Explicit = $Overrides.ContainsKey("$($p.key)"); Problem = $null }
+        if ($b.Explicit) {
             $want = "$($Overrides[$b.Key])".Trim()
             $found = @($Users | Where-Object { $want -and ("$($_.internalemailaddress)" -ieq $want -or "$($_.domainname)" -ieq $want) })
             $how = "with e-mail or UPN '$want'"
@@ -1435,7 +1436,8 @@ function Resolve-DemoPersonaUsers {
         }
         if ($found.Count -eq 0) { $b.Problem = "no enabled user $how in the customer's business unit" }
         elseif ($found.Count -gt 1) { $b.Problem = "$($found.Count) users $how; name one with -PersonaUser @{ '$($b.Key)' = '<e-mail or UPN>' }" }
-        else {
+        if ($b.Explicit -and $b.Problem) { $problems.Add("-PersonaUser $($b.Key) = '$want': $($b.Problem).") }
+        if (-not $b.Problem) {
             $b.UserId = "$($found[0].systemuserid)".ToLowerInvariant()
             $b.UserName = ("$($found[0].fullname)" -replace '^[\s#]+', '').Trim()
             if ($found[0]._sprk_primarycontact_value) { $b.PrimaryContactId = "$($found[0]._sprk_primarycontact_value)".ToLowerInvariant() }
@@ -1453,21 +1455,30 @@ function Get-DemoPersonaPlan {
     <#
       What -Personas does. -Bindings from Resolve-DemoPersonaUsers; -RowOwners from Get-DemoPersonaRowOwners; -Rows maps
       section -> @{ row key -> @{ Id; Name; OwnerId; EntitySet; Logical } } for the TAGGED rows on the target (a dataset row
-      not loaded is absent); -ContactIds maps a contact row key -> the tagged contact's id; -LoadOwnerId is the team a load
-      gives rows to. Only a row that team still owns is re-owned: one someone gave to another owner by hand is left alone.
+      not loaded is absent); -ContactIds maps a contact row key -> the tagged contact's id; -ContactHolders maps a contact
+      id -> the ids of EVERY user linked to it (any unit, enabled or not); -LoadOwnerId is the team a load gives rows to.
+      Only a row that team still owns is re-owned: one someone gave to another owner by hand is left alone.
+      A persona's rows go to its user only when the link is in place or about to be (Link, Done), or when the operator
+      named that user with -PersonaUser and the user is linked to a contact of their own (Conflict + Explicit). A user who
+      matched by name but is linked to another contact is likely a real person, and a contact another user holds means
+      the persona already is someone else: in both cases the rows stay where they are.
       Items, links first:
-        Link    Action Link | Done | Conflict (linked to another contact) | Skip (contact not loaded) | Unbound
-        Assign  Action Assign | Done | Changed (owned by someone else) | Missing (row not loaded) | Unbound (no user)
+        Link    Action Link | Done | Conflict (user linked to another contact) | Taken (another user linked to this
+                contact) | Skip (contact not loaded) | Unbound
+        Assign  Action Assign | Done | Changed (owned by someone else) | Missing (row not loaded) | Unbound (no user, or
+                the persona's link blocks it)
     #>
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Bindings,
         [Parameter(Mandatory)]$RowOwners,
         [Parameter(Mandatory)][hashtable]$Rows,
         [Parameter(Mandatory)][hashtable]$ContactIds,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$ContactHolders,
         [Parameter(Mandatory)][string]$LoadOwnerId
     )
     $items = New-Object System.Collections.Generic.List[object]
     $byKey = @{}
+    $linkByKey = @{}
     foreach ($b in $Bindings) {
         $byKey[$b.Key] = $b
         $item = [ordered]@{ Kind = 'Link'; Action = $null; Persona = $b.Key; Name = $b.Name; UserId = $b.UserId; UserName = $b.UserName; ContactId = $null; Reason = $null }
@@ -1476,11 +1487,18 @@ function Get-DemoPersonaPlan {
         elseif (-not $cid) { $item.Action = 'Skip'; $item.Reason = "the persona's contact ($($b.ContactKey)) is not loaded on the target; run a load first" }
         else {
             $item.ContactId = "$cid".ToLowerInvariant()
-            if ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
-            elseif ($b.PrimaryContactId) { $item.Action = 'Conflict'; $item.Reason = "the user is already linked to another contact ($($b.PrimaryContactId)); left alone, so To Do and the Daily Briefing will not show this persona's items" }
+            $others = @(@($ContactHolders[$item.ContactId]) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $b.UserId })
+            if ($others.Count -gt 0) { $item.Action = 'Taken'; $item.Reason = "another user ($($others -join ', ')) is already linked to this contact; left alone, and the persona's rows stay where they are. Unlink that user first if this user should be the persona" }
+            elseif ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
+            elseif ($b.PrimaryContactId) {
+                $item.Action = 'Conflict'
+                $item.Reason = if ($b.Explicit) { "the user is already linked to another contact ($($b.PrimaryContactId)); left alone, so To Do and the Daily Briefing will not show this persona's items (the rows still go to the user -PersonaUser named)" }
+                else { "the user is already linked to another contact ($($b.PrimaryContactId)), so is likely a real person; left alone, and the persona's rows stay with the team. Name a user with -PersonaUser to give them the rows anyway" }
+            }
             else { $item.Action = 'Link' }
         }
-        $items.Add([pscustomobject]$item)
+        $linkByKey[$b.Key] = [pscustomobject]$item
+        $items.Add($linkByKey[$b.Key])
     }
     foreach ($section in $RowOwners.Keys) {
         foreach ($rowKey in @($RowOwners[$section].Keys | Sort-Object)) {
@@ -1489,6 +1507,9 @@ function Get-DemoPersonaPlan {
             $item = [ordered]@{ Kind = 'Assign'; Action = $null; Persona = $b.Key; Section = $section; RowKey = $rowKey; Name = $(if ($row) { $row.Name } else { $rowKey }); RowId = $null; EntitySet = $null; Logical = $null; UserId = $b.UserId; UserName = $b.UserName; Reason = $null }
             if (-not $row) { $item.Action = 'Missing'; $item.Reason = 'not loaded on the target' }
             elseif (-not $b.UserId) { $item.Action = 'Unbound'; $item.Reason = "persona '$($b.Key)' has no user" }
+            elseif (-not ($linkByKey[$b.Key].Action -in 'Link', 'Done' -or ($linkByKey[$b.Key].Action -eq 'Conflict' -and $b.Explicit))) {
+                $item.Action = 'Unbound'; $item.Reason = "persona '$($b.Key)' link is $($linkByKey[$b.Key].Action); its rows stay where they are"
+            }
             else {
                 $item.RowId = $row.Id; $item.EntitySet = $row.EntitySet; $item.Logical = $row.Logical
                 $current = "$($row.OwnerId)".ToLowerInvariant()

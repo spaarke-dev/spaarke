@@ -633,7 +633,16 @@ elseif ($Personas) {
             $rowsBySection[$spec.Section]["$($row.key)"] = @{ Id = $t.Id; Name = $display; OwnerId = "$($t.Raw._ownerid_value)"; EntitySet = $spec.EntitySet; Logical = $spec.Logical }
         }
     }
-    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -LoadOwnerId "$($owner.TeamId)")
+    # Every user linked to a persona's contact, in any unit, enabled or not: the candidate list above cannot show them,
+    # and a contact two users link to stands for nobody (To Do's assignee resolves it to one user).
+    $contactHolders = @{}
+    foreach ($b in $match.Bindings) {
+        $cid = $contactIds[$b.ContactKey]
+        if (-not $cid) { continue }
+        $cid = "$cid".ToLowerInvariant()
+        $contactHolders[$cid] = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid' -Filter "_sprk_primarycontact_value eq $cid") | ForEach-Object { "$($_.systemuserid)".ToLowerInvariant() })
+    }
+    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -ContactHolders $contactHolders -LoadOwnerId "$($owner.TeamId)")
     foreach ($i in $personaPlan) {
         $who = if ($i.UserName) { $i.UserName } else { "persona $($i.Persona)" }
         $what = if ($i.Kind -eq 'Link') { "$who -> contact '$($i.Name)'" } else { "$($i.Section) '$($i.Name)' -> $who" }

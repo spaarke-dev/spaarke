@@ -190,10 +190,15 @@ The dataset's `personas` section names the internal people of the story:
 
 1. **Matches** each persona to ONE enabled human user of the customer's business unit with the same name. Dataverse
    shows a guest with no licence as `# Name`; the `#` is ignored. `-PersonaUser @{ gc = 'someone@contoso.com' }`
-   matches by e-mail or UPN instead. No match, two matches, or one user for two personas: the persona is reported
-   and owns nothing.
-2. **Links** the user to the persona's tagged contact (`sprk_primarycontact`). A user already linked to another contact
-   is left alone and reported (that is a real person's link).
+   matches by e-mail or UPN instead. No name match, two matches, or one user for two personas: the persona is
+   reported and owns nothing. A `-PersonaUser` that matches no user, or two, stops the run before anything is written.
+2. **Links** the user to the persona's tagged contact (`sprk_primarycontact`). Two cases are left alone and reported:
+   - the user is already linked to another contact. A user found by name is then most likely a real person who shares
+     the name, so the persona's rows stay with the team too. A user named with `-PersonaUser` still gets the rows,
+     and To Do and the Daily Briefing stay empty for them;
+   - another user, in any unit, enabled or not, is already linked to the persona's contact. A contact two users link
+     to stands for nobody (To Do resolves the assignee to one user), so nothing is linked or re-owned. Clear that
+     user's `Primary Contact` first if this user should be the persona.
 3. **Re-owns** the tagged rows the dataset already files under that person: matters and projects by
    `links.assignedToInternal`, events and to-dos by `links.assignedTo`, documents by their matter or project. Only a
    row the load's team still owns is re-owned; a row someone gave to another owner is left alone. Communications stay
@@ -202,6 +207,20 @@ The dataset's `personas` section names the internal people of the story:
 
 Re-running writes nothing. A reset keeps a persona's contact while a user links to it (the reset never edits an
 untagged row), so a reload finds the contact, and the link, again.
+
+Known limits:
+- **Notes move with their row.** Re-owning a row is a Dataverse assign, and notes (`annotation`) follow their row's
+  owner. The demo rows carry no notes after a load; notes someone added since then become the persona's. No other
+  relationship of the five tables cascades on assign (checked on ACME, 2026-11-29).
+- **The user must be able to own the rows.** Dataverse refuses to give a row to a user with no Read privilege on its
+  table (for example a guest whose only roles come from a team role set to team privileges only). The link is then
+  written, each refused row is an `ERROR`, and the run ends with exit 1; give the user a role and run it again.
+- **Membership-scoped AI data lags.** The owner is written directly, not through the BFF, so the BFF's membership
+  events do not fire. The nightly membership reconciliation catches up, as it does after a load.
+- **Documents follow the dataset, not the target.** A document goes to its matter's or project's persona even when
+  someone gave that matter to another owner by hand.
+- **Names are matched on `fullname`.** An org that shows names as "Last, First" matches nobody (reported, safe); use
+  `-PersonaUser`.
 
 **The persona users are real sign-ins.** For a Model 1 stamp they are B2B guests: create the accounts in the demo's
 home directory with the personas' names, add them to the intake's `users`, and let H11 invite them (an upgrade run).
