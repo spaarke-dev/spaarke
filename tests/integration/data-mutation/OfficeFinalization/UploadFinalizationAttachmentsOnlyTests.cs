@@ -253,6 +253,8 @@ public class UploadFinalizationAttachmentsOnlyTests
                 Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
             // Task 145 (D4): the add's already-saved check reads a repeated name's child bytes through it (as OfficeModule registers it).
             services.AddScoped(_ => new Sprk.Bff.Api.Services.Office.OfficeStorageUploader(spe.Object, NullLogger<Sprk.Bff.Api.Services.Office.OfficeStorageUploader>.Instance));
+            // The real pointer check (round 72 rule): every drive is a business unit's container, so every pointer is allowed.
+            services.AddScoped(_ => TestRecordContainerResolver.ForBusinessUnitContainers(_ => true));
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
             var provider = services.BuildServiceProvider();
 

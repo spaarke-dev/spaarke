@@ -2212,7 +2212,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
             var target = await _documentPersistence.ResolveVersionTargetAsync(
                 existingDocumentId, cancellationToken);
-            var holdsContent = content.Length > 0 && target is { HasSpePointers: true }
+            // The compare reads the row's file app-only, so its pointer is verified first (round 72 rule). Not allowed: not
+            // read, and the content is unknown, which is "not provably the same operation" (the save's own version-target
+            // check then refuses it).
+            var holdsContent = content.Length > 0
+                               && target is { HasSpePointers: true }
+                               && await _containerResolver.IsDocumentPointerContainerAllowedAsync(
+                                   existingDocumentId, target.DriveId, target.ItemId, cancellationToken).ConfigureAwait(false)
                 ? await _storageUploader.ItemHoldsContentAsync(target.DriveId!, target.ItemId!, content, cancellationToken)
                 : null;
 
@@ -2487,6 +2493,18 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         var content = ReadAllBytes(contentStream);
         if (content.Length == 0)
         {
+            return null;
+        }
+
+        // The compare reads the colliding row's file app-only, so its pointer is verified first (round 72 rule). Not
+        // allowed: not read, and the content is unknown, which the caller refuses (an unknown is never "identical").
+        if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(
+                collidingDocumentId, target.DriveId, target.ItemId, cancellationToken).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "The storage pointer of sprk_document {DocumentId}, which owns a collided name, could not be verified; "
+                + "its content is unknown.",
+                collidingDocumentId);
             return null;
         }
 

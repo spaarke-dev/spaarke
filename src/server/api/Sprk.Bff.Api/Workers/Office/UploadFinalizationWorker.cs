@@ -1263,8 +1263,14 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 // upload to the same drive item, and the second create is refused by sprk_graphitemid_uk).
                 // Task 145 (D4): a repeated name is counted saved by content; a saved state that cannot be read is never created.
                 existingChildren = (await _documentService.GetDocumentsByParentAsync(parentDocumentId, cancellationToken)).ToList();
+                // A saved child's pointer is verified before its file is read app-only (round 72 rule; DecideAddAsync).
                 var decision = await EmailAttachmentAddPlanner.DecideAddAsync(
-                    filteredAttachments, saveable, existingChildren, scope.ServiceProvider.GetRequiredService<OfficeStorageUploader>(), cancellationToken);
+                    filteredAttachments,
+                    saveable,
+                    existingChildren,
+                    scope.ServiceProvider.GetRequiredService<OfficeStorageUploader>(),
+                    scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>(),
+                    cancellationToken);
                 notCreated.AddRange(decision.Undecided.Select(a => a.FileName));
                 _logger.LogInformation(
                     "Attachments-only finalization for document {DocumentId}: {AlreadySaved} already saved, {ToCreate} to create, "

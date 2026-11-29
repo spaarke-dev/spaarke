@@ -1,5 +1,6 @@
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -34,6 +35,7 @@ public class EmailAttachmentAddPlanner
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _time;
     private readonly OfficeStorageUploader _storageUploader;
+    private readonly RecordContainerResolver _containerResolver;
     private readonly ILogger<EmailAttachmentAddPlanner> _logger;
 
     /// <summary>
@@ -76,9 +78,11 @@ public class EmailAttachmentAddPlanner
         IConfiguration configuration,
         TimeProvider time,
         OfficeStorageUploader storageUploader,
+        RecordContainerResolver containerResolver,
         ILogger<EmailAttachmentAddPlanner> logger)
     {
         _storageUploader = storageUploader ?? throw new ArgumentNullException(nameof(storageUploader));
+        _containerResolver = containerResolver ?? throw new ArgumentNullException(nameof(containerResolver));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -373,6 +377,18 @@ public class EmailAttachmentAddPlanner
             return (SavedEmailOutcome.NothingToAdd, null);
         }
 
+        // The .eml is read app-only from its row's own pointer, so the pointer is verified first (round 72 rule:
+        // RecordContainerResolver.IsDocumentPointerContainerAllowedAsync, before every app-only read that follows a row's
+        // pointer). Not allowed: nothing is read and nothing is added under it, answered as for a document with no usable
+        // file. The check reports a fault it could not decide as not allowed, so a transient fault is answered the same way.
+        if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(emlDocumentId, eml.GraphDriveId, itemId, cancellationToken))
+        {
+            _logger.LogWarning(
+                "Email re-save: the storage pointer of saved .eml document {DocumentId} could not be verified; nothing is read or added",
+                emlDocumentId);
+            return (SavedEmailOutcome.NotASavedEmail, null);
+        }
+
         var stream = await _speFileStore.DownloadFileAsync(eml.GraphDriveId, itemId, cancellationToken);
         if (stream is null)
         {
@@ -388,7 +404,8 @@ public class EmailAttachmentAddPlanner
 
         try
         {
-            var decision = await DecideAddAsync(chosen.Wanted, chosen.Saveable, children, _storageUploader, cancellationToken);
+            var decision = await DecideAddAsync(
+                chosen.Wanted, chosen.Saveable, children, _storageUploader, _containerResolver, cancellationToken);
             if (decision.Undecided.Count > 0)
             {
                 // Task 145 (review S3): a saved attachment of a repeated name could not be read, so whether the ticked one is saved
@@ -744,6 +761,11 @@ public class EmailAttachmentAddPlanner
     /// is NOT created, and the caller reports it not added (the planner refuses the add as retryable; the worker records it not
     /// created). A second copy is not safe here: if the unreadable child holds the same file, the copy makes the saved count reach
     /// the number of attachments of that name, and the other file, still unsaved, could then never be added.</para>
+    /// <para><b>A pointer that is not verified decides nothing either.</b> A child's file is read app-only from its row's own
+    /// pointer, so the pointer is verified first (round 72 rule: <see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync(string?, string?, string?, CancellationToken)"/>),
+    /// at most once per child. A child whose pointer is not allowed (or whose check fails) is never read and counts as a child
+    /// that cannot be read: its name's wanted parts are <see cref="AddDecision.Undecided"/>, never a second copy. Known limit:
+    /// such a child blocks the add of that name until its stored file is repaired, as an unreadable one does.</para>
     /// <para>Every part's bytes are read from its extracted stream here, before any upload, and never after.</para>
     /// </remarks>
     internal static async Task<AddDecision> DecideAddAsync(
@@ -751,9 +773,11 @@ public class EmailAttachmentAddPlanner
         IReadOnlyList<EmailAttachmentInfo> saveable,
         IEnumerable<DocumentEntity>? existingChildren,
         OfficeStorageUploader storageUploader,
+        RecordContainerResolver containerResolver,
         CancellationToken cancellationToken)
     {
         var children = existingChildren?.ToList() ?? new List<DocumentEntity>();
+        var pointerVerdicts = new Dictionary<DocumentEntity, bool>(ReferenceEqualityComparer.Instance);
         var notSaved = new HashSet<EmailAttachmentInfo>(ReferenceEqualityComparer.Instance);
         var undecided = new HashSet<EmailAttachmentInfo>(ReferenceEqualityComparer.Instance);
         var wantedSet = new HashSet<EmailAttachmentInfo>(wanted, ReferenceEqualityComparer.Instance);
@@ -789,6 +813,12 @@ public class EmailAttachmentAddPlanner
                         break;
                     }
 
+                    if (!await IsChildPointerAllowedAsync(child))
+                    {
+                        unreadable.Add(child);
+                        continue;
+                    }
+
                     var holds = await storageUploader.ItemHoldsContentAsync(child.GraphDriveId!, child.GraphItemId!, bytes, cancellationToken);
                     if (holds == true)
                     {
@@ -815,6 +845,29 @@ public class EmailAttachmentAddPlanner
         return new AddDecision(
             wanted.Where(notSaved.Contains).ToList(),
             wanted.Where(undecided.Contains).ToList());
+
+        // The resolver logs each refusal it makes; the callers log the Undecided count.
+        async Task<bool> IsChildPointerAllowedAsync(DocumentEntity child)
+        {
+            if (pointerVerdicts.TryGetValue(child, out var known))
+            {
+                return known;
+            }
+
+            bool allowed;
+            try
+            {
+                allowed = await containerResolver.IsDocumentPointerContainerAllowedAsync(
+                    child.Id, child.GraphDriveId, child.GraphItemId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                allowed = false;
+            }
+
+            pointerVerdicts[child] = allowed;
+            return allowed;
+        }
     }
 
     private static byte[] ContentBytes(EmailAttachmentInfo attachment)

@@ -235,6 +235,10 @@ public class UploadFinalizationSameNameAttachmentsTests
             services.AddScoped(_ => new AttachmentFilterService(
                 Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
             services.AddScoped(_ => new OfficeStorageUploader(spe.Object, NullLogger<OfficeStorageUploader>.Instance));
+            // The real pointer check (round 72 rule) over a world in which every drive is a business unit's container and
+            // every row and item has one creator: a pointer is allowed unless a test marks its item otherwise (Pointers.Items).
+            var resolver = Pointers.Build();
+            services.AddScoped(_ => resolver);
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
             var provider = services.BuildServiceProvider();
 
@@ -289,6 +293,9 @@ public class UploadFinalizationSameNameAttachmentsTests
         public List<(int? Status, string? Stage, string? ErrorMessage)> JobUpdates { get; } = new();
 
         public PathKeyedDrive Drive { get; } = new();
+
+        /// <summary>The facts the document-pointer check reads (every container is the root business unit's).</summary>
+        public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; } = new() { RootClaims = _ => true };
 
         public List<CreateDocumentRequest> Created { get; } = new();
 
