@@ -276,6 +276,18 @@ public sealed partial class DecisionCommitServiceTests
             Verify("plan.200.intake-approval", observed, 200);
         }
 
+        /// <summary>Intake pipeline task 016: the intake triage plan offers complete-triage alone and NO dismissal reason, under the same one
+        /// rule as the approval plan (<see cref="DecisionActionCatalog.IsIntakeDecisionPlan"/>).</summary>
+        [Fact]
+        public async Task Plan_200_IntakeTriage_OffersCompleteTriageAlone_AndNoDismissalReasons()
+        {
+            var observed = await GetAsync(TriageRig(), PlanRoute);
+            var root = JsonDocument.Parse(observed.Body).RootElement;
+            root.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("code").GetString()).Should().Equal("complete-triage");
+            root.GetProperty("dismissalReasons").GetArrayLength().Should().Be(0);
+            Verify("plan.200.intake-triage", observed, 200);
+        }
+
         [Fact]
         public async Task Plan_401_Anonymous() =>
             Verify("plan.401.anonymous", await GetAsync(new Rig(), PlanRoute, authenticated: false), 401);
