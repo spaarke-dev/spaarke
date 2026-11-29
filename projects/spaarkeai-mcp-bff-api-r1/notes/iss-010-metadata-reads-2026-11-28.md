@@ -20,3 +20,18 @@ Read-only analysis on master `f0f1e810bd` (Part C and D1 merged). No code change
 ## Recommendation
 
 Measure D1 live first. Part C gave 15.4 s and D1 removes about 11 calls (about 1 s), which should bring the commit under the 15 s target. If it does, ISS-010 can close with option 1 as an optional small follow-up. If it does not, the next lever is the 66 WCF (app-only SDK) calls, not metadata. Profile those before choosing between options 2 and 3.
+
+## D1 live result (2026-11-29)
+
+Dev BFF `5fb5cfb389` (first deploy carrying D1 `8b38e97667`). ontology-r1 ran the same four-action commit as the Part C check (email off; owner go in their session) at 14:02:23Z; operation `0565b0dd8a5a9e82b8b1e14ebc09a6eb`, verified in App Insights by mcp-r1.
+
+| | Before Part C (11-25) | Part C (11-27) | D1 (11-29) |
+|---|---|---|---|
+| Server duration | 26.9 s | 15.4 s | **14.3 s** (client 14.46 s) |
+| HTTP deps | — | 78 | 76 (5 failed = DI-131) |
+| WCF (app-only SDK) | 113 | 66 | **54** |
+| EntityDefinitions | — | 28 | 30 |
+
+- D1 removed 12 WCF calls (about 1.1 s), as designed. The commit now meets the 15 s target, with little margin; this is one sample, not a p95.
+- `EntityDefinitions` did not fall: `sprk_workassignment` is still read 5 times, plus 3 x `/Attributes`; `sprk_event`, `sprk_budget`, `sprk_recordtype_ref` and `sprk_todo` 3 each. Option 1 above (wrap the raw-`user` sites) is the remaining small lever.
+- HTTP time (10.1 s summed) now outweighs WCF (6.2 s summed); `RetrievePrincipalAccess` is still 25 calls.
