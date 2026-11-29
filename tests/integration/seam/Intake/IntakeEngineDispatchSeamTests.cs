@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Xunit;
@@ -679,6 +680,99 @@ public sealed class IntakeEngineDispatchSeamTests
         bed.Run.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
         bed.Run.Run(runId).State.Held.Should().BeNull();
     }
+
+    // Task 016 follow-up: every path into Needs triage raises the triage Work Item the same way the triage step does.
+
+    [Fact]
+    public async Task Stop_AFailRaisesTheTriageTrigger_AfterTheStage_AndBeforeTheTerminalStatus()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        var triggersAtTerminalWrite = -1;
+        bed.Run.Dataverse.RunWriteHook = (_, fields) =>
+        {
+            if (fields.ContainsKey(IntakeRunStore.RunStatus))
+            {
+                triggersAtTerminalWrite = bed.Run.Triggers.Count;
+            }
+
+            return null;
+        };
+
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+
+        bed.Run.Triggers.Should().ContainSingle("a fail's Needs triage raises the same ONE trigger the triage step does, not the nightly pass alone")
+            .Which.Should().Be((SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId, runId));
+        triggersAtTerminalWrite.Should().Be(1, "the trigger is sent before the terminal status, which stays the run's last write");
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Failed);
+    }
+
+    [Fact]
+    public async Task Stop_AFailWhoseTriggerWasNotQueued_LeavesTheRunHeldNotFailed_AndTheRedeliveryFinishesIt()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        SetTriggerQueued(bed, queued: false);
+
+        var first = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+
+        first.Status.Should().Be(JobStatus.Failed, "a false from the never-throwing enqueue is a transient failure: redelivered");
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress, "never Failed without its trigger");
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.InputInvalid, "the fence holds the run for an administrator meanwhile");
+        bed.Run.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+
+        SetTriggerQueued(bed, queued: true);
+        var redelivered = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+
+        redelivered.Status.Should().Be(JobStatus.Completed);
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Failed);
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+        bed.Run.Triggers.Should().ContainSingle().Which.Kind.Should().Be(SignalTriggerKind.IntakeNeedsTriage);
+    }
+
+    [Fact]
+    public async Task Stop_AFinishedFailWhoseTriggerWasNotQueued_StaysHeld_UntilTheTriggerIsQueued()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        var faulted = false;
+        bed.Run.Dataverse.RunWriteHook = (_, fields) =>
+        {
+            if (!faulted && fields.ContainsKey(IntakeRunStore.RunStatus))
+            {
+                faulted = true;
+                return new InvalidOperationException("dataverse is unavailable");
+            }
+
+            return null;
+        };
+        var first = () => bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+        await first.Should().ThrowAsync<InvalidOperationException>();
+        SetTriggerQueued(bed, queued: false);
+
+        var redelivered = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+
+        redelivered.Status.Should().Be(JobStatus.Failed, "the finishing delivery's trigger was not queued: retried");
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress);
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.InputInvalid);
+
+        SetTriggerQueued(bed, queued: true);
+        var again = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1, outcome: "input_invalid"), CancellationToken.None);
+
+        again.Status.Should().Be(JobStatus.Completed);
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Failed);
+    }
+
+    private static void SetTriggerQueued(EngineBed bed, bool queued) =>
+        bed.Run.Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) =>
+            {
+                if (queued)
+                {
+                    bed.Run.Triggers.Add((kind, entity, subject, source));
+                }
+            })
+            .ReturnsAsync(queued);
 
     [Fact]
     public async Task Stop_AHeldRunWithTheSameCodeAfterAReDriveClaimedIt_IsNotFailedByALateDuplicate()

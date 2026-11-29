@@ -126,7 +126,13 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
                 && run.State.Held?.Code == pending.Code && run.EngineExecutionId == key)
             {
                 var fail = new IntakeExternalStop(IntakeExternalStopKind.Fail, IntakeEngineOperations.StageOf(dispatch.Operation), pending.Code!, pending.Message!);
-                if (await _store.FinishFencedFailAsync(dispatch.RunId, key, fail, ct).ConfigureAwait(false) == IntakeExternalWriteResult.Written)
+                var finished = await _store.FinishFencedFailAsync(dispatch.RunId, key, fail, ct).ConfigureAwait(false);
+                if (finished == IntakeExternalWriteResult.TriggerNotQueued)
+                {
+                    return Retry("the triage trigger was not queued");
+                }
+
+                if (finished == IntakeExternalWriteResult.Written)
                 {
                     _logger.LogWarning(
                         "Intake run {RunId}: {Operation} attempt {DispatchAttempt} failed ({Code}); an earlier delivery's fail was finished",
@@ -171,6 +177,9 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
                         return Done();
                     case IntakeExternalWriteResult.Busy:
                         return Retry("the run is held by another delivery");
+                    case IntakeExternalWriteResult.TriggerNotQueued:
+                        // The fence holds the run (not failed): the redelivery finishes the fail and sends the trigger again.
+                        return Retry("the triage trigger was not queued");
                     default:
                         return NoChange("the run is no longer awaiting this dispatch");
                 }

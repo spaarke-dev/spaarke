@@ -67,6 +67,9 @@ public static class IntakeRunCodes
 
     /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
     public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
+
+    /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
+    public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>
@@ -117,6 +120,12 @@ public enum IntakeExternalWriteResult
 
     /// <summary>A live delivery holds the run: nothing was written, the caller retries later.</summary>
     Busy = 2,
+
+    /// <summary>
+    /// A fail's request moved to Needs triage but its triage trigger was not queued: the run stays held (not failed) and the caller
+    /// retries, which finishes the fail. Task 016 follow-up.
+    /// </summary>
+    TriggerNotQueued = 3,
 }
 
 /// <summary>The delivery that holds the run (the atomic receive-side claim, ADR-004 A1 §4).</summary>

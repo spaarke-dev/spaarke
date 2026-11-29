@@ -182,6 +182,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
             {
                 AgreementAiException ai => ai.ReasonCode,
                 IntakeTriageTriggerNotQueuedException => IntakeRunCodes.TriageTriggerNotQueued,
+                IntakeApprovalTriggerNotQueuedException => IntakeRunCodes.ApprovalTriggerNotQueued,
                 _ => IntakeRunCodes.ProcessingFailed,
             };
             _logger.LogError("Intake run {RunId} failed at a transient step ({ExceptionType}, {ReasonCode})", payload.RunId, ex.GetType().Name, code);
@@ -538,9 +539,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
             await WriteAsync(d, IntakeRunStage.Route, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
         }
 
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false);
-        if (!await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, d.RequestId, d.RunId, d.Job.CorrelationId, ct)
-                .ConfigureAwait(false))
+        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct).ConfigureAwait(false))
         {
             throw new IntakeTriageTriggerNotQueuedException(d.RunId);
         }
@@ -555,18 +554,26 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// (no Signal is written here). The decision (<c>approve-intake</c> / <c>reject-intake</c>, IntakeApprovalService) sets
     /// <see cref="IntakeRunState.ApprovedOn"/> and enqueues <see cref="CreateJob"/>, which continues at Return, or ends the run.
     /// A redelivery while waiting writes nothing new; its repeated trigger is harmless (the evaluation writes only what changed).
-    /// The trigger never throws: a failed enqueue is logged and the nightly pass raises the Signal within a day.
+    /// <para><b>A trigger that was not queued is a retryable failure (task 016 follow-up), the triage step's rule.</b>
+    /// <see cref="SignalEvaluationTrigger.EnqueueAsync"/> never throws and answers false; that false becomes
+    /// <see cref="IntakeApprovalTriggerNotQueuedException"/>, so the delivery is retried and the final delivery holds the run (In Progress,
+    /// dead-lettered, attention text naming <see cref="IntakeRunCodes.ApprovalTriggerNotQueued"/>); a re-drive resumes here. The
+    /// <c>approve</c> marker is written ONLY after the trigger was queued, in the same write that releases the claim, so a run whose item
+    /// was never raised is never marked as waiting. A retry rewrites nothing it already wrote: one marker, the same key; the repeated
+    /// trigger is the same key and harmless.</para>
     /// </summary>
     private async Task<JobOutcome> AwaitApprovalAsync(Delivery d, IntakeRunState state, CancellationToken ct)
     {
-        if (!state.Markers.ContainsKey("approve"))
+        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, ct).ConfigureAwait(false);
+        if (!await _signals.EnqueueAsync(SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, d.RequestId, d.RunId, d.Job.CorrelationId, ct)
+                .ConfigureAwait(false))
         {
-            await WriteAsync(d, IntakeRunStage.Approve, s => s.Markers["approve"] = MarkerKey("approve", d.RunId), ct).ConfigureAwait(false);
+            throw new IntakeApprovalTriggerNotQueuedException(d.RunId);
         }
 
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, ct).ConfigureAwait(false);
-        await _signals.EnqueueAsync(SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, d.RequestId, d.RunId, d.Job.CorrelationId, ct).ConfigureAwait(false);
-        await WriteAsync(d, IntakeRunStage.Approve, null, ct, release: true).ConfigureAwait(false);
+        var needsMarker = !state.Markers.ContainsKey("approve");
+        await WriteAsync(
+            d, IntakeRunStage.Approve, needsMarker ? s => s.Markers["approve"] = MarkerKey("approve", d.RunId) : null, ct, release: true).ConfigureAwait(false);
         _logger.LogInformation("Intake run {RunId}: awaiting approval", d.RunId);
         return Done(d);
     }
@@ -789,6 +796,17 @@ public sealed class IntakeRunJobHandler : IJobHandler
 /// </summary>
 public sealed class IntakeTriageTriggerNotQueuedException(Guid runId)
     : Exception($"Intake run {runId}: the triage Signal trigger was not queued.")
+{
+    public Guid RunId { get; } = runId;
+}
+
+/// <summary>
+/// Task 016 follow-up: the approval step's evaluation trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> answered
+/// false). A transient failure, the triage step's rule: the delivery is retried, and the final delivery holds the run
+/// (<see cref="IntakeRunCodes.ApprovalTriggerNotQueued"/>); the run is never marked as waiting without its trigger.
+/// </summary>
+public sealed class IntakeApprovalTriggerNotQueuedException(Guid runId)
+    : Exception($"Intake run {runId}: the approval Signal trigger was not queued.")
 {
     public Guid RunId { get; } = runId;
 }

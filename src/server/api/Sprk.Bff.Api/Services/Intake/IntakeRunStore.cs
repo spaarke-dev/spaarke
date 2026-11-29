@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
@@ -136,11 +137,14 @@ public class IntakeRunStore
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
+    private readonly SignalEvaluationTrigger _signals;
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeRunStore> _logger;
 
-    public IntakeRunStore(IGenericEntityService entities, IRecordOwnershipResolver ownership, TimeProvider time, ILogger<IntakeRunStore> logger)
+    public IntakeRunStore(
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, TimeProvider time, ILogger<IntakeRunStore> logger)
     {
+        _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -644,12 +648,9 @@ public class IntakeRunStore
                 continue;
             }
 
-            if (stop.Kind == IntakeExternalStopKind.Fail)
-            {
-                await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false);
-            }
-
-            return IntakeExternalWriteResult.Written;
+            return stop.Kind == IntakeExternalStopKind.Fail
+                ? await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false)
+                : IntakeExternalWriteResult.Written;
         }
     }
 
@@ -690,19 +691,41 @@ public class IntakeRunStore
             return IntakeExternalWriteResult.NotApplicable;
         }
 
-        await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false);
-        return IntakeExternalWriteResult.Written;
+        return await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The one way a request is put into Needs triage and its team's Work Item raised (task 016 follow-up): the request's stage moves to
+    /// Needs triage, then ONE <see cref="SignalTriggerKind.IntakeNeedsTriage"/> evaluation trigger about the request is sent (key
+    /// <c>signal-eval-intake-needs-triage-{request}-{run}</c>). Shared by the orchestrator's triage step and the engine-fail path, so the
+    /// item is raised the same way from both and never waits for the nightly pass.
+    /// </summary>
+    /// <returns>
+    /// False when the trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> never throws and answers false): the
+    /// caller treats that as a retryable failure and never ends the run without its trigger. The stage write is idempotent and the
+    /// trigger key is the same on every retry.
+    /// </returns>
+    public virtual async Task<bool> RaiseNeedsTriageAsync(Guid requestId, Guid runId, string? correlationId, CancellationToken ct)
+    {
+        await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false);
+        return await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// The second half of a <see cref="IntakeExternalStopKind.Fail"/>, after the fence write held the run: the request moves to Needs
-    /// triage, then the run's terminal status is written last. Skipped (the hold stands) when the held run was touched since.
+    /// triage and its triage trigger is sent (<see cref="RaiseNeedsTriageAsync"/>), then the run's terminal status is written last.
+    /// Skipped (the hold stands) when the held run was touched since. A trigger that was not queued is
+    /// <see cref="IntakeExternalWriteResult.TriggerNotQueued"/>: the run is NOT failed, so it stays held (the fence) and a redelivery of
+    /// the completion finishes the fail; the run never ends Failed without its trigger.
     /// </summary>
-    private async Task FailHeldRunAsync(IntakeRunSnapshot fenced, IntakeExternalStop stop, CancellationToken ct)
+    private async Task<IntakeExternalWriteResult> FailHeldRunAsync(IntakeRunSnapshot fenced, IntakeExternalStop stop, CancellationToken ct)
     {
-        if (fenced.RequestId is { } requestId)
+        if (fenced.RequestId is { } requestId
+            && !await RaiseNeedsTriageAsync(requestId, fenced.RunId, fenced.CorrelationId, ct).ConfigureAwait(false))
         {
-            await WriteRequestStageAsync(requestId, fenced.RunId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false);
+            _logger.LogWarning("Intake run {RunId}: held for {Code}; the triage trigger was not queued, so the run is not failed yet ({ReasonCode})",
+                fenced.RunId, stop.Code, IntakeRunCodes.TriageTriggerNotQueued);
+            return IntakeExternalWriteResult.TriggerNotQueued;
         }
 
         for (var attempt = 1; ; attempt++)
@@ -713,7 +736,7 @@ public class IntakeRunStore
             {
                 // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
                 _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
-                return;
+                return IntakeExternalWriteResult.Written;
             }
 
             held.State.Held = null;
@@ -726,7 +749,7 @@ public class IntakeRunStore
             try
             {
                 await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, fenced.RunId, held.RowVersion, terminal, ct).ConfigureAwait(false);
-                return;
+                return IntakeExternalWriteResult.Written;
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
             {

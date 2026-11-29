@@ -33,9 +33,18 @@ The triage confidence threshold is `IntakePipelineOptions.TriageConfidenceThresh
 
 ## Open items found (not fixed here, out of scope)
 
-- The engine-fail path in `IntakeRunStore` (the fenced fail of an external step) sets Needs triage on a Failed run and raises no trigger: only the nightly pass raises that triage item.
-- 017's `AwaitApprovalAsync` ignores a false from `EnqueueAsync` (the nightly pass is its backstop).
+- ~~The engine-fail path raises no trigger.~~ Fixed, see "Follow-up fixes".
+- ~~017's `AwaitApprovalAsync` ignores a false from `EnqueueAsync`.~~ Fixed, see "Follow-up fixes".
 - The claimer is not cleared when triage completes, so a later Needs triage on the same request is held by the earlier claimer (same family as #3340 item 2).
+
+## Follow-up fixes (task 016 follow-up)
+
+Both open items above are fixed. Every path into Needs triage or Awaiting approval now treats a false from `SignalEvaluationTrigger.EnqueueAsync` as a retryable failure.
+
+1. **Engine-fail path raises the triage trigger.** `IntakeRunStore.RaiseNeedsTriageAsync` is the one place that writes the Needs triage stage and sends the `IntakeNeedsTriage` trigger (same kind, same key `signal-eval-intake-needs-triage-{request}-{run}`). The orchestrator's `TriageAsync` and the store's fenced fail (`FailHeldRunAsync`, reached from `StopAwaitedStepAsync` and `FinishFencedFailAsync`) both call it, so the logic is not copied. Order for a fail: fence (run held), stage, trigger, terminal Failed LAST. A trigger not queued returns the new `IntakeExternalWriteResult.TriggerNotQueued`; the completion handler answers a retry, the run stays held (not Failed) under the fence, and the redelivery of the completion finishes the fail through the existing `FinishFencedFailAsync` branch. After the final delivery (dead-lettered) the run stays held for an administrator; a replay of the completion finishes it. The reason code is the existing engine code (`intake.engine_input_invalid`, already on the run); no new triage reason. `IntakeRunStore` now takes the (singleton) `SignalEvaluationTrigger`.
+2. **`AwaitApprovalAsync` honours the false.** Order: stage, trigger (false throws `IntakeApprovalTriggerNotQueuedException`, code `intake.approval_trigger_not_queued`), then ONE write that adds the `approve` marker (once, same key) and releases the claim. A failed enqueue is retried; the final delivery holds the run (In Progress, Poisoned, attention text names the code) with no marker; a re-drive resumes at the approval slot and completes it. The marker now follows the trigger, so a run whose Work Item was never raised is never marked as waiting.
+
+Tests (fail before, pass after): `IntakeApprovalStepTests` (not queued is retryable; final delivery holds and a re-drive completes it), and in `IntakeEngineDispatchSeamTests` the three `Stop_AFail...` trigger cases (trigger raised before the terminal write; not queued leaves the run held and the redelivery finishes it; a finished fail whose trigger is not queued stays held). The queued and redelivery cases in `IntakeApprovalStepTests` guard unchanged behaviour. Known limit: a held engine-fail run's attention text is the engine's ("the engine could not read the draft"); the trigger code is in the log.
 
 ## For review
 

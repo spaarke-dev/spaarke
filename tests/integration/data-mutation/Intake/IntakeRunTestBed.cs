@@ -123,7 +123,7 @@ internal sealed class IntakeRunTestBed
         Reasoning = SecretReasoning,
     };
 
-    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Time, Logs.CreateLogger<IntakeRunStore>());
+    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Time, Logs.CreateLogger<IntakeRunStore>());
 
     /// <summary>Creates the run as a door does, through the production create (deterministic id, lookups as references).</summary>
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
