@@ -596,8 +596,8 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
             $gated = $false
             for ($p = $w.Parent; $p; $p = $p.Parent) {
                 if ($p -is [System.Management.Automation.Language.IfStatementAst] -and ($p.Clauses | Where-Object { $_.Item1.Extent.Text -match 'ShouldProcess\(' })) { $gated = $true }
-                # -Files: the sprk_filename write sits after "if (-not ShouldProcess) { ...; continue }" in the same per-document foreach body.
-                if ($p -is [System.Management.Automation.Language.ForEachStatementAst] -and $p.Body.Extent.Text -match 'if \(-not \$PSCmdlet\.ShouldProcess\(') { $gated = $true }
+                # -Files: the sprk_filename write is the -WriteFields callback; Invoke-DemoDocumentFiles calls it only after -Approve (tested behaviourally below).
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'Invoke-DemoDocumentFiles') { $gated = $true }
                 # The delete runs inside the -Delete callback; Invoke-DemoResetSection calls it only after -Approve (tested behaviourally below).
                 if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -in '$deleter', '$patcher') { $gated = $true }
             }
@@ -605,6 +605,7 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
         }
         $text | Should Match '\$confirmer = \{ param\(\$Target, \$Action\) \$PSCmdlet\.ShouldProcess\(\$Target, \$Action\) \}'
         $text | Should Match '-Approve \$confirmer'
+        $text | Should Match '-Approve \{ param\(\$Target, \$Action\) \$PSCmdlet\.ShouldProcess\(\$Target, \$Action\) \}'
     }
     It 'keeps -DryRun as the same thing as -WhatIf' {
         $text | Should Match 'if \(\$DryRun\) \{ \$WhatIfPreference = \$true \}'
@@ -1924,20 +1925,29 @@ Describe 'BFF client and sign-in guards (scripts/demo-data/DemoBffClient.ps1, De
         try { { Invoke-DemoBff -Method GET -Path '/ping' } | Should Throw 'has expired' }
         finally { $script:DemoBffSession = $null }
     }
-    It 'Send-DemoDocumentFile reports the name the upload got (a rename on a collision included), for sprk_filename' {
-        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-1'; name = 'Doc A 1.docx'; parentReference = [pscustomobject]@{ driveId = 'drive-1' } } }
+    It 'Send-DemoDocumentFile reports the name SharePoint gave the upload, for sprk_filename' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-1'; name = 'Doc A (sp).docx'; parentReference = [pscustomobject]@{ driveId = 'drive-1' } } }
         Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { [pscustomobject]@{ alreadyAttached = $false } }
         $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc A.docx'; DocumentId = 'd-1' }
         $r = Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1, 2, 3))
-        $r.UploadedName | Should Be 'Doc A 1.docx'
+        $r.UploadedName | Should Be 'Doc A (sp).docx'
         $r.alreadyAttached | Should Be $false
     }
-    It 'the loader writes sprk_filename before it queues the profile (the profile reads the file type from it)' {
-        $text = Get-Content $script:Loader -Raw
-        $write = $text.IndexOf('-Method PATCH -Body $fileFields')
-        $write | Should BeGreaterThan 0
-        $write | Should BeLessThan $text.IndexOf('Request-DemoDocumentProfile -DocumentId $item.DocumentId')
-        $text | Should Match 'sprk_filename = "\$\(\$attached\.UploadedName\)"'
+    It 'Send-DemoDocumentFile stops on a name collision instead of uploading a renamed copy (each re-run would leave one more unattached file)' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith {
+            $ex = [System.InvalidOperationException]::new('HTTP 409 Conflict: nameAlreadyExists'); $ex.Data['Status'] = 409; throw $ex
+        }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { throw 'the attach must not run' }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc A.docx'; DocumentId = 'd-1' }
+        { Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1)) } | Should Throw "A file named 'Doc A.docx' is already in the sprk_matter record's container"
+        Assert-MockCalled Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -Times 1 -Exactly -Scope It
+        Assert-MockCalled Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -Times 0 -Exactly -Scope It
+    }
+    It 'Send-DemoDocumentFile names the uploaded file when the attach fails, so the operator can remove it' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-9'; name = 'Doc B.docx'; driveId = 'drive-1' } }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { throw 'HTTP 403 NotTheCreator' }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc B.docx'; DocumentId = 'd-2' }
+        { Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1)) } | Should Throw "uploaded as 'Doc B.docx' (drive item item-9) but the attach failed"
     }
     It 'calls only the Console''s own record-keyed upload routes, and never names a container' {
         $text = Get-Content $clientPath -Raw
@@ -1953,13 +1963,20 @@ Describe 'BFF client and sign-in guards (scripts/demo-data/DemoBffClient.ps1, De
         $text | Should Not Match "grant_type\s*=\s*'password'"
         $text | Should Not Match '(?i)Set-Content|Out-File|Export-Clixml|WriteAllText'
     }
-    It 'Resolve-DemoBffBaseUrl takes the host only, and refuses http' {
+    It 'Resolve-DemoBffBaseUrl takes the host only, refuses http, and sends the token only to an App Service default host' {
         Resolve-DemoBffBaseUrl -BffUrl 'https://sprk-acme-prod-api.azurewebsites.net/api/' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
+        Resolve-DemoBffBaseUrl -BffUrl 'https://SPRK-Acme-Prod-API.azurewebsites.net' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
         Resolve-DemoBffBaseUrl -AppServiceName 'sprk-acme-prod-api' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
-        { Resolve-DemoBffBaseUrl -BffUrl 'http://x.example.com' } | Should Throw 'must be https'
+        { Resolve-DemoBffBaseUrl -BffUrl 'http://x.azurewebsites.net' } | Should Throw 'must be https'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://bff.example.com' } | Should Throw 'is not an App Service default host'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://x.azurewebsites.net.example.com' } | Should Throw 'is not an App Service default host'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://u@x.azurewebsites.net' } | Should Throw 'no user name or port'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://x.azurewebsites.net:8443' } | Should Throw 'no user name or port'
+        { Resolve-DemoBffBaseUrl -AppServiceName 'x@evil.example#' } | Should Throw 'not a valid App Service name'
+        { Resolve-DemoBffBaseUrl -AppServiceName 'evil.example/x' } | Should Throw 'not a valid App Service name'
         { Resolve-DemoBffBaseUrl } | Should Throw 'names no App Service'
     }
-    It 'the loader reaches the BFF only behind ShouldProcess (-Files) or inside the reset''s $deleter' {
+    It 'the loader reaches the BFF only inside a callback of Invoke-DemoDocumentFiles (-Files) or the reset''s $deleter' {
         $ast = Get-FileAst $script:Loader
         $names = 'Send-DemoDocumentFile', 'Request-DemoDocumentProfile', 'Request-DemoDocumentIndex', 'Invoke-DemoDocumentDelete', 'Invoke-DemoBff'
         $bffOps = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $names }, $true))
@@ -1968,12 +1985,162 @@ Describe 'BFF client and sign-in guards (scripts/demo-data/DemoBffClient.ps1, De
             $gated = $false
             for ($p = $c.Parent; $p; $p = $p.Parent) {
                 if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -eq '$deleter') { $gated = $true }
-                # Per document: the calls sit after "if (-not ShouldProcess) { ...; continue }" in the same foreach body.
-                if ($p -is [System.Management.Automation.Language.ForEachStatementAst] -and $p.Body.Extent.Text -match 'if \(-not \$PSCmdlet\.ShouldProcess\(') { $gated = $true }
-                # The index call takes only the ids that passed that ShouldProcess.
-                if ($p -is [System.Management.Automation.Language.IfStatementAst] -and $p.Clauses[0].Item1.Extent.Text -eq '$indexIds.Count -gt 0') { $gated = $true }
+                # Invoke-DemoDocumentFiles calls its callbacks only after -Approve said yes (behaviour: the Describe below).
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'Invoke-DemoDocumentFiles') { $gated = $true }
             }
             $gated | Should Be $true
         }
+    }
+    It 'a failed BFF sign-in is not asked for again in the same run (a reset would wait the timeout once per document)' {
+        $text = Get-Content $script:Loader -Raw
+        $text | Should Match 'if \(\$script:DemoBffSessionError\) \{ throw "The BFF sign-in failed earlier in this run'
+        $text | Should Match '\$script:DemoBffSessionError = \$_\.Exception\.Message'
+    }
+}
+
+Describe 'Invoke-DemoBff retries (its own Describe: Pester 3 mocks last for the whole Describe)' {
+    It 'retries a 503 on a read but never on an upload (a gateway timeout may have stored the file)' {
+        $script:DemoBffSession = @{ BaseUrl = 'https://bff.invalid'; Token = @{ AccessToken = 'x'; ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1) } }
+        try {
+            Mock Invoke-RestMethod { throw 'fake 503' }
+            Mock Format-DemoBffError { [pscustomobject]@{ Status = 503; Message = 'HTTP 503 fake' } }
+            Mock Start-Sleep {}
+            { Invoke-DemoBff -Method PUT -Path '/u' -Bytes ([byte[]](1)) } | Should Throw 'HTTP 503 fake'
+            Assert-MockCalled Invoke-RestMethod -Times 1 -Exactly -Scope It
+            { Invoke-DemoBff -Method GET -Path '/r' } | Should Throw 'HTTP 503 fake'
+            Assert-MockCalled Invoke-RestMethod -Times 6 -Exactly -Scope It   # 1 PUT + 5 GET attempts
+        }
+        finally { $script:DemoBffSession = $null }
+    }
+}
+
+Describe 'Invoke-DemoDocumentFiles (the -Files steps per document, against fakes)' {
+    function New-FilesItem($id, $action, $setName) { [pscustomobject]@{ DocumentId = $id; Name = "Doc $id"; Action = $action; SetFileName = $setName; FileName = "Doc $id.docx" } }
+    function New-FilesWorld {
+        return @{ Log = New-Object System.Collections.Generic.List[string]; Fields = @{}; Approve = $true; FailUpload = @(); FailWrite = @(); FailProfile = @(); IndexResult = $null; IndexThrows = $false; Said = New-Object System.Collections.Generic.List[string] }
+    }
+    function Invoke-FilesRun($world, $Items) {
+            Invoke-DemoDocumentFiles -Items $Items `
+                -Connect { $world.Log.Add('connect') } `
+                -Approve { param($T, $A) $world.Log.Add("approve:$T"); $world.Approve } `
+                -Upload { param($I) $world.Log.Add("upload:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailUpload) { throw 'upload boom' }; @{ UploadedName = "$($I.FileName)"; Size = 42 } } `
+                -WriteFields { param($I, $F) $world.Log.Add("write:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailWrite) { throw 'write boom' }; $world.Fields[$I.DocumentId] = $F } `
+                -Profile { param($I) $world.Log.Add("profile:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailProfile) { throw 'profile boom' } } `
+                -Index {
+                    param($Ids)
+                    $world.Log.Add("index:$($Ids -join ',')")
+                    if ($world.IndexThrows) { throw 'index boom' }
+                    if ($world.IndexResult) { return & $world.IndexResult $Ids }
+                    [pscustomobject]@{ results = @($Ids | ForEach-Object { [pscustomobject]@{ documentId = $_; success = $true; chunksIndexed = 3; indexName = 'idx' } }) }
+                } `
+                -Say { param($Text, $Color) $world.Said.Add($Text) }
+    }
+
+    It 'Attach: uploads, writes sprk_filename and sprk_filesize, queues the profile, in that order, then indexes once' {
+        $w = New-FilesWorld
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'Doc a.docx'), (New-FilesItem 'b' 'Finish' 'Doc b.docx'), (New-FilesItem 'c' 'Done' $null))
+        ($w.Log -join '|') | Should Be "connect|approve:sprk_document 'Doc a'|upload:a|write:a|profile:a|approve:sprk_document 'Doc b'|write:b|profile:b|index:a,b"
+        $w.Fields['a'].sprk_filename | Should Be 'Doc a.docx'
+        $w.Fields['a'].sprk_filesize | Should Be 42
+        $w.Fields['b'].sprk_filename | Should Be 'Doc b.docx'
+        $w.Fields['b'].ContainsKey('sprk_filesize') | Should Be $false
+        $c.Attached | Should Be 1; $c.Reindexed | Should Be 1; $c.Errors | Should Be 0; $c.Planned | Should Be 0
+    }
+    It 'Finish on a row that already has a file name writes nothing to Dataverse' {
+        $w = New-FilesWorld
+        $null = Invoke-FilesRun $w @((New-FilesItem 'b' 'Finish' $null))
+        ($w.Log -join '|') | Should Be "connect|approve:sprk_document 'Doc b'|profile:b|index:b"
+    }
+    It 'a declined approval (or -WhatIf) runs no step for that document and counts it as planned' {
+        $w = New-FilesWorld; $w.Approve = $false
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Finish' 'y'))
+        ($w.Log | Where-Object { $_ -notmatch '^(connect|approve:)' }).Count | Should Be 0
+        $c.Planned | Should Be 2; $c.Attached | Should Be 0; $c.Errors | Should Be 0
+    }
+    It 'nothing to do: no sign-in, no call' {
+        $w = New-FilesWorld
+        $null = Invoke-FilesRun $w @((New-FilesItem 'c' 'Done' $null), (New-FilesItem 'd' 'Skip' $null))
+        $w.Log.Count | Should Be 0
+    }
+    It 'a failed upload stops that document: no write, no profile, not indexed; the others go on' {
+        $w = New-FilesWorld; $w.FailUpload = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Attach' 'y'))
+        $w.Log -contains 'write:a' | Should Be $false
+        $w.Log -contains 'profile:a' | Should Be $false
+        $w.Log[-1] | Should Be 'index:b'
+        $c.Errors | Should Be 1; $c.Attached | Should Be 1
+        ($w.Said -join "`n") | Should Match "ERROR    'Doc a': upload boom"
+    }
+    It 'a failed sprk_filename write stops that document before the profile (the profile would fail on the file type)' {
+        $w = New-FilesWorld; $w.FailWrite = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'))
+        $w.Log -contains 'profile:a' | Should Be $false
+        ($w.Log | Where-Object { $_ -like 'index:*' }).Count | Should Be 0
+        $c.Errors | Should Be 1
+    }
+    It 'a failed profile request keeps the document out of the index call' {
+        $w = New-FilesWorld; $w.FailProfile = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Finish' $null), (New-FilesItem 'b' 'Finish' $null))
+        $w.Log[-1] | Should Be 'index:b'
+        $c.Errors | Should Be 1
+    }
+    It 'a per-document index failure, a document the index answer leaves out, and a failed index call are all errors' {
+        $w = New-FilesWorld
+        $w.IndexResult = { param($Ids) [pscustomobject]@{ results = @([pscustomobject]@{ documentId = 'a'; success = $false; errorMessage = "File type '' is not supported" }) } }
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Finish' $null), (New-FilesItem 'b' 'Finish' $null))
+        $c.Errors | Should Be 2
+        ($w.Said -join "`n") | Should Match "ERROR    index 'Doc a': File type '' is not supported"
+        ($w.Said -join "`n") | Should Match "ERROR    index 'Doc b': the index answer did not mention it"
+        $w2 = New-FilesWorld; $w2.IndexThrows = $true
+        (Invoke-FilesRun $w2 @((New-FilesItem 'a' 'Finish' $null))).Errors | Should Be 1
+    }
+}
+
+Describe 'Wait-DemoAuthCallback (the loopback sign-in listener)' {
+    function Start-TestListener {
+        $port = Get-DemoFreeLoopbackPort
+        $l = [System.Net.HttpListener]::new(); $l.Prefixes.Add("http://localhost:$port/"); $l.Start()
+        return @{ Listener = $l; Base = "http://localhost:$port" }
+    }
+    $script:Http = [System.Net.Http.HttpClient]::new()
+
+    It 'ignores stray requests (other path, no state, wrong state, state in another case) and returns the code of the real redirect' {
+        $t = Start-TestListener
+        try {
+            $stray = @(
+                $script:Http.GetAsync("$($t.Base)/favicon.ico?state=S1aB&code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?state=other&code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?state=s1ab&code=nope")
+            )
+            # Let the strays reach the listener first, then the real one.
+            Start-Sleep -Milliseconds 300
+            $good = $script:Http.GetAsync("$($t.Base)/?state=S1aB&code=the-code")
+            $code = Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 20
+            $code | Should Be 'the-code'
+            $good.Wait(5000) | Out-Null
+            [int]$good.Result.StatusCode | Should Be 200
+            foreach ($s in $stray) { if ($s.Wait(2000)) { [int]$s.Result.StatusCode | Should Be 404 } }
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
+    }
+    It 'times out (it does not take a stray request as the sign-in)' {
+        $t = Start-TestListener
+        try {
+            $null = $script:Http.GetAsync("$($t.Base)/?state=wrong&code=x")
+            { Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 2 } | Should Throw 'No sign-in came back within 2 s.'
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
+    }
+    It 'a matching redirect that carries an error ends the sign-in, and the printed text has no control characters' {
+        $t = Start-TestListener
+        try {
+            $desc = [uri]::EscapeDataString("bad`e[31mred")
+            $null = $script:Http.GetAsync("$($t.Base)/?state=S1aB&error=access_denied&error_description=$desc")
+            $err = $null
+            try { $null = Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 20 } catch { $err = $_.Exception.Message }
+            $err | Should Be 'Sign-in refused: access_denied bad[31mred'
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
     }
 }

@@ -132,6 +132,7 @@
     # Sign in once (browser), then upload, attach, profile and index each document. Re-running finishes what is left.
 #>
 
+#Requires -Version 7.0
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
     [string]$CustomerId,
@@ -490,16 +491,29 @@ function Get-OperatorObjectId {
     return "$oid".Trim()
 }
 
+$script:DemoBffSessionError = $null
+
 function Connect-DemoBffSession {
-    <# One browser sign-in per run, as the az operator (the token's user must be the operator, or the run stops). #>
+    <#
+      One browser sign-in per run, as the az operator (the token's user must be the operator, or the run stops). A
+      sign-in that failed is not asked for again: a reset calls this once per document with a file, and each new prompt
+      would wait the whole -SignInTimeoutSeconds. The first failure is thrown again at once.
+    #>
     if ($script:DemoBffSession) { return }
-    $appId = if ($BffAppId) { $BffAppId } elseif ($registryRow) { "$($registryRow.sprk_bffappid)" } else { '' }
-    if (-not $appId) { throw 'The BFF application id is not known (the registry row names none); pass -BffAppId.' }
-    $base = Resolve-DemoBffBaseUrl -BffUrl $BffUrl -AppServiceName $(if ($registryRow) { "$($registryRow.sprk_appservicename)" })
-    $operatorOid = Get-OperatorObjectId
-    Write-Host "BFF:         $base (app $appId)"
-    $tok = Get-DemoBffUserToken -BffAppId $appId -LoginHint "$($account.user.name)" -TimeoutSeconds $SignInTimeoutSeconds
-    if ($tok.ObjectId -ne $operatorOid) { throw "The browser signed in as $($tok.Upn), not as the az operator $($account.user.name). Sign in as yourself." }
+    if ($script:DemoBffSessionError) { throw "The BFF sign-in failed earlier in this run: $script:DemoBffSessionError" }
+    try {
+        $appId = if ($BffAppId) { $BffAppId } elseif ($registryRow) { "$($registryRow.sprk_bffappid)" } else { '' }
+        if (-not $appId) { throw 'The BFF application id is not known (the registry row names none); pass -BffAppId.' }
+        $base = Resolve-DemoBffBaseUrl -BffUrl $BffUrl -AppServiceName $(if ($registryRow) { "$($registryRow.sprk_appservicename)" })
+        $operatorOid = Get-OperatorObjectId
+        Write-Host "BFF:         $base (app $appId)"
+        $tok = Get-DemoBffUserToken -BffAppId $appId -LoginHint "$($account.user.name)" -TimeoutSeconds $SignInTimeoutSeconds
+        if ($tok.ObjectId -ne $operatorOid) { throw "The browser signed in as $($tok.Upn), not as the az operator $($account.user.name). Sign in as yourself." }
+    }
+    catch {
+        $script:DemoBffSessionError = $_.Exception.Message
+        throw
+    }
     Write-Host "Signed in:   $($tok.Upn) (token valid until $($tok.ExpiresOn.ToString('HH:mm')) UTC)" -ForegroundColor Green
     $script:DemoBffSession = @{ BaseUrl = $base; Token = $tok }
 }
@@ -530,51 +544,28 @@ if ($Files) {
     $todo = @($filePlan | Where-Object { $_.Action -in 'Attach', 'Finish' })
     if ($todo.Count -gt 0 -and $WhatIfPreference) { $counts.Planned = $todo.Count }
     elseif ($todo.Count -gt 0) {
-        Connect-DemoBffSession
-        $indexIds = New-Object System.Collections.Generic.List[string]
-        foreach ($item in $todo) {
-            $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
-            if (-not $PSCmdlet.ShouldProcess("sprk_document '$($item.Name)'", $what)) { $counts.Planned++; continue }
-            try {
-                # The profile and the index read the file type from sprk_filename, which the attach does not write (the
-                # Console writes it when it creates the row). Write it, and the size when known, before queuing either.
-                $fileFields = $null
-                if ($item.Action -eq 'Attach') {
-                    $markdown = Get-Content -LiteralPath $item.Source -Raw -Encoding UTF8
-                    $bytes = ConvertTo-DemoDocxBytes -Markdown $markdown -Title $item.Name
-                    $attached = Send-DemoDocumentFile -Item $item -Bytes $bytes
-                    Write-Host "  ATTACHED '$($item.Name)'$(if ($attached.alreadyAttached) { ' (already attached)' })" -ForegroundColor Green
-                    $counts.Attached++
-                    $fileFields = @{ sprk_filename = "$($attached.UploadedName)"; sprk_filesize = $bytes.Length }
-                }
-                else {
-                    $counts.Reindexed++
-                    if ($item.SetFileName) { $fileFields = @{ sprk_filename = "$($item.SetFileName)" } }
-                }
-                if ($fileFields) {
-                    Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($docSpec.EntitySet)($($item.DocumentId))" -Method PATCH -Body $fileFields
-                }
-                $null = Request-DemoDocumentProfile -DocumentId $item.DocumentId
-                $indexIds.Add($item.DocumentId)
-            }
-            catch {
-                $counts.Errors++
-                Write-Host "  ERROR    '$($item.Name)': $($_.Exception.Message)" -ForegroundColor Red
-            }
-        }
-        if ($indexIds.Count -gt 0) {
-            $tenantId = "$((ConvertFrom-DemoJwtPayload $script:DemoBffSession.Token.AccessToken).tid)"
-            try {
-                $indexed = Request-DemoDocumentIndex -DocumentIds $indexIds.ToArray() -TenantId $tenantId
-                foreach ($r in @($indexed.results)) {
-                    $n = ($filePlan | Where-Object { $_.DocumentId -eq $r.documentId } | Select-Object -First 1).Name
-                    if ($r.success) { Write-Host "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" -ForegroundColor Green }
-                    else { $counts.Errors++; Write-Host "  ERROR    index '$n': $($r.errorMessage)" -ForegroundColor Red }
-                }
-            }
-            catch { $counts.Errors++; Write-Host "  ERROR    indexing: $($_.Exception.Message)" -ForegroundColor Red }
-            Write-Host '  Profiles are queued: the AI summary appears on each document within a few minutes.' -ForegroundColor Gray
-        }
+        # The per-document steps run in DemoDataLib.ps1 (Invoke-DemoDocumentFiles) against these callbacks, so the tests
+        # drive the same code with fakes. Every BFF call and the Dataverse write happen inside a callback the lib calls
+        # only after -Approve (ShouldProcess) said yes for that document.
+        $run = Invoke-DemoDocumentFiles -Items $todo `
+            -Connect { Connect-DemoBffSession } `
+            -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+            -Upload {
+                param($Item)
+                $markdown = Get-Content -LiteralPath $Item.Source -Raw -Encoding UTF8
+                $bytes = ConvertTo-DemoDocxBytes -Markdown $markdown -Title $Item.Name
+                $attached = Send-DemoDocumentFile -Item $Item -Bytes $bytes
+                @{ UploadedName = $attached.UploadedName; Size = $bytes.Length }
+            } `
+            -WriteFields { param($Item, $Fields) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($docSpec.EntitySet)($($Item.DocumentId))" -Method PATCH -Body $Fields } `
+            -Profile { param($Item) $null = Request-DemoDocumentProfile -DocumentId $Item.DocumentId } `
+            -Index {
+                param($Ids)
+                $tenantId = "$((ConvertFrom-DemoJwtPayload $script:DemoBffSession.Token.AccessToken).tid)"
+                Request-DemoDocumentIndex -DocumentIds $Ids -TenantId $tenantId
+            } `
+            -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
+        foreach ($k in 'Attached', 'Reindexed', 'Planned', 'Errors') { $counts[$k] += $run[$k] }
     }
 }
 

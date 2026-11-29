@@ -34,6 +34,55 @@ function Get-DemoFreeLoopbackPort {
     try { return ([System.Net.IPEndPoint]$l.LocalEndpoint).Port } finally { $l.Stop() }
 }
 
+function ConvertTo-DemoPrintable {
+    <# Text from a request, safe to print: control characters (terminal escapes included) removed, length capped. #>
+    param([string]$Text)
+    $clean = [regex]::Replace("$Text", '[\p{Cc}]', '')
+    if ($clean.Length -gt 300) { $clean = $clean.Substring(0, 300) + '...' }
+    return $clean
+}
+
+function Wait-DemoAuthCallback {
+    <#
+      Waits on a started loopback listener for the browser's return and gives back the authorization code. Only a
+      request from this machine, to path "/", whose state matches exactly (case-sensitive) is the sign-in. Anything
+      else (a probe, a favicon, a request with no or another state) gets 404 and the wait goes on, so a stray request
+      cannot end the sign-in. A matching request that carries an error ends it with that error. Throws on timeout.
+    #>
+    param(
+        [Parameter(Mandatory)][System.Net.HttpListener]$Listener,
+        [Parameter(Mandatory)][string]$State,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
+    $pending = $null
+    while ($true) {
+        if (-not $pending) { $pending = $Listener.GetContextAsync() }
+        $left = $deadline - [DateTimeOffset]::UtcNow
+        if ($left -le [TimeSpan]::Zero -or -not $pending.Wait($left)) { throw "No sign-in came back within $TimeoutSeconds s." }
+        $ctx = $pending.Result
+        $pending = $null
+        $req = $ctx.Request
+        $params = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
+        $isCallback = $req.RemoteEndPoint -and [System.Net.IPAddress]::IsLoopback($req.RemoteEndPoint.Address) -and
+            $req.Url.AbsolutePath -eq '/' -and ($params['state'] -ceq $State) -and ($params['code'] -or $params['error'])
+        $page = if (-not $isCallback) { $null } elseif ($params['code'] -and -not $params['error']) { 'Signed in. You can close this tab and return to the terminal.' } else { 'Sign-in failed. See the terminal.' }
+        try {
+            if ($page) {
+                $buf = [Text.Encoding]::UTF8.GetBytes("<html><body style='font-family:sans-serif'><p>$page</p></body></html>")
+                $ctx.Response.ContentType = 'text/html; charset=utf-8'
+                $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
+            }
+            else { $ctx.Response.StatusCode = 404 }
+            $ctx.Response.Close()
+        }
+        catch { $null = $_ }   # the browser went away; the result below does not depend on the page
+        if (-not $isCallback) { continue }
+        if ($params['error']) { throw "Sign-in refused: $(ConvertTo-DemoPrintable $params['error']) $(ConvertTo-DemoPrintable $params['error_description'])" }
+        return "$($params['code'])"
+    }
+}
+
 function Get-DemoBffUserToken {
     <#
       Signs the operator in (browser) and returns @{ AccessToken; ExpiresOn; Upn; ObjectId } for the BFF app whose
@@ -78,21 +127,7 @@ function Get-DemoBffUserToken {
         Write-Host '  Sign in as yourself to the stamp BFF. Open this URL in a browser on THIS machine:' -ForegroundColor Cyan
         Write-Host "  $authorizeUrl"
         Write-Host "  Waiting up to $TimeoutSeconds s for the browser to return to $redirect ..." -ForegroundColor Gray
-
-        $pending = $listener.GetContextAsync()
-        if (-not $pending.Wait([TimeSpan]::FromSeconds($TimeoutSeconds))) { throw "No sign-in came back within $TimeoutSeconds s." }
-        $ctx = $pending.Result
-        $params = [System.Web.HttpUtility]::ParseQueryString($ctx.Request.Url.Query)
-        $ok = ($params['state'] -eq $state) -and $params['code']
-        $page = if ($ok) { 'Signed in. You can close this tab and return to the terminal.' } else { 'Sign-in failed. See the terminal.' }
-        $buf = [Text.Encoding]::UTF8.GetBytes("<html><body style='font-family:sans-serif'><p>$page</p></body></html>")
-        $ctx.Response.ContentType = 'text/html; charset=utf-8'
-        $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
-        $ctx.Response.Close()
-        if ($params['error']) { throw "Sign-in refused: $($params['error']) $($params['error_description'])" }
-        if ($params['state'] -ne $state) { throw 'Sign-in response had the wrong state value; refusing it.' }
-        if (-not $params['code']) { throw 'Sign-in response had no authorization code.' }
-        $code = $params['code']
+        $code = Wait-DemoAuthCallback -Listener $listener -State $state -TimeoutSeconds $TimeoutSeconds
     }
     finally { $listener.Stop(); $listener.Close() }
 

@@ -1228,3 +1228,79 @@ function Get-DemoDocumentFilePlan {
     }
     return @($plan | ForEach-Object { [pscustomobject]$_ })
 }
+
+function Invoke-DemoDocumentFiles {
+    <#
+      Runs the 'Attach' and 'Finish' items of a Get-DemoDocumentFilePlan, through callbacks, so the tests drive the same
+      code the loader runs (as Invoke-DemoResetSection does). Per item, in this order and only after -Approve said yes:
+        Attach: -Upload (upload + attach; returns @{ UploadedName; Size }) -> -WriteFields @{ sprk_filename; sprk_filesize }
+        Finish: -WriteFields @{ sprk_filename } when the plan says the row has none
+        both:   -Profile, then the item's id joins the one -Index call made after the loop.
+      A failing step ends that item: nothing after it runs for it, and it is not indexed. The profile and the index read
+      the file type from sprk_filename, which the attach does not write, so the write comes before either.
+      -Connect runs once, before the first approval (the sign-in). Returns @{ Attached; Reindexed; Planned; Errors }.
+      -Index returns an object with .results (documentId, success, chunksIndexed, indexName, errorMessage).
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Connect,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Upload,
+        [Parameter(Mandatory)][scriptblock]$WriteFields,
+        [Parameter(Mandatory)][scriptblock]$Profile,
+        [Parameter(Mandatory)][scriptblock]$Index,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Attached = 0; Reindexed = 0; Planned = 0; Errors = 0 }
+    $todo = @($Items | Where-Object { $_.Action -in 'Attach', 'Finish' })
+    if ($todo.Count -eq 0) { return $counts }
+    & $Connect
+    $indexIds = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $todo) {
+        $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
+        if (-not (& $Approve "sprk_document '$($item.Name)'" $what)) { $counts.Planned++; continue }
+        try {
+            $fields = $null
+            if ($item.Action -eq 'Attach') {
+                $up = & $Upload $item
+                $counts.Attached++
+                & $Say "  ATTACHED '$($item.Name)'" 'Green'
+                $fields = @{ sprk_filename = "$($up.UploadedName)" }
+                if ($up.Size) { $fields['sprk_filesize'] = [int]$up.Size }
+            }
+            else {
+                $counts.Reindexed++
+                if ($item.SetFileName) { $fields = @{ sprk_filename = "$($item.SetFileName)" } }
+            }
+            if ($fields) { & $WriteFields $item $fields }
+            & $Profile $item
+            $indexIds.Add("$($item.DocumentId)")
+        }
+        catch {
+            $counts.Errors++
+            & $Say "  ERROR    '$($item.Name)': $($_.Exception.Message)" 'Red'
+        }
+    }
+    if ($indexIds.Count -eq 0) { return $counts }
+    try {
+        $indexed = & $Index $indexIds.ToArray()
+        $seen = @{}
+        foreach ($r in @($indexed.results)) {
+            $seen["$($r.documentId)"] = $true
+            $n = ($todo | Where-Object { "$($_.DocumentId)" -eq "$($r.documentId)" } | Select-Object -First 1).Name
+            if ($r.success) { & $Say "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" 'Green' }
+            else { $counts.Errors++; & $Say "  ERROR    index '$n': $($r.errorMessage)" 'Red' }
+        }
+        # A document the index answer leaves out was not indexed: say so rather than count it as done.
+        foreach ($id in $indexIds) {
+            if (-not $seen.ContainsKey($id)) {
+                $counts.Errors++
+                $n = ($todo | Where-Object { "$($_.DocumentId)" -eq $id } | Select-Object -First 1).Name
+                & $Say "  ERROR    index '$n': the index answer did not mention it" 'Red'
+            }
+        }
+    }
+    catch { $counts.Errors++; & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
+    & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
+    return $counts
+}
