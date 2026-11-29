@@ -4,7 +4,7 @@
     <title>Decision commit route: a step refused cleanly at execute time answers the preflight status and frees the review id; a preflight fault at execute time is a clean 503</title>
     <phase>Decision commit route hardening (found in the intake-pipeline-r1 task 017 review)</phase>
     <gate>blocked until intake-pipeline-r1 task 017 is merged to master (same file, DecisionCommitService.cs)</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF .cs change to the single decision commit route (D-17) and the executor base used by every action.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -17,6 +17,14 @@
     <tags>bff-api, api, testing</tags>
     <estimated-effort>0.5 day</estimated-effort>
   </metadata>
+  <completion date="2026-11-29">
+    <pr>#3354, squash-merged to master as 3c3f710624 at 15:33Z (auto-merge on owner "check and merge"). Not yet on dev: dev BFF deploys go through uac-r2.</pr>
+    <summary>(1) A clean execute-time refusal of the only executed step, with nothing written or possibly written, answers the preflight-shaped status (NotAuthorized 403, Disabled/StepFailed 503, other 422) and releases the review id. (2) A fault in any executor's pre-write check phase is Refused(step_failed) "This action could not be checked right now, so it was not carried out." (DecisionExec.CheckFault), with the exception logged on DecisionCommitEvents.StepFailed. This covers the re-run preflight, ReviseBudget's plan reads, message prepare, the budget inquiry's record-type read (InquiryCheckFaultException), the child-create column/option/entity-set reads (F4) and record-the-response's time-zone read. Intake: IntakeApprovalResult.NothingWritten marks the three nothing-written fault sites.</summary>
+    <reviews>Round 0: Opus adversarial review FAIL (6 findings + 1 verification item), all fixed in round 1 (656acf2830). Intake part reviewed by intake-pipeline-r1: PASS against its nine-site map. Final Opus adversarial pass: one F4 (pre-write reads inside the base write try), fixed in 5c6d3f721d and re-checked by the main session; K2 and K3 recorded.</reviews>
+    <tests>Signals filter 5823 passed / 0 failed; Decision|Intake 3791 / 0; ArchTests 2915 / 0 (all at 5c6d3f721d). The new route and executor tests fail with the fixes reverted. All required CI checks passed. Three non-blocking test jobs were cancelled when the merge deleted the branch; they did not fail.</tests>
+    <deviations>K3: the early return requires exactly one executed step. A record-only step that was Done earlier keeps the resumable Failed result, because message executors can be Done with nothing in Written. The budget inquiry create-fault naming and the K2 inquiry check-fault mapping are filed as DI-183 (#3356); fixing them changes the shared RecordCreationService.</deviations>
+    <rework>none task 240</rework>
+  </completion>
   <prompt>D-238 (2026-11-28). The intake 017 review found two pre-existing, executor-wide defects in the commit route. Fix them for every action.</prompt>
   <role>Implementer agent, worktree off origin/master after intake 017 merged, PR to master.</role>
   <goal>(1) When an action's preflight passes but its execute-time re-check refuses (for example NotAuthorized, InvalidState, Disabled) with nothing possibly written and no earlier step landed, the route answers what the preflight would have answered (403 Forbidden, 422 Refused, 503 Unavailable) and the review id is free for a fresh attempt, instead of a resumable Failed with 500. (2) When an action's preflight throws during execute (before any write), the outcome is a clean 503 with nothing claimed as possibly written, and the review id is not used up; today it ends "may have been applied", not resumable, and a retry gets 409.</goal>
