@@ -335,7 +335,8 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
     /// <summary>
     /// Deletes this index's chunks of one document. Every key is collected first and deleted afterwards: the index applies deletes
     /// with a delay, so searching again after a delete could return the same keys (the approach of <c>RagService</c>'s file-chunk
-    /// trim). A rejected delete leaves the chunk, and the next run finds it again.
+    /// trim). A rejected delete leaves the chunk, and the next run finds it again. The listing pages by skip, which the service caps
+    /// at 100,000, far above the chunk count of one document.
     /// </summary>
     private async Task DeleteDocumentChunksAsync(IndexPass pass, string tenantId, string documentId, SweepCounts counts, CancellationToken ct)
     {
@@ -428,7 +429,8 @@ public sealed class DeletedDocumentIndexSweepJob : IScheduledJob
     /// read, an outage) throws, so the pass removes nothing.
     /// </summary>
     /// <remarks>
-    /// Only the typed not-found fault (<c>0x80040217</c>) confirms a deletion here. <see cref="DataverseServiceClientImpl.IsRecordNotFound"/>
+    /// Only the typed not-found fault (<c>0x80040217</c>), as <see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain"/>
+    /// reads it, confirms a deletion here. <see cref="DataverseServiceClientImpl.IsRecordNotFound"/>
     /// also accepts message text, which is right for a read that only drops a search result, but this answer deletes chunks, so a
     /// message that merely says "does not exist" is treated like any other failure.
     /// </remarks>

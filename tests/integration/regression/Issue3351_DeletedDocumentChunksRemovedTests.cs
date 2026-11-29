@@ -237,10 +237,12 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_ADocumentWithMoreThanOnePageOfChunks_IsFullyRemovedInSeveralRoundsAndTheListingStillMovesOn()
+    public async Task ExecuteAsync_ADocumentWithMoreThanOnePageOfChunks_IsFullyRemovedInBatchesAndTheListingStillMovesOn()
     {
         // 2,500 chunks of the deleted document sort first: page one of the listing is 1,000 chunks of that one document, so the next
-        // page must start after its id (not stall on it) to find the live document behind it.
+        // page must start after its id (not stall on it) to find the live document behind it. Deletes show only after the run, as in
+        // the real index, so every key must be collected before the first delete.
+        _knowledge.DeferDeletes = true;
         var deleted = Doc(1);
         _dataverse.Live.Add(Doc(2));
         for (var i = 0; i < 2500; i++)
@@ -251,10 +253,11 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
         _knowledge.Add("live", Tenant, Doc(2).ToString());
 
         var result = await RunJobAsync();
+        _knowledge.ApplyPendingDeletes();
 
         result.Success.Should().BeTrue();
         _knowledge.Rows.Keys.Should().BeEquivalentTo(["live"]);
-        _knowledge.DeleteBatchSizes.Should().Equal([1000, 1000, 500], "each round deletes up to one page of the document's chunks");
+        _knowledge.DeleteBatchSizes.Should().Equal([1000, 1000, 500], "every chunk is deleted once, in batches of up to 1,000");
         Count(result, "chunksRemoved").Should().Be(2500);
         Count(result, "documentsRemoved").Should().Be(1);
     }
@@ -725,6 +728,20 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
 
         public int ListingPages { get; private set; }
 
+        public bool DeferDeletes { get; set; }
+
+        public List<string> PendingDeletes { get; } = [];
+
+        public void ApplyPendingDeletes()
+        {
+            foreach (var id in PendingDeletes)
+            {
+                Rows.Remove(id);
+            }
+
+            PendingDeletes.Clear();
+        }
+
         public SearchClient Client(string indexName) => new(
             new Uri("https://test-search.search.windows.net"),
             indexName,
@@ -769,8 +786,17 @@ public sealed partial class Issue3351_DeletedDocumentChunksRemovedTests
                     continue;
                 }
 
-                // Deleting a chunk that is already gone succeeds, as in the real index.
-                Rows.Remove(id);
+                // Deleting a chunk that is already gone succeeds, as in the real index. With DeferDeletes the chunk stays visible to
+                // searches until ApplyPendingDeletes, as the real index shows a delete only after a delay.
+                if (DeferDeletes)
+                {
+                    PendingDeletes.Add(id);
+                }
+                else
+                {
+                    Rows.Remove(id);
+                }
+
                 keys.Add(new JsonObject { ["key"] = id, ["status"] = true, ["statusCode"] = 200 });
             }
 
