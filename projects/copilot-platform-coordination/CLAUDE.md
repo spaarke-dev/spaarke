@@ -34,6 +34,7 @@ Coordination project for every Spaarke artifact in Microsoft 365 Copilot tenants
   - Learn does not document it. The owner has hit it before.
   - So a package tested through Cowork needs a different app id for the admin route. `build_accelerator.py` gives each package a fixed uuid5 id, so admin builds need `--fresh-id` or a different seed.
   - Untested: whether the admin center accepts a skill that ships Python on a fresh id.
+  - An app id first uploaded through the admin center does take version updates there (P1b, 1.7.0 → 1.8.0 on 2026-11-29: "This is a new version of an existing Plugin").
 - Local validation:
   - `atk validate` checks the Teams manifest only, not `agentSkills` or `SKILL.md`.
   - Learn says `wiqd plugin validate --mode deep` runs the full upload rules. It is not installed on this machine (2026-11-27), and installing it is a download that needs the owner's OK.
