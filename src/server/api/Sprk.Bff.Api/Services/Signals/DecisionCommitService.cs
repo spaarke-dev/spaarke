@@ -235,6 +235,10 @@ public static class DecisionCommitReasons
     public const string DismissalReasonUnknown = "ontology.decision.dismissal_reason_unknown";
     public const string DismissalDetailRequired = "ontology.decision.dismissal_detail_required";
     public const string DismissalWithActions = "ontology.decision.dismissal_with_actions";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)): an intake approval item is approved or rejected, never
+    /// dismissed. Refused before any write, so it is never a dismissal and never counts toward suppression (D-11).</summary>
+    public const string DismissalNotAllowed = "ontology.decision.dismissal_not_allowed";
     public const string AlsoResolveNotAllowed = "ontology.decision.also_resolve_not_allowed";
 
     /// <summary>Task 142 fix round 2 (K3): the secure families of the review's items could not be read (a fault or a short answer).
@@ -1391,7 +1395,7 @@ public sealed class DecisionCommitService
             DecisionActionOutcome? refused;
             try
             {
-                refused = await executor.PreflightAsync(Request(http, p, step, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
+                refused = await executor.PreflightAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1400,16 +1404,7 @@ public sealed class DecisionCommitService
             }
 
             if (refused is not null)
-            {
-                return new DecisionCommitResult
-                {
-                    Status = refused.ReasonCode == DecisionActionReasons.NotAuthorized ? DecisionCommitStatus.Forbidden : DecisionCommitStatus.Refused,
-                    ReviewId = reviewId,
-                    ActionCode = step.Def.Code,
-                    ReasonCode = refused.ReasonCode,
-                    Detail = refused.Detail,
-                };
-            }
+                return RefusalResult(reviewId, step.Def.Code, refused);
         }
 
         // ---- (1d') Ontology task 225 (D-212, #2630): the record's privilege flag, derived from the communications the covered Signals are
@@ -1493,7 +1488,7 @@ public sealed class DecisionCommitService
             accessWindow.BeginStep(executor);
             try
             {
-                outcome = await executor.ExecuteAsync(Request(http, p, step, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
+                outcome = await executor.ExecuteAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1510,8 +1505,24 @@ public sealed class DecisionCommitService
             if (outcome.Status != DecisionActionStatus.Done)
             {
                 accessWindow.Close();
+
+                // Task 240: the executor's own re-check refused (a right, a state or a switch changed since the preflight just above, or
+                // the check could not be answered) before anything was written, and no step ran before it. That is the preflight's
+                // refusal arriving late: the same answer, nothing stored, so the review id is free for a fresh attempt (a Failed outcome
+                // here would be stored, and a repeat would only get that failure back). A refusal after an earlier step ran, or one that
+                // names a record, is not this case: it keeps the Failed outcome below. Every executor that writes reports a failed
+                // write as Failed, never Refused, so a Refused first step has written nothing.
+                if (outcome is { Status: DecisionActionStatus.Refused, Written.Count: 0, PossiblyWritten.Count: 0 }
+                    && executed.Count == 1)
+                {
+                    _logger.LogWarning(DecisionCommitEvents.StepFailed, outcome.Fault,
+                        "Decision commit: step {Phase} ({Code}) was refused at execute time for review {ReviewId}: {ReasonCode}. Nothing was written; the review id is free.",
+                        step.Phase, step.Def.Code, reviewId, outcome.ReasonCode);
+                    return RefusalResult(reviewId, step.Def.Code, outcome);
+                }
+
                 var failed = Failure(reviewId, step, outcome, executed, p);
-                _logger.LogError(DecisionCommitEvents.StepFailed,
+                _logger.LogError(DecisionCommitEvents.StepFailed, outcome.Fault,
                     "Decision commit: step {Phase} ({Code}) {Status} for review {ReviewId}: {ReasonCode}. No record written; {Landed} write(s) landed.",
                     step.Phase, step.Def.Code, outcome.Status, reviewId, outcome.ReasonCode, failed.Landed.Count);
                 OntologyWriterTelemetry.RecordFailure("decision_commit_step_failed");
@@ -1690,6 +1701,48 @@ public sealed class DecisionCommitService
         return null;
     }
 
+    /// <summary>
+    /// Task 017 (ontology-r1 condition (c)): the refusal when an Also resolve item is an intake approval, else null. Only an item about a
+    /// service request can be one (the intake approval policy's subject), so only those have their plan read: every other Also resolve item
+    /// is decided exactly as before, with no extra read. A plan that cannot be read or resolved is not taken to be "not intake" (fail closed).
+    /// </summary>
+    private async Task<DecisionCommitResult?> IntakeApprovalAmongAsync(IEnumerable<SignalRow> others, CancellationToken ct)
+    {
+        foreach (var other in others.Where(o => string.Equals(o.SubjectEntity, IntakeApprovalSubject, StringComparison.OrdinalIgnoreCase)))
+        {
+            DecisionPlanResolution otherPlan;
+            try
+            {
+                otherPlan = other.PolicyVersionId is { } otherVersion
+                    ? await _plans.GetAsync(otherVersion, DecisionLane.Decide, ct).ConfigureAwait(false)
+                    : new DecisionPlanResolution(null, DecisionCommitReasons.PlanRefused);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Decision commit: an Also resolve item's plan could not be read ({ExceptionType}); refusing.", ex.GetType().Name);
+                return new DecisionCommitResult
+                {
+                    Status = DecisionCommitStatus.Unavailable,
+                    ReasonCode = DecisionCommitReasons.SignalUnreadable,
+                    Detail = "An item in Also resolve could not be checked right now; nothing was done. Try again shortly.",
+                };
+            }
+
+            if (otherPlan.Plan is not { } p || DecisionActionCatalog.IsIntakeDecisionPlan(p.Actions.Select(a => a.Code)))
+                return new DecisionCommitResult
+                {
+                    Status = DecisionCommitStatus.Refused,
+                    ReasonCode = DecisionCommitReasons.AlsoResolveNotAllowed,
+                    Detail = "An intake approval or triage item is decided on its own; remove it from Also resolve.",
+                };
+        }
+
+        return null;
+    }
+
+    /// <summary>The intake approval policy's subject table (task 017).</summary>
+    private const string IntakeApprovalSubject = "sprk_servicerequest";
+
     private async Task<(DecisionCommitResult? Refusal, Prepared? Ready)> PrepareAsync(
         DecisionReview review, IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, SignalAccessDecision> access,
         DateTimeOffset reviewStart, DateTimeOffset? clearedSince, Guid? linkedRecord, bool createBudgetLanded, bool resumed, CancellationToken ct)
@@ -1729,6 +1782,14 @@ public sealed class DecisionCommitService
         var resolution = await _plans.GetAsync(versionId, lane, ct).ConfigureAwait(false);
         if (resolution.Plan is not { } plan)
             return No(DecisionCommitReasons.PlanRefused, "This item's decision plan does not resolve against the action catalog.");
+
+        // spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)), task 016: an intake decision item (its plan offers approve-intake,
+        // reject-intake or complete-triage) is decided on its own: it resolves no other item, and no other decision resolves it. Both before any write.
+        var intakeApproval = DecisionActionCatalog.IsIntakeDecisionPlan(plan.Actions.Select(a => a.Code));
+        if (rows.Count > 1 && intakeApproval)
+            return No(DecisionCommitReasons.AlsoResolveNotAllowed, "An intake approval or triage item is decided on its own; it cannot resolve other items.");
+        if (rows.Count > 1 && await IntakeApprovalAmongAsync(rows.Skip(1), ct).ConfigureAwait(false) is { } intakeRefusal)
+            return (intakeRefusal, null);
 
         var given = review.Actions ?? [];
 
@@ -1862,6 +1923,10 @@ public sealed class DecisionCommitService
         Resolution outcome;
         if (taken.Count == 0 && next.Count == 0)
         {
+            // Task 017 (ontology-r1 condition (c)): an intake approval is approved or rejected, never dismissed (and so never counted
+            // toward suppression, D-11).
+            if (intakeApproval)
+                return No(DecisionCommitReasons.DismissalNotAllowed, "An intake approval or triage item cannot be dismissed; take one of its actions.");
             if (review.Dismissal is not { Code: { Length: > 0 } code } dismissal)
                 return No(DecisionCommitReasons.DismissalReasonRequired, "Taking nothing is a dismissal, and a dismissal needs a reason.");
             var reason = DecisionActionCatalog.DismissalReasons(lane).FirstOrDefault(r => r.Code == code);
@@ -2406,14 +2471,16 @@ public sealed class DecisionCommitService
 
     // ── Steps and the record ─────────────────────────────────────────────────────────────────────────────────────────
 
-    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, IReadOnlyList<DecisionRecordRef>? landed = null) =>
+    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, Guid reviewId, IReadOnlyList<DecisionRecordRef>? landed = null) =>
         new(http,
             p.Primary.Id,
             p.Primary.SubjectEntity is { Length: > 0 } entity && p.Primary.SubjectId is { } id ? new DecisionRecordRef(entity, id) : null,
             p.Core,
             p.MatterId,
             step.Values,
-            landed);
+            landed,
+            // spaarke-intake-pipeline-r1 task 016 review: the review's identity, so complete-triage can tell a retry of its own step.
+            reviewId);
 
     /// <summary>Step status for an inquiry the person chose to record without sending (D-223). Carried forward like Done.</summary>
     internal const string NotSentByChoiceStatus = "NotSentByChoice";
@@ -2776,6 +2843,27 @@ public sealed class DecisionCommitService
         static object? Canonical(IReadOnlyDictionary<string, JsonElement>? values) =>
             values?.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => new[] { v.Key, v.Value.GetRawText() }).ToArray();
     }
+
+    /// <summary>
+    /// The result of an executor's refusal, nothing written: the ONE mapping of its reason to a status, used when the preflight refuses
+    /// and (task 240) when the executor's own re-check refuses at execute time before anything landed. NotAuthorized is 403; the
+    /// action's kill switch (task 017, ADR-032) or a check that could not be answered (<see cref="DecisionCommitReasons.StepFailed"/>,
+    /// the code a faulted preflight already answers with) is 503, never a "no"; any other refusal is 422.
+    /// </summary>
+    private static DecisionCommitResult RefusalResult(Guid reviewId, string actionCode, DecisionActionOutcome refused) =>
+        new()
+        {
+            Status = refused.ReasonCode switch
+            {
+                DecisionActionReasons.NotAuthorized => DecisionCommitStatus.Forbidden,
+                DecisionActionReasons.Disabled or DecisionCommitReasons.StepFailed => DecisionCommitStatus.Unavailable,
+                _ => DecisionCommitStatus.Refused,
+            },
+            ReviewId = reviewId,
+            ActionCode = actionCode,
+            ReasonCode = refused.ReasonCode,
+            Detail = refused.Detail,
+        };
 
     private static DecisionCommitResult Refused(Guid reviewId, string reason, string detail, string? action = null) =>
         new() { Status = DecisionCommitStatus.Refused, ReviewId = reviewId, ReasonCode = reason, Detail = detail, ActionCode = action };

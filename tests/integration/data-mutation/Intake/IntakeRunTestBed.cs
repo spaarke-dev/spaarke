@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -19,6 +20,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 
@@ -51,11 +53,29 @@ internal sealed class IntakeRunTestBed
     public RecordingDoor Door { get; } = new(IntakeChannels.FrontDoor);
     public List<JobContract> Enqueued { get; } = new();
 
+    /// <summary>The job queue boundary (task 017): every job submitted is recorded in <see cref="Enqueued"/>.</summary>
+    public Mock<JobSubmissionService> Jobs { get; } = new(MockBehavior.Loose,
+        Microsoft.Extensions.Options.Options.Create(new ServiceBusOptions { QueueName = "sdap-jobs" }),
+        NullLogger<JobSubmissionService>.Instance,
+        new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+
+    /// <summary>The Signal trigger enqueue (task 017): every trigger the run raised, in order.</summary>
+    public List<(SignalTriggerKind Kind, string Entity, Guid SubjectId, Guid SourceId)> Triggers { get; } = new();
+    public Mock<SignalEvaluationTrigger> Signals { get; }
+
     public int ClassifyCalls;
     public int TextReads;
 
     public IntakeRunTestBed(int requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
     {
+        Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, CancellationToken _) => { lock (Enqueued) { Enqueued.Add(job); } })
+            .Returns(Task.CompletedTask);
+        Signals = new Mock<SignalEvaluationTrigger>(MockBehavior.Loose, Jobs.Object, NullLogger<SignalEvaluationTrigger>.Instance);
+        Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) => { lock (Triggers) { Triggers.Add((kind, entity, subject, source)); } })
+            .ReturnsAsync(true);
+
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {
             [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
@@ -103,7 +123,7 @@ internal sealed class IntakeRunTestBed
         Reasoning = SecretReasoning,
     };
 
-    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Time, Logs.CreateLogger<IntakeRunStore>());
+    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Time, Logs.CreateLogger<IntakeRunStore>());
 
     /// <summary>Creates the run as a door does, through the production create (deterministic id, lookups as references).</summary>
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
@@ -125,6 +145,7 @@ internal sealed class IntakeRunTestBed
             TextReader.Object,
             [Door],
             Options,
+            Signals.Object,
             Time,
             Logs.CreateLogger<IntakeRunJobHandler>());
     }
@@ -316,10 +337,19 @@ internal sealed class InMemoryDataverse
                     Writes.Add(new WriteRecord(entity.LogicalName, entity.Id, entity.Attributes.ToDictionary(a => a.Key, a => (object?)a.Value)));
                     var row = Copy(entity);
                     row["versionnumber"] = ++_version;
+                    if (!row.Contains("createdon"))
+                    {
+                        row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
                     _rows[(entity.LogicalName, entity.Id)] = row;
                     return entity.Id;
                 }
             });
+
+        // Task 023: the run list. Equal conditions on one level, order expressions and a page, which is all the admin list asks.
+        Mock.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => Query(query));
 
         Mock.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
@@ -334,7 +364,122 @@ internal sealed class InMemoryDataverse
                 Apply(table, id, version, fields);
                 return Task.CompletedTask;
             });
+
+        // Task 017: a transaction of conditional updates, all or nothing. Every version is compared before anything is applied; a mismatch
+        // throws as production does (DataverseTransactionException over the ConcurrencyVersionMismatch fault, naming the request's index).
+        Mock.Setup(s => s.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    if (TransactionFault is { } fault && fault() is { } thrown)
+                    {
+                        throw thrown;
+                    }
+
+                    var updates = requests.Select(r => (Microsoft.Xrm.Sdk.Messages.UpdateRequest)r).ToList();
+                    for (var index = 0; index < updates.Count; index++)
+                    {
+                        var target = updates[index].Target;
+                        if (!_rows.TryGetValue((target.LogicalName, target.Id), out var row))
+                        {
+                            throw new DataverseTransactionException("row missing", index, false,
+                                new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 }, "does not exist"));
+                        }
+
+                        if (updates[index].ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                            && target.RowVersion != Convert.ToString(row["versionnumber"]))
+                        {
+                            throw new DataverseTransactionException("version mismatch", index, false,
+                                new FaultException<OrganizationServiceFault>(
+                                    new OrganizationServiceFault { ErrorCode = DataverseServiceClientImpl.ConcurrencyVersionMismatch }, "version mismatch"));
+                        }
+                    }
+
+                    Transactions.Add(updates.Select(u => (u.Target.LogicalName, u.Target.Id)).ToList());
+                    foreach (var update in updates)
+                    {
+                        Apply(update.Target.LogicalName, update.Target.Id, expectedVersion: null,
+                            update.Target.Attributes.ToDictionary(a => a.Key, a => a.Value ?? (object)DBNull.Value));
+                    }
+
+                    // Task 016 review: the transaction committed, then the answer was lost (a timeout after the commit).
+                    if (TransactionFaultAfterCommit is { } late && late() is { } lost)
+                    {
+                        throw lost;
+                    }
+                }
+
+                return Task.CompletedTask;
+            });
     }
+
+    private EntityCollection Query(QueryExpression query)
+    {
+        lock (_gate)
+        {
+            var rows = _rows.Where(r => r.Key.Item1 == query.EntityName).Select(r =>
+            {
+                var copy = Copy(r.Value);
+                copy.RowVersion = Convert.ToString(r.Value["versionnumber"]);
+                return copy;
+            }).ToList();
+
+            foreach (var condition in query.Criteria.Conditions)
+            {
+                if (condition.Operator != ConditionOperator.Equal)
+                {
+                    throw new NotSupportedException($"The in-memory Dataverse answers Equal conditions only, not {condition.Operator}.");
+                }
+
+                rows = rows.Where(row => Matches(row, condition.AttributeName, condition.Values[0])).ToList();
+            }
+
+            IOrderedEnumerable<Entity>? ordered = null;
+            foreach (var order in query.Orders)
+            {
+                object? Key(Entity row) => order.AttributeName == query.EntityName + "id" ? row.Id : row.Contains(order.AttributeName) ? row[order.AttributeName] : null;
+                ordered = ordered is null
+                    ? order.OrderType == OrderType.Descending ? rows.OrderByDescending(Key) : rows.OrderBy(Key)
+                    : order.OrderType == OrderType.Descending ? ordered.ThenByDescending(Key) : ordered.ThenBy(Key);
+            }
+
+            var sorted = (ordered ?? rows.OrderBy(_ => 0)).ToList();
+            var collection = new EntityCollection();
+            if (query.PageInfo is { Count: > 0 } paging)
+            {
+                var page = Math.Max(paging.PageNumber, 1);
+                collection.Entities.AddRange(sorted.Skip((page - 1) * paging.Count).Take(paging.Count));
+                collection.MoreRecords = sorted.Count > page * paging.Count;
+            }
+            else
+            {
+                collection.Entities.AddRange(sorted);
+            }
+
+            return collection;
+        }
+    }
+
+    private static bool Matches(Entity row, string attribute, object? expected)
+    {
+        if (!row.Contains(attribute))
+        {
+            return false;
+        }
+
+        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute];
+        return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
+    }
+
+    /// <summary>Every transaction applied, as the (table, id) of each row it wrote, in order.</summary>
+    public List<IReadOnlyList<(string Table, Guid Id)>> Transactions { get; } = new();
+
+    /// <summary>When set and it returns an exception, the next transaction throws it and applies nothing (a fault, or a timeout).</summary>
+    public Func<Exception?>? TransactionFault { get; set; }
+
+    /// <summary>When set and it returns an exception, the next transaction is APPLIED and then throws it (a timeout after the commit).</summary>
+    public Func<Exception?>? TransactionFaultAfterCommit { get; set; }
 
     /// <summary>Arms a crash: the first run write that turns <paramref name="condition"/> true is applied, then throws.</summary>
     public void CrashAfter(Func<IntakeRunState, bool> condition) => _crash = condition;

@@ -67,6 +67,7 @@ import {
   type SendEmailRelatedRecordInput,
 } from './services/sendEmailService';
 import { fileNameFromWebUrl } from './services/quickSaveHelpers';
+import type { SavedAttachmentCounts } from './services/savedEmailAttachments';
 import { canOpenSpaarkeRecords } from './services/openRecordLauncher';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { describeFetchFailure, describeStartupFailure, type StartupFailure } from './utils/errorMessages';
@@ -328,6 +329,11 @@ export const App: React.FC<AppProps> = ({
   const [unsavedEmailSavedAttachmentNames, setUnsavedEmailSavedAttachmentNames] = useState<string[] | undefined>(
     undefined
   );
+  // Task 145: the per-name counts of those attachments (two same-name attachments are told apart by count). Undefined = the
+  // server sent none: the marks stay by name.
+  const [unsavedEmailSavedAttachmentCounts, setUnsavedEmailSavedAttachmentCounts] = useState<
+    SavedAttachmentCounts | undefined
+  >(undefined);
   const [documentIdentity, setDocumentIdentity] = useState<DocumentIdentityState | undefined>(() => {
     try {
       const capabilities = hostAdapter.getCapabilities();
@@ -530,12 +536,15 @@ export const App: React.FC<AppProps> = ({
     setDocumentIdentity('checking');
     // Task 143: no claim while the lookup runs; a failed lookup leaves none (task 141's "not determined").
     setUnsavedEmailSavedAttachmentNames(undefined);
+    setUnsavedEmailSavedAttachmentCounts(undefined);
     let outcome: DocumentIdentityOutcome | null = null;
     let standaloneNames: string[] | undefined;
+    let standaloneCounts: SavedAttachmentCounts | undefined;
     try {
       const keys = hostAdapter.getEmailIdentityKeys ? await hostAdapter.getEmailIdentityKeys() : null;
-      outcome = await resolveEmailIdentity(keys, names => {
+      outcome = await resolveEmailIdentity(keys, (names, counts) => {
         standaloneNames = names;
+        standaloneCounts = counts;
       });
     } catch (err) {
       console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
@@ -546,6 +555,7 @@ export const App: React.FC<AppProps> = ({
     const settled = outcome;
     setDocumentIdentity(settled ?? undefined);
     setUnsavedEmailSavedAttachmentNames(settled ? undefined : standaloneNames);
+    setUnsavedEmailSavedAttachmentCounts(settled ? undefined : standaloneCounts);
     if (settled) {
       setSavedContext(prev => applyDocumentIdentityOutcome(prev, settled, toFriendlyRegardingType));
     }
@@ -1165,6 +1175,9 @@ export const App: React.FC<AppProps> = ({
             {...(documentIdentity !== undefined ? { documentIdentity } : {})}
             {...(unsavedEmailSavedAttachmentNames !== undefined
               ? { standaloneSavedAttachmentNames: unsavedEmailSavedAttachmentNames }
+              : {})}
+            {...(unsavedEmailSavedAttachmentCounts !== undefined
+              ? { standaloneSavedAttachmentCounts: unsavedEmailSavedAttachmentCounts }
               : {})}
             onRetryDocumentIdentity={retryDocumentIdentity}
             onDocumentFiled={handleDocumentFiled}

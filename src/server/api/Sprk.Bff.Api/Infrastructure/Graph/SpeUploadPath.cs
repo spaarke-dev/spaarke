@@ -87,6 +87,44 @@ public static class SpeUploadPath
     }
 
     /// <summary>
+    /// THE rule that keeps several files stored under one owner id (<c>{ownerId:N}_{name}</c>) apart when their names repeat:
+    /// <paramref name="safeName"/> itself when it is not in <paramref name="used"/> yet, else the first free
+    /// <c>"{stem} (n){extension}"</c> for n = 2, 3, …. Records the name it returns in <paramref name="used"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>Moved here from <c>CommunicationService</c>'s outbound archive (spaarkeai-word-add-in-r1 task 145), so the
+    /// outbound archive, the inbound mailbox capture and the Office email save use ONE rule rather than three.
+    /// <c>UploadSmallAsync</c> is a path-keyed PUT that replaces silently, so two attachments of one email that share a name
+    /// must not share a path.</para>
+    /// <para>A name that occurs once gets no suffix, so its stored path is exactly the path it had before this rule. The
+    /// suffix depends only on the order the names are recorded in, so a caller that records the same names in the same
+    /// order (a retry) gets the same names back. Pass a set built with <see cref="StringComparer.OrdinalIgnoreCase"/>: SPE
+    /// paths are case-insensitive.</para>
+    /// </remarks>
+    /// <param name="safeName">A name ALREADY sanitized by <see cref="SanitizeFileName"/> at the call site (the flat-upload-path
+    /// guard reads the sanitizer there). The suffix adds no separator, so the result stays one flat segment.</param>
+    /// <param name="used">The names already taken under the same owner id.</param>
+    public static string UniqueFileName(string safeName, ISet<string> used)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        if (used.Add(safeName))
+        {
+            return safeName;
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(safeName);
+        var extension = Path.GetExtension(safeName);
+        for (var n = 2; ; n++)
+        {
+            var candidate = $"{stem} ({n}){extension}";
+            if (used.Add(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    /// <summary>
     /// True when <paramref name="segment"/> is usable as ONE segment of an SPE path: non-blank, not a
     /// relative-navigation token, and free of every character that is invalid in a name.
     /// </summary>

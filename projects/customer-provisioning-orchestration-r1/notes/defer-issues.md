@@ -10,6 +10,443 @@
 
 ## Open (in priority order)
 
+### ISS-049 — BFF unit-test shard api-insights-integration stalls and is cancelled at 40 min
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-26 |
+| **Source** | Demo W1/W2/W4 PRs #3244 (twice), #3251, #3252 and branch `work/spaarke-intake-pipeline-r1`: the Tier 2 shard was cancelled at its 40-minute limit; master passed the same shard at 15:15Z in about 27 min |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3255 |
+
+**Description**
+
+`Full Unit Tests (Debug) / api-insights-integration` stops logging inside `Sprk.Bff.Api.Tests`. In job 140004277263 the last
+output is at 15:33:29Z (two skipped `Integration.CommunicationIntegrationTests`), and nothing more appears until the
+cancellation at 16:07:03Z. None of these PRs changes BFF code. Concrete failure: a cancelled check is not green, so it
+blocks the "every check terminal and green" merge rule, and each rerun costs another 40 minutes.
+
+**Entry-points**
+
+- `.github/workflows/ci-tier2-advisory.yml` ~L270-L285 (shard filter, `timeout-minutes: 40`)
+- `tests/unit/Sprk.Bff.Api.Tests/Integration/`
+- `gh api repos/spaarke-dev/spaarke/actions/jobs/140004277263/logs`
+
+**Suggested fix**
+
+Run the shard with `--blame-hang --blame-hang-timeout 10m` to name the test that hangs, then add a timeout to it or
+fix the starvation.
+
+**Estimated effort**: unknown; needs a spike
+**Blockers**: none
+**Related**: the BFF test project belongs to no single project; hand this off once an owner accepts it
+
+---
+
+### ISS-048 — H13 fails a run on one Cost Management 429 instead of retrying
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-26 |
+| **Source** | ACME upgrade run `7a7cbda1-325e-4cad-a1a5-351bb866d414`: all handlers before H13 completed; H13 failed 05:51:52Z with `h13-cost-query-infra-fault` on a single HTTP 429 from Azure Cost Management. Recurred on ACME run `fe9ec82b-1b7c-4fdc-9a65-f02de36064cd` (2026-11-27 15:00:44Z), again resumed once with the owner's OK: 2 of 2 recent runs |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3222 |
+
+**Description**
+
+H13's cost-envelope check (`ArmCostEnvelopeChecker`) makes one Cost Management query and classifies any failure, a 429
+included, as `h13-cost-query-infra-fault` (Resumable) on the first attempt. Cost Management throttles hard per tenant
+and per scope, so a 429 is an expected transient answer. H10 already retries 429/5xx with bounded backoff
+(`H10Propagation`); H13's cost query does not. Concrete failure: run 7a7cbda1 needs a manual `POST /resume` to finish,
+for a fault that waiting a minute would have cleared.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/E2EAcceptance/ArmCostEnvelopeChecker.cs`
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/E2EAcceptance/H13E2EAcceptanceGateHandler.cs` ~L505-L545
+- Reference: `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/H10Propagation.cs`
+
+**Suggested fix**
+
+Bounded retry on 429/5xx honouring Retry-After (capped) before classifying the infra fault. Tests: 429 then 200 passes;
+429 throughout still fails Resumable.
+
+**Estimated effort**: 2-4 hours
+**Blockers**: none
+**Related**: T186 audit retry pattern (H10)
+
+---
+
+### ISS-047 — Skill Step 1f sets a stamp's registry Environment Type from the control-plane tier, not the customer
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round (must land before any `demo` control-plane tier gets a registry) |
+| **Filed** | 2026-11-26 |
+| **Source** | Review pass 1 of `work/demo-operator-tools-client` (commit `dc8c521f89`); lesson L15 (ACME run b6941254) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3216 |
+
+**Description**
+
+`/provision-environment` Step 1f writes `sprk_environmenttype` from `$environment`, which is `intake.controlPlaneEnv`
+(the L2 tier: dev/demo/prod), through `@{ 'dev' = 0; 'demo' = 1; ... 'prod' = 6 }`. Every stamp created through the
+dev control plane is therefore recorded as Development, and every stamp created through a future `demo` tier would be
+recorded as Demo, real customers included. Since demo plan decision 1, H3 pre-authorizes the "Spaarke Operator Tools
+(Demo)" client on any stamp whose row is an active Demo, so this column is now an input to which clients a customer BFF
+accepts. The demo data loader's guard also reads it. Not reachable today: only the dev tier has a registry
+(`scripts/provisioning-prereqs/spaarke-constants.yaml` `registryDvUrl`).
+
+**Entry-points**
+
+- `.claude/skills/provision-environment/SKILL.md:1223-1225` (MCP path) and `:1267` (pac fallback)
+- `.claude/skills/provision-environment/SKILL.md:607` (`$environment = $intake.controlPlaneEnv`)
+- `scripts/provisioning-prereqs/intake.schema.json` (no customer environment-type field today)
+
+**Suggested fix**: take the type from a new intake field (closed set, default Production for a customer stamp) and
+never from the tier; leave an existing row's type unchanged on an upgrade run. Check the restructured skill (DRAFT PR
+#2536) for the same mapping.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: lesson L15; demo environment plan decision 1; ISS-046 (no); H3 `DemoPreAuthorizedClientAppIds`
+
+---
+
+### ISS-046 — Provisioning does not yet deploy the intake engine that customer.bicep can now create
+
+| Field | Value |
+|---|---|
+| **Status** | Open, accepted from spaarke-intake-pipeline-r1 2026-11-26. Unblocked 2026-11-28: its Phase 0 Bicep is on master (`a7712744d4`, PR #3253; `intake-engine-job.bicep`, `intake-staging-storage.bicep`). Not started; the ACR grant still needs the owner's OK |
+| **Urgency** | next-round (no stamp can use the intake pipeline until it lands) |
+| **Filed** | 2026-11-26 (by spaarke-intake-pipeline-r1; handed to this project) |
+| **Source** | intake-pipeline-r1 message 2026-11-26; `infrastructure/bicep/modules/intake-engine-job.bicep` on `work/spaarke-intake-pipeline-r1` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3210 |
+
+**Description**
+
+`customer.bicep` gains an opt-in `deployIntakeEngine`: a Container Apps environment and a Service Bus-triggered Job that
+runs as its own identity (`mi-spaarke-{customerId}-{env}-intake-engine`). That identity has only queue, staging-blob and
+AcrPull grants. Provisioning forwards none of the inputs, carries none of the outputs, and sets no BFF setting, so the
+BFF's completion consumer never starts on a stamp.
+
+**Entry-points**
+
+- H2a `Handlers/BicepInfraDeploy/ArmDeploymentRunner.cs` `BuildParametersPayload` (forward only when on) and `MapOutputs`. The new outputs stay out of `RequiredOutputNames`.
+- `IntakeParameterCatalog` + `scripts/provisioning-prereqs/intake.schema.json`: a new boolean switch (working name `intakeEngineEnabled`). The image and the registry login server come from L2-owned options, never from the run.
+- H4b `Handlers/BulkAppSettings/PerEnvSourceCatalog.cs` + per-env manifest: `ServiceBus__IntakeEngineCompletionQueueName`, `required: false`, both slots.
+- `Handlers/SubscriptionReadiness/SubscriptionReadinessOptions.cs`: add `Microsoft.App`.
+- H13: prove the engine identity holds exactly its four grants; keyless check with the engine on; T229 cost envelope.
+- AcrPull for the engine identity on the platform ACR. L2 has no rights there today (Owner on customer subscriptions only). Agreed with intake-pipeline-r1 2026-11-26: L2 gets **Role Based Access Control Administrator on the platform ACR, conditioned to AcrPull assignments only**. Per-stamp `acr import` was rejected (it needs a grant on the source registry too, plus a registry per stamp). The grant is a live change that needs the owner's OK; not requested yet.
+- Three-step flow (Container Apps validates the image pull whenever the image is set, Job create included): (1) H2a with `deployIntakeEngine=true` and no image creates the identity, queues, Container Apps environment, staging and RBAC; (2) L2 grants AcrPull on the platform ACR to output `intakeEngineIdentityObjectId`; (3) deploy again with `intakeEngineImage` set, which creates the Job (and output `intakeEngineJobName`). Step 3 is an H2a re-run or a separate step (our choice).
+- Image source: `build-intake-engine-image.yml` publishes like `publish-bff-artifact.yml` to `provisioning-artifacts`: `intake-engine/latest.json` (+ versioned and `latest.previous.json`), shape `{schemaVersion:1, image:"{loginServer}/sprk-intake-engine@sha256:{digest}", digest, repository, buildId, tags, sha}`. Pass the digest-pinned `image`, never a tag; reuse `ArtifactManifestVerifier` with the new blob name. Not yet run for real (Dockerfile lands with their task 001).
+
+**Suggested fix**: as above. Model 2 (registry import into the stamp) is out of scope for r1 (plan D3), agreed with the peer.
+
+**Estimated effort**: 2–3 days, plus the owner decision on the L2 ACR grant
+**Blockers**: intake-pipeline-r1 Phase 0/1 merged (their branch `099241d2a2` has the optional-image change); the owner's OK for the constrained L2 grant on the platform ACR
+**Related**: spaarke-intake-pipeline-r1; ADR-028 (zero-secret); T228; T229
+
+---
+
+### ISS-045 — Stamps lack the grid configurations, workspace layouts and playbook that product code hard-codes by dev id
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round (external widgets fail closed on every stamp) |
+| **Filed** | 2026-11-25 |
+| **Source** | ISS-041 classification (PR #3188): `notes/iss-041-reference-row-classification.md` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3189 |
+
+**Description**
+
+The widened guard shows three groups of hard-coded dev ids that no provisioning step seeds: 17 `sprk_gridconfiguration` rows
+(External Access SPA widgets; `ExternalAccessModule` uses six as its external-widget allow-list, so widgets are refused on a stamp;
+`GridOverviewHandler` names eight in a model-facing tool description), 2 `sprk_workspacelayout` ids passed by `surfaceLaunchRegistry.ts`
+(the H12b layout seeder generates fresh ids per stamp), and 1 `sprk_analysisplaybook` id used by `DocumentEmailWizard.tsx` (also in the
+checked-in SemanticSearchControl PCF `bundle.js`).
+
+**Entry-points**
+
+- `tests/Spaarke.ArchTests/ReferenceRowIdLiteral.baseline.txt` (ISS-041 section)
+- `src/client/external-spa/src/widgets/*Widget.tsx`, `ExternalAccessModule`, `GridOverviewHandler`, `surfaceLaunchRegistry.ts`, `DocumentEmailWizard.tsx`
+
+**Suggested fix**
+
+Seed the 17 grid configurations with their dev ids in H12b (fixed ids supported; deletes 40 baseline lines); seed layouts with fixed ids or
+look them up by name; resolve the playbook by code / alternate key and rebuild the PCF.
+
+**Estimated effort**: 1–2 days
+**Blockers**: PR #3188 first
+**Related**: ISS-039 #3075, ISS-041 #3090
+
+---
+
+### ISS-044 — PRQ-C-03 ownership check fails on Windows (`curl -o /dev/null` under `MSYS_NO_PATHCONV`)
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed — PR #3187 merged `178fa6d08d` (2026-11-26; issue closed; Pester 91/0, live ACME check OWNED ×4) |
+| **Urgency** | next-round (every upgrade run from a Windows operator machine) |
+| **Filed** | 2026-11-25 |
+| **Source** | ACME upgrade run `85561c4a` prechecks (Step 1e-ter), 2026-11-25 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3183 |
+
+**Description**
+
+PRQ-C-03 (`scripts/provisioning-prereqs/prereqs.yaml:827`) checks whether an unavailable global name already belongs to the stamp with `curl -sS -o /dev/null -D - ...`. The skill runs recipes in Git Bash with `MSYS_NO_PATHCONV=1` (Step 0.5b), so `/dev/null` reaches the native `curl.exe` as a literal path it cannot write: curl exits 23 and the recipe reports each owned name as `UNAVAILABLE ... ownership GET ... failed (curl)`. The ISS-030 fix (PR #3015) therefore never takes effect on Windows. On the 2026-11-25 ACME run all three names (`sprkacmeprodsa`, `sprk-acme-prod-docintel`, `sprk-acme-prod-contentsafety`) were confirmed by hand in `rg-spaarke-acme-prod`.
+
+**Entry-points**
+
+- `scripts/provisioning-prereqs/prereqs.yaml:827`
+- `.claude/skills/provision-environment/SKILL.md` Step 0.5b (`$env:MSYS_NO_PATHCONV = '1'`)
+- Other `/dev/null` uses in the manifest are bash redirects and are not affected.
+
+**Suggested fix** (if known)
+
+Write the body to a `mktemp` file (removed afterwards) instead of passing `/dev/null` to a native exe; add a validate.ps1 lint for `-o /dev/null` in recipes.
+
+**Estimated effort**: 1 hour
+**Blockers**: none
+**Related**: ISS-030 (#2925, PR #3015)
+
+---
+
+### ISS-043 — Users cannot set a contact's Contact Type (no role holds AppendTo on `sprk_contacttype_ref`)
+
+| Field | Value |
+|---|---|
+| **Status** | Done — PR #3169 (`cb3c37def0`, 2026-11-25; owner ruling "Yes, include it"); applied on spaarkedev1; ships in SpaarkeMaster 1.3.3.0 |
+| **Urgency** | next-round (before the demo uses typed contacts interactively) |
+| **Filed** | 2026-11-25 |
+| **Source** | PR #3108 (data plan D4) implementation; confirmed on master role XML 2026-11-25 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3109 |
+
+**Description**
+
+Spaarke Basic and Core User hold only Read (Global) on `sprk_contacttype_ref`; Office Add In User holds nothing. `contact`
+and `sprk_contactorganization` look it up, and setting a lookup needs AppendTo on the target, so a user setting Contact
+Type is refused. Gap G17 fixed the same for `sprk_agreementtype`, `sprk_organizationtype_ref`, `sprk_documenttype_ref`.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Core User.xml` (search `sprk_ContactType_Ref`)
+- `config/feature-role-privileges.json` (G17 entries)
+
+**Suggested fix**
+
+Core User gets `prvAppendTosprk_ContactType_Ref` at Global (as G17); Basic User stays read-only. Same release as ISS-042.
+
+**Estimated effort**: 1 h + the release
+**Blockers**: owner ruling
+**Related**: PR #3108, ISS-042 #3105, G17
+
+---
+
+### ISS-042 — Stamp users cannot read seeded event types (user-owned table, Deep read)
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress — owner ruled Global read 2026-11-25; implementer PR pending |
+| **Urgency** | now (blocks the event-type picker on every stamp once ISS-039 seeds rows) |
+| **Filed** | 2026-11-25 |
+| **Source** | Adversarial review of PR #3088; confirmed read-only on ACME 2026-11-25 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3105 |
+
+**Description**
+
+`sprk_eventtype_ref` is user-owned; Spaarke Basic, Core and Office Add In User read it at Deep. Rows seeded by H12b are
+owned by the control-plane app user (`sprk-controlplane-dev-uami`), which on ACME sits in the root unit `spaarkedemo`;
+ACME's licensed users sit in the child unit "ACME Corporation". Deep never reaches a parent unit, so the Create Event
+wizard's event-type picker comes back empty with no error. Record types, agreement types and triage categories are
+org-owned and read at Global, so they are unaffected.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke {Basic,Core,Office Add In} User.xml` (`prvReadsprk_EventType_Ref`)
+- `config/feature-role-privileges.json`, `config/core-user-wizard-linking-role.json`
+
+**Fix (owner ruling 2026-11-25)**
+
+Raise the read to Global on the three roles (precedent #2474). Ships in the next SpaarkeMaster release; dev gets it via
+`Set-FeatureRolePrivileges.ps1 -Gap ISS-042` before the next export (owner OK); a stamp gets it at its next upgrade run
+(Remove-EbillingRateCardCoreLookups.ps1 report mode first, past 1.3.2.1).
+
+**Estimated effort**: 1–2 h code + the release
+**Blockers**: next SpaarkeMaster release
+**Related**: ISS-039 #3075, PR #3088, #2474, #2401
+
+---
+
+### ISS-040 — EventsPage config names a "Communication" event type id that exists on no environment
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-24 |
+| **Source** | PR #3088 (ISS-039 D1+D2): the export of dev's `sprk_eventtype_ref` has no row with this id |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3089 |
+
+**Description**
+
+`src/solutions/EventsPage/src/config/eventConfig.ts` lists "Communication" with id `348f8195-99ff-f011-8406-7c1e525abd8b`.
+Dev has no such row; it has Email, Phone Call, Teams Message, Text Message and Postal Mail instead. On every environment
+that entry matches nothing, so it is dead configuration. PR #3088's ArchTest baselines the id.
+
+**Entry-points**
+
+- `src/solutions/EventsPage/src/config/eventConfig.ts` (search `348f8195`)
+- `tests/Spaarke.ArchTests/ReferenceRowIdLiteral.baseline.txt`
+
+**Suggested fix**
+
+Owner decision: retire the entry (and map the five communication types), or add the row on dev, re-export with
+`scripts/seed-data/reference/Export-ReferenceData.ps1`, and drop the baseline line.
+
+**Estimated effort**: 1–2 h after the decision
+**Blockers**: owner decision
+**Related**: ISS-039 #3075, PR #3088
+
+---
+
+### ISS-041 — 86 hard-coded dev row ids outside the seeded set are invisible to the reference-row guard
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed — PR #3188 merged `c3a42ad85a` (2026-11-25; guard widened, 35 ids baselined with table; ArchTests 2833/0); stamp-breaking ids → ISS-045 #3189 |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-24 |
+| **Source** | PR #3088 (ISS-039 D1+D2): widening the guard's pattern from `-f011-8406-` to `-f011-`/`-f111-` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3090 |
+
+**Description**
+
+The guard added by PR #3088 sees only the `-f011-8406-` id shape. A wider pattern finds 86 distinct row-id literals in
+product code that no provisioning step seeds, e.g. the External Access SPA widgets' grid-configuration ids
+(`3af4102c-1092-f111-…`). On a stamp the feature reading each one finds no row.
+
+**Entry-points**
+
+- `git grep -nE "[0-9a-f]{8}-[0-9a-f]{4}-f[01]11-[0-9a-f]{4}-[0-9a-f]{12}" -- src/server src/solutions src/client`
+- `tests/Spaarke.ArchTests/ReferenceRowIdLiteralGuardTests.cs`
+
+**Suggested fix**
+
+Classify the ids by table: product configuration → seed file (ISS-039 pattern) or name/alternate-key lookup; solution
+components → allow-list; the rest are bugs. Then widen the pattern with a ratchet baseline.
+
+**Estimated effort**: 1–2 days
+**Blockers**: none
+**Related**: ISS-039 #3075, PR #3088, `notes/data-setup-plan.md`
+
+---
+
+### ISS-039 — New stamps get no product-configuration reference rows, while product code hard-codes dev event-type row ids
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress — PR #3088 (D1+D2: seed files, H12b seeder, ArchTest guard) open, in review 2026-11-24; ACME gets the rows only at the D7 live run. `KNW-011`/`KNW-012` knowledge-pack refs in `sprk_agreementtype` resolve only once L56 seeds knowledge |
+| **Urgency** | now (ACME, the demo stamp, has no event types; Events page, Daily Briefing and Portfolio depend on them) |
+| **Filed** | 2026-11-24 |
+| **Source** | Data-setup review 2026-11-24 (read-only row counts, spaarkedev1 vs spaarke-acme); plan `notes/data-setup-plan.md` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3075 |
+
+**Description**
+
+Provisioning seeds `sprk_recordtype_ref` (H12b, 14 rows) and the AI type lookups (H12a), but no other reference table.
+Three tables are product configuration, not customer taxonomy: `sprk_eventtype_ref` (17 rows on dev: per-type field
+configuration JSON, side-pane form id, colour, due-date rules), `sprk_agreementtype` (10: AI classification cues,
+confidence thresholds, knowledge-pack refs) and `sprk_triagecategory` (10: classifier guidance, priority weights). ACME
+has 0 rows in each (read 2026-11-24). Product code also hard-codes dev row ids of `sprk_eventtype_ref`: the "Task" type
+`124f5fc9-98ff-f011-8406-7c1e525abd8b` in `DailyBriefingCollector.cs:128` and `PortfolioService.cs:99`, and 11 type ids
+in `src/solutions/EventsPage/src/config/eventConfig.ts:34-96` and `src/solutions/EventDetailSidePane/src/config/eventTypeConfigs.ts:282-286`.
+So on any stamp, events cannot be typed, and the Daily Briefing / Portfolio task counts and the Events page form routing
+match nothing — even after event types are added by hand, unless they carry the dev ids.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiRecordTypeSeeder.cs` (the create-if-missing pattern to extend)
+- `git grep -nE "[0-9a-f]{8}-[0-9a-f]{4}-f011-8406-" -- src/server src/solutions src/client` (hard-coded dev row ids)
+- Read-only check: `GET https://spaarke-acme.crm.dynamics.com/api/data/v9.2/sprk_eventtype_refs?$select=sprk_name` → 0 rows
+
+**Suggested fix**
+
+Export the three tables from spaarkedev1 into source-controlled seed files that keep each row's primary key, and seed
+them in H12b create-if-missing with the same ids (report drift on changed rows; never overwrite). Add an ArchTest that
+every Dataverse row id hard-coded in product code exists in a seed file. Same pattern as L56 (AI content).
+
+**Estimated effort**: 1–2 days with tests
+**Blockers**: none (applying it to ACME is a live run, owner OK)
+**Related**: L56 (H12a AI content, `notes/t186-acme-run-log.md`); `notes/data-setup-plan.md`; ISS-037 (H12b workspaces)
+
+---
+
+### ISS-038 — Handler upgrade mode (`provisionedOn`) is unusable
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | before any upgrade must run H2a's drift check or H0's compatibility check (today every upgrade runs in fresh mode, as ACME's did) |
+| **Filed** | 2026-11-23 |
+| **Source** | Adversarial review of the ISS-031 fix (#3017) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3018 |
+
+**Description**
+
+`provisionedOn` switches H0/H2a/H4/H4b to upgrade mode. H0 then requires `currentBffVersion`, `currentSolutionVersion`,
+`targetBffVersion` and `targetSolutionVersion` (else Resumable `upgrade-compat-missing-versions`, and intake cannot change
+after creation); the skill sends none. Even with them, `version-compat-matrix.json` has one cell (`1.0.0-net10|S2026.08`)
+while H13 records an H9 build id and `"<UniqueName> Managed x.y.z"`, so every real pair is Red. H2a's drift check counts
+every what-if Modify/Deploy/Unsupported as drift and has never run on a real stamp, so it would likely quarantine.
+
+**Fix**: one version vocabulary for H13 / matrix / H0 inputs and a populated matrix; the skill derives current + target
+versions; a what-if dry run against ACME to decide which change kinds are drift. Until then #3017 acknowledges an existing
+stamp with `upgradeOfProvisionedOn` and never sends `provisionedOn`.
+
+### ISS-032 — H6 misjudges a long SpaarkeMaster upgrade: 60-minute timeout, no in-flight check, async-op status trusted over the import result
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #3077 (merged `42ed4abffc`, 2026-11-24): the import job + solution history decide the outcome (async op advisory), in-flight check before starting, 120-min timeout recording job ids; queries checked read-only on ACME; awaiting CI + owner merge, then a Worker deploy (owner OK) |
+| **Urgency** | now (every SpaarkeMaster upgrade of a stamp) |
+| **Filed** | 2026-11-22 |
+| **Source** | ACME upgrade to SpaarkeMaster 1.3.2.1, run `3b6f7b65`: H6 failed `import-timeout`; the import then succeeded |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2942 |
+
+**Description**
+
+On 2026-11-22 H6 started a managed StageAndUpgrade of SpaarkeMaster 1.3.0.0 → 1.3.2.1 on ACME at 15:24Z. What happened:
+- **16:24:38Z:** H6's `ImportTimeout` (60 min) expired and the run failed `import-timeout`.
+- **16:24:41Z:** Dataverse suspended the StageAndUpgrade async operation (`428c1ad0`) and retried it.
+- **16:26:47Z:** the retry failed with "Cannot start another [Import] … previous [Import] running". The import blocking it was its own first attempt. The async operation ended statecode 3 / statuscode 31 (Failed).
+- **16:37:31Z:** the first attempt finished. Solution history shows `Import/InlineUpgrade Completed Success`, and 1.3.2.1 was installed with no import failures. The whole import took 73 minutes.
+
+Three defects, all in the import wait:
+1. **The timeout is too short.** 60 min is less than a real SpaarkeMaster upgrade takes on a stamp (73 min here).
+2. **No check for an import in flight.** H6 starts StageAndUpgrade without checking for an import already in progress (an open solution-history entry or an incomplete import job). A resume after a timeout would have collided with the running import.
+3. **The wrong completion signal.** H6 trusts the async operation's status. Here the async operation reported Failed while the import succeeded. Had H6 still been polling at 16:29Z, it would have returned `ReportedByDataverse` and quarantined a successful upgrade.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SolutionImport/DataverseWebApiSolutionImporter.cs` — `PollImportAsync` (~line 603) and the import start (~line 383)
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SolutionImport/SolutionImportOptions.cs:33` (`ImportTimeout` = 60 min)
+
+**Suggested fix**
+
+Make the import job and solution history the completion signal: the import job's `completedon` and result XML, and the `msdyn_solutionhistory` entry's status and result. Treat the async operation's status as advisory.
+
+Before starting an import, look for an open SpaarkeMaster solution-history entry or an incomplete import job. If one exists, wait for it instead of starting a second import.
+
+Raise the default `ImportTimeout` to at least 120 min. On a timeout, record the import-job id, so that a resume can find that import and keep waiting on it.
+
+**Estimated effort**: 4–6 h with tests
+**Blockers**: none
+**Related**: ISS-031; ebilling PR #2935 (the 1.3.2.0 package defect that preceded this); `notes/acme-1.3.2.0-upgrade-plan.md`
+
 ### ISS-028 — Operator scripts excuse the System Administrator field-security profile by name (#2725)
 
 | Field | Value |
@@ -18,41 +455,6 @@
 | Issue | https://github.com/spaarke-dev/spaarke/issues/2725 |
 | Fails without it | A profile NAMED "System Administrator" with create/update on a locked column is excused by 19 scripts' `-Verify` (list in the issue), so the script reports the lock whole while an ordinary member can write the column. |
 | Owner | unified-access-control-r2 / external-access r3 (most scripts), ebilling-r1 (four). Not ours to fix in 268. |
-
-### ISS-001 — Hand-off owed by UAC-r2: how a new environment gets `sprk_noaccessentry`
-
-| Field | Value |
-|---|---|
-| **Status** | Open — waiting on unified-access-control-r2 |
-| **Urgency** | now (blocks T256 / T218 / T186) |
-| **Filed** | 2026-10-07 |
-| **Source** | 2026-10-06 conversion review; owner 2026-10-07 asked for an issue + message to UAC-r2 |
-| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1364 |
-
-**Description**
-
-An environment without `sprk_noaccessentry` denies every read, so a freshly provisioned environment fails closed and
-T186 cannot pass. UAC-r2 documents the table only in its own notes; nothing tells provisioning which solution carries
-it, when it must exist, what to seed, or how H13 verifies it.
-
-**Entry-points**
-
-- `projects/unified-access-control-r2/` notes `DEPLOY-CHECKLIST.md`, `batch4-integration-steps.md`; `docs/data-model/INDEX.md`
-- This project: T256 (INCOMING-145), T218 (solution package), H13 checks
-
-**Suggested fix**
-
-UAC-r2 answers the four questions in the issue (packaging, ordering, verification, upgrade); provisioning turns the
-answer into T256 handler work and T218 package content.
-
-**Update 2026-10-08 (T256).** What provisioning needs is now answered by the repository, and built:
-1. *Packaging*: the table ships in SpaarkeMaster 1.2.0.0 with every column the BFF reads (`src/dataverse/solutions/SpaarkeMaster/Entities/sprk_noaccessentry`).
-2. *Ordering*: H7b probes `sprk_noaccessentries` with the BFF reader's own `$select` (`NoAccessListReader.RowSelect`,
-   pinned by `SecureRecordOwnerRoleSetParityTests`) and refuses Resumable `secure_setup.noaccessentry_missing`; H9 waits
-   for H7b, so no BFF is deployed to an environment without it. Nothing is seeded: an empty deny list denies nothing.
-3. *Verification*: that probe, on every run.
-4. *Upgrades*: SpaarkeMaster upgrades carry it.
-Left open only for UAC-r2's confirmation on #1364 (and to hear if the schema changes — we re-export, never hand-edit).
 
 ### ISS-003 — A second environment for the same customer overwrites the first one's BFF app registration
 
@@ -354,7 +756,7 @@ principal. F2, F4 and F5 are unchanged.
 
 | Field | Value |
 |---|---|
-| **Status** | Owner approved all three recommendations 2026-10-14 (plan D36). Open for the build: the H4b SignalR managed-identity string and the manifest note |
+| **Status** | Fixed by PR #3076 (merged `46ef2fb0e6`, 2026-11-24): H2a carries the SignalR host, H4b writes the keyless MI string + Enabled only when SignalR is deployed; manifest records PowerBI/RAG as not on stamps; awaiting CI + owner merge. Live check of the string when a stamp first enables SignalR |
 | **Urgency** | soon (a stamp starts without them; nothing is broken at boot) |
 | **Filed** | 2026-10-09 (from the auth-system-of-record-r1 note §3, analysis only) |
 | **Source** | `notes/coordination/2026-10-09-from-auth-system-of-record-r1-webhooks.md` §3; `scripts/canonical-secret-catalog/manifest.yaml` has none of the three keys |
@@ -408,36 +810,11 @@ caller on a stamp; none is a boot failure.
 with "unresolved placeholder" on PRQ-C-10. Fix when Model 2 returns: resolve to `notApplicable` for non-B2BGuest runs and let
 PRQ-C-10's recipe SKIP (the PRQ-C-14 pattern).
 
-### ISS-024 — H14m (customer shared mailbox) needs two Exchange roles the owner has not approved yet — CLOSED 2026-10-13
-
-| Field | Value |
-|---|---|
-| **Status** | **Closed 2026-10-13.** D32 approved 2026-10-10 and applied 2026-10-13 (M1 PASS). Live checks as the app (Worker UAMI → MI-FIC → Spaarke Exchange Admin) the same day: M2, M3, M4a/b, M5, M7 PASS; M6 not run (optional). Results: `notes/t263-customer-shared-mailbox.md` §5. The full ensure route (M4 `Success` → `AlreadyCompliant`, `Test-ServicePrincipalAuthorization` for the 3 roles) is proven by T186 at H14m |
-| **Filed** | 2026-10-10 (T263; number provisional — the main session assigns ISS numbers) |
-| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1562 (the mail-model issue; T263 implements it) |
-
-T263 built H14m: `sprk-{customerId}-mail` is created as a shared mailbox, added to `Spaarke-AppAccess-{customerId}`,
-authorization-tested, and recorded as the stamp's verified `sprk_communicationaccount` row. H13 re-checks all of it.
-`Spaarke Exchange Admin` holds only `Spaarke App RBAC Admin` plus `View-Only Recipients`, so it cannot run `New-Mailbox`
-or `Add-DistributionGroupMember`. Widening it is an owner decision (D25; `provisioning.md`).
-
-The sidecar detects the missing cmdlets before any write, so every run fails Resumable at H14m with
-`h14m-mailbox-ensure-failed` ("PRQ-E-16 … not applied") and creates nothing.
-
-**Needs**:
-1. The owner approves D32: the two custom roles plus one scope in `notes/t263-customer-shared-mailbox.md` §5, with
-   the exact cmdlets and parameters.
-2. An Organization Management admin applies them (deployment guide §4.2.1 step 5).
-3. Run live checks M1–M7, notably M5: whether `Get-Recipient -Filter "Members -eq '<DN>'"` works. If it does not, use
-   the one-line fallback in the note.
-
-Until then, merge T263 only together with the approval, or accept that T186 stops at H14m.
-
 ### ISS-025 — H7b does not check the `contact.sprk_externalinvitedon` (and, with UAC 185, `sprk_externalinvitecodehash`) field locks on stamps
 
 | Field | Value |
 |---|---|
-| **Status** | Code complete 2026-10-14 (worktree commit bed40c9cc); live proof at T186 H7b (invitedon); codehash proof after the SpaarkeMaster release that carries it |
+| **Status** | Code complete; invitedon + codehash locks verified live on ACME by H7b (run 3b6f7b65). Follow-up (audit / Advanced Find off on the codehash column): PR #3079 merged `1609245ab0` 2026-11-24, H7b procedure 12; live once the Worker is deployed |
 | **Filed** | 2026-10-13 (filed by unified-access-control-r2 for this project) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1803 |
 
@@ -492,7 +869,7 @@ per-customer API app (a resource, not the client) changes the consent prompt at 
 
 | Field | Value |
 |---|---|
-| **Status** | Open — fix in the next SpaarkeMaster release (low: unreachable today) |
+| **Status** | Fixed by PR #3074 (merged `276f5b4743`, 2026-11-24): removed from SpaarkeMaster source + legacy copy deleted; spaarkedev1 dependency check none; release owner removes it from the dev solution before the next export (live, owner OK) |
 | **Filed** | 2026-10-14 (found during the old-demo retirement, D35) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1866 |
 
@@ -517,6 +894,245 @@ URLs to BFF hosts and defaults to the deleted `spe-api-dev-67e2xz`. The non-ship
 | Resolved | 2026-11-16. Task 270 (PR #2862 → `4256166205`): H7b procedure 10 verifies the invoice-family lock (S27) and the message-access lock (S28); remedies name only routes that work on a stamp. uac-r2 #2865 → `57431c8e6a`: SpaarkeMaster 1.3.2.0 carries the #2799 lock (pinned by `InvoiceFamilyFieldLockSourceGuardTests`); S27's remedy names 1.3.2.0. #2859 closed. Not yet published or imported anywhere (uac-r2, owner go); no L2 Worker with procedure 10 before 1.3.2.0 is published. |
 
 <!-- Resolved entries move here with the resolution date and commit/PR. -->
+
+### ISS-037 — H12b never seeded the Worklist, Decision Records, Reconciliation and Compose workspaces
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #2993 (merged `5e4cf470d6`, 2026-11-23); ACME seeded live 2026-11-23; dev L2 Worker deployed from master `ca1684dd2f` 2026-11-23 (owner OK), healthy, package carries all 16 layouts |
+| **Urgency** | before the next stamp run (every new stamp lacks the four workspaces) |
+| **Filed** | 2026-11-23 |
+| **Source** | ACME guest-test prep after run `3b6f7b65`: the Console's Manage Workspaces showed 12 system workspaces, dev 16 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2991 |
+
+**Description**
+
+H12b (`DataverseWebApiWorkspaceLayoutSeeder`) seeds only `scripts/system-layouts.json`. Worklist, Decision Records and
+Reconciliation were seeded on dev by standalone `scripts/seed-*-workspace-layout.ps1` scripts, and Compose by hand
+(2026-06-29), so no provisioned stamp had them.
+
+**Done**
+- ACME (owner OK "Fix both"): the three scripts ran after a `-WhatIf`, and Compose was created from dev's row (sort 5, section `compose-editor`). Read-back: 16 system rows, Daily Briefing the only default.
+- PR #2993: the four layouts are added to `system-layouts.json`, plus a guard test (every standalone seed script's layout is listed with the same section; it fails on master's list).
+
+**Remaining**: none on dev. Any other L2 environment (demo, prod) picks the list up at its next Worker deploy from master; move this entry to Resolved at the next defer-issues review.
+
+### ISS-036 — intake.schema.json lacks `buildId`, so an upgrade run cannot pin the BFF build from a valid intake
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #3012 (merged `b9a4d6b5a7`, 2026-11-23): schema `buildId` + parity test + skill Step 1.0/4.0 send it; no deploy needed (skill / prereq files only) |
+| **Urgency** | before the next upgrade run that must not move the BFF |
+| **Filed** | 2026-11-23 |
+| **Source** | ACME upgrade run `3b6f7b65` (2026-11-20): `buildId = 2026.10.16-2` was added to the POST outside the schema-valid intake — a recorded deviation |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2987 |
+
+**Description**
+
+`IntakeParameterCatalog.cs:200` accepts `buildId` ("BFF build to deploy (H9 optional — defaults to latest.json)"), but
+`scripts/provisioning-prereqs/intake.schema.json` does not list it. Pinning the build is the only guard on an upgrade that
+changes the solution but must not change the BFF (ACME: the BFF upgrade waits on A9 home sign-in). Without it in the schema
+every such run deviates from the skill, or deploys whatever `latest.json` names.
+
+**Suggested fix**: add `buildId` (optional string, H9's pattern) to the schema; mention it in the skill's upgrade-mode
+intake step; add a test that every catalog key has a schema property or is listed as server-only.
+
+**Estimated effort**: 1–2 h with the parity test
+**Related**: ISS-031; `notes/acme-1.3.2.0-upgrade-plan.md` step 2
+
+### ISS-035 — A completed run keeps its handlers' failure-marker gates `Pending`
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #3013 (merged `b76078668c`, 2026-11-23): `RecordFailureGate` tags markers, `MarkPhaseSucceeded` clears them, H13 records its own success; dev L2 Worker deployed from master `7dc36ac0f5` 2026-11-23 (owner OK), healthy |
+| **Urgency** | before any tooling reads `gateStates` (fleet view, provisioning web UI) |
+| **Filed** | 2026-11-23 |
+| **Source** | ACME upgrade run `3b6f7b65` ended `Completed` with five `Pending` gates and H13 in `failedHandlers` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2986 |
+
+**Description**
+
+Failure paths write `run.GateStates[$"{h}-{rejectionCode}"]` as `Pending` (H2a, H2b `H2bAiSearchIndexHandler.cs:516`,
+H4b, H9 `H9BffDeployHandler.cs:884`, H10, H12a, H12b, and H13/H6 alike); a later success never clears them. Run
+`3b6f7b65` shows `h2b-index-provisioning-failed`, `h6-import-timeout`, `h9-slot-swap-infra-fault`,
+`h9-scheduled-jobs-slot-guard-failed` and `h13-h13-extended-validation-inconclusive` (H13's codes already carry the
+`h13-` prefix the key adds). A reader cannot tell from the record whether anything is owed.
+
+**Suggested fix**: on a handler's success, set its own failure-marker gates to `Cleared` (verifier + time), keeping them as
+history; clear or rename `failedHandlers`.
+
+**Estimated effort**: 2–3 h with tests
+**Related**: ISS-034
+
+### ISS-034 — H13 keyless-proof times out against a BFF still warming up after H9's swap
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed — PR #2980 merged `c4d7da8d57` 2026-11-23 (H13 repeats a no-verdict keyless proof with 30 s → 5 min waits for up to 40 min; never a failure, an earlier failed check or a 404); dev L2 Worker deployed; ACME H13 passed on resume (first attempt, 5 s). Stamp sizing (second bullet below) remains an owner decision |
+| **Urgency** | now (every H13 within ~30–45 min of a BFF deploy on S1 fails; workaround: wait for the plan CPU to settle, then resume) |
+| **Filed** | 2026-11-22 |
+| **Source** | ACME upgrade run `3b6f7b65`: H13 failed `h13-extended-validation-inconclusive` (keyless-proof: no answer within 90 s) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2970 |
+
+**Description**
+
+H9 finished the swap at 19:22:07Z, and the new production BFF process had started at 19:20:36Z. H13 called `POST /api/platform/keyless-proof` at 19:23:02Z. ACME's App Insights shows the call took 98.5 s in all:
+- the request waited 33 s before the endpoint ran (19:23:35Z);
+- the `openai-chat` probe timed out after 36 s, over its 30 s cap, although the OpenAI call itself returned 200 in 1.5 s at 19:24:17Z;
+- the BFF answered at 19:24:40Z, logged as 499.
+
+H13 had given up at `KeylessProofTimeout` (90 s), so the run failed. The isolation census that followed took 45 s and returned Isolated. The owner chose to resume (2026-11-22).
+
+**Second attempt and corrected cause.** The resume at 19:33:53Z failed the same way: the BFF took 119 s, and `openai-chat` sent its request only 42 ms before its 30 s limit. Redis GETs took 19–20 s and the BFF logged `RedisTimeoutException` with nothing in flight. The process was not cold; the plan was saturated. `sprk-acme-prod-plan` is S1 with 1 worker, running both BFF slots. Its CPU:
+- 24–30% average 15:00–16:30Z;
+- 89–93% for 16:45–17:15Z after the first H9 deploy and swap, back to 32–40% from 17:30Z;
+- 97% at 19:15Z and 85% at 19:30Z after the second, with memory peaking at 97%.
+
+So for about 30–45 minutes after each deploy and swap, every call to the BFF is slow, while `/healthz` still answers in about 2 s. A `/healthz` warm-up check would not catch it.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/E2EAcceptance/E2EValidationRunner.cs:413-457`
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/E2EAcceptance/H13AcceptanceOptions.cs:50`
+- `src/server/api/Sprk.Bff.Api/Infrastructure/Diagnostics/KeylessProbeRunner.cs:29`
+
+**Suggested fix**
+
+- H13: treat a keyless-proof timeout as transient, and retry with backoff over up to about 45 minutes before reporting Inconclusive. Keep the 90 s per-call limit, so a BFF that is really stuck is still reported.
+- Stamp sizing: an S1 plan with one worker running both BFF slots saturates for about 30–45 minutes after every deploy. Decide whether stamps need a larger plan, or whether the staging slot should stop after a successful swap. This needs an owner decision; it affects the NFR-04 cost envelope.
+
+**Estimated effort**: 2–3 h with tests.
+
+### ISS-033 — H9 gives up on a slot swap after 10 min while ACME's swap takes 11, then retries into the still-running swap
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed — PR #2956 merged `c39114e7c6` 2026-11-22 (30-min swap wait; slot guard waits out a swap in flight); verified on ACME (H9 passed on resume) |
+| **Urgency** | now (every BFF deploy to a stamp on S1) |
+| **Filed** | 2026-11-22 |
+| **Source** | ACME upgrade run `3b6f7b65`: H9 failed `scheduled-jobs-slot-guard-failed` (409 "prepared for swap") after `slot-swap-infra-fault` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2949 |
+
+**Description**
+
+On 2026-11-22 H9 deployed the BFF to `sprk-acme-prod-api` staging (push deploy ended 16:48:58Z) and called the staging → production swap at 16:53:49Z. Azure applied production's settings to staging and started warmup.
+
+`ArmSlotSwapper` waits `SlotSwapTimeout` (10 min), then reports `slot-swap-infra-fault`. The run auto-retried H9 at about 17:03:51Z, while the swap was still running. H9's first step (the slot-sticky `Scheduling__RunScheduledJobs=false` write on staging) got 409 "The slot cannot be changed because its configuration settings have been prepared for swap". The run failed.
+
+The swap completed at 17:04:53Z (about 11 min; the BFF needs about 220 s to start on S1, T186 L48). Production then served H9's deployment, and both slots were healthy. So H9's work had succeeded, yet the run recorded it as failed. A resume reruns the deploy and swap, and hits the same 10-minute ceiling.
+
+Same shape as ISS-032 (H6): a fixed wait shorter than the Azure operation, then a retry that collides with the operation still in flight.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/BffDeployOptions.cs:84` (`SlotSwapTimeout` = 10 min; its doc says swaps take 30–90 s)
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/ArmSlotSwapper.cs:94-130`
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/ArmSlotStickyAppSettingWriter.cs` (the 409 on the retry)
+
+**Suggested fix**
+
+On a swap timeout, do not report a failure while Azure is still swapping. Poll the site's `slotSwapStatus.timestampUtc` (and the activity log) until the swap completes or fails, within a ceiling that covers `WEBSITES_CONTAINER_START_TIME_LIMIT` plus warmup (≥ 30 min).
+
+At the start of H9, if a swap is in flight on the site (the staging config is "prepared for swap"), wait for it instead of writing to the slot.
+
+When the swap completes with production healthy and serving the expected deployment, H9 succeeds without redeploying.
+
+**Estimated effort**: 3–5 h with tests
+**Blockers**: none
+**Related**: ISS-032; T186 L46/L48
+
+### ISS-031 — No upgrade run can start: CreateRun (REG-07) refuses a Ready registry row and nothing moves it back
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #3017 (merged `7dc36ac0f5`, 2026-11-23): admitted with intake `upgradeOfProvisionedOn` = the row's `sprk_provisionedon`, row left as it is (no InProgress move); skill sends it. Review found sending `provisionedOn` would break H0 → ISS-038. dev L2 API deployed from master `7dc36ac0f5` and swapped to production 2026-11-23 (owner OK), healthy |
+| **Urgency** | now (every upgrade of an existing stamp) |
+| **Filed** | 2026-11-20 |
+| **Source** | ACME upgrade to SpaarkeMaster 1.3.2.0: the first `POST /api/runs` returned 400 `registry-setup-status-not-in-progress` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2926 |
+
+**Description**
+
+`CreateRun` accepts a run only when the customer's `sprk_dataverseenvironment` row has `sprk_setupstatus = InProgress`.
+After a stamp's first run, H13 sets it to Ready. The skill's Step 1a detects an upgrade (`sprk_provisionedon` set) and
+asks the operator to confirm. But neither the skill nor L2 sets the row back to InProgress, so every upgrade run
+fails with 400 before it starts. On 2026-11-20 the owner approved a manual PATCH (2 → 1) for ACME; run `3b6f7b65` then
+started.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Api/Api/RunsEndpoints.cs:686-698` (REG-07 setupStatus check)
+- `.claude/skills/provision-environment/SKILL.md` Step 1a, the upgrade branch (`$script:IsUpgradeRun = $true`), around line 739
+
+**Suggested fix**
+
+Pick one owner for the transition. Either Step 1a's upgrade branch PATCHes the row to InProgress after the operator
+confirms the upgrade (registry write, like Step 1f), or CreateRun accepts Ready when the row has `sprk_provisionedon`
+and the intake carries an upgrade acknowledgement, and moves the row itself. The second keeps the rule in one place
+on the server.
+
+**Estimated effort**: 2–4 h with tests
+**Blockers**: none
+**Related**: REG-07 (pre-dispatch punch list 2026-08-27); ISS-030; `notes/acme-1.3.2.0-upgrade-plan.md`
+
+### ISS-030 — PRQ-C-03 (global name availability) fails on every upgrade run
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed by PR #3015 (merged `22c42efad6`, 2026-11-23): an unavailable name that exists in the stamp RG passes as OWNED (H2a rule); no deploy needed (skill / prereq files only) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-20 |
+| **Source** | ACME upgrade prechecks (skill Step 1e-ter), 2026-11-20 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2925 |
+
+**Description**
+
+PRQ-C-03 calls `checkNameAvailability` / `checkDomainAvailability`, which report every existing name as taken. On an
+upgrade run the stamp's Service Bus namespace, storage account and Cognitive Services subdomains already exist in the
+customer's own resource group, so the check fails. ACME failed it for `spaarke-acme-prod-sbus`, `sprkacmeprodsa`,
+`sprk-acme-prod-docintel` and `sprk-acme-prod-contentsafety`, all four in `rg-spaarke-acme-prod`. The operator has to
+recognise and override a hard-stop check. H2a had the same defect and was fixed on 2026-10-15 (T186 L23); the
+precheck recipe was not.
+
+**Entry-points**
+
+- `scripts/provisioning-prereqs/prereqs.yaml:800-829` (PRQ-C-03 recipe; its `expect` already says "run this before the first attempt only")
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/.../ArmResourceNameAvailabilityProbe.cs` (H2a's fix to copy)
+
+**Suggested fix**
+
+When a name is unavailable, GET it at its expected ID in `rg-spaarke-{customerId}-{stampEnvironment}` on the stamp
+subscription: 200 means it is the stamp's own (pass), 404 means a real collision (fail), anything else fails with the
+error. This matches H2a.
+
+**Estimated effort**: 1–2 h
+**Blockers**: none
+**Related**: T186 L23; ISS-031
+
+### ISS-024 — H14m (customer shared mailbox) needs two Exchange roles the owner has not approved yet — CLOSED 2026-10-13
+
+| Field | Value |
+|---|---|
+| **Status** | **Closed 2026-10-13.** D32 approved 2026-10-10 and applied 2026-10-13 (M1 PASS). Live checks as the app (Worker UAMI → MI-FIC → Spaarke Exchange Admin) the same day: M2, M3, M4a/b, M5, M7 PASS; M6 not run (optional). Results: `notes/t263-customer-shared-mailbox.md` §5. The full ensure route (M4 `Success` → `AlreadyCompliant`, `Test-ServicePrincipalAuthorization` for the 3 roles) is proven by T186 at H14m |
+| **Filed** | 2026-10-10 (T263; number provisional — the main session assigns ISS numbers) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1562 (the mail-model issue; T263 implements it) |
+
+T263 built H14m: `sprk-{customerId}-mail` is created as a shared mailbox, added to `Spaarke-AppAccess-{customerId}`,
+authorization-tested, and recorded as the stamp's verified `sprk_communicationaccount` row. H13 re-checks all of it.
+`Spaarke Exchange Admin` holds only `Spaarke App RBAC Admin` plus `View-Only Recipients`, so it cannot run `New-Mailbox`
+or `Add-DistributionGroupMember`. Widening it is an owner decision (D25; `provisioning.md`).
+
+The sidecar detects the missing cmdlets before any write, so every run fails Resumable at H14m with
+`h14m-mailbox-ensure-failed` ("PRQ-E-16 … not applied") and creates nothing.
+
+**Needs**:
+1. The owner approves D32: the two custom roles plus one scope in `notes/t263-customer-shared-mailbox.md` §5, with
+   the exact cmdlets and parameters.
+2. An Organization Management admin applies them (deployment guide §4.2.1 step 5).
+3. Run live checks M1–M7, notably M5: whether `Get-Recipient -Filter "Members -eq '<DN>'"` works. If it does not, use
+   the one-line fallback in the note.
+
+Until then, merge T263 only together with the approval, or accept that T186 stops at H14m.
 
 ### ISS-020 — H7b leaves a new stamp unable to read standing grants (and did not check the task-154 role split)
 
@@ -880,3 +1496,38 @@ in to Azure as the app, with all its roles, before review.
 **Suggested fix**
 
 Delete the credential; drop `pull_request` from the OIDC guide's setup loop (guide row already corrected).
+
+### ISS-001 — Hand-off owed by UAC-r2: how a new environment gets `sprk_noaccessentry`
+
+| Field | Value |
+|---|---|
+| **Status** | Resolved — answered and built by T256 (2026-10-08, update below); #1364 closed by unified-access-control-r2 |
+| **Urgency** | now (blocks T256 / T218 / T186) |
+| **Filed** | 2026-10-07 |
+| **Source** | 2026-10-06 conversion review; owner 2026-10-07 asked for an issue + message to UAC-r2 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1364 |
+
+**Description**
+
+An environment without `sprk_noaccessentry` denies every read, so a freshly provisioned environment fails closed and
+T186 cannot pass. UAC-r2 documents the table only in its own notes; nothing tells provisioning which solution carries
+it, when it must exist, what to seed, or how H13 verifies it.
+
+**Entry-points**
+
+- `projects/unified-access-control-r2/` notes `DEPLOY-CHECKLIST.md`, `batch4-integration-steps.md`; `docs/data-model/INDEX.md`
+- This project: T256 (INCOMING-145), T218 (solution package), H13 checks
+
+**Suggested fix**
+
+UAC-r2 answers the four questions in the issue (packaging, ordering, verification, upgrade); provisioning turns the
+answer into T256 handler work and T218 package content.
+
+**Update 2026-10-08 (T256).** What provisioning needs is now answered by the repository, and built:
+1. *Packaging*: the table ships in SpaarkeMaster 1.2.0.0 with every column the BFF reads (`src/dataverse/solutions/SpaarkeMaster/Entities/sprk_noaccessentry`).
+2. *Ordering*: H7b probes `sprk_noaccessentries` with the BFF reader's own `$select` (`NoAccessListReader.RowSelect`,
+   pinned by `SecureRecordOwnerRoleSetParityTests`) and refuses Resumable `secure_setup.noaccessentry_missing`; H9 waits
+   for H7b, so no BFF is deployed to an environment without it. Nothing is seeded: an empty deny list denies nothing.
+3. *Verification*: that probe, on every run.
+4. *Upgrades*: SpaarkeMaster upgrades carry it.
+Left open only for UAC-r2's confirmation on #1364 (and to hear if the schema changes — we re-export, never hand-edit).

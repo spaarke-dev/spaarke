@@ -79,7 +79,7 @@ public partial class RouteAuthorizationGuardTests
             + "DocumentEmailIdentityFilter with it since word-add-in task 120). ADR-008 Amendment A1 (word-add-in task 141): "
             + "resolve-email-identity's savedAttachmentNames lists the saved .eml's children and (task 143) the email's "
             + "standalone attachment documents, which only the route's own lookups find; "
-            + "DocumentEmailIdentityFilter.ReadSavedAttachmentNamesAsync (shared by the handler and the not_saved answer) checks "
+            + "DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync (shared by the handler and the not_saved answer; task 145 adds the per-name savedAttachmentCounts of the same documents) checks "
             + "Read on each through InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync before naming it (refused = left out; "
             + "a fault omits the field)."),
         new GovernedFile("Api/DataverseDocumentsEndpoints.cs", Scope.RouteLevelGate,
@@ -179,6 +179,8 @@ public partial class RouteAuthorizationGuardTests
             "/api/agent/* — the M365 Copilot gateway (sweep S-18, S-19, S-78; task 164)."),
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/jobs/* — background-job inspection and control, SystemAdmin."),
+        new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
+            "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -344,6 +346,14 @@ public partial class RouteAuthorizationGuardTests
             + "caller and must be Incoming and filed against the inquiry named. GET /api/v1/inquiries/for-todo/{todoId} (task 154) "
             + "carries RecordRouteAccessAuthorizationFilter(\"read\", sprk_todos, todoId) and reads the To Do, the inquiry and its "
             + "replies AS THE CALLER: a refused read is the uniform 404, a fault 503."),
+        new GovernedFile("Api/Intake/IntakeApprovalEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/v1/intake/requests/{requestId}/claim (spaarke-intake-pipeline-r1 task 017, FR-11) -- a member of the request's "
+            + "owning team claims an intake request waiting for approval. RequireAuthorization on the group, then "
+            + "IntakeApprovalAuthorizationFilter runs IntakeApprovalService.AuthorizeAsync AS THE CALLER before the handler: Read AND Write "
+            + "on the request through the probe's gate question (any failure, fault or unknown id: the uniform 404), then owning-team "
+            + "membership and the caller's own single linked contact (403). The handler runs the same chain again before its one write, "
+            + "which is conditional on the row version (never a create). Approve and reject are not here: they are decision plan actions "
+            + "on the commit route, whose executors run the same chain plus the claimer check."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -1303,7 +1313,13 @@ public partial class RouteAuthorizationGuardTests
     // (task 020, 2026-11-12, FR-01) -- POST /mcp/legal-operations, the stateless MCP endpoint, counted once the census vocabulary learned
     // MapMcp (the SDK's MCP registration form). Classified by GovernedFiles (RouteLevelGate). Task 021 (2026-11-12, ADR-028 A10) removed its
     // interim Pending waiver; the route is declared by the MCP credit (McpRoutes + McpTools, RouteAuthorizationGuardTests.Mcp.cs).
-    private const int ExpectedEndpointFileCount = 157;
+    // 157 -> 158 (2026-11-28, spaarke-intake-pipeline-r1 task 017, FR-11). Net +1: Api/Intake/IntakeApprovalEndpoints.cs ADDED --
+    // POST /api/v1/intake/requests/{requestId:guid}/claim. Classified by GovernedFiles (RouteLevelGate: the credited
+    // AddEndpointFilter<IntakeApprovalAuthorizationFilter> below).
+    // 158 -> 159 (2026-11-28, spaarke-intake-pipeline-r1 task 023, FR-15). Net +1: Api/Admin/IntakeRunsAdminEndpoints.cs ADDED --
+    // the /api/admin/intake group (runs list and detail, DLQ list and re-drive). Classified by GovernedFiles (RouteLevelGate: the group
+    // carries RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 159;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1393,6 +1409,12 @@ public partial class RouteAuthorizationGuardTests
         new CreditedForm("AddRecordRouteAccessAuthorizationFilter", "Api/Filters/RecordRouteAccessAuthorizationFilter.cs",
             "RetrievePrincipalAccess on the route record over OBO via CallerRecordAccessProbe "
             + "(RecordRouteAccessAuthorizationFilter.cs:110), 403 on deny (:155); the probe throwing is a denial (task 076)."),
+        new CreditedForm("AddEndpointFilter<IntakeApprovalAuthorizationFilter>", "Api/Intake/IntakeApprovalAuthorizationFilter.cs",
+            "spaarke-intake-pipeline-r1 task 017: the filter (IntakeApprovalAuthorizationFilter.cs:24) runs IntakeApprovalService.AuthorizeAsync "
+            + "and returns its refusal without calling next (:25), whose first I/O is RetrievePrincipalAccess on the route request over OBO via "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeApprovalService.cs:195), requiring Read AND Write (:196); "
+            + "no right, a fault, an unknown id or a row that is not an intake request is the uniform 404 (:198, :206, :212); then owning-team "
+            + "membership and the caller's own single linked contact, 403 otherwise (:226). IntakeApprovalService is in DecisionServices."),
         new CreditedForm("AddEntityAccessFilter", "Api/Filters/EntityAccessFilter.cs",
             "OBO RetrievePrincipalAccess (AppendTo) on SaveRequest.TargetEntity via CallerRecordAccessProbe.GetCallerRightsAsync "
             + "(EntityAccessFilter.cs:276), 403 on deny (:291). Its pass-through on a null target is in the task-167 note."),
@@ -1877,6 +1899,17 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/enable",
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
+            }),
+        new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
+            "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
+            + "intake message are an operator control plane behind SystemAdmin (spaarke-intake-pipeline-r1 task 023, FR-15). Responses carry ids, "
+            + "stages, statuses and codes only; 401/403 proven by tests/integration/contract/Api/Admin/IntakeRunsAdminEndpointsContractTests.cs.",
+            new[]
+            {
+                "GET /api/admin/intake/runs",
+                "GET /api/admin/intake/runs/{runId:guid}",
+                "GET /api/admin/intake/dlq",
+                "POST /api/admin/intake/dlq/redrive",
             }),
         new AdminOnlyGroup("Api/Admin/MembershipAdminEndpoints.cs", SystemAdminPolicy,
             "Membership-field discovery audit and metadata-cache refresh: tenant-wide configuration diagnostics "
@@ -2774,6 +2807,8 @@ public partial class RouteAuthorizationGuardTests
         "IDataversePrivilegeChecker",    // DataverseAuthorizationFilter: entity-level Read privilege (schema routes)
         "WorkspaceLayoutService",        // owner-scoped layout lookups, deny on mismatch
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
+        "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
+                                         // on the request), then owning-team membership and the caller's own contact; every fault denies
     };
 
     /// <summary>

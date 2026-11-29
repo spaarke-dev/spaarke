@@ -297,23 +297,6 @@
       "sprk_timeoutseconds": null
     },
     {
-      "sprk_playbooknodeid": "bb62553e-b220-f111-88b5-7c1e520aa4df",
-      "sprk_actionid": null,
-      "sprk_conditionjson": null,
-      "sprk_configjson": "{\"__canvasNodeId\":\"node_1768839166775_8ueg2ag72\",\"__actionType\":0}",
-      "sprk_dependsonjson": null,
-      "sprk_executionorder": 1,
-      "sprk_executortype": 0,
-      "sprk_isactive": true,
-      "sprk_name": "AI Analysis",
-      "sprk_outputvariable": "output_aiAnalysis",
-      "sprk_playbookid": "1e657651-9308-f111-8407-7c1e520aa4df",
-      "sprk_position_x": -576,
-      "sprk_position_y": -208,
-      "sprk_retrycount": null,
-      "sprk_timeoutseconds": null
-    },
-    {
       "sprk_playbooknodeid": "c4284512-4a65-f111-ab0c-7ced8ddc4a05",
       "sprk_actionid": "23939266-825e-f111-a825-6045bdebafa9",
       "sprk_conditionjson": null,
