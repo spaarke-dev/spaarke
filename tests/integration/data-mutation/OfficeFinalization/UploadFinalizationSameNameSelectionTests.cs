@@ -187,24 +187,6 @@ public class UploadFinalizationSameNameSelectionTests
     }
 
     [Fact]
-    public async Task Add_WhenTheSavedChildCannotBeRead_CreatesASecondCopy_AndNeverOverwritesTheChild()
-    {
-        // The read-fault direction (ExcludeAlreadySavedAsync): "not saved", because the copy goes under a free name.
-        var world = new World(Attachment("a1", SameName, First), Attachment("a2", SameName, Second));
-        world.SeedOldRuleChild(SameName, First);
-        var oldItem = world.Drive.ItemAt($"{EmlDocumentId:N}_{SameName}")!.Id;
-        world.UnreadableItems.Add(oldItem);
-
-        (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName }, attachmentsOnly: true, selectedAttachments: Hashed(First))), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
-
-        world.UnreadableItems.Clear();
-        world.Drive.BytesOf(oldItem).Should().Equal(First, "the unreadable child's file is not written over");
-        var created = world.Created.Should().ContainSingle().Subject;
-        world.Drive.BytesOf(created.FilePointer!.ItemId).Should().Equal(First);
-    }
-
-    [Fact]
     public async Task FirstSave_ASignatureImageTheFilterDrops_ShiftsNoSelection_AndIsStillNotSaved()
     {
         // Owner decision 2026-11-28: signature images and other non-substantive files stay unsaved. The filter drops

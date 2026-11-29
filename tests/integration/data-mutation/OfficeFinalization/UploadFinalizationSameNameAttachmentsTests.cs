@@ -247,6 +247,21 @@ public class UploadFinalizationSameNameAttachmentsTests
                 .Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
+            // Review fixes (task 145): the job row's stage and status, as the add's outcome tests read them.
+            var jobs = new Mock<IProcessingJobService>();
+            jobs.Setup(p => p.UpdateProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                .Callback((Guid _, object update, CancellationToken _) =>
+                {
+                    var type = update.GetType();
+                    lock (_gate)
+                        JobUpdates.Add((
+                            type.GetProperty("Status")?.GetValue(update) as int?,
+                            type.GetProperty("CurrentStage")?.GetValue(update) as string,
+                            type.GetProperty("ErrorMessage")?.GetValue(update) as string));
+                })
+                .Returns(Task.CompletedTask);
+            Documents = documents;
+
             Worker = new UploadFinalizationWorker(
                 NullLogger<UploadFinalizationWorker>.Instance,
                 new InMemoryTenantCache(),
@@ -255,7 +270,7 @@ public class UploadFinalizationSameNameAttachmentsTests
                 Options.Create(new ServiceBusOptions()),
                 Options.Create(new GraphOptions()),
                 documents.Object,
-                Mock.Of<IProcessingJobService>(),
+                jobs.Object,
                 jobSubmission.Object,
                 new ConfigurationBuilder().Build(),
                 new RecordOwnershipResolverDouble());
@@ -266,6 +281,12 @@ public class UploadFinalizationSameNameAttachmentsTests
         public UploadFinalizationWorker Worker { get; }
 
         public Mock<SpeFileStore> Spe { get; }
+
+        /// <summary>The Dataverse document double (a test may make a create fail).</summary>
+        public Mock<IDocumentDataverseService> Documents { get; }
+
+        /// <summary>Every job row update the worker wrote: status, stage, error message.</summary>
+        public List<(int? Status, string? Stage, string? ErrorMessage)> JobUpdates { get; } = new();
 
         public PathKeyedDrive Drive { get; } = new();
 

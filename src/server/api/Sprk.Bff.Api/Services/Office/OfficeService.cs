@@ -456,6 +456,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         // Fetch email body and attachments from Graph API if missing
         if (request.ContentType == SaveContentType.Email && request.Email != null)
         {
+            // Task 145 (review S7): the selection names attachments by their Office ids in THIS request. Resolved to names and
+            // hashes before the Graph read, which can replace the request's attachments (and their ids) with the mailbox's own list.
+            request = request with { Email = EmailAttachmentAddPlanner.WithSelectionResolved(request.Email) };
             var sentEmail = request.Email;
             request = await _emailEnricher.EnrichEmailFromGraphAsync(request, httpContext, cancellationToken);
 

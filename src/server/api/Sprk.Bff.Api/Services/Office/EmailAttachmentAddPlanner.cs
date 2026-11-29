@@ -18,8 +18,8 @@ namespace Sprk.Bff.Api.Services.Office;
 /// <para>The answer is taken from the stored state, never from the client: the attachments of the STORED <c>.eml</c>, through
 /// the ONE selection the upload-finalization worker also calls (<see cref="SelectAttachments"/>: converter, noise filter,
 /// selection, "can be created"), minus the attachments the <c>.eml</c> already has a child document for
-/// (<see cref="IsAlreadySaved"/>). The worker applies <see cref="ExcludeAlreadySaved"/> too when it creates the children, so
-/// the save's answer and the worker's work cannot drift apart. The children are read first: a selection whose every name
+/// (<see cref="IsAlreadySaved"/>; task 145: by content for a repeated name, <see cref="DecideAddAsync"/>). The worker applies
+/// <see cref="DecideAddAsync"/> too when it creates the children, so the save's answer and the worker's work cannot drift apart. The children are read first: a selection whose every name
 /// already has one reads no SPE bytes.</para>
 /// <para>Notes: <c>projects/spaarkeai-word-add-in-r1/notes/138-email-resave-add-attachments.md</c>.</para>
 /// </remarks>
@@ -235,7 +235,7 @@ public class EmailAttachmentAddPlanner
     /// <summary>
     /// Task 141: the plan for an add-attachments save that NAMES the saved email (<c>SaveRequest.Email.SavedDocumentId</c>), so it
     /// needs no earlier job under the same key. The same plan as <see cref="PlanAsync"/> (filing check, children first, the ONE
-    /// selection over the STORED <c>.eml</c>, <see cref="ExcludeAlreadySaved"/>), read from the document's own SPE pointer instead
+    /// selection over the STORED <c>.eml</c>, <see cref="DecideAddAsync"/>), read from the document's own SPE pointer instead
     /// of a job's, plus a check that the document is a saved email at all. It says why there is no plan, so the save can refuse
     /// instead of answering "already saved". Read-only. A read that faults throws.
     /// </summary>
@@ -353,7 +353,8 @@ public class EmailAttachmentAddPlanner
         // and then no SPE byte is read (as before this task). Only a selection of every attachment (null), or one naming a
         // file with no child yet, needs the .eml to say what is there.
         // Task 145: a selection that names attachments by content (a hash: the name occurs more than once in the email) needs the
-        // stored parts to decide, so it always reads the .eml. One that names them by name only keeps this shortcut.
+        // stored parts to decide, so it always reads the .eml. One that names them by name only keeps this shortcut: the pane and
+        // ResolveRequestPicks hash only a repeated name, so a re-save of once-named attachments reads no byte, as before.
         var children = (await _documents.GetDocumentsByParentAsync(emlDocumentId, cancellationToken)).ToList();
         if (picks is not null && picks.Count == 0)
         {
@@ -387,7 +388,19 @@ public class EmailAttachmentAddPlanner
 
         try
         {
-            var missingParts = await ExcludeAlreadySavedAsync(chosen.Wanted, chosen.All, children, _storageUploader, cancellationToken);
+            var decision = await DecideAddAsync(chosen.Wanted, chosen.Saveable, children, _storageUploader, cancellationToken);
+            if (decision.Undecided.Count > 0)
+            {
+                // Task 145 (review S3): a saved attachment of a repeated name could not be read, so whether the ticked one is saved
+                // is not known. Nothing is added (never a second copy); the caller answers it as an unreadable email (retryable).
+                _logger.LogWarning(
+                    "Email re-save: {Count} selected attachment(s) under .eml document {DocumentId} could not be compared with the "
+                    + "saved ones; nothing is added",
+                    decision.Undecided.Count, emlDocumentId);
+                return (SavedEmailOutcome.Unreadable, null);
+            }
+
+            var missingParts = decision.ToAdd;
             var missing = missingParts
                 .Select(a => a.FileName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -398,7 +411,7 @@ public class EmailAttachmentAddPlanner
             // content (no hash, or a hash no part has): it is never guessed.
             var stored = new HashSet<string>(chosen.All.Select(a => a.FileName), StringComparer.OrdinalIgnoreCase);
             var notStored = picks is not null
-                ? MatchPicks(chosen.All, chosen.All, picks).Unmatched.Select(p => p.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                ? MatchPicks(chosen.All, chosen.Saveable, picks).Unmatched.Select(p => p.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
                 : selection is null
                     ? new List<string>()
                     : selection.Where(name => !stored.Contains(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -502,7 +515,18 @@ public class EmailAttachmentAddPlanner
     /// </summary>
     internal sealed record EmailAttachmentSelection(
         IReadOnlyList<EmailAttachmentInfo> All,
-        IReadOnlyList<EmailAttachmentInfo> Wanted);
+        IReadOnlyList<EmailAttachmentInfo> Wanted)
+    {
+        /// <summary>
+        /// Task 145: the parts of <see cref="All"/> that become documents (the attachment filter keeps them and they have content),
+        /// in <c>.eml</c> order: the population of THE "repeated" rule (<see cref="IsRepeatedName"/>).
+        /// </summary>
+        public IReadOnlyList<EmailAttachmentInfo> Saveable { get; init; } = Array.Empty<EmailAttachmentInfo>();
+
+        /// <summary>Task 145: the picks that selected no part of <see cref="Saveable"/> (<see cref="MatchPicks"/>); empty for a
+        /// selection by name.</summary>
+        public IReadOnlyList<SelectedAttachmentPayload> UnmatchedPicks { get; init; } = Array.Empty<SelectedAttachmentPayload>();
+    }
 
     /// <summary>
     /// THE selection of attachments an email save creates documents for, from the stored <c>.eml</c>: extract (the converter),
@@ -521,23 +545,27 @@ public class EmailAttachmentAddPlanner
         IReadOnlyCollection<SelectedAttachmentPayload>? picks = null)
     {
         var all = converter.ExtractAttachments(emlStream);
-        var kept = filter.FilterAttachments(all);
-        var wanted = (picks is null ? ApplySelection(kept, selection) : MatchPicks(kept, all, picks).Matched)
-            .Where(CanBeCreated)
-            .ToList();
-        return new EmailAttachmentSelection(all, wanted);
+        var saveable = filter.FilterAttachments(all).Where(CanBeCreated).ToList();
+        if (picks is null)
+        {
+            return new EmailAttachmentSelection(all, ApplySelection(saveable, selection)) { Saveable = saveable };
+        }
+
+        var (matched, unmatched) = MatchPicks(saveable, saveable, picks);
+        return new EmailAttachmentSelection(all, matched) { Saveable = saveable, UnmatchedPicks = unmatched };
     }
 
     /// <summary>
     /// Task 145: the parts of <paramref name="candidates"/> that <paramref name="picks"/> select, in <c>.eml</c> order, and the
-    /// picks that select none. A name that occurs once in the stored <c>.eml</c> (<paramref name="all"/>) is matched by name, as
-    /// <see cref="ApplySelection"/> does (a hash, if any, is not needed). A name that occurs more than once is matched only by name
-    /// AND the SHA-256 of the part's bytes; a pick of such a name with no hash, or with a hash no part has, selects nothing (it is
-    /// never guessed). Each part is selected at most once, so two picks of one content select two parts that hold it.
+    /// picks that select none. A name that is not repeated among <paramref name="saveable"/> (<see cref="IsRepeatedName"/>) is
+    /// matched by name, as <see cref="ApplySelection"/> does (a hash, if any, is not needed and is ignored). A repeated name is
+    /// matched only by name AND the SHA-256 of the part's bytes; a pick of such a name with no hash, or with a hash no part has,
+    /// selects nothing (it is never guessed). Each part is selected at most once, so two picks of one content select two parts
+    /// that hold it.
     /// </summary>
     internal static (IReadOnlyList<EmailAttachmentInfo> Matched, IReadOnlyList<SelectedAttachmentPayload> Unmatched) MatchPicks(
         IReadOnlyList<EmailAttachmentInfo> candidates,
-        IReadOnlyList<EmailAttachmentInfo> all,
+        IReadOnlyList<EmailAttachmentInfo> saveable,
         IReadOnlyCollection<SelectedAttachmentPayload> picks)
     {
         var taken = new HashSet<EmailAttachmentInfo>(ReferenceEqualityComparer.Instance);
@@ -547,7 +575,7 @@ public class EmailAttachmentAddPlanner
             var sameName = candidates
                 .Where(a => !taken.Contains(a) && string.Equals(a.FileName, pick.FileName, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            var match = !IsRepeatedName(all, pick.FileName)
+            var match = !IsRepeatedName(saveable, pick.FileName)
                 ? sameName.FirstOrDefault()
                 : string.IsNullOrEmpty(pick.ContentSha256)
                     ? null
@@ -565,10 +593,15 @@ public class EmailAttachmentAddPlanner
         return (candidates.Where(taken.Contains).ToList(), unmatched);
     }
 
-    /// <summary>Task 145: whether more than one attachment of the stored <c>.eml</c> has this name (case-insensitive, as the
-    /// selection compares names).</summary>
-    internal static bool IsRepeatedName(IReadOnlyList<EmailAttachmentInfo> all, string fileName) =>
-        all.Count(a => string.Equals(a.FileName, fileName, StringComparison.OrdinalIgnoreCase)) > 1;
+    /// <summary>
+    /// Task 145: THE "repeated" rule. A name is repeated when more than one of <paramref name="saveable"/> — the parts of the
+    /// stored <c>.eml</c> that become documents (<see cref="EmailAttachmentSelection.Saveable"/>: after the attachment filter,
+    /// with content) — has it, compared case-insensitively as the selection compares names. The planner, the worker's
+    /// selection and skip rule, and the worker's stored names all use it, so a name present once among the saved parts (even if
+    /// a filtered inline image shares it) is handled exactly as before task 145: by name, at today's stored path.
+    /// </summary>
+    internal static bool IsRepeatedName(IReadOnlyList<EmailAttachmentInfo> saveable, string fileName) =>
+        saveable.Count(a => string.Equals(a.FileName, fileName, StringComparison.OrdinalIgnoreCase)) > 1;
 
     /// <summary>Task 145: the lower-case hex SHA-256 of an extracted part's bytes (<see cref="EmlMimeParts.Sha256Hex"/>); the
     /// stream is left at position 0. A part with no content hashes as empty.</summary>
@@ -582,10 +615,11 @@ public class EmailAttachmentAddPlanner
     /// Task 145 (contract <c>SelectedAttachments</c>): the selection an email save's request makes, as the job carries it, or
     /// <see langword="null"/> when the request sends no <c>SelectedAttachments</c> (the selection is then
     /// <c>SelectedAttachmentFileNames</c>, as before). An entry with an <c>attachmentId</c> names the request attachment with that
-    /// id: its own name and the SHA-256 of the bytes the request carries for it (the bytes the save's <c>.eml</c> builder writes,
-    /// <see cref="EmlMimeParts.TryCarriedBytes"/>). An id the request has no attachment for, or one whose bytes the <c>.eml</c> does
-    /// not carry, selects nothing (never another file). An entry without an id (an add, which sends no bytes) is taken as sent:
-    /// its name and its hash, if any.
+    /// id: its own name, and — only when that name occurs more than once among the request's attachments (a superset of the parts
+    /// that become documents, so an extra hash is harmless: the name rule ignores it) — the SHA-256 of the bytes the request
+    /// carries for it (the bytes the save's <c>.eml</c> builder writes, <see cref="EmlMimeParts.TryCarriedBytes"/>). An id the
+    /// request has no attachment for, or a repeated name whose bytes the request does not carry, selects nothing (never another
+    /// file). An entry without an id (an add, which sends no bytes) is taken as sent: its name and its hash, if any.
     /// </summary>
     internal static List<SelectedAttachmentPayload>? ResolveRequestPicks(EmailMetadata email)
     {
@@ -611,8 +645,16 @@ public class EmailAttachmentAddPlanner
                 continue;
             }
 
-            var attachment = email.Attachments?.FirstOrDefault(a => string.Equals(a.AttachmentId, entry.AttachmentId, StringComparison.Ordinal));
-            if (attachment is not null && EmlMimeParts.TryCarriedBytes(attachment.ContentBase64, attachment.ContentType, out var bytes))
+            if (RequestAttachmentOf(email, entry) is not { } attachment)
+            {
+                continue;
+            }
+
+            if (!IsRepeatedRequestName(email, attachment.FileName))
+            {
+                picks.Add(new SelectedAttachmentPayload { FileName = attachment.FileName });
+            }
+            else if (EmlMimeParts.TryCarriedBytes(attachment.ContentBase64, attachment.ContentType, out var bytes))
             {
                 picks.Add(new SelectedAttachmentPayload { FileName = attachment.FileName, ContentSha256 = EmlMimeParts.Sha256Hex(bytes) });
             }
@@ -622,74 +664,155 @@ public class EmailAttachmentAddPlanner
     }
 
     /// <summary>
-    /// Task 145: the names an email save's request selects — those of <see cref="ResolveRequestPicks"/> when it sends
-    /// <c>SelectedAttachments</c>, else <c>SelectedAttachmentFileNames</c> (<see langword="null"/> = every attachment).
+    /// Task 145: the names an email save's request selects, read WITHOUT decoding or hashing any attachment — the names
+    /// <see cref="ResolveRequestPicks"/> would select (the same entries: an unknown id and a blank name select nothing) when the
+    /// request sends <c>SelectedAttachments</c>, else <c>SelectedAttachmentFileNames</c> (<see langword="null"/> = every attachment).
     /// </summary>
-    internal static List<string>? SelectedNamesOf(EmailMetadata email) =>
-        ResolveRequestPicks(email)?.Select(p => p.FileName).ToList() ?? email.SelectedAttachmentFileNames;
+    internal static List<string>? SelectedNamesOf(EmailMetadata email)
+    {
+        if (email.SelectedAttachments is not { } selected)
+        {
+            return email.SelectedAttachmentFileNames;
+        }
+
+        var names = new List<string>();
+        foreach (var entry in selected)
+        {
+            if (string.IsNullOrEmpty(entry.AttachmentId))
+            {
+                if (!string.IsNullOrWhiteSpace(entry.FileName))
+                {
+                    names.Add(entry.FileName);
+                }
+            }
+            else if (RequestAttachmentOf(email, entry) is { } attachment)
+            {
+                names.Add(attachment.FileName);
+            }
+        }
+
+        return names;
+    }
 
     /// <summary>
-    /// Task 145 (D4): <paramref name="wanted"/> without the attachments the <c>.eml</c> already has a child document for. A name
-    /// that occurs once in the stored <c>.eml</c> (<paramref name="all"/>) keeps the name rule (<see cref="IsAlreadySaved"/>). A
-    /// name that occurs more than once is saved only when a child of that name HOLDS the part's bytes
-    /// (<see cref="OfficeStorageUploader.ItemHoldsContentAsync"/>); each child saves at most one part.
+    /// Task 145 (review S7): the request's email with its <c>SelectedAttachments</c> resolved (<see cref="ResolveRequestPicks"/>) to
+    /// entries that carry no Office attachment id, only the attachment's name and, for a repeated name, its hash. The save calls it
+    /// BEFORE the Graph enrichment, which can replace the request's attachments (and their ids) with the mailbox's own list: an id
+    /// resolved afterwards would match nothing. Unchanged when the request sends no <c>SelectedAttachments</c> or no entry has an id.
+    /// </summary>
+    internal static EmailMetadata WithSelectionResolved(EmailMetadata email)
+    {
+        if (email.SelectedAttachments is not { } selected || selected.All(e => string.IsNullOrEmpty(e.AttachmentId)))
+        {
+            return email;
+        }
+
+        return email with
+        {
+            SelectedAttachments = ResolveRequestPicks(email)!
+                .Select(p => new SelectedAttachmentReference { FileName = p.FileName, ContentSha256 = p.ContentSha256 })
+                .ToList(),
+        };
+    }
+
+    private static AttachmentReference? RequestAttachmentOf(EmailMetadata email, SelectedAttachmentReference entry) =>
+        email.Attachments?.FirstOrDefault(a => string.Equals(a.AttachmentId, entry.AttachmentId, StringComparison.Ordinal));
+
+    /// <summary>Task 145: whether more than one of the request's attachments has this name (case-insensitive).</summary>
+    private static bool IsRepeatedRequestName(EmailMetadata email, string fileName) =>
+        (email.Attachments?.Count(a => string.Equals(a.FileName, fileName, StringComparison.OrdinalIgnoreCase)) ?? 0) > 1;
+
+    /// <summary>
+    /// Task 145: what an add decides for the parts it was asked to add (<see cref="DecideAddAsync"/>): those to create, in
+    /// <c>.eml</c> order, and those whose saved state could not be read (never created; the caller reports them not added).
+    /// </summary>
+    internal sealed record AddDecision(IReadOnlyList<EmailAttachmentInfo> ToAdd, IReadOnlyList<EmailAttachmentInfo> Undecided);
+
+    /// <summary>
+    /// Task 145 (D4): which of <paramref name="wanted"/> an add creates. A name not repeated among <paramref name="saveable"/>
+    /// (<see cref="IsRepeatedName"/>) keeps the name rule (<see cref="IsAlreadySaved"/>) and reads no bytes, as before. For a
+    /// repeated name the saved state is counted by content: for each content X among that name's saveable parts, the children of
+    /// that name holding X (<see cref="OfficeStorageUploader.ItemHoldsContentAsync"/>; each child counted once) save that many of
+    /// the parts holding X — wanted or not — and the rest are not saved. So of two identical files, one saved, ticking either adds
+    /// the second; ticking any once both are saved adds nothing.
     /// </summary>
     /// <remarks>
-    /// <para><b>A read that faults answers "not saved".</b> Creating a second copy is the safe direction: the new child is stored
-    /// under a name no existing child's file has (the worker never writes over a child's item), so the worst case is one duplicate
-    /// document of the user's own file under the same email, filed and owned like it. The other direction would answer a file the
-    /// user ticked as saved, on a guess, and never save it. A fault that keeps the worker from choosing a free name fails that
-    /// attachment, which the add reports.</para>
+    /// <para><b>A read that faults decides nothing.</b> When a child of a repeated name cannot be read (the read faults, or its item
+    /// is gone) and no readable child accounts for a wanted part of that name, that part is <see cref="AddDecision.Undecided"/>: it
+    /// is NOT created, and the caller reports it not added (the planner refuses the add as retryable; the worker records it not
+    /// created). A second copy is not safe here: if the unreadable child holds the same file, the copy makes the saved count reach
+    /// the number of attachments of that name, and the other file, still unsaved, could then never be added.</para>
+    /// <para>Every part's bytes are read from its extracted stream here, before any upload, and never after.</para>
     /// </remarks>
-    internal static async Task<IReadOnlyList<EmailAttachmentInfo>> ExcludeAlreadySavedAsync(
+    internal static async Task<AddDecision> DecideAddAsync(
         IReadOnlyList<EmailAttachmentInfo> wanted,
-        IReadOnlyList<EmailAttachmentInfo> all,
+        IReadOnlyList<EmailAttachmentInfo> saveable,
         IEnumerable<DocumentEntity>? existingChildren,
         OfficeStorageUploader storageUploader,
         CancellationToken cancellationToken)
     {
         var children = existingChildren?.ToList() ?? new List<DocumentEntity>();
-        var consumed = new HashSet<DocumentEntity>(ReferenceEqualityComparer.Instance);
-        var notSaved = new List<EmailAttachmentInfo>();
-        foreach (var attachment in wanted)
+        var notSaved = new HashSet<EmailAttachmentInfo>(ReferenceEqualityComparer.Instance);
+        var undecided = new HashSet<EmailAttachmentInfo>(ReferenceEqualityComparer.Instance);
+        var wantedSet = new HashSet<EmailAttachmentInfo>(wanted, ReferenceEqualityComparer.Instance);
+
+        foreach (var attachment in wanted.Where(a => !IsRepeatedName(saveable, a.FileName)))
         {
-            if (!IsRepeatedName(all, attachment.FileName))
-            {
-                if (!children.Any(c => IsAlreadySaved(c, attachment.FileName)))
-                {
-                    notSaved.Add(attachment);
-                }
-
-                continue;
-            }
-
-            var bytes = ContentBytes(attachment);
-            DocumentEntity? holder = null;
-            foreach (var child in children.Where(c => !consumed.Contains(c) && IsAlreadySaved(c, attachment.FileName)))
-            {
-                if (string.IsNullOrEmpty(child.GraphDriveId) || string.IsNullOrEmpty(child.GraphItemId))
-                {
-                    continue;
-                }
-
-                if (await storageUploader.ItemHoldsContentAsync(child.GraphDriveId, child.GraphItemId, bytes, cancellationToken) == true)
-                {
-                    holder = child;
-                    break;
-                }
-            }
-
-            if (holder is null)
+            if (!children.Any(c => IsAlreadySaved(c, attachment.FileName)))
             {
                 notSaved.Add(attachment);
             }
-            else
+        }
+
+        foreach (var name in wanted.Where(a => IsRepeatedName(saveable, a.FileName))
+                     .Select(a => a.FileName)
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var candidates = children
+                .Where(c => IsAlreadySaved(c, name) && !string.IsNullOrEmpty(c.GraphDriveId) && !string.IsNullOrEmpty(c.GraphItemId))
+                .ToList();
+            var consumed = new HashSet<DocumentEntity>(ReferenceEqualityComparer.Instance);
+            var unreadable = new HashSet<DocumentEntity>(ReferenceEqualityComparer.Instance);
+            var notSavedHere = new List<EmailAttachmentInfo>();
+            var sameName = saveable.Where(p => string.Equals(p.FileName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var content in sameName.GroupBy(ContentSha256, StringComparer.Ordinal))
             {
-                consumed.Add(holder);
+                var parts = content.ToList();
+                var bytes = ContentBytes(parts[0]);
+                var holders = 0;
+                foreach (var child in candidates.Where(c => !consumed.Contains(c) && !unreadable.Contains(c)))
+                {
+                    if (holders == parts.Count)
+                    {
+                        break;
+                    }
+
+                    var holds = await storageUploader.ItemHoldsContentAsync(child.GraphDriveId!, child.GraphItemId!, bytes, cancellationToken);
+                    if (holds == true)
+                    {
+                        consumed.Add(child);
+                        holders++;
+                    }
+                    else if (holds is null)
+                    {
+                        unreadable.Add(child);
+                    }
+                }
+
+                // Identical bytes are interchangeable: of the wanted parts holding X, as many are not saved as X lacks children.
+                var wantedHere = parts.Where(wantedSet.Contains).ToList();
+                notSavedHere.AddRange(wantedHere.Skip(Math.Max(0, wantedHere.Count - (parts.Count - holders))));
+            }
+
+            foreach (var part in notSavedHere)
+            {
+                (unreadable.Count > 0 ? undecided : notSaved).Add(part);
             }
         }
 
-        return notSaved;
+        return new AddDecision(
+            wanted.Where(notSaved.Contains).ToList(),
+            wanted.Where(undecided.Contains).ToList());
     }
 
     private static byte[] ContentBytes(EmailAttachmentInfo attachment)
@@ -853,18 +976,6 @@ public class EmailAttachmentAddPlanner
 
         var selectedNames = new HashSet<string>(selection, StringComparer.OrdinalIgnoreCase);
         return attachments.Where(a => selectedNames.Contains(a.FileName)).ToList();
-    }
-
-    /// <summary>
-    /// <paramref name="attachments"/> without those the <c>.eml</c> already has a child document for
-    /// (<see cref="IsAlreadySaved"/>).
-    /// </summary>
-    internal static IReadOnlyList<EmailAttachmentInfo> ExcludeAlreadySaved(
-        IReadOnlyList<EmailAttachmentInfo> attachments,
-        IEnumerable<DocumentEntity>? existingChildren)
-    {
-        var children = existingChildren?.ToList() ?? new List<DocumentEntity>();
-        return attachments.Where(a => !children.Any(c => IsAlreadySaved(c, a.FileName))).ToList();
     }
 
     /// <summary>
