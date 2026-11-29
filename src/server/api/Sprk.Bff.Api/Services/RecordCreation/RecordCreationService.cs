@@ -148,6 +148,11 @@ internal sealed partial class RecordCreationService
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
         ArgumentNullException.ThrowIfNull(request.Payload);
+        if (request.PreChosenId == Guid.Empty)
+        {
+            throw new ArgumentException("A pre-chosen id must not be empty; leave it null to have one generated.", nameof(request));
+        }
+
         if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
         {
             throw new ArgumentException(
@@ -217,7 +222,7 @@ internal sealed partial class RecordCreationService
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = Guid.NewGuid();
+        var id = request.PreChosenId ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
         var writtenColumns = decision.Fields!.Keys.ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
@@ -2794,6 +2799,18 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// <c>HttpContext</c> of its own and runs off-request too, so the route that owns the request names the scope. Cost of doing
     /// nothing: the decision commit's four creates read 21 distinct metadata paths 37 times (25 with the scope).</remarks>
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
+
+    /// <summary>
+    /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
+    /// faults or times out after Dataverse committed it can still be named (the SDK honours a supplied primary id, as
+    /// <c>revise-budget</c>'s revision id does). <see langword="null"/> (every other caller): the service generates a fresh id,
+    /// exactly as before. <see cref="Guid.Empty"/> is an argument error.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <c>RecordCreationService.CreateAsync</c> generates the id at
+    /// step 11 and the budget revision's executor chooses its own id before its create. Extension: this hands the service the
+    /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
+    /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
+    public Guid? PreChosenId { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:

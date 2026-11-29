@@ -603,6 +603,57 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task CreateAsync_WithAPreChosenId_CreatesThatRowUnderThatId_DI183()
+    {
+        var chosen = Guid.NewGuid();
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.CreatedId.Should().Be(chosen);
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithAPreChosenId_WhoseCreateFaults_HasSentThatIdBeforeItPropagates_DI183()
+    {
+        // The point of the pre-chosen id: a create that faulted after it may have landed can still be named by the caller.
+        var chosen = Guid.NewGuid();
+        _createFaults.Enqueue(new HttpRequestException("Dataverse answered 500", null, System.Net.HttpStatusCode.InternalServerError));
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var create = () => Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<HttpRequestException>();
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithNoPreChosenId_GeneratesAFreshIdPerCreate_AsBefore_DI183()
+    {
+        var first = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "One" }), AsCaller(), CancellationToken.None);
+        var second = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "Two" }), AsCaller(), CancellationToken.None);
+
+        first.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty);
+        second.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty).And.NotBe(first.CreatedId!.Value);
+        _createAttempts.Select(a => a.Id).Should().Equal(first.CreatedId!.Value, second.CreatedId!.Value);
+    }
+
+    [Fact]
+    public async Task CreateAsync_AnEmptyPreChosenId_IsAnArgumentError_BeforeAnythingIsRead_DI183()
+    {
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = Guid.Empty };
+
+        var create = () => Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<ArgumentException>();
+        _createAttempts.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task CreateAsync_ADuplicateOnATableWithNoAutonumber_PropagatesAfterOneAttempt()
     {
         _createFaults.Enqueue(NumberTaken());

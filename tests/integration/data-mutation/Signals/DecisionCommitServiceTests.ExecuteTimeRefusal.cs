@@ -369,6 +369,62 @@ public sealed partial class DecisionCommitServiceTests
         AssertNoRecordAndNoSignalChange(rig, "no Decision Record on a failed review (D-17)");
     }
 
+    // -- DI-183 (#3356): the budget inquiry's create, through the real outcome mapping and the real commit route ------------------
+
+    [Fact]
+    public async Task Di183_AnInquiryCreateWhoseOutcomeIsUnknown_IsAFailed500_NamingTheServiceRequestAsPossiblyWritten_NotResumable_NoRecordNoSignalChange()
+    {
+        var rig = new Rig();
+        rig.Executors["send-budget-inquiry"].Result = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.CreateOutcomeUnknown, ServiceRequestId));
+        var review = PathBReview(inquiry: true, revise: false, todo: false);
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Failed);
+        result.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        result.Resumable.Should().BeFalse("a retry could create a second service request");
+        result.SendChoiceRequired.Should().BeFalse();
+        result.Landed.Should().BeEmpty("it is not known to have landed");
+        result.PossiblyLanded.Should().ContainSingle().Which.Should().Be(new DecisionCommitRef("sprk_servicerequest", ServiceRequestId));
+        result.Detail.Should().Contain("may have been created").And.Contain("Nothing was sent");
+        result.Detail.Should().NotContain("could not be created");
+        StatusOf(result).Should().Be(StatusCodes.Status500InternalServerError);
+        AssertNoRecordAndNoSignalChange(rig, "a failed create writes no Decision Record and closes no Signal (D-17)");
+
+        // The stored failure is returned on a repeat: nothing runs a second create.
+        var repeat = await rig.CommitAsync(review);
+        repeat.Replayed.Should().BeTrue();
+        repeat.Resumable.Should().BeFalse();
+        Count(rig, "execute:send-budget-inquiry").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Di183_AnInquiryCreateRefusedBeforeAnythingWasWritten_Is503StepFailed_NothingPossiblyWritten_AndTheReviewIdIsFree()
+    {
+        var rig = new Rig();
+        rig.Executors["send-budget-inquiry"].Result = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created."));
+        var review = PathBReview(inquiry: true, revise: false, todo: false);
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        result.Resumable.Should().BeFalse();
+        result.Landed.Should().BeEmpty();
+        result.PossiblyLanded.Should().BeEmpty();
+        result.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        AssertNoRecordAndNoSignalChange(rig, "a create refused before it was sent wrote nothing (D-17)");
+
+        rig.Executors["send-budget-inquiry"].Result = null;
+        var retried = await rig.CommitAsync(review);
+
+        retried.Status.Should().Be(DecisionCommitStatus.Recorded, retried.Detail);
+        retried.Replayed.Should().BeFalse("the first attempt left no stored outcome");
+    }
+
     /// <summary>A real <see cref="DecisionExecutorBase"/>: <see cref="DecisionExecutorBase.ExecuteAsync"/> re-runs its preflight, which
     /// answers (or faults) as scripted, one entry per call; its write only counts.</summary>
     private sealed class ScriptedBaseExecutor(string code, Rig rig) : DecisionExecutorBase
