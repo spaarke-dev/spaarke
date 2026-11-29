@@ -22,7 +22,7 @@
   - Closed: ISS-055 #3262, ISS-057 #3334, DEF-071 #3335, ISS-058 #3343, DEF-069 #3112. Checklist AB is ready for the owner's hand check.
 - ontology-r1 fixed master's `IRecipient` tsc break in #3347 (auto-merge).
 - ISS-059 #3344 open (SprkModal return-to-opener lacks the `!doc.hasFocus()` guard; 1-2 h). DEF-070 #3124 closes when checklist AA passes.
-- Dev BFF b84fa5f061 (uac-r2). SpaarkeMaster 1.3.3.0; before the NEXT export remove `sprk_DocumentDelete.js` from the dev solution.
+- Dev BFF 5fb5cfb389 (uac-r2, live 2026-11-29 03:34Z; contains the 095g firm routes AC needs). SpaarkeMaster 1.3.3.0; before the NEXT export remove `sprk_DocumentDelete.js` from the dev solution.
 - Dev reader-role finding: sent to uac-r2 privately; owner: leave it.
 
 ## Tasks left (10)
