@@ -80,7 +80,7 @@ export const RECORD_PAGE_SIZE = 200;
 const FINANCE = '/api/finance';
 
 /** The three core-record kinds: Dataverse entity, route segment, firms-route type name and the columns read for the picker. */
-const CORE_KINDS: Readonly<
+export const CORE_KINDS: Readonly<
   Record<
     InvoiceCoreRecordKind,
     { entity: string; segment: string; routeType: string; id: string; name: string; number: string }
@@ -99,8 +99,8 @@ const CORE_KINDS: Readonly<
     segment: 'projects',
     routeType: 'Project',
     id: 'sprk_projectid',
-    name: 'sprk_name',
-    number: 'sprk_referencenumber',
+    name: 'sprk_projectname',
+    number: 'sprk_projectnumber',
   },
   workassignment: {
     entity: 'sprk_workassignment',
@@ -113,6 +113,17 @@ const CORE_KINDS: Readonly<
 };
 
 const KIND_ORDER: readonly InvoiceCoreRecordKind[] = ['matter', 'project', 'workassignment'];
+
+/** The organization table, and the column that holds its type (a lookup to the type table below). The firm list's own source. */
+export const LAW_FIRM_ORGANIZATION = { entity: 'sprk_organization', typeColumn: 'sprk_organizationtype' } as const;
+
+/** The Law Firm type row, found by its stable code (never by id or name): `LawFirmOrganizationType` on the server (EB-D-234). */
+export const LAW_FIRM_TYPE = {
+  entity: 'sprk_organizationtype_ref',
+  id: 'sprk_organizationtype_refid',
+  code: 'sprk_organizationtypecode',
+  codeValue: 'LAWFIRM',
+} as const;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit testing)
@@ -165,6 +176,60 @@ export function createInvoiceRecordLookup(
     const kind = KIND_ORDER.find(k => CORE_KINDS[k].entity === picked.entityType);
     if (!kind) return null;
     return { kind, recordId: stripBraces(picked.id), name: picked.name || picked.id };
+  };
+}
+
+/**
+ * The law-firm lookup of "Add a law firm…" (ebilling-r1 def073): the host's Dataverse lookup (side pane) over the law firms, one firm,
+ * resolved as the panel's option. Cancelling the lookup resolves `null`.
+ *
+ * THE FILTER IS THE SERVER'S (`GET /api/finance/firms`, `CoreRecordFirmAssignmentService.ListAsync`): `sprk_organization` rows that are
+ * active (`statecode = 0`) and whose `sprk_organizationtype` is the ONE active `sprk_organizationtype_ref` row with
+ * `sprk_organizationtypecode = 'LAWFIRM'` (EB-D-234). A lookup `filters` entry is a FetchXML `<filter>` (no link-entity), so the type row's
+ * id is read once through `dataService` and written into the condition: the same criteria, with the id resolved per environment as the
+ * server resolves it. No row, or more than one, is the server's own fail-closed state (503): the lookup then does not open, it throws, and
+ * the panel says so with Retry. The server's add route still decides every add (inactive, not a law firm, No Access, rights).
+ *
+ * Returns `undefined` when the host gave no navigation service (one that cannot open a lookup passes none): the panel then keeps the
+ * search list, exactly as without a lookup.
+ */
+export function createInvoiceFirmLookup(
+  navigationService: INavigationService | undefined,
+  dataService: Pick<IDataService, 'retrieveMultipleRecords'>
+): (() => Promise<InvoiceFirmOption | null>) | undefined {
+  if (!navigationService) return undefined;
+  let lawFirmTypeId: string | null = null;
+
+  async function resolveLawFirmTypeId(): Promise<string> {
+    if (lawFirmTypeId) return lawFirmTypeId;
+    const result = await dataService.retrieveMultipleRecords(
+      LAW_FIRM_TYPE.entity,
+      `?$select=${LAW_FIRM_TYPE.id}&$filter=${LAW_FIRM_TYPE.code} eq '${LAW_FIRM_TYPE.codeValue}' and statecode eq 0&$top=2`
+    );
+    const ids = result.entities.map(row => row[LAW_FIRM_TYPE.id]).filter((id): id is string => typeof id === 'string');
+    if (ids.length !== 1) throw new Error('The Law Firm organization type is not set up exactly once.');
+    lawFirmTypeId = stripBraces(ids[0]);
+    return lawFirmTypeId;
+  }
+
+  return async () => {
+    const typeId = await resolveLawFirmTypeId();
+    const results = await navigationService.openLookup({
+      entityType: LAW_FIRM_ORGANIZATION.entity,
+      allowMultiSelect: false,
+      filters: [
+        {
+          entityLogicalName: LAW_FIRM_ORGANIZATION.entity,
+          filterXml:
+            `<filter type="and"><condition attribute="statecode" operator="eq" value="0" />` +
+            `<condition attribute="${LAW_FIRM_ORGANIZATION.typeColumn}" operator="eq" value="${typeId}" /></filter>`,
+        },
+      ],
+    });
+    if (results.length === 0) return null;
+    const picked = results[0];
+    if (!picked.id || picked.entityType !== LAW_FIRM_ORGANIZATION.entity) return null;
+    return { firmId: stripBraces(picked.id), name: picked.name || picked.id };
   };
 }
 

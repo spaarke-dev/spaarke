@@ -127,7 +127,7 @@ describe('isBlockedStatus', () => {
 describe('loadRecords', () => {
   const rows = {
     sprk_matter: [{ sprk_matterid: MATTER_ID, sprk_mattername: 'Acme v. Roadrunner', sprk_matternumber: 'M-1001' }],
-    sprk_project: [{ sprk_projectid: PROJECT_ID, sprk_name: 'Patent portfolio', sprk_referencenumber: 'P-77' }],
+    sprk_project: [{ sprk_projectid: PROJECT_ID, sprk_projectname: 'Patent portfolio', sprk_projectnumber: 'P-77' }],
     sprk_workassignment: [{ sprk_workassignmentid: WA_ID, sprk_name: 'Review', sprk_workassignmentnumber: 'WA-3' }],
   };
 

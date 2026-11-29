@@ -92,6 +92,8 @@ function mount(props: Partial<React.ComponentProps<typeof CreateInvoiceWizard>> 
 const next = () => screen.getByRole('button', { name: /^next$/i });
 
 describe('CreateInvoiceWizard — record lookup', () => {
+  beforeEach(() => jest.clearAllMocks());
+
   it('must fire: with a navigation service, "Choose a record" looks up the three core tables and selects the pick', async () => {
     const { service, openLookup } = navigation([
       { id: `{${MATTER_ID.toUpperCase()}}`, name: 'Acme v. Roadrunner', entityType: 'sprk_matter' },
@@ -110,6 +112,10 @@ describe('CreateInvoiceWizard — record lookup', () => {
       })
     );
     expect(next()).toBeEnabled();
+    // def073: the lookup is the only way, so the record list is not read at all (no Dataverse read of the three core tables).
+    expect(dataService.retrieveMultipleRecords).not.toHaveBeenCalled();
+    expect(screen.queryByText('Find a record')).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: /Records/ })).toBeNull();
   });
 
   it('maps a project and a work assignment pick to their kinds', async () => {
@@ -193,6 +199,9 @@ describe('CreateInvoiceWizard — record lookup', () => {
   it('must not fire: no navigation service means the list only', async () => {
     mount();
     await screen.findByText(/Choose the record this invoice is for/);
+    await waitFor(() =>
+      expect(dataService.retrieveMultipleRecords).toHaveBeenCalledWith('sprk_matter', expect.any(String))
+    );
     expect(screen.queryByRole('button', { name: /choose a record/i })).toBeNull();
   });
 
@@ -208,5 +217,95 @@ describe('CreateInvoiceWizard — record lookup', () => {
     expect(await screen.findByText(/Upload the invoice PDF/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /choose a record/i })).toBeNull();
     expect(screen.queryByText(/Choose the record this invoice is for/)).toBeNull();
+  });
+});
+
+describe('CreateInvoiceWizard — law-firm lookup for "Add a law firm…" (def073)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  const LAW_FIRM_TYPE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+  /** A BFF stand-in for a record with NO firm: its firms read answers [], and the add answers 200 with the firm. */
+  function noFirmBff() {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const fn = jest.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method, body: init?.body as string | undefined });
+      if (/\/core-records\/\w+\/[\w-]+\/firms$/.test(url) && method === 'GET') {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (/\/core-records\/\w+\/[\w-]+\/firms$/.test(url) && method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ changed: true, firms: [{ firmId: FIRM_A, name: 'Alpha LLP' }], notice: null }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    return { fn: fn as unknown as typeof fetch, calls };
+  }
+
+  const lockedMatter = {
+    initialAssociation: { entityType: 'sprk_matter', recordId: MATTER_ID, recordName: 'Acme v. Roadrunner' },
+    lockAssociation: true,
+  };
+
+  function dataServiceWithLawFirmType() {
+    return {
+      ...dataService,
+      retrieveMultipleRecords: jest.fn(async (entity: string) =>
+        entity === 'sprk_organizationtype_ref'
+          ? { entities: [{ sprk_organizationtype_refid: LAW_FIRM_TYPE_ID }] }
+          : { entities: [] }
+      ),
+    } as unknown as IDataService;
+  }
+
+  it('must fire: with a navigation service the firm is chosen by lookup (law firms only) and the add POSTs { add } with the picked firm', async () => {
+    const { service, openLookup } = navigation([
+      { id: `{${FIRM_A.toUpperCase()}}`, name: 'Alpha LLP', entityType: 'sprk_organization' },
+    ]);
+    const server = noFirmBff();
+    mount({
+      navigationService: service,
+      authenticatedFetch: server.fn,
+      dataService: dataServiceWithLawFirmType(),
+      ...lockedMatter,
+    });
+
+    fireEvent.click(await screen.findByTestId('record-firm-add-open'));
+    fireEvent.click(await screen.findByTestId('record-firm-lookup'));
+
+    await waitFor(() => expect(screen.getByTestId('record-firm-selected')).toHaveTextContent('Alpha LLP'));
+    expect(openLookup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'sprk_organization',
+        allowMultiSelect: false,
+        filters: [expect.objectContaining({ entityLogicalName: 'sprk_organization' })],
+      })
+    );
+    expect(openLookup.mock.calls[0][0].filters[0].filterXml).toContain(LAW_FIRM_TYPE_ID);
+    // The list of law firms is never asked for (no GET /firms?...), and nothing is added before the press.
+    expect(server.calls.some(c => /\/api\/finance\/firms\?/.test(c.url))).toBe(false);
+    expect(server.calls.some(c => c.method === 'POST')).toBe(false);
+
+    fireEvent.click(screen.getByTestId('record-firm-confirm'));
+
+    await waitFor(() => expect(server.calls.some(c => c.method === 'POST')).toBe(true));
+    const post = server.calls.find(c => c.method === 'POST')!;
+    expect(post.url).toBe(`${BASE}/api/finance/core-records/Matter/${MATTER_ID}/firms`);
+    expect(JSON.parse(String(post.body))).toEqual({ add: FIRM_A });
+  });
+
+  it('must not fire: without a navigation service "Add a law firm…" keeps the in-panel search list', async () => {
+    const server = noFirmBff();
+    mount({ authenticatedFetch: server.fn, ...lockedMatter });
+
+    fireEvent.click(await screen.findByTestId('record-firm-add-open'));
+
+    expect(await screen.findByTestId('record-firm-search')).toBeInTheDocument();
+    expect(screen.queryByTestId('record-firm-lookup')).toBeNull();
+    await waitFor(() => expect(server.calls.some(c => /\/api\/finance\/firms\?/.test(c.url))).toBe(true));
   });
 });
