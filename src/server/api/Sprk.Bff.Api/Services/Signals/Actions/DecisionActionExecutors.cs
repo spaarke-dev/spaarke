@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
 
@@ -82,6 +83,10 @@ public sealed record DecisionCoreRecord(string Entity, Guid Id, Guid? RecordType
 /// <param name="Parameters">The wizard's answers, keyed by the catalog's parameter codes.</param>
 /// <param name="Landed">Ontology task 191 (D-223): on a resume, the records an earlier attempt of THIS step confirmed (the budget
 /// inquiry's service request, from the route's stored step); null on a first attempt. Never from the request body.</param>
+/// <param name="ReviewId">spaarke-intake-pipeline-r1 task 016 review: the review id the commit route is carrying out (the same id on a
+/// retry of the same review, a new one for a new review), so an executor whose write can land and still time out can tell a retry of
+/// ITS OWN step from a second decision. <see cref="Guid.Empty"/> when the caller is not the commit route. Identity only: the route's
+/// semantics are unchanged.</param>
 public sealed record DecisionActionRequest(
     HttpContext Http,
     Guid SignalId,
@@ -89,7 +94,8 @@ public sealed record DecisionActionRequest(
     DecisionCoreRecord? Core,
     Guid? MatterId,
     IReadOnlyDictionary<string, string?> Parameters,
-    IReadOnlyList<DecisionRecordRef>? Landed = null)
+    IReadOnlyList<DecisionRecordRef>? Landed = null,
+    Guid ReviewId = default)
 {
     public string? Param(string code) =>
         Parameters.TryGetValue(code, out var value) && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
@@ -143,6 +149,10 @@ public static class DecisionActionReasons
 
     /// <summary>The revision was written by the writer but the signed-in user could not write the budget amount (D-55).</summary>
     public const string BudgetAmountNotWritten = "decision.action.budget_amount_not_written";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 017 (ADR-032): the action's kill switch is off (the intake run's harness switch). The commit
+    /// route answers 503 and writes nothing.</summary>
+    public const string Disabled = "decision.action.disabled";
 }
 
 /// <summary>One decision action's executor. Its <see cref="Code"/> is a catalog code.</summary>
@@ -760,6 +770,120 @@ public sealed class ApproveVarianceExecutor : IDecisionActionExecutor
 
     public Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct) =>
         Task.FromResult(DecisionActionOutcome.Done(Code));
+}
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 017: <c>approve-intake</c> and <c>reject-intake</c>, thin adapters over
+/// <see cref="IntakeApprovalService"/> (which owns the checks and the transitions). The preflight runs the service's whole chain
+/// (record, team, the caller's own contact and claim, the harness switch, the state) and writes nothing; the execute runs it again
+/// (a claim or a membership can change in between) and then transitions. The subject must be the intake request
+/// (<c>sprk_servicerequest</c>).
+/// </summary>
+/// <remarks>Mapping: a failed record check or team, contact or claim check is <see cref="DecisionActionReasons.NotAuthorized"/>
+/// (the commit route has already proven the caller reads the Signal and its core); the switch off is
+/// <see cref="DecisionActionReasons.Disabled"/>; any state refusal (not waiting, decided the other way, not claimed, a race) is
+/// <see cref="DecisionActionReasons.InvalidState"/>.</remarks>
+public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
+{
+    private readonly IntakeApprovalService _approvals;
+
+    protected IntakeApprovalExecutorBase(IntakeApprovalService approvals) =>
+        _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
+
+    protected abstract IntakeApprovalAction Action { get; }
+
+    protected abstract Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct);
+
+    public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
+    {
+        if (request.Subject is not { Entity: IntakeRunStore.RequestEntity } subject || subject.Id == Guid.Empty)
+        {
+            return Refuse(DecisionActionReasons.SubjectUnsupported, "This action applies to an intake request only.");
+        }
+
+        // The review id lets complete-triage tell a retry of its own step whose write landed from a second completion (task 016 review).
+        var check = await _approvals.CheckAsync(request.Http, subject.Id, Action, request.ReviewId, ct).ConfigureAwait(false);
+        if (check.Outcome == IntakeApprovalOutcome.Unavailable)
+        {
+            // A read could not be answered: the commit route turns a preflight that throws into 503 StepFailed, nothing written (a
+            // refusal would be a 4xx that tells the caller not to retry). The message is fixed text, no record content.
+            throw new IntakeApprovalUnavailableException();
+        }
+
+        return check.IsDone ? null : Map(check, subject);
+    }
+
+    protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
+    {
+        var subject = request.Subject!;
+        var result = await TransitionAsync(_approvals, request, subject.Id, ct).ConfigureAwait(false);
+        // The subject is the step's landed write: the commit route's follow-ups key complete-triage's re-evaluation on it (task 016 review).
+        return result.IsDone ? DecisionActionOutcome.Done(Code, subject) : Map(result, subject);
+    }
+
+    private DecisionActionOutcome Map(IntakeApprovalResult result, DecisionRecordRef subject) => result.Outcome switch
+    {
+        IntakeApprovalOutcome.NotFound or IntakeApprovalOutcome.Forbidden =>
+            Refuse(DecisionActionReasons.NotAuthorized, "You cannot decide this request."),
+        IntakeApprovalOutcome.Disabled => Refuse(DecisionActionReasons.Disabled, result.Detail ?? "Approval is switched off right now."),
+        // At write time a fault (a timeout included) may have landed after the commit: the request is named as possibly written, and a
+        // retry of the review re-reads and finds the decision recorded, or records it.
+        IntakeApprovalOutcome.Unavailable => DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed,
+            (result.Detail ?? "The decision could not be saved.") + " It may have been applied.", possiblyWritten: [subject]),
+        _ => Refuse(DecisionActionReasons.InvalidState, result.Detail ?? "The request is not waiting for approval."),
+    };
+}
+
+/// <summary>The intake approval preflight could not be answered (a read faulted after authorization); fixed text only.</summary>
+public sealed class IntakeApprovalUnavailableException : Exception
+{
+    public IntakeApprovalUnavailableException()
+        : base("The intake request could not be read right now; nothing was done.")
+    {
+    }
+}
+
+/// <summary><c>approve-intake</c>: records the output versions, moves the run to Approved and continues it (the door's Return).</summary>
+public sealed class ApproveIntakeExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.ApproveIntakeCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.Approve;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.ApproveAsync(request.Http, requestId, ct);
+}
+
+/// <summary><c>reject-intake</c>: ends the run (Cancelled, never Failed) and moves the request back to In review. The reason is the
+/// Decision Record's; this executor never reads or logs it.</summary>
+public sealed class RejectIntakeExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.RejectIntakeCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.Reject;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.RejectAsync(request.Http, requestId, ct);
+}
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 016: <c>complete-triage</c>, the intake triage Work Item's action. The same checks as approve (the record as
+/// the caller, the request's owning team, the caller's own existing claim), run at preflight and again at execute; the preflight also checks the
+/// stage is Needs triage, so a second completion (the item is still listed until its re-evaluation closes it) is a clean 422, never an
+/// execute-time failure. The write moves the request to In review, conditional on the row version the checks read, and stamps the review
+/// id on the run. It ONLY writes (task 016 review finding 2): the re-evaluation that closes the item ConditionCleared is queued by the
+/// commit route's follow-ups AFTER the record and the Signal's link (<see cref="DecisionCommitFollowUps"/>), never before them (the catalog's
+/// <c>ResolvesSignal</c> is false: the commit route leaves the Signal Acknowledged). A retry of the SAME review whose write landed (a
+/// timeout after the commit) is Done with nothing written again; a second completion is still a clean preflight refusal.
+/// </summary>
+public sealed class CompleteTriageExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.CompleteTriageCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.CompleteTriage;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.CompleteTriageAsync(request.Http, requestId, request.ReviewId, ct);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

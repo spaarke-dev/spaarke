@@ -11,11 +11,37 @@ namespace Sprk.Bff.Api.Services.Jobs;
 /// Service for managing dead-lettered messages in the Service Bus DLQ.
 /// Provides capabilities to list, inspect, and re-drive failed job messages.
 /// </summary>
+/// <remarks>
+/// <para><b>Which queue.</b> Every operation takes an optional trailing <c>queueName</c>; omitted, it is the BFF jobs queue
+/// (<c>ServiceBus:QueueName</c>), exactly as before. A name is accepted only when it is on the closed allow-list
+/// (<see cref="AllowedQueueNames"/>: the jobs queue and, for the intake pipeline, the engine request queue and the engine
+/// completion queue, all read from configuration); any other name throws <see cref="ArgumentException"/> before a receiver is
+/// opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).</para>
+/// <para><b>Never re-driven.</b> A message dead-lettered <c>WrongQueue</c> was judged by its consumer not to belong on that
+/// queue; re-sending it would put it back on the same queue, so it is refused on every queue and stays in the DLQ.</para>
+/// </remarks>
 public class DeadLetterQueueService
 {
+    /// <summary>The dead-letter reason of a message that does not belong on the queue it was found on.</summary>
+    public const string WrongQueueReason = "WrongQueue";
+
+    /// <summary>Messages received per batch when scanning a DLQ for one sequence number.</summary>
+    public const int ScanBatchSize = 50;
+
+    /// <summary>
+    /// The most batches one scan receives (and so the most messages it holds locked at once): a sequence number deeper than
+    /// <see cref="MaxScanMessages"/> messages into the DLQ is reported as not received rather than scanned for without end.
+    /// </summary>
+    public const int MaxScanBatches = 20;
+
+    /// <summary>The scan bound in messages: <see cref="ScanBatchSize"/> x <see cref="MaxScanBatches"/>.</summary>
+    public const int MaxScanMessages = ScanBatchSize * MaxScanBatches;
+
     private readonly ServiceBusClient _serviceBusClient;
     private readonly CommunicationTelemetry _telemetry;
     private readonly ILogger<DeadLetterQueueService> _logger;
+    private readonly ServiceBusOptions _serviceBusOptions;
+    private readonly IOptionsMonitor<IntakePipelineOptions>? _intakeOptions;
     private readonly string _queueName;
     private readonly string _dlqPath;
 
@@ -23,26 +49,65 @@ public class DeadLetterQueueService
         ServiceBusClient serviceBusClient,
         CommunicationTelemetry telemetry,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        ILogger<DeadLetterQueueService> logger)
+        ILogger<DeadLetterQueueService> logger,
+        IOptionsMonitor<IntakePipelineOptions>? intakeOptions = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-        var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
-        _queueName = options.QueueName;
+        _serviceBusOptions = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
+        _intakeOptions = intakeOptions;
+        _queueName = _serviceBusOptions.QueueName;
         _dlqPath = $"{_queueName}/$deadletterqueue";
+    }
+
+    /// <summary>The BFF jobs queue: the default of every operation.</summary>
+    public string JobsQueueName => _queueName;
+
+    /// <summary>
+    /// The intake engine's request queue (<c>IntakePipeline:Engine:RequestQueueName</c>), or null when the engine is not deployed on this
+    /// stamp. The name has a default, so it says nothing by itself: the engine exists only when a staging endpoint is set
+    /// (<see cref="IntakeEngineOptions.IsConfigured"/>, the gate the dispatcher uses before it sends to this queue).
+    /// </summary>
+    public string? EngineRequestQueueName =>
+        _intakeOptions?.CurrentValue.Engine is { IsConfigured: true } engine ? Configured(engine.RequestQueueName) : null;
+
+    /// <summary>The intake engine's completion queue (<c>ServiceBus:IntakeEngineCompletionQueueName</c>), or null on a stamp with no engine.</summary>
+    public string? EngineCompletionQueueName => Configured(_serviceBusOptions.IntakeEngineCompletionQueueName);
+
+    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the three above, as configured.</summary>
+    public IReadOnlyList<string> AllowedQueueNames =>
+        new[] { _queueName, EngineRequestQueueName, EngineCompletionQueueName }
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static string? Configured(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    /// <summary>The queue an operation targets: the jobs queue when <paramref name="queueName"/> is empty, else the allow-listed name.</summary>
+    private string ResolveQueue(string? queueName)
+    {
+        if (string.IsNullOrWhiteSpace(queueName))
+        {
+            return _queueName;
+        }
+
+        var allowed = AllowedQueueNames.FirstOrDefault(name => string.Equals(name, queueName.Trim(), StringComparison.OrdinalIgnoreCase));
+        return allowed ?? throw new ArgumentException("The queue is not on the dead-letter allow-list.", nameof(queueName));
     }
 
     /// <summary>
     /// Gets a summary of the DLQ status including message count and breakdown by reason.
     /// </summary>
-    public async Task<DlqSummary> GetSummaryAsync(CancellationToken ct = default)
+    public async Task<DlqSummary> GetSummaryAsync(CancellationToken ct = default, string? queueName = null)
     {
-        _logger.LogDebug("Getting DLQ summary for queue {QueueName}", _queueName);
+        var queue = ResolveQueue(queueName);
+        _logger.LogDebug("Getting DLQ summary for queue {QueueName}", queue);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -51,7 +116,7 @@ public class DeadLetterQueueService
 
         var summary = new DlqSummary
         {
-            QueueName = _queueName,
+            QueueName = queue,
             MessageCount = 0,
             SizeBytes = 0,
             OldestMessageTimestamp = null,
@@ -83,7 +148,7 @@ public class DeadLetterQueueService
 
         return new DlqSummary
         {
-            QueueName = _queueName,
+            QueueName = queue,
             MessageCount = count,
             SizeBytes = totalSize,
             OldestMessageTimestamp = oldestTimestamp,
@@ -97,14 +162,16 @@ public class DeadLetterQueueService
     public async Task<DlqListResponse> ListMessagesAsync(
         int maxMessages = 50,
         long fromSequenceNumber = 0,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogDebug(
             "Listing DLQ messages for queue {QueueName}, max {MaxMessages}, from sequence {FromSequence}",
-            _queueName, maxMessages, fromSequenceNumber);
+            queue, maxMessages, fromSequenceNumber);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -112,7 +179,7 @@ public class DeadLetterQueueService
             });
 
         var messages = new List<DlqMessage>();
-        var summary = await GetSummaryAsync(ct);
+        var summary = await GetSummaryAsync(ct, queue);
 
         // Peek messages starting from sequence number
         IReadOnlyList<ServiceBusReceivedMessage> peekedMessages;
@@ -150,14 +217,15 @@ public class DeadLetterQueueService
     /// <summary>
     /// Gets a specific DLQ message by its sequence number.
     /// </summary>
-    public async Task<DlqMessage?> GetMessageAsync(long sequenceNumber, CancellationToken ct = default)
+    public async Task<DlqMessage?> GetMessageAsync(long sequenceNumber, CancellationToken ct = default, string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogDebug(
             "Getting DLQ message {SequenceNumber} from queue {QueueName}",
-            sequenceNumber, _queueName);
+            sequenceNumber, queue);
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
@@ -181,11 +249,13 @@ public class DeadLetterQueueService
     /// </summary>
     public async Task<RedriveResponse> RedriveMessagesAsync(
         RedriveRequest request,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? queueName = null)
     {
+        var queue = ResolveQueue(queueName);
         _logger.LogInformation(
             "Re-driving messages from DLQ for queue {QueueName}: SequenceNumbers={SequenceNumbers}, MaxMessages={MaxMessages}, ReasonFilter={ReasonFilter}",
-            _queueName,
+            queue,
             request.SequenceNumbers?.Count ?? 0,
             request.MaxMessages,
             request.ReasonFilter);
@@ -198,14 +268,14 @@ public class DeadLetterQueueService
         };
 
         await using var receiver = _serviceBusClient.CreateReceiver(
-            _queueName,
+            queue,
             new ServiceBusReceiverOptions
             {
                 SubQueue = SubQueue.DeadLetter,
                 ReceiveMode = ServiceBusReceiveMode.PeekLock
             });
 
-        await using var sender = _serviceBusClient.CreateSender(_queueName);
+        await using var sender = _serviceBusClient.CreateSender(queue);
 
         var messagesToRedrive = new List<ServiceBusReceivedMessage>();
 
@@ -216,7 +286,18 @@ public class DeadLetterQueueService
             {
                 try
                 {
-                    var message = await receiver.ReceiveDeferredMessageAsync(seqNum, ct);
+                    // A dead-lettered message is not a deferred one: the broker answers MessageNotFound (it does not return null),
+                    // which means "scan the DLQ for it", not "failed".
+                    ServiceBusReceivedMessage? message = null;
+                    try
+                    {
+                        message = await receiver.ReceiveDeferredMessageAsync(seqNum, ct);
+                    }
+                    catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessageNotFound)
+                    {
+                        // fall through to the peek-and-scan below
+                    }
+
                     if (message != null)
                     {
                         messagesToRedrive.Add(message);
@@ -293,6 +374,27 @@ public class DeadLetterQueueService
         // Re-drive each message
         foreach (var message in messagesToRedrive)
         {
+            if (string.Equals(message.DeadLetterReason, WrongQueueReason, StringComparison.Ordinal))
+            {
+                // Never re-driven: the consumer judged it does not belong on this queue, so it would only come back (task 023).
+                response.FailureCount++;
+                response.Errors.Add(new RedriveError
+                {
+                    SequenceNumber = message.SequenceNumber,
+                    Error = "A WrongQueue message is not re-driven"
+                });
+                try
+                {
+                    await receiver.AbandonMessageAsync(message, cancellationToken: ct);
+                }
+                catch
+                {
+                    // Ignore abandon errors
+                }
+
+                continue;
+            }
+
             try
             {
                 // Parse job contract to update attempt count
@@ -312,7 +414,7 @@ public class DeadLetterQueueService
                         SubjectId = job.SubjectId,
                         CorrelationId = job.CorrelationId,
                         IdempotencyKey = job.IdempotencyKey,
-                        Attempt = 0, // Reset attempt count for re-drive
+                        Attempt = 1, // A re-driven message is a fresh first attempt: 1 is the job contract's own default (and the dispatcher's), and a consumer that requires attempt >= 1 (the intake engine) rejects 0
                         MaxAttempts = job.MaxAttempts,
                         Payload = job.Payload,
                         CreatedAt = job.CreatedAt
@@ -389,42 +491,57 @@ public class DeadLetterQueueService
 
         _logger.LogInformation(
             "DLQ re-drive completed for queue {QueueName}: {SuccessCount} succeeded, {FailureCount} failed",
-            _queueName, response.SuccessCount, response.FailureCount);
+            queue, response.SuccessCount, response.FailureCount);
 
         return response;
     }
 
     /// <summary>
-    /// Attempts to receive a message by sequence number by receiving messages until found.
+    /// Receives a DLQ message by sequence number, which the broker offers only for deferred messages, by receiving batches of
+    /// <see cref="ScanBatchSize"/> until the target is among them, the DLQ is exhausted (an empty batch) or <see cref="MaxScanBatches"/>
+    /// batches have been received. The messages stay locked while the scan runs (an abandoned message returns to the head of the
+    /// DLQ, so releasing one per batch would only receive the same messages again); once it ends, every message but the target is
+    /// abandoned back to the DLQ. A target deeper than <see cref="MaxScanMessages"/> messages is not found (null).
     /// </summary>
     private async Task<ServiceBusReceivedMessage?> ReceiveBySequenceNumberAsync(
         ServiceBusReceiver receiver,
         long targetSequenceNumber,
         CancellationToken ct)
     {
-        // Receive a batch of messages and look for our target
-        var messages = await receiver.ReceiveMessagesAsync(50, TimeSpan.FromSeconds(2), ct);
-
-        foreach (var message in messages)
+        var held = new List<ServiceBusReceivedMessage>();
+        ServiceBusReceivedMessage? target = null;
+        try
         {
-            if (message.SequenceNumber == targetSequenceNumber)
+            for (var batchIndex = 0; batchIndex < MaxScanBatches && target is null; batchIndex++)
             {
-                // Found it - abandon all others
-                foreach (var other in messages.Where(m => m.SequenceNumber != targetSequenceNumber))
+                var batch = await receiver.ReceiveMessagesAsync(ScanBatchSize, TimeSpan.FromSeconds(2), ct);
+                if (batch.Count == 0)
                 {
-                    await receiver.AbandonMessageAsync(other, cancellationToken: ct);
+                    break;
                 }
-                return message;
+
+                held.AddRange(batch);
+                target = batch.FirstOrDefault(m => m.SequenceNumber == targetSequenceNumber);
+            }
+        }
+        finally
+        {
+            // Release everything that is not the target, also when the scan was cut short by a fault or cancellation.
+            foreach (var other in held.Where(m => !ReferenceEquals(m, target)))
+            {
+                try
+                {
+                    await receiver.AbandonMessageAsync(other, cancellationToken: CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is ServiceBusException or InvalidOperationException)
+                {
+                    // The lock already expired (or the receiver closed): the broker has released the message.
+                    _logger.LogDebug("A scanned DLQ message {SequenceNumber} could not be abandoned ({ExceptionType})", other.SequenceNumber, ex.GetType().Name);
+                }
             }
         }
 
-        // Not found in this batch - abandon all and return null
-        foreach (var message in messages)
-        {
-            await receiver.AbandonMessageAsync(message, cancellationToken: ct);
-        }
-
-        return null;
+        return target;
     }
 
     /// <summary>
