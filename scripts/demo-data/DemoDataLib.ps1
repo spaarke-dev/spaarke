@@ -446,6 +446,11 @@ function Test-DemoDataset {
                 if ($et -and $et.requiresDueDate -and -not $dates.Contains('sprk_duedate')) { $errors.Add("$where : event type $($et.code) requires a due date (dates.sprk_duedate).") }
                 if ($et -and $et.requiresBaseDate) { $errors.Add("$where : event type $($et.code) requires a base date, which the loader does not write.") }
             }
+            $fileProp = $row.PSObject.Properties['file']
+            if ($fileProp) {
+                if ($spec.Section -ne 'documents') { $errors.Add("$where : 'file' belongs to documents only.") }
+                elseif ("$($fileProp.Value)" -notmatch (Get-DemoDocumentSourcePattern)) { $errors.Add("$where : file '$($fileProp.Value)' must be a Markdown file name under scripts/demo-data/documents/ (letters, digits, '.', '-', '_'; ending .md).") }
+            }
         }
     }
     return $errors.ToArray()
@@ -946,16 +951,16 @@ function Invoke-DemoResetSection {
     $keptReport = New-Object System.Collections.Generic.List[object]
     $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec)
     if ($rows.Count -eq 0) {
-        & $Say '  nothing tagged' 'Gray'
+        $null = & $Say '  nothing tagged' 'Gray'
         return [pscustomobject]@{ Counts = $counts; Kept = @() }
     }
 
     $check = Get-DemoBlockingReferences -Get $Get -Logical $Spec.Logical -Ids @($rows | ForEach-Object { $_.Id }) -Gone $Gone
     $blocking = $check.Refs
-    if (@($check.NotRetrievable).Count -gt 0) { & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
+    if (@($check.NotRetrievable).Count -gt 0) { $null = & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
     if ($check.Unchecked.Count -gt 0) {
-        & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
-        foreach ($u in $check.Unchecked) { & $Say "    $u" 'Yellow' }
+        $null = & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
+        foreach ($u in $check.Unchecked) { $null = & $Say "    $u" 'Yellow' }
         $blocking = @{}
         foreach ($r in $rows) { $blocking[$r.Id.ToLowerInvariant()] = @("a relationship could not be read ($($check.Unchecked.Count) unreadable)") }
     }
@@ -963,7 +968,7 @@ function Invoke-DemoResetSection {
     foreach ($k in $plan.Kept) {
         $counts.Kept++
         $keptReport.Add([pscustomobject]@{ Section = $Spec.Section; Name = $k.Name; Reasons = @($k.Reasons) })
-        & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
+        $null = & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
     }
     foreach ($row in $plan.Deletable) {
         if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Delete tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
@@ -971,9 +976,9 @@ function Invoke-DemoResetSection {
                 & $Delete $Spec $row
                 $counts.Deleted++
                 $null = $Gone.Add($row.Id.ToLowerInvariant())
-                & $Say "  DELETED '$($row.Name)'" 'Green'
+                $null = & $Say "  DELETED '$($row.Name)'" 'Green'
             }
-            catch { $counts.Errors++; & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
         }
         else {
             $counts.WouldDelete++
@@ -1080,31 +1085,222 @@ function Invoke-DemoRedateSection {
         if ((Get-DemoRowProperty $r 'dates').Count -gt 0) { $withDates[$k] = $r }
     }
     try { $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec -ExtraColumns $Spec.Dates) }
-    catch { & $Say "  Could not read the tagged rows ($_)" 'Red'; $counts.Errors++; return [pscustomobject]@{ Counts = $counts; Plans = @() } }
-    if ($rows.Count -eq 0) { & $Say '  nothing tagged' 'Gray' }
+    catch { $null = & $Say "  Could not read the tagged rows ($_)" 'Red'; $counts.Errors++; return [pscustomobject]@{ Counts = $counts; Plans = @() } }
+    if ($rows.Count -eq 0) { $null = & $Say '  nothing tagged' 'Gray' }
 
     foreach ($row in $rows) {
         $k = $row.Name.ToLowerInvariant()
         if (-not $withDates.ContainsKey($k)) {
             # A dataset row with no dates has nothing to shift. A tagged row no dataset row names (renamed since, or dropped from the dataset) cannot be dated.
-            if (-not $known.Contains($k)) { $counts.Skipped++; & $Say "  SKIPPED  '$($row.Name)': no dataset row has this key, so its date offsets are unknown" 'Yellow' }
+            if (-not $known.Contains($k)) { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': no dataset row has this key, so its date offsets are unknown" 'Yellow' }
             continue
         }
         $plan = Get-DemoRedateRowPlan -Spec $Spec -DatasetRow $withDates[$k] -Current $row.Raw -Today $Today
-        if ($plan.Status -eq 'Skip') { $counts.Skipped++; & $Say "  SKIPPED  '$($row.Name)': $($plan.Reason)" 'Yellow'; continue }
-        if ($plan.Status -eq 'Current') { $counts.Current++; & $Say "  CURRENT  '$($row.Name)'" 'DarkGray'; continue }
+        if ($plan.Status -eq 'Skip') { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': $($plan.Reason)" 'Yellow'; continue }
+        if ($plan.Status -eq 'Current') { $counts.Current++; $null = & $Say "  CURRENT  '$($row.Name)'" 'DarkGray'; continue }
 
         $detail = (@($plan.Changes) | ForEach-Object { "$($_.Column) $($_.From) -> $($_.To)" }) -join '; '
-        & $Say "  SHIFT    '$($row.Name)' +$($plan.Days)d: $detail" 'Cyan'
+        $null = & $Say "  SHIFT    '$($row.Name)' +$($plan.Days)d: $detail" 'Cyan'
         $plans.Add([pscustomobject]@{ Section = $Spec.Section; Name = $row.Name; Days = $plan.Days; Columns = @($plan.Changes).Count })
         if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Shift $(@($plan.Changes).Count) date column(s) by +$($plan.Days) day(s) on a tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
             $body = [ordered]@{}
             foreach ($c in $plan.Changes) { $body[$c.Column] = $c.To }
             try { & $Patch $Spec $row $body; $counts.Shifted++ }
-            catch { $counts.Errors++; & $Say "  ERROR    '$($row.Name)': $_" 'Red' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    '$($row.Name)': $_" 'Red' }
         }
         else { $counts.WouldShift++ }
     }
     return [pscustomobject]@{ Counts = $counts; Plans = $plans.ToArray() }
 }
 
+
+# ============================================================================
+# DOCUMENT FILES (-Files; demo environment plan W3)
+# ============================================================================
+# A load writes document rows as metadata only. -Files then gives each tagged document row a real file through the stamp's
+# BFF, as the operator, exactly the way the Console's upload wizard does it (scripts/demo-data/DemoBffClient.ps1 makes
+# the calls): upload under the row's parent record, attach to the row, queue its Document Profile, index it. These
+# functions decide WHAT to do; they make no call.
+#
+# Why only rows the operator created: POST /api/v1/documents/{id}/file attaches a file only for the row's creator
+# (DocumentContainerRelocator.AttachFileAsync, NotTheCreator). The loader creates the rows as the operator, so the same
+# operator attaches the files. A row someone else created is reported and left alone.
+
+function Get-DemoDocumentSourcePattern {
+    <# A dataset document's 'file': a plain Markdown file name in scripts/demo-data/documents/ (no folder, no '..'). #>
+    return '^[A-Za-z0-9][A-Za-z0-9._-]*\.md$'
+}
+
+function Get-DemoDocumentFileColumns {
+    <# The columns -Files reads on a tagged document row (besides id and name). #>
+    return @('_sprk_matter_value', '_sprk_project_value', 'sprk_graphdriveid', 'sprk_graphitemid', '_createdby_value', 'sprk_searchindexed', 'sprk_filename')
+}
+
+function ConvertTo-DemoUploadFileName {
+    <#
+      A document name -> the file name it is uploaded under: '<name>.docx'. Characters SharePoint refuses in a file name
+      (" * : < > ? / \ | # %, control characters) become '-', runs of spaces collapse, and leading/trailing dots and spaces
+      go. The BFF also refuses '..' and a leading or trailing '/', which this can no longer produce.
+    #>
+    param([Parameter(Mandatory)][string]$Name)
+    $n = [regex]::Replace($Name, '[\x00-\x1f"*:<>?/\\|#%]', '-')
+    $n = [regex]::Replace($n, '\s+', ' ').Trim().Trim('.').Trim()
+    $n = [regex]::Replace($n, '\.{2,}', '.')
+    if (-not $n) { $n = 'document' }
+    if ($n.Length -gt 120) { $n = $n.Substring(0, 120).TrimEnd() }
+    return "$n.docx"
+}
+
+function Get-DemoDocumentParent {
+    <#
+      The record a document row's file is uploaded under: the row's matter or project (the upload route resolves the
+      container from it, and the attach then checks the file sits in the container derived for the row). Exactly one of
+      the two must be set. Returns @{ Entity; Id } or @{ Problem }.
+    #>
+    param([Parameter(Mandatory)]$Raw)
+    $matter = "$($Raw._sprk_matter_value)"
+    $project = "$($Raw._sprk_project_value)"
+    if ($matter -and $project) { return @{ Problem = 'the row names both a matter and a project' } }
+    if ($matter) { return @{ Entity = 'sprk_matter'; Id = $matter } }
+    if ($project) { return @{ Entity = 'sprk_project'; Id = $project } }
+    return @{ Problem = 'the row names neither a matter nor a project' }
+}
+
+function Get-DemoDocumentFilePlan {
+    <#
+      One plan item per dataset document: @{ Key; Name; DocumentId; Action; Reason; ParentEntity; ParentId; Source; FileName;
+      SetFileName }. SetFileName is the sprk_filename to write on the row before the profile and index (both read the file
+      type from it, as the Console's create writes it), or `$null when the row already has one.
+        Action 'Attach'  - upload, attach, queue the profile, index.
+               'Finish'  - the row already has a file but is not indexed: queue the profile and index again (a run that
+                           stopped after the attach). Both calls are idempotent on the server.
+               'Done'    - the row has a file and is indexed.
+               'Skip'    - nothing is done; Reason says why.
+      -TaggedRows       Get-DemoTaggedRows output for documents, read with Get-DemoDocumentFileColumns.
+      -CreatorObjectIds systemuserid -> that user's Entra object id (azureactivedirectoryobjectid).
+      -CallerObjectId   the Entra object id of the operator who will sign in.
+      -DocumentsRoot    the folder holding the Markdown sources.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$DatasetDocuments,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$TaggedRows,
+        [Parameter(Mandatory)][hashtable]$CreatorObjectIds,
+        [Parameter(Mandatory)][string]$CallerObjectId,
+        [Parameter(Mandatory)][string]$DocumentsRoot
+    )
+    $byName = @{}
+    foreach ($r in $TaggedRows) {
+        $k = "$($r.Name)".ToLowerInvariant()
+        if ($byName.ContainsKey($k)) { $byName[$k] = $null } else { $byName[$k] = $r }   # two tagged rows, one name: refuse to guess
+    }
+    $plan = New-Object System.Collections.Generic.List[object]
+    foreach ($doc in $DatasetDocuments) {
+        $name = "$($doc.fields.sprk_documentname)"
+        $item = [ordered]@{ Key = "$($doc.key)"; Name = $name; DocumentId = $null; Action = 'Skip'; Reason = $null; ParentEntity = $null; ParentId = $null; Source = $null; FileName = $null; SetFileName = $null }
+        $plan.Add($item)
+        $file = "$($doc.file)"
+        if (-not $file) { $item.Reason = "the dataset names no file for it"; continue }
+        if ($file -notmatch (Get-DemoDocumentSourcePattern)) { $item.Reason = "file '$file' is not a Markdown file name"; continue }
+        $item.Source = Join-Path $DocumentsRoot $file
+        $item.FileName = ConvertTo-DemoUploadFileName $name
+        $k = $name.ToLowerInvariant()
+        if (-not $byName.ContainsKey($k)) { $item.Reason = 'no tagged row has this name on the target (run the load first)'; continue }
+        $row = $byName[$k]
+        if ($null -eq $row) { $item.Reason = 'two tagged rows have this name; refusing to guess'; continue }
+        $item.DocumentId = $row.Id
+        $raw = $row.Raw
+        $hasFile = [bool]("$($raw.sprk_graphitemid)" -or "$($raw.sprk_graphdriveid)")
+        if ($hasFile) {
+            $item.Action = if ($raw.sprk_searchindexed -eq $true) { 'Done' } else { 'Finish' }
+            if ($item.Action -eq 'Finish' -and -not "$($raw.sprk_filename)") { $item.SetFileName = $item.FileName }
+            continue
+        }
+        $parent = Get-DemoDocumentParent $raw
+        if ($parent.Problem) { $item.Reason = $parent.Problem; continue }
+        $item.ParentEntity = $parent.Entity
+        $item.ParentId = $parent.Id
+        $creator = "$($raw._createdby_value)"
+        $creatorOid = if ($creator -and $CreatorObjectIds.ContainsKey($creator)) { "$($CreatorObjectIds[$creator])" } else { '' }
+        if (-not $creatorOid -or $creatorOid -ne $CallerObjectId) { $item.Reason = 'created by another user: the BFF attaches a file only for the user who created the row'; continue }
+        if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) { $item.Reason = "source file not found: $($item.Source)"; continue }
+        $item.Action = 'Attach'
+        $item.SetFileName = $item.FileName
+    }
+    return @($plan | ForEach-Object { [pscustomobject]$_ })
+}
+
+function Invoke-DemoDocumentFiles {
+    <#
+      Runs the 'Attach' and 'Finish' items of a Get-DemoDocumentFilePlan, through callbacks, so the tests drive the same
+      code the loader runs (as Invoke-DemoResetSection does). Per item, in this order and only after -Approve said yes:
+        Attach: -Upload (upload + attach; returns @{ UploadedName; Size }) -> -WriteFields @{ sprk_filename; sprk_filesize }
+        Finish: -WriteFields @{ sprk_filename } when the plan says the row has none
+        both:   -Profile, then the item's id joins the one -Index call made after the loop.
+      A failing step ends that item: nothing after it runs for it, and it is not indexed. The profile and the index read
+      the file type from sprk_filename, which the attach does not write, so the write comes before either.
+      -Connect runs once, before the first approval (the sign-in). Returns @{ Attached; Reindexed; Planned; Errors }.
+      -Index returns an object with .results (documentId, success, chunksIndexed, indexName, errorMessage).
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Connect,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Upload,
+        [Parameter(Mandatory)][scriptblock]$WriteFields,
+        [Parameter(Mandatory)][scriptblock]$Profile,
+        [Parameter(Mandatory)][scriptblock]$Index,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Attached = 0; Reindexed = 0; Planned = 0; Errors = 0 }
+    $todo = @($Items | Where-Object { $_.Action -in 'Attach', 'Finish' })
+    if ($todo.Count -eq 0) { return $counts }
+    $null = & $Connect
+    $indexIds = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $todo) {
+        $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
+        if (-not (& $Approve "sprk_document '$($item.Name)'" $what)) { $counts.Planned++; continue }
+        try {
+            $fields = $null
+            if ($item.Action -eq 'Attach') {
+                $up = & $Upload $item
+                $counts.Attached++
+                $null = & $Say "  ATTACHED '$($item.Name)'" 'Green'
+                $fields = @{ sprk_filename = "$($up.UploadedName)" }
+                if ($up.Size) { $fields['sprk_filesize'] = [int]$up.Size }
+            }
+            else {
+                $counts.Reindexed++
+                if ($item.SetFileName) { $fields = @{ sprk_filename = "$($item.SetFileName)" } }
+            }
+            if ($fields) { $null = & $WriteFields $item $fields }
+            $null = & $Profile $item
+            $indexIds.Add("$($item.DocumentId)")
+        }
+        catch {
+            $counts.Errors++
+            $null = & $Say "  ERROR    '$($item.Name)': $($_.Exception.Message)" 'Red'
+        }
+    }
+    if ($indexIds.Count -eq 0) { return $counts }
+    try {
+        $indexed = & $Index $indexIds.ToArray()
+        $seen = @{}
+        foreach ($r in @($indexed.results)) {
+            $seen["$($r.documentId)"] = $true
+            $n = ($todo | Where-Object { "$($_.DocumentId)" -eq "$($r.documentId)" } | Select-Object -First 1).Name
+            if ($r.success) { $null = & $Say "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" 'Green' }
+            else { $counts.Errors++; $null = & $Say "  ERROR    index '$n': $($r.errorMessage)" 'Red' }
+        }
+        # A document the index answer leaves out was not indexed: say so rather than count it as done.
+        foreach ($id in $indexIds) {
+            if (-not $seen.ContainsKey($id)) {
+                $counts.Errors++
+                $n = ($todo | Where-Object { "$($_.DocumentId)" -eq $id } | Select-Object -First 1).Name
+                $null = & $Say "  ERROR    index '$n': the index answer did not mention it" 'Red'
+            }
+        }
+    }
+    catch { $counts.Errors++; $null = & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
+    $null = & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
+    return $counts
+}

@@ -6,11 +6,14 @@ realistic legal-department story, and removes it again. Data plan D6
 
 | File | Purpose |
 |---|---|
-| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate. |
+| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate, files. |
 | `scripts/demo-data/demo-records.json` | The dataset (`datasetVersion` 2.0.0). |
 | `scripts/demo-data/DemoDataLib.ps1` | Pure functions (table specs, validation, payloads, guard, reset order). No network. Dot-sourced by the loader and the tests. |
 | `scripts/demo-data/reference-names.json` | The reference values no seed file carries: choice labels (English) and record types. Taxonomy names and event types are NOT copied here: they are read from the D4 pack (`scripts/seed-data/reference/packs/legal-standard/*.json`) and the event-type seed (`scripts/seed-data/reference/sprk_eventtype_ref.json`) by `Get-DemoSeedReference`, so they cannot drift. |
-| `scripts/demo-data/sample-documents/` | Eight sample files. Not uploaded today (see "Documents and files"). |
+| `scripts/demo-data/documents/` | The content of the 18 documents, as Markdown (`dc-01.md` ... `dc-18.md`). `-Files` turns each into a .docx. |
+| `scripts/demo-data/DemoDocx.ps1` | Markdown to .docx, with no Office and no module. Pure. |
+| `scripts/demo-data/DemoBffAuth.ps1` | The operator's browser sign-in to the stamp BFF (PKCE, loopback). |
+| `scripts/demo-data/DemoBffClient.ps1` | The stamp BFF calls `-Files` and a reset make (the Console's own upload routes). |
 | `tests/scripts/Load-DemoSampleData.Tests.ps1` | Pester 3.4.0 tests. |
 
 This is an **operator** script. It is never a provisioning handler and never runs as part of provisioning.
@@ -34,6 +37,10 @@ never reads a secret.
 # 4. Keep the dates current on a demo that has been loaded for a while (see "Keeping the dates current"). A dry run by default.
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Redate           # prints the plan, writes nothing
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Redate -Apply    # writes
+
+# 5. Give the documents their files (AI summary, search). You sign in once in a browser. See "Documents and files".
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Files -WhatIf    # the plan; no sign-in, nothing written
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Files
 ```
 
 `-CustomerId` looks the stamp up in the environment registry (`sprk_dataverseenvironment`, `sprk_customerid`).
@@ -182,11 +189,36 @@ label goes in `reference-names.json` in the same change. Run the tests before co
 
 ## Documents and files
 
-Document rows are **metadata only** (`sprk_hasfile = false`, no file pointer columns). TODO: a real file needs an
-upload through the stamp's BFF (SharePoint Embedded) with a **user** token, and the pointer columns are owned by the
-server write path. The operator's `az` token cannot obtain that token, and writing the pointer columns directly would
-make rows that point at nothing. `sampleFile` on 8 documents names a file in `sample-documents/` for a future upload
-step; the loader ignores it today.
+A load writes document rows as **metadata only** (`sprk_hasfile = false`, no file pointer). `-Files` then gives each
+tagged document row its file, the way the Console's upload wizard does it, as **you** (demo environment plan W3):
+
+1. It reads the document's content from `documents/<file>` (the dataset's `file`) and builds a .docx (`DemoDocx.ps1`).
+2. `PUT /api/obo/records/{sprk_matter|sprk_project}/{id}/files/<name>.docx`: the BFF uploads it into the container it
+   derives from the row's matter or project. The script never names a container.
+3. `POST /api/v1/documents/{id}/file`: the BFF checks the file and the row, and writes the storage pointer itself.
+4. `POST /api/documents/{id}/analyze`: queues the Document Profile (the AI summary, a background job).
+5. `POST /api/ai/rag/send-to-index`: indexes the files for search.
+
+**Sign-in.** The stamp BFF accepts user tokens only from clients its app registration pre-authorizes, and the Azure
+CLI is not one of them. Provisioning (H3) pre-authorizes **Spaarke Operator Tools (Demo)**
+(`scripts/provisioning/Register-OperatorToolsClient.ps1`) on **Demo** stamps only. `-Files` prints a sign-in URL. Open it
+in a browser on the same machine and sign in as yourself; the browser comes back to a listener on `http://localhost`.
+The token stays in memory for that run. The script stops if the browser signed in as anyone but your `az` account.
+
+**Only rows you created.** The BFF attaches a file only for the user who created the row, and the load creates the rows
+as the operator. So the operator who loaded the data runs `-Files`. Any other row is listed as SKIP with the reason.
+
+**Re-running.** A row that has a file and an index is left alone (DONE). A row whose file is attached but whose
+indexing never finished is profiled and indexed again (REINDEX); both calls are idempotent on the server. A name that
+already exists in the container (a run that uploaded but stopped before the attach) is uploaded again under a new name.
+
+**Reset.** `-Reset` deletes a document that has a file through the BFF (`DELETE /api/documents/{id}`), which removes
+the SharePoint Embedded file as well as the row; it asks you to sign in the first time it meets one. Known limit: that
+route does not itself remove the document's search chunks, so a search can still find a reset document's text until the
+index is rebuilt.
+
+The eight v1 drafts in `sample-documents/` were rewritten into `documents/` (Meridian Corp as the party, consistent
+with the dataset) and removed; they are in git history before this change.
 
 ## Extension point: eBilling
 
