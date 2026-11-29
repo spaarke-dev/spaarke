@@ -2046,6 +2046,18 @@ Describe 'Invoke-DemoDocumentFiles (the -Files steps per document, against fakes
         $w.Fields['b'].ContainsKey('sprk_filesize') | Should Be $false
         $c.Attached | Should Be 1; $c.Reindexed | Should Be 1; $c.Errors | Should Be 0; $c.Planned | Should Be 0
     }
+    It 'returns only the counts when the callbacks emit output (a real PATCH returns an object; it must not hide the errors)' {
+        $items = @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Finish' 'y'))
+        $r = Invoke-DemoDocumentFiles -Items $items -Connect { 'signed-in' } -Approve { param($T, $A) $true } `
+            -Upload { param($I) @{ UploadedName = 'x.docx'; Size = 1 } } -WriteFields { param($I, $F) [pscustomobject]@{ status = 204 } } `
+            -Profile { param($I) if ($I.DocumentId -eq 'b') { throw 'profile boom' }; 'queued' } `
+            -Index { param($Ids) [pscustomobject]@{ results = @([pscustomobject]@{ documentId = 'a'; success = $true }) } } `
+            -Say { param($Text, $Color) $Text }
+        ($r -is [System.Collections.Specialized.OrderedDictionary]) | Should Be $true
+        $r.Attached | Should Be 1
+        $r.Reindexed | Should Be 1
+        $r.Errors | Should Be 1
+    }
     It 'Finish on a row that already has a file name writes nothing to Dataverse' {
         $w = New-FilesWorld
         $null = Invoke-FilesRun $w @((New-FilesItem 'b' 'Finish' $null))
@@ -2120,7 +2132,8 @@ Describe 'Wait-DemoAuthCallback (the loopback sign-in listener)' {
             $code | Should Be 'the-code'
             $good.Wait(5000) | Out-Null
             [int]$good.Result.StatusCode | Should Be 200
-            foreach ($s in $stray) { if ($s.Wait(2000)) { [int]$s.Result.StatusCode | Should Be 404 } }
+            # The strays were sent first, so the listener answered each before it saw the real redirect.
+            foreach ($s in $stray) { $s.Wait(5000) | Should Be $true; [int]$s.Result.StatusCode | Should Be 404 }
         }
         finally { $t.Listener.Stop(); $t.Listener.Close() }
     }

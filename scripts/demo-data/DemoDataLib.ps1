@@ -951,16 +951,16 @@ function Invoke-DemoResetSection {
     $keptReport = New-Object System.Collections.Generic.List[object]
     $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec)
     if ($rows.Count -eq 0) {
-        & $Say '  nothing tagged' 'Gray'
+        $null = & $Say '  nothing tagged' 'Gray'
         return [pscustomobject]@{ Counts = $counts; Kept = @() }
     }
 
     $check = Get-DemoBlockingReferences -Get $Get -Logical $Spec.Logical -Ids @($rows | ForEach-Object { $_.Id }) -Gone $Gone
     $blocking = $check.Refs
-    if (@($check.NotRetrievable).Count -gt 0) { & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
+    if (@($check.NotRetrievable).Count -gt 0) { $null = & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
     if ($check.Unchecked.Count -gt 0) {
-        & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
-        foreach ($u in $check.Unchecked) { & $Say "    $u" 'Yellow' }
+        $null = & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
+        foreach ($u in $check.Unchecked) { $null = & $Say "    $u" 'Yellow' }
         $blocking = @{}
         foreach ($r in $rows) { $blocking[$r.Id.ToLowerInvariant()] = @("a relationship could not be read ($($check.Unchecked.Count) unreadable)") }
     }
@@ -968,7 +968,7 @@ function Invoke-DemoResetSection {
     foreach ($k in $plan.Kept) {
         $counts.Kept++
         $keptReport.Add([pscustomobject]@{ Section = $Spec.Section; Name = $k.Name; Reasons = @($k.Reasons) })
-        & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
+        $null = & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
     }
     foreach ($row in $plan.Deletable) {
         if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Delete tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
@@ -976,9 +976,9 @@ function Invoke-DemoResetSection {
                 & $Delete $Spec $row
                 $counts.Deleted++
                 $null = $Gone.Add($row.Id.ToLowerInvariant())
-                & $Say "  DELETED '$($row.Name)'" 'Green'
+                $null = & $Say "  DELETED '$($row.Name)'" 'Green'
             }
-            catch { $counts.Errors++; & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
         }
         else {
             $counts.WouldDelete++
@@ -1085,28 +1085,28 @@ function Invoke-DemoRedateSection {
         if ((Get-DemoRowProperty $r 'dates').Count -gt 0) { $withDates[$k] = $r }
     }
     try { $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec -ExtraColumns $Spec.Dates) }
-    catch { & $Say "  Could not read the tagged rows ($_)" 'Red'; $counts.Errors++; return [pscustomobject]@{ Counts = $counts; Plans = @() } }
-    if ($rows.Count -eq 0) { & $Say '  nothing tagged' 'Gray' }
+    catch { $null = & $Say "  Could not read the tagged rows ($_)" 'Red'; $counts.Errors++; return [pscustomobject]@{ Counts = $counts; Plans = @() } }
+    if ($rows.Count -eq 0) { $null = & $Say '  nothing tagged' 'Gray' }
 
     foreach ($row in $rows) {
         $k = $row.Name.ToLowerInvariant()
         if (-not $withDates.ContainsKey($k)) {
             # A dataset row with no dates has nothing to shift. A tagged row no dataset row names (renamed since, or dropped from the dataset) cannot be dated.
-            if (-not $known.Contains($k)) { $counts.Skipped++; & $Say "  SKIPPED  '$($row.Name)': no dataset row has this key, so its date offsets are unknown" 'Yellow' }
+            if (-not $known.Contains($k)) { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': no dataset row has this key, so its date offsets are unknown" 'Yellow' }
             continue
         }
         $plan = Get-DemoRedateRowPlan -Spec $Spec -DatasetRow $withDates[$k] -Current $row.Raw -Today $Today
-        if ($plan.Status -eq 'Skip') { $counts.Skipped++; & $Say "  SKIPPED  '$($row.Name)': $($plan.Reason)" 'Yellow'; continue }
-        if ($plan.Status -eq 'Current') { $counts.Current++; & $Say "  CURRENT  '$($row.Name)'" 'DarkGray'; continue }
+        if ($plan.Status -eq 'Skip') { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': $($plan.Reason)" 'Yellow'; continue }
+        if ($plan.Status -eq 'Current') { $counts.Current++; $null = & $Say "  CURRENT  '$($row.Name)'" 'DarkGray'; continue }
 
         $detail = (@($plan.Changes) | ForEach-Object { "$($_.Column) $($_.From) -> $($_.To)" }) -join '; '
-        & $Say "  SHIFT    '$($row.Name)' +$($plan.Days)d: $detail" 'Cyan'
+        $null = & $Say "  SHIFT    '$($row.Name)' +$($plan.Days)d: $detail" 'Cyan'
         $plans.Add([pscustomobject]@{ Section = $Spec.Section; Name = $row.Name; Days = $plan.Days; Columns = @($plan.Changes).Count })
         if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Shift $(@($plan.Changes).Count) date column(s) by +$($plan.Days) day(s) on a tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
             $body = [ordered]@{}
             foreach ($c in $plan.Changes) { $body[$c.Column] = $c.To }
             try { & $Patch $Spec $row $body; $counts.Shifted++ }
-            catch { $counts.Errors++; & $Say "  ERROR    '$($row.Name)': $_" 'Red' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    '$($row.Name)': $_" 'Red' }
         }
         else { $counts.WouldShift++ }
     }
@@ -1254,7 +1254,7 @@ function Invoke-DemoDocumentFiles {
     $counts = [ordered]@{ Attached = 0; Reindexed = 0; Planned = 0; Errors = 0 }
     $todo = @($Items | Where-Object { $_.Action -in 'Attach', 'Finish' })
     if ($todo.Count -eq 0) { return $counts }
-    & $Connect
+    $null = & $Connect
     $indexIds = New-Object System.Collections.Generic.List[string]
     foreach ($item in $todo) {
         $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
@@ -1264,7 +1264,7 @@ function Invoke-DemoDocumentFiles {
             if ($item.Action -eq 'Attach') {
                 $up = & $Upload $item
                 $counts.Attached++
-                & $Say "  ATTACHED '$($item.Name)'" 'Green'
+                $null = & $Say "  ATTACHED '$($item.Name)'" 'Green'
                 $fields = @{ sprk_filename = "$($up.UploadedName)" }
                 if ($up.Size) { $fields['sprk_filesize'] = [int]$up.Size }
             }
@@ -1272,13 +1272,13 @@ function Invoke-DemoDocumentFiles {
                 $counts.Reindexed++
                 if ($item.SetFileName) { $fields = @{ sprk_filename = "$($item.SetFileName)" } }
             }
-            if ($fields) { & $WriteFields $item $fields }
-            & $Profile $item
+            if ($fields) { $null = & $WriteFields $item $fields }
+            $null = & $Profile $item
             $indexIds.Add("$($item.DocumentId)")
         }
         catch {
             $counts.Errors++
-            & $Say "  ERROR    '$($item.Name)': $($_.Exception.Message)" 'Red'
+            $null = & $Say "  ERROR    '$($item.Name)': $($_.Exception.Message)" 'Red'
         }
     }
     if ($indexIds.Count -eq 0) { return $counts }
@@ -1288,19 +1288,19 @@ function Invoke-DemoDocumentFiles {
         foreach ($r in @($indexed.results)) {
             $seen["$($r.documentId)"] = $true
             $n = ($todo | Where-Object { "$($_.DocumentId)" -eq "$($r.documentId)" } | Select-Object -First 1).Name
-            if ($r.success) { & $Say "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" 'Green' }
-            else { $counts.Errors++; & $Say "  ERROR    index '$n': $($r.errorMessage)" 'Red' }
+            if ($r.success) { $null = & $Say "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" 'Green' }
+            else { $counts.Errors++; $null = & $Say "  ERROR    index '$n': $($r.errorMessage)" 'Red' }
         }
         # A document the index answer leaves out was not indexed: say so rather than count it as done.
         foreach ($id in $indexIds) {
             if (-not $seen.ContainsKey($id)) {
                 $counts.Errors++
                 $n = ($todo | Where-Object { "$($_.DocumentId)" -eq $id } | Select-Object -First 1).Name
-                & $Say "  ERROR    index '$n': the index answer did not mention it" 'Red'
+                $null = & $Say "  ERROR    index '$n': the index answer did not mention it" 'Red'
             }
         }
     }
-    catch { $counts.Errors++; & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
-    & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
+    catch { $counts.Errors++; $null = & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
+    $null = & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
     return $counts
 }
