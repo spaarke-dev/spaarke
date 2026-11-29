@@ -200,6 +200,42 @@ export function invoiceSubmissionInvoiceIdOf(view: InvoiceSubmissionStatusView |
   return view?.status === 'Accepted' && isInvoiceSubmissionGuid(view.invoiceId) ? view.invoiceId : null;
 }
 
+/** One page of the active law firms a record can be given (ebilling-r1 DEF-072, 095g `GET /api/finance/firms`). */
+export interface InvoiceLawFirmPage {
+  items: InvoiceFirmOption[];
+  /** True only when the server said there is another page. */
+  hasMore: boolean;
+}
+
+/**
+ * What one add of a firm to a record came to (ebilling-r1 DEF-072, 095g `POST .../core-records/{type}/{id}/firms` with `{ add }`).
+ * - `added`: the 200 (a repeat, the firm already there, is one too). `firms` is the record's firms after the write, `null` when the
+ *   server could not read them back. `notice` is the server's own sentence about access, shown as returned; `null` says nothing.
+ *   `accessState: 'pending'`: the firm is assigned but the access pass did not finish; sending the same add again finishes it.
+ * - `refused`: the sentence to show. `firmsMayHaveChanged`: the refusal says the record's firms changed meanwhile, so read them again.
+ */
+export type InvoiceRecordFirmAddOutcome =
+  | {
+      kind: 'added';
+      firms: InvoiceFirmOption[] | null;
+      accessState: 'applied' | 'pending';
+      notice: string | null;
+    }
+  | { kind: 'refused'; message: string; firmsMayHaveChanged: boolean };
+
+/**
+ * ebilling-r1 DEF-072: the host's seam for a record with no firm. An internal host only (the external SPA passes none, and the
+ * server's uniform 404 refuses an external caller anyway). The server decides every add; the wizard only ever sends an add.
+ */
+export interface InvoiceRecordFirms {
+  /** The active firms assigned to the record, read fresh (§8 GET). Rejects with an Error whose message is the sentence to show. */
+  loadRecordFirms: (record: InvoiceCoreRecordOption) => Promise<InvoiceFirmOption[]>;
+  /** One page of the law firms a record can be given. Rejects with an Error whose message is the sentence to show. */
+  listLawFirms: (args: { search?: string; page: number }) => Promise<InvoiceLawFirmPage>;
+  /** Adds the firm to the record (the body is exactly `{ add }`). Never rejects: a failure is a `refused` outcome. */
+  addFirm: (record: InvoiceCoreRecordOption, firmId: string) => Promise<InvoiceRecordFirmAddOutcome>;
+}
+
 /** The data callbacks a host provides (`loadFirms` is optional). */
 export interface InvoiceSubmissionCallbacks {
   /**

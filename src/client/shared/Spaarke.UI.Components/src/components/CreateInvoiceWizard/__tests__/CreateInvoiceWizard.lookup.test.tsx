@@ -200,6 +200,8 @@ describe('CreateInvoiceWizard — record lookup', () => {
     const { service } = navigation([]);
     mount({
       navigationService: service,
+      // DEF-072: the record has a firm, so the upload shows (a record with none shows the no-firm state there instead).
+      authenticatedFetch: bff([{ firmId: FIRM_A, name: 'Alpha LLP' }]).fn as unknown as typeof fetch,
       initialAssociation: { entityType: 'sprk_matter', recordId: MATTER_ID, recordName: 'Acme v. Roadrunner' },
       lockAssociation: true,
     });
