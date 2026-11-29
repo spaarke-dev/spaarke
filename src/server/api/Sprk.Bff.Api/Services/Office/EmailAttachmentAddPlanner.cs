@@ -408,10 +408,12 @@ public class EmailAttachmentAddPlanner
 
             // The names the selection asked for that the stored .eml does not hold at all. Nothing is created for them from the
             // request's bytes; the answer names them. Task 145: so is a pick of a repeated name that no stored part matches by
-            // content (no hash, or a hash no part has): it is never guessed.
+            // content (no hash, or a hash no part has): it is never guessed. Task 145 (review F2): the picks come from
+            // chosen.UnmatchedPicks, the selection's own answer (matched against the saveable parts only), which is also what the
+            // worker reports: a pick whose only matching part is one the filter drops is not stored here either.
             var stored = new HashSet<string>(chosen.All.Select(a => a.FileName), StringComparer.OrdinalIgnoreCase);
             var notStored = picks is not null
-                ? MatchPicks(chosen.All, chosen.Saveable, picks).Unmatched.Select(p => p.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                ? chosen.UnmatchedPicks.Select(p => p.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
                 : selection is null
                     ? new List<string>()
                     : selection.Where(name => !stored.Contains(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
