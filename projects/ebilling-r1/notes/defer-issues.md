@@ -3084,7 +3084,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | In progress: seed set fixed on work (dacfce0d3b; AiContent tests 17/17), goes with the next master PR (provisioning-r1 reviews). Live removals wait for the owner's typed OK: dev here; ACME by provisioning-r1 after the merge (PB-013 was seeded there 2026-11-27); future stamps after provisioning-r1's L2 redeploy |
+| **Status** | In progress: only the dev rows are left. Seed set fixed and merged (dacfce0d3b, in master via #3369 at 673a698312). ACME: playbook deleted by provisioning-r1 with the owner's OK (2026-11-29; read-back 404 for the playbook and its node, shared actions and skill kept). Future stamps: the dev L2 (API + worker) was redeployed from d9df7b56e6 (contains 673a698312), all checks passed, so new stamps no longer get PB-013. Dev rows (playbook 1e657651…, 1 node, 2 action links) wait for the owner's typed choice: delete or deactivate |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |
