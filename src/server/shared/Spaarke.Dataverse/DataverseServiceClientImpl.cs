@@ -463,7 +463,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     public async Task<DocumentEntity?> GetDocumentAsync(string id, CancellationToken ct = default)
     {
-        _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync called for ID: {Id}", id);
+        _logger.LogDebug("GetDocumentAsync called for ID: {Id}", id);
 
         try
         {
@@ -501,12 +501,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
             if (entity == null)
             {
-                _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Entity not found for ID: {Id}", id);
+                _logger.LogWarning("GetDocumentAsync: Entity not found for ID: {Id}", id);
                 return null;
             }
 
-            _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync: Found entity with {AttrCount} attributes: {Attributes}",
-                entity.Attributes.Count, string.Join(", ", entity.Attributes.Keys.Take(20)));
+            _logger.LogDebug("GetDocumentAsync: Found entity with {AttrCount} attributes", entity.Attributes.Count);
 
             // Use the full mapping method that includes email and lookup fields (safely handles missing fields)
             return MapToDocumentEntityWithLookups(entity);
@@ -514,13 +513,13 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         catch (Exception ex) when (IsRecordNotFound(ex))
         {
             // A document that no longer exists is an answer (null), not a fault: search results can still name a deleted document.
-            _logger.LogDebug("[DATAVERSE-DEBUG] GetDocumentAsync: Document {Id} does not exist in Dataverse.", id);
+            _logger.LogDebug("GetDocumentAsync: Document {Id} does not exist in Dataverse.", id);
             return null;
         }
         catch (Exception ex)
         {
             // Log the full error details to help diagnose attribute/field issues
-            _logger.LogError(ex, "[DATAVERSE-DEBUG] GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
+            _logger.LogError(ex, "GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
             throw;
         }
     }
