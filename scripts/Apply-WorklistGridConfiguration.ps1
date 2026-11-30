@@ -28,7 +28,9 @@
           a failed BFF or a failed Phase 2b blocks the SpaarkeMaster import (Phase 3) for that environment.
           Roles before this script give every user an empty worklist (HTTP 200, one log warning); an old BFF with the new
           definition shows no rule names and ranks everything last.
-      (b) Fresh environments have no old row, so the order does not matter: apply the row after the BFF is provisioned (H9).
+      (b) Fresh environments have no old row, so the order does not matter: the L2 control plane applies the row after the
+          BFF is provisioned (H9), in H12b's worklist scope (DataverseWebApiWorklistConfigSeeder, a C# port of this script's
+          lint, compare and read-back; ISS-050), and H13 checks it is IN SYNC. Change the lint here and there together.
       (c) On dev, an unmanaged import does not remove privileges: the role change is RemovePrivilegesRole
           (projects/spaarke-ontology-platform-r1/notes/security-roles.md section 19).
 
