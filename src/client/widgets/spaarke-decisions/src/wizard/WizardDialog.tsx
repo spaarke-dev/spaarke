@@ -356,8 +356,9 @@ export function WizardDialog({
     const pending = returnFocus.current;
     if (!pending || place.place !== 'idle') return;
     const current = document.activeElement;
-    // Focus the user has already moved on to is left alone; focus that was lost (the wizard's controls were removed) is returned.
-    if (!current || current === document.body || !current.isConnected) {
+    // Focus the user has already moved on to is left alone; focus that was lost (the wizard's controls were removed) is returned. A
+    // disabled control holding the focus counts as lost too: Start review is disabled, not removed, when the lane empties (#3448 review F2).
+    if (!current || current === document.body || !current.isConnected || current.matches(':disabled')) {
       const start = masterRef.current?.querySelector<HTMLElement>('[data-testid="lane-start-Decide"]:not([disabled])');
       (start ?? masterRef.current)?.focus();
     }

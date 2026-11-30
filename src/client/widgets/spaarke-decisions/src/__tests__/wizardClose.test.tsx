@@ -122,6 +122,36 @@ describe('the lane is read again whenever the wizard closes', () => {
     expect(lane().contains(document.activeElement)).toBe(true);
   });
 
+  it.each(MODES)(
+    '%s: when the lane empties on closing, the focus leaves the disabled Start review for the lane (#3448 review F2)',
+    async (_n, mode) => {
+      const host = wizardHost(oneClickItems(0), {
+        dialogFails: mode,
+        plan: (signalId, item) => ({
+          structuredContent: { plan: { ...item.plan, signalId }, suppression: null, row: null },
+        }),
+      });
+      mount(host);
+      await screen.findByTestId('decide-lane');
+      startReview();
+      await screen.findByTestId('item-error');
+
+      // The only item was decided elsewhere: the read on closing empties the lane, which disables Start review.
+      host.recorded.set(guid('5', 1), {} as never);
+      fireEvent.click(button('Close'));
+
+      await waitFor(() => expect(count()).toHaveTextContent('0'));
+      await waitFor(() => expect(startButton()).toBeDisabled());
+      await waitFor(() => {
+        const active = document.activeElement as HTMLElement | null;
+        expect(active).not.toBeNull();
+        expect(active).not.toBe(document.body);
+        expect(active).not.toBe(startButton());
+        expect(active!.matches(':disabled')).toBe(false);
+      });
+    }
+  );
+
   it('a Work Item that has left the lane when it is opened says the list has been read again, and reads it', async () => {
     const host = wizardHost(items(), { dialogFails: true });
     mount(host);
