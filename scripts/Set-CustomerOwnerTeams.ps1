@@ -52,7 +52,10 @@
     EnableOwnershipAcrossBusinessUnits = true. -Verify fails while it is off. -Apply sets it as its own, separately logged
     step (an org-wide write): it reads orgdborgsettings again immediately before the write and stops, writing nothing, if
     it differs from the read at the start of the run; it changes that one element, writes the rest back as read (from that
-    fresh read), prints the old and new value, and reads it back to check that nothing else changed.
+    fresh read), prints the old and new value, and reads it back to check that nothing else changed. The one exception
+    (ISS-053): Dataverse itself adds OwnershipAcrossBusinessUnitNotInitialized = true and
+    RecomputeOwnershipAcrossBusinessUnits = false on that write; exactly those two, newly added with exactly those values,
+    are accepted and printed. Any other change stops the run.
 
     MODES
       (default)  Dry run. Reads everything and prints the plan: the org setting, each declared team, the role, and the
@@ -770,7 +773,6 @@ try {
 
     function Invoke-ApplyTeam($d, $s) {
         $config = $d.Config
-        $createdTeam = $false
         if ($null -eq $s.Team) {
             $me = (Invoke-DvGet 'WhoAmI').UserId
             Invoke-DvPost 'teams' @{
@@ -780,8 +782,20 @@ try {
                 'administratorid@odata.bind' = "/systemusers($me)"
                 description                  = "Memberless owner team for the tables of config/$($d.File) in this customer business unit. MUST NEVER have a member or any other role."
             } | Out-Null
-            $createdTeam = $true
             Write-Host "CREATED team '$($config.teamName)' in $($customer.name)." -ForegroundColor Green
+
+            # IMMEDIATELY, before any other write, read or stop: a member the new team has now was added by the create itself
+            # (Dataverse adds the caller), never by a person. Removing it later would leave it behind on a failure or refusal
+            # in between, and the re-run would then see TEAM MEMBERS (an owner decision) on a team this run made.
+            $created = @(Get-DvAll "teams?`$select=teamid&`$filter=name eq '$(Q $config.teamName)' and _businessunitid_value eq $customerId and teamtype eq 0")
+            if ($created.Count -ne 1) { throw "'$($config.teamName)' could not be read back after it was created (found $($created.Count))." }
+            $added = @(Get-DvAll "teams($($created[0].teamid))/teammembership_association?`$select=systemuserid,fullname")
+            if ($added.Count -gt 0) {
+                Invoke-DvPost "teams($($created[0].teamid))/Microsoft.Dynamics.CRM.RemoveMembersTeam" @{
+                    Members = @($added | ForEach-Object { @{ '@odata.type' = 'Microsoft.Dynamics.CRM.systemuser'; systemuserid = $_.systemuserid } })
+                } | Out-Null
+                Write-Host "REMOVED the $($added.Count) member(s) the create added to '$($config.teamName)'." -ForegroundColor Green
+            }
         }
         if ($null -eq $s.Role) {
             Invoke-DvPost 'roles' @{
@@ -795,14 +809,6 @@ try {
         $s = Get-State $d
         if ($null -eq $s.Team -or $null -eq $s.Role) { throw "'$($config.teamName)' or '$($config.roleName)' could not be read back after it was created." }
         if ($null -eq $s.Copy) { throw "'$($config.roleName)' has no copy in $($customer.name) to assign. Nothing further was written for it." }
-
-        if ($createdTeam -and $s.Members.Count -gt 0) {
-            # Only a team THIS run created: a member it has now was added by the create itself, never by a person.
-            Invoke-DvPost "teams($($s.Team.teamid))/Microsoft.Dynamics.CRM.RemoveMembersTeam" @{
-                Members = @($s.Members | ForEach-Object { @{ '@odata.type' = 'Microsoft.Dynamics.CRM.systemuser'; systemuserid = $_.systemuserid } })
-            } | Out-Null
-            Write-Host "REMOVED the $($s.Members.Count) member(s) the create added to '$($config.teamName)'." -ForegroundColor Green
-        }
 
         Set-RolePrivileges $d $s.Role.roleid $s.Held
 
@@ -1102,8 +1108,21 @@ try {
         $now = Get-OrgSettingMap $readBack
         if ("$($now[$CrossUnitOrgSetting])" -ine 'true') { throw "$CrossUnitOrgSetting reads back as '$($now[$CrossUnitOrgSetting])' after the write; nothing further was written." }
         $changed = @(@($was.Keys) + @($now.Keys) | Select-Object -Unique | Where-Object { $_ -ne $CrossUnitOrgSetting -and "$($was[$_])" -cne "$($now[$_])" })
+        # ISS-053 (#3399): Dataverse itself adds two companion elements on this write. Accepted: exactly these names, newly added
+        # (absent before the write), with exactly these values. Any other element, any other value, or a companion that was
+        # present before and changed, still stops the run.
+        $companions = @{ OwnershipAcrossBusinessUnitNotInitialized = 'true'; RecomputeOwnershipAcrossBusinessUnits = 'false' }
+        $companionNames = @($companions.Keys)
+        $added = @($changed | Where-Object {
+                $name = $_
+                $companionNames -ccontains $name -and -not @($was.Keys | Where-Object { $_ -ceq $name }) -and
+                @($now.Keys | Where-Object { $_ -ceq $name }) -and "$($now[$name])" -ceq $companions[$name]
+            })
+        $changed = @($changed | Where-Object { $added -cnotcontains $_ })
         if ($changed.Count -gt 0) { throw "orgdborgsettings changed beyond $CrossUnitOrgSetting after the write: $($changed -join ', '). Nothing further was written; an owner must look at it." }
-        Write-Host "SET $CrossUnitOrgSetting = true (read back; no other orgdborgsettings element changed)." -ForegroundColor Green
+        foreach ($name in $added) { Write-Host "ORG SETTING : Dataverse added its companion element $name = '$($now[$name])' with the write (ISS-053; accepted)." -ForegroundColor Yellow }
+        $others = if ($added.Count -gt 0) { "no other orgdborgsettings element changed beyond the $($added.Count) companion element(s) Dataverse added" } else { 'no other orgdborgsettings element changed' }
+        Write-Host "SET $CrossUnitOrgSetting = true (read back; $others)." -ForegroundColor Green
     }
     foreach ($x in @($results | Where-Object { $_.Kind -eq 'team' -and $_.Drift.Count -gt 0 })) { Invoke-ApplyTeam $x.Def $x.State }
     foreach ($x in @($results | Where-Object { $_.Kind -eq 'users' -and ($_.Drift.Count -gt 0 -or @($_.Candidates).Count -gt 0) })) { Invoke-ApplyRole $x.Def $x.State $x.Candidates }

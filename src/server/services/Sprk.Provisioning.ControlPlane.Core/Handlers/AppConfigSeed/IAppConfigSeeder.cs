@@ -93,11 +93,17 @@ public interface IAppConfigSeeder
 /// <c>IntakeParameterCatalog.AllowedReferenceDataPacks</c> by the handler). Read only by the reference-data seeder; defaults to
 /// <c>none</c> so a caller that does not say seeds no taxonomy.
 /// </param>
+/// <param name="RestrictedContentOwnerTeamId">
+/// #2300: the customer's restricted-content owner team (<c>InterStepState.RestrictedContentOwnerTeamId</c>, written by H7c, which runs
+/// before H12b). Read only by the policies seeder, which owns the rows it creates by it and refuses to write without it; <c>null</c>
+/// when the caller does not have one.
+/// </param>
 public sealed record AppConfigSeedInput(
     string CustomerId,
     string TenantId,
     string TargetDataverseUrl,
-    string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack);
+    string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack,
+    string? RestrictedContentOwnerTeamId = null);
 
 /// <summary>
 /// Well-known scope names used by <see cref="IAppConfigSeeder.ScopeName"/>.
@@ -134,6 +140,14 @@ public static class AppConfigSeedScopes
     /// create, update on drift, read back (the port of <c>scripts/Apply-WorklistGridConfiguration.ps1</c>).
     /// </summary>
     public const string Worklist = "worklist";
+
+    /// <summary>
+    /// The ontology policies (<c>sprk_policy</c> + <c>sprk_policyversion</c>, #2300) the stamp's nightly signal evaluator runs: the three
+    /// definition files <c>config/do-lane.policies.json</c>, <c>config/know-promotion.policies.json</c>, <c>config/intake-approval.policies.json</c>.
+    /// Seeded by <see cref="DataverseWebApiPolicySeeder"/> (the port of <c>scripts/Apply-DoLanePolicies.ps1</c> with
+    /// <c>-CustomerBusinessUnit</c>): created enabled (see <see cref="DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate"/>) and owned by the restricted-content owner team, versions immutable, read back.
+    /// </summary>
+    public const string Policies = "policies";
 
     /// <summary>
     /// System workspace layouts (<c>sprk_workspacelayout</c>, <c>sprk_issystem=true</c>).
