@@ -372,6 +372,10 @@ export function LinesGrid({ lines, checked, onCheck, canTick, selectedLineId, se
         size="small"
         focusMode="composite"
         aria-label="Invoice lines"
+        // Fluent applies columnSizingOptions only with resizableColumns; without it every column got an equal share
+        // (76 px each on dev at 1440 wide, Narrative unreadable). Auto-fit keeps the columns inside the grid down to
+        // their minimum widths; below that the grid scrolls sideways (its own minWidth).
+        resizableColumns
         columnSizingOptions={{
           tick: { idealWidth: 32, minWidth: 32 },
           indicators: { idealWidth: 56, minWidth: 52 },
