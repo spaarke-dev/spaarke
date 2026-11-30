@@ -64,7 +64,7 @@ Cell: right after the tick column, ~44px; empty with none; one icon; top-priorit
 
 ## D. Tasks
 
-1. Shared: `RecordCommandBar` labelled variant (`variant`, `disabled`, `testId`, icons). Files `RecordCommandBar/{RecordCommandBar.tsx,types.ts,recordActionIcons.ts}`; tests in `RecordCommandBar/__tests__`, icon variant unchanged, external-spa `RecordTemplate*` suites; package 3.2.0 → 3.3.0 and consumer lock files (as task 195). Blocked on D1.
+1. Shared: `RecordCommandBar` labelled variant (`variant`, `disabled`, `testId`, icons). Files `RecordCommandBar/{RecordCommandBar.tsx,types.ts,recordActionIcons.ts}`; tests in `RecordCommandBar/__tests__`, icon variant unchanged, external-spa `RecordTemplate*` suites; package 3.2.0 → 3.3.0 and consumer lock files (as task 195). D1 decided: grey out (EB-D-269).
 2. Shared: `RecordFormHeader` (`RecordHeader/RecordFormHeader.tsx`, `RecordHeader/index.ts`; tests: props values, wrapping, dark theme). Same PR and bump as 1.
 3. InvoiceReview: command bar + header, footer removed, slot replaced (`InvoiceReviewPage.tsx`, `InvoiceReviewWithDecisions.tsx`, `decision/DecideInvoiceAction.tsx`, `decision/SubmitCorrectedInvoiceAction.tsx`; suites InvoiceReviewPage, InvoiceDecisions, submitCorrectedInvoice, finishIncompleteDecision, firmGatePoll, dirtyCheckResponder, setFirm, noteReviewRound1*, noteBoxes*; test ids kept).
 4. Indicator column (`reviewModel.ts` `lineIndicators`, `LinesGrid.tsx`; `reviewModel.test.ts`; `InvoiceReviewPage.test.tsx` ids `lowconf-`/`unmatched-`/`aiobs-`/`reviewer-added-` → `indicator-{id}`).
@@ -75,6 +75,6 @@ Cell: right after the tick column, ~44px; empty with none; one icon; top-priorit
 
 ## Owner decisions
 
-- **D1:** allow `disabled` on command-bar actions for passing states (save in flight, firm not set)? Reverses the 2026-11-08 "hide, don't disable" note for this purpose only.
-- **D2:** "Decide invoice…" as a blue primary button, or plain like the MDA form bar?
-- **D3:** move "Added by reviewer" from the Status cell into the indicator column?
+- **D1 — DECIDED 2026-11-30 (EB-D-269, owner: "Grey them out"):** `disabled` is allowed on command-bar actions for passing states (save in flight, firm not set); access still hides. Reverses the 2026-11-08 "hide, don't disable" note for this purpose only. Task 1 is no longer blocked.
+- **D2 — DECIDED 2026-11-30 (EB-D-270, owner: "Plain"):** "Decide invoice…" is a plain button, like the MDA form bar; no primary variant on the bar.
+- **D3 — DECIDED 2026-11-30 (EB-D-271, owner: "Move it"):** "Added by reviewer" moves from the Status cell into the indicator column.
