@@ -160,7 +160,7 @@ Owner decision first (validate on `/mcp/*`, against which allow-list). Copilot a
    - uac-r2 probes: signed in with no `Origin` → 200; signed in with a foreign `Origin` → 403; anonymous with a bad `Origin` → 401.
    - mcp-r1, 14:39–14:41Z: Copilot Chat (widget, Show items) and Cowork returned data. MCP requests were 200, and the only refusals were the probes.
    - Rollback: delete `Mcp__OriginCheck__Mode`.
-5. **Docs (mcp-r1): PR #3403.**
+5. **Docs (mcp-r1): PR #3403, merged `c6687fd4b6` 2026-11-30.**
    - `SPAARKE-MCP-SERVER-ARCHITECTURE.md`: "Host/Origin check" section, guard order, controls, telemetry, constraint.
    - `SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`: per-environment settings, Verification 7, rollback, troubleshooting.
    - `HOW-TO-ADD-AN-MCP-TOOL.md`: the area chain now includes `.RequireMcpOriginCheck()`; it was missing.
