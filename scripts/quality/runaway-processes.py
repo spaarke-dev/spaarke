@@ -812,18 +812,28 @@ $xml.LoadXml($env:RUNAWAY_TOAST_XML)
 """
 
 
-TOAST_APP = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+# Notifications go out as their own app, "Spaarke runaway processes": Windows shows a desktop program's notifications
+# only for an app ID that a Start-menu shortcut carries, and Register-RunawayScan.ps1 installs that shortcut.
+TOAST_APP = "Spaarke.RunawayProcesses"
+SHORTCUT_NAME = "Spaarke runaway processes.lnk"
 NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
 APP_NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" + "\\" + TOAST_APP
 
 
+def shortcut_path():
+    return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", SHORTCUT_NAME)
+
+
 def notifications_blocked():
     """Why Windows would drop this script's notifications, or None. Windows accepts a notification it then drops
-    without telling the sender, so the settings are read directly: the system-wide switch (Settings > System >
-    Notifications) and the per-app switch for Windows PowerShell. Do Not Disturb is not readable here (a known limit:
-    those notifications still land in the notification centre)."""
+    without telling the sender, so the conditions are checked directly: the Start-menu shortcut that registers the app,
+    the system-wide switch (Settings > System > Notifications) and the per-app switch. Do Not Disturb is not readable
+    here (a known limit: those notifications still land in the notification centre)."""
     if os.name != "nt":
         return None
+    if not os.path.exists(shortcut_path()):
+        return ("the Start-menu shortcut that lets Windows show them is missing "
+                "(run scripts/quality/Register-RunawayScan.ps1)")
     import winreg
 
     def value(path, name):
@@ -836,8 +846,8 @@ def notifications_blocked():
     if value(NOTIFICATIONS_KEY, "ToastEnabled") == 0:
         return "Windows notifications are turned off (Settings > System > Notifications, the top switch)"
     if value(APP_NOTIFICATIONS_KEY, "Enabled") == 0:
-        return ("notifications from Windows PowerShell are turned off (Settings > System > Notifications, "
-                "Windows PowerShell)")
+        return ("notifications from Spaarke runaway processes are turned off (Settings > System > Notifications, "
+                "Spaarke runaway processes)")
     return None
 
 

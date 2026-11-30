@@ -531,15 +531,26 @@ class Notify(Base):
                 raise OSError("missing")
             return values[(key.path, name)], 4
         fake.QueryValueEx.side_effect = query
-        with mock.patch.dict(sys.modules, {"winreg": fake}), mock.patch.object(rp.os, "name", "nt"):
-            self.assertIsNone(rp.notifications_blocked())                    # no settings: allowed
+        shortcut = os.path.join(self.dir.name, "Spaarke runaway processes.lnk")
+        with mock.patch.dict(sys.modules, {"winreg": fake}), mock.patch.object(rp.os, "name", "nt"), \
+                mock.patch.object(rp, "shortcut_path", return_value=shortcut):
+            self.assertIn("shortcut", rp.notifications_blocked())            # no shortcut: Windows drops them
+            open(shortcut, "w").close()
+            self.assertIsNone(rp.notifications_blocked())                    # shortcut, no settings: allowed
             values[(rp.NOTIFICATIONS_KEY, "ToastEnabled")] = 1
             values[(rp.APP_NOTIFICATIONS_KEY, "Enabled")] = 1
             self.assertIsNone(rp.notifications_blocked())
             values[(rp.APP_NOTIFICATIONS_KEY, "Enabled")] = 0
-            self.assertIn("Windows PowerShell", rp.notifications_blocked())
+            self.assertIn("Spaarke runaway processes are turned off", rp.notifications_blocked())
             values[(rp.NOTIFICATIONS_KEY, "ToastEnabled")] = 0
             self.assertIn("top switch", rp.notifications_blocked())
+
+    def test_register_script_and_scanner_agree_on_the_app_id(self):
+        ps1 = os.path.join(os.path.dirname(SCRIPT), "Register-RunawayScan.ps1")
+        with open(ps1, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("$AppId = '%s'" % rp.TOAST_APP, text)
+        self.assertIn(rp.SHORTCUT_NAME, text)
 
     def leak(self, pid=100):
         s = Snap()

@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 ###### 2026-11-29 — Runaway-process notifications that Windows drops are reported (FAILURE-MODES G-26)
 
 - **`scripts/quality/runaway-processes.py` `notify`**: reads the Windows notification switches (system-wide, and Windows PowerShell's) on every run. While either is off it holds the notification (not marked sent, so it goes out once allowed) and records why; the SessionStart banner then says notifications cannot reach the user, even with nothing flagged. Before, Windows accepted and silently dropped the notification and the tree counted as notified.
+- **Notifications now go out as their own app, "Spaarke runaway processes"** (app ID `Spaarke.RunawayProcesses`), not under Windows PowerShell's borrowed ID, which did not appear in Settings > System > Notifications on this Windows build. `Register-RunawayScan.ps1` installs the Start-menu shortcut that carries the app ID (Windows shows a desktop program's notifications only for such an ID) and `-Unregister` removes it; a missing shortcut counts as blocked and the banner says so. Opening the shortcut shows the current report.
 - **`.claude/FAILURE-MODES.md`**: G-26 "Enforced by" updated.
 
 ###### 2026-11-26 — Runaway-process scanner and SessionStart banner (FAILURE-MODES G-26)
