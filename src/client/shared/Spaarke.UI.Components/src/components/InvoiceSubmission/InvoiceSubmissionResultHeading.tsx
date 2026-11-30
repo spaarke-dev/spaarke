@@ -14,10 +14,10 @@
  * Fluent v9 tokens only (ADR-021); no host import (ADR-012).
  */
 import * as React from 'react';
-import { makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { Button, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
 import { DocumentCheckmarkRegular, DocumentDismissRegular, DocumentErrorRegular } from '@fluentui/react-icons';
 import { nonBlank } from './InvoiceSubmissionOutcome';
-import type { InvoiceSubmissionStatusView } from './types';
+import { isTerminalStatus, type InvoiceSubmissionStatusView } from './types';
 
 /** Which heading a status reads as. */
 export type InvoiceResultKind = 'received' | 'accepted' | 'rejected' | 'failed';
@@ -109,3 +109,33 @@ export const InvoiceResultIcon: React.FC<{ store: InvoiceSubmissionStatusStore }
   );
 };
 InvoiceResultIcon.displayName = 'InvoiceResultIcon';
+
+/** True once the store holds a final status (Accepted, Rejected or Failed); false while nothing is read or it is still processing. */
+function useTerminal(store: InvoiceSubmissionStatusStore): boolean {
+  const [terminal, setTerminal] = React.useState<boolean>(() => isTerminalStatus(store.get()?.status));
+  React.useEffect(() => {
+    const sync = () => setTerminal(isTerminalStatus(store.get()?.status));
+    sync(); // a status read between the store's creation and this mount
+    return store.subscribe(sync);
+  }, [store]);
+  return terminal;
+}
+
+/**
+ * ISS-062: the result screen's button. It reads `processingLabel` while the submission is still processing (the user need not wait:
+ * it closes the wizard and processing continues), then `label` once a final status is read. Same button, same `onClick`.
+ */
+export const InvoiceResultCloseButton: React.FC<{
+  store: InvoiceSubmissionStatusStore;
+  label: string;
+  processingLabel: string;
+  onClick: () => void;
+}> = ({ store, label, processingLabel, onClick }) => {
+  const terminal = useTerminal(store);
+  return (
+    <Button appearance="primary" onClick={onClick} data-testid="invoice-result-close">
+      {terminal ? label : processingLabel}
+    </Button>
+  );
+};
+InvoiceResultCloseButton.displayName = 'InvoiceResultCloseButton';
