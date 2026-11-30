@@ -14,12 +14,14 @@
 // Function signal). No endpoint, no package, no Dataverse column, NO WRITE.
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Procedures;
 
 namespace Sprk.Bff.Api.Services.Dataverse;
 
@@ -46,19 +48,35 @@ public sealed class DanglingRegardingPairReportOptions
 /// any state, read app-only in pages of 5000 with the paging cookie.</para>
 /// <para><b>Skipped as the walk skips them</b> (its rule 3): a pair whose id is the id of one of the row's compared typed links
 /// or typed party lookups names that referentially enforced record, so it is never reported.</para>
+/// <para><b>Classified as the walk classifies</b> (its rule 5): the pair's type is read from <c>sprk_recordtype_ref</c> and
+/// given the resolver's own kind (<see cref="RecordContainerResolver.ChildAncestorLinks.KindOf"/>). A root or an intermediate
+/// is a record the walk reads: its existence is checked. A party adds nothing to the walk, so a missing party is only counted
+/// (<c>partyTypeMissing</c>), never a finding line. A type the walk does not classify is refused by it without a read: it is
+/// reported <c>type_unclassified</c> and nothing is queried. No table is ever queried whose name the kind table does not
+/// hold, whatever a type row says.</para>
 /// <para><b>Categories.</b> <c>id_not_guid</c> (the id is not a GUID, or is empty); <c>type_missing</c> (no type on a table
-/// that carries one); <c>type_unknown</c> (the type row is gone or its logical name is blank); <c>target_missing</c> (the
-/// named row does not exist). A <c>sprk_document</c> pair has no type column: its id is looked up in every table its typed
-/// links can name, and no match is <c>target_missing</c> (untyped). Flags: <c>typedDisagrees</c> (a compared typed link is
-/// set and names another record, the walk's ambiguous refusal) and <c>pairOnly</c> (none is set, its unresolved refusal).</para>
+/// that carries one); <c>type_unknown</c> (the type row is gone or its logical name is blank; the line carries the type id);
+/// <c>type_unclassified</c>; <c>target_missing</c> (the named root or intermediate does not exist; <c>targetKind</c> says
+/// which); <c>unchecked</c> (its existence query failed: never counted missing). A <c>sprk_document</c> pair has no type
+/// column: its id is looked up in every table the kind table classifies as a root or an intermediate, and no match is
+/// <c>target_missing</c> (untyped).</para>
+/// <para><b>Flags.</b> <c>typedDisagrees</c>: at least one of the row's compared typed links is set and the pair names a
+/// different id (the walk refuses the row whatever the pair names: ambiguous, or held when that link is a held one).
+/// <c>pairOnly</c>: none of the row's compared typed links is set, so the pair alone names the record the row is filed
+/// under (rule 5); a set party lookup does not count as a typed link.</para>
 /// <para><b>Reads.</b> The type rows once per run, then per named table one <c>in</c> query per 100 distinct ids, selecting
-/// the id only; no row is read on its own. A table whose existence query fails is counted <c>unchecked</c>, never missing.</para>
-/// <para><b>Output.</b> One line per finding, prefixed <c>[REGARDING-PAIR] run={RunId}</c>, up to
+/// the id only; no row is read on its own. Every read goes through a <see cref="WriteRefusingEntityService"/>, so a write
+/// member throws before anything is sent (and the ArchTest <c>DryRunNoWriteGuardTests</c> pins that the job's IL references
+/// none).</para>
+/// <para><b>Output.</b> One line per finding or unchecked row, prefixed <c>[REGARDING-PAIR] run={RunId}</c>, up to
 /// <see cref="DanglingRegardingPairReportOptions.MaxFindingLines"/>; one summary line with the counts by table and category;
-/// the same counts in the run result. Table names, row ids, the pair id, the type logical name and flags only, never a
-/// record name or a field value (a pair id that is not a GUID is not logged).</para>
+/// the same counts in the run result. Table names, row ids, the pair id, the type id, the type logical name (only when it is a
+/// well-formed logical name, else <c>-</c>) and flags only, never a record name or a field value (a pair id that is not a GUID
+/// is not logged).</para>
 /// <para><b>ADR-036 A1.</b> Registered through <c>AddScheduledJob</c>; one heartbeat per attempt; idempotent (it reads only).
-/// A failed table read throws, so the run is recorded failed and the next tick repeats it.</para>
+/// A table whose pair scan fails is counted <c>tablesFailed</c> and the other tables are still scanned; the run succeeds with
+/// an error message naming the partial result. A failed type read throws, so the run is recorded failed and the next tick
+/// repeats it. Cancellation always propagates.</para>
 /// </remarks>
 public sealed class DanglingRegardingPairReportJob : IScheduledJob
 {
@@ -73,7 +91,9 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     internal const string TargetMissing = "target_missing";
     internal const string TypeMissing = "type_missing";
     internal const string TypeUnknown = "type_unknown";
+    internal const string TypeUnclassified = "type_unclassified";
     internal const string IdNotGuid = "id_not_guid";
+    internal const string Unchecked = "unchecked";
 
     internal const int PageSize = 5000;
     internal const int InBatchSize = 100;
@@ -81,6 +101,9 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     private const string RecordTypeRefTable = "sprk_recordtype_ref";
     private const string RecordTypeRefIdColumn = "sprk_recordtype_refid";
     private const string RecordTypeLogicalNameColumn = "sprk_recordlogicalname";
+
+    /// <summary>A Dataverse entity logical name (as <c>QuickCreateRequest</c>): only such a type name reaches a log line.</summary>
+    private static readonly Regex LogicalNamePattern = new(@"^[a-z][a-z0-9_]{0,63}\z", RegexOptions.CultureInvariant);
 
     private static readonly JsonSerializerOptions ResultJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -126,7 +149,9 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         try
         {
             using var scope = _scopeFactory.CreateScope();
-            var entities = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
+
+            // "No write" is a property of the type: every write member of this service throws before anything is sent.
+            var entities = new WriteRefusingEntityService(scope.ServiceProvider.GetRequiredService<IGenericEntityService>());
             findings = await ScanAsync(entities, counts, cancellationToken).ConfigureAwait(false);
         }
         catch
@@ -140,24 +165,59 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         LogHeartbeat(context, counts);
         return new JobRunResult(
             true,
-            counts.Unchecked > 0 ? $"{counts.Unchecked} pairs could not be checked (a target table could not be queried)." : null,
+            ErrorMessageOf(counts),
             counts.RowsScanned,
             _timeProvider.GetElapsedTime(started),
             Serialize(counts));
     }
 
+    /// <summary>The partial result in words (tables whose scan failed, pairs that could not be checked); null when neither.</summary>
+    private static string? ErrorMessageOf(ReportCounts counts)
+    {
+        var parts = new List<string>();
+        if (counts.TablesFailed > 0)
+        {
+            parts.Add($"{counts.TablesFailed} tables could not be scanned ({string.Join(", ", counts.FailedTables)}).");
+        }
+
+        if (counts.Unchecked > 0)
+        {
+            parts.Add($"{counts.Unchecked} pairs could not be checked (a target table could not be queried).");
+        }
+
+        return parts.Count == 0 ? null : string.Join(" ", parts);
+    }
+
     // ── scan ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<List<Finding>> ScanAsync(IGenericEntityService entities, ReportCounts counts, CancellationToken ct)
+    private async Task<List<Finding>> ScanAsync(WriteRefusingEntityService entities, ReportCounts counts, CancellationToken ct)
     {
         var findings = new List<Finding>();
         var tables = RecordContainerResolver.ChildAncestorLinks.WalkedRegardingPairTables;
 
         foreach (var table in tables)
         {
-            counts.TablesScanned++;
-            await ScanTableAsync(entities, table, findings, counts, ct).ConfigureAwait(false);
+            try
+            {
+                await ScanTableAsync(entities, table, findings, counts, ct).ConfigureAwait(false);
+                counts.TablesScanned++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // One table's scan failing does not hide the others. The findings it produced before failing are real and
+                // kept; the run result names the table.
+                counts.TablesFailed++;
+                counts.FailedTables.Add(table.Table);
+                _logger.LogWarning(ex,
+                    "[REGARDING-PAIR] The pair scan of table {Table} failed; the other tables are still scanned.", table.Table);
+            }
         }
+
+        // Every table the walk reads above a row: a root or an intermediate in the resolver's kind table. An untyped pair
+        // (sprk_document) is looked up in each of them.
+        string[] walkable = tables.IsDefaultOrEmpty
+            ? []
+            : [.. tables[0].ClassifiedTypes.Where(t => IsWalkable(t.Kind)).Select(t => t.Type)];
 
         // The type map, once per run: every distinct type id the candidates carry.
         var typeIds = findings.Where(f => f.Category is null && f.TypeId is not null).Select(f => f.TypeId!.Value).Distinct().ToList();
@@ -168,7 +228,7 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         {
             if (finding.Untyped)
             {
-                foreach (var target in finding.CandidateTables)
+                foreach (var target in walkable)
                 {
                     Want(wanted, target, finding.PairId!.Value);
                 }
@@ -183,6 +243,15 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
             }
 
             finding.TypeLogicalName = logicalName;
+
+            // The walk's rule 5, by the resolver's own classification: only a classified name is ever queried.
+            finding.TargetKind = RecordContainerResolver.ChildAncestorLinks.KindOf(logicalName);
+            if (finding.TargetKind is null)
+            {
+                finding.Category = TypeUnclassified;
+                continue;
+            }
+
             Want(wanted, logicalName, finding.PairId!.Value);
         }
 
@@ -205,19 +274,25 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         {
             if (finding.Category is null)
             {
-                var targets = finding.Untyped ? finding.CandidateTables : [finding.TypeLogicalName!];
+                string[] targets = finding.Untyped ? walkable : [finding.TypeLogicalName!];
                 if (targets.Any(t => found.TryGetValue(t, out var ids) && ids.Contains(finding.PairId!.Value)))
                 {
                     continue;
                 }
 
-                if (targets.Any(uncheckedTables.Contains))
+                var notChecked = targets.Any(uncheckedTables.Contains);
+                if (finding.TargetKind == RecordContainerResolver.ChildAncestorLinks.RecordKind.Party)
                 {
-                    counts.Unchecked++;
+                    // A party is not ownership: the walk adds nothing for it, so a missing one strands nothing.
+                    if (!notChecked)
+                    {
+                        counts.PartyTypeMissing++;
+                    }
+
                     continue;
                 }
 
-                finding.Category = TargetMissing;
+                finding.Category = notChecked ? Unchecked : TargetMissing;
             }
 
             reported.Add(finding);
@@ -226,8 +301,11 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         return reported;
     }
 
+    private static bool IsWalkable(RecordContainerResolver.ChildAncestorLinks.RecordKind kind) =>
+        kind is RecordContainerResolver.ChildAncestorLinks.RecordKind.Root or RecordContainerResolver.ChildAncestorLinks.RecordKind.Intermediate;
+
     private static async Task ScanTableAsync(
-        IGenericEntityService entities, RecordContainerResolver.RegardingPairTable table, List<Finding> findings, ReportCounts counts,
+        WriteRefusingEntityService entities, RecordContainerResolver.RegardingPairTable table, List<Finding> findings, ReportCounts counts,
         CancellationToken ct)
     {
         var columns = new List<string> { RecordContainerResolver.RegardingRecordIdColumn };
@@ -246,8 +324,6 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         };
         query.Criteria.AddCondition(RecordContainerResolver.RegardingRecordIdColumn, ConditionOperator.NotNull);
 
-        var candidateTables = table.ComparedLinks.Select(l => l.Target).Distinct(StringComparer.Ordinal).OrderBy(t => t, StringComparer.Ordinal).ToArray();
-
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -255,7 +331,7 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
             foreach (var row in page.Entities)
             {
                 counts.RowsScanned++;
-                if (Classify(row, table, candidateTables) is { } finding)
+                if (Classify(row, table) is { } finding)
                 {
                     findings.Add(finding);
                 }
@@ -275,7 +351,7 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     /// The first look at one row: <see langword="null"/> when the pair names nothing or agrees with a typed lookup by id;
     /// otherwise a finding, categorized now (malformed pair) or after the type and existence reads.
     /// </summary>
-    internal static Finding? Classify(Entity row, RecordContainerResolver.RegardingPairTable table, string[] candidateTables)
+    internal static Finding? Classify(Entity row, RecordContainerResolver.RegardingPairTable table)
     {
         var rawId = row.GetAttributeValue<string>(RecordContainerResolver.RegardingRecordIdColumn);
         if (string.IsNullOrWhiteSpace(rawId))
@@ -290,7 +366,6 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         var finding = new Finding(table.Table, row.Id, untyped: !table.HasPairTypeColumn)
         {
             TypedDisagrees = setLinks.Count > 0,
-            CandidateTables = candidateTables,
         };
 
         if (!Guid.TryParse(rawId.Trim(), out var pairId) || pairId == Guid.Empty)
@@ -333,7 +408,8 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     }
 
     /// <summary>Type id → trimmed, lower-cased logical name; a type row that is missing or blank is absent from the map.</summary>
-    private static async Task<Dictionary<Guid, string>> ReadTypeNamesAsync(IGenericEntityService entities, List<Guid> typeIds, CancellationToken ct)
+    private static async Task<Dictionary<Guid, string>> ReadTypeNamesAsync(
+        WriteRefusingEntityService entities, List<Guid> typeIds, CancellationToken ct)
     {
         var names = new Dictionary<Guid, string>();
         foreach (var batch in typeIds.Chunk(InBatchSize))
@@ -356,10 +432,12 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     }
 
     /// <summary>
-    /// The ids of <paramref name="ids"/> that exist in <paramref name="table"/>, read in batches of 100 selecting the id only;
-    /// <see langword="null"/> when the table cannot be queried (logged; its pairs are counted unchecked, never missing).
+    /// The ids of <paramref name="ids"/> that exist in <paramref name="table"/> (a name from the resolver's kind table), read
+    /// in batches of 100 selecting the id only; <see langword="null"/> when the table cannot be queried (logged; its pairs are
+    /// reported unchecked, never missing).
     /// </summary>
-    private async Task<HashSet<Guid>?> ReadExistingIdsAsync(IGenericEntityService entities, string table, HashSet<Guid> ids, CancellationToken ct)
+    private async Task<HashSet<Guid>?> ReadExistingIdsAsync(
+        WriteRefusingEntityService entities, string table, HashSet<Guid> ids, CancellationToken ct)
     {
         var idColumn = PrimaryIdColumnOf(table);
         var present = new HashSet<Guid>();
@@ -380,7 +458,7 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
-                "[REGARDING-PAIR] The existence check on table {Table} failed for {Count} pair ids; they are counted unchecked, not missing.",
+                "[REGARDING-PAIR] The existence check on table {Table} failed for {Count} pair ids; they are reported unchecked, not missing.",
                 table, ids.Count);
             return null;
         }
@@ -389,10 +467,13 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     }
 
     /// <summary>
-    /// The primary id column of a table a pair can name: <c>{table}id</c>, except an activity table (<c>email</c>, the one the
-    /// walk classifies), whose id is <c>activityid</c>. A type naming another activity fails its query and is counted unchecked.
+    /// The primary id column of a table a pair can name: <c>{table}id</c>, except the one activity table the walk classifies
+    /// (<c>email</c>), whose id is <c>activityid</c>.
     /// </summary>
     internal static string PrimaryIdColumnOf(string table) => table == "email" ? "activityid" : table + "id";
+
+    /// <summary>A type logical name as logged: the name when it is a well-formed logical name, otherwise <c>-</c>.</summary>
+    internal static string LoggableTypeName(string? name) => name is not null && LogicalNamePattern.IsMatch(name) ? name : "-";
 
     // ── report ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -400,14 +481,21 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
     {
         foreach (var finding in findings)
         {
-            counts.Findings++;
-            if (finding.TypedDisagrees)
+            if (finding.Category == Unchecked)
             {
-                counts.TypedDisagrees++;
+                counts.Unchecked++;
             }
             else
             {
-                counts.PairOnly++;
+                counts.Findings++;
+                if (finding.TypedDisagrees)
+                {
+                    counts.TypedDisagrees++;
+                }
+                else
+                {
+                    counts.PairOnly++;
+                }
             }
 
             if (!counts.ByTable.TryGetValue(finding.Table, out var byCategory))
@@ -426,30 +514,40 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
             counts.FindingLinesLogged++;
             _logger.LogWarning(
                 "[REGARDING-PAIR] run={RunId} table={Table} row={RowId} pair={PairId} type={TypeLogicalName} category={Category} "
-                + "typedDisagrees={TypedDisagrees} pairOnly={PairOnly} untyped={Untyped}",
-                context.RunId, finding.Table, finding.RowId, finding.PairId?.ToString() ?? "-", finding.TypeLogicalName ?? "-",
-                finding.Category, finding.TypedDisagrees, !finding.TypedDisagrees, finding.Untyped);
+                + "targetKind={TargetKind} typedDisagrees={TypedDisagrees} pairOnly={PairOnly} untyped={Untyped} typeId={TypeId}",
+                context.RunId, finding.Table, finding.RowId, finding.PairId?.ToString() ?? "-", LoggableTypeName(finding.TypeLogicalName),
+                finding.Category, TargetKindText(finding), finding.TypedDisagrees, !finding.TypedDisagrees, finding.Untyped,
+                finding.TypeId?.ToString() ?? "-");
         }
 
         _logger.LogInformation(
-            "[REGARDING-PAIR] run={RunId} summary tables={Tables} rows={Rows} findings={Findings} logged={Logged} capped={Capped} "
-            + "typedDisagrees={TypedDisagrees} pairOnly={PairOnly} unchecked={Unchecked} byTable={ByTable}",
-            context.RunId, counts.TablesScanned, counts.RowsScanned, counts.Findings, counts.FindingLinesLogged, counts.Capped,
-            counts.TypedDisagrees, counts.PairOnly, counts.Unchecked,
+            "[REGARDING-PAIR] run={RunId} summary tables={Tables} tablesFailed={TablesFailed} rows={Rows} findings={Findings} "
+            + "logged={Logged} capped={Capped} typedDisagrees={TypedDisagrees} pairOnly={PairOnly} unchecked={Unchecked} "
+            + "partyTypeMissing={PartyTypeMissing} byTable={ByTable}",
+            context.RunId, counts.TablesScanned, counts.TablesFailed, counts.RowsScanned, counts.Findings, counts.FindingLinesLogged,
+            counts.Capped, counts.TypedDisagrees, counts.PairOnly, counts.Unchecked, counts.PartyTypeMissing,
             string.Join("; ", counts.ByTable.Select(t => $"{t.Key}: " + string.Join(", ", t.Value.Select(c => $"{c.Key}={c.Value}")))));
     }
+
+    /// <summary><c>root</c> / <c>intermediate</c> for a typed pair the walk reads; <c>-</c> otherwise (malformed, untyped).</summary>
+    private static string TargetKindText(Finding finding) => finding.TargetKind switch
+    {
+        RecordContainerResolver.ChildAncestorLinks.RecordKind.Root => "root",
+        RecordContainerResolver.ChildAncestorLinks.RecordKind.Intermediate => "intermediate",
+        _ => "-",
+    };
 
     private void LogHeartbeat(JobRunContext context, ReportCounts counts) =>
         _logger.LogInformation(
             Heartbeat,
-            "Dangling regarding pair report attempt {Attempt}: run={RunId} failed={Failed} skipped={Skipped} tables={Tables} rows={Rows} "
-            + "findings={Findings} unchecked={Unchecked} correlationId={CorrelationId}",
-            context.Attempt, context.RunId, counts.Failed, counts.SkippedReason ?? "no", counts.TablesScanned, counts.RowsScanned,
-            counts.Findings, counts.Unchecked, context.CorrelationId);
+            "Dangling regarding pair report attempt {Attempt}: run={RunId} failed={Failed} skipped={Skipped} tables={Tables} "
+            + "tablesFailed={TablesFailed} rows={Rows} findings={Findings} unchecked={Unchecked} correlationId={CorrelationId}",
+            context.Attempt, context.RunId, counts.Failed, counts.SkippedReason ?? "no", counts.TablesScanned, counts.TablesFailed,
+            counts.RowsScanned, counts.Findings, counts.Unchecked, context.CorrelationId);
 
     private static string Serialize(ReportCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
 
-    /// <summary>One row's pair defect. Ids, table names and flags only.</summary>
+    /// <summary>One row's pair defect. Ids, table names, the type's kind and flags only.</summary>
     internal sealed class Finding(string table, Guid rowId, bool untyped)
     {
         public string Table { get; } = table;
@@ -458,9 +556,9 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         public Guid? PairId { get; set; }
         public Guid? TypeId { get; set; }
         public string? TypeLogicalName { get; set; }
+        public RecordContainerResolver.ChildAncestorLinks.RecordKind? TargetKind { get; set; }
         public string? Category { get; set; }
         public bool TypedDisagrees { get; init; }
-        public string[] CandidateTables { get; init; } = [];
     }
 
     /// <summary>The run's counts (ResultJson).</summary>
@@ -469,6 +567,8 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         public string? SkippedReason { get; set; }
         public bool Failed { get; set; }
         public int TablesScanned { get; set; }
+        public int TablesFailed { get; set; }
+        public List<string> FailedTables { get; } = [];
         public int RowsScanned { get; set; }
         public int Findings { get; set; }
         public int FindingLinesLogged { get; set; }
@@ -476,6 +576,7 @@ public sealed class DanglingRegardingPairReportJob : IScheduledJob
         public int TypedDisagrees { get; set; }
         public int PairOnly { get; set; }
         public int Unchecked { get; set; }
+        public int PartyTypeMissing { get; set; }
         public SortedDictionary<string, SortedDictionary<string, int>> ByTable { get; } = new(StringComparer.Ordinal);
     }
 }

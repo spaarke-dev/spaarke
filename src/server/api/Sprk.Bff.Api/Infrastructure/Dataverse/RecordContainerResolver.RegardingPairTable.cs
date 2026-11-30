@@ -12,7 +12,8 @@ public sealed partial class RecordContainerResolver
     /// </summary>
     internal sealed class RegardingPairTable
     {
-        internal RegardingPairTable(string table, ChildAncestorLinks links)
+        internal RegardingPairTable(
+            string table, ChildAncestorLinks links, ImmutableArray<(string Type, ChildAncestorLinks.RecordKind Kind)> classifiedTypes)
         {
             Table = table;
             HasPairTypeColumn = links.HasPairTypeColumn;
@@ -27,6 +28,7 @@ public sealed partial class RecordContainerResolver
                 .. links.CarrierColumns,
             ];
             PartyColumns = [.. links.PartyRegardingColumns];
+            ClassifiedTypes = classifiedTypes;
         }
 
         /// <summary>The table's logical name.</summary>
@@ -43,5 +45,12 @@ public sealed partial class RecordContainerResolver
 
         /// <summary>The typed party regarding columns: identity witnesses for rule 3 only, never a disagreement.</summary>
         public ImmutableArray<string> PartyColumns { get; }
+
+        /// <summary>
+        /// Every record type the walk classifies, with its kind, in ordinal order: the resolver's own kind table
+        /// (<see cref="ChildAncestorLinks.KindOf"/>), projected as data — the same on every table. A type not in it is one rule
+        /// 5 refuses without a read.
+        /// </summary>
+        public ImmutableArray<(string Type, ChildAncestorLinks.RecordKind Kind)> ClassifiedTypes { get; }
     }
 }

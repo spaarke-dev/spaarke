@@ -56,6 +56,24 @@ public sealed class RegardingPairTableAccessorTests
     }
 
     [Fact]
+    public void ItsClassifiedTypes_AreTheResolversOwnKindTable_TheSameOnEveryTable()
+    {
+        var first = Accessor[0].ClassifiedTypes;
+
+        // Each entry is what KindOf answers for it (one map, projected), in ordinal order, with no duplicate.
+        first.Should().OnlyContain(t => RecordContainerResolver.ChildAncestorLinks.KindOf(t.Type) == t.Kind);
+        first.Select(t => t.Type).Should().BeInAscendingOrder(StringComparer.Ordinal).And.OnlyHaveUniqueItems();
+        Accessor.Should().OnlyContain(t => t.ClassifiedTypes.SequenceEqual(first));
+
+        // Every type a walked link names is in it (the constructor refuses an unclassified link target).
+        Accessor.SelectMany(t => t.ComparedLinks.Select(l => l.Target)).Distinct()
+            .Should().BeSubsetOf(first.Select(t => t.Type));
+        first.Should().Contain(("sprk_matter", RecordContainerResolver.ChildAncestorLinks.RecordKind.Root))
+            .And.Contain(("email", RecordContainerResolver.ChildAncestorLinks.RecordKind.Intermediate))
+            .And.Contain(("contact", RecordContainerResolver.ChildAncestorLinks.RecordKind.Party));
+    }
+
+    [Fact]
     public void TheAccessor_ExposesDataReadsOnly()
     {
         var type = typeof(RecordContainerResolver.RegardingPairTable);

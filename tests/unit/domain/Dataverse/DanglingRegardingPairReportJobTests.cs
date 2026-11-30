@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 
@@ -24,6 +25,21 @@ public sealed class DanglingRegardingPairReportJobTests
     private static readonly Guid ProjectType = Guid.Parse("33960000-0000-4000-8000-0000000000a2");
     private static readonly Guid BlankType = Guid.Parse("33960000-0000-4000-8000-0000000000a3");
     private static readonly Guid GoneType = Guid.Parse("33960000-0000-4000-8000-0000000000a4");
+    private static readonly Guid ContactType = Guid.Parse("33960000-0000-4000-8000-0000000000a5");
+    private static readonly Guid EventType = Guid.Parse("33960000-0000-4000-8000-0000000000a6");
+    private static readonly Guid WidgetType = Guid.Parse("33960000-0000-4000-8000-0000000000a7");
+    private static readonly Guid MalformedNameType = Guid.Parse("33960000-0000-4000-8000-0000000000a8");
+
+    private static readonly Guid LiveContact = Guid.Parse("33960000-0000-4000-8000-0000000000b3");
+    private static readonly Guid LiveMemo = Guid.Parse("33960000-0000-4000-8000-0000000000b4");
+
+    /// <summary>Every record type the resolver classifies as a root or an intermediate (its kind table, pinned literally).</summary>
+    private static readonly string[] WalkableTables =
+    [
+        "email", "sprk_agreement", "sprk_analysis", "sprk_billingevent", "sprk_budget", "sprk_communication", "sprk_document",
+        "sprk_event", "sprk_invoice", "sprk_matter", "sprk_memo", "sprk_project", "sprk_reportcard", "sprk_servicerequest",
+        "sprk_todo", "sprk_workassignment",
+    ];
 
     private static readonly Guid LiveMatter = Guid.Parse("33960000-0000-4000-8000-0000000000b1");
     private static readonly Guid LiveProject = Guid.Parse("33960000-0000-4000-8000-0000000000b2");
@@ -35,6 +51,9 @@ public sealed class DanglingRegardingPairReportJobTests
     private readonly Dictionary<Guid, string> _typeNames = new();
     private readonly List<QueryExpression> _queries = [];
     private readonly HashSet<string> _failingTables = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _failingScans = new(StringComparer.Ordinal);
+    private readonly List<string> _idColumnViolations = [];
+    private Action<QueryExpression>? OnPairScan { get; set; }
     private readonly DanglingRegardingPairReportOptions _options = new() { Enabled = true };
     private readonly CapturingLogger _logger = new();
 
@@ -43,8 +62,14 @@ public sealed class DanglingRegardingPairReportJobTests
         _typeNames[MatterType] = "sprk_matter";
         _typeNames[ProjectType] = "sprk_project";
         _typeNames[BlankType] = "  ";
+        _typeNames[ContactType] = "contact";
+        _typeNames[EventType] = "sprk_event";
+        _typeNames[WidgetType] = "sprk_widget";
+        _typeNames[MalformedNameType] = "sprk_matter; drop table";
         _live["sprk_matter"] = [LiveMatter];
         _live["sprk_project"] = [LiveProject];
+        _live["contact"] = [LiveContact];
+        _live["sprk_memo"] = [LiveMemo];
 
         _dataverse
             .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -61,7 +86,7 @@ public sealed class DanglingRegardingPairReportJobTests
         var result = await RunAsync();
 
         var line = FindingLines().Should().ContainSingle().Subject;
-        line.Should().Contain($"table=sprk_todo row={row.Id} pair={DeletedMatter} type=sprk_matter category=target_missing")
+        line.Should().Contain($"table=sprk_todo row={row.Id} pair={DeletedMatter} type=sprk_matter category=target_missing targetKind=root")
             .And.Contain("typedDisagrees=False pairOnly=True untyped=False");
         Counts(result).GetProperty("byTable").GetProperty("sprk_todo").GetProperty("target_missing").GetInt32().Should().Be(1);
         Counts(result).GetProperty("pairOnly").GetInt32().Should().Be(1);
@@ -123,8 +148,8 @@ public sealed class DanglingRegardingPairReportJobTests
         var lines = FindingLines();
         lines.Should().HaveCount(5);
         lines.Should().ContainSingle(l => l.Contains($"row={noType.Id}") && l.Contains("category=type_missing") && l.Contains("type=-"));
-        lines.Should().ContainSingle(l => l.Contains($"row={goneType.Id}") && l.Contains("category=type_unknown"));
-        lines.Should().ContainSingle(l => l.Contains($"row={blankType.Id}") && l.Contains("category=type_unknown"));
+        lines.Should().ContainSingle(l => l.Contains($"row={goneType.Id}") && l.Contains("category=type_unknown") && l.Contains($"typeId={GoneType}"));
+        lines.Should().ContainSingle(l => l.Contains($"row={blankType.Id}") && l.Contains("category=type_unknown") && l.Contains($"typeId={BlankType}"));
         lines.Should().ContainSingle(l => l.Contains($"row={notGuid.Id}") && l.Contains("category=id_not_guid") && l.Contains("pair=-"));
         lines.Should().ContainSingle(l => l.Contains($"row={empty.Id}") && l.Contains("category=id_not_guid"));
 
@@ -138,22 +163,99 @@ public sealed class DanglingRegardingPairReportJobTests
     }
 
     [Fact]
-    public async Task AnUntypedDocumentPair_MatchingNoWalkableTable_IsTargetMissingUntyped_AndOneMatchingALiveMatterIsNot()
+    public async Task AnUntypedDocumentPair_IsLookedUpInEveryWalkableTable_AndIsTargetMissingOnlyWhenNoneHoldsIt()
     {
         var dangling = PairRow("sprk_document", DeletedMatter.ToString(), typeId: null);
         PairRow("sprk_document", LiveMatter.ToString(), typeId: null);
 
+        // A memo is no link target of a document, but it is a walkable table: a pair naming a live memo is not dangling.
+        PairRow("sprk_document", LiveMemo.ToString(), typeId: null);
+
         var result = await RunAsync();
 
         var line = FindingLines().Should().ContainSingle().Subject;
-        line.Should().Contain($"table=sprk_document row={dangling.Id} pair={DeletedMatter} type=- category=target_missing")
+        line.Should().Contain($"table=sprk_document row={dangling.Id} pair={DeletedMatter} type=- category=target_missing targetKind=-")
             .And.Contain("untyped=True");
         Counts(result).GetProperty("byTable").GetProperty("sprk_document").GetProperty("target_missing").GetInt32().Should().Be(1);
 
-        // The id is looked up in every table the document's typed links can name, matter and project among them.
+        // Every root and intermediate table of the resolver's kind table, each once, and no party table.
         var looked = _queries.Where(q => !IsPairScan(q)).Select(q => q.EntityName).ToList();
-        looked.Should().Contain(["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice", "email"]);
+        looked.Should().BeEquivalentTo(WalkableTables).And.OnlyHaveUniqueItems();
+        looked.Should().NotContain(["contact", "account", "sprk_organization", "sprk_timekeeper"]);
+        _queries.Single(q => q.EntityName == "email").ColumnSet.Columns.Should().Equal("activityid");
     }
+
+    [Fact]
+    public void TheWalkableTables_AreTheResolversRootAndIntermediateKinds()
+    {
+        var classified = RecordContainerResolver.ChildAncestorLinks.WalkedRegardingPairTables[0].ClassifiedTypes;
+        classified.Where(t => t.Kind is RecordContainerResolver.ChildAncestorLinks.RecordKind.Root
+                or RecordContainerResolver.ChildAncestorLinks.RecordKind.Intermediate)
+            .Select(t => t.Type).Should().BeEquivalentTo(WalkableTables);
+    }
+
+    [Fact]
+    public async Task APairNamingADeletedIntermediate_IsTargetMissing_WithTargetKindIntermediate()
+    {
+        var row = PairRow("sprk_todo", DeletedMatter.ToString(), EventType);
+
+        await RunAsync();
+
+        FindingLines().Should().ContainSingle().Which.Should()
+            .Contain($"row={row.Id} pair={DeletedMatter} type=sprk_event category=target_missing targetKind=intermediate");
+    }
+
+    [Fact]
+    public async Task APartyTypedPairWhoseTargetIsMissing_IsCountedOnly_NeverAFindingLine()
+    {
+        PairRow("sprk_event", DeletedMatter.ToString(), ContactType);
+        PairRow("sprk_todo", LiveContact.ToString(), ContactType);
+
+        var result = await RunAsync();
+
+        FindingLines().Should().BeEmpty("a party adds nothing to the walk, so a missing one strands nothing");
+        var counts = Counts(result);
+        counts.GetProperty("partyTypeMissing").GetInt32().Should().Be(1);
+        counts.GetProperty("findings").GetInt32().Should().Be(0);
+        _logger.Lines.Should().ContainSingle(l => l.Contains(" summary ")).Which.Should().Contain("partyTypeMissing=1");
+    }
+
+    [Fact]
+    public async Task AnUnclassifiedType_IsReportedTypeUnclassified_AndItsTableIsNeverQueried()
+    {
+        var row = PairRow("sprk_todo", DeletedMatter.ToString(), WidgetType);
+
+        var result = await RunAsync();
+
+        FindingLines().Should().ContainSingle().Which.Should()
+            .Contain($"row={row.Id} pair={DeletedMatter} type=sprk_widget category=type_unclassified targetKind=-");
+        _queries.Should().OnlyContain(q => IsPairScan(q) || q.EntityName == "sprk_recordtype_ref");
+        Counts(result).GetProperty("byTable").GetProperty("sprk_todo").GetProperty("type_unclassified").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ATypeNameThatIsNotALogicalName_IsLoggedAsADash_AndNeverQueried()
+    {
+        var row = PairRow("sprk_event", DeletedMatter.ToString(), MalformedNameType);
+
+        await RunAsync();
+
+        FindingLines().Should().ContainSingle().Which.Should()
+            .Contain($"row={row.Id} pair={DeletedMatter} type=- category=type_unclassified").And.Contain($"typeId={MalformedNameType}");
+        _logger.Lines.Should().NotContain(l => l.Contains("drop", StringComparison.OrdinalIgnoreCase));
+        _queries.Should().OnlyContain(q => IsPairScan(q) || q.EntityName == "sprk_recordtype_ref");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matter")]
+    [InlineData("contact", "contact")]
+    [InlineData("Sprk_Matter", "-")]
+    [InlineData("sprk_matter; drop", "-")]
+    [InlineData("1sprk", "-")]
+    [InlineData("sprk_matter\n", "-")]
+    [InlineData(null, "-")]
+    public void LoggableTypeName_PassesOnlyAWellFormedLogicalName(string? name, string logged) =>
+        DanglingRegardingPairReportJob.LoggableTypeName(name).Should().Be(logged);
 
     [Fact]
     public async Task ThePerRunCap_StopsFindingLines_ButTheSummaryCountsEveryFinding()
@@ -231,17 +333,89 @@ public sealed class DanglingRegardingPairReportJobTests
     }
 
     [Fact]
-    public async Task ATableWhoseExistenceQueryFails_IsCountedUnchecked_NeverMissing()
+    public async Task ATableWhoseExistenceQueryFails_IsReportedUncheckedPerRow_NeverMissing()
     {
         _failingTables.Add("sprk_matter");
-        PairRow("sprk_todo", DeletedMatter.ToString(), MatterType);
+        var row = PairRow("sprk_todo", DeletedMatter.ToString(), MatterType);
 
         var result = await RunAsync();
 
-        FindingLines().Should().BeEmpty();
-        Counts(result).GetProperty("unchecked").GetInt32().Should().Be(1);
+        FindingLines().Should().ContainSingle().Which.Should()
+            .Contain($"table=sprk_todo row={row.Id} pair={DeletedMatter} type=sprk_matter category=unchecked");
+        var counts = Counts(result);
+        counts.GetProperty("unchecked").GetInt32().Should().Be(1);
+        counts.GetProperty("findings").GetInt32().Should().Be(0, "an unchecked pair is not a finding");
+        counts.GetProperty("byTable").GetProperty("sprk_todo").GetProperty("unchecked").GetInt32().Should().Be(1);
         result.Success.Should().BeTrue();
         result.ErrorMessage.Should().Contain("could not be checked");
+    }
+
+    [Fact]
+    public async Task UncheckedLines_CountAgainstTheCap()
+    {
+        _options.MaxFindingLines = 1;
+        _failingTables.Add("sprk_matter");
+        PairRow("sprk_todo", DeletedMatter.ToString(), MatterType);
+        PairRow("sprk_event", DeletedMatter.ToString(), MatterType);
+
+        var result = await RunAsync();
+
+        FindingLines().Should().ContainSingle().Which.Should().Contain("category=unchecked");
+        var counts = Counts(result);
+        counts.GetProperty("unchecked").GetInt32().Should().Be(2);
+        counts.GetProperty("capped").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OneTablesScanFailing_DoesNotAbortTheRun_TheOtherTablesAreStillScanned()
+    {
+        _failingScans.Add("sprk_event");
+        PairRow("sprk_event", DeletedMatter.ToString(), MatterType);
+        var todo = PairRow("sprk_todo", DeletedMatter.ToString(), MatterType);
+
+        var result = await RunAsync();
+
+        _queries.Where(IsPairScan).Select(q => q.EntityName).Should().Equal(
+            RecordContainerResolver.ChildAncestorLinks.WalkedRegardingPairTables.Select(t => t.Table));
+        FindingLines().Should().ContainSingle().Which.Should().Contain($"row={todo.Id}");
+        var counts = Counts(result);
+        counts.GetProperty("tablesFailed").GetInt32().Should().Be(1);
+        counts.GetProperty("failedTables").EnumerateArray().Select(e => e.GetString()).Should().Equal("sprk_event");
+        counts.GetProperty("tablesScanned").GetInt32().Should().Be(
+            RecordContainerResolver.ChildAncestorLinks.WalkedRegardingPairTables.Length - 1);
+        result.Success.Should().BeTrue();
+        result.ErrorMessage.Should().Contain("1 tables could not be scanned (sprk_event)");
+    }
+
+    [Fact]
+    public async Task Cancellation_Propagates_AndIsNotCountedAsAFailedTable()
+    {
+        using var cts = new CancellationTokenSource();
+        PairRow("sprk_analysis", DeletedMatter.ToString(), MatterType);
+        OnPairScan = _ => cts.Cancel();
+
+        var act = async () => await RunAsync(cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _queries.Where(IsPairScan).Should().ContainSingle("the run stops at the first table once cancelled");
+        _logger.Lines.Should().NotContain(l => l.Contains("still scanned"));
+        _logger.Lines.Should().ContainSingle(l => l.Contains("attempt") && l.Contains("failed=True"));
+    }
+
+    [Fact]
+    public async Task ACancelledQuery_Propagates_RatherThanBeingCountedAFailedTable()
+    {
+        using var cts = new CancellationTokenSource();
+        OnPairScan = _ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+
+        var act = async () => await RunAsync(cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _queries.Where(IsPairScan).Should().ContainSingle();
     }
 
     [Fact]
@@ -316,6 +490,12 @@ public sealed class DanglingRegardingPairReportJobTests
 
         if (IsPairScan(q))
         {
+            OnPairScan?.Invoke(q);
+            if (_failingScans.Contains(q.EntityName))
+            {
+                throw new InvalidOperationException("scan refused");
+            }
+
             var all = _pairRows.TryGetValue(q.EntityName, out var rows) ? rows : [];
             var size = q.PageInfo!.Count;
             var page = all.Skip((q.PageInfo.PageNumber - 1) * size).Take(size).ToList();
@@ -335,6 +515,14 @@ public sealed class DanglingRegardingPairReportJobTests
                 .ToList());
         }
 
+        // Pinned here, not taken from the job: an email's id is activityid, every other table's is {table}id. Recorded rather
+        // than thrown, because the job counts a query that throws as unchecked; RunAsync asserts none.
+        var idColumn = q.EntityName == "email" ? "activityid" : q.EntityName + "id";
+        if (condition.AttributeName != idColumn || !q.ColumnSet.Columns.SequenceEqual([idColumn]))
+        {
+            _idColumnViolations.Add($"{q.EntityName}: filtered on {condition.AttributeName}, selected {string.Join(",", q.ColumnSet.Columns)}");
+        }
+
         if (_failingTables.Contains(q.EntityName))
         {
             throw new InvalidOperationException("query refused");
@@ -344,7 +532,7 @@ public sealed class DanglingRegardingPairReportJobTests
         return new EntityCollection(ids.Where(live.Contains).Select(id => new Entity(q.EntityName, id)).ToList());
     }
 
-    private async Task<JobRunResult> RunAsync()
+    private async Task<JobRunResult> RunAsync(CancellationToken ct = default)
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Object);
@@ -356,9 +544,11 @@ public sealed class DanglingRegardingPairReportJobTests
             TimeProvider.System,
             _logger);
 
-        return await job.ExecuteAsync(
+        var result = await job.ExecuteAsync(
             new JobRunContext(Guid.NewGuid(), "corr-3396", JobRunTrigger.ManualAdmin, new Dictionary<string, object>()),
-            CancellationToken.None);
+            ct);
+        _idColumnViolations.Should().BeEmpty("every existence query filters on and selects the table's primary id column");
+        return result;
     }
 
     private List<string> FindingLines() =>
