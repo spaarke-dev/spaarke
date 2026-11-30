@@ -66,17 +66,9 @@ Test artifacts are installed for **the owner and the test user only** ("Only you
 
 A model can call a tool twice (a duplicate registration, a retry, or a skill that says "try again"). Every Spaarke MCP write tool checks before it creates, or takes a caller key, so a repeat cannot create a second record. The Spaarke MCP server already meets it: its only real write tool, `spaarke_complete_decision`, is app-only and replay-safe through `DecisionCommitService` (idempotency key, stored outcome returned on repeat; mcp-r1 FR-08 / NFR-06; deliberate "send again" = new intent, new key). R8 therefore binds **other** projects' write tools (for example the specialist agents' T2/T3 tools). Spike tools are exempt as throwaways.
 
-## Which rules wait on structure tests
+## How the rules are enforced
 
-| Rule | State | Waits on |
-|---|---|---|
-| R1 one registration | Holds; amendment R1′ (agent-private actions allowed) passed G8-P2 in Chat 2026-11-24 | owner; Word/Teams and the plain-Chat leak check |
-| R2 packages carry skills/agents, not a connector | Skills part confirmed (T10, Cowork); agents part confirmed with R1′ (G8-P2, Chat) | owner; a Chat run of T10 |
-| R3 naming | Holds for new artifacts | accelerator OD-42 for existing skills |
-| R4–R7 process rules | Independent of structure | — |
-| R8 safe-to-repeat writes | Proposed; mcp-r1 already compliant and agrees it fits other projects | owner |
-
-Tests S-1 to S-4 are in `copilot-structure.md` §4.
+All eight rules are approved, and the structure tests behind R1, R1′ and R2 are done (S-1 to S-4 in `copilot-structure.md` §4; G8-P2, T10, V1, V2). What enforces each rule is in `.claude/constraints/copilot-tenant.md`: a CI guard for R1–R4, a browser hook for R6, the BFF tool catalog check for R8, and the register review for R5 and R7. Root `CLAUDE.md` §17 points there.
 
 ## Open questions for the owner
 

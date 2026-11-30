@@ -21,9 +21,9 @@
 
 ## Open owner items
 
-1. **Rules R1–R8 incl. R1′**: one decision, all evidence in. Also Q2 (keep R7?), Q3 (customer tenants or dev only).
-2. Runbook: S5 `spaarke-visual-probe` skill (Cowork skills list › … › Remove); D6/D7 Power Apps drafts (delete or keep); an owner for D5; D2–D4 sharing (All users) until their replacement ships.
-3. Accelerator `notes/word-edition-design.md` proposal (WP-8..WP-10, AD-1 uploads if approved).
+1. **Rules R1–R8 APPROVED 2026-11-30** (dev tenant only; R7 kept). Enforcement in `.claude/constraints/copilot-tenant.md` (guard, hook, §17 row) — PR to master open; builders (mcp-r1, accelerator, specialist) to wire `--package`.
+2. Runbook: S5 removed (X13). D6/D7: owner said delete (not yet done). D5: recommend delete (`notes/dataverse-access-paths.md` §4). D2–D4 sharing (All users) until their replacement ships.
+3. Word edition: alignment review `notes/word-edition-microsoft-alignment.md` (repositioned to check-and-apply; decide with D-A13). Dataverse paths: `notes/dataverse-access-paths.md` proposed rule 1–4 awaiting owner.
 
 ## Waiting on other sessions
 

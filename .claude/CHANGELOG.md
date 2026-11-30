@@ -7,6 +7,15 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-30 — Copilot registration rules R1–R8 become binding (dev tenant)
+
+`copilot-platform-coordination` (Issue #3006). The owner approved the rules on 2026-11-30 for the dev tenant only, not customer tenants.
+
+- **`.claude/constraints/copilot-tenant.md`** (new; INDEX row): the eight rules and what enforces each one.
+- **Root `CLAUDE.md` §17**: one trigger row ("Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant"). +226 bytes, +1 line (22,741 → 22,967 bytes; 219 → 220 lines). That is over the 200-line budget, so this PR carries it for the owner's OK.
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-tenant-admin-browse.py` on `mcp__.*(navigate|preview_start)`. It asks the human before a browser tool opens a tenant admin portal (R6). It never denies, and it fails open.
+- **Guard** `scripts/quality/check-copilot-packages.py` (CI Tier 2, ratcheted). It checks R4 (app id in the tenant register), R1/R2 (no package connector to a Spaarke MCP URL) and R3 (naming, test markers). The controls are in `scripts/quality/tests/`.
+
 ###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
 
 - **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
