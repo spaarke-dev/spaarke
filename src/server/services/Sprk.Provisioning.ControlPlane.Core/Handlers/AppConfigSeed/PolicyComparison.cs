@@ -16,7 +16,7 @@
 //   - Rule domain: sprk_policy is shared by the rule domains (RuleDomains). A row that is not an Ontology policy is never compared,
 //     written or passed; <see cref="PolicyComparison.DomainRefusal"/> is the one text both callers report for it.
 //
-// AN ADMINISTRATOR'S CHANGE WINS OVER THE SEED (session decision 2026-11-30, to be confirmed by the owner; consistent with "never change
+// AN ADMINISTRATOR'S CHANGE WINS OVER THE SEED (owner decision 2026-11-30: "Yes admin wins"; consistent with "never change
 // sprk_enabled on an existing row"). <see cref="PolicyComparison.AdministratorChangeOf"/> is the one rule; the seeder (what it writes) and
 // H13's verifier (what it judges) both ask it, so the two cannot diverge. It applies to an Ontology row only (the domain is judged first):
 //   - Retired: the policy row's statecode is not 0 (the product's Retire, OntologyAdminRulesService). The seed writes nothing for the
