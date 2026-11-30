@@ -5,7 +5,10 @@
 // the in-memory FakeSecureRecordSetupDataverse (H7b's seam fake; no Moq, ADR-038): a fresh create of both teams and roles,
 // the idempotent re-run (no writes), every refusal of the script, owner-decision drift (quarantine, nothing written for
 // ANY team), fixable drift (repaired), fail-closed reads, verify-after-write mismatches, and the InterStepState ids
-// (written on success only). Also H13's read-only CustomerOwnerTeamsVerifier over the same fake.
+// (written on success only). Also the directly assigned Billing Rule Reader (created, never assigned) and its holder
+// checks, the org setting step (stale read, ISS-053 companions), the ontology writer's and Direct-message units, TEAM
+// PLACE and the tree's shape — each with must-fire and must-not-fire cases. Also H13's read-only CustomerOwnerTeamsVerifier
+// over the same fake.
 // -----------------------------------------------------------------------------
 
 using FluentAssertions;
@@ -52,7 +55,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         run.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7c" && p.IdempotencyKey == success.IdempotencyKey);
         run.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Status.Should().Be(GateState.Verified);
 
-        foreach (var def in Set.Definitions)
+        foreach (var def in Set.TeamDefinitions)
         {
             var team = dv.Teams.Single(t => t.Name == def.TeamName);
             team.BusinessUnitId.Should().Be(dv.CustomerUnitId, "the team lives in the customer's top unit, never the root");
@@ -91,7 +94,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         dv.Writes.Count(w => w.StartsWith("RemoveTeamMembers", StringComparison.Ordinal)).Should().Be(2);
-        foreach (var def in Set.Definitions)
+        foreach (var def in Set.TeamDefinitions)
         {
             dv.TeamMembers[dv.Teams.Single(t => t.Name == def.TeamName).Id].Should().BeEmpty();
         }
@@ -169,6 +172,30 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         { "table-missing", CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch, FailureClass.Resumable },
         { "two-teams-in-unit", CustomerOwnerTeamsRejectionCodes.TeamAmbiguous, FailureClass.QuarantineRequired },
         { "two-roles-in-root", CustomerOwnerTeamsRejectionCodes.RoleAmbiguous, FailureClass.Resumable },
+        { "two-billing-roles-in-root", CustomerOwnerTeamsRejectionCodes.RoleAmbiguous, FailureClass.Resumable },
+        // Task 269: the ontology writer's unit.
+        { "customer-is-writer", CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsWriterUnit, FailureClass.QuarantineRequired },
+        { "customer-is-writer-by-name-only", CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsWriterUnit, FailureClass.QuarantineRequired },
+        { "two-writer-units", CustomerOwnerTeamsRejectionCodes.WriterBusinessUnitAmbiguous, FailureClass.Resumable },
+        { "writer-id-is-another-unit", CustomerOwnerTeamsRejectionCodes.WriterBusinessUnitMismatch, FailureClass.QuarantineRequired },
+        { "writer-recorded-but-gone", CustomerOwnerTeamsRejectionCodes.WriterBusinessUnitMismatch, FailureClass.QuarantineRequired },
+        { "secure-name-is-the-writer-unit", CustomerOwnerTeamsRejectionCodes.SecureBusinessUnitIsWriterUnit, FailureClass.QuarantineRequired },
+        // 089d R pass-2 K1: the tree's shape (D-123).
+        { "secure-below-customer", CustomerOwnerTeamsRejectionCodes.TopologyMisplaced, FailureClass.QuarantineRequired },
+        { "writer-below-customer", CustomerOwnerTeamsRejectionCodes.TopologyMisplaced, FailureClass.QuarantineRequired },
+        // Task 198 Q4 and R6: the Direct-message unit.
+        { "customer-is-direct-by-name", CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsDirectUnit, FailureClass.QuarantineRequired },
+        { "customer-holds-a-direct-team-copy", CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsDirectUnit, FailureClass.QuarantineRequired },
+        { "customer-holds-the-direct-root-role", CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsDirectUnit, FailureClass.QuarantineRequired },
+        // 089d: a team of a declared name in a unit no declared team may sit in (TEAM PLACE, an owner decision).
+        { "team-in-root", CustomerOwnerTeamsRejectionCodes.TeamMisplaced, FailureClass.QuarantineRequired },
+        { "team-in-secure", CustomerOwnerTeamsRejectionCodes.TeamMisplaced, FailureClass.QuarantineRequired },
+        { "team-in-writer", CustomerOwnerTeamsRejectionCodes.TeamMisplaced, FailureClass.QuarantineRequired },
+        { "team-below-writer", CustomerOwnerTeamsRejectionCodes.TeamMisplaced, FailureClass.QuarantineRequired },
+        { "team-below-secure", CustomerOwnerTeamsRejectionCodes.TeamMisplaced, FailureClass.QuarantineRequired },
+        // 089d: orgdborgsettings that does not parse, or is not an <OrgSettings> document.
+        { "org-settings-malformed", CustomerOwnerTeamsRejectionCodes.OrgSettingUnreadable, FailureClass.QuarantineRequired },
+        { "org-settings-not-orgsettings", CustomerOwnerTeamsRejectionCodes.OrgSettingUnreadable, FailureClass.QuarantineRequired },
     };
 
     [Theory]
@@ -210,12 +237,79 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
                 dv.TableReadPrivileges.Remove(Set.RestrictedContent.Tables[^1].LogicalName);
                 break;
             case "two-teams-in-unit":
-                dv.AddTeam(dv.CustomerUnitId, Set.CustomerConfiguration.TeamName, isDefault: false);
-                dv.AddTeam(dv.CustomerUnitId, Set.CustomerConfiguration.TeamName, isDefault: false);
+                dv.AddTeam(dv.CustomerUnitId, Set.CustomerConfiguration.TeamName!, isDefault: false);
+                dv.AddTeam(dv.CustomerUnitId, Set.CustomerConfiguration.TeamName!, isDefault: false);
                 break;
             case "two-roles-in-root":
                 dv.AddRole(dv.RootUnitId, Set.RestrictedContent.RoleName);
                 dv.AddRole(dv.RootUnitId, Set.RestrictedContent.RoleName);
+                break;
+            case "two-billing-roles-in-root":
+                dv.AddRole(dv.RootUnitId, Set.BillingRuleReader.RoleName);
+                dv.AddRole(dv.RootUnitId, Set.BillingRuleReader.RoleName);
+                break;
+            case "customer-is-writer":
+                run.InterStepState.CustomerBusinessUnitId = dv.WriterUnitId.ToString();
+                break;
+            case "customer-is-writer-by-name-only":
+                run.InterStepState.OntologyWriterBusinessUnitId = null;
+                run.InterStepState.CustomerBusinessUnitId = dv.WriterUnitId.ToString();
+                break;
+            case "two-writer-units":
+                dv.Units.Add(new SecureSetupBusinessUnit(Guid.NewGuid(), "SPAARKE ONTOLOGY WRITER", dv.RootUnitId));
+                break;
+            case "writer-id-is-another-unit":
+                var other = Guid.NewGuid();
+                dv.Units.Add(new SecureSetupBusinessUnit(other, "Globex", dv.RootUnitId));
+                run.InterStepState.OntologyWriterBusinessUnitId = other.ToString();
+                break;
+            case "writer-recorded-but-gone":
+                dv.Units.RemoveAll(u => u.Id == dv.WriterUnitId);
+                break;
+            case "secure-name-is-the-writer-unit":
+                // SecureRecord:BusinessUnitName misconfigured: the only unit of that name is the writer's own unit.
+                dv.Units.RemoveAll(u => u.Id == secureId);
+                Rename(dv, dv.WriterUnitId, SecureSet.BusinessUnitName);
+                break;
+            case "secure-below-customer":
+                Reparent(dv, secureId, dv.CustomerUnitId);
+                break;
+            case "writer-below-customer":
+                Reparent(dv, dv.WriterUnitId, dv.CustomerUnitId);
+                break;
+            case "customer-is-direct-by-name":
+                Rename(dv, dv.CustomerUnitId, CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName.ToUpperInvariant());
+                break;
+            case "customer-holds-a-direct-team-copy":
+                AddDirectTeam(dv, dv.CustomerUnitId, holdTheRootRole: false);
+                break;
+            case "customer-holds-the-direct-root-role":
+                AddDirectTeam(dv, dv.CustomerUnitId, holdTheRootRole: true);
+                break;
+            case "team-in-root":
+                dv.AddTeam(dv.RootUnitId, Set.RestrictedContent.TeamName!, isDefault: false);
+                break;
+            case "team-in-secure":
+                dv.AddTeam(secureId, Set.CustomerConfiguration.TeamName!, isDefault: false);
+                break;
+            case "team-in-writer":
+                dv.AddTeam(dv.WriterUnitId, Set.RestrictedContent.TeamName!, isDefault: false);
+                break;
+            case "team-below-writer":
+                var belowWriter = Guid.NewGuid();
+                dv.Units.Add(new SecureSetupBusinessUnit(belowWriter, "Writer Sub", dv.WriterUnitId));
+                dv.AddTeam(belowWriter, Set.RestrictedContent.TeamName!, isDefault: false);
+                break;
+            case "team-below-secure":
+                var belowSecure = Guid.NewGuid();
+                dv.Units.Add(new SecureSetupBusinessUnit(belowSecure, "Secure Sub", secureId));
+                dv.AddTeam(belowSecure, Set.RestrictedContent.TeamName!, isDefault: false);
+                break;
+            case "org-settings-malformed":
+                dv.OrgDbOrgSettings = "<OrgSettings><IsAuditEnabled>true</OrgSettings>";
+                break;
+            case "org-settings-not-orgsettings":
+                dv.OrgDbOrgSettings = "<Settings><IsAuditEnabled>true</IsAuditEnabled></Settings>";
                 break;
         }
         var repo = new FakeRepository(run);
@@ -236,7 +330,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     public async Task AnExistingTeamWithAMember_IsRefused_QuarantineRequired_BeforeAnyWrite()
     {
         var (dv, _) = NewEnvironment();
-        var team = dv.AddTeam(dv.CustomerUnitId, Set.RestrictedContent.TeamName, isDefault: false);
+        var team = dv.AddTeam(dv.CustomerUnitId, Set.RestrictedContent.TeamName!, isDefault: false);
         dv.TeamMembers[team].Add(Guid.NewGuid());
         var repo = new FakeRepository(BuildRun(dv));
 
@@ -343,18 +437,26 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     [InlineData(nameof(ISecureRecordSetupDataverse.FindTeamsByNameAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
     [InlineData(nameof(ISecureRecordSetupDataverse.ListTeamMembersAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
     [InlineData(nameof(ISecureRecordSetupDataverse.ListRoleCopiesAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
-    [InlineData(nameof(ISecureRecordSetupDataverse.ListChildBusinessUnitsAsync), SecureRecordSetupFaultKind.Auth, CustomerOwnerTeamsRejectionCodes.DataverseAuthFailure)]
+    [InlineData(nameof(ISecureRecordSetupDataverse.ListBusinessUnitsAsync), SecureRecordSetupFaultKind.Auth, CustomerOwnerTeamsRejectionCodes.DataverseAuthFailure)]
+    [InlineData(nameof(ISecureRecordSetupDataverse.ReadOrganizationSettingsAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
+    [InlineData(nameof(ISecureRecordSetupDataverse.FindAllBusinessUnitsByNameAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
+    [InlineData(nameof(ISecureRecordSetupDataverse.ListRoleInheritanceAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
+    [InlineData(nameof(ISecureRecordSetupDataverse.ListRoleUserHomesAsync), SecureRecordSetupFaultKind.Other, CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed)]
     [InlineData(nameof(ISecureRecordSetupDataverse.GetReadPrivilegesAsync), SecureRecordSetupFaultKind.RateLimited, CustomerOwnerTeamsRejectionCodes.RateLimited)]
     public async Task AFailedRead_FailsTheRun_Resumable_WithNoWritesAndNoIds(string member, SecureRecordSetupFaultKind kind, string code)
     {
         var (dv, _) = NewEnvironment();
         if (member == nameof(ISecureRecordSetupDataverse.ListTeamMembersAsync))
         {
-            dv.AddTeam(dv.CustomerUnitId, Set.RestrictedContent.TeamName, isDefault: false);   // so the member read happens
+            dv.AddTeam(dv.CustomerUnitId, Set.RestrictedContent.TeamName!, isDefault: false);   // so the member read happens
         }
         if (member == nameof(ISecureRecordSetupDataverse.ListRoleCopiesAsync))
         {
             dv.AddRole(dv.RootUnitId, Set.RestrictedContent.RoleName);   // so the copies read happens
+        }
+        if (member is nameof(ISecureRecordSetupDataverse.ListRoleInheritanceAsync) or nameof(ISecureRecordSetupDataverse.ListRoleUserHomesAsync))
+        {
+            dv.AddRole(dv.RootUnitId, Set.BillingRuleReader.RoleName);   // so the directly assigned role's reads happen
         }
         dv.Fault = m => m == member ? new SecureRecordSetupDataverseException(kind, $"{m} returned 503.") : null;
         var repo = new FakeRepository(BuildRun(dv));
@@ -506,11 +608,17 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
             "{\"schemaVersion\":1,\"teamName\":\"" + team + "\",\"roleName\":\"" + role + "\",\"businessUnit\":\"customer\"," +
             "\"access\":\"Read\",\"depth\":\"Basic\",\"tables\":[" +
             string.Join(",", privileges.Select(p => "{\"logicalName\":\"" + p + "\",\"privilegeName\":\"prvRead" + p + "\",\"reason\":\"r\",\"evidence\":\"e\"}")) + "]}";
+        var billing = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.BillingRuleReaderFile));
+        var direct = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
-        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"));
-        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"));
+        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing, direct);
+        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"), billing, direct);
+        var deeper = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"),
+            billing.Replace("\"holderPrivilege\": \"prvWritesprk_ruleset\"", "\"holderPrivilege\": \"prvWritesprk_policy\"", StringComparison.Ordinal), direct);
 
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(abc).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab));
+        H7cCustomerOwnerTeamsHandler.ComputeSetHash(deeper).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab),
+            "the directly assigned role's holder privilege is part of the declared set");
     }
 
     public static TheoryData<string, string> InvalidSets() => new()
@@ -536,7 +644,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         };
         good.Should().Contain(original);
 
-        var act = () => CustomerOwnerRoleSet.Parse(restricted, good.Replace(original, replacement, StringComparison.Ordinal));
+        var act = () => CustomerOwnerRoleSet.Parse(restricted, good.Replace(original, replacement, StringComparison.Ordinal),
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
         act.Should().Throw<InvalidOperationException>();
     }
@@ -548,16 +657,431 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         var configuration = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.CustomerConfigurationFile))
             .Replace("\"sprk_aisearchindex\"", "\"sprk_policy\"", StringComparison.Ordinal);
 
-        var act = () => CustomerOwnerRoleSet.Parse(restricted, configuration);
+        var act = () => CustomerOwnerRoleSet.Parse(restricted, configuration,
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*declared by two roles*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*declared by two owner roles*");
+    }
+
+    // ------------------------------------------------------------ the directly assigned role (Billing Rule Reader, 089d option R)
+
+    [Fact]
+    public async Task FreshEnvironment_CreatesTheBillingRuleReader_InTheRoot_IsInherited0_DeepOnExactlyItsTables_AndAssignsItToNobody()
+    {
+        var (dv, _) = NewEnvironment();
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var def = Set.BillingRuleReader;
+        var rootRole = dv.Role(dv.RootUnitId, def.RoleName)!;
+        dv.Writes.Should().Contain($"CreateRoleWithIsInherited {def.RoleName} 0", "the script creates it in the root with isinherited 0");
+        dv.Roles.Where(r => r.Name == def.RoleName).Should().OnlyContain(r => dv.RoleIsInherited[r.Id] == 0,
+            "the root role and every copy: Team privileges only");
+        dv.RolePrivileges[rootRole.Id].Values.Should().OnlyContain(p => p.Depth == "Deep", "never Global, never Basic");
+        dv.RolePrivileges[rootRole.Id].Values.Select(p => p.Name).Should().BeEquivalentTo(def.Tables.Select(t => t.PrivilegeName),
+            "Read on exactly the file's tables: the injected platform privileges are stripped");
+
+        var copies = dv.Roles.Where(r => r.Name == def.RoleName).Select(r => r.Id).ToHashSet();
+        dv.Writes.Should().NotContain(w => w.StartsWith("AssociateUserRole", StringComparison.Ordinal), "H7c never assigns it");
+        dv.UserRoles.Values.Should().NotContain(roles => roles.Overlaps(copies));
+        dv.TeamRoles.Values.Should().NotContain(roles => roles.Overlaps(copies), "no team holds it");
+
+        var roles = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("roles");
+        roles.EnumerateArray().Should().ContainSingle().Which.GetProperty("HolderCount").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AnExistingBillingRuleReader_WithIsInherited1AndAGlobalPrivilege_IsSetTo0_AndNarrowedToDeep()
+    {
+        var dv = await ConfiguredAsync();
+        var def = Set.BillingRuleReader;
+        var rootRole = dv.Role(dv.RootUnitId, def.RoleName)!;
+        foreach (var role in dv.Roles.Where(r => r.Name == def.RoleName))
+        {
+            dv.RoleIsInherited[role.Id] = 1;                                              // ROLE INHERITED
+        }
+        var first = dv.TableReadPrivileges[def.Tables[0].LogicalName][0];
+        dv.RolePrivileges[rootRole.Id][first.Id] = (first.Name, "Global");                 // PRIVILEGE DEPTH
+        dv.Writes.Clear();
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        dv.Writes.Should().Contain($"SetRoleIsInherited {rootRole.Id} 0").And.Contain($"RemovePrivilege {first.Id}");
+        dv.Writes.Should().NotContain(w => w.StartsWith("Create", StringComparison.Ordinal) || w.StartsWith("WriteOrgDbOrgSettings", StringComparison.Ordinal));
+        dv.RolePrivileges[rootRole.Id].Values.Should().OnlyContain(p => p.Depth == "Deep");
+    }
+
+    [Fact]
+    public async Task AnIsInheritedThatDoesNotStick_FailsVerify_WithRoleInherited()
+    {
+        var dv = await ConfiguredAsync();
+        foreach (var role in dv.Roles.Where(r => r.Name == Set.BillingRuleReader.RoleName))
+        {
+            dv.RoleIsInherited[role.Id] = 1;
+        }
+        dv.SetRoleIsInheritedIgnored = true;
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.VerifyFailed);
+        failure.Diagnostic.Should().Contain("ROLE INHERITED");
+        AssertNoIdsRecorded(repo, FailureClass.Resumable);
+    }
+
+    public static TheoryData<string, string> BillingRuleReaderOwnerDecisions() => new()
+    {
+        { "a-team-holds-the-customer-copy", CustomerOwnerTeamsRejectionCodes.RoleHeldByTeam },
+        { "a-team-holds-the-root-role", CustomerOwnerTeamsRejectionCodes.RoleHeldByTeam },
+        { "a-user-holds-the-root-copy", CustomerOwnerTeamsRejectionCodes.RoleAssignedElsewhere },
+        { "a-user-holds-the-secure-copy", CustomerOwnerTeamsRejectionCodes.RoleAssignedElsewhere },
+        { "a-user-holds-the-writer-copy", CustomerOwnerTeamsRejectionCodes.RoleAssignedElsewhere },
+        { "a-user-holds-a-copy-below-the-customer", CustomerOwnerTeamsRejectionCodes.RoleAssignedElsewhere },
+        { "a-holder-without-the-marker", CustomerOwnerTeamsRejectionCodes.HolderPrivilegeMissing },
+        { "a-holder-homed-in-another-customer", CustomerOwnerTeamsRejectionCodes.HolderUnitOutside },
+        { "a-holder-homed-in-the-root", CustomerOwnerTeamsRejectionCodes.HolderUnitOutside },
+        { "another-customers-copy-held-from-outside-it", CustomerOwnerTeamsRejectionCodes.HolderUnitOutside },
+    };
+
+    [Theory]
+    [MemberData(nameof(BillingRuleReaderOwnerDecisions))]
+    public async Task BillingRuleReaderOwnerDecisionDrift_IsRefused_QuarantineRequired_WithNothingWritten(string scenario, string code)
+    {
+        var dv = await ConfiguredAsync();
+        var def = Set.BillingRuleReader;
+        var marker = def.HolderPrivilege!;
+        Guid CopyIn(Guid unit) => dv.Role(unit, def.RoleName)!.Id;
+        Guid UserIn(Guid unit, bool withMarker)
+        {
+            var user = dv.AddUser(unit, isApplicationUser: false);
+            if (withMarker)
+            {
+                dv.UserExtraPrivileges[user] = [marker];
+            }
+            return user;
+        }
+        var secureId = dv.Units.Single(u => u.Name == SecureSet.BusinessUnitName).Id;
+        switch (scenario)
+        {
+            case "a-team-holds-the-customer-copy":
+                dv.TeamRoles[dv.AddTeam(dv.CustomerUnitId, "Billing Admins", isDefault: false)].Add(CopyIn(dv.CustomerUnitId));
+                break;
+            case "a-team-holds-the-root-role":
+                dv.TeamRoles[dv.RootDefaultTeamId].Add(CopyIn(dv.RootUnitId));
+                break;
+            case "a-user-holds-the-root-copy":
+                dv.UserRoles[UserIn(dv.CustomerUnitId, withMarker: true)] = [CopyIn(dv.RootUnitId)];
+                break;
+            case "a-user-holds-the-secure-copy":
+                dv.UserRoles[UserIn(secureId, withMarker: true)] = [CopyIn(secureId)];
+                break;
+            case "a-user-holds-the-writer-copy":
+                dv.UserRoles[UserIn(dv.WriterUnitId, withMarker: true)] = [CopyIn(dv.WriterUnitId)];
+                break;
+            case "a-user-holds-a-copy-below-the-customer":
+                var child = Guid.NewGuid();
+                dv.Units.Add(new SecureSetupBusinessUnit(child, "Acme Billing", dv.CustomerUnitId));
+                var childCopy = dv.AddRole(child, def.RoleName, parentRootRoleId: CopyIn(dv.RootUnitId));
+                dv.RoleIsInherited[childCopy] = 0;
+                dv.UserRoles[UserIn(child, withMarker: true)] = [childCopy];
+                break;
+            case "a-holder-without-the-marker":
+                dv.UserRoles[UserIn(dv.CustomerUnitId, withMarker: false)] = [CopyIn(dv.CustomerUnitId)];
+                break;
+            case "a-holder-homed-in-another-customer":
+                var globex = AddCustomerTop(dv, "Globex");
+                dv.UserRoles[UserIn(globex, withMarker: true)] = [CopyIn(dv.CustomerUnitId)];
+                break;
+            case "a-holder-homed-in-the-root":
+                dv.UserRoles[UserIn(dv.RootUnitId, withMarker: true)] = [CopyIn(dv.CustomerUnitId)];
+                break;
+            case "another-customers-copy-held-from-outside-it":
+                var other = AddCustomerTop(dv, "Initech");
+                dv.UserRoles[UserIn(dv.CustomerUnitId, withMarker: true)] = [CopyIn(other)];
+                break;
+        }
+        dv.Writes.Clear();
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(code, scenario);
+        failure.Class.Should().Be(FailureClass.QuarantineRequired, scenario);
+        failure.Diagnostic.Should().Contain("OWNER DECISION NEEDED");
+        dv.Writes.Should().BeEmpty(scenario);
+        AssertNoIdsRecorded(repo, FailureClass.QuarantineRequired);
+    }
+
+    [Fact]
+    public async Task BillingAdminsHoldingTheCustomerCopy_FromTheTopUnitOrBelow_WithTheMarker_Pass_AndAnotherCustomersOwnHolderIsInformation()
+    {
+        var dv = await ConfiguredAsync();
+        var def = Set.BillingRuleReader;
+        var child = Guid.NewGuid();
+        dv.Units.Add(new SecureSetupBusinessUnit(child, "Acme Billing", dv.CustomerUnitId));
+        var top = dv.AddUser(dv.CustomerUnitId, isApplicationUser: false);
+        var below = dv.AddUser(child, isApplicationUser: false);
+        dv.UserExtraPrivileges[top] = [def.HolderPrivilege!];
+        dv.UserExtraPrivileges[below] = [def.HolderPrivilege!.ToUpperInvariant()];   // PowerShell -eq: case-insensitive
+        dv.UserRoles[top] = [dv.Role(dv.CustomerUnitId, def.RoleName)!.Id];
+        dv.UserRoles[below] = [dv.Role(dv.CustomerUnitId, def.RoleName)!.Id];
+        var globex = AddCustomerTop(dv, "Globex");
+        var globexAdmin = dv.AddUser(globex, isApplicationUser: false);
+        dv.UserRoles[globexAdmin] = [dv.Role(globex, def.RoleName)!.Id];   // Globex's own run checks its marker
+        dv.Writes.Clear();
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        dv.Writes.Should().BeEmpty("nothing is assigned or taken off: holders are the customer's decision");
+        var evidence = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value;
+        evidence.GetProperty("roles")[0].GetProperty("HolderCount").GetInt32().Should().Be(2);
+        evidence.GetProperty("notes").EnumerateArray().Select(n => n.GetString()!)
+            .Should().Contain(n => n.Contains("hold the 'Globex' copy", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------ the org setting (089d option R; ISS-053 #3399)
+
+    [Fact]
+    public async Task TheOrgSetting_IsItsOwnFirstStep_OneElementChanged_TheRestWrittenBackAsRead()
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OrgDbOrgSettings = "<OrgSettings><IsAuditEnabled>true</IsAuditEnabled><MaxUploadFileSize>5242880</MaxUploadFileSize></OrgSettings>";
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        dv.Writes[0].Should().StartWith("WriteOrgDbOrgSettings", "the org-wide write is its own step, before any team or role write");
+        dv.Writes.Count(w => w.StartsWith("WriteOrgDbOrgSettings", StringComparison.Ordinal)).Should().Be(1);
+        var now = CustomerOwnerTeamsProcedure.OrgSettingMap(dv.OrgDbOrgSettings);
+        now.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["IsAuditEnabled"] = "true",
+            ["MaxUploadFileSize"] = "5242880",
+            [CustomerOwnerRoleSet.CrossUnitOrgSetting] = "true",
+        });
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("True")]
+    public async Task TheOrgSettingAlreadyOn_IsNotWritten(string value)
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OrgDbOrgSettings = $"<OrgSettings><{CustomerOwnerRoleSet.CrossUnitOrgSetting}>{value}</{CustomerOwnerRoleSet.CrossUnitOrgSetting}></OrgSettings>";
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        dv.Writes.Should().NotContain(w => w.StartsWith("WriteOrgDbOrgSettings", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OrgSettingsChangedBetweenTheFirstReadAndTheWrite_StopsTheRun_WithNothingWritten()
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OnOrganizationRead = n =>
+        {
+            if (n == 2)
+            {
+                dv.OrgDbOrgSettings = "<OrgSettings><IsAuditEnabled>false</IsAuditEnabled></OrgSettings>";   // someone else's write
+            }
+        };
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.OrgSettingChangedDuringRun);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        dv.Writes.Should().BeEmpty("nothing is written, the org setting included");
+        AssertNoIdsRecorded(repo, FailureClass.Resumable);
+    }
+
+    [Fact]
+    public async Task AnOrgSettingThatDoesNotReadBackTrue_StopsTheRun_BeforeAnyTeamOrRoleWrite()
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OrgWriteEffect = _ => dv.OrgDbOrgSettings!;   // the PATCH answers 204 but nothing lands
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.OrgSettingNotApplied);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        dv.Writes.Should().ContainSingle().Which.Should().StartWith("WriteOrgDbOrgSettings");
+    }
+
+    private const string Companion1 = "OwnershipAcrossBusinessUnitNotInitialized";
+    private const string Companion2 = "RecomputeOwnershipAcrossBusinessUnits";
+
+    public static TheoryData<string, string, string[]> CompanionsAccepted() => new()
+    {
+        { "both companions added", "", [$"<{Companion1}>true</{Companion1}>", $"<{Companion2}>false</{Companion2}>"] },
+        { "one companion added", "", [$"<{Companion2}>false</{Companion2}>"] },
+        { "a companion already present with its value", $"<{Companion1}>true</{Companion1}>", [] },
+    };
+
+    [Theory]
+    [MemberData(nameof(CompanionsAccepted))]
+    public async Task ISS053_MustNotFire_TheCompanionElementsDataverseAdds_AreAccepted_AndReported(string because, string before, string[] added)
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OrgDbOrgSettings = $"<OrgSettings><IsAuditEnabled>true</IsAuditEnabled>{before}</OrgSettings>";
+        dv.OrgWriteEffect = written => written.Replace("</OrgSettings>", string.Concat(added) + "</OrgSettings>", StringComparison.Ordinal);
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>(because);
+        var writes = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("writes")
+            .EnumerateArray().Select(w => w.GetString()!).ToArray();
+        writes.Count(w => w.Contains("companion element", StringComparison.Ordinal) && w.Contains("ISS-053", StringComparison.Ordinal))
+            .Should().Be(added.Length, because);
+    }
+
+    public static TheoryData<string, string, string, string> CompanionsRefused() => new()
+    {
+        { "a companion with another value", "", $"<{Companion1}>false</{Companion1}>", Companion1 },
+        { "a companion value in another case", "", $"<{Companion2}>False</{Companion2}>", Companion2 },
+        { "another element", "", "<SomethingElse>1</SomethingElse>", "SomethingElse" },
+        { "a companion present before that changed", $"<{Companion2}>true</{Companion2}>", $"<{Companion2}>false</{Companion2}>", Companion2 },
+        { "a companion name in another case", "", "<ownershipacrossbusinessunitnotinitialized>true</ownershipacrossbusinessunitnotinitialized>", "ownershipacrossbusinessunitnotinitialized" },
+    };
+
+    [Theory]
+    [MemberData(nameof(CompanionsRefused))]
+    public async Task ISS053_MustFire_AnyOtherChange_StopsTheRun_AfterTheOneOrgWrite(string because, string before, string effect, string named)
+    {
+        var (dv, _) = NewEnvironment();
+        dv.OrgDbOrgSettings = $"<OrgSettings><IsAuditEnabled>true</IsAuditEnabled>{before}</OrgSettings>";
+        dv.OrgWriteEffect = written =>
+        {
+            // The changed element replaces its earlier value (if any), as the platform would.
+            var doc = written;
+            if (before.Length > 0)
+            {
+                doc = doc.Replace(before, string.Empty, StringComparison.Ordinal);
+            }
+            return doc.Replace("</OrgSettings>", effect + "</OrgSettings>", StringComparison.Ordinal);
+        };
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.OrgSettingChangedBeyond, because);
+        failure.Class.Should().Be(FailureClass.QuarantineRequired, because);
+        failure.Diagnostic.Should().Contain(named, because).And.Contain("an owner must look at it");
+        dv.Writes.Should().ContainSingle(because).Which.Should().StartWith("WriteOrgDbOrgSettings", "nothing further is written");
+        AssertNoIdsRecorded(repo, FailureClass.QuarantineRequired);
+    }
+
+    // ------------------------------------------------------------ units that are never customer units — must-not-fire
+
+    [Fact]
+    public async Task TheWriterSecureAndDirectUnits_AreNotCustomerTopUnits_AndAnotherCustomersOwnTeamIsAllowed()
+    {
+        var (dv, _) = NewEnvironment();
+        AddCustomerTop(dv, CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName);   // the Direct unit, by its name
+        var directByRole = AddCustomerTop(dv, "Messages (renamed)");
+        AddDirectTeam(dv, directByRole, holdTheRootRole: false);                                   // ... and by what it holds (R6)
+        var globex = AddCustomerTop(dv, "Globex");
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        // Globex's own run: its team of the declared name holding Globex's copy is allowed, not ROLE ASSIGNED ELSEWHERE.
+        var def = Set.RestrictedContent;
+        var globexTeam = dv.AddTeam(globex, def.TeamName!, isDefault: false);
+        dv.TeamRoles[globexTeam].Add(dv.Role(globex, def.RoleName)!.Id);
+        dv.Writes.Clear();
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        dv.Writes.Should().BeEmpty();
+        var notes = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("notes")
+            .EnumerateArray().Select(n => n.GetString()!).ToArray();
+        notes.Should().ContainSingle(n => n.Contains("Globex", StringComparison.Ordinal), "Globex lacks only the configuration team now");
+        notes.Should().NotContain(n => n.Contains(SecureSet.BusinessUnitName, StringComparison.Ordinal)
+                                       || n.Contains(SecureRecordSetupProcedure.OntologyWriterBusinessUnitName, StringComparison.Ordinal)
+                                       || n.Contains(CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName, StringComparison.Ordinal)
+                                       || n.Contains("Messages (renamed)", StringComparison.Ordinal),
+            "Secure Record, the writer's unit and the Direct unit are never customer top units");
+    }
+
+    [Fact]
+    public async Task AWriterUnitH10DidNotRecord_IsFoundByName_AndStillRefusedAsACustomerUnit_MustNotFireOtherwise()
+    {
+        var (dv, _) = NewEnvironment();
+        var run = BuildRun(dv);
+        run.InterStepState.OntologyWriterBusinessUnitId = null;
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>("no recorded id: the unit of the writer's name is the writer's unit");
+    }
+
+    [Fact]
+    public async Task ProcedureWrites_NeverTouchTheRootTeamsSecureRecordOrTheWriterUnit()
+    {
+        var (dv, secureId) = NewEnvironment();
+
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        dv.Teams.Where(t => Set.TeamDefinitions.Any(d => d.TeamName == t.Name)).Should().OnlyContain(t => t.BusinessUnitId == dv.CustomerUnitId);
+        foreach (var unit in new[] { dv.RootUnitId, secureId, dv.WriterUnitId })
+        {
+            dv.Teams.Where(t => t.BusinessUnitId == unit).SelectMany(t => dv.TeamRoles[t.Id])
+                .Should().NotContain(id => Set.Definitions.Any(d => dv.Roles.Single(r => r.Id == id).Name == d.RoleName));
+        }
+    }
+
+    // ------------------------------------------------------------ H13 step 7e — the same checks as the script's -Verify
+
+    [Fact]
+    public async Task H13Verifier_FailsTheOrgSettingOff_TheRoleInherited_AndAWriterUnitMismatch()
+    {
+        var dv = await ConfiguredAsync();
+        var verifier = new CustomerOwnerTeamsVerifier(dv, NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        var request = new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, dv.CustomerUnitId.ToString(), dv.WriterUnitId.ToString());
+        var passed = await verifier.VerifyAsync(request, CancellationToken.None);
+        passed.Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>()
+            .Which.Summary.Should().Contain(Set.BillingRuleReader.RoleName).And.Contain(CustomerOwnerRoleSet.CrossUnitOrgSetting);
+
+        var settings = dv.OrgDbOrgSettings;
+        dv.OrgDbOrgSettings = "<OrgSettings><IsAuditEnabled>true</IsAuditEnabled></OrgSettings>";
+        (await verifier.VerifyAsync(request, CancellationToken.None)).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>()
+            .Which.Problems.Should().ContainSingle(p => p.Contains("ORG SETTING"));
+        dv.OrgDbOrgSettings = settings;
+
+        dv.RoleIsInherited[dv.Role(dv.RootUnitId, Set.BillingRuleReader.RoleName)!.Id] = 1;
+        (await verifier.VerifyAsync(request, CancellationToken.None)).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>()
+            .Which.Problems.Should().ContainSingle(p => p.Contains("ROLE INHERITED"));
+        dv.RoleIsInherited[dv.Role(dv.RootUnitId, Set.BillingRuleReader.RoleName)!.Id] = 0;
+
+        (await verifier.VerifyAsync(request with { OntologyWriterBusinessUnitId = dv.CustomerUnitId.ToString() }, CancellationToken.None))
+            .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>()
+            .Which.Problems.Should().ContainSingle(p => p.Contains(CustomerOwnerTeamsRejectionCodes.WriterBusinessUnitMismatch));
+        (await verifier.VerifyAsync(request, CancellationToken.None)).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>();
+        dv.Writes.Should().BeEmpty("the verifier must not alter what it verifies");
     }
 
     // ------------------------------------------------------------ helpers
 
     /// <summary>
-    /// H7b's environment after H7b: the root, the Secure Record unit (a direct child of the root), H10's customer unit (also a
-    /// direct child), and the package's metadata for every table of both declared roles.
+    /// H7b's environment after H7b: the root, the Secure Record unit (a direct child of the root), H10's customer unit and
+    /// the ontology writer's unit (also direct children), the package's metadata for every table of every declared role, and
+    /// the organization with the cross-unit setting absent.
     /// </summary>
     private static (FakeSecureRecordSetupDataverse Dv, Guid SecureId) NewEnvironment()
     {
@@ -609,8 +1133,67 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         run.InterStepState.DataverseEnvUrl = EnvUrl;
         run.InterStepState.BffAppRegId = BffAppRegId;
         run.InterStepState.CustomerBusinessUnitId = dv.CustomerUnitId.ToString();   // H10
+        run.InterStepState.OntologyWriterBusinessUnitId = dv.WriterUnitId.ToString();   // H10 (task 267)
         return run;
     }
+
+    /// <summary>A fresh environment after one successful H7c run, with the writes cleared.</summary>
+    private static async Task<FakeSecureRecordSetupDataverse> ConfiguredAsync()
+    {
+        var (dv, _) = NewEnvironment();
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.Writes.Clear();
+        return dv;
+    }
+
+    /// <summary>
+    /// Another customer's top unit (a direct child of the root) with its default team, and — as Dataverse does for a new
+    /// unit — a copy of every declared root role that already exists, carrying the root role's isinherited.
+    /// </summary>
+    private static Guid AddCustomerTop(FakeSecureRecordSetupDataverse dv, string name)
+    {
+        var unit = Guid.NewGuid();
+        dv.Units.Add(new SecureSetupBusinessUnit(unit, name, dv.RootUnitId));
+        dv.AddTeam(unit, name, isDefault: true);
+        foreach (var def in Set.Definitions)
+        {
+            if (dv.Role(dv.RootUnitId, def.RoleName) is { } root)
+            {
+                var copy = dv.AddRole(unit, def.RoleName, parentRootRoleId: root.Id);
+                if (dv.RoleIsInherited.TryGetValue(root.Id, out var value))
+                {
+                    dv.RoleIsInherited[copy] = value;
+                }
+            }
+        }
+        return unit;
+    }
+
+    private static void Rename(FakeSecureRecordSetupDataverse dv, Guid unitId, string name)
+    {
+        var index = dv.Units.FindIndex(u => u.Id == unitId);
+        dv.Units[index] = dv.Units[index] with { Name = name };
+    }
+
+    private static void Reparent(FakeSecureRecordSetupDataverse dv, Guid unitId, Guid parentId)
+    {
+        var index = dv.Units.FindIndex(u => u.Id == unitId);
+        dv.Units[index] = dv.Units[index] with { ParentId = parentId };
+    }
+
+    /// <summary>
+    /// R6: a team in <paramref name="unitId"/> holding the Direct Message Owner role — that unit's copy, or the root role
+    /// itself — which marks the unit as a Direct-message unit whatever its name.
+    /// </summary>
+    private static void AddDirectTeam(FakeSecureRecordSetupDataverse dv, Guid unitId, bool holdTheRootRole)
+    {
+        var root = dv.Role(dv.RootUnitId, Set.DirectMessageOwnerRoleName)?.Id ?? dv.AddRole(dv.RootUnitId, Set.DirectMessageOwnerRoleName);
+        var held = holdTheRootRole ? root : dv.AddRole(unitId, Set.DirectMessageOwnerRoleName, parentRootRoleId: root);
+        dv.TeamRoles[dv.AddTeam(unitId, "Direct Message Owners", isDefault: false)].Add(held);
+    }
+
+    private static string ConfigFile(string file) => File.ReadAllText(Path.Combine(RepoRoot(), "config", file));
 
     private static string RepoRoot()
     {

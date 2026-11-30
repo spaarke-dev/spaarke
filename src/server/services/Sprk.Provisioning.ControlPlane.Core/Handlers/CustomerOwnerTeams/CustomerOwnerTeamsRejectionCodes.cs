@@ -11,7 +11,9 @@
 // two teams of a declared name in the customer unit ("resolve it by hand (owner decision)"); and the drift -Apply refuses
 // (OWNER DECISION NEEDED: a member, another role on the team, the wrong team type, a default team, a role assigned
 // elsewhere). The handler never removes a member it did not add, moves a team, or takes a role off anyone. Every other
-// failure is Resumable: every write is guarded by a read, so a resume picks up where the run stopped.
+// failure is Resumable: every write is guarded by a read, so a resume picks up where the run stopped. #2429 adds the
+// script's refusals for the ontology writer's unit, the Direct-message unit, the tree's shape, the directly assigned role
+// and the org setting (each class on its constant).
 // -----------------------------------------------------------------------------
 
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
@@ -78,6 +80,72 @@ public static class CustomerOwnerTeamsRejectionCodes
 
     /// <summary>The embedded declared role files are missing or invalid — a build defect (Resumable after a fixed Worker deploy).</summary>
     public const string RoleSetInvalid = "owner_teams.role_set_invalid";
+
+    // ---- #2429: the ontology writer's unit, the Direct-message unit and the tree's shape (the script's refusals) ----
+
+    /// <summary>More than one business unit carries the ontology writer's unit name; which one is the writer's is not guessable (Resumable).</summary>
+    public const string WriterBusinessUnitAmbiguous = "owner_teams.writer_bu_ambiguous";
+
+    /// <summary>
+    /// The ontology writer's unit H10 recorded is not the unit of that name, or no longer exists (QuarantineRequired: H10
+    /// created it; something changed it since).
+    /// </summary>
+    public const string WriterBusinessUnitMismatch = "owner_teams.writer_bu_mismatch";
+
+    /// <summary>The Secure Record unit's name names the ontology writer's unit — a misconfigured name (QuarantineRequired).</summary>
+    public const string SecureBusinessUnitIsWriterUnit = "owner_teams.secure_bu_is_writer_unit";
+
+    /// <summary>The customer's business unit is the ontology writer's unit, never a customer unit (QuarantineRequired).</summary>
+    public const string CustomerBusinessUnitIsWriterUnit = "owner_teams.customer_bu_is_writer_unit";
+
+    /// <summary>
+    /// The customer's business unit is the Direct-message unit — by its name, or because it holds a team with the
+    /// Direct-message owner role (found by role id) — never a customer unit (QuarantineRequired).
+    /// </summary>
+    public const string CustomerBusinessUnitIsDirectUnit = "owner_teams.customer_bu_is_direct_unit";
+
+    /// <summary>
+    /// The root, Secure Record or the ontology writer's unit sits inside the customer's subtree: the tree is not the shape
+    /// the isolation rests on (D-123) (QuarantineRequired).
+    /// </summary>
+    public const string TopologyMisplaced = "owner_teams.topology_misplaced";
+
+    /// <summary>OWNER DECISION: a team of a declared name sits in the root, Secure Record or the ontology writer's unit, or below either (QuarantineRequired).</summary>
+    public const string TeamMisplaced = "owner_teams.team_misplaced";
+
+    // ---- #2429 (089d option R): the directly assigned role (Billing Rule Reader) ----
+
+    /// <summary>OWNER DECISION: a team holds a copy of the directly assigned role; no team may hold it (QuarantineRequired).</summary>
+    public const string RoleHeldByTeam = "owner_teams.role_held_by_team";
+
+    /// <summary>OWNER DECISION: a holder of the customer unit's copy does not hold the declared holder privilege (QuarantineRequired).</summary>
+    public const string HolderPrivilegeMissing = "owner_teams.holder_privilege_missing";
+
+    /// <summary>
+    /// OWNER DECISION: a holder of the directly assigned role is homed outside the unit whose copy it holds (or the units
+    /// below it) (QuarantineRequired).
+    /// </summary>
+    public const string HolderUnitOutside = "owner_teams.holder_unit_outside";
+
+    // ---- #2429 (089d option R): the org setting EnableOwnershipAcrossBusinessUnits ----
+
+    /// <summary>organization.orgdborgsettings does not parse as XML, or is not an &lt;OrgSettings&gt; document; nothing is written (QuarantineRequired).</summary>
+    public const string OrgSettingUnreadable = "owner_teams.org_setting_unreadable";
+
+    /// <summary>
+    /// orgdborgsettings changed between the run's first read and the read immediately before the write (someone else
+    /// wrote it); nothing was written (Resumable: the next run plans from the current value).
+    /// </summary>
+    public const string OrgSettingChangedDuringRun = "owner_teams.org_setting_changed_during_run";
+
+    /// <summary>The org setting does not read back as true after the write (Resumable).</summary>
+    public const string OrgSettingNotApplied = "owner_teams.org_setting_not_applied";
+
+    /// <summary>
+    /// orgdborgsettings changed beyond the one element after the write (other than the two companion elements Dataverse adds
+    /// with it, ISS-053) — an owner must look at it (QuarantineRequired).
+    /// </summary>
+    public const string OrgSettingChangedBeyond = "owner_teams.org_setting_changed_beyond";
 
     // ---- Shared with H7 / H7b (EnvVarValuesRejectionCodes) ----
 

@@ -633,7 +633,8 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                     TenantId: tenantId,
                     DataverseUrl: dataverseUrl,
                     BffAppRegId: bffAppRegId,
-                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId ?? string.Empty),
+                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId ?? string.Empty,
+                    OntologyWriterBusinessUnitId: run.InterStepState.OntologyWriterBusinessUnitId ?? string.Empty),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

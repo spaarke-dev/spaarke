@@ -669,6 +669,7 @@ Describe 'Set-CustomerOwnerTeams.ps1: the directly assigned Billing Rule Reader 
         $global:SetCustomerOwnerTeamsTest_AllowRoleWrites = $false  # the role create/patch, privilege add and user assignment change the world
         $global:SetCustomerOwnerTeamsTest_CopyIsInherited = @{}     # per-copy isinherited that differs from the role's (key = unit short name)
         $global:SetCustomerOwnerTeamsTest_OrgReadQueue = [System.Collections.Generic.Queue[string]]::new()  # org reads answered from here first
+        $global:SetCustomerOwnerTeamsTest_OrgPatchEffect = $null   # ISS-053: { param($xml) ... } = the document as Dataverse leaves it after the PATCH
         Mock az { 'test-token' }
         Mock Invoke-RestMethod {
             $u = [uri]::UnescapeDataString([string]$Uri)
@@ -687,6 +688,10 @@ Describe 'Set-CustomerOwnerTeams.ps1: the directly assigned Billing Rule Reader 
                 $global:SetCustomerOwnerTeamsTest_Events.Add("$Method $u")
                 if ($global:SetCustomerOwnerTeamsTest_AllowOrgPatch -and $Method -eq 'Patch' -and $u -match '/organizations\(') {
                     $global:SetCustomerOwnerTeamsTest_OrgSettings = ($bodyText | ConvertFrom-Json).orgdborgsettings
+                    # ISS-053: what Dataverse itself does to the document on this write (a test sets it).
+                    if ($global:SetCustomerOwnerTeamsTest_OrgPatchEffect) {
+                        $global:SetCustomerOwnerTeamsTest_OrgSettings = & $global:SetCustomerOwnerTeamsTest_OrgPatchEffect $global:SetCustomerOwnerTeamsTest_OrgSettings
+                    }
                     return $null
                 }
                 if ($global:SetCustomerOwnerTeamsTest_AllowRoleWrites) {
@@ -1189,6 +1194,58 @@ Describe 'Set-CustomerOwnerTeams.ps1: the directly assigned Billing Rule Reader 
         $events[$patchAt - 1] | Should -Be 'Get organizations'   # the re-read is the call right before the write
         @($events[0..($patchAt - 1)] | Where-Object { $_ -eq 'Get organizations' }).Count | Should -Be 2   # the first read, then the fresh one
         $global:SetCustomerOwnerTeamsTest_OrgSettings | Should -Be '<OrgSettings><MaxRecordsForExportToExcel>100000</MaxRecordsForExportToExcel><EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits></OrgSettings>'
+    }
+
+    # ISS-053 (#3399): Dataverse adds OwnershipAcrossBusinessUnitNotInitialized = true and RecomputeOwnershipAcrossBusinessUnits =
+    # false on the write that turns EnableOwnershipAcrossBusinessUnits on. Exactly those, newly added with exactly those values,
+    # are accepted and reported; anything else still stops the run.
+    It 'ISS-053 must not fire: both companion elements Dataverse adds on the write are accepted, reported, and the run completes' {
+        $global:SetCustomerOwnerTeamsTest_OrgSettings = '<OrgSettings><MaxRecordsForExportToExcel>100000</MaxRecordsForExportToExcel><EnableOwnershipAcrossBusinessUnits>false</EnableOwnershipAcrossBusinessUnits></OrgSettings>'
+        $global:SetCustomerOwnerTeamsTest_AllowOrgPatch = $true
+        $global:SetCustomerOwnerTeamsTest_OrgPatchEffect = { param($xml) $xml -replace '</OrgSettings>$', '<OwnershipAcrossBusinessUnitNotInitialized>true</OwnershipAcrossBusinessUnitNotInitialized><RecomputeOwnershipAcrossBusinessUnits>false</RecomputeOwnershipAcrossBusinessUnits></OrgSettings>' }
+        $r = Invoke-Billing -Apply
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "companion element OwnershipAcrossBusinessUnitNotInitialized = 'true'"
+        $r.Output | Should -Match "companion element RecomputeOwnershipAcrossBusinessUnits = 'false'"
+        $r.Output | Should -Match 'beyond the 2 companion element\(s\) Dataverse added'
+        $r.Output | Should -Not -Match 'changed beyond EnableOwnershipAcrossBusinessUnits after the write'
+        $r.Output | Should -Match 'APPLIED and read back: no drift'
+        $global:SetCustomerOwnerTeamsTest_Writes.Count | Should -Be 1
+    }
+
+    It 'ISS-053 must not fire: one companion element alone is accepted' {
+        $global:SetCustomerOwnerTeamsTest_OrgSettings = '<OrgSettings><EnableOwnershipAcrossBusinessUnits>false</EnableOwnershipAcrossBusinessUnits><RecomputeOwnershipAcrossBusinessUnits>false</RecomputeOwnershipAcrossBusinessUnits></OrgSettings>'
+        $global:SetCustomerOwnerTeamsTest_AllowOrgPatch = $true
+        $global:SetCustomerOwnerTeamsTest_OrgPatchEffect = { param($xml) $xml -replace '</OrgSettings>$', '<OwnershipAcrossBusinessUnitNotInitialized>true</OwnershipAcrossBusinessUnitNotInitialized></OrgSettings>' }
+        $r = Invoke-Billing -Apply
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "companion element OwnershipAcrossBusinessUnitNotInitialized = 'true'"
+        $r.Output | Should -Not -Match 'companion element RecomputeOwnershipAcrossBusinessUnits'
+    }
+
+    It 'ISS-053 must fire: a companion element with another value, another element, a companion that changed, or a companion in another case stops the run' {
+        $cases = @(
+            @{ Name = 'wrong value'; Before = ''; After = '<OwnershipAcrossBusinessUnitNotInitialized>false</OwnershipAcrossBusinessUnitNotInitialized>'; Names = 'OwnershipAcrossBusinessUnitNotInitialized' }
+            @{ Name = 'wrong value (case)'; Before = ''; After = '<RecomputeOwnershipAcrossBusinessUnits>False</RecomputeOwnershipAcrossBusinessUnits>'; Names = 'RecomputeOwnershipAcrossBusinessUnits' }
+            @{ Name = 'another element'; Before = ''; After = '<OwnershipAcrossBusinessUnitNotInitialized>true</OwnershipAcrossBusinessUnitNotInitialized><SomethingElse>1</SomethingElse>'; Names = 'SomethingElse' }
+            @{ Name = 'changed, not added'; Before = '<RecomputeOwnershipAcrossBusinessUnits>true</RecomputeOwnershipAcrossBusinessUnits>'; After = ''; Names = 'RecomputeOwnershipAcrossBusinessUnits' }
+            @{ Name = 'another name case'; Before = ''; After = '<recomputeOwnershipAcrossBusinessUnits>false</recomputeOwnershipAcrossBusinessUnits>'; Names = 'recomputeOwnershipAcrossBusinessUnits' }
+        )
+        foreach ($c in $cases) {
+            $global:SetCustomerOwnerTeamsTest_Writes.Clear()
+            $global:SetCustomerOwnerTeamsTest_OrgSettings = "<OrgSettings><EnableOwnershipAcrossBusinessUnits>false</EnableOwnershipAcrossBusinessUnits>$($c.Before)</OrgSettings>"
+            $global:SetCustomerOwnerTeamsTest_AllowOrgPatch = $true
+            $after = $c.After
+            $global:SetCustomerOwnerTeamsTest_OrgPatchEffect = if ($c.Name -eq 'changed, not added') {
+                { param($xml) $xml -replace '<RecomputeOwnershipAcrossBusinessUnits>true</RecomputeOwnershipAcrossBusinessUnits>', '<RecomputeOwnershipAcrossBusinessUnits>false</RecomputeOwnershipAcrossBusinessUnits>' }
+            }
+            else { { param($xml) $xml -replace '</OrgSettings>$', "$after</OrgSettings>" }.GetNewClosure() }
+            $r = Invoke-Billing -Apply
+            $r.ExitCode | Should -Be 1 -Because "$($c.Name): $($r.Output)"
+            $r.Output | Should -Match "orgdborgsettings changed beyond EnableOwnershipAcrossBusinessUnits after the write: .*$($c.Names)" -Because $c.Name
+            $r.Output | Should -Match 'an owner must look at it'
+            @($global:SetCustomerOwnerTeamsTest_Writes).Count | Should -Be 1 -Because "$($c.Name): only the org PATCH is written, nothing after it"
+        }
     }
 
     It 'must fire: a config with a team, isinherited 1, Global depth, a member list or the root as its unit is refused before any read' {

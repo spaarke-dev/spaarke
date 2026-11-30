@@ -219,6 +219,9 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.BffAppRegId)),
                 // The customer's top business unit H10 created — the owner teams live there (never the root).
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
+                // Task 267/269: the ontology writer's own unit (H10) — never a customer unit; checked against the unit of its
+                // name (absent → found by name only, as scripts/common/OntologyWriterUnit.ps1 does).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],
             [HandlerIds.H8] =
             [
@@ -317,6 +320,8 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],
             [HandlerIds.H14] =
             [

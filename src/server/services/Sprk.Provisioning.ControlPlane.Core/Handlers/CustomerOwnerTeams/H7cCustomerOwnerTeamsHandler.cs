@@ -16,6 +16,10 @@
 //   Dataverse refuses to assign a row to a principal whose roles lack Read on the table, so each role holds Read at Basic on
 //   exactly its file's tables. Both team ids go to InterStepState (RestrictedContentOwnerTeamId,
 //   CustomerConfigurationOwnerTeamId) on success only.
+//   Also (089d option R): the directly assigned role "Billing Rule Reader" (config/billing-rule-readers-role.json) in the
+//   root with isinherited 0 and Read at Deep on exactly its file's tables — NEVER assigned here (choosing a billing admin
+//   is the customer's decision: the script's -AssignBillingRuleReader) — and the org setting it needs,
+//   EnableOwnershipAcrossBusinessUnits, an org-wide write made as its own step before any team or role write.
 //
 //   The steps live in CustomerOwnerTeamsProcedure, a port of scripts/Set-CustomerOwnerTeams.ps1 (the reference; the
 //   script stays the tool for EXISTING stamps, -Apply / -Verify). This class owns what every handler owns: the run row,
@@ -31,7 +35,7 @@
 // NO DRY RUN: H7b's dry run stops the run at H7b, so H7c (which follows it) never runs during one.
 //
 // IDEMPOTENCY: Level 3 key customer-owner-teams-{customerId}-{setHash}; setHash = SHA-256 over the procedure version and
-//   both files' teams, roles and sorted privilege names. A second run in a NEW run row re-executes every step, which then
+//   every declared file's assignment, team, role, depth, holder privilege, org setting and sorted privilege names. A second run in a NEW run row re-executes every step, which then
 //   reads and writes nothing (pinned by tests).
 //
 // ROLLBACK CLASSIFICATION (§4C): Resumable everywhere except the owner-decision refusals listed in
@@ -62,8 +66,13 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     public const string SetupGateId = "h7c-customer-owner-teams";
 
     /// <summary>Version of the procedure, part of the idempotency hash.</summary>
-    /// <remarks>1 = #2429: the port of scripts/Set-CustomerOwnerTeams.ps1 (UAC-r2 194b, 2cd0f62e2c).</remarks>
-    internal const string ProcedureVersion = "customer-owner-teams-procedure=1";
+    /// <remarks>
+    /// 1 = #2429: the port of scripts/Set-CustomerOwnerTeams.ps1 (UAC-r2 194b, 2cd0f62e2c). 2 = the current script: the
+    /// directly assigned Billing Rule Reader and the org setting (089d option R, with ISS-053's companion elements), the
+    /// ontology writer's and the Direct-message units refused and excluded (tasks 269 and 198, R6), TEAM PLACE and the
+    /// tree's shape.
+    /// </remarks>
+    internal const string ProcedureVersion = "customer-owner-teams-procedure=2";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
@@ -198,12 +207,15 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
             return new HandlerResult.Success(idempotencyKey);
         }
 
-        // (4) The procedure.
+        // (4) The procedure. The ontology writer's unit H10 recorded (task 267; H7b S24 reads the same value): Guid.Empty =
+        //     not recorded, and the procedure then finds it by name only (scripts/common/OntologyWriterUnit.ps1).
+        var writerUnitId = Guid.TryParse(state.OntologyWriterBusinessUnitId, out var parsedWriterUnit) ? parsedWriterUnit : Guid.Empty;
         var request = new CustomerOwnerTeamsRequest(
             new SecureRecordSetupTarget(state.DataverseEnvUrl!, tenantId, state.BffAppRegId!),
             roleSet,
             secureUnitName,
-            customerUnitId);
+            customerUnitId,
+            writerUnitId);
         CustomerOwnerTeamsOutcome outcome;
         try
         {
@@ -244,11 +256,12 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
             case CustomerOwnerTeamsOutcome.Applied applied:
                 var restricted = applied.Teams.SingleOrDefault(x => x.File == roleSet.RestrictedContent.File);
                 var configuration = applied.Teams.SingleOrDefault(x => x.File == roleSet.CustomerConfiguration.File);
-                if (restricted is null || configuration is null)
+                if (restricted is null || configuration is null
+                    || roleSet.UserDefinitions.Any(d => !applied.Roles.Any(r => r.File == d.File)))
                 {
-                    // Defence in depth: the procedure verified every declared team, so this is a defect, never a pass.
+                    // Defence in depth: the procedure verified every declared team and role, so this is a defect, never a pass.
                     return await FailAsync(run, etag, FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.VerifyFailed,
-                        "The verified state does not name both declared teams; nothing was recorded.", null, cancellationToken)
+                        "The verified state does not name every declared team and role; nothing was recorded.", null, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 stopwatch.Stop();
@@ -260,6 +273,8 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                     setHash,
                     customerBusinessUnitId = customerUnitId,
                     teams = applied.Teams,
+                    roles = applied.Roles,
+                    orgSetting = new { name = CustomerOwnerRoleSet.CrossUnitOrgSetting, value = "true" },
                     notes = applied.Notes,
                     writes = applied.Actions,
                 }, cancellationToken).ConfigureAwait(false);
@@ -313,12 +328,9 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
             };
         }
 
-        run.GateStates[$"h7c-{rejectionCode}"] = new GateEntry
-        {
-            Status = GateState.Pending,
-            VerifierHandler = HandlerIdentifier,
-            Evidence = evidence is null ? null : JsonDocument.Parse(JsonSerializer.Serialize(evidence)).RootElement.Clone(),
-        };
+        // ISS-035: a failure marker, cleared when H7c later succeeds (MarkPhaseSucceeded) — H7b's shape.
+        run.RecordFailureGate($"h7c-{rejectionCode}", HandlerIdentifier,
+            evidence is null ? null : JsonDocument.Parse(JsonSerializer.Serialize(evidence)).RootElement.Clone());
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)
