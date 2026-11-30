@@ -145,6 +145,17 @@ Raw findings as the owner reported them. Each becomes a refinement below once tr
 - **F-R4-2 (request):** the *Assigned ...* fields in the create wizards' Assign Work step are inline type-ahead lookups; the owner wants the side-pane lookup (D-182 applies today to the decision wizard only).
 - **F-R4-3 (request):** the create wizards' *Send Email* step still uses the old email step, not the shared EmailComposer used by the budget inquiry (D-179).
 
+## Budget inquiry run — 2026-11-30 (owner, dev BFF `fe9df633b4`)
+
+| Item | Result | Next |
+|---|---|---|
+| 160 composer (internal recipient) | Pass: compose-only (no Send, From or tags), templated subject/body, Next gated on To, app link in the body. To not pre-filled (no outside-firm contact on the matter) | — |
+| 160 footer | **Fail**: names the subject, not "{name} ({number})" | DI-185 #3415, re-check after the fix |
+| 160 external + mixed recipients | Not run (only an internal recipient) | Needs an outside contact address |
+| 214 Sent Items lookup | Pass: 200, no 400. Id not captured (lookup too early) | DI-184 #3414 |
+| 176 filed under the matter | Pass: internal-only, regarding service request + matter, Private thread, .eml on the matter | — |
+| Wizard display | Evidence jargon/stale date; skipped shown done; summary paragraphs | DI-186 #3416 |
+
 ## Owner completion statement
 
 (not yet given)

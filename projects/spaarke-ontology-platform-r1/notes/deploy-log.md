@@ -23,6 +23,18 @@
   - Summarize Files: not clicked through.
 - **Cleanup:** `C:\wtdepwiz` was removed with `Remove-WorktreeSafe.ps1 -Force`.
 
+## 2026-11-30 15:30Z — Task 160 (internal case) + task 214 budget inquiry run on dev BFF `fe9df633b4`: 214 PASS, 160 footer FAIL
+
+- **Owner go:** "Budget inquiry run" and "we need to do both" (the 176 clean-up and the run), recipient the owner (2026-11-30, ontology session).
+- **176 clean-up:** the half-done 2026-11-13 decision's budget revision (prior and new amount equal, so the budget did not change) and its service request were deleted (204, then 404). Nothing referenced either.
+- **Item:** the Signal re-evaluation job was triggered through `POST /api/admin/jobs/signal-reevaluation/trigger` (202, 15:26:18Z). It raised a new "Fee or scope change, no budget revision" Signal on the 176 test matter from the existing zz- communication at 15:26:20Z.
+- **Run (Console, owner signed in):** Send budget inquiry taken, Revise budget and Approve variance skipped; recorded 15:30:34Z as DR-1247 (Judgement, Authorized). The Signal stays Acknowledged (open), as designed.
+  - Written: one service request, one outgoing `sprk_communication` (internal-only, `sprk_regardingservicerequest` + `sprk_regardingmatter`, Private thread, plain text), the .eml archived on the matter (SPE upload + RAG index). The communications gate wrote DR-1248 (Denied, confidence below threshold: no review task) for the outgoing email.
+  - Graph: `POST /me/sendMail` 202, then `GET /me/mailFolders/sentitems/messages` **200** (was 400): **task 214 PASS** on dev. The lookup ran 0.2 s after the send and found nothing, so no Internet-Message-Id was stored: **DI-184 #3414**.
+- **Task 160 checks (internal recipient only):** the composer has no Send, no From row and no Internal/External tags; subject and body are templated; Next is disabled until To has a recipient; To was not pre-filled (no outside-firm contact resolved for the matter). The body carries the app link only. **The footer names the subject**, "…regarding Budget inquiry: {number} {name}", not "{name} ({number})" (owner's screenshot): **DI-185 #3415**. External and mixed cases not run (one internal recipient). Reply correlation not tested (no reply sent).
+- **Wizard display:** evidence row "as of 11/11/2026 · tested: all[0]"; skipped steps shown done after recording; summary collapses paragraphs: **DI-186 #3416**.
+- **Cleanup:** the .eml document row, the outgoing communication, its thread, the inquiry service request and the zz- inbound communication were deleted (204, then 404). The Decision Records stay (append-only). The SPE .eml file and its search-index chunk remain. The Signal closes as ConditionCleared at the next nightly run (its communication is gone).
+
 ## 2026-11-30 04:21Z — Task 240/241 no-regression decision + mcp-r1 ISS-010 timing on dev BFF `5d7286a9bb`: PASS
 
 - **Owner go:** "Yes, run it" (2026-11-29 local, ontology session), for one zz- test decision. Dev BFF `5d7286a9bb` (carries #3354 task 240 `3c3f710624`, #3372 task 241 `134627f542`, #3362 `3a072be4ed`) was deployed by uac-r2 on the owner's go, live 03:53Z.
