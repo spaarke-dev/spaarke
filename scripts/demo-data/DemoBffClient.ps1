@@ -73,7 +73,7 @@ function Invoke-DemoBff {
     )
     if ($Method -ne 'GET' -and $WhatIfPreference) { throw 'Internal error: a BFF write was attempted under -WhatIf.' }
     if (-not $script:DemoBffSession) { throw 'Internal error: no BFF session (sign in first).' }
-    if ($script:DemoBffSession.Token.ExpiresOn -lt [DateTimeOffset]::UtcNow.AddMinutes(2)) { throw 'The BFF sign-in has expired; run -Files again (it resumes where it stopped).' }
+    if ($script:DemoBffSession.Token.ExpiresOn -lt [DateTimeOffset]::UtcNow.AddMinutes(2)) { throw 'The BFF sign-in has expired; run the same mode again (it resumes where it stopped).' }
     $params = @{
         Uri     = "$($script:DemoBffSession.BaseUrl)$Path"
         Method  = $Method
@@ -154,7 +154,7 @@ function Invoke-DemoDocumentDelete {
 # The BFF stages the file, the submission job reads it (Content Understanding), and the job alone writes the invoice, its lines,
 # the findings and the signals (InvoiceSubmissionPersister). This script never writes sprk_invoice or sprk_billingevent.
 
-function New-DemoMultipartBody {
+function ConvertTo-DemoMultipartBody {
     <#
       A multipart/form-data body: text fields, then one file part. Returns @{ Bytes; ContentType }. Pure (the boundary is
       passed in so a test can pin it). Field values and the file name must not contain CR or LF (refused): a header line
@@ -190,7 +190,7 @@ function Send-DemoInvoiceSubmission {
     #>
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][byte[]]$PdfBytes)
     $set = switch ($Item.ParentEntity) { 'sprk_matter' { 'matters' } 'sprk_project' { 'projects' } default { throw "An invoice is filed under a matter or a project, not '$($Item.ParentEntity)'." } }
-    $body = New-DemoMultipartBody -Fields ([ordered]@{ firmInvoiceNumber = $Item.FirmInvoiceNumber }) -FileField 'file' -FileName $Item.FileName -FileContentType 'application/pdf' -FileBytes $PdfBytes
+    $body = ConvertTo-DemoMultipartBody -Fields ([ordered]@{ firmInvoiceNumber = $Item.FirmInvoiceNumber }) -FileField 'file' -FileName $Item.FileName -FileContentType 'application/pdf' -FileBytes $PdfBytes
     return Invoke-DemoBff -Method POST -Path "/api/finance/$set/$($Item.ParentId)/invoice-submissions?firmId=$($Item.FirmId)" -Bytes $body.Bytes -ContentType $body.ContentType -NoGatewayRetry
 }
 

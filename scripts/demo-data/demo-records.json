@@ -1,9 +1,9 @@
 {
-  "$comment": "Demo dataset v2 for scripts/Load-DemoSampleData.ps1. One coherent story: the in-house legal department of Meridian Corp (fictional) runs a patent suit against Pinnacle Industries through outside counsel, renews supplier and licence agreements, answers a privacy audit and an employment dispute, and prepares an acquisition. All names, emails (example.com) and numbers are invented. Content borrowed and condensed from the spaarke-data CLI 'Meridian' scenario (C:\\code_files\\SPAARKE-DATA-CLI, 2026-05). Shape: every row has a stable 'key'; 'fields' are literal columns; 'dates' are day offsets from the load day; 'reference' names a taxonomy row BY NAME (data plan section 6) or an event type BY CODE; 'options' name a choice by LABEL; 'links' point at another row's key. Rules and the allowed names per section: scripts/demo-data/DemoDataLib.ps1 (Get-DemoTableSpecs) and scripts/demo-data/README.md. The loader tags every row it creates (importsequencenumber) and never writes eBilling rows (see extensionPoints).",
+  "$comment": "Demo dataset v2 for scripts/Load-DemoSampleData.ps1. One coherent story: the in-house legal department of Meridian Corp (fictional) runs a patent suit against Pinnacle Industries through outside counsel, renews supplier and licence agreements, answers a privacy audit and an employment dispute, and prepares an acquisition. All names, emails (example.com) and numbers are invented. Content borrowed and condensed from the spaarke-data CLI 'Meridian' scenario (C:\\code_files\\SPAARKE-DATA-CLI, 2026-05). Shape: every row has a stable 'key'; 'fields' are literal columns; 'dates' are day offsets from the load day; 'reference' names a taxonomy row BY NAME (data plan section 6) or an event type BY CODE; 'options' name a choice by LABEL; 'links' point at another row's key. Rules and the allowed names per section: scripts/demo-data/DemoDataLib.ps1 (Get-DemoTableSpecs) and scripts/demo-data/README.md. The loader tags every row it creates (importsequencenumber). 'budgets' are ordinary tagged rows; the invoices in 'billing' are never written by the loader: -Billing submits them through the product's own invoice intake (see extensionPoints.ebilling).",
   "datasetName": "spaarke-demo-legal-department",
-  "datasetVersion": "2.1.0",
+  "datasetVersion": "2.2.0",
   "extensionPoints": {
-    "ebilling": "OUT of v2 (owner decision F, 2026-11-25): invoices, budgets and billing events need the UTBMS billing codes and code sets first (data plan D5). To add them, append sections 'budgets', 'invoices' and 'billingEvents' after 'matters', add their specs to Get-DemoTableSpecs (create order: budgets, invoices, billingEvents) and their tables to the reset order, and borrow shapes from C:\\code_files\\SPAARKE-DATA-CLI\\output\\scenario-1-meridian\\{budgets,invoices,billing-events}.json. Invoice-family rows are written only by the BFF's InvoiceSubmissionPersister on a real stamp (write-path I-20/I-24), so a loader that writes them directly needs an owner decision first.",
+    "ebilling": "W5 (demo environment plan, owner decision 3): 'budgets' (sprk_budget, one per matter with outside counsel; two matters deliberately have none) are tagged rows a load writes like any other section. 'billing.invoices' are submitted by Load-DemoSampleData.ps1 -Billing through POST /api/finance/{matters|projects}/{id}/invoice-submissions as the operator; the BFF's submission job alone writes the invoice family (write-path I-20/I-24). Billing rules (a published billing Procedure) are not part of the dataset: the BFF creates rules only through its AI drafting job (follow-up).",
     "documentFiles": "A load writes document rows as metadata only. Every document names its content in 'file' (Markdown under scripts/demo-data/documents/); Load-DemoSampleData.ps1 -Files turns it into a .docx and attaches it through the stamp's BFF with the operator's own user token (scripts/demo-data/README.md, 'Documents and files')."
   },
 
@@ -587,6 +587,160 @@
     }
   ],
 
+  "budgets": [
+    {
+      "key": "bg-pinnacle",
+      "fields": {
+        "sprk_name": "Litigation budget - Meridian v. Pinnacle",
+        "sprk_totalbudget": 850000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-335d",
+        "sprk_budgetenddate": "+30d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-pinnacle"
+      }
+    },
+    {
+      "key": "bg-contoso",
+      "fields": {
+        "sprk_name": "Outside counsel budget - Contoso supply renewal",
+        "sprk_totalbudget": 45000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-75d",
+        "sprk_budgetenddate": "+105d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-contoso"
+      }
+    },
+    {
+      "key": "bg-fabrikam",
+      "fields": {
+        "sprk_name": "Outside counsel budget - Fabrikam cross-license",
+        "sprk_totalbudget": 120000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-120d",
+        "sprk_budgetenddate": "+245d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-fabrikam"
+      }
+    },
+    {
+      "key": "bg-northwind",
+      "fields": {
+        "sprk_name": "Outside counsel budget - Northwind DPA",
+        "sprk_totalbudget": 30000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-45d",
+        "sprk_budgetenddate": "+135d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-northwind"
+      }
+    },
+    {
+      "key": "bg-adventure",
+      "fields": {
+        "sprk_name": "Litigation budget - Adventure Works non-compete",
+        "sprk_totalbudget": 95000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-90d",
+        "sprk_budgetenddate": "+275d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-adventure"
+      }
+    },
+    {
+      "key": "bg-trademark",
+      "fields": {
+        "sprk_name": "Prosecution budget - AutoForge trademarks",
+        "sprk_totalbudget": 18000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-30d",
+        "sprk_budgetenddate": "+335d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-trademark"
+      }
+    },
+    {
+      "key": "bg-atlas",
+      "fields": {
+        "sprk_name": "Transaction budget - Project Atlas",
+        "sprk_totalbudget": 400000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-50d",
+        "sprk_budgetenddate": "+130d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-atlas"
+      }
+    },
+    {
+      "key": "bg-financing",
+      "fields": {
+        "sprk_name": "Outside counsel budget - financing amendment",
+        "sprk_totalbudget": 25000,
+        "sprk_currency": "USD"
+      },
+      "dates": {
+        "sprk_budgetstartdate": "-20d",
+        "sprk_budgetenddate": "+70d"
+      },
+      "options": {
+        "budgetStatus": "Open",
+        "budgetPeriod": "Annual"
+      },
+      "links": {
+        "matter": "mt-financing"
+      }
+    }
+  ],
   "events": [
     {
       "key": "ev-01",
@@ -1376,5 +1530,637 @@
       "links": { "matter": "mt-insurance" },
       "file": "dc-18.md"
     }
-  ]
+  ],
+  "billing": {
+    "$comment": "W5 (demo environment plan): invoices that arrive through the product's own intake. Load-DemoSampleData.ps1 -Billing renders each one as a PDF (scripts/demo-data/DemoPdf.ps1) and submits it, as the signed-in operator, to POST /api/finance/{matters|projects}/{id}/invoice-submissions; the BFF's submission job reads it and writes the invoice, its lines, findings and signals. The loader never writes sprk_invoice or sprk_billingevent. 'matter' or 'project' and 'firm' are row keys; the firm must be the record's assigned law firm. Dates are day offsets from the run day. 'rates' are per timekeeper (a contact key of the firm). 'printedInvoiceNumber' (optional) is printed on the PDF instead of firmInvoiceNumber, to plant the D-91 number mismatch; 'unknownCode': true marks a line whose code is deliberately in no code set (the preflight then expects it to be missing on the target). 'clientOrganization' is the bill-to party printed on every invoice. 'story' says what the invoice shows in the demo.",
+    "clientOrganization": "org-meridian",
+    "firmAddresses": {
+      "org-baker": [
+        "455 Market Street, Suite 1900",
+        "San Francisco, CA 94105"
+      ],
+      "org-whitfield": [
+        "1200 Avenue of the Americas",
+        "New York, NY 10036"
+      ]
+    },
+    "invoices": [
+      {
+        "key": "inv-ba-pinnacle-1",
+        "matter": "mt-pinnacle",
+        "firm": "org-baker",
+        "firmInvoiceNumber": "BA-260417",
+        "invoiceDate": "-8d",
+        "periodStart": "-38d",
+        "periodEnd": "-9d",
+        "rates": {
+          "ct-torres": 925,
+          "ct-park": 610,
+          "ct-huang": 285
+        },
+        "story": "The month's litigation invoice from Baker & Associates: written discovery and the claim construction brief. Clean; it is the bulk of the Pinnacle matter's pending spend.",
+        "fees": [
+          {
+            "date": "-37d",
+            "timekeeper": "ct-torres",
+            "hours": 1.8,
+            "description": "Review Pinnacle's second set of interrogatories and outline objections strategy",
+            "task": "L120",
+            "activity": "A104"
+          },
+          {
+            "date": "-36d",
+            "timekeeper": "ct-park",
+            "hours": 4.2,
+            "description": "Draft responses and objections to Pinnacle's second set of interrogatories",
+            "task": "L310",
+            "activity": "A103"
+          },
+          {
+            "date": "-35d",
+            "timekeeper": "ct-huang",
+            "hours": 3.0,
+            "description": "Collect engineering source documents for interrogatory responses",
+            "task": "L310",
+            "activity": "A110"
+          },
+          {
+            "date": "-33d",
+            "timekeeper": "ct-park",
+            "hours": 0.8,
+            "description": "Call with Meridian engineering on verification of interrogatory responses",
+            "task": "L310",
+            "activity": "A106"
+          },
+          {
+            "date": "-30d",
+            "timekeeper": "ct-torres",
+            "hours": 1.5,
+            "description": "Revise interrogatory responses; finalize objections",
+            "task": "L310",
+            "activity": "A103"
+          },
+          {
+            "date": "-27d",
+            "timekeeper": "ct-park",
+            "hours": 5.5,
+            "description": "Research claim construction authority on 'adaptive control loop' term",
+            "task": "L250",
+            "activity": "A102"
+          },
+          {
+            "date": "-24d",
+            "timekeeper": "ct-park",
+            "hours": 6.0,
+            "description": "Draft opening claim construction brief",
+            "task": "L250",
+            "activity": "A103"
+          },
+          {
+            "date": "-22d",
+            "timekeeper": "ct-torres",
+            "hours": 3.2,
+            "description": "Revise opening claim construction brief",
+            "task": "L250",
+            "activity": "A103"
+          },
+          {
+            "date": "-20d",
+            "timekeeper": "ct-huang",
+            "hours": 2.5,
+            "description": "Prepare joint claim construction chart and exhibit appendix",
+            "task": "L250",
+            "activity": "A110"
+          },
+          {
+            "date": "-16d",
+            "timekeeper": "ct-torres",
+            "hours": 2.0,
+            "description": "Attend case management conference",
+            "task": "L230",
+            "activity": "A109"
+          },
+          {
+            "date": "-12d",
+            "timekeeper": "ct-park",
+            "hours": 0.6,
+            "description": "Report to S. Chen on claim construction schedule",
+            "task": "L120",
+            "activity": "A106"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-26d",
+            "description": "Online legal research (Westlaw)",
+            "quantity": 1,
+            "unitCost": 318.4,
+            "code": "E106"
+          },
+          {
+            "date": "-16d",
+            "description": "Travel to San Francisco for case management conference",
+            "quantity": 1,
+            "unitCost": 412.75,
+            "code": "E110"
+          },
+          {
+            "date": "-20d",
+            "description": "Copying of claim construction exhibits (1,240 pages)",
+            "quantity": 1240,
+            "unitCost": 0.1,
+            "code": "E101"
+          }
+        ]
+      },
+      {
+        "key": "inv-ba-pinnacle-2",
+        "matter": "mt-pinnacle",
+        "firm": "org-baker",
+        "firmInvoiceNumber": "BA-260452",
+        "invoiceDate": "-2d",
+        "periodStart": "-9d",
+        "periodEnd": "-3d",
+        "rates": {
+          "ct-torres": 925,
+          "ct-park": 610,
+          "ct-huang": 285
+        },
+        "story": "A short supplemental Pinnacle invoice with the entries a billing reviewer looks for: a block-billed day, vague narratives and one paralegal day over 11 hours. The system policy flags what the coding step finds; a published billing Procedure (follow-up) would add its own findings.",
+        "fees": [
+          {
+            "date": "-8d",
+            "timekeeper": "ct-park",
+            "hours": 9.8,
+            "description": "Prepare for and attend deposition of J. Morrison; meet with client; revise exhibit list; review document production; emails with co-counsel",
+            "task": "L330",
+            "activity": "A101"
+          },
+          {
+            "date": "-8d",
+            "timekeeper": "ct-huang",
+            "hours": 6.0,
+            "description": "Prepare deposition exhibits and binders",
+            "task": "L330",
+            "activity": "A110"
+          },
+          {
+            "date": "-8d",
+            "timekeeper": "ct-huang",
+            "hours": 5.5,
+            "description": "Process second document production for review platform",
+            "task": "L320",
+            "activity": "A110"
+          },
+          {
+            "date": "-6d",
+            "timekeeper": "ct-torres",
+            "hours": 0.5,
+            "description": "Attention to file",
+            "task": "L120",
+            "activity": "A104"
+          },
+          {
+            "date": "-5d",
+            "timekeeper": "ct-park",
+            "hours": 2.0,
+            "description": "Review documents",
+            "task": "L320",
+            "activity": "A104"
+          },
+          {
+            "date": "-4d",
+            "timekeeper": "ct-torres",
+            "hours": 0.4,
+            "description": "Confer with M. Park regarding deposition outcome",
+            "task": "L120",
+            "activity": "A105"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-8d",
+            "description": "Court reporter and transcript - Morrison deposition",
+            "quantity": 1,
+            "unitCost": 1865.0,
+            "code": "E115"
+          },
+          {
+            "date": "-8d",
+            "description": "Working lunch during deposition (6 attendees)",
+            "quantity": 1,
+            "unitCost": 486.2,
+            "code": "E111"
+          }
+        ]
+      },
+      {
+        "key": "inv-ba-fabrikam-1",
+        "matter": "mt-fabrikam",
+        "firm": "org-baker",
+        "firmInvoiceNumber": "BA-260433",
+        "printedInvoiceNumber": "BA-260438",
+        "invoiceDate": "-6d",
+        "periodStart": "-36d",
+        "periodEnd": "-7d",
+        "rates": {
+          "ct-torres": 925,
+          "ct-park": 610,
+          "ct-huang": 285
+        },
+        "story": "The number typed at submission (BA-260433) differs from the number printed on the PDF (BA-260438): the D-91 check records a finding and holds the invoice for review.",
+        "fees": [
+          {
+            "date": "-34d",
+            "timekeeper": "ct-torres",
+            "hours": 2.2,
+            "description": "Analyze Fabrikam's proposed cross-license field-of-use limitations",
+            "task": "L120",
+            "activity": "A104"
+          },
+          {
+            "date": "-30d",
+            "timekeeper": "ct-park",
+            "hours": 3.5,
+            "description": "Draft issues list on cross-license royalty-free sublicensing terms",
+            "task": "L120",
+            "activity": "A103"
+          },
+          {
+            "date": "-25d",
+            "timekeeper": "ct-torres",
+            "hours": 1.0,
+            "description": "Negotiation call with Fabrikam outside counsel",
+            "task": "L120",
+            "activity": "A107"
+          },
+          {
+            "date": "-18d",
+            "timekeeper": "ct-park",
+            "hours": 2.8,
+            "description": "Revise cross-license agreement per negotiation call",
+            "task": "L120",
+            "activity": "A103"
+          },
+          {
+            "date": "-11d",
+            "timekeeper": "ct-torres",
+            "hours": 0.7,
+            "description": "Advise S. Chen on remaining open points",
+            "task": "L120",
+            "activity": "A106"
+          }
+        ],
+        "expenses": []
+      },
+      {
+        "key": "inv-ba-trademark-1",
+        "matter": "mt-trademark",
+        "firm": "org-baker",
+        "firmInvoiceNumber": "BA-260441",
+        "invoiceDate": "-5d",
+        "periodStart": "-29d",
+        "periodEnd": "-6d",
+        "rates": {
+          "ct-torres": 925,
+          "ct-park": 610,
+          "ct-huang": 285
+        },
+        "story": "A small, clean trademark prosecution invoice: the contrast case a reviewer approves without comment.",
+        "fees": [
+          {
+            "date": "-28d",
+            "timekeeper": "ct-park",
+            "hours": 1.6,
+            "description": "Review clearance search report for house mark in classes 7 and 42",
+            "task": "TR230",
+            "activity": "A104"
+          },
+          {
+            "date": "-21d",
+            "timekeeper": "ct-park",
+            "hours": 1.2,
+            "description": "Draft clearance opinion memo",
+            "task": "TR230",
+            "activity": "A103"
+          },
+          {
+            "date": "-14d",
+            "timekeeper": "ct-huang",
+            "hours": 0.8,
+            "description": "Prepare USPTO application data and specimens",
+            "task": "TR130",
+            "activity": "A110"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-14d",
+            "description": "USPTO filing fees, two classes",
+            "quantity": 2,
+            "unitCost": 350.0,
+            "code": "E112"
+          }
+        ]
+      },
+      {
+        "key": "inv-wh-contoso-1",
+        "matter": "mt-contoso",
+        "firm": "org-whitfield",
+        "firmInvoiceNumber": "WH-2026-0912",
+        "invoiceDate": "-7d",
+        "periodStart": "-37d",
+        "periodEnd": "-8d",
+        "rates": {
+          "ct-hartman": 780,
+          "ct-voss": 455
+        },
+        "story": "Whitfield Hartman's supply-agreement invoice. One line carries a code that is in no UTBMS code set (P999) and one disbursement has no expense code: the coding step reports both.",
+        "fees": [
+          {
+            "date": "-35d",
+            "timekeeper": "ct-hartman",
+            "hours": 2.5,
+            "description": "Review Contoso supply agreement v3.2 pricing schedule and volume commitments",
+            "task": "P300",
+            "activity": "A104"
+          },
+          {
+            "date": "-31d",
+            "timekeeper": "ct-voss",
+            "hours": 4.0,
+            "description": "Draft redline of supply agreement renewal",
+            "task": "P400",
+            "activity": "A103"
+          },
+          {
+            "date": "-26d",
+            "timekeeper": "ct-hartman",
+            "hours": 1.5,
+            "description": "Negotiation call with Contoso counsel on price adjustment mechanism",
+            "task": "P500",
+            "activity": "A107"
+          },
+          {
+            "date": "-19d",
+            "timekeeper": "ct-voss",
+            "hours": 2.2,
+            "description": "Prepare negotiation summary table",
+            "task": "P999",
+            "unknownCode": true,
+            "activity": "A103"
+          },
+          {
+            "date": "-12d",
+            "timekeeper": "ct-hartman",
+            "hours": 0.9,
+            "description": "Report to M. Webb on agreed terms",
+            "task": "P500",
+            "activity": "A106"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-26d",
+            "description": "Conference call service",
+            "quantity": 1,
+            "unitCost": 42.5
+          }
+        ]
+      },
+      {
+        "key": "inv-wh-adventure-1",
+        "matter": "mt-adventure",
+        "firm": "org-whitfield",
+        "firmInvoiceNumber": "WH-2026-0918",
+        "invoiceDate": "-4d",
+        "periodStart": "-34d",
+        "periodEnd": "-5d",
+        "rates": {
+          "ct-hartman": 780,
+          "ct-voss": 455
+        },
+        "story": "The non-compete dispute: motion practice on the preliminary injunction, with a large meals disbursement.",
+        "fees": [
+          {
+            "date": "-33d",
+            "timekeeper": "ct-hartman",
+            "hours": 2.0,
+            "description": "Review former employee's offer letter and non-compete agreement",
+            "task": "L110",
+            "activity": "A104"
+          },
+          {
+            "date": "-30d",
+            "timekeeper": "ct-voss",
+            "hours": 5.0,
+            "description": "Research enforceability of non-compete under California law",
+            "task": "L220",
+            "activity": "A102"
+          },
+          {
+            "date": "-27d",
+            "timekeeper": "ct-voss",
+            "hours": 6.5,
+            "description": "Draft motion for preliminary injunction",
+            "task": "L220",
+            "activity": "A103"
+          },
+          {
+            "date": "-24d",
+            "timekeeper": "ct-hartman",
+            "hours": 3.0,
+            "description": "Revise motion for preliminary injunction and supporting declaration",
+            "task": "L220",
+            "activity": "A103"
+          },
+          {
+            "date": "-15d",
+            "timekeeper": "ct-hartman",
+            "hours": 2.5,
+            "description": "Attend hearing on preliminary injunction",
+            "task": "L230",
+            "activity": "A109"
+          },
+          {
+            "date": "-14d",
+            "timekeeper": "ct-voss",
+            "hours": 0.8,
+            "description": "Summarize hearing outcome for M. Webb",
+            "task": "L120",
+            "activity": "A106"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-15d",
+            "description": "Team dinner after injunction hearing",
+            "quantity": 1,
+            "unitCost": 612.4,
+            "code": "E111"
+          },
+          {
+            "date": "-27d",
+            "description": "Courier service - filing of motion papers",
+            "quantity": 1,
+            "unitCost": 85.0,
+            "code": "E107"
+          }
+        ]
+      },
+      {
+        "key": "inv-wh-atlas-1",
+        "matter": "mt-atlas",
+        "firm": "org-whitfield",
+        "firmInvoiceNumber": "WH-2026-0921",
+        "invoiceDate": "-3d",
+        "periodStart": "-33d",
+        "periodEnd": "-4d",
+        "rates": {
+          "ct-hartman": 780,
+          "ct-voss": 455
+        },
+        "story": "The acquisition's first diligence invoice: the largest pending amount in the demo, against the Project Atlas budget.",
+        "fees": [
+          {
+            "date": "-32d",
+            "timekeeper": "ct-hartman",
+            "hours": 3.5,
+            "description": "Plan legal due diligence workstreams and request list for Horizon Systems",
+            "task": "P210",
+            "activity": "A101"
+          },
+          {
+            "date": "-29d",
+            "timekeeper": "ct-voss",
+            "hours": 8.0,
+            "description": "Review Horizon Systems material contracts in data room",
+            "task": "P210",
+            "activity": "A104"
+          },
+          {
+            "date": "-28d",
+            "timekeeper": "ct-voss",
+            "hours": 7.5,
+            "description": "Review Horizon Systems customer agreements for change-of-control provisions",
+            "task": "P210",
+            "activity": "A104"
+          },
+          {
+            "date": "-25d",
+            "timekeeper": "ct-voss",
+            "hours": 6.0,
+            "description": "Review Horizon intellectual property assignments and licences",
+            "task": "P260",
+            "activity": "A104"
+          },
+          {
+            "date": "-22d",
+            "timekeeper": "ct-hartman",
+            "hours": 4.0,
+            "description": "Draft due diligence memorandum - key findings",
+            "task": "P300",
+            "activity": "A103"
+          },
+          {
+            "date": "-18d",
+            "timekeeper": "ct-hartman",
+            "hours": 3.0,
+            "description": "Analyze HSR filing requirements and timing",
+            "task": "P270",
+            "activity": "A104"
+          },
+          {
+            "date": "-15d",
+            "timekeeper": "ct-voss",
+            "hours": 7.0,
+            "description": "Draft disclosure schedule comments",
+            "task": "P400",
+            "activity": "A103"
+          },
+          {
+            "date": "-11d",
+            "timekeeper": "ct-hartman",
+            "hours": 2.5,
+            "description": "Negotiate purchase agreement representations with seller's counsel",
+            "task": "P500",
+            "activity": "A107"
+          },
+          {
+            "date": "-7d",
+            "timekeeper": "ct-hartman",
+            "hours": 1.5,
+            "description": "Present diligence findings to S. Chen",
+            "task": "P300",
+            "activity": "A106"
+          }
+        ],
+        "expenses": [
+          {
+            "date": "-29d",
+            "description": "Data room access fee",
+            "quantity": 1,
+            "unitCost": 950.0,
+            "code": "E106"
+          },
+          {
+            "date": "-11d",
+            "description": "Travel to Horizon Systems headquarters (Austin)",
+            "quantity": 1,
+            "unitCost": 1384.6,
+            "code": "E110"
+          }
+        ]
+      },
+      {
+        "key": "inv-wh-northwind-1",
+        "matter": "mt-northwind",
+        "firm": "org-whitfield",
+        "firmInvoiceNumber": "WH-2026-0905",
+        "invoiceDate": "-10d",
+        "periodStart": "-40d",
+        "periodEnd": "-11d",
+        "rates": {
+          "ct-hartman": 780,
+          "ct-voss": 455
+        },
+        "story": "Privacy counseling on the Northwind data processing agreement, coded with the UTBMS Counseling set.",
+        "fees": [
+          {
+            "date": "-39d",
+            "timekeeper": "ct-voss",
+            "hours": 2.0,
+            "description": "Gather Northwind processing activity records and sub-processor list",
+            "task": "C100",
+            "activity": "A104"
+          },
+          {
+            "date": "-35d",
+            "timekeeper": "ct-voss",
+            "hours": 3.0,
+            "description": "Research GDPR Article 28 and CCPA service provider requirements",
+            "task": "C200",
+            "activity": "A102"
+          },
+          {
+            "date": "-28d",
+            "timekeeper": "ct-hartman",
+            "hours": 2.4,
+            "description": "Draft data processing agreement and standard contractual clauses",
+            "task": "C300",
+            "activity": "A103"
+          },
+          {
+            "date": "-20d",
+            "timekeeper": "ct-hartman",
+            "hours": 1.2,
+            "description": "Call with Northwind privacy officer on audit rights",
+            "task": "C400",
+            "activity": "A108"
+          }
+        ],
+        "expenses": []
+      }
+    ]
+  }
 }

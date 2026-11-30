@@ -40,6 +40,7 @@ function Get-DemoTableSpecs {
       Links      - friendly name -> lookup column + the dataset section the target row lives in.
       Required   - friendly names every row must give (Reference, Options or Links).
       Regarding  - links that file the row under a matter or project; the row then also gets the regarding stamp columns.
+      OneParent  - (optional) links of which a row must give exactly one (a budget is under a matter or a project, not both).
     #>
     $regardingStamp = @{ RecordType = 'sprk_regardingrecordtype'; Id = 'sprk_regardingrecordid'; Name = 'sprk_regardingrecordname'; Number = 'sprk_regardingrecordnumber' }
     return @(
@@ -92,6 +93,25 @@ function Get-DemoTableSpecs {
                 assignedToInternal = @{ Column = 'sprk_assignedtointernal'; Section = 'contacts' }
             }
             Required = @('projectType'); Regarding = @()
+        }
+        @{
+            # W5: a budget per matter (sprk_budget). An ordinary tagged row, like an event: the table carries no server-side rule a
+            # direct create skips (CoreAncestorResolver lists it as an intermediate with no stamp; its number is Dataverse's own
+            # autonumber, never written here). The BFF's child-record create refuses importsequencenumber, so a budget made there
+            # could not be tagged, reset or redated. See scripts/demo-data/README.md "eBilling".
+            Section = 'budgets'; Logical = 'sprk_budget'; EntitySet = 'sprk_budgets'; IdColumn = 'sprk_budgetid'
+            NaturalKey = 'sprk_name'; DisplayName = 'sprk_name'; DisplayNumber = $null
+            Fields = @('sprk_name', 'sprk_totalbudget', 'sprk_currency'); Dates = @('sprk_budgetstartdate', 'sprk_budgetenddate')
+            Reference = @{}
+            Options = @{
+                budgetStatus = @{ Column = 'sprk_budgetstatus' }
+                budgetPeriod = @{ Column = 'sprk_budgetperiod' }
+            }
+            Links = @{
+                matter  = @{ Column = 'sprk_matter'; Section = 'matters' }
+                project = @{ Column = 'sprk_project'; Section = 'projects' }
+            }
+            Required = @('budgetStatus'); Regarding = @(); OneParent = @('matter', 'project')
         }
         @{
             Section = 'events'; Logical = 'sprk_event'; EntitySet = 'sprk_events'; IdColumn = 'sprk_eventid'
@@ -436,6 +456,10 @@ function Test-DemoDataset {
                 if (-not $sectionKeys[$target.Section].ContainsKey("$($links[$name])")) { $errors.Add("$where : links.$name '$($links[$name])' is not a row key in section '$($target.Section)'.") }
                 if ($target.Contains('Regarding')) { $regardingCount++ }
             }
+            if ($spec.Contains('OneParent')) {
+                $parents = @($spec.OneParent | Where-Object { $links.Contains($_) })
+                if ($parents.Count -ne 1) { $errors.Add("$where : must name exactly one of links.$($spec.OneParent -join ' / links.'); it names $($parents.Count).") }
+            }
             if ($spec.Regarding -is [hashtable] -and $spec.Regarding.Count -gt 0 -and $regardingCount -ne 1) {
                 $errors.Add("$where : must be filed under exactly one matter or project (links.regardingMatter or links.regardingProject); it has $regardingCount.")
             }
@@ -456,6 +480,7 @@ function Test-DemoDataset {
         }
     }
     foreach ($e in @(Test-DemoPersonas -Dataset $Dataset)) { $errors.Add($e) }
+    foreach ($e in @(Test-DemoBilling -Dataset $Dataset)) { $errors.Add($e) }
     return $errors.ToArray()
 }
 
@@ -1582,5 +1607,454 @@ function Invoke-DemoPersonas {
             catch { $counts.Errors++; $null = & $Say "  ERROR    assign $($item.Section) '$($item.Name)': $($_.Exception.Message)" 'Red' }
         }
     }
+    return $counts
+}
+
+# --- eBilling (-Billing, demo environment plan W5) -----------------------------------------------------------------------
+#
+# Budgets are an ordinary tagged section (Get-DemoTableSpecs 'budgets'). Invoices are NOT rows the loader writes: the dataset's
+# billing.invoices are rendered as PDFs (DemoPdf.ps1) and submitted, as the operator, to the product's own intake
+# (POST /api/finance/{matters|projects}/{id}/invoice-submissions; DemoBffClient.ps1). The BFF's submission job reads each PDF
+# and alone writes the invoice, its lines, the findings and the signals. These functions decide WHAT to submit and run the
+# submissions through callbacks; they make no call themselves.
+#
+# What a re-run does: a submission already made for the same record, firm and firm invoice number is never made again
+# (Accepted = Done, Received/Processing = Pending, Rejected/Failed = reported and left alone). The intake has no delete, so a
+# reset keeps the invoices (scripts/demo-data/README.md, "eBilling").
+
+function Get-DemoBillingPatterns {
+    <# The shapes the dataset's invoice values must have. #>
+    return @{
+        InvoiceNumber = '^[A-Za-z0-9][A-Za-z0-9./_-]{0,39}$'
+        Code          = '^[A-Za-z0-9]{2,10}$'
+    }
+}
+
+function Get-DemoInvoiceParent {
+    <# An invoice's record: @{ Section; Key; Entity } for its 'matter' or 'project', or @{ Problem }. Exactly one of the two. #>
+    param([Parameter(Mandatory)]$Invoice)
+    $m = if ($Invoice.PSObject.Properties['matter']) { "$($Invoice.matter)" } else { '' }
+    $p = if ($Invoice.PSObject.Properties['project']) { "$($Invoice.project)" } else { '' }
+    if ($m -and $p) { return @{ Problem = 'names both a matter and a project' } }
+    if ($m) { return @{ Section = 'matters'; Key = $m; Entity = 'sprk_matter' } }
+    if ($p) { return @{ Section = 'projects'; Key = $p; Entity = 'sprk_project' } }
+    return @{ Problem = 'names neither a matter nor a project' }
+}
+
+function ConvertTo-DemoDecimal {
+    <# A dataset number as [decimal] (invariant culture), or $null when it is not a number. #>
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $d = [decimal]0
+    $styles = [System.Globalization.NumberStyles]::Float
+    if ([decimal]::TryParse("$Value", $styles, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
+    return $null
+}
+
+function Test-DemoBilling {
+    <#
+      Validates the dataset's 'billing' section against the rest of the dataset. Returns error strings (empty = valid). The
+      section is optional for a load (no 'billing' = nothing to check); -Billing refuses a dataset without it.
+    #>
+    param([Parameter(Mandatory)]$Dataset)
+    $errors = New-Object System.Collections.Generic.List[string]
+    $billingProp = $Dataset.PSObject.Properties['billing']
+    if (-not $billingProp -or $null -eq $billingProp.Value) { return $errors.ToArray() }
+    $billing = $billingProp.Value
+    $pat = Get-DemoBillingPatterns
+    $orgs = @{}; foreach ($o in @($Dataset.organizations)) { if ($o) { $orgs["$($o.key)"] = $o } }
+    $contacts = @{}; foreach ($c in @($Dataset.contacts)) { if ($c) { $contacts["$($c.key)"] = $c } }
+    $rows = @{ matters = @{}; projects = @{} }
+    foreach ($s in 'matters', 'projects') { foreach ($r in @($Dataset.$s)) { if ($r) { $rows[$s]["$($r.key)"] = $r } } }
+    $dayOf = {
+        param($where, $name, $value)
+        try {
+            $o = ConvertFrom-DemoDateOffset -Offset "$value"
+            if ($o.HasTime) { $errors.Add("$where : $name '$value' must be a whole day ('-12d'), not a time."); return $null }
+            return $o.Days
+        }
+        catch { $errors.Add("$where : $name - $($_.Exception.Message)"); return $null }
+    }
+
+    $client = if ($billing.PSObject.Properties['clientOrganization']) { "$($billing.clientOrganization)" } else { '' }
+    if (-not $client -or -not $orgs.ContainsKey($client)) { $errors.Add("billing: clientOrganization '$client' is not an organization key.") }
+    $addressProp = $billing.PSObject.Properties['firmAddresses']
+    $addresses = @{}
+    if ($addressProp -and $addressProp.Value) {
+        foreach ($a in $addressProp.Value.PSObject.Properties) {
+            if (-not $orgs.ContainsKey($a.Name)) { $errors.Add("billing.firmAddresses: '$($a.Name)' is not an organization key.") }
+            $lines = @($a.Value | Where-Object { "$_".Trim() })
+            if ($lines.Count -eq 0) { $errors.Add("billing.firmAddresses: '$($a.Name)' has no address lines.") }
+            $addresses[$a.Name] = $lines
+        }
+    }
+    $invoices = @($billing.invoices | Where-Object { $null -ne $_ })
+    if ($invoices.Count -eq 0) { $errors.Add('billing: invoices is missing or empty.') }
+
+    $keys = @{}
+    $numbers = @{}
+    foreach ($inv in $invoices) {
+        $key = "$($inv.key)"
+        if (-not $key) { $errors.Add('billing.invoices: an invoice has no key.'); continue }
+        $where = "billing.invoices/$key"
+        if ($keys.ContainsKey($key)) { $errors.Add("$where : duplicate key."); continue }
+        $keys[$key] = $true
+        if (-not "$($inv.story)".Trim()) { $errors.Add("$where : 'story' (what the invoice shows in the demo) is missing.") }
+
+        $parent = Get-DemoInvoiceParent $inv
+        $parentRow = $null
+        if ($parent.Problem) { $errors.Add("$where : $($parent.Problem); give exactly one of 'matter' or 'project'.") }
+        elseif (-not $rows[$parent.Section].ContainsKey($parent.Key)) { $errors.Add("$where : '$($parent.Key)' is not a row key in section '$($parent.Section)'.") }
+        else { $parentRow = $rows[$parent.Section][$parent.Key] }
+
+        $firm = "$($inv.firm)"
+        $firmOk = $orgs.ContainsKey($firm)
+        if (-not $firmOk) { $errors.Add("$where : firm '$firm' is not an organization key.") }
+        else {
+            if ("$((Get-DemoRowProperty $orgs[$firm] 'reference')['organizationType'])" -ne 'Law Firm') { $errors.Add("$where : firm '$firm' is not a Law Firm organization.") }
+            if (-not $addresses.ContainsKey($firm)) { $errors.Add("$where : billing.firmAddresses has no address for firm '$firm' (printed on the invoice).") }
+        }
+        if ($parentRow -and $firmOk) {
+            # The intake refuses a firm that is not one of the record's assigned law firms (firm_not_linked).
+            $links = Get-DemoRowProperty $parentRow 'links'
+            if ($firm -notin @("$($links['assignedLawFirm1'])", "$($links['assignedLawFirm2'])")) {
+                $errors.Add("$where : firm '$firm' is not an assigned law firm (links.assignedLawFirm1/2) of '$($parent.Key)'; the intake refuses a firm the record does not name.")
+            }
+        }
+
+        $hasNumber = $inv.PSObject.Properties['firmInvoiceNumber'] -and "$($inv.firmInvoiceNumber)"
+        if (-not $hasNumber) { $errors.Add("$where : firmInvoiceNumber is missing.") }
+        elseif ("$($inv.firmInvoiceNumber)" -notmatch $pat.InvoiceNumber) { $errors.Add("$where : firmInvoiceNumber '$($inv.firmInvoiceNumber)' must be 1-40 letters, digits, '.', '/', '_' or '-'.") }
+        if ($inv.PSObject.Properties['printedInvoiceNumber']) {
+            $printed = "$($inv.printedInvoiceNumber)"
+            if ($printed -notmatch $pat.InvoiceNumber) { $errors.Add("$where : printedInvoiceNumber '$printed' must be 1-40 letters, digits, '.', '/', '_' or '-'.") }
+            elseif ($printed -eq "$($inv.firmInvoiceNumber)") { $errors.Add("$where : printedInvoiceNumber equals firmInvoiceNumber; leave it out (it exists to plant a mismatch).") }
+        }
+        if ($hasNumber) {
+            $nk = "$firm|$("$($inv.firmInvoiceNumber)".ToLowerInvariant())"
+            if ($numbers.ContainsKey($nk)) { $errors.Add("$where : firm invoice number '$($inv.firmInvoiceNumber)' is used twice for firm '$firm' (also $($numbers[$nk])).") } else { $numbers[$nk] = $key }
+        }
+
+        $invDay = & $dayOf $where 'invoiceDate' $inv.invoiceDate
+        $from = & $dayOf $where 'periodStart' $inv.periodStart
+        $to = & $dayOf $where 'periodEnd' $inv.periodEnd
+        if ($null -ne $invDay -and $invDay -gt 0) { $errors.Add("$where : invoiceDate '$($inv.invoiceDate)' is in the future.") }
+        if ($null -ne $from -and $null -ne $to -and $from -gt $to) { $errors.Add("$where : periodStart is after periodEnd.") }
+        if ($null -ne $to -and $null -ne $invDay -and $to -gt $invDay) { $errors.Add("$where : periodEnd is after invoiceDate.") }
+
+        $rates = @{}
+        $rp = $inv.PSObject.Properties['rates']
+        if (-not $rp -or $null -eq $rp.Value) { $errors.Add("$where : rates is missing.") }
+        else {
+            foreach ($r in $rp.Value.PSObject.Properties) {
+                if (-not $contacts.ContainsKey($r.Name)) { $errors.Add("$where : rates names '$($r.Name)', which is not a contact key."); continue }
+                if ("$((Get-DemoRowProperty $contacts[$r.Name] 'links')['organization'])" -ne $firm) { $errors.Add("$where : timekeeper '$($r.Name)' is not a contact of firm '$firm'.") }
+                $rate = ConvertTo-DemoDecimal $r.Value
+                if ($null -eq $rate -or $rate -le 0) { $errors.Add("$where : rate of '$($r.Name)' must be a positive number.") }
+                $rates[$r.Name] = $rate
+            }
+        }
+
+        $fees = @($inv.fees | Where-Object { $null -ne $_ })
+        $expenses = @($inv.expenses | Where-Object { $null -ne $_ })
+        if ($fees.Count -eq 0) { $errors.Add("$where : fees is missing or empty (an invoice has at least one time entry).") }
+        if ($fees.Count + $expenses.Count -gt 200) { $errors.Add("$where : more than 200 lines.") }
+        $i = 0
+        foreach ($f in $fees) {
+            $i++
+            $lw = "$where fees[$i]"
+            $d = & $dayOf $lw 'date' $f.date
+            if ($null -ne $d -and $null -ne $from -and $null -ne $to -and ($d -lt $from -or $d -gt $to)) { $errors.Add("$lw : date '$($f.date)' is outside the billing period.") }
+            if (-not $rates.ContainsKey("$($f.timekeeper)")) { $errors.Add("$lw : timekeeper '$($f.timekeeper)' has no rate in this invoice's rates.") }
+            $h = ConvertTo-DemoDecimal $f.hours
+            if ($null -eq $h -or $h -le 0 -or $h -gt 24 -or [math]::Round($h, 2) -ne $h) { $errors.Add("$lw : hours '$($f.hours)' must be more than 0 and at most 24, with at most two decimals.") }
+            if (-not "$($f.description)".Trim()) { $errors.Add("$lw : description is missing.") }
+            foreach ($c in 'task', 'activity') { if ($f.PSObject.Properties[$c] -and "$($f.$c)" -notmatch $pat.Code) { $errors.Add("$lw : $c code '$($f.$c)' is not a code.") } }
+            if ($f.PSObject.Properties['unknownCode'] -and $f.unknownCode -and -not $f.PSObject.Properties['task']) { $errors.Add("$lw : unknownCode is set but the line has no task code.") }
+        }
+        $i = 0
+        foreach ($e in $expenses) {
+            $i++
+            $lw = "$where expenses[$i]"
+            $d = & $dayOf $lw 'date' $e.date
+            if ($null -ne $d -and $null -ne $from -and $null -ne $to -and ($d -lt $from -or $d -gt $to)) { $errors.Add("$lw : date '$($e.date)' is outside the billing period.") }
+            if (-not "$($e.description)".Trim()) { $errors.Add("$lw : description is missing.") }
+            foreach ($n in 'quantity', 'unitCost') {
+                $v = ConvertTo-DemoDecimal $e.$n
+                if ($null -eq $v -or $v -le 0) { $errors.Add("$lw : $n must be a positive number.") }
+            }
+            if ($e.PSObject.Properties['code'] -and "$($e.code)" -notmatch $pat.Code) { $errors.Add("$lw : code '$($e.code)' is not a code.") }
+        }
+    }
+    return $errors.ToArray()
+}
+
+function Get-DemoBillingCodeUse {
+    <#
+      Every billing code the invoices print, with whether the dataset plants it as unknown (a fee line's 'unknownCode' marks its
+      TASK code; its activity code is an ordinary one). Returns @{ Code; Unknown } per distinct code; Unknown is $null when a code
+      is planted as unknown on one line and used as an ordinary code on another (a dataset error the preflight reports).
+    #>
+    param([Parameter(Mandatory)]$Dataset)
+    $seen = [ordered]@{}
+    $note = {
+        param([string]$code, [bool]$unknown)
+        if (-not $seen.Contains($code)) { $seen[$code] = $unknown }
+        elseif ($null -ne $seen[$code] -and $seen[$code] -ne $unknown) { $seen[$code] = $null }
+    }
+    foreach ($inv in @($Dataset.billing.invoices | Where-Object { $null -ne $_ })) {
+        foreach ($f in @($inv.fees | Where-Object { $null -ne $_ })) {
+            $unknown = [bool]($f.PSObject.Properties['unknownCode'] -and $f.unknownCode)
+            if ($f.PSObject.Properties['task']) { & $note "$($f.task)" $unknown }
+            if ($f.PSObject.Properties['activity']) { & $note "$($f.activity)" $false }
+        }
+        foreach ($e in @($inv.expenses | Where-Object { $null -ne $_ })) {
+            if ($e.PSObject.Properties['code']) { & $note "$($e.code)" $false }
+        }
+    }
+    return @($seen.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Code = $_.Key; Unknown = $_.Value } })
+}
+
+function Test-DemoBillingCodes {
+    <#
+      Preflight of the invoice codes against the target's active billing codes (sprk_billingcode.sprk_code). Returns problem
+      strings: an ordinary code the target lacks (UTBMS not seeded, or a dataset typo), a planted unknown code the target HAS (the
+      demo would not show the coding finding it is there for), and a code used both ways.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Use, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$TargetCodes)
+    $have = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in $TargetCodes) { if ("$c") { $null = $have.Add("$c".Trim()) } }
+    $problems = New-Object System.Collections.Generic.List[string]
+    if ($have.Count -eq 0) { $problems.Add('The target has no active billing codes (sprk_billingcode). Seed the UTBMS codes first.'); return $problems.ToArray() }
+    foreach ($u in $Use) {
+        if ($null -eq $u.Unknown) { $problems.Add("Code '$($u.Code)' is marked unknownCode on one line and used as an ordinary code on another.") }
+        elseif ($u.Unknown -and $have.Contains($u.Code)) { $problems.Add("Code '$($u.Code)' is marked unknownCode (a planted coding finding) but the target has it.") }
+        elseif (-not $u.Unknown -and -not $have.Contains($u.Code)) { $problems.Add("Billing code '$($u.Code)' is not an active sprk_billingcode on the target.") }
+    }
+    return $problems.ToArray()
+}
+
+function ConvertTo-DemoInvoiceFileName {
+    <# The PDF's file name: the firm invoice number with anything but letters, digits, '.', '_' and '-' replaced. #>
+    param([Parameter(Mandatory)][string]$Number)
+    return ([regex]::Replace($Number, '[^A-Za-z0-9._-]', '-')) + '.pdf'
+}
+
+function Get-DemoInvoiceDocument {
+    <#
+      One dataset invoice resolved into what ConvertTo-DemoInvoicePdf prints: names from the dataset, dates from -Today, amounts
+      computed (hours x rate, quantity x unit cost, rounded to cents) and the totals. Pure. Run Test-DemoBilling first.
+    #>
+    param([Parameter(Mandatory)]$Invoice, [Parameter(Mandatory)]$Dataset, [Parameter(Mandatory)][datetime]$Today)
+    $orgs = @{}; foreach ($o in @($Dataset.organizations)) { $orgs["$($o.key)"] = $o }
+    $contacts = @{}; foreach ($c in @($Dataset.contacts)) { $contacts["$($c.key)"] = $c }
+    $parent = Get-DemoInvoiceParent $Invoice
+    $parentRow = @($Dataset.($parent.Section) | Where-Object { "$($_.key)" -eq $parent.Key })[0]
+    $pf = Get-DemoRowProperty $parentRow 'fields'
+    $day = { param($o) $Today.Date.AddDays((ConvertFrom-DemoDateOffset -Offset "$o").Days) }
+    $money = { param([decimal]$v) [math]::Round($v, 2, [MidpointRounding]::AwayFromZero) }
+    $fees = @(foreach ($f in @($Invoice.fees | Where-Object { $null -ne $_ })) {
+            $tk = Get-DemoRowProperty $contacts["$($f.timekeeper)"] 'fields'
+            $rate = ConvertTo-DemoDecimal $Invoice.rates.("$($f.timekeeper)")
+            $hours = ConvertTo-DemoDecimal $f.hours
+            $codes = @(@($(if ($f.PSObject.Properties['task']) { "$($f.task)" }), $(if ($f.PSObject.Properties['activity']) { "$($f.activity)" })) | Where-Object { $_ })
+            [pscustomobject]@{
+                Date = (& $day $f.date); Timekeeper = "$($tk['firstname']) $($tk['lastname'])"; Code = ($codes -join '/')
+                Description = "$($f.description)"; Hours = $hours; Rate = $rate; Amount = (& $money ($hours * $rate))
+            }
+        })
+    $expenses = @(foreach ($e in @($Invoice.expenses | Where-Object { $null -ne $_ })) {
+            $q = ConvertTo-DemoDecimal $e.quantity
+            $u = ConvertTo-DemoDecimal $e.unitCost
+            [pscustomobject]@{
+                Date = (& $day $e.date); Code = $(if ($e.PSObject.Properties['code']) { "$($e.code)" } else { '' }); Description = "$($e.description)"
+                Quantity = $q; UnitCost = $u; Amount = (& $money ($q * $u))
+            }
+        })
+    $feesTotal = [decimal]0; foreach ($f in $fees) { $feesTotal += $f.Amount }
+    $expTotal = [decimal]0; foreach ($e in $expenses) { $expTotal += $e.Amount }
+    $printed = if ($Invoice.PSObject.Properties['printedInvoiceNumber']) { "$($Invoice.printedInvoiceNumber)" } else { "$($Invoice.firmInvoiceNumber)" }
+    $isMatter = $parent.Section -eq 'matters'
+    return [pscustomobject]@{
+        FirmName            = "$((Get-DemoRowProperty $orgs["$($Invoice.firm)"] 'fields')['sprk_organizationname'])"
+        FirmAddress         = @($Dataset.billing.firmAddresses.("$($Invoice.firm)"))
+        InvoiceNumber       = $printed
+        InvoiceDate         = (& $day $Invoice.invoiceDate)
+        PeriodStart         = (& $day $Invoice.periodStart)
+        PeriodEnd           = (& $day $Invoice.periodEnd)
+        ClientName          = "$((Get-DemoRowProperty $orgs["$($Dataset.billing.clientOrganization)"] 'fields')['sprk_organizationname'])"
+        MatterName          = "$($pf[$(if ($isMatter) { 'sprk_mattername' } else { 'sprk_projectname' })])"
+        FirmMatterReference = "$($pf[$(if ($isMatter) { 'sprk_matternumber' } else { 'sprk_projectnumber' })])"
+        Fees                = $fees
+        Expenses            = $expenses
+        FeesTotal           = $feesTotal
+        ExpensesTotal       = $expTotal
+        TotalDue            = $feesTotal + $expTotal
+    }
+}
+
+function Get-DemoSubmissionStatusName {
+    <# sprk_invoicesubmission.sprk_processingstatus value -> name. Unknown -> $null. #>
+    param($Value)
+    switch ("$Value") { '100000000' { 'Received' } '100000001' { 'Processing' } '100000002' { 'Accepted' } '100000003' { 'Rejected' } '100000004' { 'Failed' } default { $null } }
+}
+
+function Get-DemoInvoicePlan {
+    <#
+      One plan item per dataset invoice:
+        @{ Key; FirmInvoiceNumber; ParentEntity; ParentId; ParentName; FirmKey; FirmId; FileName; Action; Reason; SubmissionId; TrackingNumber; Status }
+        Action 'Submit'  - render the PDF and submit it.
+               'Done'    - a submission for this record, firm and number was Accepted (the invoice exists).
+               'Pending' - one is Received or Processing (the job has not finished; nothing is sent again).
+               'Skip'    - nothing is done; Reason says why (no tagged record or firm, the firm is not on the record, an earlier
+                           submission ended Rejected or Failed).
+      -Parents      'matters|<key>' / 'projects|<key>' -> @{ Id; Name; Firm1; Firm2 } for the TAGGED rows found on the target.
+      -Firms        organization key -> the tagged organization's id.
+      -Submissions  sprk_invoicesubmission rows (sprk_firminvoicenumber, _sprk_vendororg_value, sprk_regardingrecordid,
+                    sprk_processingstatus, sprk_trackingnumber, sprk_invoicesubmissionid), whoever made them.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Invoices,
+        [Parameter(Mandatory)][hashtable]$Parents,
+        [Parameter(Mandatory)][hashtable]$Firms,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Submissions
+    )
+    $norm = { param($v) "$v".Trim().Trim('{', '}').ToLowerInvariant() }
+    $plan = New-Object System.Collections.Generic.List[object]
+    foreach ($inv in $Invoices) {
+        $parent = Get-DemoInvoiceParent $inv
+        $item = [ordered]@{
+            Key = "$($inv.key)"; FirmInvoiceNumber = "$($inv.firmInvoiceNumber)"; ParentEntity = $parent.Entity; ParentId = $null; ParentName = $null
+            FirmKey = "$($inv.firm)"; FirmId = $null; FileName = (ConvertTo-DemoInvoiceFileName "$($inv.firmInvoiceNumber)"); Action = 'Skip'; Reason = $null
+            SubmissionId = $null; TrackingNumber = $null; Status = $null
+        }
+        $plan.Add($item)
+        if ($parent.Problem) { $item.Reason = $parent.Problem; continue }
+        $p = $Parents["$($parent.Section)|$($parent.Key)"]
+        if (-not $p) { $item.Reason = "no tagged row for $($parent.Section) '$($parent.Key)' on the target (run the load first)"; continue }
+        $item.ParentId = & $norm $p.Id
+        $item.ParentName = "$($p.Name)"
+        $firmId = $Firms["$($inv.firm)"]
+        if (-not $firmId) { $item.Reason = "no tagged organization '$($inv.firm)' on the target (run the load first)"; continue }
+        $item.FirmId = & $norm $firmId
+        if ($item.FirmId -notin @((& $norm $p.Firm1), (& $norm $p.Firm2))) {
+            $item.Reason = 'the firm is not an assigned law firm of the record on the target (it was changed); the intake would refuse it'
+            continue
+        }
+        $mine = @($Submissions | Where-Object {
+                (& $norm $_.sprk_firminvoicenumber) -eq $item.FirmInvoiceNumber.ToLowerInvariant() -and
+                (& $norm $_._sprk_vendororg_value) -eq $item.FirmId -and
+                (& $norm $_.sprk_regardingrecordid) -eq $item.ParentId
+            })
+        if ($mine.Count -eq 0) { $item.Action = 'Submit'; continue }
+        $pick = $null
+        foreach ($want in 'Accepted', 'Processing', 'Received', 'Rejected', 'Failed') {
+            $pick = @($mine | Where-Object { (Get-DemoSubmissionStatusName $_.sprk_processingstatus) -eq $want }) | Select-Object -First 1
+            if ($pick) { break }
+        }
+        if (-not $pick) { $pick = $mine[0] }
+        $item.SubmissionId = "$($pick.sprk_invoicesubmissionid)"
+        $item.TrackingNumber = "$($pick.sprk_trackingnumber)"
+        $item.Status = Get-DemoSubmissionStatusName $pick.sprk_processingstatus
+        switch ($item.Status) {
+            'Accepted' { $item.Action = 'Done' }
+            'Processing' { $item.Action = 'Pending' }
+            'Received' { $item.Action = 'Pending' }
+            'Rejected' { $item.Reason = "an earlier submission ($($item.TrackingNumber)) was rejected; look at it in the Console (it is not submitted again)" }
+            'Failed' { $item.Reason = "an earlier submission ($($item.TrackingNumber)) failed; look at it in the Console (it is not submitted again)" }
+            default { $item.Reason = "an earlier submission ($($item.TrackingNumber)) has a status this script does not know ($($pick.sprk_processingstatus))" }
+        }
+    }
+    return @($plan | ForEach-Object { [pscustomobject]$_ })
+}
+
+function Test-DemoSubmissionStop {
+    <#
+      Whether a refused submission means the NEXT ones cannot succeed either, so the run stops instead of sending each: the
+      sign-in is not accepted (401), the route is missing (404 without a product error code: a BFF older than the eBilling
+      intake), or the stamp is not set up for eBilling (ebilling.disabled, storage_not_configured, reader_not_configured).
+      Returns the reason, or $null.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Message, $Status)
+    if ($Message -match 'ebilling\.disabled') { return 'eBilling is turned off on this BFF (Ebilling:Enabled)' }
+    if ($Message -match 'storage_not_configured') { return 'the invoice file store is not configured on this BFF' }
+    if ($Message -match 'reader_not_configured') { return 'the invoice reader (Content Understanding analyzer) is not configured on this BFF' }
+    if ("$Status" -eq '401') { return 'the BFF does not accept the sign-in' }
+    if ("$Status" -eq '404' -and $Message -notmatch '\[[A-Za-z0-9._/-]+\]$') { return 'the BFF has no invoice submission route (it is older than the eBilling intake)' }
+    return $null
+}
+
+function Invoke-DemoInvoiceSubmissions {
+    <#
+      Runs the 'Submit' items of a Get-DemoInvoicePlan through callbacks (the tests drive the same code with fakes). Per item,
+      only after -Approve said yes: -Submit (render + POST; returns the 202 body: submissionId, trackingNumber, warning). A refusal
+      that means the stamp cannot take any invoice (Test-DemoSubmissionStop) ends the run: the rest are counted NotRun.
+      Then, when -WaitSeconds > 0, it polls -Status (the submission's view: status, outcomeReasonCode) every -PollSeconds via
+      -Sleep until each is Accepted, Rejected or Failed, or the time is up (still Received/Processing = Pending).
+      -Connect runs once, before the first approval. Returns @{ Submitted; Accepted; Rejected; Pending; Planned; NotRun; Errors }.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Connect,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Submit,
+        [Parameter(Mandatory)][scriptblock]$Status,
+        [scriptblock]$Sleep = { param($Seconds) Start-Sleep -Seconds $Seconds },
+        [int]$WaitSeconds = 0,
+        [int]$PollSeconds = 15,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Submitted = 0; Accepted = 0; Rejected = 0; Pending = 0; Planned = 0; NotRun = 0; Errors = 0 }
+    $todo = @($Items | Where-Object { $_.Action -eq 'Submit' })
+    if ($todo.Count -eq 0) { return $counts }
+    $null = & $Connect
+    $sent = New-Object System.Collections.Generic.List[object]
+    $stop = $null
+    foreach ($item in $todo) {
+        if ($stop) { $counts.NotRun++; continue }
+        if (-not (& $Approve "invoice '$($item.FirmInvoiceNumber)' on $($item.ParentEntity) '$($item.ParentName)'" 'Submit through the invoice intake')) { $counts.Planned++; continue }
+        try {
+            $r = & $Submit $item
+            if (-not "$($r.submissionId)") { throw 'The intake answered without a submissionId.' }
+            $counts.Submitted++
+            $sent.Add([pscustomobject]@{ Item = $item; SubmissionId = "$($r.submissionId)"; Tracking = "$($r.trackingNumber)" })
+            $warn = if ("$($r.warning)") { " (warning: $($r.warning))" } else { '' }
+            $null = & $Say "  SUBMITTED '$($item.FirmInvoiceNumber)' -> tracking $($r.trackingNumber)$warn" 'Green'
+        }
+        catch {
+            $counts.Errors++
+            $msg = "$($_.Exception.Message)"
+            $null = & $Say "  ERROR    '$($item.FirmInvoiceNumber)': $msg" 'Red'
+            $st = $null
+            if ($_.Exception.Data -and $_.Exception.Data.Contains('Status')) { $st = $_.Exception.Data['Status'] }
+            $stop = Test-DemoSubmissionStop -Message $msg -Status $st
+            if ($stop) { $null = & $Say "  STOP     $stop. Nothing more is sent." 'Red' }
+        }
+    }
+    if ($sent.Count -eq 0) { return $counts }
+    if ($WaitSeconds -le 0) {
+        $counts.Pending += $sent.Count
+        $null = & $Say '  The intake reads each invoice in the background; run -Billing again to see the outcome.' 'Gray'
+        return $counts
+    }
+    $open = New-Object System.Collections.Generic.List[object]
+    foreach ($s in $sent) { $open.Add($s) }
+    $waited = 0
+    while ($open.Count -gt 0) {
+        foreach ($s in $open.ToArray()) {
+            try { $v = & $Status $s.SubmissionId }
+            catch { $null = & $Say "  WARN     status of '$($s.Item.FirmInvoiceNumber)' not readable: $($_.Exception.Message)" 'Yellow'; continue }
+            switch ("$($v.status)") {
+                'Accepted' { $counts.Accepted++; $null = $open.Remove($s); $null = & $Say "  ACCEPTED '$($s.Item.FirmInvoiceNumber)' ($($s.Tracking)): the invoice is In Review" 'Green' }
+                'Rejected' { $counts.Rejected++; $null = $open.Remove($s); $null = & $Say "  REJECTED '$($s.Item.FirmInvoiceNumber)' ($($s.Tracking)): $($v.outcomeReasonCode)" 'Yellow' }
+                'Failed' { $counts.Errors++; $null = $open.Remove($s); $null = & $Say "  FAILED   '$($s.Item.FirmInvoiceNumber)' ($($s.Tracking)): $($v.outcomeReasonCode)" 'Red' }
+                default { }
+            }
+        }
+        if ($open.Count -eq 0 -or $waited -ge $WaitSeconds) { break }
+        $null = & $Sleep $PollSeconds
+        $waited += $PollSeconds
+    }
+    foreach ($s in $open) { $counts.Pending++; $null = & $Say "  PENDING  '$($s.Item.FirmInvoiceNumber)' ($($s.Tracking)): still being read after $WaitSeconds s; run -Billing again later to see the outcome" 'Yellow' }
     return $counts
 }

@@ -6,14 +6,15 @@ realistic legal-department story, and removes it again. Data plan D6
 
 | File | Purpose |
 |---|---|
-| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate, files. |
-| `scripts/demo-data/demo-records.json` | The dataset (`datasetVersion` 2.1.0). |
+| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate, files, personas, billing. |
+| `scripts/demo-data/demo-records.json` | The dataset (`datasetVersion` 2.2.0). |
 | `scripts/demo-data/DemoDataLib.ps1` | Pure functions (table specs, validation, payloads, guard, reset order). No network. Dot-sourced by the loader and the tests. |
 | `scripts/demo-data/reference-names.json` | The reference values no seed file carries: choice labels (English) and record types. Taxonomy names and event types are NOT copied here: they are read from the D4 pack (`scripts/seed-data/reference/packs/legal-standard/*.json`) and the event-type seed (`scripts/seed-data/reference/sprk_eventtype_ref.json`) by `Get-DemoSeedReference`, so they cannot drift. |
 | `scripts/demo-data/documents/` | The content of the 18 documents, as Markdown (`dc-01.md` ... `dc-18.md`). `-Files` turns each into a .docx. |
 | `scripts/demo-data/DemoDocx.ps1` | Markdown to .docx, with no Office and no module. Pure. |
 | `scripts/demo-data/DemoBffAuth.ps1` | The operator's browser sign-in to the stamp BFF (PKCE, loopback). |
-| `scripts/demo-data/DemoBffClient.ps1` | The stamp BFF calls `-Files` and a reset make (the Console's own upload routes). |
+| `scripts/demo-data/DemoBffClient.ps1` | The stamp BFF calls `-Files`, `-Billing` and a reset make (the Console's own upload and invoice intake routes). |
+| `scripts/demo-data/DemoPdf.ps1` | A demo law-firm invoice as a PDF (real text, no module, no Office). Pure. `-Billing` submits it. |
 | `tests/scripts/Load-DemoSampleData.Tests.ps1` | Pester 3.4.0 tests. |
 
 This is an **operator** script. It is never a provisioning handler and never runs as part of provisioning.
@@ -45,6 +46,10 @@ never reads a secret.
 # 6. Give the demo's people their own data (My Work, To Do, Daily Briefing). See "Personas".
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Personas -WhatIf # who matches whom, which rows move; nothing written
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Personas
+
+# 7. Send the demo invoices through the product's own invoice intake (eBilling). You sign in once. See "eBilling".
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Billing -WhatIf  # prerequisites and the plan; no sign-in, nothing sent
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Billing
 ```
 
 `-CustomerId` looks the stamp up in the environment registry (`sprk_dataverseenvironment`, `sprk_customerid`).
@@ -239,8 +244,9 @@ do not accept CIAM tokens until T240d step 2.
 
 ## Dataset shape
 
-`demo-records.json` sections, in create order: `organizations`, `contacts`, `matters`, `projects`, `events`, `todos`,
-`communications`, `documents` (reset runs the reverse). Counts: 15, 18, 10, 9, 29, 12, 12, 18 (123 rows).
+`demo-records.json` sections, in create order: `organizations`, `contacts`, `matters`, `projects`, `budgets`, `events`,
+`todos`, `communications`, `documents` (reset runs the reverse). Counts: 15, 18, 10, 9, 8, 29, 12, 12, 18 (131 rows). Two
+more sections are not rows the load writes: `personas` (`-Personas`) and `billing` (the invoices `-Billing` submits).
 
 Each row: `key` (stable id used by `links`), `fields` (literal columns), `dates` (day offsets from the load day, e.g.
 `-3d`, `+14d 09:30`), `reference` (taxonomy names and the event type code), `options` (choice labels), `links` (the
@@ -290,12 +296,64 @@ index is rebuilt.
 The eight v1 drafts in `sample-documents/` were rewritten into `documents/` (Meridian Corp as the party, consistent
 with the dataset) and removed; they are in git history before this change.
 
-## Extension point: eBilling
+## eBilling (`-Billing`)
 
-Owner decision F: eBilling demo records (invoices, budgets, billing events) are **out of this change**. The dataset has an
-`extensionPoints` object that names the sections to add (`budgets`, `invoices`, `billingEvents`) and the open question:
-the invoice family is written by the BFF, so a loader that writes it directly needs an owner decision. To add a section:
-add its spec to `Get-DemoTableSpecs` and its position to the create order in `DemoDataLib.ps1`, rows to the JSON, and tests.
+Demo environment plan W5, owner decision 3 (2026-11-26: eBilling is part of the demo). Two parts:
+
+**Budgets** are an ordinary tagged section (`budgets`, `sprk_budget`): one open annual budget per matter, except the
+Woodgrove and insurance-coverage matters, which have none on purpose. The load writes them, `-Reset` deletes them and
+`-Redate` moves their dates, like any other row. They are written directly because the table carries no server-side
+rule a direct create would skip (its number is the table's own autonumber, never written here). The BFF's child-record
+create refuses the tag column, so a budget made there could not be reset or redated.
+
+**Invoices** are never written by the loader. The `billing` section describes eight invoices from the two outside firms
+(Baker & Associates, Whitfield Hartman). `-Billing` turns each into a PDF (`DemoPdf.ps1`, in memory only; the layout
+follows the eBilling evaluation set's default template, which the product's invoice reader was measured on) and submits
+it, as you, to the stamp BFF's own intake, the way the Console's Submit invoice does:
+
+```
+POST /api/finance/{matters|projects}/{id}/invoice-submissions?firmId=<organization id>   (multipart: file, firmInvoiceNumber)
+GET  /api/finance/invoice-submissions/{submissionId}                                     (until Accepted, Rejected or Failed)
+```
+
+The intake's background job reads the PDF and alone writes the invoice, its lines, the findings and the signals. An
+accepted invoice is **In Review**: it shows in the Console's invoice review and counts as Pending Spend on its matter.
+`-BillingWaitSeconds` (default 180, 0 = do not wait) is how long the run polls; an invoice still being read is reported
+PENDING and the next run shows how it ended.
+
+*Why the upload route and not an e-mail.* The product has no mailbox-to-invoice processor: its e-mail channel is the
+Outlook add-in's "submit from this e-mail" route, which needs an existing communication and document. The upload route is
+the one a user takes, needs the same sign-in as `-Files`, and runs the whole pipeline.
+
+*What the invoices show.* Most are clean. Three carry what a reviewer looks for: one prints an invoice number that
+differs from the one the form gives (the intake holds it with a number-mismatch finding), one uses a task code that is
+not in the stamp's UTBMS set (`unknownCode` in the dataset; the preflight checks the target does not have it), and one
+has an expense with no code. One Pinnacle invoice has block billing, vague narratives and an 11.5-hour paralegal day:
+those become findings once a billing Procedure (outside-counsel guidelines) is published on the stamp. Publishing one
+goes through the product's AI drafting flow and is not part of this loader (follow-up).
+
+*Before anything is sent* (reads only; a real run stops, a `-WhatIf` reports):
+- the system policy `BILL-SYSTEM-SUBMISSION` exists and is on (seed it with
+  `scripts/ebilling/Seed-BillingSystemPolicy.ps1 -CustomerBusinessUnit <unit>`);
+- every billing code the invoices print is an active `sprk_billingcode` (the UTBMS set), and the planted unknown code is not;
+- the invoice tables exist, the tagged matters and firms are there, and each invoice's firm is still an assigned law firm of
+  its matter (otherwise that invoice is SKIP).
+
+Whether the stamp's BFF has the intake (and has eBilling turned on, its invoice file store and its invoice reader set up) is
+only known when the first submission is answered: a refusal that means no invoice can succeed stops the run there
+(NOT RUN for the rest); a refusal about one invoice is an ERROR for that invoice and the run goes on.
+
+*Re-running.* An invoice already submitted for the same matter, firm and number is never sent again, whoever sent it:
+Accepted is DONE, Received or Processing is PENDING, Rejected or Failed is SKIP with the tracking number (look at it in the
+Console; to send it again, change its number in the dataset).
+
+*Known limits.*
+- **Reset does not remove invoices.** The product has no route that deletes an invoice or a submission, and the loader
+  does not write those tables. After `-Billing`, `-Reset` keeps the invoices and, through its kept-parent check, the
+  matters and firms they point at (reported as KEPT).
+- **Redate does not move invoices.** Their dates come from the PDF at submission time. Budgets move.
+- Only the matter/firm pairs in the dataset can be used: the intake accepts a firm only when it is one of the record's
+  assigned law firms (the dataset validator checks this).
 
 ## Prerequisites on the target stamp
 
@@ -304,6 +362,9 @@ add its spec to `Get-DemoTableSpecs` and its position to the create order in `De
 - The taxonomy names come from the D4 pack files. If a pack changes a name, `demo-records.json` must follow: the loader
   checks the dataset against the pack files first, then resolves each name on the target and does not guess.
 - The signed-in operator can create and delete rows in the demo tables and read the registry on the admin environment.
+- For `-Billing` only: SpaarkeMaster with the eBilling tables, the UTBMS billing codes, the system policy
+  `BILL-SYSTEM-SUBMISSION`, and a stamp BFF built from a master that has the invoice intake, with eBilling turned on and
+  its invoice file store and invoice reader configured. The budgets need only the `sprk_budget` table.
 - **The operator must be a System Administrator on the target** (directly or through a team). Dataverse silently hides rows the signed-in user cannot read, so a reset run by anyone else would not see an untagged row that points at a demo row and would delete the demo row anyway (silently editing that row). The loader checks this up front (WhoAmI, then the user's roles and the roles of the user's teams): **-Reset refuses** when the role is missing or the roles cannot be read; a load prints a warning.
 
 ## Upgrading a stamp that has the v1 data

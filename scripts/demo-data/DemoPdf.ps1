@@ -178,7 +178,7 @@ function ConvertTo-DemoInvoicePdf {
         $n = 1
         foreach ($c in $cols) {
             $v = "$($cells[$c.Key])"
-            $wrapped[$c.Key] = if ($c.Key -eq 'Description' -or $c.Key -eq 'Timekeeper') { Split-DemoPdfText $v ($c.W - 6) 9 } else { , @($v) }
+            $wrapped[$c.Key] = if ($c.Key -eq 'Description' -or $c.Key -eq 'Timekeeper') { Split-DemoPdfText -Text $v -Width ($c.W - 6) -Size 9 } else { , @($v) }
             $n = [math]::Max($n, @($wrapped[$c.Key]).Count)
         }
         $h = $n * 11 + 4
@@ -218,7 +218,7 @@ function ConvertTo-DemoInvoicePdf {
     & $text 300 $state.Y 'Matter:' $true
     $state.Y -= 12
     & $text $ML $state.Y $Invoice.ClientName
-    $mLines = Split-DemoPdfText "$($Invoice.MatterName)" 270 9
+    $mLines = Split-DemoPdfText -Text "$($Invoice.MatterName)" -Width 270 -Size 9
     $yy = $state.Y
     foreach ($s in $mLines) { & $text 300 $yy $s; $yy -= 11 }
     & $text 300 $yy "Our Matter Ref.: $($Invoice.FirmMatterReference)"

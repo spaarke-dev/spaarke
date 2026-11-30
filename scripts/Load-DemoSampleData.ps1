@@ -81,12 +81,27 @@
     stay with the team: users read them at Basic depth). Only rows the load's team still owns are re-owned; a persona with no matching user is reported and its rows
     stay with the team. Re-running changes nothing. Same demo guard as a load. Honours -WhatIf.
 
+.PARAMETER Billing
+    Submit the demo invoices instead of loading (demo environment plan W5). For each invoice in the dataset's 'billing'
+    section it renders a PDF (scripts/demo-data/DemoPdf.ps1; never written to disk) and, as the operator, submits it to the
+    stamp BFF's own invoice intake under the invoice's matter or project and firm, the way the Console does. The intake's
+    background job reads each PDF and alone writes the invoice, its lines, the findings and the signals; an accepted invoice
+    is In Review. Preflight (reads only): the system policy BILL-SYSTEM-SUBMISSION is present and on, every billing code the
+    invoices use is active on the target (and the one planted as unknown is not), and the tables exist; a real run stops
+    before sending anything when one fails. An invoice already submitted for the same record, firm and number is never sent
+    again. The intake has no delete: -Reset leaves the invoices (and so keeps their matters and firms). The budgets are part
+    of the ordinary load. Same demo guard as a load. Honours -WhatIf (prints the plan, signs in to nothing).
+
+.PARAMETER BillingWaitSeconds
+    How long -Billing waits for the intake to finish reading the invoices it sent (polling each one). Default 180; 0 does not
+    wait. An invoice still being read is reported Pending; run -Billing again later to see it end.
+
 .PARAMETER PersonaUser
     With -Personas: persona key -> the e-mail address or UPN of the user to use instead of the name match, for example
     @{ gc = 'sarah.chen@contoso.com' }.
 
 .PARAMETER BffUrl
-    With -Files (or a -Reset that meets documents with files): the stamp BFF, https://<host>. Default: the registry row's
+    With -Files, -Billing (or a -Reset that meets documents with files): the stamp BFF, https://<host>. Default: the registry row's
     App Service default host.
 
 .PARAMETER BffAppId
@@ -149,6 +164,14 @@
 .EXAMPLE
     .\Load-DemoSampleData.ps1 -CustomerId acme -Files
     # Sign in once (browser), then upload, attach, profile and index each document. Re-running finishes what is left.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Billing -WhatIf
+    # Check the eBilling prerequisites and print which invoices would be submitted. Signs in to nothing, sends nothing.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Billing
+    # Sign in once (browser), submit each invoice through the intake and wait for it to be read. Re-running sends nothing twice.
 #>
 
 #Requires -Version 7.0
@@ -167,7 +190,10 @@ param(
     [switch]$Redate,
     [switch]$Files,
     [switch]$Personas,
+    [switch]$Billing,
     [switch]$Apply,
+
+    [int]$BillingWaitSeconds = 180,
 
     [hashtable]$PersonaUser,
 
@@ -195,6 +221,7 @@ if ($Redate -and -not $Apply) { $WhatIfPreference = $true }
 . (Join-Path $PSScriptRoot 'demo-data' 'DemoDocx.ps1')
 . (Join-Path $PSScriptRoot 'demo-data' 'DemoBffAuth.ps1')
 . (Join-Path $PSScriptRoot 'demo-data' 'DemoBffClient.ps1')
+. (Join-Path $PSScriptRoot 'demo-data' 'DemoPdf.ps1')
 
 if (-not $DataFile) { $DataFile = Join-Path $PSScriptRoot 'demo-data' 'demo-records.json' }
 
@@ -421,7 +448,9 @@ Write-Host '  Spaarke demo data loader (dataset v2)' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 
 if ([bool]$CustomerId -eq [bool]$DataverseUrl) { throw 'Give exactly one of -CustomerId or -DataverseUrl.' }
-if (@($Redate, $Reset, $Files, $Personas | Where-Object { $_ }).Count -gt 1) { throw '-Reset, -Redate, -Files and -Personas are different modes: give one.' }
+if (@($Redate, $Reset, $Files, $Personas, $Billing | Where-Object { $_ }).Count -gt 1) { throw '-Reset, -Redate, -Files, -Personas and -Billing are different modes: give one.' }
+if ($PSBoundParameters.ContainsKey('BillingWaitSeconds') -and -not $Billing) { throw '-BillingWaitSeconds belongs to -Billing.' }
+if ($BillingWaitSeconds -lt 0 -or $BillingWaitSeconds -gt 3600) { throw '-BillingWaitSeconds is 0 to 3600.' }
 if ($PersonaUser -and -not $Personas) { throw '-PersonaUser belongs to -Personas.' }
 if ($Apply -and -not $Redate) { throw '-Apply belongs to -Redate (a load and a reset write by default; use -WhatIf for a dry run of those).' }
 if (-not (Test-Path $DataFile)) { throw "Data file not found: $DataFile" }
@@ -475,6 +504,7 @@ if ($Redate -and $WhatIfPreference) { Write-Host 'Mode:        REDATE DRY RUN (r
 elseif ($WhatIfPreference) { Write-Host 'Mode:        WHATIF (reads only, writes nothing)' -ForegroundColor Yellow }
 elseif ($Files) { Write-Host 'Mode:        FILES (uploads and attaches the document files through the stamp BFF)' -ForegroundColor Green }
 elseif ($Personas) { Write-Host 'Mode:        PERSONAS (links the persona users to their contacts and gives them their rows)' -ForegroundColor Green }
+elseif ($Billing) { Write-Host 'Mode:        BILLING (submits the demo invoices through the stamp BFF invoice intake)' -ForegroundColor Green }
 elseif ($Reset) { Write-Host 'Mode:        RESET (deletes tagged demo rows)' -ForegroundColor Yellow }
 elseif ($Redate) { Write-Host 'Mode:        REDATE (-Apply: shifts the dates of tagged demo rows)' -ForegroundColor Yellow }
 else { Write-Host 'Mode:        LOAD' -ForegroundColor Green }
@@ -689,6 +719,120 @@ elseif ($Personas) {
 }
 
 # ============================================================================
+# BILLING (eBilling invoices through the product's own intake)
+# ============================================================================
+
+elseif ($Billing) {
+    Write-Section 'eBilling: preflight'
+    $billingProp = $dataset.PSObject.Properties['billing']
+    if (-not $billingProp -or @($billingProp.Value.invoices).Count -eq 0) { throw 'The dataset names no invoices (section "billing").' }
+    $billingProblems = New-Object System.Collections.Generic.List[string]
+
+    # The system policy turns what the submission job finds into signals; without it the invoices land with no findings to show.
+    try {
+        $policyRows = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_policies' -Select 'sprk_policyid,sprk_enabled,statecode' -Filter "sprk_policycode eq 'BILL-SYSTEM-SUBMISSION'"))
+        if ($policyRows.Count -eq 0) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is missing. Seed it: scripts/ebilling/Seed-BillingSystemPolicy.ps1 -CustomerBusinessUnit <unit>.') }
+        elseif ($policyRows.Count -gt 1) { $billingProblems.Add('More than one sprk_policy has the code BILL-SYSTEM-SUBMISSION.') }
+        elseif ($policyRows[0].statecode -ne 0 -or -not $policyRows[0].sprk_enabled) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is turned off or inactive; an administrator turns it on.') }
+        else { Write-Host '  OK       system policy BILL-SYSTEM-SUBMISSION (enabled)' }
+    }
+    catch { $billingProblems.Add("The policies could not be read ($_).") }
+
+    # The codes the invoices print must be the target's (UTBMS); the one planted as unknown must not be.
+    try {
+        $targetCodes = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_billingcodes' -Select 'sprk_code' -Filter 'statecode eq 0') | ForEach-Object { "$($_.sprk_code)" })
+        $codeProblems = @(Test-DemoBillingCodes -Use (Get-DemoBillingCodeUse $dataset) -TargetCodes $targetCodes)
+        foreach ($p in $codeProblems) { $billingProblems.Add($p) }
+        if ($codeProblems.Count -eq 0) { Write-Host "  OK       billing codes ($($targetCodes.Count) active on the target; every code the invoices use is there)" }
+    }
+    catch { $billingProblems.Add("The billing codes could not be read ($_). Is SpaarkeMaster current?") }
+
+    # The tagged records and firms the invoices go under (a load makes them).
+    $firmIds = @{}
+    $orgSpec = Get-DemoTableSpecs | Where-Object { $_.Section -eq 'organizations' }
+    $taggedOrgs = @{}
+    foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $orgSpec)) { $taggedOrgs[$r.Name.ToLowerInvariant()] = $r.Id }
+    foreach ($o in @($dataset.organizations)) {
+        $id = $taggedOrgs[(Get-DemoNaturalKeyValue -Spec $orgSpec -Row $o).ToLowerInvariant()]
+        if ($id) { $firmIds["$($o.key)"] = $id }
+    }
+    $parents = @{}
+    foreach ($section in 'matters', 'projects') {
+        $spec = Get-DemoTableSpecs | Where-Object { $_.Section -eq $section }
+        $tagged = @{}
+        foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $spec -ExtraColumns '_sprk_assignedlawfirm1_value', '_sprk_assignedlawfirm2_value')) { $tagged[$r.Name.ToLowerInvariant()] = $r }
+        foreach ($row in @($dataset.$section)) {
+            $t = $tagged[(Get-DemoNaturalKeyValue -Spec $spec -Row $row).ToLowerInvariant()]
+            if (-not $t) { continue }
+            $parents["$section|$($row.key)"] = @{
+                Id = $t.Id; Name = "$((Get-DemoRowProperty $row 'fields')[$spec.DisplayName])"
+                Firm1 = "$($t.Raw._sprk_assignedlawfirm1_value)"; Firm2 = "$($t.Raw._sprk_assignedlawfirm2_value)"
+            }
+        }
+    }
+
+    # Submissions already made for the demo firms (by anyone), so a re-run sends nothing twice.
+    $submissions = @()
+    $firmFilter = @(@($dataset.billing.invoices) | ForEach-Object { $firmIds["$($_.firm)"] } | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { "_sprk_vendororg_value eq $_" })
+    try {
+        if ($firmFilter.Count -gt 0) {
+            $submissions = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_invoicesubmissions' -Select 'sprk_invoicesubmissionid,sprk_firminvoicenumber,_sprk_vendororg_value,sprk_regardingrecordid,sprk_processingstatus,sprk_trackingnumber' -Filter ($firmFilter -join ' or ')))
+        }
+        else { $null = Invoke-Dv -Url $targetUrl -PathAndQuery 'sprk_invoicesubmissions?$top=1&$select=sprk_invoicesubmissionid' }
+    }
+    catch { $billingProblems.Add("The invoice submissions could not be read ($_). Is SpaarkeMaster current (eBilling)?") }
+
+    Write-Section 'eBilling: invoices'
+    $invoicePlan = @(Get-DemoInvoicePlan -Invoices @($dataset.billing.invoices) -Parents $parents -Firms $firmIds -Submissions $submissions)
+    $counts = [ordered]@{ Submitted = 0; Accepted = 0; Rejected = 0; Pending = 0; Done = 0; Planned = 0; NotRun = 0; Skipped = 0; Errors = 0 }
+    $summary['billing'] = $counts
+    foreach ($item in $invoicePlan) {
+        $on = "$($item.ParentEntity) '$($item.ParentName)'"
+        switch ($item.Action) {
+            'Submit' { Write-Host "  SUBMIT   '$($item.FirmInvoiceNumber)' ($($item.Key)) on $on as $($item.FileName)" }
+            'Done' { Write-Host "  DONE     '$($item.FirmInvoiceNumber)' on $on (accepted, $($item.TrackingNumber))" -ForegroundColor DarkGray; $counts.Done++ }
+            'Pending' { Write-Host "  PENDING  '$($item.FirmInvoiceNumber)' on $on ($($item.Status), $($item.TrackingNumber); the intake is still reading it)" -ForegroundColor DarkGray; $counts.Pending++ }
+            default { Write-Host "  SKIP     '$($item.FirmInvoiceNumber)' ($($item.Key)): $($item.Reason)" -ForegroundColor Yellow; $counts.Skipped++ }
+        }
+    }
+
+    if ($billingProblems.Count -gt 0) {
+        $problemsFound = $true
+        Write-Host ''
+        Write-Host "The target cannot take the invoices yet: $($billingProblems.Count) problem(s)." -ForegroundColor Red
+        foreach ($p in $billingProblems) { Write-Host "  $p" -ForegroundColor Red }
+    }
+    $todo = @($invoicePlan | Where-Object { $_.Action -eq 'Submit' })
+    if ($WhatIfPreference) {
+        $counts.Planned = $todo.Count
+        if ($billingProblems.Count -gt 0) { Write-Host 'WHATIF: a real run would stop here and send nothing.' -ForegroundColor Yellow }
+        Write-Host '  WHATIF: no sign-in, so whether the stamp BFF has the invoice intake (and eBilling turned on) is checked only by a real run, at its first submission.' -ForegroundColor Yellow
+    }
+    elseif ($billingProblems.Count -gt 0) { Write-Host 'Nothing was sent.' -ForegroundColor Red }
+    elseif ($todo.Count -gt 0) {
+        $billingToday = (Get-Date).ToUniversalTime().Date
+        $invoiceByKey = @{}
+        foreach ($inv in @($dataset.billing.invoices)) { $invoiceByKey["$($inv.key)"] = $inv }
+        # Every BFF call happens inside a callback Invoke-DemoInvoiceSubmissions (DemoDataLib.ps1) calls only after -Approve
+        # (ShouldProcess) said yes for that invoice. The PDF is made in memory and never written to disk.
+        $run = Invoke-DemoInvoiceSubmissions -Items $todo -WaitSeconds $BillingWaitSeconds `
+            -Connect { Connect-DemoBffSession } `
+            -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+            -Submit {
+                param($Item)
+                $doc = Get-DemoInvoiceDocument -Invoice $invoiceByKey[$Item.Key] -Dataset $dataset -Today $billingToday
+                Send-DemoInvoiceSubmission -Item $Item -PdfBytes (ConvertTo-DemoInvoicePdf -Invoice $doc)
+            } `
+            -Status { param($Id) Get-DemoInvoiceSubmissionStatus -SubmissionId $Id } `
+            -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
+        foreach ($k in 'Submitted', 'Accepted', 'Rejected', 'Pending', 'Planned', 'NotRun', 'Errors') { $counts[$k] += $run[$k] }
+    }
+    Write-Host ''
+    Write-Host '  An accepted invoice is In Review in the Console (Invoices; Pending Spend on its matter). Its findings and signals come from the' -ForegroundColor Gray
+    Write-Host '  system policy. The intake has no delete: -Reset leaves the invoices, and keeps the matters and firms they point at.' -ForegroundColor Gray
+}
+
+# ============================================================================
 # RESET
 # ============================================================================
 
@@ -897,6 +1041,7 @@ if ($WhatIfPreference) {
     elseif ($Redate) { Write-Host '  (Dry run: WouldShift = would be shifted; nothing was written. Add -Apply to write.)' -ForegroundColor Yellow }
     elseif ($Files) { Write-Host '  (WhatIf: Planned = would get its file or be re-indexed; no sign-in, nothing was written.)' -ForegroundColor Yellow }
     elseif ($Personas) { Write-Host '  (WhatIf: Planned = would be linked or re-owned; nothing was written.)' -ForegroundColor Yellow }
+    elseif ($Billing) { Write-Host '  (WhatIf: Planned = would be submitted; no sign-in, nothing was sent.)' -ForegroundColor Yellow }
     else { Write-Host '  (WhatIf: Planned = would be created; nothing was written.)' -ForegroundColor Yellow }
 }
 if ($Redate) {
