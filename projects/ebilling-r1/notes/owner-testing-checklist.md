@@ -285,7 +285,9 @@ Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (th
 - [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
 - [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.
 
-## AD. Invoice Review layout (DEF-074, #3367): NOT READY. Built on work (5c7acdcb9b, 061447e28a, 617cf2a29f); waits for the master PR, then the page deploy through uac-r2 (the Console's modal updates itself on the master push)
+## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
+
+Not checked by Claude: the Claude browser pane could not get a sign-in token for the Spaarke server ("Sign-in could not be verified for this session"), so every check below is still yours.
 
 Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
 
