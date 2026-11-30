@@ -591,13 +591,13 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
     It 'supports -WhatIf (SupportsShouldProcess) and every Invoke-DvWrite sits behind ShouldProcess (create) or a section''s -Approve callback (reset delete, redate patch)' {
         $text | Should Match 'SupportsShouldProcess'
         $writes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-DvWrite' }, $true)
-        @($writes).Count | Should Be 6
+        @($writes).Count | Should Be 7
         foreach ($w in $writes) {
             $gated = $false
             for ($p = $w.Parent; $p; $p = $p.Parent) {
                 if ($p -is [System.Management.Automation.Language.IfStatementAst] -and ($p.Clauses | Where-Object { $_.Item1.Extent.Text -match 'ShouldProcess\(' })) { $gated = $true }
                 # -Files: the sprk_filename write is the -WriteFields callback; Invoke-DemoDocumentFiles calls it only after -Approve (tested behaviourally below).
-                # -Personas: the link and the owner writes are callbacks; Invoke-DemoPersonas calls them only after -Approve (tested behaviourally below).
+                # -Personas: the link, back-link and owner writes are callbacks; Invoke-DemoPersonas calls them only after -Approve (tested behaviourally below).
                 if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -in 'Invoke-DemoDocumentFiles', 'Invoke-DemoPersonas') { $gated = $true }
                 # The delete runs inside the -Delete callback; Invoke-DemoResetSection calls it only after -Approve (tested behaviourally below).
                 if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -in '$deleter', '$patcher') { $gated = $true }
@@ -2265,20 +2265,37 @@ Describe 'Get-DemoPersonaPlan (what -Personas would do)' {
     function New-PlanRow($id, $owner) { @{ Id = $id; Name = "Row $id"; OwnerId = $owner; EntitySet = 'sprk_matters'; Logical = 'sprk_matter' } }
 
     It 'links an unlinked user, leaves a correct link as Done, and never replaces another contact (Conflict)' {
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b'), (B 'c' 'u3' 'other')) -RowOwners @{} -Rows @{} -ContactIds @{ 'c-a' = 'CID-A'; 'c-b' = 'cid-b'; 'c-c' = 'cid-c' } -ContactHolders @{ 'cid-b' = @('U2') } -LoadOwnerId $team)
-        (@($plan | ForEach-Object { "$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'a:Link,b:Done,c:Conflict'
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b'), (B 'c' 'u3' 'other')) -RowOwners @{} -Rows @{} -ContactIds @{ 'c-a' = 'CID-A'; 'c-b' = 'cid-b'; 'c-c' = 'cid-c' } -ContactHolders @{ 'cid-b' = @('U2') } -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
+        (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Link,BackLink:a:Link,Link:b:Done,BackLink:b:Link,Link:c:Conflict'
         $plan[0].ContactId | Should Be 'cid-a'
-        $plan[2].Reason | Should Match 'already linked to another contact'
+        $plan[1].ContactId | Should Be 'cid-a'
+        $plan[1].UserId | Should Be 'u1'
+        $plan[4].Reason | Should Match 'already linked to another contact'
+    }
+    It 'points the contact back at the user (Done when it already does); MUST FIRE: either direction makes a contact Taken and a user Conflict; MUST NOT FIRE on the persona contact''s own back-link' {
+        $owners = [ordered]@{ matters = @{ m1 = 'b'; m2 = 'c'; m3 = 'e' } }
+        $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'team-1'); m3 = (New-PlanRow 'id3' 'team-1') } }
+        $binds = @((B 'a' 'u1'), (B 'b' 'u2'), (B 'c' 'u3'), (B 'd' 'u4'), (B 'e' 'u5' -Explicit))
+        $ids = @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b'; 'c-c' = 'cid-c'; 'c-d' = 'cid-d'; 'c-e' = 'cid-e' }
+        $plan = @(Get-DemoPersonaPlan -Bindings $binds -RowOwners $owners -Rows $rows -ContactIds $ids -ContactHolders @{} -ContactUsers @{ 'cid-a' = 'U1'; 'cid-b' = 'X9'; 'cid-c' = ''; 'cid-d' = 'u4' } -UserContacts @{ 'u3' = @('CID-OTHER'); 'u4' = @('cid-d'); 'u5' = @('cid-own') } -LoadOwnerId $team)
+        (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Link,BackLink:a:Done,Link:b:Taken,Link:c:Conflict,Link:d:Link,BackLink:d:Done,Link:e:Conflict,Assign:b:Unbound,Assign:c:Unbound,Assign:e:Assign'
+        $plan[2].Reason | Should Match "another user \(x9\).*System User"
+        $plan[3].Reason | Should Match 'another contact \(cid-other\).*likely a real person'
+        $plan[6].Reason | Should Match 'rows still go to the user -PersonaUser named'
+    }
+    It 'MUST NOT point a contact at a user whose own link is not Link or Done (Conflict, Taken, Skip, Unbound)' {
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1' 'own' -Explicit), (B 'b' 'u2'), (B 'c' 'u3'), (B 'd' $null $null 'no user')) -RowOwners @{} -Rows @{} -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{ 'cid-b' = @('x1') } -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
+        @($plan | Where-Object { $_.Kind -eq 'BackLink' }).Count | Should Be 0
     }
     It 'skips the link when the contact is not loaded, and reports an unmatched persona as Unbound' {
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners @{} -Rows @{} -ContactIds @{} -ContactHolders @{} -LoadOwnerId $team)
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners @{} -Rows @{} -ContactIds @{} -ContactHolders @{} -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
         $plan[0].Action | Should Be 'Skip'
         $plan[1].Action | Should Be 'Unbound'
     }
     It 'MUST FIRE: a contact another user already holds is Taken (even when this user is linked too), and the persona''s rows stay put' {
         $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'b' } }
         $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'team-1') } }
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{ 'cid-a' = @('X1'); 'cid-b' = @('u2', 'x2') } -LoadOwnerId $team)
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{ 'cid-a' = @('X1'); 'cid-b' = @('u2', 'x2') } -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
         (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Taken,Link:b:Taken,Assign:a:Unbound,Assign:b:Unbound'
         $plan[0].Reason | Should Match 'another user \(x1\) is already linked'
         $plan[1].Reason | Should Match 'another user \(x2\)'
@@ -2287,19 +2304,19 @@ Describe 'Get-DemoPersonaPlan (what -Personas would do)' {
     It 'MUST FIRE: a name-matched user linked to another contact (likely a real person) gets none of the rows; MUST NOT FIRE when -PersonaUser named that user' {
         $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'b' } }
         $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'team-1') } }
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1' 'own'), (B 'b' 'u2' 'own2' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{} -LoadOwnerId $team)
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1' 'own'), (B 'b' 'u2' 'own2' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{} -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
         (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Conflict,Link:b:Conflict,Assign:a:Unbound,Assign:b:Assign'
         $plan[0].Reason | Should Match 'likely a real person'
         $plan[1].Reason | Should Match 'rows still go to the user -PersonaUser named'
     }
     It 'MUST FIRE: a persona whose contact is not loaded gets no rows either' {
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1')) -RowOwners ([ordered]@{ matters = @{ m1 = 'a' } }) -Rows @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1') } } -ContactIds @{} -ContactHolders @{} -LoadOwnerId $team)
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1')) -RowOwners ([ordered]@{ matters = @{ m1 = 'a' } }) -Rows @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1') } } -ContactIds @{} -ContactHolders @{} -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team)
         (@($plan | ForEach-Object { $_.Action }) -join ',') | Should Be 'Skip,Unbound'
     }
     It 'assigns a row the load''s team owns; Done when the persona owns it; Changed (left alone) when someone else does; Missing when not loaded' {
         $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'a'; m3 = 'a'; m4 = 'a'; m5 = 'b' } }
         $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'U1'); m3 = (New-PlanRow 'id3' 'someone'); m5 = (New-PlanRow 'id5' 'team-1') } }
-        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'x' } -ContactHolders @{} -LoadOwnerId $team | Where-Object { $_.Kind -eq 'Assign' })
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'x' } -ContactHolders @{} -ContactUsers @{} -UserContacts @{} -LoadOwnerId $team | Where-Object { $_.Kind -eq 'Assign' })
         (@($plan | ForEach-Object { "$($_.RowKey):$($_.Action)" }) -join ',') | Should Be 'm1:Assign,m2:Done,m3:Changed,m4:Missing,m5:Unbound'
         $plan[0].RowId | Should Be 'id1'
         $plan[0].EntitySet | Should Be 'sprk_matters'
@@ -2314,18 +2331,27 @@ Describe 'Invoke-DemoPersonas (the runner, against fakes)' {
 
     It 'writes only after -Approve, links before it assigns, and counts every action' {
         $log = New-Object System.Collections.Generic.List[string]
-        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $log.Add("approve:$T"); $true } -Link { param($I) $log.Add("link:$($I.UserId)>$($I.ContactId)") } -Assign { param($I) $log.Add("assign:$($I.RowId)") }
+        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $log.Add("approve:$T"); $true } -Link { param($I) $log.Add("link:$($I.UserId)>$($I.ContactId)") } -BackLink { param($I) $log.Add('backlink') } -Assign { param($I) $log.Add("assign:$($I.RowId)") }
         ($log -join '|') | Should Be "approve:systemuser 'Sarah Chen'|link:u1>c1|approve:sprk_matter 'm1'|assign:m1|approve:sprk_matter 'm5'|assign:m5"
         "$($c.Linked)/$($c.Assigned)/$($c.Done)/$($c.Skipped)/$($c.Planned)/$($c.Errors)" | Should Be '1/2/1/2/0/0'
     }
     It 'MUST NOT write when -Approve says no (-WhatIf): every write is Planned' {
         $writes = 0
-        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $false } -Link { param($I) $writes++ } -Assign { param($I) $writes++ }
+        $c = Invoke-DemoPersonas -Items ($items + @(I 'BackLink' 'Link' 'Sarah')) -Approve { param($T, $A) $false } -Link { param($I) $writes++ } -BackLink { param($I) $writes++ } -Assign { param($I) $writes++ }
         $writes | Should Be 0
-        $c.Planned | Should Be 3
+        $c.Planned | Should Be 4
+    }
+    It 'a back-link is approved for the contact, written through -BackLink only, and a failure is an error' {
+        $log = New-Object System.Collections.Generic.List[string]
+        $back = @((I 'BackLink' 'Link' 'Sarah'), (I 'BackLink' 'Done' 'Sarah'), (I 'BackLink' 'Conflict' 'Sarah'))
+        $c = Invoke-DemoPersonas -Items $back -Approve { param($T, $A) $log.Add("approve:$T"); $true } -Link { param($I) $log.Add('link') } -BackLink { param($I) $log.Add("backlink:$($I.ContactId)>$($I.UserId)") } -Assign { param($I) $log.Add('assign') }
+        ($log -join '|') | Should Be "approve:contact 'Sarah'|backlink:c1>u1"
+        "$($c.Linked)/$($c.BackLinked)/$($c.Done)/$($c.Skipped)/$($c.Errors)" | Should Be '0/1/1/1/0'
+        $f = Invoke-DemoPersonas -Items $back -Approve { param($T, $A) $true } -Link { param($I) } -BackLink { param($I) throw 'boom' } -Assign { param($I) }
+        $f.Errors | Should Be 1
     }
     It 'a failed link is an error but the persona''s rows are still assigned; callback output never replaces the counts' {
-        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $true } -Link { param($I) throw 'link boom' } -Assign { param($I) [pscustomobject]@{ status = 204 } } -Say { param($Text, $Color) $Text }
+        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $true } -Link { param($I) throw 'link boom' } -BackLink { param($I) } -Assign { param($I) [pscustomobject]@{ status = 204 } } -Say { param($Text, $Color) $Text }
         ($c -is [System.Collections.Specialized.OrderedDictionary]) | Should Be $true
         $c.Errors | Should Be 1
         $c.Assigned | Should Be 2
@@ -2395,6 +2421,7 @@ Describe 'The loader entry with -Personas (fake az and fake Dataverse; no networ
             foreach ($p in $b.PSObject.Properties) {
                 if ($p.Name -eq 'ownerid@odata.bind' -and "$($p.Value)" -match '\(([0-9a-f-]{36})\)') { $row['_ownerid_value'] = $Matches[1] }
                 elseif ($p.Name -eq 'sprk_PrimaryContact@odata.bind' -and "$($p.Value)" -match '\(([0-9a-f-]{36})\)') { $row['_sprk_primarycontact_value'] = $Matches[1] }
+                elseif ($set -eq 'contacts' -and $p.Name -eq 'sprk_SystemUser@odata.bind' -and "$($p.Value)" -match '^/systemusers\(([0-9a-f-]{36})\)$') { $row['_sprk_systemuser_value'] = $Matches[1] }
                 else { throw "fake: unexpected PATCH body $Body" }
             }
             return $null
@@ -2409,6 +2436,10 @@ Describe 'The loader entry with -Personas (fake az and fake Dataverse; no networ
             if ($pf.NoNav) { return @{ value = @() } }
             return @{ value = @([pscustomobject]@{ ReferencingAttribute = 'sprk_primarycontact'; ReferencingEntityNavigationPropertyName = 'sprk_PrimaryContact' }) }
         }
+        if ($path -match "^EntityDefinitions\(LogicalName='contact'\)/ManyToOneRelationships") {
+            if ($pf.NoContactNav) { return @{ value = @() } }
+            return @{ value = @([pscustomobject]@{ ReferencingAttribute = 'sprk_systemuser'; ReferencingEntityNavigationPropertyName = 'sprk_SystemUser' }) }
+        }
         if ($path -match '^(\w+)\?\$select=[^&]*(?:&\$filter=(.*))?$') {
             $set = $Matches[1]; $filter = $Matches[2]
             return @{ value = @(@($pf.World.Rows[$set]) | Where-Object { $null -ne $_ } | Where-Object { Test-FakeFilter $_ $filter } | ForEach-Object { New-Object psobject -Property $_ }) }
@@ -2416,8 +2447,8 @@ Describe 'The loader entry with -Personas (fake az and fake Dataverse; no networ
         throw "fake: unexpected path $path"
     }
     function Invoke-PersonaLoader {
-        param([hashtable]$Params, $World, [int]$Type = 1, [switch]$NoNav, [switch]$FailAssign)
-        $global:PersonaFake = @{ Calls = (New-Object System.Collections.Generic.List[object]); World = $World; Registry = @((RegRow $Type)); NoNav = [bool]$NoNav; FailAssign = [bool]$FailAssign }
+        param([hashtable]$Params, $World, [int]$Type = 1, [switch]$NoNav, [switch]$NoContactNav, [switch]$FailAssign)
+        $global:PersonaFake = @{ Calls = (New-Object System.Collections.Generic.List[object]); World = $World; Registry = @((RegRow $Type)); NoNav = [bool]$NoNav; NoContactNav = [bool]$NoContactNav; FailAssign = [bool]$FailAssign }
         $err = $null
         $global:LASTEXITCODE = 0
         try { & $script:Loader @Params -RegistryUrl $admin -Confirm:$false *> $null } catch { $err = "$_" }
@@ -2451,7 +2482,11 @@ Describe 'The loader entry with -Personas (fake az and fake Dataverse; no networ
         $links.Count | Should Be 1
         $links[0].Uri | Should Be "$acme/api/data/v9.2/systemusers($sarah)"
         ($links[0].Body | ConvertFrom-Json).'sprk_PrimaryContact@odata.bind' | Should Be "/contacts($($chen.contactid))"
-        $assigns = @($writes | Where-Object { $_.Uri -notmatch '/systemusers\(' })
+        $backs = @($writes | Where-Object { $_.Uri -match '/contacts\(' })
+        $backs.Count | Should Be 1
+        $backs[0].Uri | Should Be "$acme/api/data/v9.2/contacts($($chen.contactid))"
+        ($backs[0].Body | ConvertFrom-Json).'sprk_SystemUser@odata.bind' | Should Be "/systemusers($sarah)"
+        $assigns = @($writes | Where-Object { $_.Uri -notmatch '/systemusers\(|/contacts\(' })
         $assigns.Count | Should Be ($gcRows - 1)
         foreach ($a in $assigns) { ($a.Body | ConvertFrom-Json).'ownerid@odata.bind' | Should Be "/systemusers($sarah)" }
         $atlas['_ownerid_value'] | Should Be '99999999-0000-4000-8000-000000000001'
@@ -2495,6 +2530,25 @@ Describe 'The loader entry with -Personas (fake az and fake Dataverse; no networ
         $b.Error | Should Match '-PersonaUser belongs to -Personas'
         $c = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world -NoNav
         $c.Error | Should Match 'no systemuser.sprk_primarycontact'
-        foreach ($r in $a, $b, $c) { @(Get-Writes $r).Count | Should Be 0 }
+        $d = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world -NoContactNav
+        $d.Error | Should Match 'no contact.sprk_systemuser'
+        foreach ($r in $a, $b, $c, $d) { @(Get-Writes $r).Count | Should Be 0 }
+    }
+    It 'MUST FIRE: a persona contact whose System User names another user is Taken: nothing is linked, repointed or re-owned (even for a user named with -PersonaUser)' {
+        $world = New-PersonaWorld $dataset @((User $sarah 'Sarah Chen' $bu $false 'sarah@acme.example'))
+        $chen = @($world.Rows['contacts'] | Where-Object { $_.contactid -eq (Get-ChenId $world) })[0]
+        $chen['_sprk_systemuser_value'] = '77777777-0000-4000-8000-000000000001'
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true; PersonaUser = @{ gc = 'sarah@acme.example' } } -World $world
+        $r.Error | Should BeNullOrEmpty
+        @(Get-Writes $r).Count | Should Be 0
+        $chen['_sprk_systemuser_value'] | Should Be '77777777-0000-4000-8000-000000000001'
+    }
+    It 'MUST FIRE: a name-matched user whom another contact already names (their own contact) gets no link and no rows' {
+        $world = New-PersonaWorld $dataset @((User $sarah 'Sarah Chen'))
+        $other = @($world.Rows['contacts'] | Where-Object { $_.contactid -ne (Get-ChenId $world) })[0]
+        $other['_sprk_systemuser_value'] = $sarah
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world
+        $r.Error | Should BeNullOrEmpty
+        @(Get-Writes $r).Count | Should Be 0
     }
 }
