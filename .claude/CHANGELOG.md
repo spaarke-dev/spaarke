@@ -7,10 +7,10 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
-###### 2026-11-30 — Auto-hide scrollbar variant (ADR-051 Amendment A1)
+###### 2026-11-30 — The canonical scrollbar is hidden until hover (ADR-051 Amendment A1)
 
-- **`.claude/adr/ADR-051-infinite-scroll-lists.md`** + **`INDEX.md`**: A1 sanctions `autoHideScrollbarStyle` (`@spaarke/ui-components` `theme/scrollbar.ts`) as an approved alternative to `thinScrollbarStyle` for one reading / review pane; record lists and grids keep the always-visible thin scrollbar; hand-rolled hiding stays forbidden.
-- **`.claude/patterns/ui/thin-scrollbar.md`**: auto-hide section (when to use, keyboard via `:focus-within`, single scroller only); browser note corrected — Chromium 121+ uses the standard `scrollbar-*` properties. Same rule in `src/client/shared/CLAUDE.md` "Scrollable Lists".
+- **`.claude/adr/ADR-051-infinite-scroll-lists.md`** + **`INDEX.md`**: A1 makes `thinScrollbarStyle` / `thinScrollbarDescendantStyle` (`@spaarke/ui-components` `theme/scrollbar.ts`) hidden until hover or focus-within, solution-wide, lists included; mirrors (Office add-ins, `SpeAdminApp`) change in the same PR; removing a scrollbar entirely needs a stated reason.
+- **`.claude/patterns/ui/thin-scrollbar.md`**: the look, keyboard and mirror rules; raw-CSS snippet updated; browser note corrected — Chromium 121+ uses the standard `scrollbar-*` properties and ignores `::-webkit-scrollbar*` once they are set. Same rule in `src/client/shared/CLAUDE.md` "Scrollable Lists" and `docs/standards/UI-SCROLLBARS.md`.
 
 ###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
 

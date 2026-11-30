@@ -37,9 +37,9 @@
  * the host `FluentProvider` in both light and dark mode.
  */
 import * as React from 'react';
-import { makeStyles, tokens, Text, Button, type GriffelStyle } from '@fluentui/react-components';
+import { makeStyles, tokens, Text, Button } from '@fluentui/react-components';
 import { Mail24Regular, ArrowDown20Regular } from '@fluentui/react-icons';
-import { PanelSplitter, useTwoPanelLayout } from '@spaarke/ui-components';
+import { PanelSplitter, thinScrollbarStyle, useTwoPanelLayout } from '@spaarke/ui-components';
 import { EmailCardList } from '../EmailCardList';
 import { EmailToolbar } from './EmailToolbar';
 import type { EmailReadingPaneShellProps } from './EmailReadingPaneShell.types';
@@ -66,25 +66,6 @@ const DEFAULT_MIN_READING_PANE_WIDTH_PX = 360;
  * the two panes always sum to 100% (no overflow).
  */
 const READING_PANE_DEFAULT_FRACTION = 0.67;
-
-/**
- * Modern THIN scrollbar (owner UAT 2026-08-03 Item 1) — a reusable makeStyles
- * fragment spread into scroll containers that should show a slim, themed
- * scrollbar (Firefox `scrollbar-*` + WebKit `::-webkit-scrollbar` pseudo-
- * elements). Semantic tokens only (ADR-021) so the thumb tracks light/dark.
- * Mirrors the fragment in `EmailCardList` so the list + reading panes match.
- */
-const thinScrollbar: GriffelStyle = {
-  scrollbarWidth: 'thin', // Firefox
-  scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-  '::-webkit-scrollbar': { width: '8px', height: '8px' },
-  '::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-  '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
-};
 
 const useStyles = makeStyles({
   root: {
@@ -123,7 +104,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     // Show a modern THIN scrollbar (owner UAT 2026-08-03 Item 1) instead of
     // hiding it — the circular ↓ FAB below coexists as an extra affordance.
-    ...thinScrollbar,
+    ...thinScrollbarStyle,
   },
   // Circular "more below" scroll cue — appears only when the reading pane has
   // content below the fold; mirrors `ComposeEditor`'s scrollDownFab (§11).

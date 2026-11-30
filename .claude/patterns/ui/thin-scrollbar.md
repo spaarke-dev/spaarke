@@ -1,6 +1,6 @@
 # Thin Theme-Aware Scrollbar (the Spaarke "modern grey scrollbar")
 
-> **Last Reviewed**: 2026-11-30 (ADR-051 A1 — auto-hide variant)
+> **Last Reviewed**: 2026-11-30 (ADR-051 A1 — hidden until hover, solution-wide)
 > **Status**: Current
 > **Recurs often** — this is the canonical answer to "how do I get the thin grey scrollbar we use in the widgets / grids?"
 
@@ -16,9 +16,8 @@ Any Spaarke surface where the browser's default (chunky, opaque) scrollbar looks
 |---|---|---|
 | `thinScrollbarStyle` | the element it is spread into | you have ONE known scroll container |
 | `thinScrollbarDescendantStyle` | every scrollable descendant (`& *`) | you want blanket coverage from a surface / Code Page ROOT |
-| `autoHideScrollbarStyle` | the element it is spread into | ONE reading / review pane or side panel where the thumb should stay hidden until hover (ADR-051 A1) |
 
-All three are Griffel `GriffelStyle` objects — spread into a `makeStyles` slot:
+Both are Griffel `GriffelStyle` objects — spread into a `makeStyles` slot:
 
 ```ts
 import { makeStyles } from '@fluentui/react-components';
@@ -32,25 +31,11 @@ const useStyles = makeStyles({
 });
 ```
 
-The look: **8px** wide, **transparent** track, **`colorNeutralStroke1`** thumb (4px / `borderRadiusMedium`), `Stroke1Hover` on hover. Firefox and Chromium/Edge 121+ use the standard `scrollbar-width:thin` + `scrollbar-color` (once either is set, Chromium ignores `::-webkit-scrollbar*` on that element); Safari and older Chromium use the `::-webkit-scrollbar*` pseudo-elements.
+The look — **hidden until hover** (ADR-051 A1, solution-wide): **8px** wide, **transparent** track; the thumb is **transparent at rest** and shows as **`colorNeutralStroke1`** (4px / `borderRadiusMedium`) while the scroller is hovered or has `:focus-within`, `Stroke1Hover` while the thumb itself is hovered. Only the colour changes, never the width, so the scrollbar's space stays reserved and content does not shift when the thumb appears. Firefox and Chromium/Edge 121+ use the standard `scrollbar-width:thin` + `scrollbar-color` (once either is set, Chromium ignores `::-webkit-scrollbar*` on that element); Safari and older Chromium use the `::-webkit-scrollbar*` pseudo-elements.
 
-## Auto-hide variant — "hidden until hover" (ADR-051 A1)
-
-`autoHideScrollbarStyle` is the same thin token scrollbar, but the thumb is **transparent until the scroller is hovered or has `:focus-within`**. Only the colour changes, never the width, so the scrollbar's space stays reserved and content does not shift when it appears.
-
-```ts
-import { autoHideScrollbarStyle } from '@spaarke/ui-components';
-
-const useStyles = makeStyles({
-  readingPane: { overflowY: 'auto', ...autoHideScrollbarStyle },
-});
-```
-
-- **Use it** on a calm, content-first pane where the content itself shows there is more to read: an invoice or document review pane, a details side panel, a long form body.
-- **Keep `thinScrollbarStyle`** on record lists, grids and any lazy-scroll collection: there the visible thumb is the cue that rows continue below (ADR-051 forbids a list that looks finished at page 1).
-- **Single scroller only** — like `thinScrollbarStyle`, spread it on the actual `overflow:auto` element. There is no descendant (`& *`) auto-hide variant.
-- **Keyboard:** `:focus-within` reveals the thumb when focus is inside the pane. On touch devices there is no hover; mobile browsers draw their own overlay scrollbar while scrolling.
-- Never hand-roll the effect (`scrollbar-width: none`, a hover rule on `::-webkit-scrollbar-thumb`, a hex thumb) — spread this style.
+- **Keyboard:** `:focus-within` reveals the thumb when focus is inside the scroller. On touch devices there is no hover; mobile browsers draw their own overlay scrollbar while scrolling.
+- **Lists too:** there is no always-visible variant. A lazy-scroll list's thumb appears as soon as the pointer is over it (owner decision, ADR-051 A1).
+- **Mirrors** that cannot spread the canonical object — the Office add-ins' local `thinScrollbarStyle` (`AddFirmPanel.tsx`, `FindResultsList.tsx`) and `SpeAdminApp`'s global `useThinScrollbars` — copy the same values; change them in the same PR as `scrollbar.ts`.
 
 ## Why tokens, not hex (theme-awareness)
 
@@ -72,16 +57,20 @@ Webkit scrollbar pseudo-elements style **only the element they are declared on**
 Where there is no Griffel (`makeStyles`) — e.g. an OOB `sprk_todo` form opened as a `navigateTo` modal, or a Code Page `index.html` global — inject the equivalent **raw CSS**. Mirror the same numbers so the look matches:
 
 ```css
+/* hidden until hover (ADR-051 A1) — only the colour changes, the 8px width stays reserved */
+* { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+*:hover, *:focus-within { scrollbar-color: #c7c7c7 transparent; }                /* light theme */
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-track { background: transparent; }
-*::-webkit-scrollbar-thumb { background: #c7c7c7; border-radius: 4px; }         /* light theme */
-*::-webkit-scrollbar-thumb:hover { background: #b0b0b0; }
+*::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }
+*:hover::-webkit-scrollbar-thumb, *:focus-within::-webkit-scrollbar-thumb { background: #c7c7c7; }
+*:hover::-webkit-scrollbar-thumb:hover { background: #b0b0b0; }
 /* dark theme: swap the thumb to a lighter-on-dark grey, e.g. #4a4a4a / #5a5a5a,
    gated on the surface theme — see oob-form-dialog-chrome.md for the injection
    mechanism (form OnLoad, cross-frame, theme-gated). */
 ```
 
-For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-form-dialog-chrome.md`](oob-form-dialog-chrome.md) — same cross-frame + theme-gating rules apply.
+For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-form-dialog-chrome.md`](oob-form-dialog-chrome.md) — same cross-frame + theme-gating rules apply. The one live injection, `sprk_todo_hide_tabnav.js` (step 3), still injects the always-visible rules; moving it to the CSS above is a web-resource change with its own version bump and Dataverse deploy.
 
 ## Do NOT
 
@@ -89,7 +78,7 @@ For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-f
 - **Hardcode a hex thumb** on a theme-aware surface — it breaks in dark mode. Use the token-based style.
 - **Spread `thinScrollbarStyle` on a wrapper and expect nested scrollers to thin** — they won't (no cascade); use the descendant variant or annotate the real scroller.
 - **Try to set the thumb length** — it is native/proportional; not a CSS knob.
-- **Hide a scrollbar any other way** (`scrollbar-width: none`, `overflow: hidden` on overflowing content, a hand-written hover rule) — use `autoHideScrollbarStyle`, and only on a pane, not a list.
+- **Hand-write a hover reveal** — the canonical style already is one. Removing a scrollbar entirely (`scrollbar-width: none`) needs a stated reason in a comment (e.g. a horizontal tab strip that scrolls by its own controls).
 
 ## Live examples
 

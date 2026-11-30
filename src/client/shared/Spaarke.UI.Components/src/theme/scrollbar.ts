@@ -1,6 +1,6 @@
 /**
  * Shared thin-scrollbar style fragment (spaarkeai-assistant-enhancements-r2
- * Phase 0 FIX 2).
+ * Phase 0 FIX 2; hide-until-hover since ADR-051 Amendment A1, 2026-11-30).
  *
  * Before this file, the "thin, light-gray, theme-aware" scrollbar look was
  * duplicated inline across several `makeStyles` blocks (ConversationView,
@@ -19,6 +19,13 @@
  * });
  * ```
  *
+ * Behaviour — hidden until hover (ADR-051 A1): an 8px scrollbar with a
+ * transparent track whose thumb is transparent at rest and shows as
+ * `colorNeutralStroke1` while the scroller is hovered (`:hover`) or holds
+ * keyboard focus (`:focus-within`); `Stroke1Hover` while the thumb itself is
+ * hovered (WebKit path). Only the colour changes, never the width, so the
+ * scrollbar's space stays reserved and content does not shift when it appears.
+ *
  * Semantic tokens only (ADR-021) — `colorNeutralStroke1` / `Stroke1Hover`
  * resolve to a light-gray thumb in light theme and an appropriate
  * (lighter-on-dark) thumb in dark theme automatically via the active Fluent
@@ -28,50 +35,13 @@
  * Chromium/Edge 121+ — once either is set, Chromium ignores the
  * `::-webkit-scrollbar*` rules on that element. The `::-webkit-scrollbar*`
  * pseudo-elements cover Safari and older Chromium. Track is transparent in both.
- *
- * Variant: {@link autoHideScrollbarStyle} — same look, thumb hidden until the
- * scroller is hovered or holds focus (ADR-051 approved alternative).
  */
 import { tokens, type GriffelStyle } from '@fluentui/react-components';
 
-export const thinScrollbarStyle: GriffelStyle = {
-  scrollbarWidth: 'thin',
-  scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-  '::-webkit-scrollbar': { width: '8px', height: '8px' },
-  '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
-  '::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-};
+/** Revealed thumb colour + transparent track, for the standard `scrollbar-color`. */
+const REVEALED_SCROLLBAR_COLOR = `${tokens.colorNeutralStroke1} transparent`;
 
-/**
- * "Hidden until hover" variant of {@link thinScrollbarStyle} — the ADR-051
- * approved alternative for calm, content-first panes.
- *
- * Same thin, token-based scrollbar (8px, transparent track,
- * `colorNeutralStroke1` thumb, `Stroke1Hover` on thumb hover), but the thumb is
- * transparent until the scroller is hovered (`:hover`) or holds keyboard focus
- * (`:focus-within`). The scrollbar keeps its width while hidden — only its
- * colour changes — so content never shifts when the thumb appears.
- *
- * Use on ONE known scroller, like `thinScrollbarStyle` (`::-webkit-scrollbar`
- * does not cascade; there is no descendant variant of this style). Do not use
- * it where the scrollbar is the only sign that more content exists (a list
- * whose last visible row looks complete) — use `thinScrollbarStyle` there.
- *
- * Semantic tokens only (ADR-021): the revealed thumb resolves per theme, so
- * dark mode needs no branching.
- *
- * Usage:
- * ```ts
- * const useStyles = makeStyles({
- *   pane: { overflowY: 'auto', ...autoHideScrollbarStyle },
- * });
- * ```
- */
-export const autoHideScrollbarStyle: GriffelStyle = {
+export const thinScrollbarStyle: GriffelStyle = {
   scrollbarWidth: 'thin',
   scrollbarColor: 'transparent transparent',
   '::-webkit-scrollbar': { width: '8px', height: '8px' },
@@ -81,12 +51,12 @@ export const autoHideScrollbarStyle: GriffelStyle = {
     borderRadius: tokens.borderRadiusMedium,
   },
   ':hover': {
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    scrollbarColor: REVEALED_SCROLLBAR_COLOR,
     '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
     '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
   },
   ':focus-within': {
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    scrollbarColor: REVEALED_SCROLLBAR_COLOR,
     '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
   },
 };
@@ -99,9 +69,8 @@ export const autoHideScrollbarStyle: GriffelStyle = {
  * one container it is spread into. Spread THIS object into an app / Code Page
  * ROOT slot instead to thin EVERY scrollable descendant (`& *`) in one place —
  * no need to find and annotate each nested scroll container (kanban columns,
- * dialogs, grids added later). Same semantic tokens, so it stays theme-aware
- * (light-gray thumb in light theme, lighter-on-dark in dark theme) with no
- * hardcoded hex.
+ * dialogs, grids added later). Same behaviour (each scroller's thumb hidden
+ * until that scroller is hovered or holds focus) and same semantic tokens.
  *
  * Prefer {@link thinScrollbarStyle} on a single known scroller; reach for this
  * only at a surface root where you want blanket coverage.
@@ -116,13 +85,17 @@ export const autoHideScrollbarStyle: GriffelStyle = {
 export const thinScrollbarDescendantStyle: GriffelStyle = {
   '& *': {
     scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    scrollbarColor: 'transparent transparent',
   },
   '& *::-webkit-scrollbar': { width: '8px', height: '8px' },
   '& *::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
   '& *::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
+    backgroundColor: 'transparent',
     borderRadius: tokens.borderRadiusMedium,
   },
-  '& *::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  '& *:hover': { scrollbarColor: REVEALED_SCROLLBAR_COLOR },
+  '& *:focus-within': { scrollbarColor: REVEALED_SCROLLBAR_COLOR },
+  '& *:hover::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+  '& *:focus-within::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+  '& *:hover::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
 };

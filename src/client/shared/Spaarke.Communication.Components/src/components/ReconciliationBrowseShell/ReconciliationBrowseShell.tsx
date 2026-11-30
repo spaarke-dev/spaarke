@@ -41,7 +41,7 @@
 import * as React from 'react';
 import { makeStyles, tokens, Text, Button } from '@fluentui/react-components';
 import { Open16Regular } from '@fluentui/react-icons';
-import { SprkModal, PreviewModal, PanelSplitter } from '@spaarke/ui-components';
+import { SprkModal, PreviewModal, PanelSplitter, thinScrollbarStyle } from '@spaarke/ui-components';
 import { EmailReadingPaneShell } from '../EmailReadingPaneShell';
 import { EmailReadingHeader } from '../EmailReadingHeader';
 import { EmailRecipients } from '../EmailRecipients';
@@ -74,12 +74,8 @@ const useStyles = makeStyles({
     height: '100%',
     overflow: 'hidden',
   },
-  // A5 (owner UAT 2026-08-10): modern thin scrollbar on the scrollable tabs pane.
-  // Fluent semantic tokens only (ADR-021) — light-gray thumb that resolves
-  // theme-aware, transparent track; matches the shared `thinScrollbarStyle`
-  // convention (the reused reader already applies it internally). No hard-coded
-  // colors. `scrollbarWidth`/`scrollbarColor` cover Firefox; the
-  // `::-webkit-scrollbar*` pseudo-elements cover Chromium/Edge/Safari.
+  // A5 (owner UAT 2026-08-10): the canonical thin scrollbar on the scrollable
+  // tabs pane (hidden until hover, ADR-051 A1).
   tabsPane: {
     display: 'flex',
     flexDirection: 'column',
@@ -89,15 +85,7 @@ const useStyles = makeStyles({
     height: '100%',
     overflowY: 'auto',
     backgroundColor: tokens.colorNeutralBackground1,
-    scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-    '::-webkit-scrollbar': { width: '8px', height: '8px' },
-    '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
-    '::-webkit-scrollbar-thumb': {
-      backgroundColor: tokens.colorNeutralStroke1,
-      borderRadius: tokens.borderRadiusMedium,
-    },
-    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+    ...thinScrollbarStyle,
   },
   tabsPlaceholder: {
     display: 'flex',
