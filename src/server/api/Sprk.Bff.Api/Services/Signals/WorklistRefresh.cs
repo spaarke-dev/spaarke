@@ -81,8 +81,9 @@ internal static class WorklistRefresh
     /// <summary>One ask. <paramref name="CompletesAfter"/>: a run that finished at or after it answers the ask.</summary>
     internal sealed record RefreshRequest(DateTimeOffset RequestedOn, DateTimeOffset CompletesAfter, Guid? RunId);
 
-    /// <summary>One finished full run.</summary>
-    internal sealed record LastRun(DateTimeOffset FinishedOn, bool Success);
+    /// <summary>One finished full run attempt. <paramref name="Retrying"/>: this attempt failed but the host will retry the run, so it is
+    /// not the run's final outcome (the retry's finish overwrites it).</summary>
+    internal sealed record LastRun(DateTimeOffset FinishedOn, bool Success, bool Retrying = false);
 
     /// <summary>What the cache holds.</summary>
     internal sealed record Snapshot(RefreshRequest? Request, LastRun? LastRun, DateTimeOffset? LastSuccess);
@@ -110,7 +111,11 @@ internal static class WorklistRefresh
         }
         else if (snapshot.LastRun is { } run && run.FinishedOn >= request.CompletesAfter)
         {
-            state = run.Success ? Completed : Failed;
+            // A failed attempt the host will retry is not the outcome: the run is still going (the retry's finish overwrites it). A retry
+            // that never lands (host restart) ends with the ask's window, like any lost run.
+            state = run.Retrying
+                ? (now - request.RequestedOn < RunningWindow ? Running : Idle)
+                : run.Success ? Completed : Failed;
         }
         else
         {

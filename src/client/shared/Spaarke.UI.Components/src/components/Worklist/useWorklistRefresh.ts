@@ -4,9 +4,9 @@
  *
  * The run is the nightly job run on demand, for the whole tenant, as the evaluator (never the user); the BFF answers a click during a
  * run or within its 5-minute cooldown with the current state instead of a second run. So this hook never decides whether a run starts:
- * it shows what the route says. On mount it reads the state once (the "Last checked" time; a run another user started is followed
- * too). A run is followed by polling `refreshStatus` every `REFRESH_POLL_MS` until it is no longer `running`, for at most
- * `REFRESH_POLL_LIMIT_MS`. Nothing is persisted.
+ * it shows what the route says. On mount it reads the state once (the "Last checked" time; a check another user asked for that is
+ * still running is followed too; a nightly or admin run is not visible at mount, a click joins it). A run is followed by polling
+ * `refreshStatus` every `REFRESH_POLL_MS` until it is no longer `running`, for at most `REFRESH_POLL_LIMIT_MS`. Nothing is persisted.
  *
  * No React 18-only API (shared with PCF hosts).
  */
@@ -115,7 +115,8 @@ export function useWorklistRefresh(service: WorklistService, onFinished: () => v
     [service, stop]
   );
 
-  // Mount: the "Last checked" time, and a run already in progress (nightly, an admin's or another user's) is followed.
+  // Mount: the "Last checked" time, and a check another user asked for that is still running is followed. A nightly or admin run
+  // reads as `running` only after a click (POST joins it), not here.
   React.useEffect(() => {
     const r = run.current;
     r.gen += 1;

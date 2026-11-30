@@ -197,7 +197,7 @@ describe('Check for new items', () => {
     expect(screen.getByTestId('worklist-refresh-notice')).toHaveTextContent(REFRESH_START_FAILED);
   });
 
-  it('follows a run already in progress at mount (nightly or another user) and reads the lists again when it ends', async () => {
+  it('follows a run already in progress at mount (a check another user asked for) and reads the lists again when it ends', async () => {
     const service = refreshService(
       async () => state(),
       [state({ state: 'running' }), state({ state: 'completed', lastEvaluatedOn: JUST_NOW })]

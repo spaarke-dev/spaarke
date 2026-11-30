@@ -240,6 +240,53 @@ public sealed class WorklistRefreshEndpointsTests : IClassFixture<AdminJobsTestF
         }
     }
 
+    [Fact]
+    public async Task Post_StaleRunningAskWithNoRunHoldingTheLease_StartsANewRun()
+    {
+        using var client = _fixture.CreateNonAdminClient();
+        var job = await ResetAsync();
+        // A run that ended without a recorded finish (host restart, lost lease, MaxRunDuration): the ask still reads running.
+        var asked = DateTimeOffset.UtcNow - WorklistRefresh.Cooldown - TimeSpan.FromMinutes(1);
+        await WorklistRefresh.WriteRequestAsync(Cache, new WorklistRefresh.RefreshRequest(asked, asked, Guid.NewGuid()), CancellationToken.None);
+        (await ReadAsync(await client.GetAsync(Route))).State.Should().Be(WorklistRefresh.Running, "precondition: the lost run reads running");
+
+        var response = await client.PostAsync(Route, content: null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var status = await ReadAsync(response);
+        status.Started.Should().BeTrue("the lease is free, so the old run was lost: a new one starts");
+        status.RunId.Should().NotBeNull();
+        await job.FirstRun.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        job.Runs.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Post_StaleRunningAskWhileARunHoldsTheLease_JoinsItAndStartsNothing()
+    {
+        using var client = _fixture.CreateNonAdminClient();
+        var job = await ResetAsync();
+        var asked = DateTimeOffset.UtcNow - WorklistRefresh.Cooldown - TimeSpan.FromMinutes(1);
+        await WorklistRefresh.WriteRequestAsync(Cache, new WorklistRefresh.RefreshRequest(asked, asked, Guid.NewGuid()), CancellationToken.None);
+        var lease = _fixture.Services.GetRequiredService<IScheduledJobLease>();
+        var held = await lease.TryAcquireAsync(
+            WorklistRefresh.JobId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(2), CancellationToken.None);
+        held.Status.Should().Be(ScheduledJobLeaseStatus.Granted);
+        try
+        {
+            var response = await client.PostAsync(Route, content: null);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            var status = await ReadAsync(response);
+            status.Started.Should().BeFalse("a run really holds the lease: this ask joins it");
+            status.State.Should().Be(WorklistRefresh.Running);
+            job.Runs.Should().Be(0);
+        }
+        finally
+        {
+            await lease.ReleaseAsync(WorklistRefresh.JobId, held.Token!, CancellationToken.None);
+        }
+    }
+
     // ── Refusals ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -382,5 +429,35 @@ public sealed class WorklistRefreshDescribeTests
 
         status.State.Should().Be(WorklistRefresh.Idle);
         status.NextRefreshAvailableOn.Should().Be(Now.AddMinutes(-2) + WorklistRefresh.Cooldown);
+    }
+
+    [Fact]
+    public void AFailedAttemptTheHostWillRetry_StillReadsRunning_NotFailed()
+    {
+        var ask = new WorklistRefresh.RefreshRequest(Now, Now, Guid.NewGuid());
+        var snapshot = new WorklistRefresh.Snapshot(ask, new WorklistRefresh.LastRun(Now.AddSeconds(5), Success: false, Retrying: true), null);
+
+        var status = WorklistRefresh.Describe(snapshot, Now.AddSeconds(10));
+
+        status.State.Should().Be(WorklistRefresh.Running);
+        status.RunId.Should().Be(ask.RunId);
+    }
+
+    [Fact]
+    public void ARetryingFailureThatNeverLands_IsIdleAfterTheRunningWindow()
+    {
+        var ask = new WorklistRefresh.RefreshRequest(Now, Now, Guid.NewGuid());
+        var snapshot = new WorklistRefresh.Snapshot(ask, new WorklistRefresh.LastRun(Now.AddSeconds(5), Success: false, Retrying: true), null);
+
+        WorklistRefresh.Describe(snapshot, Now + WorklistRefresh.RunningWindow).State.Should().Be(WorklistRefresh.Idle);
+    }
+
+    [Fact]
+    public void AFinalFailure_ReadsFailed()
+    {
+        var ask = new WorklistRefresh.RefreshRequest(Now, Now, Guid.NewGuid());
+        var snapshot = new WorklistRefresh.Snapshot(ask, new WorklistRefresh.LastRun(Now.AddSeconds(5), Success: false, Retrying: false), null);
+
+        WorklistRefresh.Describe(snapshot, Now.AddSeconds(10)).State.Should().Be(WorklistRefresh.Failed);
     }
 }

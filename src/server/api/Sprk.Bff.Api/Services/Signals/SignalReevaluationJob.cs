@@ -80,7 +80,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
     private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SignalReevaluationJob> _logger;
+    private readonly ScheduledJobHostOptions? _hostOptions;
 
+    /// <param name="hostOptions">The scheduler host's options (a registered singleton, so DI fills it): its retry policy tells a failed
+    /// attempt the host will retry from the final one. Optional so a caller that builds the job directly keeps compiling; absent, every
+    /// attempt is treated as the last.</param>
     public SignalReevaluationJob(
         SignalEvaluator evaluator,
         SignalWriter writer,
@@ -91,8 +95,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
         IDistributedCache cache,
         IServiceScopeFactory scopes,
         TimeProvider timeProvider,
-        ILogger<SignalReevaluationJob> logger)
+        ILogger<SignalReevaluationJob> logger,
+        ScheduledJobHostOptions? hostOptions = null)
     {
+        _hostOptions = hostOptions;
         _evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _suppression = suppression ?? throw new ArgumentNullException(nameof(suppression));
@@ -136,7 +142,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
-            await RecordLastRunAsync(success: false, cancellationToken).ConfigureAwait(false);
+            // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last: the Console must not read a retried attempt as the outcome.
+            await RecordLastRunAsync(
+                success: false, retrying: context.Attempt < (_hostOptions?.RetryPolicy.MaxAttempts ?? 1), cancellationToken).ConfigureAwait(false);
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Signal re-evaluation could not read the enabled policies; nothing was evaluated this attempt (attempt={Attempt}).",
                 context.Attempt);
@@ -173,7 +181,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await RecordLastRunAsync(success, cancellationToken).ConfigureAwait(false);
+        await RecordLastRunAsync(success, retrying: false, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
             Success: success,
@@ -1375,14 +1383,15 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <summary>
     /// The Console's on-demand check (<see cref="WorklistRefresh"/>) waits for this: the finish of every full run, any trigger, in the
     /// distributed cache, because the run history store is per instance and the poll may land on another one. Written last (after the
-    /// last success), so a poll that sees it also sees the new last-evaluated time. A failed attempt that throws is recorded too (a
-    /// retry that then succeeds overwrites it); a store fault only leaves the check waiting until its window ends.
+    /// last success), so a poll that sees it also sees the new last-evaluated time. A failed attempt that throws is recorded too, with
+    /// <paramref name="retrying"/> true when the host will retry it (the check then still reads running, not failed; the retry's finish
+    /// overwrites it); a store fault only leaves the check waiting until its window ends.
     /// </summary>
-    private async Task RecordLastRunAsync(bool success, CancellationToken ct)
+    private async Task RecordLastRunAsync(bool success, bool retrying, CancellationToken ct)
     {
         try
         {
-            await WorklistRefresh.WriteLastRunAsync(_cache, new WorklistRefresh.LastRun(_timeProvider.GetUtcNow(), success), ct)
+            await WorklistRefresh.WriteLastRunAsync(_cache, new WorklistRefresh.LastRun(_timeProvider.GetUtcNow(), success, retrying), ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

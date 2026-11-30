@@ -127,12 +127,20 @@ public static class SignalReadEndpoints
 
         var now = timeProvider.GetUtcNow();
         var current = WorklistRefresh.Describe(snapshot, now);
-        if (current.State == WorklistRefresh.Running)
+
+        // A run can end without a recorded finish (host restart, a lost lease, MaxRunDuration), which would leave the ask "running" for
+        // the whole RunningWindow. The job's lease is the source of truth: an ask older than the cooldown that still reads running goes on
+        // to the trigger, which starts a new run if none holds the lease, or joins the one that does (busy).
+        var staleRunning = current.State == WorklistRefresh.Running
+            && snapshot.Request is { } pending
+            && pending.RequestedOn + WorklistRefresh.Cooldown <= now;
+
+        if (current.State == WorklistRefresh.Running && !staleRunning)
         {
             return Results.Accepted(value: current);
         }
 
-        if (current.NextRefreshAvailableOn is not null)
+        if (!staleRunning && current.NextRefreshAvailableOn is not null)
         {
             return Results.Ok(current);
         }
@@ -192,10 +200,18 @@ public static class SignalReadEndpoints
         {
             await WorklistRefresh.WriteRequestAsync(cache, request, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception first)
         {
-            // The run goes on regardless; only the poll's view of it is lost (it then reads the finish without this ask).
-            logger.LogWarning(ex, "Worklist refresh: the ask could not be stored; the run continues");
+            // The run is already started: one retry before giving up, since a transient store fault would otherwise lose the poll's view of it.
+            try
+            {
+                await WorklistRefresh.WriteRequestAsync(cache, request, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // The run goes on regardless; only the poll's view of it is lost (it then reads the finish without this ask).
+                logger.LogWarning(ex, "Worklist refresh: the ask could not be stored after a retry (first fault: {FirstFault}); the run continues", first.GetType().Name);
+            }
         }
 
         var answer = WorklistRefresh.Describe(snapshot with { Request = request }, now, started, runId);
