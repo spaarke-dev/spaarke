@@ -36,7 +36,7 @@
 | 033 | `spaarke_get_matter_finance` | 2 | ✅ [done] | 008, 020 | Group H | sonnet / high | FULL |
 | 034 | `spaarke_get_briefing` + Daily Briefing widget | 2 | ✅ [done] | 010, 020, 021 | Group H | sonnet / xhigh | FULL |
 | 036 | Task write tools: `spaarke_create_task`, `spaarke_complete_task` | 2 | ✅ [done] | 006, 020, 025 | Group H | sonnet / high | FULL |
-| 032 | `spaarke_get_matter_summary` (cached, else start a run) | 2 | 🔲 [open] | 012, 020, 030 | Group I | sonnet / high | FULL |
+| 032 | `spaarke_get_matter_summary` (cached, else generate as a detached caller run; redesigned 2026-11-30) | 2 | 🔄 [wip] | 012, 020, 030 | Group I | sonnet / high | FULL |
 | 035 | Search results widget | 2 | ✅ [done] | 021, 022, 034 | Group I | sonnet / high | FULL |
 | 038 | `spaarke_run_playbook`: optional `instructions` argument (owner Q18, added 2026-11-26) | 2 | ✅ [done] | 030 | Group I | sonnet / high | FULL |
 | 037 | Playbook run results in Copilot: run widget + app-only results tool (owner Q17, added 2026-11-26) | 2 | ✅ [done] | 030, 035, 038 | Group I | opus / high | FULL |
