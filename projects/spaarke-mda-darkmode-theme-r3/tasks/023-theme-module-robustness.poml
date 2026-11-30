@@ -4,7 +4,7 @@
     <title>Theme module robustness: guarded storage, GUID check, one warn, fold stray detectors</title>
     <phase>2 Theme module</phase>
     <gate>blocked: needs 022</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts code and deletes exported functions in the shared library</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -12,7 +12,6 @@ export * from './relativeTime';
 export * from './safeRegardingRecordUrl';
 export * from './safeRegister';
 export * from './sanitizeEmailHtml';
-export * from './themeDetection';
 export * from './themeStorage';
 export * from './xrmContext';
 export * from './relationshipColors';

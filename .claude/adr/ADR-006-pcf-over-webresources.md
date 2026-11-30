@@ -42,10 +42,10 @@ A **Code Page** is a standalone React 19 app deployed as a Dataverse HTML web re
 ```typescript
 import { createRoot } from "react-dom/client";
 import { FluentProvider } from "@fluentui/react-components";
-import { detectTheme, parseDataParams } from "@spaarke/ui-components/utils";
+import { resolveCodePageTheme, parseDataParams } from "@spaarke/ui-components/utils";
 
 const params = parseDataParams();
-const theme = detectTheme();
+const theme = resolveCodePageTheme(); // stored Spaarke choice only
 createRoot(document.getElementById("root")!).render(
     <FluentProvider theme={theme}>
         <App {...params} />

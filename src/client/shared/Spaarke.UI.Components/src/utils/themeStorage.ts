@@ -21,6 +21,10 @@
  * PCF context and OS `prefers-color-scheme` are not inputs. The URL flag
  * remains only as the MDA shell switch (`applyMdaTheme`).
  *
+ * Never throws (spec NFR-03): every `localStorage` read and write is guarded (blocked storage reads as light,
+ * default, no stamp; a failed write is skipped and the change event still fires), `userId` is validated as a
+ * GUID before any Dataverse query, and a failed sync or persist logs one `[Spaarke.Theme]` warning.
+ *
  * @see ADR-021 - Fluent UI v9 Design System (dark mode, no OS fallback)
  * @see ADR-012 - Shared component library
  * @see spec FR-06 / design §6.9 (spaarke-modal-system P0.5) - the app-shell
@@ -33,6 +37,7 @@
  */
 
 import { Theme, webLightTheme, webDarkTheme } from '@fluentui/react-components';
+import { normalizeRecordRef } from './guid';
 
 // ============================================================================
 // Constants
@@ -79,10 +84,17 @@ const USER_PREFERENCES_USER_BIND = 'sprk_UserId@odata.bind';
  * an unknown value, or nothing) gives `'light'` (spec FR-09). The stored value
  * is not rewritten on read (no migration).
  *
+ * Never throws: with storage blocked it returns `'light'` (spec NFR-03).
+ *
  * @returns ThemePreference ('light' unless 'dark' is stored)
  */
 export function getUserThemePreference(): ThemePreference {
-  return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    // Blocked or unavailable storage: light (spec NFR-03)
+    return 'light';
+  }
 }
 
 /**
@@ -95,13 +107,16 @@ export function setUserThemePreference(theme: ThemePreference): void {
   storeThemePreference(theme, Date.now());
 }
 
-/** Store the theme and its change stamp, then notify same-tab listeners. */
+/**
+ * Store the theme and its change stamp, then notify same-tab listeners. Blocked storage skips the writes
+ * (no stamp reads as "no stamp" on the next sync, spec FR-11) and the event is still dispatched (spec NFR-03).
+ */
 function storeThemePreference(theme: ThemePreference, changedAt: number): void {
-  localStorage.setItem(THEME_STORAGE_KEY, theme);
   try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
     localStorage.setItem(THEME_CHANGED_AT_KEY, String(changedAt));
   } catch {
-    // Blocked storage: no stamp, which reads as "no stamp" on the next sync (spec FR-11)
+    // Blocked storage: nothing persists, the in-page change below still happens (spec NFR-03)
   }
 
   window.dispatchEvent(
@@ -145,9 +160,13 @@ export type DisplaySizePreference = 'default' | 'large' | 'extra-large';
  * @returns DisplaySizePreference ('default' if not set or invalid)
  */
 export function getDisplaySizePreference(): DisplaySizePreference {
-  const stored = localStorage.getItem(DISPLAY_SIZE_STORAGE_KEY);
-  if (stored === 'default' || stored === 'large' || stored === 'extra-large') {
-    return stored;
+  try {
+    const stored = localStorage.getItem(DISPLAY_SIZE_STORAGE_KEY);
+    if (stored === 'default' || stored === 'large' || stored === 'extra-large') {
+      return stored;
+    }
+  } catch {
+    // Blocked or unavailable storage: default (spec NFR-03)
   }
   return 'default';
 }
@@ -161,7 +180,11 @@ export function getDisplaySizePreference(): DisplaySizePreference {
  * callback — no second custom event or listener is introduced.
  */
 export function setDisplaySizePreference(size: DisplaySizePreference): void {
-  localStorage.setItem(DISPLAY_SIZE_STORAGE_KEY, size);
+  try {
+    localStorage.setItem(DISPLAY_SIZE_STORAGE_KEY, size);
+  } catch {
+    // Blocked storage: skip the write; the change event below still fires (spec NFR-03)
+  }
 
   window.dispatchEvent(
     new CustomEvent(THEME_CHANGE_EVENT, {
@@ -539,6 +562,26 @@ export interface IThemeWebApi {
   updateRecord(entityType: string, id: string, data: Record<string, unknown>): Promise<unknown>;
 }
 
+const LOG_PREFIX = '[Spaarke.Theme]';
+
+/** Any GUID inside text, so an error message that echoes the query never reaches the log with a user id in it. */
+const GUID_IN_TEXT = /\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?/gi;
+
+/** One `console.warn` for a failed sync or persist (spec NFR-03). The text never includes a GUID. Never throws. */
+function warnThemeSync(operation: 'sync' | 'persist', detail: unknown): void {
+  try {
+    const raw = detail instanceof Error ? detail.message : String(detail);
+    console.warn(`${LOG_PREFIX} Theme ${operation} failed: ${raw.replace(GUID_IN_TEXT, '[id]')}`);
+  } catch {
+    // Logging must not throw either
+  }
+}
+
+/** `userId` as a bare lower-case systemuser GUID (the shared `normalizeRecordRef` rule), or `undefined` when invalid. */
+function validUserId(userId: unknown): string | undefined {
+  return normalizeRecordRef('systemuser', userId)?.id;
+}
+
 /**
  * Sync theme preference from Dataverse to localStorage.
  *
@@ -553,16 +596,21 @@ export interface IThemeWebApi {
  * Never writes to Dataverse (no echo). Server `modifiedon` vs client stamp
  * clock skew is accepted, not corrected.
  *
- * Designed to run async on page load — never blocks rendering.
- * Silently no-ops if Dataverse is unavailable.
+ * Designed to run async on page load — never blocks rendering. Never throws (spec NFR-03): an invalid
+ * `userId` makes no WebApi call, and a failed query keeps the local value; each logs one `[Spaarke.Theme]` warning.
  *
  * @param webApi - WebApi interface (Xrm.WebApi or adapter)
- * @param userId - Current user's systemuser GUID
+ * @param userId - Current user's systemuser GUID (any case, braces allowed; validated before the query)
  */
 export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: string): Promise<void> {
+  const user = validUserId(userId);
+  if (user === undefined) {
+    warnThemeSync('sync', 'invalid user id');
+    return;
+  }
   try {
     const select = `${USER_PREFERENCES_ID},sprk_preferencevalue,modifiedon`;
-    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
+    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${user} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
 
     const result = await webApi.retrieveMultipleRecords(USER_PREFERENCES_ENTITY, query, 1);
@@ -582,8 +630,9 @@ export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: strin
         }
       }
     }
-  } catch {
-    // Dataverse unavailable — silently fall back to localStorage
+  } catch (error) {
+    // Dataverse unavailable — fall back to localStorage, with one warning
+    warnThemeSync('sync', error);
   }
 }
 
@@ -591,11 +640,12 @@ export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: strin
  * Persist theme preference to Dataverse for cross-device sync.
  *
  * Creates or updates the user's ThemePreference record in sprk_userpreferences.
- * Runs async after user changes theme — never blocks the UI.
- * Silently no-ops if Dataverse is unavailable.
+ * Runs async after user changes theme — never blocks the UI. Never throws (spec NFR-03): an invalid
+ * `userId` makes no WebApi call, and a rejected query, update or create is caught; each logs one
+ * `[Spaarke.Theme]` warning and localStorage keeps the preference.
  *
  * @param webApi - WebApi interface (Xrm.WebApi or adapter)
- * @param userId - Current user's systemuser GUID
+ * @param userId - Current user's systemuser GUID (any case, braces allowed; validated before the query)
  * @param theme - The theme preference to persist
  */
 export async function persistThemeToDataverse(
@@ -603,10 +653,15 @@ export async function persistThemeToDataverse(
   userId: string,
   theme: ThemePreference
 ): Promise<void> {
+  const user = validUserId(userId);
+  if (user === undefined) {
+    warnThemeSync('persist', 'invalid user id');
+    return;
+  }
   try {
     // Check if a preference record already exists
     const select = USER_PREFERENCES_ID;
-    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
+    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${user} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
 
     const result = await webApi.retrieveMultipleRecords(USER_PREFERENCES_ENTITY, query, 1);
@@ -622,10 +677,11 @@ export async function persistThemeToDataverse(
       await webApi.createRecord(USER_PREFERENCES_ENTITY, {
         sprk_preferencetype: PREFERENCE_TYPE_THEME,
         sprk_preferencevalue: theme,
-        [USER_PREFERENCES_USER_BIND]: `/systemusers(${userId})`,
+        [USER_PREFERENCES_USER_BIND]: `/systemusers(${user})`,
       });
     }
-  } catch {
-    // Dataverse unavailable — localStorage still has the preference
+  } catch (error) {
+    // Dataverse unavailable — localStorage still has the preference; one warning
+    warnThemeSync('persist', error);
   }
 }

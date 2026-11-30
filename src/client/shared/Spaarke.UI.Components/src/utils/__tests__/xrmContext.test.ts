@@ -10,7 +10,6 @@ import {
   getHostFormRecordId,
   isCustomPageContext,
   isPcfContext,
-  detectThemeFromHost,
   getClientUrl,
   getCurrentUserId,
   getCurrentUserName,
@@ -590,64 +589,6 @@ describe('xrmContext', () => {
       (window as any).Xrm = { Navigation: {} };
 
       expect(isPcfContext()).toBe(false);
-    });
-  });
-
-  describe('detectThemeFromHost', () => {
-    it('should detect dark theme from Xrm global context', () => {
-      (window as any).Xrm = {
-        WebApi: { retrieveMultipleRecords: jest.fn() },
-        Utility: {
-          getGlobalContext: () => ({
-            userSettings: {
-              userId: 'test-user',
-              userName: 'Test User',
-              languageId: 1033,
-              isDarkTheme: true,
-            },
-            getClientUrl: () => 'https://test.crm.dynamics.com',
-            getCurrentAppUrl: () => 'https://test.crm.dynamics.com/main.aspx',
-            getVersion: () => '9.2.0',
-          }),
-        },
-      };
-
-      const result = detectThemeFromHost();
-
-      expect(result.isDarkTheme).toBe(true);
-      expect(result.source).toBe('xrm');
-    });
-
-    it('should detect light theme from Xrm global context', () => {
-      (window as any).Xrm = {
-        WebApi: { retrieveMultipleRecords: jest.fn() },
-        Utility: {
-          getGlobalContext: () => ({
-            userSettings: {
-              userId: 'test-user',
-              userName: 'Test User',
-              languageId: 1033,
-              isDarkTheme: false,
-            },
-            getClientUrl: () => 'https://test.crm.dynamics.com',
-            getCurrentAppUrl: () => 'https://test.crm.dynamics.com/main.aspx',
-            getVersion: () => '9.2.0',
-          }),
-        },
-      };
-
-      const result = detectThemeFromHost();
-
-      expect(result.isDarkTheme).toBe(false);
-      expect(result.source).toBe('xrm');
-    });
-
-    it('should return default light theme when Xrm is not available', () => {
-      // Xrm not available — should NOT fall back to OS prefers-color-scheme (ADR-021)
-      const result = detectThemeFromHost();
-
-      expect(result.isDarkTheme).toBe(false);
-      expect(result.source).toBe('default');
     });
   });
 

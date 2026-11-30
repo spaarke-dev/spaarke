@@ -162,7 +162,11 @@ Spaarke.Theme = Spaarke.Theme || {};
         }
         theme = theme === 'dark' ? 'dark' : 'light';
 
-        localStorage.setItem(STORAGE_KEY, theme);
+        try {
+            localStorage.setItem(STORAGE_KEY, theme);
+        } catch (e) {
+            // Blocked storage: the theme is not kept on this device (reads as light); never throw (NFR-03)
+        }
         // Local change stamp (spec FR-11): a Dataverse value wins on load only if it is newer.
         try {
             localStorage.setItem(CHANGED_AT_KEY, String(Date.now()));
@@ -218,9 +222,20 @@ Spaarke.Theme = Spaarke.Theme || {};
      * @returns {boolean} True if this theme is selected
      */
     Spaarke.Theme.isSelected = function(theme) {
-        var stored = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
-        return stored === theme;
+        return getStoredTheme() === theme;
     };
+
+    /**
+     * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
+     * @returns {string} 'light' or 'dark'
+     */
+    function getStoredTheme() {
+        try {
+            return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+        } catch (e) {
+            return 'light';
+        }
+    }
 
     /**
      * Enable rule - always enabled
@@ -241,7 +256,7 @@ Spaarke.Theme = Spaarke.Theme || {};
     Spaarke.Theme.init = function() {
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
-        var storedTheme = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+        var storedTheme = getStoredTheme();
         var hasDarkFlag = isDarkUrl(currentUrl);
         // null = the URL already matches the stored theme; otherwise it needs the flag added or removed
         var newUrl = Spaarke.Theme.buildThemeUrl(currentUrl, storedTheme);

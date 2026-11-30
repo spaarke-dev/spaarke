@@ -15,6 +15,8 @@ import {
   THEME_CHANGE_EVENT,
   ThemePreference,
   getUserThemePreference,
+  getDisplaySizePreference,
+  setDisplaySizePreference,
   setUserThemePreference,
   getEffectiveDarkMode,
   resolveThemeWithUserPreference,
@@ -76,6 +78,8 @@ function restoreLocation(): void {
   // Reset search to empty
   setMockLocation({ search: '' });
 }
+
+const GUID = '11111111-1111-1111-1111-111111111111';
 
 describe('themeStorage', () => {
   beforeEach(() => {
@@ -484,6 +488,197 @@ describe('themeStorage', () => {
         'sprk_UserId@odata.bind': `/systemusers(${USER})`,
       });
       expect(webApi.updateRecord).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('never throws (NFR-03): blocked storage', () => {
+    let originalGet: ((key: string) => string | null) | undefined;
+    let originalSet: ((key: string, value: string) => void) | undefined;
+    let listener: jest.Mock;
+
+    beforeEach(() => {
+      originalGet = localStorageMock.getItem.getMockImplementation();
+      originalSet = localStorageMock.setItem.getMockImplementation();
+      listener = jest.fn();
+      window.addEventListener(THEME_CHANGE_EVENT, listener);
+    });
+    afterEach(() => {
+      window.removeEventListener(THEME_CHANGE_EVENT, listener);
+      if (originalGet) localStorageMock.getItem.mockImplementation(originalGet);
+      if (originalSet) localStorageMock.setItem.mockImplementation(originalSet);
+    });
+
+    const blocked = (): never => {
+      throw new DOMException('The operation is insecure.', 'SecurityError');
+    };
+
+    it('with getItem throwing every read gives its default and nothing throws', () => {
+      localStorageMock.getItem.mockImplementation(blocked);
+
+      expect(getUserThemePreference()).toBe('light');
+      expect(getEffectiveDarkMode()).toBe(false);
+      expect(resolveThemeWithUserPreference()).toBe(webLightTheme);
+      expect(resolveCodePageTheme()).toBe(webLightTheme);
+      expect(getDisplaySizePreference()).toBe('default');
+    });
+
+    it('with setItem throwing the setters do not throw and still dispatch spaarke-theme-change', () => {
+      localStorageMock.setItem.mockImplementation(blocked);
+
+      expect(() => setUserThemePreference('dark')).not.toThrow();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ theme: 'dark' });
+
+      expect(() => setDisplaySizePreference('large')).not.toThrow();
+      expect(listener).toHaveBeenCalledTimes(2);
+      expect((listener.mock.calls[1][0] as CustomEvent).detail).toEqual({ displaySize: 'large' });
+    });
+
+    it('a sync that wins while storage is blocked does not throw, does not warn and still notifies listeners', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        localStorageMock.getItem.mockImplementation(blocked);
+        localStorageMock.setItem.mockImplementation(blocked);
+        const webApi: IThemeWebApi = {
+          retrieveMultipleRecords: jest.fn().mockResolvedValue({
+            entities: [
+              { sprk_userpreferencesid: 'p1', sprk_preferencevalue: 'dark', modifiedon: '2026-11-30T10:00:00Z' },
+            ],
+          }),
+          createRecord: jest.fn(),
+          updateRecord: jest.fn(),
+        };
+
+        await expect(syncThemeFromDataverse(webApi, GUID)).resolves.toBeUndefined();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(warnSpy).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('never throws (NFR-03): userId validation and one warn', () => {
+    let warnSpy: jest.SpyInstance;
+    beforeEach(() => {
+      warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    const BRACED_UPPER = '{AABBCCDD-1111-2222-3333-EEFF00112233}';
+    const BARE_LOWER = 'aabbccdd-1111-2222-3333-eeff00112233';
+
+    function webApi(overrides: Partial<IThemeWebApi> = {}): IThemeWebApi {
+      return {
+        retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [] }),
+        createRecord: jest.fn().mockResolvedValue({ id: 'new' }),
+        updateRecord: jest.fn().mockResolvedValue({ id: 'p1' }),
+        ...overrides,
+      };
+    }
+    const calls = (api: IThemeWebApi) =>
+      (api.retrieveMultipleRecords as jest.Mock).mock.calls.length +
+      (api.createRecord as jest.Mock).mock.calls.length +
+      (api.updateRecord as jest.Mock).mock.calls.length;
+
+    describe.each([
+      ['syncThemeFromDataverse', (api: IThemeWebApi, id: string) => syncThemeFromDataverse(api, id)],
+      ['persistThemeToDataverse', (api: IThemeWebApi, id: string) => persistThemeToDataverse(api, id, 'dark')],
+    ])('%s', (_name, run) => {
+      it.each(['', 'not-a-guid', '1234'])('negative: userId %p makes no WebApi call and logs one warn', async bad => {
+        const api = webApi();
+
+        await expect(run(api, bad)).resolves.toBeUndefined();
+
+        expect(calls(api)).toBe(0);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const text = String(warnSpy.mock.calls[0][0]);
+        expect(text.startsWith('[Spaarke.Theme]')).toBe(true);
+        if (bad !== '') expect(text).not.toContain(bad);
+      });
+
+      it('negative: a non-string userId makes no WebApi call and does not throw', async () => {
+        const api = webApi();
+
+        await expect(run(api, undefined as unknown as string)).resolves.toBeUndefined();
+
+        expect(calls(api)).toBe(0);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+      });
+
+      it('accepts a braced upper-case GUID and queries it bare lower-case', async () => {
+        const api = webApi();
+
+        await run(api, BRACED_UPPER);
+
+        const query = (api.retrieveMultipleRecords as jest.Mock).mock.calls[0][1] as string;
+        expect(query).toContain(`_sprk_userid_value eq ${BARE_LOWER} and`);
+        expect(query).not.toMatch(/[{}]|AABBCCDD/);
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it('a rejected query logs exactly one prefixed warn, with no user id, and does not throw', async () => {
+        const api = webApi({
+          retrieveMultipleRecords: jest.fn().mockRejectedValue(new Error(`Timed out for ${BARE_LOWER}`)),
+        });
+
+        await expect(run(api, BARE_LOWER)).resolves.toBeUndefined();
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const text = String(warnSpy.mock.calls[0][0]);
+        expect(text.startsWith('[Spaarke.Theme]')).toBe(true);
+        expect(text).toContain('Timed out');
+        expect(text).not.toContain(BARE_LOWER);
+      });
+    });
+
+    it('persist: the created row binds the normalised user', async () => {
+      const api = webApi();
+
+      await persistThemeToDataverse(api, BRACED_UPPER, 'dark');
+
+      expect((api.createRecord as jest.Mock).mock.calls[0][1]).toMatchObject({
+        'sprk_UserId@odata.bind': `/systemusers(${BARE_LOWER})`,
+      });
+    });
+
+    it('persist: a rejected updateRecord logs exactly one warn and does not throw', async () => {
+      const api = webApi({
+        retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [{ sprk_userpreferencesid: 'p1' }] }),
+        updateRecord: jest.fn().mockRejectedValue(new Error('update failed')),
+      });
+
+      await expect(persistThemeToDataverse(api, BARE_LOWER, 'dark')).resolves.toBeUndefined();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0][0])).toContain('update failed');
+    });
+
+    it('persist: a rejected createRecord logs exactly one warn and does not throw', async () => {
+      const api = webApi({ createRecord: jest.fn().mockRejectedValue(new Error('create failed')) });
+
+      await expect(persistThemeToDataverse(api, BARE_LOWER, 'dark')).resolves.toBeUndefined();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0][0])).toContain('create failed');
+    });
+
+    it('a rejection that is not an Error (a string) still logs one warn and does not throw', async () => {
+      const api = webApi({ retrieveMultipleRecords: jest.fn().mockRejectedValue('boom') });
+
+      await expect(syncThemeFromDataverse(api, BARE_LOWER)).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0][0])).toContain('boom');
+    });
+
+    it('a successful sync and persist log nothing', async () => {
+      await syncThemeFromDataverse(webApi(), BARE_LOWER);
+      await persistThemeToDataverse(webApi(), BARE_LOWER, 'light');
+
+      expect(warnSpy).not.toHaveBeenCalled();
     });
   });
 
