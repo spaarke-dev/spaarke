@@ -553,3 +553,19 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 **Why it matters.** A workspace with a grid widget cannot be used locally in mock mode, so layout and UI checks need a live sign-in or a harness.
 
 **Fix.** In dev-mock mode serve grid reads from mock rows (as `me-client.ts` serves mock personas) or skip the token call. Dev-only; a built bundle has the switch off. Effort: two to three hours plus a test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3331 (board Type=Bug).
+
+## D-49 — External SPA: record-section open buttons under 44px at phone width (https://github.com/spaarke-dev/spaarke/issues/3370)
+
+**What.** On dev at 375px (task 058 E2E, 2026-11-29), the button that opens a child record from a record section is under 44px high: 36px for the invoice row, 40px for the "Open event" title. Task 048's app-wide static rule covers `fui-Button` and table rows; these are custom-styled buttons.
+
+**Why it matters.** FR-32: touch targets of at least 44px on a phone.
+
+**Fix.** Set `min-height: 44px` inside the phone query, in the section styles or in the static rule (`components/phoneLayout.ts`), with a test. Effort: 1–2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3370 (board Type=Bug).
+
+## D-50 — External SPA: focus lost after a dialog opened from More actions closes (https://github.com/spaarke-dev/spaarke/issues/3371)
+
+**What.** At phone width, Change status and Delete open from More actions. After Cancel, focus goes to the page body (seen on dev, task 058 E2E, 2026-11-29). `currentFocusTarget` (`components/createAction.tsx:128-131`) records the menu item, which Fluent portals outside the record dialog, so `closest('[role=dialog]')` is null. On close the item is gone and there is no dialog to fall back to. Desktop (inline toolbar button) is unaffected. Task 048 recorded this path as untested.
+
+**Why it matters.** A keyboard or screen-reader user loses their place in the record. Esc no longer reaches the record, and Tab starts again from the page (FR-03, WCAG 2.4.3).
+
+**Fix.** When the opener sits in a `[role=menu]`, use the menu's trigger (More actions) or its record dialog as the target. Add a must-fire test (phone, Cancel → focus on More actions or the record) and a must-not-fire pair (inline path unchanged). Effort: 1–2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3371 (board Type=Bug).

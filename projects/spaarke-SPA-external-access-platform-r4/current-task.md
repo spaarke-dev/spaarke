@@ -1,34 +1,33 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-28 (task 048 done; PR open, waiting on the owner's merge go)
+> **Last Updated**: 2026-11-29 (task 058 done; nothing committed yet)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active** | None. Task 048 (phone layout ≤ 480px, FR-32, #2466) is done: code, review (2 fixes), notes, status. |
-| **Branch** | `work/spaarke-SPA-external-access-platform-r4-048` (cut from the state branch at `30decd737e`), pushed with a PR to master. The PR merges only on the owner's go. |
-| **Next action** | After the owner's merge go: merge the 048 PR. Then task 058 (P4 deploy + E2E). Its POML notes now carry 048's follow-up checks: real record sections and widget bodies at 375px, high-contrast and Teams dark, overflow-menu dialogs. |
+| **Active** | None. Task 058 (P4 deploy + E2E) is done (2026-11-29): TASK-INDEX ✅, POML completed, drift check clean. Evidence `notes/task-058-e2e-record.md`, notes `notes/task-058-notes.md`. |
+| **Branch** | `work/spaarke-SPA-external-access-platform-r4-058`, cut from master on 2026-11-30 (the `-048` branch's PR #3333 merged 2026-11-28). It carries the 058 notes; the owner approved the commit and PR on 2026-11-30. |
+| **Next action** | Owner decision: fix D-49 #3370 and D-50 #3371 in R4 before 090. Then 080, 090. 016 stays wip. |
 
-## Task 048 result
-- One breakpoint module `src/client/external-spa/src/components/phoneLayout.ts` (480px, matchMedia hook, an app-wide 44px static rule). Shell, tab strip, header, Quick Start, widget library and record template follow it. Secondary record actions go to RecordCommandBar's existing overflow (API unchanged).
-- Suite: 78 files, 2,183 tests. Notes: `notes/task-048-notes.md` (measurements, decisions, review, K-limits).
-- Found in passing: D-48 #3331 (local mock mode redirects to CIAM sign-in once a grid widget loads).
-
-## In flight elsewhere
-- Squashes `4f9e371445` (044 + 047) and `f0f1e810bd` (045) are on uac-r2's NEXT dev BFF candidate list. They go live only on the owner's go in uac-r2's session.
-- Commit `30decd737e` (046 closed; #2578 closed citing #2791) is on the state branch and in the 048 branch; it reaches master with the 048 PR.
+## Task 058 result
+- Pass on dev: FR-24 partner and ungranted workforce, FR-30 (D-47 #3315 confirmed live, owner uac-r2), FR-31 (0 acme faults in 13+ h), FR-32 layout and real record sections at 375px.
+- Covered by tests (owner choice "Record rest as tests", no such accounts on dev): FR-24 granted (no workforce grants exist on dev), FR-25, FR-26, FR-27, FR-28 (503 and not-invited).
+- Deferred to the owner: Teams dark theme, high-contrast and the Teams mobile client.
+- Filed: D-49 #3370 (section open buttons 36–40px at phone width), D-50 #3371 (focus lost after a More actions dialog closes; `createAction.tsx` `currentFocusTarget`).
 
 ## Live on dev
-- BFF `b84fa5f061` (rollback `af8a5547ef`).
-- SPA `c438119bca` (rollback tag `external-spa-dev-24d53fb333`). Dispatch from tag `external-spa-dev-<sha>`; check the run's headSha.
+- BFF `5d7286a9bb` (uac-r2 LIVE 2026-11-29; GATE PASS for the 30 minutes from 03:53Z, 0 5xx; rollback `5fb5cfb389`). Intake (another session) is applying two app settings next, with one restart. Carries every P4 squash. One transient CORS failure on `/notifications` right after LIVE; the next load was clean (uac-r2 told).
+- SPA `b5caaae5c3` (run 46281195427; rollback tag `external-spa-dev-c438119bca`). Dispatch from tag `external-spa-dev-<sha>`; check the run's headSha.
+- Teams package 1.2.0 (unchanged since R3).
 
 ## Next tasks
-- 058 (P4 deploy + E2E), then 080, 090. 016 stays wip.
-- Board: Tasks Completed = 40/46 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`).
+- D-49/D-50 fix (if the owner says go), then 080, 090. 016 stays wip.
+- Board: Tasks Completed was 40/46 before 058 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`); sync after the commit.
 
 ## Owner questions open
+- Fix D-49 and D-50 in R4 before 090?
 - Track the raw filing-reference footer seen in an older PRJ-000046 system email?
 - Track the residual export-hardening gaps privately?
 - Docx preview as an Idea?
@@ -36,7 +35,7 @@
 - `useHostRowSource` row in `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
 
 ## Filed
-- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331.
+- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331; D-49 #3370; D-50 #3371.
 
 ## Merge trap
 Master holds older squashes of this project's notes. On a master merge, keep the branch's `projects/spaarke-SPA-external-access-platform-r4/**` (`git checkout --ours`), after checking that the squash is master's only commit to those files.
