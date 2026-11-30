@@ -19,7 +19,19 @@
 - Step 6: `notes/lessons-learned.md` written. defer-issues match GitHub. Still open under our label: #3240 (ISS-011, Compose metering) and #3261 (ISS-012, decision email archive bell). They need an owning project before archive (owner's choice).
 - Blocked on the owner: 042 is still 🔄. Its write checks need a go and a non-admin user, or the owner waives them. Step 7 (all rows done) and Step 8 (archive) wait on that.
 - Run 4 (2026-11-30, read-only, as the owner): Invoice Review links and widget `openLink` verified up to the host pop-up (`notes/live-e2e-results.md`).
-- PR #3419 (skill row + notes) is open; merge when green (owner: "yes push and merge").
+- PR #3419 (skill row, notes, test-diet) is open; merge when green (owner: "yes push and merge").
+- Step 2 done: test-diet applied (2 removed, 1 moved), committed on this branch.
+- Step 1 result: no ADR violations.
+  - **F1** fix **PR #3428** (branch `fix/worklist-slim-row-finding-budget`, worktree `C:\wtslim`; 94 tests pass): the slim row's rule name was clipped to about 12 characters. Ontology-r1 has been asked to review; the merge needs the owner's go. mcp-r2 has been told about the one-line change to its test.
+  - **F4**: FR-02 has no RFC 9728 metadata. This is the open FR-02 ADR-amendment owner item.
+- Dev BFF `e3f9a78279`: gate PASSED (uac-r2): 302 requests, 0 5xx, no MCP-ORIGIN refusals.
+- **042 IN PROGRESS (owner 2026-11-30: "Run them, go given", then "Use my account").** Writes run in the browser pane as the owner; record that the non-admin requirement was waived.
+  - Plan: 1 because-resolve, then about 20 saves (mixed single and multi-action), skipping any action that sends email (budget inquiry; check whether Assign Task notifies by email). Note start and end UTC, then pull per-tool p95 from App Insights (`spe-insights-dev-67e2xz`, `-g spe-infrastructure-westus2`, `--offset`) for "MCP tool {tool} completed".
+  - State at checkpoint (~18:05Z): Copilot Chat conversation "Spaarke Decisions Needing Approval" is open, filtered to Approve or rebudget (26 items, all "Matter has no active budget"). The wizard is open on item 1 of 26, "Integrated Intellectual Asset Management Patent" (steps: What was found, Create budget, Assign Task, Next steps, Confirm).
+  - The widget is a sandboxed iframe: `find`/`read_page` can't see it, so drive it by screenshot coordinates. Scrolling inside the wizard blanked the view; scroll back up.
+  - Live evidence of the F1 defect: the rows show "Matter has n…" (fixed by #3428).
+- **Merges approved by the owner** ("Yes, merge when green"): #3419 and #3428, merge commits, once Router is green. #3419's red "Server tests (office scope) (rest)" was cancelled at its 20-minute timeout; it is advisory, not ours.
+- After 042: mark 042 done, then finish 090 steps 5–9 (README/plan Complete, prune CLAUDE.md, drift check, /devops-project-archive). Before archive, the owner still has to decide: the hand-off targets for #3240 and #3261; deleting the spike branch; deleting the merged branches.
 
 ## Done 2026-11-29 / 30
 
