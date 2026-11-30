@@ -4,7 +4,7 @@
     <title>FR-11: Console decides intake Work Items in the shared Decision wizard: no-dismissal path, per-action left-open note, Claim (wizard + Worklist row), intake work type</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx in the shared @spaarke/ui-components DecisionWizard and Worklist (ontology-owned components used by the Console, LegalWorkspace and the Copilot widget), the SpaarkeAi host, a C# Console label file and a Dataverse option set.</rigor-reason>
     <model-tier>sonnet</model-tier>

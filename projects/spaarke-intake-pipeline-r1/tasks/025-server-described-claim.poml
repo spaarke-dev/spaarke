@@ -4,7 +4,7 @@
     <title>FR-11: Claim as a server-described capability of Decide-lane Work Items (worklist row claim state, plan prerequisites, POST /api/v1/signals/{signalId}/claim, per-core-table handler); replaces 019's client-side Claim</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:019</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF endpoint and authorization path (auth tag), a contract change on ontology-owned Signals read/plan models with baselines, shared-lib and SpaarkeAi client changes, and removal of an existing route.</rigor-reason>
     <model-tier>opus</model-tier>
