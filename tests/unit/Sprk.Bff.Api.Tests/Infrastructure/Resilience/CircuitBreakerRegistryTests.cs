@@ -1,3 +1,5 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Resilience;
@@ -9,7 +11,7 @@ namespace Sprk.Bff.Api.Tests.Infrastructure.Resilience;
 /// Unit tests for CircuitBreakerRegistry.
 /// </summary>
 [Trait("status", "repaired")]
-public class CircuitBreakerRegistryTests
+public class CircuitBreakerRegistryTests : IDisposable
 {
     private readonly Mock<ILogger<CircuitBreakerRegistry>> _loggerMock;
     private readonly CircuitBreakerRegistry _registry;
@@ -19,6 +21,64 @@ public class CircuitBreakerRegistryTests
         _loggerMock = new Mock<ILogger<CircuitBreakerRegistry>>();
         _registry = new CircuitBreakerRegistry(_loggerMock.Object);
     }
+
+    public void Dispose() => _registry.Dispose();
+
+    #region Disposal Tests
+
+    [Fact]
+    public void Dispose_ReleasesTheMeter_SoAStoppedHostLeavesNoLiveInstruments()
+    {
+        // A registry whose meter is never disposed stays reachable after its host stops:
+        // the runtime keeps every undisposed meter, and the gauge callback keeps the registry.
+        var registry = new CircuitBreakerRegistry(_loggerMock.Object);
+
+        CountLiveInstruments(registry).Should().Be(2, "the registry publishes a counter and a gauge");
+
+        registry.Dispose();
+
+        CountLiveInstruments(registry).Should().Be(0, "a disposed registry leaves no published instruments");
+    }
+
+    [Fact]
+    public void Dispose_FromTheContainer_WhenTheHostStops()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        services.AddSingleton(_loggerMock.Object);
+        services.AddSingleton<ICircuitBreakerRegistry, CircuitBreakerRegistry>();
+
+        CircuitBreakerRegistry registry;
+        using (var provider = services.BuildServiceProvider())
+        {
+            registry = (CircuitBreakerRegistry)provider.GetRequiredService<ICircuitBreakerRegistry>();
+            CountLiveInstruments(registry).Should().Be(2);
+        }
+
+        CountLiveInstruments(registry).Should().Be(0, "the container disposes the singleton with the host");
+    }
+
+    private static int CountLiveInstruments(CircuitBreakerRegistry registry)
+    {
+        var meterField = typeof(CircuitBreakerRegistry).GetField(
+            "_meter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var meter = (System.Diagnostics.Metrics.Meter)meterField.GetValue(registry)!;
+
+        var count = 0;
+        using var listener = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (ReferenceEquals(instrument.Meter, meter))
+                {
+                    count++;
+                }
+            }
+        };
+        listener.Start();
+        return count;
+    }
+
+    #endregion
 
     #region RegisterCircuit Tests
 

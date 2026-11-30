@@ -63,6 +63,7 @@ The distinction matters because the fix is different. Anti-patterns require *unl
 - [G-24: A full test run on a shared machine reports load failures as defects](#g-24-a-full-test-run-on-a-shared-machine-reports-load-failures-as-defects)
 - [G-25: Sub-agent worktrees pile up in the main checkout and hang sessions opened there](#g-25-sub-agent-worktrees-pile-up-in-the-main-checkout-and-hang-sessions-opened-there)
 - [G-26: Tool-call children outlive their call and spin for days](#g-26-tool-call-children-outlive-their-call-and-spin-for-days)
+- [G-27: A stopped test host stays in memory, and a long BFF test leg slows down as it goes](#g-27-a-stopped-test-host-stays-in-memory-and-a-long-bff-test-leg-slows-down-as-it-goes)
 
 ---
 
@@ -1309,6 +1310,24 @@ Which process is safe to stop is not obvious: several sessions share the machine
 - Stop a process only on the user's yes, with `python scripts/quality/runaway-processes.py kill <pid>`. It scans again first, stops only a tree that is still safe-to-stop, likely-leaked or idle-leftover (`check` and `busy` need `--force`), names every PID it stops instead of using `taskkill /T`, and never stops a Claude session or the caller's own shell. Stop the build server with `dotnet build-server shutdown` when no build is running, never by PID.
 
 **Enforced by:** detection, not prevention: `scripts/quality/runaway-processes.py`, run at every session start by the `SessionStart` (`startup|resume`) hook, which shows the last scan and starts a new one in the background when the last is over 10 minutes old; and, between sessions, by an optional per-user scheduled task (`scripts/quality/Register-RunawayScan.ps1`) that runs `runaway-processes.py notify` every 15 minutes and shows one Windows notification per new spinning tree. Controls in `scripts/quality/tests/test_runaway_processes.py` (CI `agent-guard-tests`). The `python3` case is also refused up front by `guard-python3-stub.py` (G-22). The other leak shapes are prose for now: a PreToolUse guard for them is a follow-up.
+
+---
+
+### G-27: A stopped test host stays in memory, and a long BFF test leg slows down as it goes
+
+> **Added 2026-11-29** (quality alerts #2060, #2067). **Class**: resource held past its owner's lifetime.
+
+**What happens.** A test process that starts and stops many `WebApplicationFactory` hosts keeps every stopped host when anything still running references it. Each one held about 18 MB; over 60 hosts the heap after a full GC grew from 300 MB to 1.3 GB and GC pause from under 1 s to 14 s, and the office-scope legs crept up to their 20-minute cap. Four things held them:
+- the user-secrets file watcher. Test hosts run as Development; where the machine has the API's user-secrets folder, `secrets.json` gets its own file provider, which the host never disposes. CI runners have no such folder;
+- the rate-limiting middleware's replenish timer (the middleware never disposes its limiter);
+- `IHttpClientFactory` handler expiry timers (2 minutes, factory not disposable);
+- console logger factories built at startup and never disposed. A thread keeps the async context it started in, and during host building that context points at the host.
+
+**Rule.**
+- In API code, dispose anything that starts a thread or timer when you are done with it (`using var loggers = LoggerFactory.Create(...)`). Do not start one during startup that you never stop.
+- The test-side releases for the framework holders live in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`. To find a new holder, record the stopped host's `IServiceProvider` in a `WeakReference`, collect, and walk from static fields to it. Also compare thread names (`GetThreadDescription`) before and after.
+
+**Enforced by:** `TestHostReleaseTests.A_stopped_host_is_collected`, which fails when a holder on the `CustomWebAppFactory` + `GET /ping` path comes back; holders on other paths are not seen. Must-fire checks confirm that the rate limiter and every configuration file provider were released. The release reaches only `Sprk.Bff.Api.Tests` (and `Mcp.Conformance.Host`); other test assemblies get only the API fixes.
 
 ---
 

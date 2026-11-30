@@ -7,6 +7,10 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
+
+- **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
+
 ###### 2026-11-26 — Runaway-process scanner and SessionStart banner (FAILURE-MODES G-26)
 
 - **New `scripts/quality/runaway-processes.py`**: lists processes that Claude Code sessions left running, with the owning session (from the `claude.exe --resume=<id>` ancestor, or a session path on a child's command line) or, for orphans, the session or worktree their command lines point to; verdicts safe-to-stop / likely-leaked / check / busy (protected) / idle-leftover. A live session's processes are at most `check`. `kill <pid>` rescans, stops only a still-stoppable tree by explicit PIDs (`check`/`busy` need `--force`), and never stops a Claude session; nothing is stopped automatically. Controls: `scripts/quality/tests/test_runaway_processes.py`.

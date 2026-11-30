@@ -23,7 +23,10 @@ public static class CorsModule
         {
             if (isTestOrDevelopment)
             {
-                var logger = LoggerFactory.Create(config => config.AddConsole()).CreateLogger("Program");
+                // Disposed straight after use: a console logger factory runs a queue thread until
+                // it is disposed (disposing flushes the message first).
+                using var bootstrapLoggers = LoggerFactory.Create(config => config.AddConsole());
+                var logger = bootstrapLoggers.CreateLogger("Program");
                 logger.LogWarning(
                     "CORS: No allowed origins configured. Falling back to localhost (development only).");
 
@@ -67,7 +70,8 @@ public static class CorsModule
         }
 
         {
-            var logger = LoggerFactory.Create(config => config.AddConsole()).CreateLogger("Program");
+            using var bootstrapLoggers = LoggerFactory.Create(config => config.AddConsole());
+            var logger = bootstrapLoggers.CreateLogger("Program");
             logger.LogInformation(
                 "CORS: Configured with {OriginCount} allowed origins: {Origins}",
                 allowedOrigins.Length,
