@@ -26,6 +26,8 @@
   - ISS-042: nothing to apply (on the dev BFF since 2026-11-24; firm labels show after spa-r4's portal deploy).
   - 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only, `ProcedureEndpoints.cs`); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
   - 161: data scripts are PowerShell, but scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
+  - Open owner questions on the billing firm: K1 (when a firm is added in the second law-firm slot, also make it the Billing firm?) and K2 (backfill the Billing firm on records that have none?). Not blocking.
+  - Test data from 2026-11-30: invoice f77002ac-eda1-ee67-6b60-85b66e79d2b2 (INV-2025-79967.1, LITG-153116, In Review) is Claude's AE test; the owner may reject or return it. The owner's Console chat session holds B-0033.pdf as an attachment (Claude's slip; the owner was told).
   - Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
 
 - **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
