@@ -613,7 +613,9 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                 var router = services.GetRequiredService<IOutputRouter>();
 
                 // The run session: in memory, the caller's tenant, the record as its host; it exists only so the router's ledger and the
-                // work-product leg have the host record. No owner oid: the router's ledger copy is never listed or resumable (#863).
+                // work-product leg have the host record. No owner oid: the router also writes the summary app-side into the session ledger
+                // (Redis/Cosmos), as it does for every routed output; that entry has no owner and no route returns an owner-less session (#863).
+                // The run record is the only app-only DATAVERSE write; the ledger entry is not a Dataverse write.
                 var host = new ChatHostContext(target.HostEntity, target.RecordId.ToString("D"));
                 var opened = _time.GetUtcNow();
                 var session = new ChatSession(Guid.NewGuid().ToString("N"), target.TenantId, null, null, opened, opened, [], HostContext: host);

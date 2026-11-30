@@ -421,8 +421,8 @@ public sealed class DetachedBindingRunTests
         world.Logs.Entries.Should().Contain(e => e.Contains("Detached playbook run record not written"), "with no scope the end record cannot be written, and says so");
     }
 
-    [Fact(DisplayName = "032c no app-only: the only app-only write is the run record; the summary is written through the caller's client, and Graph is never asked for the app")]
-    public async Task ThePersister_WritesAsTheCaller_NoAppOnlyClientTouched()
+    [Fact(DisplayName = "032c no app-only Dataverse write beyond the run record: the summary is written through the caller's client; its session ledger entry (Redis/Cosmos, no owner, unreachable by any route) is written app-side as for every routed output; Graph is never asked for the app")]
+    public async Task ThePersister_WritesAsTheCaller_RunRecordIsTheOnlyAppOnlyDataverseWrite()
     {
         await using var world = new BindingRunWorld();
         var matterId = world.WritableMatter();
@@ -757,7 +757,7 @@ internal sealed class BindingRunWorld : IAsyncDisposable
         }
     }
 
-    /// <summary>No app-only path: the run record (and its owner read) is the only use of the app-only seam; Graph is never asked for the app.</summary>
+    /// <summary>No app-only Dataverse path: the run record (and its owner read) is the only use of the app-only Dataverse seam; Graph is never asked for the app. The router's session-ledger entry (Redis/Cosmos, no owner, unreachable by any route) is written app-side and is outside this check.</summary>
     public void VerifyNoAppOnlyAccess()
     {
         Graph.Verify(g => g.ForApp(), Times.Never());
