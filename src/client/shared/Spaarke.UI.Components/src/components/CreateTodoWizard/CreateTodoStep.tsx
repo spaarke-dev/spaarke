@@ -32,6 +32,7 @@
  */
 import * as React from 'react';
 import { Text, Input, Textarea, Dropdown, Option, Field, makeStyles, tokens } from '@fluentui/react-components';
+import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import type { ICreateTodoFormState } from './formTypes';
 import { EMPTY_TODO_FORM } from './formTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
@@ -83,14 +84,6 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalM,
-  },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
   },
   row: {
     display: 'grid',
@@ -176,12 +169,7 @@ export const CreateTodoStep: React.FC<ICreateTodoStepProps> = ({
   return (
     <div className={styles.form}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          To Do Details
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter the details for the new to do item.
-        </Text>
+        <WizardStepHeader title="To Do Details" subtitle="Enter the details for the new to do item." />
       </div>
 
       <Field label="Title" required>
