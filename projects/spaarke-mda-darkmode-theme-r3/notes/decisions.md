@@ -73,3 +73,10 @@ Owner: use the right technical approach to achieve dark mode, consistent with th
 Task 021 found that the code queries `sprk_userpreference` (singular; key `sprk_userpreferenceid`, user lookup `sprk_user`), but dev and the source-controlled solution have `sprk_userpreferences` (plural; entity set `sprk_userpreferenceses`, key `sprk_userpreferencesid`, user lookup `sprk_userid`). The theme save and Dataverse sync that r2 shipped therefore never worked on dev; nothing reported it.
 
 **Owner (2026-11-30): fix the code everywhere.** No schema change. Task 021 corrects the theme queries and the other consumers that use the same wrong names (SmartTodo kanban preferences, Daily Digest preferences), with tests that pin the real names. Issue #684 gets the evidence.
+
+## 2026-11-30 — Record Decisions dialog (intake-pipeline-r1 task 018): modal review
+
+- intake-pipeline-r1 asked this project to review the modal choices of its new ribbon dialog `sprk_recorddecisions`: navigateTo target 2, `OOB_MODAL_SIZES.wizard`, a thin page around the shared `RecordDecisionsPanel`.
+- Approved, with one required change: the embedded `DecisionWizard` must take a `hideTitle` pass-through, because ADR-050 requires `WizardShell` embedded with `hideTitle` under platform chrome. The panel draws a content-level "Back to decisions" row instead.
+- **Task 061 inventory:** add `sprk_recorddecisions_launcher.js` / `sprk_recorddecisions` to the record launches moved in-app, mounting `RecordDecisionsPanel` in `SprkModal`.
+- **Task 050 baseline:** `DecisionItemWizard.tsx` (rule 4) is listed until intake-pipeline adds the attribute. The PR that merges second deletes the line.
