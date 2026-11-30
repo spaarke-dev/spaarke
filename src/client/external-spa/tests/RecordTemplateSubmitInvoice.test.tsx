@@ -793,7 +793,9 @@ describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
 
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), WAIT);
-      await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(2), WAIT);
+      // The record dialog goes aria-hidden under the invoice a moment after it opens, so count every dialog on the page:
+      // counting only accessible ones sees 2 for that moment alone, and a slower step before this one missed it (11-29).
+      await waitFor(() => expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(2), WAIT);
       await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
