@@ -216,3 +216,14 @@ No package or DI registration is added.
 - **Every allow and deny is computed fresh from the snapshot.** The window stores Dataverse's own answers, not decisions. Each caller still runs its own rule over the stored answer. A fault, an unknown (null) answer or a non-success response is never stored, so none of them can become an allow.
 - **The record-access part is cleared after every executor step** (Done, Refused, Failed or thrown), so no step reads an answer that predates an earlier step's write. The privilege and catalog part lives for the whole commit only because the commit path never edits roles, team membership or `sprk_recordtype_ref` (§4); the A2 ArchTest enforces that.
 - **Guards.** A2 (source scan: no role or team-membership edit, no `ExternalCollaboratorPlacement`, in the commit path) and A3 (the step-12 post-create services and `RecordCreationService`'s code after step 11 ask no caller-access question), each with a must-fire control.
+
+## uac-r2 rulings after run 1 (2026-11-25)
+
+**A2 guard: option (b), tightened.** Allow-list `SecureRootInheritance.Cascade.cs` `PlatformReadableTablesAsync`, with the reason "reads: does the BFF's own user hold System Administrator / a field-security profile; no association write".
+- Pin the EXACT occurrences: each token to its count (`systemuserroles_association`, `teamroles_association`, `teammembership_association`; 4 in total as found), each inside a `$filter`/`$expand` query string.
+- The test fails on any new occurrence in that method, on a write shape there, or on the method's removal (the stale-entry check).
+
+**Type gate and caller key (applies to #3193's request store and to this design's route-core decorator).**
+- Share only when the inner client IS a `DataverseUserClient`. Any other `IDataverseUserClient` gets no shared answers; a must-not-fire test covers it.
+- Key every stored route-core shape on (caller systemuserid from the request, path). That includes `sprk_recordtype_refs` and the privilege-set calls. Do not rely on the path naming the caller: an org-owned catalog read is still a caller-privileged read.
+- The decorator is per REQUEST, not per client instance: production makes a new transient client per create (ontology #3193 review F4).
