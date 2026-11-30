@@ -21,7 +21,7 @@ Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012
 - Every tool answers within 30 s; longer work returns `{runId, status, consoleLink}` through task 020's helper, and a status tool returns progress or the result (FR-14).
 - Writes: reversible writes (task create/complete, run start, analysis start) are model-callable, server-validated, with idempotency keys; `spaarke_send_email` is app-only with an idempotency key; nothing relies on a host consent prompt (NFR-06).
 - Model-visible output is minimal: summaries and slim rows; detail to widgets via app-only tools; privileged/secured fields never in model-visible text (NFR-07, ADR-015). Every result < 64 KiB at realistic maxima (50 search hits, 200 tasks) (NFR-02).
-- Logs carry tool name, latency, row count, outcome/reason code and correlation id only — never tokens, claims, query text, email bodies or document content (NFR-05).
+- Logs carry tool name, latency, row count, outcome/reason code and correlation id only — never tokens, names, emails, UPNs, roles or other claim values, query text, email bodies or document content; `oid`/`tid` are allowed as opaque audit ids (NFR-05, amended 2026-11-30).
 - MUST qualify "playbook" by format (JPS / legal / contract-review playbook) where it matters in user-facing text (D-209).
 
 **Extractions and persistence**

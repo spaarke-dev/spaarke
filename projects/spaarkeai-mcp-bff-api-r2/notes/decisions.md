@@ -216,3 +216,8 @@ Owner's words verbatim, then what each one means here.
   - This changes who may attach: a caller with AppendTo and no Read on that record could attach before and cannot now. It is intended.
   - The event create keeps reading the regarding record's name and number app-only after the check, as today; the check now proves the caller may read them.
 - **Task:** lands with 036, before the create tool is exposed (the issue's "must land before" condition). A regression test `Issue3181_*` pins it. uac-r2 reviews the policy change.
+
+## D-NFR05-oid (2026-11-30)
+- **Question:** decisions table row 10 above: does an `oid` in a log count as a "claim" under NFR-05?
+- **Owner answer:** "Allow oid/tid (Recommended)".
+- **Decision:** NFR-05 is narrowed. No tokens, names, emails, UPNs, roles or other claim values in logs; the caller's `oid` and `tid` are allowed as opaque audit ids (`AuditEnrichmentMiddleware` already stamps them). spec.md NFR-05 and the project CLAUDE.md §2 now say so.

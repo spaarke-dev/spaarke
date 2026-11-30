@@ -230,7 +230,7 @@ Microsoft Copilot users can reach Spaarke today only through r1's five decision 
 - **NFR-02: Result size.** Every tool result is < 64 KiB (the Cowork inline cap), tested at realistic maxima (50 search hits, 200 tasks).
 - **NFR-03: Widget budget.** Each single-file widget aims for < 1 MB, with a hard ceiling of 3 MB enforced by `scripts/check-bundle-size.mjs`.
 - **NFR-04: Publish size and CVEs** (CLAUDE.md §10). Measure the delta against a fresh master build on every BFF task. ≥ +5 MB per task needs justification; 55 MB total triggers review; 60 MB is a hard stop. No new HIGH CVE.
-- **NFR-05: Logging** (ADR-015, A10). Log tool name, latency, row count, outcome or reason code and correlation id only. Never log tokens, claims, query text, email bodies or document content.
+- **NFR-05: Logging** (ADR-015, A10). Log tool name, latency, row count, outcome or reason code and correlation id only. Never log tokens, names, emails, UPNs, roles or other claim values, query text, email bodies or document content. The caller's object id (`oid`) and tenant id (`tid`) are allowed as opaque audit ids; `AuditEnrichmentMiddleware` already stamps them (owner, 2026-11-30, D-NFR05-oid).
 - **NFR-06: Writes are server-enforced.**
   - Reversible writes (task create/complete, run start, analysis start) are model-callable and validated on the server, with idempotency keys.
   - The irreversible write (email send) is app-only.
