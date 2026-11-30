@@ -228,3 +228,10 @@ Owner's words verbatim, then what each one means here.
 - **ADR-052:** a Path B amendment. Condition 1 gets a rows table: 1a, a JPS engine run (2026-11-26); 1b, a Binding's composite capability on one record the caller may read and write (2026-11-30). Same helper, conditions, caps and ArchTests. Edited in `docs/adr/ADR-052-workload-placement.md` (condition 1, §3 B1, §5 MUST NOT, compliance) and `.claude/adr/ADR-052-workload-placement.md`. It merges with the 032 code.
 - **spec.md:** FR-10 rewritten; decision rows and assumption updated; ADR Tensions gains a second Path B.
 - **Still needs the owner's go at deploy:** the Dataverse rows (two new Actions, the Binding retarget), via `scripts/dataverse/Set-MatterSummaryCapability.ps1`; and the MatterHeader/RecordHeader PCF deploy.
+
+## D-032-internal (2026-11-30): the shared matter summary is internal-only; external users have no access to it
+
+- **Finding (032 security review, pass 1, F1):** the summary is collected from what the user who generates it can see, including Restricted document summaries and the matter's finance figures. It is stored in `sprk_matter.sprk_recordsummary`, which has no field security and is shown by the Matter/Record Header PCF. A flagged-external user (`sprk_isexternal`) with a share on the matter could therefore read text derived from content the BFF refuses them directly.
+- **Owner answers:** "this should be for internal users only"; then "external uses will not have access--no issue is required".
+- **Decision:** the summary stays one value for internal users, built from the generating user's view (FR-10 unchanged). External users do not reach matters through the Console, the Matter/Record Header card or the Copilot connector, so there is no code gate, no field security and no issue. The finding is closed as a known limit by owner decision.
+- **Revisit if:** external users are ever given model-driven or Copilot access to matters. Then gate the tool and the run on `ISystemUserIdentityResolver.IsExternalAsync`, and field-secure the column.
