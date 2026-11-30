@@ -189,6 +189,7 @@ const WORK_TYPES: ReadonlySet<string> = new Set<WorkType>([
   'askOutsideCounsel',
   'approveOrRebudget',
   'chaseReply',
+  'reviewIntake',
   'finishOrReschedule',
   'comingDue',
   'chaseResponse',

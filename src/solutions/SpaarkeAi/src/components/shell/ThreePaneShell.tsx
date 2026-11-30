@@ -117,6 +117,7 @@ import { CreateOnSaveAssociationGateDialog } from "../compose/CreateOnSaveAssoci
 // assistant pane consumes the single active-item handle (id/type/label; NEVER bytes — ADR-015 / ADR-030).
 import { ActiveItemConduitProvider } from "../workspace/activeItemConduit";
 import { IN_APP_WIZARD_RENDERERS } from "./inAppWizardRenderers";
+import { intakePreDecisionProvider } from "../../services/intakeClaimService";
 // UAT round-1 follow-on (task 071): "Notify me when completed" — the review-complete toast
 // bridge. Mounted alongside the shell's Toaster below (SPAARKEAI_SHELL_TOASTER_ID) so it shares
 // the SAME portal/stacking order as restore-failure toasts (§11 reuse — no second Toaster).
@@ -824,6 +825,13 @@ export function ThreePaneShell(props: ThreePaneShellProps): React.JSX.Element {
     };
   }, [entityLogicalName, entityId, matterId]);
 
+  // spaarke-intake-pipeline-r1 task 019: the wizard's optional pre-decision step. For an intake Work Item it offers Claim
+  // (one SpaarkeAi function, `claimIntakeRequest`); for every other item the provider returns null and the wizard is unchanged.
+  const intakePreDecision = React.useMemo(
+    () => intakePreDecisionProvider({ bffBaseUrl, authenticatedFetch: spaarkeAuthenticatedFetch }),
+    [bffBaseUrl],
+  );
+
   // ── Pane collapse state (Task 094) ──────────────────────────────────────
   //
   // Operator request: click any pane's HEADER to collapse it to a narrow
@@ -986,6 +994,7 @@ export function ThreePaneShell(props: ThreePaneShellProps): React.JSX.Element {
                 bffBaseUrl={bffBaseUrl}
                 uiScale={uiScale}
                 confirmGuardMs={CONFIRM_GUARD_MS}
+                preDecision={intakePreDecision}
               />
             </PaneCollapseContext.Provider>
            </AnalysisLaunchContext.Provider>

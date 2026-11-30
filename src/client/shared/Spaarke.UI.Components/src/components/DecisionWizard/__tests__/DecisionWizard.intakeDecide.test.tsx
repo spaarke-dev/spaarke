@@ -1,0 +1,294 @@
+/**
+ * The intake Work Items in the shared decision wizard (spaarke-intake-pipeline-r1 task 019, FR-11). The wizard stays the ONE decision
+ * surface; the intake approval and triage plans differ from an ordinary Decide plan in three optional ways, each pinned on both sides here:
+ *  (A) an EMPTY dismissal-reason list means no dismissal path: Confirm tells the person to take an action instead of offering a reason
+ *      (an ordinary Decide plan still dismisses exactly as before);
+ *  (B) complete-triage leaves the item open for the shortly-following re-evaluation and says so in its own words (the budget inquiry keeps
+ *      "Inquiry sent, still open");
+ *  (C) an optional PRE-DECISION step (`preDecision`, here Claim) gates the FOUND step's Next: absent, nothing shows and Next works; present,
+ *      the step shows for the item the provider names only, runs once per click, shows the host's sentence, and unlocks Next after success.
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type {
+  DecisionAction,
+  DecisionPlan,
+  DecisionPreDecision,
+  DecisionReview,
+  DecisionWizardItem,
+} from '../decisionWizardTypes';
+import { PATH_B_ID, commitResult, decideReasons, pathBItem, pathBPlan } from '../__fixtures__/decisionWizardFixtures';
+import { makeLoader, makeService, renderWizard } from './decisionTestKit';
+
+const INTAKE_ID = '66666666-6666-6666-6666-666666666666';
+const TRIAGE_ID = '77777777-7777-7777-7777-777777777777';
+
+const approveIntake: DecisionAction = {
+  code: 'approve-intake',
+  label: 'Approve',
+  recordClass: 'Judgement',
+  isRecommended: false,
+  parameters: [{ code: 'note', label: 'Approval note', kind: 'TextArea', required: false }],
+  effectLines: ['Continues the request: the output is returned to the requester'],
+  excludes: ['reject-intake'],
+};
+
+const rejectIntake: DecisionAction = {
+  code: 'reject-intake',
+  label: 'Reject',
+  recordClass: 'Judgement',
+  isRecommended: false,
+  parameters: [{ code: 'reason', label: 'Reason for rejecting', kind: 'TextArea', required: true }],
+  effectLines: ['Moves the request back to In review'],
+  excludes: [],
+};
+
+const completeTriage: DecisionAction = {
+  code: 'complete-triage',
+  label: 'Complete triage',
+  recordClass: 'Judgement',
+  isRecommended: false,
+  parameters: [{ code: 'note', label: 'Triage note', kind: 'TextArea', required: false }],
+  effectLines: ['Moves the request from Needs triage to In review'],
+  excludes: [],
+};
+
+const requestCore = {
+  recordType: 'sprk_servicerequest',
+  recordId: 'req-1',
+  typeLabel: 'Service Request',
+  name: 'Request 12',
+};
+
+const approvalPlan: DecisionPlan = {
+  signalId: INTAKE_ID,
+  lane: 'Decide',
+  policyVersionId: 'dddddddd-0000-0000-0000-0000000000a1',
+  actions: [approveIntake, rejectIntake],
+  nextSteps: [],
+  dismissalReasons: [],
+};
+
+const triagePlan: DecisionPlan = { ...approvalPlan, signalId: TRIAGE_ID, actions: [completeTriage] };
+
+const approvalItem: DecisionWizardItem = {
+  row: {
+    signalId: INTAKE_ID,
+    lane: 'Decide',
+    subjectName: 'Request 12',
+    workType: 'reviewIntake',
+    ruleShortName: 'Awaiting approval',
+  },
+  core: requestCore,
+  sentence: 'A request is waiting for approval.',
+  evidence: [],
+  otherOpenItems: [],
+};
+
+const triageItem: DecisionWizardItem = {
+  row: {
+    signalId: TRIAGE_ID,
+    lane: 'Decide',
+    subjectName: 'Request 13',
+    workType: 'reviewIntake',
+    ruleShortName: 'Needs triage',
+  },
+  core: { ...requestCore, recordId: 'req-2' },
+  sentence: 'A request needs triage.',
+  evidence: [],
+  otherOpenItems: [],
+};
+
+const plans = { [INTAKE_ID]: approvalPlan, [TRIAGE_ID]: triagePlan, [PATH_B_ID]: pathBPlan };
+
+const exact = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+const button = (name: string) => screen.getByRole('button', { name: exact(name) });
+const maybeButton = (name: string) => screen.queryByRole('button', { name: exact(name) });
+const click = (element: Element) => {
+  fireEvent.click(element);
+};
+
+function setup(items: DecisionWizardItem[], props: Partial<Parameters<typeof renderWizard>[0]> = {}) {
+  const service = makeService({ plans });
+  const view = renderWizard({
+    service,
+    loadItem: makeLoader(items),
+    itemIds: items.map(i => i.row.signalId),
+    startItemId: items[0].row.signalId,
+    ...props,
+  });
+  return { service, ...view };
+}
+
+describe('(A) an empty dismissalReasons list means no dismissal path', () => {
+  async function skipEverything(count: number) {
+    await screen.findByTestId('step-found');
+    click(button('Next'));
+    for (let i = 0; i < count; i++) click(await screen.findByRole('button', { name: /^skip$/i }));
+    // The last Skip lands on Confirm when the plan has no Next steps; a plan with Next steps needs one more Next.
+    const more = maybeButton('Next');
+    if (more) click(more);
+    return screen.findByTestId('step-confirm');
+  }
+
+  it('with every action skipped, Confirm says to take an action: no reason to pick, no dismissal button, nothing recorded', async () => {
+    const { service } = setup([approvalItem]);
+
+    const confirm = await skipEverything(2);
+
+    expect(within(confirm).getByTestId('choose-action')).toHaveTextContent('This item cannot be dismissed');
+    expect(within(confirm).queryByRole('combobox', { name: /reason for dismissing/i })).toBeNull();
+    expect(maybeButton('Dismiss and record')).toBeNull();
+    expect(button('Record decision')).toBeDisabled();
+    expect(within(confirm).queryByTestId('record-class')).toBeNull();
+    expect(service.commit).not.toHaveBeenCalled();
+  });
+
+  it('records once an action is taken: the review names the taken action and carries no dismissal', async () => {
+    const { service } = setup([approvalItem]);
+    await screen.findByTestId('step-found');
+    click(button('Next'));
+    await screen.findByTestId('step-action-approve-intake');
+    click(button('Next'));
+
+    const confirm = await screen.findByTestId('step-confirm');
+    expect(within(confirm).queryByTestId('choose-action')).toBeNull();
+    expect(within(confirm).getByTestId('record-class')).toHaveTextContent('a judgement');
+    click(button('Record decision'));
+
+    await waitFor(() => expect(service.commit).toHaveBeenCalledTimes(1));
+    const review = service.commit.mock.calls[0][1] as DecisionReview;
+    expect(review.dismissal).toBeUndefined();
+    expect(review.actions.map(a => [a.code, a.taken])).toEqual([
+      ['approve-intake', true],
+      ['reject-intake', false],
+    ]);
+  });
+
+  it('an ordinary Decide plan with reasons still dismisses exactly as before', async () => {
+    const { service } = setup([pathBItem]);
+
+    const confirm = await skipEverything(3);
+
+    expect(within(confirm).queryByTestId('choose-action')).toBeNull();
+    fireEvent.change(within(confirm).getByRole('combobox', { name: /reason for dismissing/i }), {
+      target: { value: decideReasons[0].code },
+    });
+    click(button('Dismiss and record'));
+    await waitFor(() => expect(service.commit).toHaveBeenCalledTimes(1));
+    expect((service.commit.mock.calls[0][1] as DecisionReview).dismissal).toMatchObject({
+      code: decideReasons[0].code,
+    });
+  });
+});
+
+describe('(B) a per-action left-open note', () => {
+  it('complete-triage records and says the item closes shortly, not that an inquiry was sent', async () => {
+    const { service } = setup([triageItem]);
+    service.commit.mockResolvedValueOnce(commitResult({ signals: [{ signalId: TRIAGE_ID, state: 'Acknowledged' }] }));
+    await screen.findByTestId('step-found');
+    click(button('Next'));
+    await screen.findByTestId('step-action-complete-triage');
+    click(button('Next'));
+    await screen.findByTestId('step-confirm');
+    click(button('Record decision'));
+
+    const bar = await screen.findByTestId('status-bar');
+    expect(bar).toHaveAttribute('data-state', 'Open');
+    expect(bar).toHaveTextContent('Triage completed; the item closes shortly');
+    expect(bar).not.toHaveTextContent('Inquiry sent');
+  });
+});
+
+describe('(C) the optional pre-decision step (Claim)', () => {
+  const claim = (run: DecisionPreDecision['run']): DecisionPreDecision => ({
+    label: 'Claim',
+    prompt: 'Claim this request to decide it.',
+    run,
+  });
+
+  it('absent: no pre-decision UI shows and Next is available at once', async () => {
+    setup([approvalItem]);
+
+    await screen.findByTestId('step-found');
+
+    expect(screen.queryByTestId('pre-decision')).toBeNull();
+    expect(button('Next')).toBeEnabled();
+  });
+
+  it('present for the item: shows Claim, holds Next until the claim succeeds, then shows the host sentence and unlocks Next', async () => {
+    const run = jest.fn().mockResolvedValue({ ok: true, message: 'You have claimed this request.' });
+    setup([approvalItem], { preDecision: () => claim(run) });
+
+    const found = await screen.findByTestId('step-found');
+    expect(within(found).getByTestId('pre-decision')).toHaveTextContent('Claim this request to decide it.');
+    expect(button('Next')).toBeDisabled();
+
+    await act(async () => click(screen.getByTestId('pre-decision-button')));
+
+    expect(await screen.findByTestId('pre-decision-result')).toHaveTextContent('You have claimed this request.');
+    expect(run).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(button('Next')).toBeEnabled());
+    expect(screen.queryByTestId('pre-decision-button')).toBeNull();
+  });
+
+  it('a refusal shows the sentence, keeps Next held and lets the person try again', async () => {
+    const run = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, message: 'Someone else has claimed this request.' })
+      .mockResolvedValueOnce({ ok: true, message: 'You have claimed this request.' });
+    setup([approvalItem], { preDecision: () => claim(run) });
+    await screen.findByTestId('step-found');
+
+    await act(async () => click(screen.getByTestId('pre-decision-button')));
+    expect(await screen.findByTestId('pre-decision-result')).toHaveTextContent(
+      'Someone else has claimed this request.'
+    );
+    expect(button('Next')).toBeDisabled();
+
+    await act(async () => click(screen.getByTestId('pre-decision-button')));
+    await waitFor(() => expect(button('Next')).toBeEnabled());
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a thrown run is shown as a retryable sentence, never an unhandled error', async () => {
+    const run = jest.fn().mockRejectedValue(new Error('network down: secret detail'));
+    setup([approvalItem], { preDecision: () => claim(run) });
+    await screen.findByTestId('step-found');
+
+    await act(async () => click(screen.getByTestId('pre-decision-button')));
+
+    const result = await screen.findByTestId('pre-decision-result');
+    expect(result).toHaveTextContent('This step could not be completed. Try again.');
+    expect(result.textContent).not.toContain('secret detail');
+    expect(button('Next')).toBeDisabled();
+  });
+
+  it('is disabled while the claim is in flight, and a second click sends no second call', async () => {
+    let finish: (v: { ok: boolean; message: string }) => void = () => undefined;
+    const run = jest.fn(() => new Promise<{ ok: boolean; message: string }>(resolve => (finish = resolve)));
+    setup([approvalItem], { preDecision: () => claim(run) });
+    await screen.findByTestId('step-found');
+
+    const claimButton = screen.getByTestId('pre-decision-button');
+    click(claimButton);
+    click(claimButton);
+
+    expect(claimButton).toBeDisabled();
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ok: true, message: 'You have claimed this request.' }));
+    await waitFor(() => expect(button('Next')).toBeEnabled());
+  });
+
+  it('only for the item the provider names: another item in the same wizard has no Claim and Next works', async () => {
+    const run = jest.fn().mockResolvedValue({ ok: true, message: 'ok' });
+    setup([pathBItem], { preDecision: item => (item.row.signalId === INTAKE_ID ? claim(run) : null) });
+
+    await screen.findByTestId('step-found');
+
+    expect(screen.queryByTestId('pre-decision')).toBeNull();
+    expect(button('Next')).toBeEnabled();
+    expect(run).not.toHaveBeenCalled();
+  });
+});

@@ -36,6 +36,7 @@ import { composeIssueLine } from '../Worklist/composeIssueLine';
 import {
   actionScope,
   clearDecision,
+  hasDismissalPath,
   isDismissal,
   nextScope,
   reviewReady,
@@ -46,7 +47,12 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, needsSendChoice } from './decisionRecording';
-import type { DecisionItemContextValue, DecisionLookup, DecisionOpenLookupForItem } from './decisionItemContext';
+import type {
+  DecisionItemContextValue,
+  DecisionLookup,
+  DecisionOpenLookupForItem,
+  DecisionPreDecisionState,
+} from './decisionItemContext';
 import type {
   DecisionSendChoice,
   DecisionCommitFailure,
@@ -138,6 +144,8 @@ export interface DecisionItemReady {
   collectBecause?: boolean;
   /** Optional seam: What was found offers "Open in Spaarke" on an evidence line that names a record (needs `openRecord`). Absent or false: none, as before. */
   evidenceLinks?: boolean;
+  /** Optional seam (task 019): a step to take before this item can be decided (the intake claim). Absent or null: none, as before. */
+  preDecision?: DecisionPreDecisionState | null;
 }
 
 /** What the dialog shows for the current item: its steps once loaded, else a single Loading / Unavailable step. */
@@ -406,7 +414,11 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         return {
           id: FOUND,
           label: 'What was found',
-          canAdvance: () => true,
+          // The host's pre-decision step (task 019): the item's actions are not reachable until it is done. No step: always true, as before.
+          canAdvance: () => {
+            const pre = latest.current?.preDecision;
+            return !pre || pre.done;
+          },
           renderContent: handle => (
             <>
               <ShellSync handle={handle} syncRef={syncRef} />
@@ -547,7 +559,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   }, [justRecorded, resetKey]);
 
   const title = ready ? composeIssueLine(ready.item.row, today).headline : 'Decision';
-  const dismissal = plan && draft ? isDismissal(plan, draft) : false;
+  // A plan with no dismissal reasons has no dismissal path (task 019, A): its Record button never says "Dismiss and record".
+  const dismissal = plan && draft ? isDismissal(plan, draft) && hasDismissalPath(plan) : false;
 
   const statusBar = resolution ? (
     <StatusBar
@@ -588,6 +601,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         today,
         collectBecause: ready.collectBecause,
         evidenceLinks: ready.evidenceLinks,
+        preDecision: ready.preDecision ?? null,
       }
     : null;
 

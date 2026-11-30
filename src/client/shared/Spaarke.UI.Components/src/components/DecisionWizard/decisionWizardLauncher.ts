@@ -17,6 +17,7 @@ import type {
   DecisionLookupSearch,
   DecisionOpenLookup,
   DecisionOpenRecord,
+  DecisionPreDecisionProvider,
 } from './decisionWizardTypes';
 
 export interface DecisionWizardLaunchRequest extends OpenItemEvent {
@@ -28,6 +29,8 @@ export interface DecisionWizardLaunchRequest extends OpenItemEvent {
   openLookup?: DecisionOpenLookup;
   /** The widget's open-record-in-a-modal for the subject link (D-182). Overrides the host's. */
   openRecord?: DecisionOpenRecord;
+  /** The widget's pre-decision step for an item (task 019, the intake claim). Overrides the host's. Absent: the host's, else none. */
+  preDecision?: DecisionPreDecisionProvider;
   /** Called after an item was recorded, so the widget can refresh. */
   onRecorded?: (event: { signalId: string; alsoResolved: readonly string[] }) => void;
 }

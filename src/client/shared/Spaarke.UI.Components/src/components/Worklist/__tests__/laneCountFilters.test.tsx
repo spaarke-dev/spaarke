@@ -99,6 +99,32 @@ describe('bucketLaneItems — counts add up', () => {
     expect(bucketLaneItems(decideItems(), 'Decide').some(b => b.key === 'other')).toBe(false);
   });
 
+  it('task 019: intake items get their own Decide card right after All, leave Other, and the cards still sum to the lane', () => {
+    const items = [
+      ...decideItems(),
+      item('Decide', 'reviewIntake'),
+      item('Decide', 'reviewIntake'),
+      item('Decide', null),
+    ];
+    const buckets = bucketLaneItems(items, 'Decide');
+    expect(buckets.map(b => [b.key, b.label, b.items.length])).toEqual([
+      ['all', 'All', 7],
+      ['reviewIntake', 'Review intake requests', 2],
+      ['askOutsideCounsel', 'Ask outside counsel', 2],
+      ['approveOrRebudget', 'Approve or rebudget', 1],
+      ['chaseReply', 'Chase a reply', 1],
+      ['other', 'Other', 1],
+    ]);
+    expect(sumTypeCounts(items, 'Decide')).toEqual({ all: 7, sum: 7 });
+  });
+
+  it('task 019 negative: with no intake item there is no intake card, and a Do-lane item with the intake work type is not in the Decide lane', () => {
+    expect(bucketLaneItems(decideItems(), 'Decide').some(b => b.key === 'reviewIntake')).toBe(false);
+    const mixed = [...decideItems(), item('Do', 'reviewIntake')];
+    expect(bucketLaneItems(mixed, 'Decide').some(b => b.key === 'reviewIntake')).toBe(false);
+    expect(sumTypeCounts(mixed, 'Decide')).toEqual({ all: 4, sum: 4 });
+  });
+
   it('an empty lane has All = 0 and every type = 0', () => {
     expect(bucketLaneItems([], 'Do').map(b => b.items.length)).toEqual([0, 0, 0, 0]);
   });
@@ -470,7 +496,8 @@ describe('static guards', () => {
     const files = fs.readdirSync(dir).filter(f => /\.tsx$/.test(f));
     // the worklist folder holds MatterCard and IssueLine (the row) and, since task 059, the widget that arranges the cards and its
     // two parts (lane panel, disclosures) and, since task 155, the disposition picker (a FormModal, not a card) and, since task 195,
-    // the Invoice Review modal (an SprkModal around an iframe, not a card); the count filters are still MetricCardRow data, not a
+    // the Invoice Review modal (an SprkModal around an iframe, not a card) and, since task 019 of the intake pipeline, the row action
+    // button (the host's Claim, a button under a row, not a card); the count filters are still MetricCardRow data, not a
     // new card component
     expect(files.sort()).toEqual([
       'InquiryDispositionPicker.tsx',
@@ -479,6 +506,7 @@ describe('static guards', () => {
       'MatterCard.tsx',
       'WorklistDisclosures.tsx',
       'WorklistLanePanel.tsx',
+      'WorklistRowActionButton.tsx',
       'WorklistWidget.tsx',
     ]);
   });

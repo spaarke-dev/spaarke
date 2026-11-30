@@ -73,6 +73,24 @@ export interface DecisionItemContextValue {
   collectBecause?: boolean;
   /** Optional seam: an evidence line that names a record (`ref` = `{table}:{guid}`) gets "Open in Spaarke" through `openRecord`. Absent or false: none, as before. */
   evidenceLinks?: boolean;
+  /** Optional seam (task 019): a step to take before this item can be decided (the intake claim). Absent: none, as before. */
+  preDecision?: DecisionPreDecisionState | null;
+}
+
+/**
+ * The host's pre-decision step for the open item (task 019, C), with what the wizard knows of it: running, done, and the host's last
+ * answer. Absent from the context when the host supplied no step for this item.
+ */
+export interface DecisionPreDecisionState {
+  label: string;
+  prompt?: string;
+  /** True while `run` is in flight (the button is disabled). */
+  running: boolean;
+  /** True once `run` answered ok: the item's action steps can then be reached. */
+  done: boolean;
+  /** The host's last answer, shown as it is. */
+  result: { ok: boolean; message: string } | null;
+  run: () => void;
 }
 
 export const DecisionItemContext = React.createContext<DecisionItemContextValue | null>(null);

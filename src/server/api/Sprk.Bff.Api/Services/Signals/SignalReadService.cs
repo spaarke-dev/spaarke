@@ -307,6 +307,8 @@ public sealed class SignalReadService
         [100000003] = "finishOrReschedule",
         [100000004] = "comingDue",
         [100000005] = "chaseResponse",
+        // spaarke-intake-pipeline-r1 task 019: intake approval and triage items (Decide lane).
+        [100000006] = "reviewIntake",
     }.ToFrozenDictionary();
 
     /// <summary>The work type whose past-due wording is "late" (a work assignment's response, v4 W-3); every other is "overdue".</summary>

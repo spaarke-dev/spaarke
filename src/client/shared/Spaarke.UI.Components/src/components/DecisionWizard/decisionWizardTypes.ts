@@ -435,5 +435,23 @@ export type DecisionOpenLookup = ((
 /** The host's "open this record in a modal above the wizard" (`INavigationService.openRecordModal`). */
 export type DecisionOpenRecord = (entityName: string, entityId: string) => Promise<void> | void;
 
+/**
+ * Optional seam (spaarke-intake-pipeline-r1 task 019, C): a step the host asks the person to take BEFORE this item can be decided
+ * (the intake claim). The wizard shows `label` as a button on What was found, with `prompt` above it, and keeps the item's action
+ * steps unreachable until `run` answers `ok: true`. The wizard knows nothing about what `run` does (ADR-012: no route, no fetch here);
+ * `message` is the host's own text and is shown as it is, for a success and a refusal alike.
+ */
+export interface DecisionPreDecision {
+  /** The button, for example "Claim". */
+  label: string;
+  /** Why the step is needed, shown above the button. */
+  prompt?: string;
+  /** Runs the step. The host answers; a rejection is shown as a plain failure. */
+  run: () => Promise<{ ok: boolean; message: string }>;
+}
+
+/** The host's pre-decision step for one OPEN item, or null when the item needs none. Absent from the wizard: no item has one. */
+export type DecisionPreDecisionProvider = (item: DecisionWizardItem) => DecisionPreDecision | null;
+
 /** The host's loader for one item. Rejects when the item cannot be read. */
 export type DecisionItemLoader = (signalId: string) => Promise<DecisionWizardItem>;

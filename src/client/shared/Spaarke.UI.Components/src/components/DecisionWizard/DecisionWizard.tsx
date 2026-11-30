@@ -45,6 +45,8 @@ import type {
   DecisionOpenLookup,
   DecisionOpenRecord,
   DecisionPlan,
+  DecisionPreDecision,
+  DecisionPreDecisionProvider,
   DecisionResolution,
   DecisionReview,
   DecisionSendChoice,
@@ -100,6 +102,12 @@ export interface DecisionWizardProps {
    * or false: Escape never closes it (the shell's explicit dismissal), as before.
    */
   closeOnEscape?: boolean;
+  /**
+   * Optional seam (spaarke-intake-pipeline-r1 task 019): a step the host asks the person to take before an item can be decided (the
+   * intake claim). Called for each OPEN item; a step it returns is shown on What was found and keeps the item's action steps unreachable
+   * until it succeeds. Absent, or null for an item: no step, as before.
+   */
+  preDecision?: DecisionPreDecisionProvider;
 }
 
 type Loaded =
@@ -151,6 +159,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
+  preDecision,
 }) => {
   const today = React.useMemo(() => todayProp ?? new Date(), [todayProp]);
 
@@ -399,6 +408,29 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
     [updateDraft]
   );
 
+  // ---- The host's pre-decision step (optional seam, task 019) --------------------------------------------
+  // Per item: whether it ran ok, whether it is in flight, and the host's last answer. Single-flight per item: a second click while it
+  // is out sends nothing. The host's `run` is never given the wizard's state, and its message is shown as it comes.
+  const [preStates, setPreStates] = React.useState<
+    Partial<Record<string, { done: boolean; running: boolean; result: { ok: boolean; message: string } | null }>>
+  >({});
+  const preRunning = React.useRef(new Set<string>());
+  const runPreDecision = React.useCallback(async (id: string, step: DecisionPreDecision) => {
+    if (preRunning.current.has(id)) return;
+    preRunning.current.add(id);
+    setPreStates(prev => ({ ...prev, [id]: { done: prev[id]?.done ?? false, running: true, result: null } }));
+    let result: { ok: boolean; message: string };
+    try {
+      result = await step.run();
+    } catch {
+      // A host that rejects instead of answering is shown as a plain failure (its error text is not shown: it may name a record).
+      result = { ok: false, message: 'This step could not be completed. Try again.' };
+    }
+    preRunning.current.delete(id);
+    if (!mounted.current) return;
+    setPreStates(prev => ({ ...prev, [id]: { done: result.ok, running: false, result } }));
+  }, []);
+
   // ---- What is closed, what is open --------------------------------------------------------------------
   const isClosed = React.useCallback(
     (id: string): boolean => {
@@ -487,6 +519,20 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   let view: DecisionItemView;
   if (state?.status === 'ready' && (draft || state.item.resolution)) {
     const resolution = done?.resolution ?? state.item.resolution ?? null;
+    // The host's step applies to an OPEN item only. A review already pinned by a failed attempt is past it (the step ran before).
+    const step = preDecision && !resolution ? preDecision(state.item) : null;
+    const stepState = preStates[currentId];
+    const preDecisionState =
+      step && !resolution
+        ? {
+            label: step.label,
+            prompt: step.prompt,
+            running: stepState?.running ?? false,
+            done: (stepState?.done ?? false) || pinned[currentId] != null,
+            result: stepState?.result ?? null,
+            run: () => void runPreDecision(currentId, step),
+          }
+        : null;
     view = {
       status: 'ready',
       ready: {
@@ -511,6 +557,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
         onNextOpenItem: nextOpenIndex >= 0 ? () => setIndex(nextOpenIndex) : undefined,
         collectBecause,
         evidenceLinks,
+        preDecision: preDecisionState,
       },
     };
   } else if (state?.status === 'error') {

@@ -143,6 +143,43 @@
         { "key": "chaseReply", "label": "Chase a reply", "count": 3 },
         { "key": "other", "label": "Other", "count": 1 }
       ]
+    },
+    {
+      "name": "intake items (reviewIntake) get their own card right after Invoice decisions and leave Other, but only while the card holds an item",
+      "items": [
+        { "lane": "Decide", "workType": "reviewIntake", "invoiceReview": null },
+        { "lane": "Decide", "workType": "reviewIntake", "invoiceReview": null },
+        { "lane": "Decide", "workType": "chaseReply", "invoiceReview": null },
+        { "lane": "Decide", "workType": null, "invoiceReview": null },
+        {
+          "lane": "Decide",
+          "workType": "reviewIntake",
+          "invoiceReview": { "invoiceId": "5b5ad0a8-3f0e-4c7f-9a51-1d2e3f405162" }
+        }
+      ],
+      "expected": [
+        { "key": "all", "label": "All", "count": 5 },
+        { "key": "invoiceDecisions", "label": "Invoice decisions", "count": 1 },
+        { "key": "reviewIntake", "label": "Review intake requests", "count": 2 },
+        { "key": "askOutsideCounsel", "label": "Ask outside counsel", "count": 0 },
+        { "key": "approveOrRebudget", "label": "Approve or rebudget", "count": 0 },
+        { "key": "chaseReply", "label": "Chase a reply", "count": 1 },
+        { "key": "other", "label": "Other", "count": 1 }
+      ]
+    },
+    {
+      "name": "the intake work type is a Decide-lane card only: a Do-lane item with it is not in the Decide cards, and a differently cased key is Other",
+      "items": [
+        { "lane": "Do", "workType": "reviewIntake", "invoiceReview": null },
+        { "lane": "Decide", "workType": "ReviewIntake", "invoiceReview": null }
+      ],
+      "expected": [
+        { "key": "all", "label": "All", "count": 1 },
+        { "key": "askOutsideCounsel", "label": "Ask outside counsel", "count": 0 },
+        { "key": "approveOrRebudget", "label": "Approve or rebudget", "count": 0 },
+        { "key": "chaseReply", "label": "Chase a reply", "count": 0 },
+        { "key": "other", "label": "Other", "count": 1 }
+      ]
     }
   ]
 }

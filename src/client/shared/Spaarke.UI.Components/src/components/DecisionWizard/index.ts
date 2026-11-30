@@ -25,6 +25,8 @@ export type {
   DecisionOpenRecord,
   DecisionParameter,
   DecisionPlan,
+  DecisionPreDecision,
+  DecisionPreDecisionProvider,
   DecisionResolution,
   DecisionReview,
   DecisionWizardItem,

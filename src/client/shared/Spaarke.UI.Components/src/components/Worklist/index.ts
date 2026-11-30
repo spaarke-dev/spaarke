@@ -13,6 +13,8 @@ export type {
   WorklistCore,
   WorklistItem,
   WorklistLane,
+  WorklistRowAction,
+  WorklistRowActionProvider,
 } from './types';
 export { hasInvoiceReview } from './types';
 // Billing items open Invoice Review as a dialog (task 175, D-207); the launcher is Xrm-coupled and the HOST passes it to the widget.

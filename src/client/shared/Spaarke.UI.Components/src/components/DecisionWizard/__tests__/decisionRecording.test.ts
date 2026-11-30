@@ -9,6 +9,7 @@ import {
   closesSignal,
   failureKeepsReview,
   isFailedOutcome,
+  leftOpenCopy,
   needsSendChoice,
   resolutionFromRecord,
   reviewKey,
@@ -114,6 +115,32 @@ describe('task 191 fix round 1', () => {
 
     const sent = commitResult({ signals: [{ signalId: PATH_B_ID, state: 'InquirySent' }] });
     expect(resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, sent, new Date()).note).toBeUndefined();
+  });
+
+  it('task 019: a taken complete-triage that leaves the item open says the item closes shortly, in its own words', () => {
+    const review: DecisionReview = {
+      reviewId: 'r',
+      confirmed: true,
+      actions: [{ code: 'complete-triage', taken: true }],
+    };
+    const open = commitResult({ signals: [{ signalId: PATH_B_ID, state: 'Acknowledged' }] });
+    const resolution = resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, open, new Date());
+    expect(resolution.leftOpen).toBe(true);
+    expect(resolution.note).toBe('Triage completed; the item closes shortly');
+    expect(leftOpenCopy(review.actions)?.detail).toMatch(/closes shortly/);
+  });
+
+  it('task 019 negative: the budget inquiry keeps its default left-open words, and an action with no words of its own has none', () => {
+    const inquiry: DecisionReview = {
+      reviewId: 'r',
+      confirmed: true,
+      actions: [{ code: 'send-budget-inquiry', taken: true }],
+    };
+    const open = commitResult({ signals: [{ signalId: PATH_B_ID, state: 'InquirySent' }] });
+    expect(resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), inquiry, open, new Date()).note).toBeUndefined();
+    expect(leftOpenCopy(inquiry.actions)).toBeNull();
+    // A skipped complete-triage is not taken, so its words do not apply.
+    expect(leftOpenCopy([{ code: 'complete-triage', taken: false }])).toBeNull();
   });
 
   it('fix round 2: a resumable failure at a landed inquiry may be recorded without sending; others may not', () => {
