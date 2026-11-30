@@ -50,8 +50,9 @@ function readRatio(key: string, fallback: number): number {
 function writeRatio(key: string, ratio: number): void {
   try {
     window.localStorage.setItem(key, String(Math.round(ratio * 1000) / 1000));
+    // eslint-disable-next-line no-restricted-syntax -- storage unavailable (private window, blocked site data): the split still works, it is only not remembered
   } catch {
-    // storage unavailable: the split still works, it is only not remembered
+    // nothing to tell the user: losing the remembered split is not an error they can act on
   }
 }
 
