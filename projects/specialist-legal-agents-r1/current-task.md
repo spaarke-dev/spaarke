@@ -28,7 +28,7 @@
 - **PR #3213** (playbook-architecture docs + ADR-039 amendment, branch `docs/playbook-architecture`, worktree `C:\code_files\spaarke-wt-docs-playbook-architecture`): waiting on CI and the owner's merge; afterwards remove the worktree with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 - **Owner:** Spaarke AI tenant removal (coordination runbook E1/E2).
 - **design.md** (owner's document): lacks a `<hot-path-declaration>` block; §3.14/§12 D-A18 (7) and §3.15 stale.
-- **Still open, not Phase 0 blockers:** D-A12, D-A13 (Microsoft-first; coordination recommends deciding it together with the Word-edition alignment review, `notes/word-edition-microsoft-alignment.md` on its branch: Microsoft-first plus a check-and-apply exception; owner's call), D-A1, D-A7 (at task 030), D-A5, the R1 change.
+- **Still open, not Phase 0 blockers:** D-A12, D-A13 (Microsoft-first; coordination recommends deciding it together with the Word-edition alignment review, `notes/word-edition-microsoft-alignment.md` on its branch: Microsoft-first plus a check-and-apply exception (an explicitly invoked skill that verifies a redline against the Spaarke playbook and applies an approved plan); also in accelerator `notes/word-edition-design.md` §8, `e546220ee0`; owner's call, not approved), D-A1, D-A7 (at task 030), D-A5, the R1 change.
 
 ## Decided (do not re-open)
 
