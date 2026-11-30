@@ -1323,11 +1323,14 @@ Which process is safe to stop is not obvious: several sessions share the machine
 - `IHttpClientFactory` handler expiry timers (2 minutes, factory not disposable);
 - console logger factories built at startup and never disposed. A thread keeps the async context it started in, and during host building that context points at the host.
 
+A test can also leave a host undisposed itself. Office save tests built their host as `new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(...)` and disposed only the derived factory. The fixture's Service Bus stub then read `Services` on the outer factory, which started the outer factory's own host. Nothing disposed it, and OpenTelemetry's process-wide meter listener kept it. Through its list of derived factories, it also kept the derived host. Those tests left 190 hosts and a 1.7 GB heap behind. The stub also wrote the worker's "processed" mark into the wrong host's cache.
+
 **Rule.**
 - In API code, dispose anything that starts a thread or timer when you are done with it (`using var loggers = LoggerFactory.Create(...)`). Do not start one during startup that you never stop.
+- Inside a fixture's host configuration (mock callbacks, service factories), never read the factory's own `Services`. Take what you need from the `IServiceProvider` of the host being built. A test may be using a derived factory whose host is a different one.
 - The test-side releases for the framework holders live in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`. To find a new holder, record the stopped host's `IServiceProvider` in a `WeakReference`, collect, and walk from static fields to it. Also compare thread names (`GetThreadDescription`) before and after.
 
-**Enforced by:** `TestHostReleaseTests.A_stopped_host_is_collected`, which fails when a holder on the `CustomWebAppFactory` + `GET /ping` path comes back; holders on other paths are not seen. Must-fire checks confirm that the rate limiter and every configuration file provider were released. The release reaches only `Sprk.Bff.Api.Tests` (and `Mcp.Conformance.Host`); other test assemblies get only the API fixes.
+**Enforced by:** `TestHostReleaseTests.A_stopped_host_is_collected`, which fails when a holder on the `CustomWebAppFactory` + `GET /ping` path comes back; holders on other paths are not seen. `OfficeVersionSaveFactoryTests` covers the derived Office save host: the mark lands in the host that saved, and the stopped host is collected. Must-fire checks confirm that the rate limiter and every configuration file provider were released. The release reaches only `Sprk.Bff.Api.Tests` (and `Mcp.Conformance.Host`); other test assemblies get only the API fixes.
 
 ---
 
