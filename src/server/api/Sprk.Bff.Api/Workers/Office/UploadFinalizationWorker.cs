@@ -1332,9 +1332,15 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         throw new InvalidOperationException($"No free stored name for attachment '{attachment.FileName}'");
                     }
 
+                    // Task 146 (owner 2026-11-30): the document of a repeated name carries its stored file's " (n)"
+                    // ("report (2).pdf"); a name present once among the saved parts keeps its own name. sprk_filename keeps it.
+                    var documentName = SpeUploadPath.AttachmentDocumentName(
+                        attachment.FileName, storedName, EmailAttachmentAddPlanner.IsRepeatedName(saveable, attachment.FileName));
+
                     await ProcessSingleAttachmentAsync(
                         attachment,
                         storedName,
+                        documentName,
                         parentDocumentId,
                         payload.FileName,
                         itemId,
@@ -1496,9 +1502,13 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// </summary>
     /// <param name="storedName">Task 145: the attachment's stored name under its parent (<see cref="StoredNamesAsync"/>): its own
     /// sanitized name, or that name with " (n)" when another saved attachment of the email, or a saved child, already has it.</param>
+    /// <param name="documentName">Task 146: the name the child is shown under (<c>sprk_documentname</c>,
+    /// <see cref="SpeUploadPath.AttachmentDocumentName"/>): the attachment's own name, with <paramref name="storedName"/>'s " (n)"
+    /// when the name repeats. <c>sprk_filename</c> stays the attachment's own name.</param>
     private async Task ProcessSingleAttachmentAsync(
         EmailAttachmentInfo attachment,
         string storedName,
+        string documentName,
         Guid parentDocumentId,
         string parentFileName,
         string parentGraphItemId,
@@ -1564,7 +1574,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // Create child Document record in Dataverse
         var createRequest = new CreateDocumentRequest
         {
-            Name = attachment.FileName,
+            Name = documentName,
             ContainerId = containerId,
             Description = $"Email attachment from {parentFileName}",
             OwningTeamId = owningTeamId, // task 080 — the parent email's team

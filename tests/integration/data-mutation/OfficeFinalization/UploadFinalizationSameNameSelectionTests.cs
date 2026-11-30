@@ -75,7 +75,7 @@ public class UploadFinalizationSameNameSelectionTests
             .IsSuccess.Should().BeTrue();
 
         var created = world.Created.Should().ContainSingle("only the ticked file becomes a document").Subject;
-        created.Name.Should().Be(SameName);
+        created.Name.Should().Be("report (2).pdf", "task 146: the second file of the email is stored, and named, \" (2)\"");
         world.Drive.BytesOf(created.FilePointer!.ItemId).Should().Equal(Second);
     }
 
@@ -202,7 +202,7 @@ public class UploadFinalizationSameNameSelectionTests
             .IsSuccess.Should().BeTrue();
 
         var created = world.Created.Should().ContainSingle("the filtered image is not saved; only the ticked same-name file is").Subject;
-        created.Name.Should().Be(SameName);
+        created.Name.Should().Be("report (2).pdf", "task 146: the second report.pdf is stored, and named, \" (2)\"");
         world.Drive.BytesOf(created.FilePointer!.ItemId).Should().Equal(Second, "the second file's own bytes, not the first's");
     }
 

@@ -56,7 +56,8 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         outcome.IsSuccess.Should().BeTrue();
         world.Created.Should().HaveCount(2, "each ticked attachment becomes its own document");
-        world.Created.Should().OnlyContain(c => c.Name == SameName, "sprk_documentname stays the attachment's own name");
+        world.Created.Select(c => c.Name).Should().Equal(new[] { SameName, "report (2).pdf" },
+            "task 146: the second document of a repeated name carries its stored file's \" (2)\"");
         world.Created.Select(c => world.Drive.BytesOf(c.FilePointer!.ItemId))
             .Should().BeEquivalentTo(new[] { First, Second }, o => o.WithStrictOrdering(), "each document reads back its own file");
     }
@@ -191,6 +192,19 @@ public class UploadFinalizationSameNameAttachmentsTests
                         return id;
                     }
                 });
+            // Task 146: the worker writes sprk_filename in the update after the create (the attachment's own name), and the
+            // document name may differ from it (" (n)" for a repeated name), so the double keeps what the update wrote.
+            documents
+                .Setup(d => d.UpdateDocumentAsync(It.IsAny<string>(), It.IsAny<UpdateDocumentRequest>(), It.IsAny<CancellationToken>()))
+                .Callback((string id, UpdateDocumentRequest update, CancellationToken _) =>
+                {
+                    lock (_gate)
+                    {
+                        if (update.FileName is not null && _documents.FirstOrDefault(d => d.Id == id) is { } document)
+                            document.FileName = update.FileName;
+                    }
+                })
+                .Returns(Task.CompletedTask);
             documents
                 .Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid parentId, CancellationToken _) =>

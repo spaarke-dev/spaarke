@@ -4545,6 +4545,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
 
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Task 146: how many of the send's attachments carry each own name (case-insensitive, as the stored names are kept
+        // apart), so a repeated name's copy carries its stored file's " (n)" and a name that occurs once keeps its own.
+        var ownNameCounts = attachments
+            .Where(a => !string.IsNullOrWhiteSpace(a.Name))
+            .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
@@ -4594,7 +4602,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
 
                 // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
-                var spePath = $"{communicationId:N}_{SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames)}";
+                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                var spePath = $"{communicationId:N}_{storedName}";
+
+                // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
+                // on the attachment's own name. sprk_filename keeps the own name.
+                attachmentDoc["sprk_documentname"] = TruncateTo(
+                    SpeUploadPath.AttachmentDocumentName(
+                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1),
+                    200);
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
                 if (fileHandle?.Id is null)
