@@ -64,6 +64,7 @@ import base64
 import datetime as dt
 import glob
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -393,7 +394,8 @@ def idle_sessions(report):
 
 
 def session_name(s):
-    name = s.get("title") or (os.path.basename(s["cwd"].rstrip("\\/")) if s.get("cwd") else "")
+    # ntpath: a Windows cwd splits on both separators even when the controls run on Linux CI.
+    name = s.get("title") or (ntpath.basename(s["cwd"].rstrip("\\/")) if s.get("cwd") else "")
     if len(name) > 28:
         name = name[:27].rstrip() + "…"
     return "%s (%s)" % (name, s["session_id"][:8]) if name else s["session_id"][:8]
