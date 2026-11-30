@@ -71,3 +71,10 @@ Open: (1) non-billing seed for the test user; (2) whether the run was signed in 
   - The wizard's first step leads with a "What was found" heading; the finding itself ("Matter has no active budget") should lead, with no title-level "What was found" heading.
   - The row card's first line should be the finding ("Matter has no budget"), the second line the record name and number.
 - **Timings seen (before the NFR-01 fixes reached dev):** show 3.1–6.5 s, page 1.5–3.3 s, plan 3.3–4.6 s, lookup 0.42–0.54 s, complete 26.9 s (n=1).
+
+## Run 4: mcp-r1 in the browser pane, 2026-11-30 ~16:52–16:58Z (dev BFF `e3f9a78279`, Origin check Enforce)
+- Signed in as the owner (on the owner's say-so, 2026-11-30). Read-only: nothing was resolved or saved.
+- **Cowork** ("Use Spaarke MCP to show my invoice decisions"): 11 invoice decisions out of 37 total, by category; one privileged item shown only as "1 privileged items — open to review" (FR-04 wording live); the answer says decisions are made in Invoice Review or the Console. Cowork renders "Invoice Review" as text, not a link.
+- **Copilot Chat** ("Show my Spaarke invoice decisions"): the widget rendered (Decide lane, counts 37 / 11 / 0 / 26 / 0), each billing item with "Open in Invoice Review". The model's table links go to `main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId=<guid>` on the dev org.
+- **Billing item opens Invoice Review:** clicking "Open in Invoice Review" in the widget made the host open a window on the dev Dataverse org (the widget's `openLink` was accepted). The browser pane blocks windows opened by automated clicks, so the final page load was not observed; one human click confirms it.
+- Small text issue: "1 privileged items" (plural with 1). The phrase comes from the model-visible summary; noted for mcp-r2.

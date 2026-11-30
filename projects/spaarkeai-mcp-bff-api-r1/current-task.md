@@ -11,7 +11,15 @@
 
 **Dev BFF now:** `e3f9a78279`, deployed by uac-r2 on the owner's go, live 16:42Z 2026-11-30 (gate ~17:12Z). MCP is on; the Origin check stays Enforce. Previous: `fe9df633b4`.
 
-**Next action:** task 090 wrap-up (owner 2026-11-30: "move forward with 090"). The skill-row PR (route guard named) is open from this branch, to merge when green on the owner's "yes push and merge".
+**Active task: 090 wrap-up** (`tasks/090-wrapup-project-close.poml`, STANDARD + Step 9.5, prescriptive; started 2026-11-30 ~16:50Z on the owner's "move forward with 090").
+- Step 1 (final review): one Opus adversarial pass over all project code (292 files from PRs #2587 #3025 #3036 #3037 #3146 #3152 #3161 #3193 #3199 #3260) running in the background.
+- Step 2 (/test-diet): a Sonnet agent is writing `notes/test-diet-report.md` (107 test files). Deletions only after review; mcp-r2/ontology-owned tests need their agreement.
+- Step 3: done. Empty `notes/debug/` and `notes/handoffs/` removed. Deviation: `notes/spikes/` and `notes/drafts/` are kept, because completed POMLs and `decisions.md` cite them as evidence.
+- Step 4: spike worktree removed with Remove-WorktreeSafe. Branch `spike/spaarkeai-mcp-phase0` kept (11 unmerged spike commits); deleting it needs the owner's go.
+- Step 6: `notes/lessons-learned.md` written. defer-issues match GitHub. Still open under our label: #3240 (ISS-011, Compose metering) and #3261 (ISS-012, decision email archive bell). They need an owning project before archive (owner's choice).
+- Blocked on the owner: 042 is still 🔄. Its write checks need a go and a non-admin user, or the owner waives them. Step 7 (all rows done) and Step 8 (archive) wait on that.
+- Run 4 (2026-11-30, read-only, as the owner): Invoice Review links and widget `openLink` verified up to the host pop-up (`notes/live-e2e-results.md`).
+- PR #3419 (skill row + notes) is open; merge when green (owner: "yes push and merge").
 
 ## Done 2026-11-29 / 30
 
