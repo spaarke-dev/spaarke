@@ -106,6 +106,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
     private readonly IRetrievalAccessTrim _accessTrim;
     private readonly AssistantToolCallHandler _assistantHandler;
     private readonly INodeService _nodeService;
+    private readonly RecordTopicReader? _recordTopicReader;
     private readonly ILogger<InsightsOrchestrator> _logger;
 
     public InsightsOrchestrator(
@@ -119,7 +120,8 @@ public sealed class InsightsOrchestrator : IInsightsAi
         IRetrievalAccessTrim accessTrim,
         AssistantToolCallHandler assistantHandler,
         INodeService nodeService,
-        ILogger<InsightsOrchestrator> logger)
+        ILogger<InsightsOrchestrator> logger,
+        RecordTopicReader? recordTopicReader = null)
     {
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -131,8 +133,19 @@ public sealed class InsightsOrchestrator : IInsightsAi
         _accessTrim = accessTrim ?? throw new ArgumentNullException(nameof(accessTrim));
         _assistantHandler = assistantHandler ?? throw new ArgumentNullException(nameof(assistantHandler));
         _nodeService = nodeService ?? throw new ArgumentNullException(nameof(nodeService));
+        _recordTopicReader = recordTopicReader;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    /// <inheritdoc />
+    public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
+        Microsoft.AspNetCore.Http.HttpContext http,
+        string topicName,
+        Guid recordId,
+        CancellationToken cancellationToken = default) =>
+        // Task 032a (FR-10): the read, the envelope parse and the freshness rule live in RecordTopicReader; as the caller (ADR-028 A10).
+        (_recordTopicReader ?? throw new InvalidOperationException("RecordTopicReader is not registered."))
+            .ReadAsync(http, topicName, recordId, cancellationToken);
 
     /// <inheritdoc />
     public Task<AssistantQueryFacadeResult> AssistantQueryAsync(

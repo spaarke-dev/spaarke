@@ -337,6 +337,7 @@ public sealed class McpCallerPathTests
             ["spaarke_get_playbook_run_results"] = ["runId"], // r2 task 037b (app-only)
             ["spaarke_run_playbook"] = ["documentIds", "idempotencyKey", "instructions", "parameters", "playbookId"], // r2 tasks 030, 038
             ["spaarke_get_matter_finance"] = ["matterId"], // r2 task 033
+            ["spaarke_get_matter_summary"] = ["matterId"], // r2 task 032a
         }, options => options.WithStrictOrdering());
     }
 
