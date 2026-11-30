@@ -194,13 +194,13 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   // `theme` is what THIS frame (the Console) resolved when it opened, handed to the page so a dark Console never gets a light page (the
   // page is two frames below the model-driven app, out of reach of the navbar check that only walks one parent frame).
   // It stays mounted after it closes (#2658: a Fluent Dialog unmounted or re-keyed while open leaves the page aria-hidden until
-  // reload). It closes with `open: false`; `seq` keys each opening and changes only when opening from closed, so every opening mounts
-  // a fresh modal on its own start index.
+  // reload). It closes with `open: false` and is NEVER re-keyed: the next opening is the same modal opened again, which starts on its
+  // new start index itself (InvoiceReviewModal). Re-keying it on each opening unmounted the closed dialog while its focus trap could
+  // still be closing, and the new dialog's surface came up `aria-hidden` (#1906: seen on CI as a reopened dialog no role query finds).
   const [reviewModal, setReviewModal] = React.useState<{
     browse: InvoiceBrowseSet;
     theme: 'dark' | 'light';
     open: boolean;
-    seq: number;
   } | null>(null);
   // Every open takes the next sequence number; a lookup that returns after a later open is stale and is dropped, so a slow lookup can
   // never put a picker on top of the wizard (or the picker of another To Do) the person opened since. `pendingTodoId` is the To Do whose
@@ -331,7 +331,6 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
                 browse: browse ?? buildInvoiceBrowseSet([review], review),
                 theme: getEffectiveDarkMode() ? 'dark' : 'light',
                 open: true,
-                seq: (prev?.seq ?? 0) + 1,
               }
         );
         return;
@@ -573,7 +572,6 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
 
       {reviewModal && invoiceReviewClientUrl && (
         <InvoiceReviewModal
-          key={reviewModal.seq}
           open={reviewModal.open}
           onClose={closeReviewModal}
           clientUrl={invoiceReviewClientUrl}

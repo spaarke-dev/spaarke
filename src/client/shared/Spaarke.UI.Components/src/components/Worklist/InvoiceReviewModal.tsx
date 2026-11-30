@@ -98,7 +98,15 @@ export const InvoiceReviewModal: React.FC<InvoiceReviewModalProps> = ({
   const styles = useStyles();
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const total = targets.length;
-  const [index, setIndex] = React.useState(() => Math.min(Math.max(startIndex, 0), Math.max(total - 1, 0)));
+  const clampedStart = Math.min(Math.max(startIndex, 0), Math.max(total - 1, 0));
+  const [index, setIndex] = React.useState(clampedStart);
+  // The host keeps this one modal across openings (#2658: never re-keyed), so every opening from closed starts on ITS start index,
+  // set during render (not in an effect) so the first frame of an opening is never the previous opening's invoice.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setIndex(clampedStart);
+  }
   const current = targets[index] as InvoiceReviewTarget | undefined;
   const url = current ? buildInvoiceReviewUrl(clientUrl, current, theme) : null;
 
