@@ -25,3 +25,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 022 (read-only placement check; `notes/themeenforcer-placement.md`).
 - **What**: ThemeEnforcer is on no form on dev; its only placement is the Matter Management sitemap subarea `subarea_79794859`. It holds the third, unfixed copy of the URL-flag routine.
 - **r3 handling**: keep until task 041 is imported and task 046 passes row C04; then retire (owner go for each dev change).
+
+## DI-005 — Thin-scrollbar burn-down of the guard baseline (2026-11-30)
+- **GitHub**: #3455
+- **Found by**: task 050 (the `thin-scrollbar` rule's baseline holds 33 entries, over the POML's 25-per-rule trigger).
+- **What**: 33 shared-library scrollers outside FR-07's wizard and modal scope keep the native scrollbar. They are dark in dark mode (task 011) but not thin.
+- **r3 handling**: planned remainder (task 012 notes). The guard caps the rule at 33, so the list can only shrink; the burn-down is #3455.

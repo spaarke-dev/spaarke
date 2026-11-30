@@ -32,7 +32,7 @@
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
 | 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔲 [open] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | 🔲 [open] | 045, 041 | main | sonnet / high |
-| 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | 🔲 [open] | 010–013, 020–023, 030–032 | serial | sonnet / high |
+| 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | ✅ [done] | 010–013, 020–023, 030–032 | serial | sonnet / high |
 | 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | 🔲 [open] | 020, 022, 040 | main (.claude/) | sonnet / high |
 | 052 | r2 status correction (FR-25) | 5 Guards and rules | ✅ [done] | none | Group B | sonnet / medium |
 | 060 | Form-level wizard host (FR-20) | 6 Record launches | 🔲 [open] | 003 (pass), 010, 012 | Group D | opus / high |

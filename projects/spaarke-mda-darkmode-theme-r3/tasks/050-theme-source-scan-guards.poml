@@ -4,7 +4,7 @@
     <title>Source-scan guards with must-fire controls and baselines</title>
     <phase>5 Guards, rules and records</phase>
     <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates a new .ts guard test and a baseline file; depends on 3+ tasks; architecture/guard test whose only purpose is catching regressions (seeding proof required)</rigor-reason>
     <model-tier>sonnet</model-tier>
