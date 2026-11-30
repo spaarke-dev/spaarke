@@ -4,7 +4,7 @@
     <title>FR-11: "Record Decisions" dialog over any model-driven form (thin ribbon navigateTo → code page → shared RecordDecisionsPanel with the embedded DecisionWizard); first used on sprk_servicerequest</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:025</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>New shared @spaarke/ui-components component, a new React 19 code page (new deployable), a ribbon customization and a web resource; it records Judgement-class decisions through an auth-protected route.</rigor-reason>
     <model-tier>sonnet</model-tier>

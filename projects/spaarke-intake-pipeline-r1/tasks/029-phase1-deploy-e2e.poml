@@ -40,7 +40,7 @@
       <dependency task="015" status="pending">NDA harness.</dependency>
       <dependency task="016" status="pending">Manual triage.</dependency>
       <dependency task="017" status="pending">Approval endpoint.</dependency>
-      <dependency task="018" status="pending">MDA ribbon.</dependency>
+      <dependency task="018" status="pending">Record Decisions dialog: ribbon button, launcher web resource, `sprk_recorddecisions` code page.</dependency>
       <dependency task="019" status="pending">Console card.</dependency>
       <dependency task="020" status="pending">Status emails.</dependency>
       <dependency task="021" status="pending">Front Door door.</dependency>
@@ -94,7 +94,7 @@
     <step order="3">Owner OK → load the Binding row(s) for `requestType = nda` (012) and confirm `/healthz/catalog` shows no drift.</step>
     <step order="4">Owner OK → deploy the BFF via `/bff-deploy`; run `scripts/Test-BffDevDeployReadback.ps1`; record the publish size.</step>
     <step order="5">Owner OK → set the Phase 1 kill switches on dev (Front Door, Console, NDA harness, status emails) and record them.</step>
-    <step order="6">Owner OK → import the ribbon + `sprk_servicerequestribbon.js`; deploy the Console via code-page-deploy.</step>
+    <step order="6">Owner OK → import the `sprk_ServiceRequest` ribbon ("Decisions") + `sprk_recorddecisions_launcher.js`; deploy the `sprk_recorddecisions` code page (`scripts/Deploy-WizardCodePages.ps1`) and the Console via code-page-deploy (task 018 notes).</step>
     <step order="7">E2E-1: submit a synthetic NDA through the Front Door; confirm AwaitingApproval, record the elapsed time; approve from the Console card; confirm the requester sees the returned documents and a bell notification, and a Decision Record row exists.</step>
     <step order="8">E2E-2: submit a second synthetic NDA; reject from the MDA form; confirm the Decision Record row, the request back in "In review", and no outputs visible to the requester.</step>
     <step order="9">E2E-3: with send-email-updates OFF, run E2E-1 again and confirm no status email; turn it ON for a third request (owner-named address, owner OK) and confirm one email per stage transition.</step>
