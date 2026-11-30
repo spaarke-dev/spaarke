@@ -1,6 +1,6 @@
 # Field Mapping Admin Guide
 
-> **Last Updated**: 2026-07-09
+> **Last Updated**: 2026-11-25
 > **Purpose**: How a maker authors field-mapping profiles and rules in the native Dataverse form — no code, no custom PCF — so fields auto-populate when a wizard creates a new Event, Invoice, Report Card, or other child record from a Matter or Project.
 > **Audience**: Admin / maker (no developer involvement required for authoring new mappings)
 
@@ -157,6 +157,22 @@ Every rule is `sprk_isactive = true`, and both the Matter → Event profile and 
 
 ---
 
+## Email subject and body from an analysis (filled when the email is sent)
+
+A profile from **Analysis** to **Communication** fills an email's subject and body when the email is sent, not when a record is created:
+- The email must be one a user sends, filed under exactly one analysis. The Analysis wizard's "Send email" step lets the user leave the subject and message empty for this.
+- Only an **empty** subject or body is filled. A value the user typed is never replaced.
+- The server reads the analysis as the sending user. If that user cannot read the analysis, nothing is filled; a mapped column they cannot read is not used.
+- If the subject or body is still empty after the fill, the email is not sent, and the wizard tells the user.
+
+To configure it, create a profile with Source Record Type **Analysis** and Target Record Type **Communication**. Add Copy rules whose Target Field is `sprk_subject` (Text) or `sprk_body` (Memo), for example `sprk_name` → `sprk_subject` and `sprk_description` → `sprk_body`.
+
+A mapped subject longer than 2,000 characters, or a body longer than 100,000, is not used.
+
+**Communication needs a `sprk_recordtype_ref` row.** Its values are: logical name `sprk_communication`, type code `COMM`, display-name field `sprk_name`, regarding field `sprk_regardingcommunication`, and no record-number field. Provisioning's record-type seeder creates it if it is missing, on every provisioning run, upgrade runs included. An environment gets the row only from a run made after the provisioning worker was redeployed with this seeder change. Until then, add the row by hand with those values before creating the profile. Dev got its row on 2026-11-25.
+
+---
+
 ## How this relates to "set regarding" (RegardingResolver)
 
 Field mapping only fires when the wizard already knows the **parent** record — that parent is the mapping's *source*. That linkage comes from the **RegardingResolver** control (the "set-regarding" picker), not from this framework:
@@ -226,11 +242,15 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 |---|---|---|
 | A new child record doesn't inherit any mapped fields | The profile isn't active | Open the profile, confirm `sprk_isactive` is checked. |
 | A new child record doesn't inherit any mapped fields | No `sprk_recordtype_ref` row exists for the source and/or target entity | Ask a developer to check the full `sprk_recordtype_ref` table (not a filtered query — a missing row won't show up in a search) and add the missing registry row if the entity is genuinely new. This happened for Report Card during initial seeding and required a developer-added registry row before a profile could reference it at all. |
+| Communication cannot be picked as a profile's Target Record Type | The environment has no `sprk_communication` row in `sprk_recordtype_ref` (no provisioning run since the worker got the seeder change) | Add the row with the values in "Email subject and body from an analysis", then create the profile. |
 | A specific field doesn't inherit, but others on the same profile do | That rule is inactive, or its `sprk_executionorder`/config is wrong | Open the individual rule; confirm `sprk_isactive` is checked and the mapping-type-specific fields (Source/Target Field for Copy, Default Value for Default, Expression for Concat/Template) are populated. |
 | A lookup field is left blank on the new record, but the source clearly had a value | `sprk_sourcefieldtype` and/or `sprk_targetfieldtype` aren't set to **Lookup** | Edit the rule and set both field-type columns to Lookup — a Copy rule between two lookup fields needs the type flags set correctly for the engine to build the `@odata.bind` binding instead of attempting a plain scalar copy. |
 | A Copy rule targets a field that doesn't exist on the target entity | Field names copied from another target's rule set without checking the actual target schema (see the field-name divergence note above) | Verify the target entity's real logical field name before saving the rule; correct the Target Field value. |
 | A Concat/Template field is shorter than expected, missing a segment | One `{sprk_field}` placeholder didn't resolve (typo'd field name, or the parent record's value for that field was empty) | Re-check every placeholder in `sprk_expression` against the actual source entity's field names; check the source record actually has a value in that field. The engine omits unresolved tokens silently (with only a background warning) rather than erroring, so a typo won't be obvious from the output alone. |
 | A Concat/Template rule doesn't populate anything | The rule's target field is a lookup | Concat/Template can only write to text/memo targets; change the target field or switch the rule to Copy against a compatible scalar field. |
+| A field-secured value from the parent now shows on child records to people who cannot see it on the parent | Expected (owner 2026-11-26 and 2026-11-27): a mapped value from the record the child is filed under is copied whatever the source column's field security, and whether or not the person creating, sending or pushing can read it. This holds on create, on an email sent from an analysis (the analysis is the email's first association), on "Push Updates to Related Records" and on Repair. A push copies this way only for children filed under the source through a listed filing link, for example an event's Regarding Matter. Other related records it reaches keep the rule. The person must still be able to read the source record itself, or nothing is copied. Each such copy is logged by rule, source column and target column. A copied value is readable by whoever can read the target column. | To keep the copy restricted, field-secure the target column too, or remove the rule. |
+| A warning says a rule "reads an access-model column, so it copies only what you can read" (or, on Repair, that it "was not applied: it reads a field-secured access-model column") | The rule's source column grants or describes access or identity: an identity, external-invite, grant or secure-root column (the closed list in the field-mapping architecture doc). On create, send and push such a rule copies only what the person can read on the source, even from the record the child is filed under. Repair does not copy it when it is field-secured. | Expected. Do not map access-model columns; remove the rule or map a business column instead. |
+| A field-secured column is not copied, with a warning that "the column it would be copied from is field-secured" | On create: the mapping source is not the record the new child is filed under (an explicit source naming another record, or the same id in another table). On "Push Updates to Related Records": the children are related to the source through a lookup that is not a listed filing link. From any other source, a field-secured source column is never copied. A column whose field security cannot be told counts as secured, and a column the person cannot read copies nothing. | Expected. File the child under the source record, or map the value from an unsecured column. |
 | Fields were correct on creation but a later edit to the parent didn't cascade | Expected — mappings only apply at child-record **creation** time | Use the existing "Push Updates to Related Records" ribbon button on the parent to manually re-push mapped fields to already-existing children; this is a separate, unchanged mechanism from creation-time mapping. |
 | A **To Do** created via the cross-wizard "Add a To Do" follow-on (from an Invoice/Report Card wizard) didn't inherit mapped fields, but the standalone "Create New To Do" wizard works | Known scope gap — the follow-on path (`createTodoRegardingChild`) doesn't yet pass the auth/BFF dependencies the engine needs, so mapping is skipped (graceful no-op) there | Create the To Do via the standalone "+" To Do wizard if inheritance is required, or ask a developer to thread `authenticatedFetch`/`bffBaseUrl` through the follow-on call sites (documented in the architecture doc's Constraints). |
 

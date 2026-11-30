@@ -206,6 +206,10 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
   `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`) and `api.preAuthorizedApplications` (Worker setting
   `EntraAppRegOptions__PreAuthorizedClientAppIds__N` on `user_impersonation`). It PATCHes only that registration — never a
   shared client app. A shared client's own sign-in redirects live on that client app, once, never per customer.
+- **Demo-only pre-authorization:** H3 adds `EntraAppRegOptions__DemoPreAuthorizedClientAppIds__N` (the "Spaarke Operator
+  Tools (Demo)" client) ONLY when the run's registry row is Environment Type = Demo (1) and active, for the same customer.
+  Never put that client in `preAuthorizedClientAppIds` (it would reach every stamp), and never mark a production or
+  customer stamp's row Demo to get it. The client stays secret-free and assignment-required.
 - **`EntraAppRegOptions__SpaarkeTenantId`** (Worker Bicep, the deployment's tenant) is the FIC issuer for Model 1; without
   it every Model 1 run fails at H3.
 - **H3 keeps two federated credentials on every Spaarke-tenant customer BFF registration (ISS-015):** `spaarke-uami-trust`
@@ -236,6 +240,12 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
   exclusions) — runbook `docs/procedures/SPAARKE-SOLUTION-RELEASE-PROCESS.md`.
 - **Managed by default; unmanaged only on explicit instruction** — intake `solutionPackageType` (`managed` | `unmanaged`,
   exact case; absent → `managed` stored at CreateRun). Never add an environment- or server-level default that flips it.
+- **Starter taxonomy pack** — intake `referenceDataPack` (`legal-standard` | `none`, exact case; absent → `legal-standard`
+  stored at CreateRun; refused at POST /api/runs with `intake-invalid-reference-data-pack`, and by H12b with
+  `appconfig-invalid-reference-data-pack`). H12b creates a pack row only when no row matches by id, code or name (active or
+  inactive); it never updates one. A deleted pack row is created again on the next run, so send `none` for a customer who
+  owns its taxonomy, upgrade runs included. Pack files: `scripts/seed-data/reference/packs/{pack}/`, embedded in L2 and
+  checked against Entity.xml by `ReferencePackContentTests`.
 - H6 **refuses** (Resumable, nothing imported) a managed↔unmanaged switch (`package-type-mismatch`) and a downgrade
   (`downgrade-refused`); a failed read of the installed solution is a failure, never "assume a fresh install". It never
   falls back to the other package type's blob.

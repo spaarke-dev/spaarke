@@ -77,6 +77,11 @@ public static class SearchErrorCodes
     public const string InvalidEntityTypes = "INVALID_ENTITY_TYPES";
 
     /// <summary>
+    /// matterTypes filter names more values than a request may carry.
+    /// </summary>
+    public const string TooManyMatterTypes = "TOO_MANY_MATTER_TYPES";
+
+    /// <summary>
     /// User does not have access to the requested entity.
     /// </summary>
     public const string EntityAccessDenied = "ENTITY_ACCESS_DENIED";
@@ -167,4 +172,7 @@ public static class SearchErrorCodes
     /// Record search operation failed due to a service error.
     /// </summary>
     public const string RecordSearchFailed = "RECORD_SEARCH_FAILED";
+
+    /// <summary>GitHub #3307: the named index is allowed but is not a records index, so record search cannot run on it.</summary>
+    public const string IndexNotRecordsIndex = "INDEX_NOT_RECORDS_INDEX";
 }

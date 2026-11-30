@@ -42,8 +42,11 @@ import { ChevronDoubleLeft20Regular, ChevronDoubleRight20Regular } from '@fluent
 import type { SearchDomain, SearchFilters, FilterOption, SavedSearch, HybridMode } from '../types';
 import { SearchIndexSelector } from './SearchIndexSelector';
 import { InfoPopover } from './InfoPopover';
-import { FilterDropdown } from './FilterDropdown';
-import { DateRangeFilter } from './DateRangeFilter';
+import {
+  FilterDropdown,
+  DateRangeFilter,
+  type DateRangeFilterValue,
+} from '@spaarke/ui-components/components/SearchFilters';
 import { SavedSearchSelector } from './SavedSearchSelector';
 import type { AiSearchIndexRow } from '../services/aiSearchIndexService';
 
@@ -76,6 +79,8 @@ export interface SearchFilterPaneProps {
   isLoadingSearchIndexes: boolean;
   /** Called when the user selects a different Search Index row. */
   onSelectSearchIndex: (row: AiSearchIndexRow) => void;
+  /** Label of the searched kind of record when no index of it is in the list (#3195). */
+  unindexedDomainLabel?: string;
   /** Current filter state */
   filters: SearchFilters;
   /** Callback when any filter value changes */
@@ -222,6 +227,7 @@ export const SearchFilterPane: React.FC<SearchFilterPaneProps> = ({
   selectedSearchIndexId,
   isLoadingSearchIndexes,
   onSelectSearchIndex,
+  unindexedDomainLabel,
   filters,
   onFiltersChange,
   onSearch,
@@ -285,8 +291,9 @@ export const SearchFilterPane: React.FC<SearchFilterPaneProps> = ({
   );
 
   const handleDateRangeChange = useCallback(
-    (dateRange: { from: string | null; to: string | null }) => {
-      onFiltersChange({ ...filters, dateRange });
+    (dateRange: DateRangeFilterValue | null) => {
+      // The shared filter emits null when cleared; this page keeps an always-present range.
+      onFiltersChange({ ...filters, dateRange: dateRange ?? { from: null, to: null } });
     },
     [filters, onFiltersChange]
   );
@@ -352,6 +359,7 @@ export const SearchFilterPane: React.FC<SearchFilterPaneProps> = ({
           selectedIndexId={selectedSearchIndexId}
           isLoading={isLoadingSearchIndexes}
           onSelectIndex={onSelectSearchIndex}
+          unindexedDomainLabel={unindexedDomainLabel}
         />
       </div>
 

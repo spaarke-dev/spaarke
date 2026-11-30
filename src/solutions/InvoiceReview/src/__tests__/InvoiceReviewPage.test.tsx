@@ -4,7 +4,7 @@ import * as path from 'path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { InvoiceReviewPage } from '../components/InvoiceReviewPage';
-import { LINE_FINDING_FALLBACK } from '../services/reviewModel';
+import { LINE_FINDING_FALLBACK, REVIEWER_ADDED_MEANING } from '../services/reviewModel';
 import {
   ADDED_LINE_ID,
   INVOICE_ID,
@@ -241,7 +241,7 @@ describe('InvoiceReviewPage: layout and states', () => {
     expect(reasons).toEqual(['The AI returned no codes.', LINE_FINDING_FALLBACK['line.no_description']]);
   });
 
-  it('marks an unmatched timekeeper, a low-confidence value and an AI observation in the grid', async () => {
+  it('DEF-074: an unmatched timekeeper, a low-confidence value and an AI observation are ONE indicator in the grid, naming all three', async () => {
     const l = flagged(1, {
       timekeeper: null,
       timekeeperAsBilled: 'Unknown Person',
@@ -250,9 +250,43 @@ describe('InvoiceReviewPage: layout and states', () => {
     });
     renderPage(mockApi(review([l])));
     await screen.findByTestId('review-title');
-    expect(screen.getByTestId(`unmatched-${lineId(1)}`)).toBeInTheDocument();
-    expect(screen.getByTestId(`lowconf-${lineId(1)}-Hours`)).toBeInTheDocument();
-    expect(screen.getByTestId(`aiobs-${lineId(1)}`)).toBeInTheDocument();
+    const indicator = screen.getByTestId(`indicator-${lineId(1)}`);
+    expect(screen.getAllByTestId(/^indicator-/)).toHaveLength(1);
+    expect(indicator).toHaveAttribute('data-indicators', 'lowConfidence notOnRoster aiObservation');
+    // The accessible name is the one "; "-joined string (the tooltip), in priority order.
+    expect(indicator).toHaveAccessibleName(
+      "Low confidence, compare with the invoice: Hours; Timekeeper not on the firm's roster; AI observation on the narrative"
+    );
+    // The old per-value, roster and sparkle marks are gone from the cells.
+    expect(screen.queryByTestId(`lowconf-${lineId(1)}-Hours`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`unmatched-${lineId(1)}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`aiobs-${lineId(1)}`)).not.toBeInTheDocument();
+    // The value keeps saying so in its own name.
+    expect(screen.getByRole('button', { name: /Hours, line 1, check this value/ })).toBeInTheDocument();
+  });
+
+  it('DEF-074: a line with no mark has no indicator', async () => {
+    renderPage(mockApi(review([line(1), flagged(2)])));
+    await screen.findByTestId('review-title');
+    expect(screen.queryByTestId(/^indicator-/)).not.toBeInTheDocument();
+  });
+
+  it('DEF-074: clicking the indicator of a low-confidence line selects the line and boxes its first low-confidence value; another mark selects the line only', async () => {
+    const low = flagged(1, { fields: { ...line(1).fields, Hours: field({ lowConfidence: true, combined: 0.4 }) } });
+    const roster = flagged(2, { timekeeper: null, timekeeperAsBilled: 'Unknown Person' });
+    renderPage(mockApi(review([low, roster])));
+    await screen.findByTestId('review-title');
+    fireEvent.click(screen.getByTestId(`indicator-${lineId(1)}`));
+    expect(await screen.findByTestId(`pane-line-${lineId(1)}`)).toBeInTheDocument();
+    expect(row(1)).toHaveAttribute('aria-selected', 'true');
+    // The PDF boxes the Hours value: the row's own click (which selects no field) must not run after the indicator's and clear it.
+    expect(JSON.parse(screen.getByTestId('pdf-viewer').getAttribute('data-highlight')!).label).toBe('Line 1 · Hours');
+    // Must-not-fire: a roster mark has no value to box, so only the line is selected.
+    fireEvent.click(screen.getByTestId(`indicator-${lineId(2)}`));
+    expect(await screen.findByTestId(`pane-line-${lineId(2)}`)).toBeInTheDocument();
+    expect(row(2)).toHaveAttribute('aria-selected', 'true');
+    expect(row(1)).toHaveAttribute('aria-selected', 'false');
+    expect(JSON.parse(screen.getByTestId('pdf-viewer').getAttribute('data-highlight')!).label).toBe('Line 2');
   });
 
   it('renders under the dark theme with the same rows as the light theme', async () => {
@@ -439,7 +473,7 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
 });
 
 describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 / EB-D-197)', () => {
-  const FIRM_SENTENCE = 'This invoice needs its firm first (or its billing rules are being checked again after the firm was set). Add the firm, then decide.';
+  const FIRM_SENTENCE = 'This invoice needs its firm first (or its billing rules are being checked again after the firm was set). If it has no firm, set the firm in the invoice header above, then decide.';
   const SERVER_SENTENCE = 'This invoice has no firm. A reviewer must add the firm before its lines can be decided.';
 
   it('must-fire: disables Confirm (Accept, Reduce, Disallow), the ticked-row actions, Accept all clean, the By-rule suggestions and the corrections, and says why', async () => {
@@ -448,8 +482,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     await screen.findByTestId('review-title');
 
     expect(screen.getByTestId('firm-first-notice')).toHaveTextContent(FIRM_SENTENCE);
-    expect(screen.getByTestId('accept-clean')).toBeDisabled();
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('accept-clean')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
@@ -459,8 +493,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     expect(within(pane).getByTestId('correct-Hours')).toBeDisabled();
 
     fireEvent.click(within(row(2)).getByRole('checkbox'));
-    expect(screen.getByTestId('bulk-accept')).toBeDisabled();
-    expect(screen.getByTestId('bulk-disallow')).toBeDisabled();
+    expect(screen.getByTestId('bulk-accept')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('bulk-disallow')).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(screen.getByRole('tab', { name: 'By rule' }));
     expect(await screen.findByRole('button', { name: 'Apply suggestion to 2 lines…' })).toBeDisabled();
@@ -474,8 +508,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     await screen.findByTestId('review-title');
 
     expect(screen.queryByTestId('firm-first-notice')).not.toBeInTheDocument();
-    expect(screen.getByTestId('accept-clean')).toBeEnabled();
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
+    expect(screen.getByTestId('accept-clean')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
     fireEvent.click(within(pane).getByRole('radio', { name: 'Disallow' }));
@@ -483,8 +517,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     expect(within(pane).queryByTestId('decision-firm-first')).not.toBeInTheDocument();
     expect(within(pane).getByTestId('correct-Hours')).toBeEnabled();
     fireEvent.click(within(row(2)).getByRole('checkbox'));
-    expect(screen.getByTestId('bulk-accept')).toBeEnabled();
-    expect(screen.getByTestId('bulk-disallow')).toBeEnabled();
+    expect(screen.getByTestId('bulk-accept')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('bulk-disallow')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('keeps the bulk Reduce/Disallow dialog open on a 409 firm_missing, with the typed reason and the server sentence, and offers no Reload', async () => {
@@ -1302,19 +1336,22 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
   it('C3: the button is disabled while the invoice needs its firm first', async () => {
     renderPage(mockApi(normal()), { firmNeeded: true });
     await screen.findByTestId('review-title');
-    expect(screen.getByTestId('add-line')).toBeDisabled();
+    expect(screen.getByTestId('add-line')).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('C4: a reviewer-added line carries the badge; intake lines do not', async () => {
+  it('C4 (DEF-074 D3): a reviewer-added line carries the indicator (not a Status badge); intake lines do not', async () => {
     renderPage(mockApi(review([line(1), flagged(2, { reviewerAdded: true }), flagged(3)])));
     await screen.findByTestId('review-title');
-    const badge = screen.getByTestId(`reviewer-added-${lineId(2)}`);
-    expect(badge).toHaveTextContent('Added');
-    expect(badge).toHaveAccessibleName('Added by reviewer');
-    expect(within(row(2)).getByTestId(`reviewer-added-${lineId(2)}`)).toBeInTheDocument();
-    expect(screen.queryByTestId(`reviewer-added-${lineId(1)}`)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(`reviewer-added-${lineId(3)}`)).not.toBeInTheDocument();
-    expect(screen.getAllByTestId(/^reviewer-added-/)).toHaveLength(1);
+    const mark = screen.getByTestId(`indicator-${lineId(2)}`);
+    expect(mark).toHaveAttribute('data-indicators', 'reviewerAdded');
+    expect(mark).toHaveAccessibleName(REVIEWER_ADDED_MEANING);
+    expect(within(row(2)).getByTestId(`indicator-${lineId(2)}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`indicator-${lineId(1)}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`indicator-${lineId(3)}`)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^indicator-/)).toHaveLength(1);
+    // The Status cell no longer carries the "Added" badge.
+    expect(within(row(2)).queryByText('Added')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^reviewer-added-/)).not.toBeInTheDocument();
   });
 });
 
@@ -1362,8 +1399,15 @@ describe('source guards', () => {
     }
   });
 
-  it('registers the Navigator side pane on mount', () => {
+  it('registers the Navigator side pane on mount (through the e-billing shared bootstrap, issue 2965)', () => {
     const main = fs.readFileSync(path.join(srcDir, 'main.tsx'), 'utf8');
-    expect(main).toMatch(/React\.useEffect\(\(\) => \{\s*ensureNavigatorSidePane\(\);\s*\}, \[\]\);/);
+    expect(main).toMatch(/useCodePageBootstrap\(\{[^}]*registerNavigator: true/);
+    const shared = fs.readFileSync(path.resolve(srcDir, '../../_ebilling-shared/codePageBootstrap.ts'), 'utf8');
+    expect(shared).toMatch(/React\.useEffect\(\(\) => \{\s*if \(registerNavigator\) ensureNavigatorSidePane\(\);\s*\}, \[registerNavigator\]\);/);
+  });
+
+  it('uses no colour literal in the shared chrome the page now mounts through (issue 2965)', () => {
+    const chrome = fs.readFileSync(path.resolve(srcDir, '../../_ebilling-shared/codePageChrome.tsx'), 'utf8');
+    expect(findColourLiterals(chrome)).toEqual([]);
   });
 });

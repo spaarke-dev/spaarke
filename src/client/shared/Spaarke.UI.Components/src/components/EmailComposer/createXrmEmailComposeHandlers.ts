@@ -24,11 +24,13 @@ import type { IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTy
 import type {
   IRecordLookupTarget,
   IPickedRecord,
-  IRecipient,
+  IRecipientLookupResult,
+  IRecipientLookupSkip,
   IEmailTemplateSummary,
   IEmailTemplateRenderResult,
   IEmailAiDraftRequest,
   IEmailAiDraftResult,
+  IUploadedLocalAttachment,
 } from './EmailComposer.types';
 
 /**
@@ -65,9 +67,107 @@ const RECIPIENT_EMAIL_FIELD: Record<string, string> = {
   systemuser: 'internalemailaddress',
 };
 
+/** A pick from `Xrm.Utility.lookupObjects` (the fields the recipient resolution reads). */
+export interface IRecipientPick {
+  id: string;
+  name?: string;
+  entityType: string;
+}
+
+/** Reads a record's email column (`Xrm.WebApi.retrieveRecord` / the PCF's `context.webAPI.retrieveRecord`). */
+export type RetrieveRecipientRecord = (
+  entityType: string,
+  id: string,
+  options: string
+) => Promise<Record<string, unknown> | undefined>;
+
+// Dataverse error codes (and HTTP statuses) that mean "the record is not there / you may not read it".
+const DV_OBJECT_DOES_NOT_EXIST = 0x80040217;
+const DV_ACCESS_DENIED = 0x80040220;
+
+/** Reads a numeric Dataverse error code or HTTP status off an Xrm / PCF WebApi error, in either of its shapes. */
+function numericField(err: unknown, key: string): number | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const v = (err as Record<string, unknown>)[key];
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && /^(0x[0-9a-f]+|-?\d+)$/i.test(v.trim())) return Number(v.trim());
+  return undefined;
+}
+
+/**
+ * True when a failed `retrieveRecord` means the record is gone or not readable by this user (error code
+ * "does not exist" / "access denied", or HTTP 401/403/404); anything else (network, throttling, 5xx, unknown) is
+ * treated as possibly transient. The error's own text is never shown to the user.
+ */
+export function isRecordNotFoundOrDenied(err: unknown): boolean {
+  for (const key of ['errorCode', 'code']) {
+    const n = numericField(err, key);
+    if (n !== undefined && (n >>> 0 === DV_OBJECT_DOES_NOT_EXIST || n >>> 0 === DV_ACCESS_DENIED)) return true;
+  }
+  for (const key of ['status', 'statusCode', 'httpStatus']) {
+    const n = numericField(err, key);
+    if (n === 401 || n === 403 || n === 404) return true;
+  }
+  return false;
+}
+
+/**
+ * Turn people-picker picks into recipient chips, and say WHY any pick could not become one (the composer shows
+ * "Could not add {name}: {reason}" instead of dropping it silently). A pick is skipped when it is not a contact or a
+ * user, when its record cannot be read (deleted or no access - the Recent list can hold either - or a transient
+ * read failure, each with its own wording), or when the record has no email address. Picks that resolve are always returned. Shared by `createXrmEmailComposeHandlers` and the
+ * CommunicationActions PCF, which used to carry its own copy of this loop.
+ *
+ * Returns `null` when there is nothing to report (no picks, or none resolved and none skipped); otherwise the
+ * recipients - possibly none - with `skipped` set when anything was skipped.
+ */
+export async function resolveRecipientPicks(
+  picks: IRecipientPick[] | null | undefined,
+  retrieveRecord: RetrieveRecipientRecord,
+  logPrefix: string = '[EmailCompose]'
+): Promise<IRecipientLookupResult | null> {
+  if (!picks || picks.length === 0) return null;
+  const recipients: IRecipientLookupResult = [];
+  const skipped: IRecipientLookupSkip[] = [];
+  for (const p of picks) {
+    const name = (p.name ?? '').trim() || 'That record';
+    const field = RECIPIENT_EMAIL_FIELD[p.entityType];
+    if (!field) {
+      skipped.push({ name, reason: 'only contacts and users can be added as recipients.' });
+      continue;
+    }
+    const id = cleanGuid(p.id);
+    try {
+      const rec = await retrieveRecord(p.entityType, id, `?$select=${field}`);
+      const email = rec?.[field];
+      if (typeof email === 'string' && email.includes('@')) {
+        recipients.push({
+          email,
+          displayName: p.name,
+          resolved: true,
+          sourceId: id,
+          entityType: p.entityType as 'contact' | 'systemuser',
+        });
+      } else {
+        skipped.push({ name, reason: 'it has no email address on file.' });
+      }
+    } catch (err) {
+      console.warn(`${logPrefix} recipient email resolve failed:`, err);
+      skipped.push({
+        name,
+        reason: isRecordNotFoundOrDenied(err)
+          ? 'the record could not be read. It may have been deleted, or you may not have access to it.'
+          : 'the record could not be read right now. Try again.',
+      });
+    }
+  }
+  if (skipped.length > 0) recipients.skipped = skipped;
+  return recipients.length > 0 || skipped.length > 0 ? recipients : null;
+}
+
 export interface XrmEmailComposeHandlers {
   recordLookupCatalog: IRecordLookupTarget[];
-  onLookupRecipients: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipient[] | null>;
+  onLookupRecipients: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipientLookupResult | null>;
   onLookupRecord: (entityType: string) => Promise<IPickedRecord | null>;
   onAddRelationship: () => Promise<IPickedRecord | null>;
   /**
@@ -76,8 +176,10 @@ export interface XrmEmailComposeHandlers {
    * `authenticatedFetch` + `bffBaseUrl` are supplied — omitted otherwise (local
    * picks stay display-only). Reuses the proven wizard upload path (single SPE
    * container per deployment, resolved from the current user's owning BU).
+   * The result's `discard` deletes that `sprk_document` row again (task 220): the composer calls it only for a
+   * document it uploaded that no email can reference.
    */
-  onUploadLocalAttachment?: (file: File) => Promise<{ documentId: string; driveItemId?: string; linkUrl?: string }>;
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
   /**
    * List OOB Dataverse `template` records for the compose template picker (Wave E). Xrm-only —
    * always present. The composer's template button also needs {@link onRenderEmailTemplate}
@@ -206,37 +308,16 @@ export function createXrmEmailComposeHandlers(options?: {
   };
 
   // Advanced recipient lookup: the OOB people picker over contact + systemuser;
-  // the picked record's primary email is resolved into a chip. Multi-select.
-  const onLookupRecipients = async (_field: 'to' | 'cc' | 'bcc'): Promise<IRecipient[] | null> => {
+  // the picked record's primary email is resolved into a chip. Multi-select. A pick that cannot be resolved
+  // is reported on the result's `skipped` list (the composer shows it), never dropped silently.
+  const onLookupRecipients = async (_field: 'to' | 'cc' | 'bcc'): Promise<IRecipientLookupResult | null> => {
     const xrm = getXrm(['webApi', 'lookupObjects']);
     if (!xrm?.Utility?.lookupObjects) return null;
     const results = await xrm.Utility.lookupObjects({
       entityTypes: ['contact', 'systemuser'],
       allowMultiSelect: true,
     });
-    if (!results || results.length === 0) return null;
-    const recipients: IRecipient[] = [];
-    for (const p of results) {
-      const field = RECIPIENT_EMAIL_FIELD[p.entityType as string];
-      if (!field) continue;
-      const id = cleanGuid(p.id);
-      try {
-        const rec = await xrm.WebApi.retrieveRecord(p.entityType, id, `?$select=${field}`);
-        const email = rec?.[field];
-        if (typeof email === 'string' && email.includes('@')) {
-          recipients.push({
-            email,
-            displayName: p.name,
-            resolved: true,
-            sourceId: id,
-            entityType: p.entityType as 'contact' | 'systemuser',
-          });
-        }
-      } catch (err) {
-        console.warn('[EmailCompose] recipient email resolve failed:', err);
-      }
-    }
-    return recipients.length > 0 ? recipients : null;
+    return resolveRecipientPicks(results, (entityType, id, opts) => xrm.WebApi.retrieveRecord(entityType, id, opts));
   };
 
   // Connector toolbar icon → add a relationship. Runs the OOB lookup across the
@@ -259,7 +340,7 @@ export function createXrmEmailComposeHandlers(options?: {
   const { authenticatedFetch, bffBaseUrl } = options ?? {};
   const onUploadLocalAttachment =
     authenticatedFetch && bffBaseUrl
-      ? async (file: File): Promise<{ documentId: string; driveItemId?: string; linkUrl?: string }> => {
+      ? async (file: File): Promise<IUploadedLocalAttachment> => {
           const xrm = getXrm(['webApi', 'utility']);
           if (!xrm?.WebApi) throw new Error('Dataverse is unavailable — cannot upload the attachment.');
 
@@ -272,13 +353,8 @@ export function createXrmEmailComposeHandlers(options?: {
           // parentless, alongside the Analysis wizard's standalone-document flow — the only other
           // caller of `uploadFilesWithoutRecord` at HEAD.
           //
-          // The client no longer resolves or names that container. The value is the same one it used
-          // to compute here; the difference is that the client is no longer the authority for it.
-          const userId: string | undefined = xrm.Utility?.getGlobalContext?.()?.userSettings?.userId;
-          if (!userId) throw new Error('Could not resolve the current user for upload.');
-          // Still needed for the SEARCH-INDEX routing fields below; the container half of this
-          // result is no longer read by anything on this path.
-          const bu = await EntityCreationService.resolveUserBuDefaults(xrm.WebApi, userId);
+          // The client no longer resolves or names that container, nor the search index: the BFF stamps the index
+          // when it creates the document (field-mapping-server-write-path-r1, FR-40).
 
           const svc = new EntityCreationService(xrm.WebApi, authenticatedFetch, bffBaseUrl);
           const uploaded: IUploadedFile = {
@@ -305,10 +381,6 @@ export function createXrmEmailComposeHandlers(options?: {
             sprk_filename: meta.name,
             sprk_filesize: meta.size,
           };
-          if (bu.searchIndexName) payload.sprk_searchindexname = bu.searchIndexName;
-          if (bu.searchIndexId) {
-            payload['sprk_AI_Search_Index@odata.bind'] = `/sprk_aisearchindexes(${bu.searchIndexId})`;
-          }
           const documentId = await svc.createEntityRecord('sprk_document', payload);
           try {
             await svc.attachUploadedFile(documentId, meta);
@@ -322,7 +394,17 @@ export function createXrmEmailComposeHandlers(options?: {
             throw attachErr;
           }
 
-          return { documentId, driveItemId: meta.id, linkUrl: meta.webUrl };
+          return {
+            documentId,
+            driveItemId: meta.id,
+            linkUrl: meta.webUrl,
+            // Task 220 (#2813): the same delete this handler already runs above when the attach step fails — the row this
+            // call just created, nothing else. Like that path it removes the Dataverse row, not the uploaded file.
+            // Dataverse still refuses it when a Restrict relationship names the document (e.g. a child document).
+            discard: async () => {
+              await xrm.WebApi.deleteRecord('sprk_document', documentId);
+            },
+          };
         }
       : undefined;
 

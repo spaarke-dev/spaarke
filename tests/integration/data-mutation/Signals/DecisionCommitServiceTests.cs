@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -29,6 +30,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.Domain.Signals;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
@@ -52,16 +54,16 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 public sealed partial class DecisionCommitServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 10, 11, 12, 0, 0, TimeSpan.Zero);
-    private static readonly Guid Caller = Guid.Parse("c0430000-0000-4000-8000-000000000001");
-    private static readonly Guid CallerOid = Guid.Parse("c0430000-0000-4000-8000-000000000002");
-    private const string Tenant = "c0430000-0000-4000-8000-0000000000aa";
-    private static readonly Guid TypeMatter = Guid.Parse("c0430000-0000-4000-8000-000000000010");
+    internal static readonly Guid Caller = Guid.Parse("c0430000-0000-4000-8000-000000000001");
+    internal static readonly Guid CallerOid = Guid.Parse("c0430000-0000-4000-8000-000000000002");
+    internal const string Tenant = "c0430000-0000-4000-8000-0000000000aa";
+    internal static readonly Guid TypeMatter = Guid.Parse("c0430000-0000-4000-8000-000000000010");
     private static readonly Guid Matter = Guid.Parse("c0430000-0000-4000-8000-000000000011");
     private static readonly Guid OtherMatter = Guid.Parse("c0430000-0000-4000-8000-000000000012");
     private static readonly Guid Policy = Guid.Parse("c0430000-0000-4000-8000-000000000020");
     private static readonly Guid PathB = Guid.Parse("c0430000-0000-4000-8000-000000000021");
     private static readonly Guid DoVersion = Guid.Parse("c0430000-0000-4000-8000-000000000022");
-    private static readonly Guid Primary = Guid.Parse("c0430000-0000-4000-8000-000000000031");
+    internal static readonly Guid Primary = Guid.Parse("c0430000-0000-4000-8000-000000000031");
     private static readonly Guid Second = Guid.Parse("c0430000-0000-4000-8000-000000000032");
     private static readonly Guid DoSignal = Guid.Parse("c0430000-0000-4000-8000-000000000033");
     private static readonly Guid Budget = Guid.Parse("c0430000-0000-4000-8000-000000000040");
@@ -96,8 +98,31 @@ public sealed partial class DecisionCommitServiceTests
     /// <summary>Uac-r2 re-check F1: a Console user, who has Deep Create on <c>sprk_decisionrecord</c>.</summary>
     private static readonly Guid ConsoleCreator = Guid.Parse("c0430000-0000-4000-8000-0000000000cc");
 
-    private sealed class Rig
+    internal sealed class Rig
     {
+        /// <summary>
+        /// ISS-010 part C: inside a decision commit's access window, FR-51 and the executors ask the probe's
+        /// <c>GetCallerRightsForRecordsOrUnknownAsync</c> and <c>CallerPrivilegeAnswerAsync</c> (so an unknown answer is never kept).
+        /// A Moq probe that scripts only <c>GetCallerRightsAsync</c> / <c>CallerHoldsPrivilegeAsync</c> answers those two from what it
+        /// scripted (an answered <see cref="AccessRights"/> is a known answer; a held privilege is Held, otherwise NotHeld), so every
+        /// test's script, including a per-test override, still decides.
+        /// </summary>
+        internal static void AnswerAccessWindowFormsFromThePlainQuestions(Mock<CallerRecordAccessProbe> probe)
+        {
+            probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
+                    It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string? token, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct) =>
+                {
+                    var answers = new List<AccessRights?>();
+                    foreach (var (set, id) in targets)
+                        answers.Add(await probe.Object.GetCallerRightsAsync(token, set, id, ct));
+                    return (IReadOnlyList<AccessRights?>)answers;
+                });
+            probe.Setup(p => p.CallerPrivilegeAnswerAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string? token, string privilege, CancellationToken ct) =>
+                    await probe.Object.CallerHoldsPrivilegeAsync(token, privilege, ct) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld);
+        }
+
         public Dictionary<Guid, Entity> Signals { get; } = new();
         public Dictionary<Guid, int> Versions { get; } = new();
         public HashSet<Guid> CallerCannotRead { get; } = new();
@@ -109,7 +134,98 @@ public sealed partial class DecisionCommitServiceTests
         public Dictionary<string, FakeExecutor> Executors { get; } = new(StringComparer.Ordinal);
         public Exception? FailRecordWith { get; set; }
         public Action<Guid>? BeforeSignalUpdate { get; set; }
+
+        /// <summary>Task 205: when it answers true, the writer's paged read of a decision's Signals faults (asked at each read).</summary>
+        public Func<bool>? SignalPageFaults { get; set; }
+
+        /// <summary>Task 205: when set, each row-version update first waits this long (per item) off the caller's thread, so the
+        /// route's closes really overlap; the rig's state is then changed under one lock.</summary>
+        public Func<Guid, TimeSpan>? SignalUpdateDelay { get; set; }
+
+        /// <summary>Task 205: the most row-version updates that were waiting at the same time.</summary>
+        public int PeakSignalUpdatesInFlight => Volatile.Read(ref _peakUpdatesInFlight);
+
+        private readonly object _signalGate = new();
+        private int _updatesInFlight;
+        private int _peakUpdatesInFlight;
+
+        private async Task<OrganizationResponse> DelayedUpdateAsync(Entity target, TimeSpan delay)
+        {
+            var now = Interlocked.Increment(ref _updatesInFlight);
+            for (var peak = Volatile.Read(ref _peakUpdatesInFlight); now > peak; peak = Volatile.Read(ref _peakUpdatesInFlight))
+            {
+                if (Interlocked.CompareExchange(ref _peakUpdatesInFlight, now, peak) == peak) break;
+            }
+
+            try
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+                return ApplyUpdate(target);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _updatesInFlight);
+            }
+        }
+
+        private OrganizationResponse ApplyUpdate(Entity target)
+        {
+            lock (_signalGate)
+            {
+                BeforeSignalUpdate?.Invoke(target.Id);
+                if (target.RowVersion != Versions[target.Id].ToString())
+                {
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882), Message = "ConcurrencyVersionMismatch" });
+                }
+
+                Log.Add($"close:{target.Id}");
+                var fields = target.Attributes.ToDictionary(a => a.Key, a => a.Value);
+                SignalUpdates.Add((target.Id, fields));
+                foreach (var (k, v) in fields) Signals[target.Id][k] = v;
+                Versions[target.Id]++;
+                return new OrganizationResponse();
+            }
+        }
         public List<Entity> ExistingRecords { get; } = new();
+
+        /// <summary>Ontology task 225 (D-229): the Dataverse uac-r2's REAL share synchronizer reads (its secure team is this rig's
+        /// <c>SecureTeam</c>); every Decision Record the writer creates is stored in it as written (owner and filing lookups).</summary>
+        public SecureChildShareWorld ShareWorld { get; } = SecureChildShareWorld.Standard(SecureChildShareWorld.SecureBu, SecureTeam);
+
+        /// <summary>Task 225: the POA plane the synchronizer reads and writes (uac-r2 task 063's strict double).</summary>
+        public FakeRecordShareTable ShareTable { get; } = new();
+
+        /// <summary>Task 225: the commit's logger, when a test reads what it logged.</summary>
+        public Microsoft.Extensions.Logging.ILogger<DecisionCommitService>? CommitLogger { get; set; }
+
+        /// <summary>Task 225 (D-212): each communication's <c>sprk_privilegeclassification</c> as the CALLER reads it (null: no value). A
+        /// communication absent from the map is not returned to the caller (unreadable).</summary>
+        public Dictionary<Guid, int?> CommunicationClassifications { get; } = new();
+
+        /// <summary>Task 225: a fault answer for the caller's read of communications' classification, and every such read asked.</summary>
+        public DataverseUserResponse? CommunicationReadFails { get; set; }
+
+        public List<string> CommunicationReads { get; } = new();
+
+        /// <summary>Task 225 fix round 1: the synchronizer's logger, when a test makes it fault (the one fault that escapes SyncChildAsync).</summary>
+        public Microsoft.Extensions.Logging.ILogger<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>? SynchronizerLogger { get; set; }
+
+        /// <summary>Task 225 fix round 1: the next Decision Record create COMMITS (the row is stored) and then throws this: a create
+        /// that timed out after committing.</summary>
+        public Exception? FailRecordAfterCreateWith { get; set; }
+
+        /// <summary>Task 225: the REAL synchronizer over <see cref="ShareWorld"/> and <see cref="ShareTable"/>.</summary>
+        public Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer Synchronizer() => ShareWorld.Synchronizer(ShareTable, logger: SynchronizerLogger);
+
+        /// <summary>Task 225: a created row as Dataverse stores it, for the synchronizer: its columns, the owner as owningteam/owninguser.</summary>
+        private void StoreInShareWorld(Entity created, Guid id)
+        {
+            var columns = created.Attributes.Where(a => a.Key != "ownerid").Select(a => (a.Key, a.Value)).ToList();
+            if (created.GetAttributeValue<EntityReference>("ownerid") is { } owner)
+                columns.Add((owner.LogicalName == "team" ? "owningteam" : "owninguser", (object)owner));
+            ShareWorld.Add(created.LogicalName, id, columns.ToArray());
+        }
 
         /// <summary>Task 161 (D-180, fix round 1 F1-a): how many ACTIVE budgets the matter really has, as the BFF's own (app-only) read
         /// sees them; null: the read is not scripted and throws, which the routes must treat as "cannot be counted".
@@ -142,6 +258,26 @@ public sealed partial class DecisionCommitServiceTests
 
         /// <summary>Task 170: when set, the commit asks THIS probe (the shipped one, wire seams counted) instead of <see cref="Probe"/>.</summary>
         public CallerRecordAccessProbe? ProbeOverride { get; set; }
+
+        /// <summary>The commit's configuration (ISS-010 C off switch <c>Signals:DecisionAccessWindow:Enabled</c>); empty by default, so the window is on.</summary>
+        public IConfiguration? Configuration { get; set; }
+
+        /// <summary>The commit's logger (ISS-010 C observability); the null logger by default.</summary>
+        public ILogger<DecisionCommitService>? Logger { get; set; }
+
+        /// <summary>ISS-010 (#3184): when set, the commit runs THESE executors (the real ones over a create world) instead of the
+        /// scripted <see cref="Executors"/>.</summary>
+        public IEnumerable<IDecisionActionExecutor>? RealExecutors { get; set; }
+
+        /// <summary>ISS-010: when set, the commit's app-only reads go through this seam (a counting wrapper of <see cref="Entities"/>).</summary>
+        public IGenericEntityService? EntitiesSeam { get; set; }
+
+        /// <summary>ISS-010: when set, the commit's own caller reads go through this seam (a counting wrapper of <see cref="User"/>).</summary>
+        public IDataverseUserClient? UserSeam { get; set; }
+
+        /// <summary>ISS-010: when set, the ontology writer's connection is this seam (a counting wrapper of <see cref="Org"/>).</summary>
+        public IOrganizationServiceAsync2? OrgSeam { get; set; }
+
         public InMemoryTenantCache Ledger { get; } = new();
         public Mock<DecisionCommitFollowUps> FollowUps { get; }
         public FakeTimeProvider Clock { get; } = new(Now);
@@ -265,8 +401,16 @@ public sealed partial class DecisionCommitServiceTests
                     }
 
                     var createdBy = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "createdby" && c.Operator == ConditionOperator.Equal);
+                    // Task 174: like Dataverse, honour the review-id condition (sprk_steps LIKE %"reviewId":"{id}"%), so a record stored for
+                    // ANOTHER review is not found by this one.
+                    var reviewIdLike = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_steps" && c.Operator == ConditionOperator.Like);
+                    // Task 223 (DI-144): and, like Dataverse, the createdonbehalfby-is-empty half of WriterCreatedRecord.
+                    var onBehalfOfEmpty = query.Criteria.Conditions.Any(c => c.AttributeName == "createdonbehalfby" && c.Operator == ConditionOperator.Null);
                     return new EntityCollection(ExistingRecords
                         .Where(r => createdBy is null || Equals(r.GetAttributeValue<EntityReference>("createdby")?.Id, createdBy.Values.Single()))
+                        .Where(r => !onBehalfOfEmpty || r.GetAttributeValue<EntityReference>("createdonbehalfby") is null)
+                        .Where(r => reviewIdLike is null
+                            || (r.GetAttributeValue<string>("sprk_steps") ?? string.Empty).Contains(((string)reviewIdLike.Values.Single()).Trim('%'), StringComparison.Ordinal))
                         .ToList());
                 });
             Entities.Setup(e => e.RetrieveAsync("sprk_todo", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -285,13 +429,33 @@ public sealed partial class DecisionCommitServiceTests
                 .ReturnsAsync((string path, CancellationToken _) => AnswerAsCaller(path));
 
             Org.Setup(o => o.RetrieveAsync("sprk_signal", It.IsAny<Guid>(), It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, Guid id, ColumnSet _, CancellationToken _) => Snapshot(id));
+                .ReturnsAsync((string _, Guid id, ColumnSet _, CancellationToken _) =>
+                {
+                    lock (_signalGate) return Snapshot(id);
+                });
+            // Task 205: the writer's paged read of a decision's Signals (sprk_signalid IN the page), answered like Dataverse: the rows
+            // that exist, each with its row version.
+            Org.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryBase>(q => q is QueryExpression && ((QueryExpression)q).EntityName == "sprk_signal"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryBase query, CancellationToken _) =>
+                {
+                    if (SignalPageFaults?.Invoke() == true)
+                        throw new TimeoutException("no answer");
+                    var page = ((QueryExpression)query).Criteria.Conditions.Single(c => c.AttributeName == "sprk_signalid" && c.Operator == ConditionOperator.In);
+                    return new EntityCollection(page.Values.Cast<Guid>().Where(Signals.ContainsKey).Select(Snapshot).ToList());
+                });
             Org.Setup(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
                 .Returns((Entity e, CancellationToken _) =>
                 {
                     Log.Add($"record:{e.LogicalName}");
                     if (FailRecordWith is not null) throw FailRecordWith;
                     Records.Add(e);
+                    StoreInShareWorld(e, RecordId);
+                    if (FailRecordAfterCreateWith is { } afterCreate)
+                    {
+                        FailRecordAfterCreateWith = null;
+                        throw afterCreate;
+                    }
+
                     return Task.FromResult(RecordId);
                 });
             // Uac-r2 re-check F1: WhoAmI on the writer's own connection (the createdby of every row it creates).
@@ -307,19 +471,7 @@ public sealed partial class DecisionCommitServiceTests
                 .Returns((OrganizationRequest request, CancellationToken _) =>
                 {
                     var target = ((UpdateRequest)request).Target;
-                    BeforeSignalUpdate?.Invoke(target.Id);
-                    if (target.RowVersion != Versions[target.Id].ToString())
-                    {
-                        throw new FaultException<OrganizationServiceFault>(
-                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882), Message = "ConcurrencyVersionMismatch" });
-                    }
-
-                    Log.Add($"close:{target.Id}");
-                    var fields = target.Attributes.ToDictionary(a => a.Key, a => a.Value);
-                    SignalUpdates.Add((target.Id, fields));
-                    foreach (var (k, v) in fields) Signals[target.Id][k] = v;
-                    Versions[target.Id]++;
-                    return Task.FromResult(new OrganizationResponse());
+                    return SignalUpdateDelay is { } delay ? DelayedUpdateAsync(target, delay(target.Id)) : Task.FromResult(ApplyUpdate(target));
                 });
 
             PlanReads = new DecisionPlanReadStamp(Ledger, Clock, NullLogger<DecisionPlanReadStamp>.Instance);
@@ -336,6 +488,7 @@ public sealed partial class DecisionCommitServiceTests
                     RightsAsked.Add((set, id));
                     return Rights.TryGetValue((set, id), out var granted) ? granted : AllRights;
                 });
+            AnswerAccessWindowFormsFromThePlainQuestions(Probe);
 
             var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose, Options.Create(new ServiceBusOptions { QueueName = "test" }),
                 NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object);
@@ -383,7 +536,7 @@ public sealed partial class DecisionCommitServiceTests
         /// <summary>Task 142: uac-r2's REAL core-ancestor resolver over <see cref="Entities"/>; the probe says every stamp column exists
         /// (they do on sprk_decisionrecord after task 140).</summary>
         public CoreAncestorResolver CoreAncestors() => new(
-            Entities.Object,
+            EntitiesSeam ?? Entities.Object,
             (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
                 CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute), StringComparer.OrdinalIgnoreCase)),
             NullLogger<CoreAncestorResolver>.Instance);
@@ -396,7 +549,7 @@ public sealed partial class DecisionCommitServiceTests
         public List<IReadOnlyList<Guid>> FamiliesAsked { get; } = new();
 
         public OntologyWriterDataverseClient WriterClient() =>
-            new(() => Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance);
+            new(() => OrgSeam ?? Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance);
 
         public void AddSignal(Guid id, DecisionLane lane, Guid? core, Guid version, int status = Open, int? resolution = null,
             DateTime? resolvedOn = null, string? subjectEntity = null, Guid? subjectId = null)
@@ -444,6 +597,25 @@ public sealed partial class DecisionCommitServiceTests
                 return DataverseUserResponse.Fail(401, DataverseUserClientErrorCodes.UserContextRequired, "no user");
             if (path is "WhoAmI" or "WhoAmI()")
                 return Ok(new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") });
+            if (path.StartsWith("sprk_communications?", StringComparison.Ordinal))
+            {
+                // Task 225 (D-212): the privilege classification of the decision's communications, AS THE CALLER (the In-list read).
+                CommunicationReads.Add(path);
+                if (CommunicationReadFails is { } communicationFault)
+                    return communicationFault;
+                var asked = System.Text.RegularExpressions.Regex.Matches(path, "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+                    .Select(m => Guid.Parse(m.Value)).ToHashSet();
+                return Ok(new Dictionary<string, object?>
+                {
+                    ["value"] = CommunicationClassifications.Where(kv => asked.Contains(kv.Key))
+                        .Select(kv => new Dictionary<string, object?>
+                        {
+                            ["sprk_communicationid"] = kv.Key.ToString("D"),
+                            ["sprk_privilegeclassification"] = kv.Value,
+                        }).ToList(),
+                });
+            }
+
             if (path.Contains("&$filter=Microsoft.Dynamics.CRM.In(PropertyName='", StringComparison.Ordinal))
             {
                 // Task 150 (D-141): the worklist's Do-lane "mine" read of a subject, AS THE CALLER. The subject is the caller's own
@@ -557,8 +729,8 @@ public sealed partial class DecisionCommitServiceTests
 
         public DecisionCommitService Service()
         {
-            var access = new SignalCoreRecordAccess(User.Object, Entities.Object, Identity.Object, NullLogger<SignalCoreRecordAccess>.Instance);
-            var plans = new DecisionPlanService(Entities.Object, NullLogger<DecisionPlanService>.Instance);
+            var access = new SignalCoreRecordAccess(UserSeam ?? User.Object, EntitiesSeam ?? Entities.Object, Identity.Object, NullLogger<SignalCoreRecordAccess>.Instance);
+            var plans = new DecisionPlanService(EntitiesSeam ?? Entities.Object, NullLogger<DecisionPlanService>.Instance);
             var ownership = new Mock<IRecordOwnershipResolver>();
             ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
                 .Returns((RecordOwnershipContext context, CancellationToken _) =>
@@ -581,9 +753,11 @@ public sealed partial class DecisionCommitServiceTests
                 resolver = recording.Object;
             }
 
-            var records = new DecisionRecordWriter(WriterClient(), resolver, CoreAncestors(), Entities.Object, RecordTypes, Clock, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
-            return new DecisionCommitService(access, plans, new DecisionActionExecutors(Executors.Values), records, WriterClient(),
-                Entities.Object, ProbeOverride ?? Probe.Object, Identity.Object, AssignedAccessTestDoubles.Representation(Links), LedgerStore ?? Ledger, FollowUps.Object, Lease, PlanReads, Clock, NullLogger<DecisionCommitService>.Instance);
+            var records = new DecisionRecordWriter(WriterClient(), resolver, CoreAncestors(), EntitiesSeam ?? Entities.Object, RecordTypes, Clock, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+            return new DecisionCommitService(access, plans, new DecisionActionExecutors(RealExecutors ?? Executors.Values.Cast<IDecisionActionExecutor>()), records, WriterClient(),
+                EntitiesSeam ?? Entities.Object, ProbeOverride ?? Probe.Object, Identity.Object, AssignedAccessTestDoubles.Representation(Links), LedgerStore ?? Ledger, FollowUps.Object, Lease, PlanReads,
+                Synchronizer(), new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance), UserSeam ?? User.Object,
+                Clock, Configuration ?? new ConfigurationBuilder().Build(), Logger ?? CommitLogger ?? NullLogger<DecisionCommitService>.Instance);
         }
 
         public Task StampPlanRead(Guid signal, DateTimeOffset at) => PlanReads.StampAtAsync(Tenant, CallerOid.ToString("D"), signal, at, CancellationToken.None);
@@ -603,7 +777,7 @@ public sealed partial class DecisionCommitServiceTests
     }
 
     /// <summary>An executor scripted at the interface; it logs the order it is called in.</summary>
-    private sealed class FakeExecutor(string code, Rig rig) : IDecisionActionExecutor
+    internal sealed class FakeExecutor(string code, Rig rig) : IDecisionActionExecutor
     {
         public string Code => code;
 
@@ -650,7 +824,7 @@ public sealed partial class DecisionCommitServiceTests
         };
     }
 
-    private static HttpContext Http(bool withClaims = true)
+    internal static HttpContext Http(bool withClaims = true)
     {
         var http = new DefaultHttpContext();
         if (withClaims)
@@ -1457,7 +1631,7 @@ public sealed partial class DecisionCommitServiceTests
     private static async Task<DecisionCommitResult> ThroughTheRoute(Rig rig, DecisionReview review)
     {
         var http = Http();
-        var reply = await DecisionCommitEndpoints.CommitDecisionAsync(Primary, review, http, rig.Service(), CancellationToken.None);
+        var reply = await DecisionCommitEndpoints.CommitDecisionAsync(Primary, review, http, DecisionCapabilityFixtures.Capability(commits: rig.Service()), CancellationToken.None);
         reply.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<DecisionCommitResult>>();
         return ((Microsoft.AspNetCore.Http.HttpResults.Ok<DecisionCommitResult>)reply).Value!;
     }
@@ -2902,16 +3076,18 @@ public sealed partial class DecisionCommitServiceTests
         // Adversarial review F (pass 2): Bob's mark-complete failed transiently and is stored resumable; a manager then reassigns the
         // To Do to Alice, outside the decision. Bob's Retry must not complete Alice's item as Bob.
         var rig = new Rig();
-        rig.AddSignal(DoSignal, DecisionLane.Do, Matter, DoVersion, subjectEntity: "sprk_todo", subjectId: ItemTodo);
-        rig.Executors["mark-complete"].Result = DecisionActionOutcome.Refused("mark-complete", DecisionActionReasons.WriteFailed, "no");
-        var review = MarkComplete();
+        rig.AddSignal(DoSignal, DecisionLane.Do, Matter, ReminderVersion, subjectEntity: "sprk_todo", subjectId: ItemTodo);
+        // Task 240: a refusal that is a review's ONLY step now answers its status and stores nothing, so a stored resumable failure needs
+        // a step that ran before the refused one: mark-complete is Done, then the reminder is refused.
+        rig.Executors["send-reminder"].Result = DecisionActionOutcome.Refused("send-reminder", DecisionActionReasons.WriteFailed, "no");
+        var review = new DecisionReview { ReviewId = Guid.NewGuid(), Confirmed = true, Actions = [Take("mark-complete"), Take("send-reminder", ReminderValues)] };
         var failed = await rig.CommitAsync(review, DoSignal);
         failed.Status.Should().Be(DecisionCommitStatus.Failed, failed.Detail);
         failed.Resumable.Should().BeTrue();
         failed.Steps.Should().NotContain(s => s.Code == "reassign", "no reassign of this review landed: the item moved outside the decision");
         var writes = rig.Writes.ToList();
         rig.CallerNotMine.Add(ItemTodo);
-        rig.Executors["mark-complete"].Result = null;
+        rig.Executors["send-reminder"].Result = null;
 
         var retried = await rig.CommitAsync(review with { Retry = true }, DoSignal);
 
@@ -3510,7 +3686,12 @@ public sealed partial class DecisionCommitServiceTests
     {
         var rig = new Rig { ActiveBudgets = 0 };
         rig.Executors["add-todo"].Result = DecisionActionOutcome.Refused("add-todo", DecisionActionReasons.WriteFailed, "no");
-        var review = CreateBudgetReview(create: false) with { NextSteps = [new DecisionReviewNextStep { Code = "add-todo", Values = TodoValues }] };
+        // Task 240: the approval (record-only, Done) runs before the To Do is refused; a lone refused step is no stored failure any more.
+        var review = CreateBudgetReview(create: false) with
+        {
+            Actions = [Skip("send-budget-inquiry"), Skip("create-budget"), Take("approve-variance", ApproveValues)],
+            NextSteps = [new DecisionReviewNextStep { Code = "add-todo", Values = TodoValues }],
+        };
 
         var failed = await rig.CommitAsync(review);
         failed.Resumable.Should().BeTrue(failed.Detail);
@@ -3760,8 +3941,9 @@ public sealed partial class DecisionCommitServiceTests
         // Task 191 fix round 1 (D-222): the window bounds a resume whose first attempt landed NOTHING. One whose writes landed is an
         // unfinished review and keeps its start (AnUnfinishedReview_FinishedAfterThePlanReadWindow_StillReclosesTheSignalTheTriggerClosed_Acted).
         var rig = new Rig();
-        rig.Executors["revise-budget"].Result = DecisionActionOutcome.Refused("revise-budget", DecisionActionReasons.WriteFailed, "no");
-        var review = PathBReview(inquiry: false);
+        // Task 240: the approval (record-only, Done, writes nothing) runs first, so the To Do's refusal is a stored failure that landed nothing.
+        rig.Executors["add-todo"].Result = DecisionActionOutcome.Refused("add-todo", DecisionActionReasons.WriteFailed, "no");
+        var review = PathBReview(inquiry: false, revise: false, approve: true);
         var first = await rig.CommitAsync(review);
         first.Resumable.Should().BeTrue(); // the review started at Now
         first.Landed.Should().BeEmpty();
@@ -3772,7 +3954,7 @@ public sealed partial class DecisionCommitServiceTests
         rig.Signals[Primary]["sprk_resolvedon"] = Now.UtcDateTime.AddMinutes(30);
         rig.Versions[Primary]++;
         rig.Clock.Advance(TimeSpan.FromHours(5));
-        rig.Executors["revise-budget"].Result = null;
+        rig.Executors["add-todo"].Result = null;
 
         var retried = await rig.CommitAsync(review with { Retry = true });
 
@@ -3984,7 +4166,7 @@ public sealed partial class DecisionCommitServiceTests
     [InlineData(DecisionCommitStatus.Failed, 500)]
     public void EachOutcome_IsOneHttpStatus(DecisionCommitStatus status, int http)
     {
-        var reply = DecisionCommitEndpoints.ToHttp(new DecisionCommitResult { Status = status, ReviewId = Guid.NewGuid() }, Http());
+        var reply = DecisionResultMapper.ToHttp(new DecisionCommitResult { Status = status, ReviewId = Guid.NewGuid() }, Http());
 
         ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)reply).StatusCode.Should().Be(http);
     }
@@ -3993,7 +4175,7 @@ public sealed partial class DecisionCommitServiceTests
     public void AFailure_TellsTheUserWhichWritesLanded()
     {
         var landed = new DecisionCommitRef("sprk_budgetrevision", RevisionId);
-        var reply = DecisionCommitEndpoints.ToHttp(new DecisionCommitResult
+        var reply = DecisionResultMapper.ToHttp(new DecisionCommitResult
         {
             Status = DecisionCommitStatus.Failed,
             ReviewId = Guid.NewGuid(),
@@ -4013,7 +4195,7 @@ public sealed partial class DecisionCommitServiceTests
     [Fact]
     public void ANotFound_IsTheUniform404_WithNothingAboutTheReview()
     {
-        var reply = DecisionCommitEndpoints.ToHttp(new DecisionCommitResult { Status = DecisionCommitStatus.NotFound, ReviewId = Guid.NewGuid(), Detail = "secret" }, Http());
+        var reply = DecisionResultMapper.ToHttp(new DecisionCommitResult { Status = DecisionCommitStatus.NotFound, ReviewId = Guid.NewGuid(), Detail = "secret" }, Http());
 
         var problem = reply.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
         problem.Detail.Should().NotContain("secret");

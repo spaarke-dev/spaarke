@@ -270,8 +270,16 @@ public sealed class VisualizationBudgetWarningContractTests
             Guid documentId, VisualizationOptions options, CancellationToken cancellationToken = default) =>
             Task.FromResult(graph);
 
-        public Task<ContentUploadResult> IndexTemporaryContentAsync(
-            Stream fileStream, string fileName, string tenantId, CancellationToken cancellationToken = default) =>
+        public Task<ContentUploadResult> PrepareUploadedContentAsync(
+            Stream fileStream, string fileName, string tenantId, string ownerUserId, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ContentUploadResult { Success = true, DocumentId = Guid.NewGuid().ToString() });
+
+        public Task<bool> IsUploadHeldForAsync(
+            Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<DocumentGraphResponse> GetRelatedToUploadAsync(
+            Guid uploadId, string ownerUserId, VisualizationOptions options, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("No upload is held in this test.");
     }
 }

@@ -30,13 +30,14 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
 
 namespace Sprk.Bff.Api.IntegrationTests.Signals;
 
-public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.WorklistFactory>
+public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.WorklistFactory>
 {
     private const string Route = "/api/v1/signals/worklist";
     private const int Decide = 100000000;
@@ -71,7 +72,14 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
 
     private readonly WorklistFactory _factory;
 
-    public SignalReadRouteTests(WorklistFactory factory) => _factory = factory;
+    /// <summary>Task 222: the latency harness reports its round trips and wall-clock here.</summary>
+    private readonly Xunit.Abstractions.ITestOutputHelper? _output;
+
+    public SignalReadRouteTests(WorklistFactory factory, Xunit.Abstractions.ITestOutputHelper output)
+    {
+        _factory = factory;
+        _output = output;
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Authentication, the single 403, faults
@@ -1638,8 +1646,10 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
         var body = await OkAsync(world, Alice);
         ShouldKeepTheEarlierInvoice(body, kept, storedLines: 5);
         ShouldWithholdTheEarlierInvoice(body, withheld, unreadable.ToString("D"));
-        world.Requests.Should().NotContain(r => r.StartsWith(BillingEventRead, StringComparison.Ordinal) || r.StartsWith(SubmissionRead, StringComparison.Ordinal),
-            "an invoice id needs neither the event nor the submission");
+        world.Requests.Should().NotContain(r => r.StartsWith(SubmissionRead, StringComparison.Ordinal), "an invoice id needs no submission");
+        // Task 174 (D-207): the Duplicate rule still needs no event for an invoice id, but both line items now name their invoice
+        // (invoiceReview), which is the one batched read of the line's invoice (both Signals share the one line).
+        world.Requests.Count(r => r.StartsWith(BillingEventRead, StringComparison.Ordinal)).Should().Be(1, "task 174's one read, for invoiceReview");
     }
 
     [Fact]
@@ -1946,9 +1956,12 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             SignalReadService.ParseFetches(json, set)!.Single().Should().Contain("<attribute name=\"sprk_decisionrecord\" />", set.ToString());
         }
 
+        // Task 226 (D-231): the Decided Signal query is a template the route narrows to the records' Signals; the 90-day window is the
+        // record's own decided-on date, on the record query.
         var decided = SignalReadService.ParseFetches(json, WorklistSet.Decided)!.Single();
-        decided.Should().Contain("operator=\"last-x-days\" value=\"90\"").And.Contain("attribute=\"sprk_decisionrecord\" operator=\"not-null\"");
-        decided.Should().NotContain("last-x-hours");
+        decided.Should().NotContain("sprk_resolvedon\" operator").And.NotContain("last-x-hours").And.NotContain("not-null");
+        SignalReadService.DecidedRecordsFetch(WriterUser).Replace('\'', '"')
+            .Should().Contain("<condition attribute=\"sprk_decidedon\" operator=\"last-x-days\" value=\"90\" />");
         SignalReadService.ParseFetches(json, WorklistSet.Lanes)!.Should().OnlyContain(f => !f.Contains("sprk_decisionrecord"));
         SignalReadService.ParseFetches(json.Replace("sprk_resolvedon' operator='last-x-hours' value='720'", "sprk_x' operator='last-x-hours' value='720'"), WorklistSet.Decided)
             .Should().BeNull("a closedEarlier query with no resolved-on window cannot be widened: fail closed");
@@ -1976,30 +1989,34 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
     }
 
     [Fact]
-    public async Task DecidedSet_IncludesAnInquirySentRecord_WhoseSignalStaysAcknowledged_ButNotOneWithNoRecord()
+    public async Task DecidedSet_IncludesAnInquirySentRecord_WhoseSignalStaysAcknowledged_AndARecordWhoseSignalIsOpenAgain_ButNotASignalWithNoRecord()
     {
         // F1 (review of #2014): a review that leaves its Signal open (inquiry sent, reminder, follow-on only) writes a record and the
-        // Signal stays Acknowledged with the link.
+        // Signal stays Acknowledged with the link. Task 226 (D-231): the tab lists RECORDS, so a record whose Signal is Open again (re-raised,
+        // or a close that did not land) is listed too; before 226 the Signal's status hid it. A Signal with no record is never listed.
         var world = new World();
         var m = world.Matter(readers: [Alice]);
         var inquiry = world.Decision(readers: [Alice], number: "DR-00005", steps: StepsEnvelope);
         var sent = world.Signal(Decide, core: (MatterType, m), sets: ["decided"], status: 100000001, decisionRecord: inquiry);
         world.Signal(Decide, core: (MatterType, m), sets: ["decided"], status: 100000001); // acknowledged, no record
-        world.Signal(Decide, core: (MatterType, m), sets: ["decided"], status: 100000000, decisionRecord: world.Decision(readers: [Alice])); // still open
+        var reopened = world.Signal(Decide, core: (MatterType, m), sets: ["decided"], status: 100000000,
+            decisionRecord: world.Decision(readers: [Alice], number: "DR-00006")); // open again
 
-        var item = AllItems(await OkAsync(world, Alice, "?set=decided")).Single();
+        var items = AllItems(await OkAsync(world, Alice, "?set=decided")).ToDictionary(i => i.GetProperty("signalId").GetGuid());
 
-        item.GetProperty("signalId").GetGuid().Should().Be(sent);
-        item.GetProperty("status").GetString().Should().Be("Acknowledged");
-        item.GetProperty("decision").GetProperty("number").GetString().Should().Be("DR-00005");
+        items.Keys.Should().BeEquivalentTo([sent, reopened]);
+        items[sent].GetProperty("status").GetString().Should().Be("Acknowledged");
+        items[sent].GetProperty("decision").GetProperty("number").GetString().Should().Be("DR-00005");
+        items[reopened].GetProperty("decision").GetProperty("number").GetString().Should().Be("DR-00006");
     }
 
     [Fact]
-    public void OnlyTheDecidedQuery_WidensTheStatus_ClosedTodayAndClosedEarlierStayResolved()
+    public void OnlyTheDecidedQuery_DropsTheStatusAndWindow_ClosedTodayAndClosedEarlierStayResolved()
     {
+        // Task 226 (D-231): a Signal is read for the Decided set because a record in the window resolved it, whatever its status now.
         var json = File.ReadAllText(WorklistFactory.ConfigPath);
         SignalReadService.ParseFetches(json, WorklistSet.Decided)!.Single().Replace('\'', '"')
-            .Should().Contain("<condition attribute=\"sprk_signalstatus\" operator=\"in\"><value>100000001</value><value>100000002</value></condition>");
+            .Should().NotContain("<condition attribute=\"sprk_signalstatus\"").And.Contain("<condition attribute=\"statecode\" operator=\"eq\" value=\"0\" />");
         foreach (var set in new[] { WorklistSet.ClosedToday, WorklistSet.ClosedEarlier })
         {
             SignalReadService.ParseFetches(json, set)!.Single().Replace('\'', '"')
@@ -2411,6 +2428,66 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
         public Guid? ActingAs { get; set; }
         public int PageSize { get; init; } = 5000;
 
+        // ── task 222: latency, in-flight count and cancellation hooks on every caller and app-only call ────────────────
+
+        /// <summary>Task 222: how long every caller and app-only call waits before it answers. Zero (the default): answered synchronously,
+        /// as before.</summary>
+        public TimeSpan Latency { get; set; }
+
+        /// <summary>Task 222: a per-call latency by call name (the caller's path, or <c>app:{table}</c> / <c>app:entityset:{table}</c>),
+        /// overriding <see cref="Latency"/>; a test reverses or shuffles the completion order with it.</summary>
+        public Func<string, TimeSpan>? LatencyOf { get; set; }
+
+        /// <summary>Task 222: runs as each call starts, before its latency (a test cancels the read from here).</summary>
+        public Action<string>? OnCall { get; set; }
+
+        /// <summary>Task 222: the "sprk_signals" fetch of this set (decide, do, ...) answers 500.</summary>
+        public string? FaultSignalSet { get; set; }
+
+        private int _inFlight;
+        private int _peakInFlight;
+
+        /// <summary>Task 222: calls started and not yet answered, now.</summary>
+        public int InFlight => Volatile.Read(ref _inFlight);
+
+        /// <summary>Task 222: the most calls in flight at once since the world was built.</summary>
+        public int PeakInFlight => Volatile.Read(ref _peakInFlight);
+
+        /// <summary>Task 222: starts a new peak count (after a warm-up read).</summary>
+        public void ResetPeakInFlight() => Volatile.Write(ref _peakInFlight, 0);
+
+        private int _appCalls;
+
+        /// <summary>Task 222: the app-only calls made (the caller's are <see cref="Requests"/>).</summary>
+        public int AppCalls => Volatile.Read(ref _appCalls);
+
+        /// <summary>Task 222: one Dataverse call: counted in flight, delayed by its latency, then answered.</summary>
+        internal async Task<T> CallAsync<T>(string name, Func<T> answer, CancellationToken ct)
+        {
+            if (name.StartsWith("app:", StringComparison.Ordinal)) Interlocked.Increment(ref _appCalls);
+            var now = Interlocked.Increment(ref _inFlight);
+            for (var peak = Volatile.Read(ref _peakInFlight); now > peak; peak = Volatile.Read(ref _peakInFlight))
+            {
+                if (Interlocked.CompareExchange(ref _peakInFlight, now, peak) == peak) break;
+            }
+
+            try
+            {
+                OnCall?.Invoke(name);
+                var delay = LatencyOf?.Invoke(name) ?? Latency;
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                }
+
+                return answer();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+
         /// <summary>The route's clock (TimeProvider): noon UTC by default, so "today" never flakes around midnight.</summary>
         public DateTimeOffset Now { get; init; } = DateTimeOffset.Parse("2026-10-14T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -2451,6 +2528,24 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
         /// <summary>Who created each Decision Record (the row's createdby): the writer's service identity for a genuine one.</summary>
         public Dictionary<Guid, Guid> DecisionRecordCreator { get; } = [];
 
+        /// <summary>Task 223 (DI-144): who each Decision Record was created on behalf of (createdonbehalfby); absent for one the writer created itself.</summary>
+        public Dictionary<Guid, Guid> DecisionRecordOnBehalfOf { get; } = [];
+
+        /// <summary>Task 226: the Signals each Decision Record resolved, as the commit route stores them (<c>sprk_steps.resolvedSignalIds</c>).
+        /// The record's row answers with them merged into its stored envelope.</summary>
+        public Dictionary<Guid, List<Guid>> DecisionRecordSignals { get; } = [];
+
+        /// <summary>Task 226: <paramref name="record"/> resolved <paramref name="signal"/> (its resolvedSignalIds lists it), whether or not the
+        /// Signal's own lookup still points at it (a later review overwrites the lookup).</summary>
+        public void Resolves(Guid record, Guid signal)
+        {
+            if (!DecisionRecordSignals.TryGetValue(record, out var signals)) DecisionRecordSignals[record] = signals = [];
+            if (!signals.Contains(signal)) signals.Add(signal);
+        }
+
+        /// <summary>Task 226 fix round 1: the systemuser a reviewed record's sprk_confirmedby names (any record built with a confirmer).</summary>
+        public static readonly Guid ConfirmingUser = new("dddddddd-0000-0000-0000-000000000226");
+
         public Guid Decision(
             Guid[] readers,
             string number = "DR-00001",
@@ -2461,11 +2556,17 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             string? reason = null,
             string? steps = null,
             string? followOns = null,
-            Guid? createdBy = null)
+            Guid? createdBy = null,
+            Guid? createdOnBehalfBy = null,
+            string? name = null,
+            (Guid Type, Guid Id)? core = null,
+            Guid? communication = null,
+            string? actionCode = null)
         {
             var id = Guid.NewGuid();
             DecisionRecordCreator[id] = createdBy ?? WriterUser;
-            DecisionRecords[id] = (readers, new Dictionary<string, object?>
+            if (createdOnBehalfBy is { } onBehalfOf) DecisionRecordOnBehalfOf[id] = onBehalfOf;
+            var row = new Dictionary<string, object?>
             {
                 ["sprk_decisionrecordid"] = id,
                 ["sprk_decisionnumber"] = number,
@@ -2476,9 +2577,39 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
                 ["sprk_steps"] = steps,
                 ["sprk_followons"] = followOns ?? "[]",
                 ["by.fullname"] = by,
-            });
+                // Task 226 fix round 1: a record with a confirming user carries the lookup (a gate record has none).
+                ["_sprk_confirmedby_value"] = by is null ? null : ConfirmingUser,
+                ["sprk_name"] = name,
+            };
+            if (core is { } pair)
+            {
+                row["_sprk_corerecordtype_value"] = pair.Type == Guid.Empty ? null : pair.Type;
+                row["sprk_corerecordid"] = pair.Id == Guid.Empty ? null : pair.Id.ToString("D");
+                // Task 235: as the writer, the typed lineage lookup of the core table (sprk_matter, sprk_project, sprk_workassignment).
+                if (pair.Id != Guid.Empty && Catalog.TryGetValue(pair.Type, out var coreType)
+                    && DecisionRecordWriter.LineageColumnByCoreEntity.TryGetValue(coreType.Logical, out var lineage))
+                {
+                    row[$"_{lineage}_value"] = pair.Id;
+                }
+            }
+
+            if (communication is { } c) row["_sprk_regardingcommunication_value"] = c;
+            if (actionCode is not null) row["sprk_actioncode"] = actionCode;
+            DecisionRecords[id] = (readers, row);
             return id;
         }
+
+        /// <summary>Task 226: an email-gate Decision Record (D-139): it resolved no Signal, so its stored envelope lists none.
+        /// The record is filed under <paramref name="communication"/>, or, by default, a new communication the same
+        /// <paramref name="readers"/> can read (every gate record is made on one); <paramref name="withoutCommunication"/> leaves it unfiled.</summary>
+        public Guid GateDecision(
+            Guid[] readers, (Guid Type, Guid Id)? core = null, Guid? communication = null, string number = "DR-00900",
+            string name = "Judgement: Send the reply", string decidedOn = "2026-10-14T09:30:00Z", Guid? createdBy = null,
+            bool withoutCommunication = false) =>
+            Decision(readers, number: number, decidedOn: decidedOn, by: null, reason: "policy.allow", createdBy: createdBy, name: name,
+                core: core, communication: withoutCommunication ? null : communication ?? Record("sprk_communication", readers),
+                steps: "{\"reviewId\":\"0b7a9b5e-1111-4c2e-9a54-000000000226\",\"resolvedSignalIds\":[],\"steps\":[{\"code\":\"send\",\"label\":\"Send the reply\",\"taken\":true,\"values\":null,\"outcome\":\"Authorized\",\"written\":[]}]}",
+                followOns: "[{\"actionCode\":\"notify\",\"entity\":null,\"id\":null}]");
 
         public static readonly Dictionary<string, Guid> Contacts = new()
         {
@@ -2497,6 +2628,7 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             [EventType] = ("sprk_event", "Event", "sprk_eventname", null),
             [TodoType] = ("sprk_todo", "To Do", "sprk_name", null),
             [BillingEventType] = ("sprk_billingevent", "Billing Event", "sprk_name", null),
+            // No sprk_communication row, as live (DI-63): a communication subject is an untyped pair (task 018 seeds it with a null type).
         };
 
         public Guid Record(string table, Guid[] readers, Dictionary<string, object?>? columns = null)
@@ -2582,7 +2714,8 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             string? sentence = null,
             Guid? decisionRecord = null,
             int? status = null,
-            Guid? policy = null)
+            Guid? policy = null,
+            bool privilegeFlagged = false)
         {
             var id = Guid.NewGuid();
             policy ??= Policy(shortName, workType, severity);
@@ -2607,6 +2740,7 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
                 ["sprk_resolvedon"] = resolvedOn?.ToString("o"),
                 ["sprk_suppresseduntil"] = suppressedUntil?.ToString("o"),
                 ["_sprk_decisionrecord_value"] = decisionRecord,
+                ["sprk_privilegeflagged"] = privilegeFlagged,
             };
             if (subjectPair.Type is { } st) row["_sprk_regardingrecordtype_value"] = st;
             if (core is { } pair)
@@ -2616,6 +2750,8 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             }
 
             Signals.Add((id, sets ?? [lane == Decide ? "decide" : "do"], row));
+            // Task 226: the record the Signal's lookup names resolved it (the commit route writes both).
+            if (decisionRecord is { } record) Resolves(record, id);
             return id;
         }
 
@@ -2682,6 +2818,10 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             Records[row.Id] = ("sprk_communication", [Alice, Bob, Carol], []);
             return row.Id;
         }
+
+        /// <summary>Task 018 (FR-04): a communication the readers read as themselves, with its <c>sprk_privilegeclassification</c> (null: none set).</summary>
+        public Guid Communication(Guid[] readers, int? privilege) =>
+            Record("sprk_communication", readers, new() { ["sprk_privilegeclassification"] = privilege });
 
         /// <summary>Only <paramref name="readers"/> read the witness row as themselves (D-142).</summary>
         public void OnlyReadableBy(Guid witness, params Guid[] readers) => Records[witness] = Records[witness] with { Readers = readers };
@@ -2899,19 +3039,80 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
                 if (TableDenied.TryGetValue(me2, out var drDenied) && drDenied.Contains("sprk_decisionrecord"))
                     return DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "denied");
                 var drFetch = XDocument.Parse(Uri.UnescapeDataString(path["sprk_decisionrecords?fetchXml=".Length..]));
-                var wanted = drFetch.Descendants("value").Select(v => Guid.Parse(v.Value)).ToHashSet();
+                var byId = drFetch.Descendants("condition").FirstOrDefault(c => (string?)c.Attribute("attribute") == "sprk_decisionrecordid");
+                var wanted = byId?.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet();
+                // Task 226: the Decided set's record-first read asks by decided-on window, like Dataverse evaluating last-x-days.
+                var window = drFetch.Descendants("condition").FirstOrDefault(c => (string?)c.Attribute("attribute") == "sprk_decidedon");
+                var since = window is null ? (DateTimeOffset?)null : Now.AddDays(-int.Parse((string)window.Attribute("value")!, System.Globalization.CultureInfo.InvariantCulture));
+                var selected = drFetch.Root!.Element("entity")!.Elements("attribute").Select(a => (string)a.Attribute("name")!).ToHashSet(StringComparer.Ordinal);
                 // Like Dataverse, evaluate the createdby condition, and return the confirming user's name only through the outer link to
                 // systemuser on sprk_confirmedby (so a link on any other column returns no name).
                 var createdByCondition = drFetch.Descendants("condition").FirstOrDefault(c => (string?)c.Attribute("attribute") == "createdby" && (string?)c.Attribute("operator") == "eq");
                 var createdBy = createdByCondition is null ? (Guid?)null : Guid.Parse((string)createdByCondition.Attribute("value")!);
+                var onBehalfOfEmpty = drFetch.Descendants("condition").Any(c => (string?)c.Attribute("attribute") == "createdonbehalfby" && (string?)c.Attribute("operator") == "null");
                 var nameLinked = drFetch.Descendants("link-entity").Any(l => (string?)l.Attribute("name") == "systemuser"
                     && (string?)l.Attribute("to") == "sprk_confirmedby" && (string?)l.Attribute("link-type") == "outer" && (string?)l.Attribute("alias") == "by");
-                var found = DecisionRecords
-                    .Where(r => wanted.Contains(r.Key) && r.Value.Readers.Contains(me2))
-                    .Where(r => createdBy is null || DecisionRecordCreator[r.Key] == createdBy)
-                    .Select(r => nameLinked ? r.Value.Row : r.Value.Row.Where(kv => kv.Key != "by.fullname").ToDictionary(kv => kv.Key, kv => kv.Value))
+                // Task 226 fix round 1: the Decided reads' other conditions, as Dataverse evaluates them on the stored row: sprk_steps
+                // like / not-like (a null never matches either), a not-null / null lookup, and an INNER link to sprk_communication, which
+                // Dataverse trims by the caller's read of the linked row.
+                var conditions = drFetch.Root!.Element("entity")!.Elements("filter").Descendants("condition")
+                    .Where(c => (string?)c.Attribute("attribute") is "sprk_steps" or "sprk_regardingcommunication" or "sprk_confirmedby" or "sprk_policyversion"
+                        or "sprk_actioncode")
                     .ToList();
-                return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { value = found }));
+                var emailJoined = drFetch.Descendants("link-entity").Any(l => (string?)l.Attribute("name") == "sprk_communication"
+                    && (string?)l.Attribute("to") == "sprk_regardingcommunication" && (string?)l.Attribute("link-type") == "inner");
+                // Fix round 2: a caller with no Read on sprk_communication is refused the query that inner-joins it, as Dataverse refuses it.
+                if (emailJoined && TableDenied.TryGetValue(me2, out var joinDenied) && joinDenied.Contains("sprk_communication"))
+                    return DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "denied");
+                // Task 235: the kind reads' INNER link from the record's typed lineage lookup to its core table, which Dataverse trims by the
+                // caller's read of the core row, and refuses whole (403) when the caller has no Read on that table.
+                var coreJoin = drFetch.Root!.Element("entity")!.Elements("link-entity").FirstOrDefault(l => (string?)l.Attribute("link-type") == "inner"
+                    && (string?)l.Attribute("name") is "sprk_matter" or "sprk_project" or "sprk_workassignment");
+                if (coreJoin is not null && (string?)coreJoin.Attribute("from") != $"{(string)coreJoin.Attribute("name")!}id")
+                    throw new InvalidOperationException($"The fake does not evaluate {coreJoin}.");
+                if (coreJoin is not null && TableDenied.TryGetValue(me2, out var coreDenied) && coreDenied.Contains((string)coreJoin.Attribute("name")!))
+                    return DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "denied");
+                bool Matches(Dictionary<string, object?> row) => conditions.All(c =>
+                    ((string)c.Attribute("attribute")!, (string)c.Attribute("operator")!, (string?)c.Attribute("value")) switch
+                    {
+                        ("sprk_steps", "like", var p) => row.GetValueOrDefault("sprk_steps") is string s && SqlLike(s, p!),
+                        ("sprk_steps", "not-like", var p) => row.GetValueOrDefault("sprk_steps") is string s && !SqlLike(s, p!),
+                        ("sprk_actioncode", "in", _) => row.GetValueOrDefault("sprk_actioncode") is string code
+                            && c.Elements("value").Any(v => string.Equals(v.Value, code, StringComparison.OrdinalIgnoreCase)),
+                        (var a, "not-null", _) => row.GetValueOrDefault($"_{a}_value") is not null,
+                        (var a, "null", _) => row.GetValueOrDefault($"_{a}_value") is null,
+                        _ => throw new InvalidOperationException($"The fake does not evaluate {c}."),
+                    });
+                bool CoreReadable(Dictionary<string, object?> row) => coreJoin is null
+                    || (row.GetValueOrDefault($"_{(string)coreJoin.Attribute("to")!}_value") is Guid core
+                        && Records.TryGetValue(core, out var r) && r.Table == (string)coreJoin.Attribute("name")! && r.Readers.Contains(me2));
+                bool EmailReadable(Dictionary<string, object?> row) => !emailJoined
+                    || (row.GetValueOrDefault("_sprk_regardingcommunication_value") is Guid email
+                        && Records.TryGetValue(email, out var r) && r.Table == "sprk_communication" && r.Readers.Contains(me2));
+                var found = DecisionRecords
+                    .Where(r => (wanted is null || wanted.Contains(r.Key)) && r.Value.Readers.Contains(me2))
+                    .Where(r => since is null || DateTimeOffset.Parse((string)r.Value.Row["sprk_decidedon"]!, System.Globalization.CultureInfo.InvariantCulture) >= since)
+                    .Where(r => createdBy is null || DecisionRecordCreator[r.Key] == createdBy)
+                    // Task 223 (DI-144): and the createdonbehalfby-is-empty half of WriterCreatedRecord, as Dataverse evaluates it.
+                    .Where(r => !onBehalfOfEmpty || !DecisionRecordOnBehalfOf.ContainsKey(r.Key))
+                    .Select(r => (r.Key, Row: RecordRow(r.Key, r.Value.Row)))
+                    .Where(r => Matches(r.Row) && EmailReadable(r.Row) && CoreReadable(r.Row))
+                    .OrderByDescending(r => (string)r.Row["sprk_decidedon"]!).ThenBy(r => r.Key)
+                    // Like Dataverse, a column comes back only when the query selects it (the name only through the confirming-user link).
+                    .Select(r => r.Row
+                        .Where(kv => kv.Key == "by.fullname" ? nameLinked : selected.Contains(AttributeOf(kv.Key)))
+                        .ToDictionary(kv => kv.Key, kv => kv.Value))
+                    .ToList();
+                var drPage = int.TryParse(drFetch.Root!.Attribute("page")?.Value, out var dp) ? dp : 1;
+                var drSlice = found.Skip((drPage - 1) * PageSize).Take(PageSize).ToList();
+                var drBody = new Dictionary<string, object?> { ["value"] = drSlice };
+                if (found.Count > drPage * PageSize)
+                {
+                    drBody["@Microsoft.Dynamics.CRM.fetchxmlpagingcookie"] =
+                        $"<cookie pagenumber=\"{drPage + 1}\" pagingcookie=\"{Uri.EscapeDataString(Uri.EscapeDataString($"<cookie page=\"{drPage}\"></cookie>"))}\" istracking=\"False\" />";
+                }
+
+                return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(drBody));
             }
 
             var set = path[..path.IndexOf('?')];
@@ -2975,6 +3176,59 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { value = rows }));
         }
 
+        /// <summary>A SQL LIKE as Dataverse evaluates it: <c>%</c>, <c>_</c> and <c>[...]</c> character classes (so <c>[[]</c> is a literal
+        /// bracket), case-insensitive.</summary>
+        private static bool SqlLike(string value, string pattern)
+        {
+            var regex = new System.Text.StringBuilder("^");
+            for (var i = 0; i < pattern.Length; i++)
+            {
+                var ch = pattern[i];
+                if (ch == '%') regex.Append(".*");
+                else if (ch == '_') regex.Append('.');
+                else if (ch == '[')
+                {
+                    var close = pattern.IndexOf(']', i + 2);
+                    regex.Append('[').Append(System.Text.RegularExpressions.Regex.Escape(pattern[(i + 1)..close]).Replace(@"\^", "^")).Append(']');
+                    i = close;
+                }
+                else regex.Append(System.Text.RegularExpressions.Regex.Escape(ch.ToString()));
+            }
+
+            return System.Text.RegularExpressions.Regex.IsMatch(value, regex.Append('$').ToString(),
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+        }
+
+        /// <summary>A Web API row key's FetchXML attribute name (<c>_x_value</c> is the lookup <c>x</c>).</summary>
+        private static string AttributeOf(string key) =>
+            key.StartsWith('_') && key.EndsWith("_value", StringComparison.Ordinal) ? key[1..^"_value".Length] : key;
+
+        /// <summary>Task 226: a Decision Record row as Dataverse holds it: its stored envelope with the Signals it resolved
+        /// (<see cref="DecisionRecordSignals"/>) under resolvedSignalIds, as the commit route writes them. A stored envelope that is not a
+        /// JSON object is returned as stored.</summary>
+        private Dictionary<string, object?> RecordRow(Guid id, Dictionary<string, object?> row)
+        {
+            if (!DecisionRecordSignals.TryGetValue(id, out var signals) || signals.Count == 0) return row;
+            System.Text.Json.Nodes.JsonObject envelope;
+            try
+            {
+                if (row["sprk_steps"] is not string stored) envelope = [];
+                else if (System.Text.Json.Nodes.JsonNode.Parse(stored) is System.Text.Json.Nodes.JsonObject parsed) envelope = parsed;
+                else return row;
+            }
+            catch (JsonException)
+            {
+                return row;
+            }
+
+            var listed = envelope["resolvedSignalIds"] is System.Text.Json.Nodes.JsonArray existing
+                ? existing.Select(n => n!.GetValue<string>()).ToList()
+                : [];
+            listed.AddRange(signals.Select(s => s.ToString("D")).Where(s => !listed.Contains(s)));
+            envelope["resolvedSignalIds"] = new System.Text.Json.Nodes.JsonArray([.. listed.Select(s => (System.Text.Json.Nodes.JsonNode?)s)]);
+            return new Dictionary<string, object?>(row) { ["sprk_steps"] = envelope.ToJsonString() };
+        }
+
         private static bool StatusAllowed(XDocument fetch, Dictionary<string, object?> row)
         {
             var condition = fetch.Descendants("condition").FirstOrDefault(c => (string?)c.Attribute("attribute") == "sprk_signalstatus");
@@ -2990,14 +3244,26 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
         private DataverseUserResponse SignalPage(XDocument fetch, Guid me)
         {
             var text = fetch.ToString(SaveOptions.DisableFormatting).Replace('\'', '"');
-            var set = text.Contains("next-x-years") ? "suppressed"
+            // Task 226: the Decided set's query is the closedEarlier template narrowed to the records' Signals (sprk_signalid in).
+            var set = text.Contains("\"sprk_signalid\" operator=\"in\"") ? "decided-ids"
+                : text.Contains("next-x-years") ? "suppressed"
                 : text.Contains("last-x-hours\" value=\"26\"") ? "closedToday"
                 : text.Contains("last-x-hours\" value=\"720\"") ? "closedEarlier"
                 : text.Contains("last-x-days\" value=\"90\"") ? "decided"
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000000\"") ? "decide"
                 : text.Contains("\"sprk_lane\" operator=\"eq\" value=\"100000001\"") ? "do"
                 : throw new InvalidOperationException("unrecognised worklist query");
-            var all = Signals.Where(s => s.Sets.Contains(set))
+            if (FaultSignalSet == set) return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
+
+            // Task 222 (B): like Dataverse, a sprk_signalid condition narrows the query to that one Signal (the single-row read).
+            var only = fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == "sprk_signalid" && (string?)c.Attribute("operator") == "eq")
+                .Select(c => Guid.Parse((string)c.Attribute("value")!)).ToList();
+            var ids = fetch.Descendants("condition")
+                .Where(c => (string?)c.Attribute("attribute") == "sprk_signalid" && (string?)c.Attribute("operator") == "in")
+                .SelectMany(c => c.Elements("value")).Select(v => Guid.Parse(v.Value)).ToHashSet();
+            var all = Signals.Where(s => set == "decided-ids" ? ids.Contains(s.Id) : s.Sets.Contains(set))
+                .Where(s => only.All(id => id == s.Id))
                 .Where(s => !SignalReaders.TryGetValue(s.Id, out var readers) || readers.Contains(me))
                 .Select(s => s.Row)
                 // Task 045: the Decided query asks for Signals that HAVE a Decision Record, like Dataverse evaluating not-null.
@@ -3022,6 +3288,12 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             {
                 slice = slice.Select(r => r.Where(kv => kv.Key != "sprk_sentence").ToDictionary(kv => kv.Key, kv => kv.Value)).ToList();
             }
+            // Task 015 (FR-04): the privilege flag is returned only when the query selects it (since task 018 no worklist query does: the flag is
+            // derived from communications, and sprk_signal.sprk_privilegeflagged is never written, DI-64).
+            if (!text.Contains("<attribute name=\"sprk_privilegeflagged\" />", StringComparison.Ordinal))
+            {
+                slice = slice.Select(r => r.Where(kv => kv.Key != "sprk_privilegeflagged").ToDictionary(kv => kv.Key, kv => kv.Value)).ToList();
+            }
             // Task 045: the Decision Record lookup is returned only when the query selects it (the route adds it to the closed sets).
             if (!text.Contains("<attribute name=\"sprk_decisionrecord\" />", StringComparison.Ordinal))
             {
@@ -3042,7 +3314,7 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
     private sealed class FakeUserClient(WorklistFactory factory) : IDataverseUserClient
     {
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
-            Task.FromResult(factory.World.Answer(relativePath));
+            factory.World.CallAsync(relativePath, () => factory.World.Answer(relativePath), cancellationToken);
 
         public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The read route never writes.");
@@ -3151,7 +3423,7 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
             var config = File.ReadAllText(ConfigPath);
             DataverseServiceMock
                 .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((QueryExpression q, CancellationToken _) => q.EntityName switch
+                .Returns((QueryExpression q, CancellationToken ct) => World.CallAsync("app:" + q.EntityName, () => q.EntityName switch
                 {
                     "sprk_gridconfiguration" => new EntityCollection([new Entity("sprk_gridconfiguration", SignalReadService.WorklistConfigurationId)
                     {
@@ -3167,14 +3439,22 @@ public sealed class SignalReadRouteTests : IClassFixture<SignalReadRouteTests.Wo
                             ["sprk_regardingrecordnumberfield"] = World.Catalog[id].Number,
                         }).ToList()),
                     _ => World.AppOnly(q),
-                });
+                }, ct));
             DataverseServiceMock
                 .Setup(s => s.RetrieveAsync("usersettings", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, Guid user, string[] _, CancellationToken _) =>
-                    World.ZoneCodeOfUser.TryGetValue(user, out var code) ? new Entity("usersettings", user) { ["timezonecode"] = code } : null!);
+                .Returns((string _, Guid user, string[] _, CancellationToken ct) => World.CallAsync("app:usersettings", () =>
+                    World.ZoneCodeOfUser.TryGetValue(user, out var code) ? new Entity("usersettings", user) { ["timezonecode"] = code } : null!, ct));
             DataverseServiceMock
                 .Setup(s => s.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string logical, CancellationToken _) => logical + "s");
+                .Returns((string logical, CancellationToken ct) => World.CallAsync("app:entityset:" + logical, () => logical + "s", ct));
+            // #3022 (fm task 056): placing a communication witness first asks whether sprk_communication has the private-message
+            // reference columns. An unanswered metadata read fails the placement closed, which withholds every witness line, so the
+            // world answers it as an environment the 056 schema has reached: the columns exist. A witness the tests seed sets none of
+            // them, so it is an ordinary filed message and the witness rule alone decides its detail.
+            DataverseServiceMock
+                .Setup(s => s.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(PrivateContextColumns.All.Append("sprk_communicationid")
+                    .ToDictionary(c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase));
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

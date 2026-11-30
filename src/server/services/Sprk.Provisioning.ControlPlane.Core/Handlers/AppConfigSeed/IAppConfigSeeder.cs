@@ -44,6 +44,7 @@
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
+using Sprk.Provisioning.ControlPlane.Models;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
@@ -87,10 +88,16 @@ public interface IAppConfigSeeder
 /// <param name="CustomerId">Cosmos partition key (§4D I3) — copied through to seeder script diagnostics.</param>
 /// <param name="TenantId">Entra tenant id (§4D I1 — never a default fallback; handler enforces non-empty).</param>
 /// <param name="TargetDataverseUrl">Target customer Dataverse env URL (e.g. <c>https://acme.crm.dynamics.com</c>).</param>
+/// <param name="ReferenceDataPack">
+/// The starter taxonomy pack the run selected (<c>referenceDataPack</c> intake key, already validated against
+/// <c>IntakeParameterCatalog.AllowedReferenceDataPacks</c> by the handler). Read only by the reference-data seeder; defaults to
+/// <c>none</c> so a caller that does not say seeds no taxonomy.
+/// </param>
 public sealed record AppConfigSeedInput(
     string CustomerId,
     string TenantId,
-    string TargetDataverseUrl);
+    string TargetDataverseUrl,
+    string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack);
 
 /// <summary>
 /// Well-known scope names used by <see cref="IAppConfigSeeder.ScopeName"/>.
@@ -108,11 +115,25 @@ public static class AppConfigSeedScopes
     public const string RecordType = "record-type";
 
     /// <summary>
+    /// Tier 1 product-configuration reference tables with fixed primary keys (<c>sprk_eventtype_ref</c>,
+    /// <c>sprk_agreementtype</c>, <c>sprk_triagecategory</c>). Seeded by
+    /// <see cref="DataverseWebApiReferenceDataSeeder"/>: create-if-missing by id, drift reported, never overwritten (ISS-039).
+    /// </summary>
+    public const string ReferenceData = "reference-data";
+
+    /// <summary>
     /// DataGrid configurations (<c>sprk_gridconfiguration</c>). Wraps
     /// <c>scripts/seed-reconciliation-gridconfig.ps1</c>. See task 004
     /// §4b row 10 for the drift-resolution rationale.
     /// </summary>
     public const string DataGrid = "data-grid";
+
+    /// <summary>
+    /// The ontology worklist row (<c>sprk_gridconfiguration</c> <c>...5010</c>, ISS-050) the BFF Signal read route needs.
+    /// Seeded by <see cref="DataverseWebApiWorklistConfigSeeder"/> from <c>config/worklist.gridconfiguration.json</c>:
+    /// create, update on drift, read back (the port of <c>scripts/Apply-WorklistGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string Worklist = "worklist";
 
     /// <summary>
     /// System workspace layouts (<c>sprk_workspacelayout</c>, <c>sprk_issystem=true</c>).

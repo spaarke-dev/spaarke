@@ -11,6 +11,8 @@ using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Api.Insights;
+using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
 using Sprk.Bff.Api.Api.Platform;
 using Sprk.Bff.Api.Api.Records;
@@ -240,6 +242,9 @@ public static class EndpointMappingExtensions
         app.MapDecisionCommitEndpoints();
         // Ontology platform R1 task 038: the worklist's Signal read route (core-record check and Do-lane scope as the caller).
         app.MapSignalReadEndpoints();
+        // spaarkeai-mcp-bff-api-r1 task 020 (FR-01, ADR-010): POST /mcp/legal-operations, the stateless MCP endpoint (v1 maps this one area).
+        // UNCONDITIONAL (bff-extensions.md §F.1): AddMcpModule registers the SDK services in both states; Mcp:Enabled false answers 503.
+        app.MapMcpEndpoints();
         // Ontology platform R1 task 104 (D-22): the Ontology admin capability probe (shows the tab; never authorizes a write).
         app.MapOntologyAdminEndpoints();
         // MapWorkAssignmentEndpoints() REMOVED 2026-10-03 — unified-access-control-r2 task 166 (sweep finding S-76,
@@ -256,6 +261,8 @@ public static class EndpointMappingExtensions
         app.MapChildRecordEndpoints();
         // Ontology task 071 (D-111): a person records how a budget inquiry turned out (write as the caller, record-level filter).
         app.MapInquiryEndpoints();
+        // spaarke-intake-pipeline-r1 task 017: the intake approval's claim (approve/reject are Decide-lane plan actions).
+        app.MapIntakeApprovalEndpoints();
         app.MapScorecardCalculatorEndpoints();
 
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled") &&
@@ -509,6 +516,14 @@ public static class EndpointMappingExtensions
         // Behind RequireAuthorization("SystemAdmin") per Q6 owner clarification.
         // Tasks 021 + 022 append their handlers to JobsEndpoints.cs in pre-reserved comment blocks.
         app.MapAdminJobsEndpoints();
+
+        // spaarke-intake-pipeline-r1 task 023 (FR-15) — intake runs and their dead-lettered messages.
+        // GET  /api/admin/intake/runs, /runs/{runId} — runs by stage and status; one run with its admin-attention text
+        // GET  /api/admin/intake/dlq                 — dead-lettered intake messages (jobs, engine request, engine completion queues)
+        // POST /api/admin/intake/dlq/redrive         — re-drive selected ones through DeadLetterQueueService (never a terminal run)
+        // Behind RequireAuthorization("SystemAdmin"), as the jobs group above. UNCONDITIONAL: IntakeRunStore and
+        // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
+        app.MapAdminIntakeRunsEndpoints();
 
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per

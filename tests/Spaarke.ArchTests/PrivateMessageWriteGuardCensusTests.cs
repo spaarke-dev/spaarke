@@ -91,10 +91,19 @@ public class PrivateMessageWriteGuardCensusTests
             "Create-only: reached through ReadMappingInputsAsync from DecideAsync and MapFieldsAsync, both inside the create decision; "
             + "it drops mapping rules from the columns of a NEW row and sends nothing.",
             "ADR-002 (the create service is the one owner of a new row's mapped columns)"),
+        new Listed(new Member(RecordCreationMapping, "IsCopyInvariantColumn"),
+            "A create-only predicate that writes nothing: asked through MayCopyWithoutCallerChecks by CheckMergedPayloadAsync, step 5 "
+            + "of CreateAsync, to keep the caller's checks on a BFF-owned column of a NEW row (task 064).",
+            "ADR-002 (the create service is the one owner of a new row's mapped columns)"),
         new Listed(new Member("src/server/api/Sprk.Bff.Api/Services/Ai/DocumentProfileOutputMapper.cs", "BuildFields"),
             "Not a communication: it asks the rule for ExternalDocumentNarrowing.DocumentTable (sprk_document) only, and builds "
             + "document profile fields.",
             "ADR-013 (AI output is mapped onto the document by the BFF); ADR-002"),
+        new Listed(new Member("src/server/api/Sprk.Bff.Api/Api/FieldMappings/PushRuleSelection.cs", "TypedWriterTargetRefusal"),
+            "A predicate that writes nothing: the push's rule selection (PushRuleSelection.Select) asks it per rule to leave out a "
+            + "rule whose target only its typed writers write (DI-053). The push's writer asks the guard per child row.",
+            "ADR-002 (one server-side owner per invariant: a typed-writer column is never a mapping target)",
+            CoveredBy: new Member(FieldMappingEndpoints, "ApplyMappingsToChildRecordsAsync")),
         new Listed(new Member(FieldMappingEndpoints, "PushMayWrite"),
             "A predicate that writes nothing: the push preview (FieldMappingPushFamily Plan / PreviewAsync) lists what the push may "
             + "write. The push's writer asks the guard per child row.",

@@ -52,7 +52,9 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
 
     // Summary status values (Dataverse OptionSet)
-    private const int SummaryStatusPending = 100000001;
+    // Pending is internal: OfficeProfileQueue writes it when it queues a Generate Profile request (task 137, #1090), so
+    // the value has one definition.
+    internal const int SummaryStatusPending = 100000001;
     private const int SummaryStatusCompleted = 100000002;
     private const int SummaryStatusFailed = 100000004;
     private const int SummaryStatusNotSupported = 100000005;
@@ -62,7 +64,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     /// </summary>
     /// <remarks>
     /// Retained as the public name-based contract for backward compatibility with callers
-    /// (<c>ProfileSummaryWorker</c>, <c>ProfileSummaryJobHandler</c>, <c>AppOnlyDocumentAnalysisJobHandler</c>)
+    /// (<c>ProfileSummaryWorker</c>, <c>AppOnlyDocumentAnalysisJobHandler</c>)
     /// during the FR-03 deprecation window. Internal playbook resolution routes through
     /// <see cref="IConsumerRoutingService.ResolveAsync"/> with
     /// <see cref="ConsumerTypes.DocumentProfile"/> (FR-P3-01).

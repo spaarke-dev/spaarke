@@ -346,6 +346,37 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         seams.Registry.CallCount.Should().Be(0, "registry PATCH never runs on failure");
     }
 
+    // ---------- ISS-035: a later success clears the earlier failure ----------
+
+    [Fact]
+    public async Task ISS035_FailedThenResumedAndSucceeded_ClearsItsMarkerAndLeavesFailedHandlers()
+    {
+        // First pass: extended validation fails -> the failure marker is written and (as the dispatcher's outcome
+        // applier does) H13 is recorded in FailedHandlers.
+        var repo = new FakeRepository(BuildRun(), etag: "etag-iss035");
+        var handler = BuildHandler(repo, out _,
+            configureSeams: s => s.Validator = FakeValidator.Failure(new[] { "bff-healthz" }, "500 from /healthz"));
+        var failed = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+        failed.Should().BeOfType<HandlerResult.Failure>();
+        var run = repo.LastWrittenRun!;
+        run.MarkPhaseFailed("H13", RunStatus.Failed, "[h13-extended-validation-failed] 500");
+        var markerKey = run.GateStates.Single(g => g.Value.Status == GateState.Pending && g.Value.FailureOfHandler == "H13").Key;
+
+        // Second pass (operator fixed it and resumed): everything is green now.
+        var resumedRepo = new FakeRepository(run, etag: "etag-iss035-2");
+        var resumed = BuildHandler(resumedRepo, out _);
+        var result = await resumed.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var final = resumedRepo.LastWrittenRun!;
+        final.Status.Should().Be(RunStatus.Completed);
+        final.FailedHandlers.Should().NotContain("H13", "H13 succeeded, so it is no longer a failed handler");
+        final.GateStates[markerKey].Status.Should().Be(GateState.Cleared);
+        final.GateStates[markerKey].VerifierHandler.Should().Be("system:handler-succeeded");
+        final.GateStates[markerKey].VerifiedAt.Should().NotBeNull();
+        final.GateStates.Values.Should().NotContain(g => g.Status == GateState.Pending, "nothing is owed on a Completed run");
+    }
+
     // ---------- AC-4 extended validate script infra fault ----------
 
     [Fact]
@@ -1058,6 +1089,86 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.CustomerMailboxInconclusive);
     }
 
+    // ---------- AC-40..43 (ISS-050, #3379): the ontology worklist row gates Ready ----------
+
+    [Fact]
+    public async Task AC40_WorklistPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var worklist = new FakeWorklistVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-40");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.Worklist = worklist);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        worklist.Requests.Should().ContainSingle().Which.Should().Be(new WorklistConfigurationRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.WorklistConfigurationVerified].Status.Should().Be(GateState.Verified);
+    }
+
+    [Fact]
+    public async Task AC41_WorklistFailed_Quarantines_AndNeverReachesReady()
+    {
+        var worklist = new FakeWorklistVerifier { Outcome = new WorklistConfigurationOutcome.Failed("the worklist row is ABSENT") };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-41");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = worklist);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-WorklistGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Resume H12b", "a resume never runs a completed H12b again");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC42_WorklistInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var worklist = new FakeWorklistVerifier { Outcome = new WorklistConfigurationOutcome.Inconclusive("GET returned 503") };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-42");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = worklist);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC43_WorklistCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-43");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = new ThrowingWorklistVerifier());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    private sealed class FakeWorklistVerifier : IWorklistConfigurationVerifier
+    {
+        public WorklistConfigurationOutcome Outcome { get; set; } = new WorklistConfigurationOutcome.Passed("ok");
+        public List<WorklistConfigurationRequest> Requests { get; } = new();
+
+        public Task<WorklistConfigurationOutcome> VerifyAsync(WorklistConfigurationRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class ThrowingWorklistVerifier : IWorklistConfigurationVerifier
+    {
+        public Task<WorklistConfigurationOutcome> VerifyAsync(WorklistConfigurationRequest request, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("boom");
+    }
+
     private readonly FakeMailboxVerifier _mailboxVerifier = new();
 
     private sealed class FakeMailboxVerifier : ICustomerMailboxVerifier
@@ -1089,6 +1200,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public ICostEnvelopeChecker Cost { get; set; } = FakeCostChecker.WithinBudget();
         public IRegistrySetupStatusUpdater Registry { get; set; } = FakeRegistryUpdater.Success();
         public ICustomerMailboxVerifier Mailbox { get; set; } = new FakeMailboxVerifier();   // task 263 — Passed by default
+        public IWorklistConfigurationVerifier Worklist { get; set; } = new FakeWorklistVerifier();   // ISS-050 — Passed by default
 
         public FakeValidator ValidatorFake => (FakeValidator)Validator;
         public FakeTrapVerifier TrapsFake => (FakeTrapVerifier)Traps;
@@ -1144,7 +1256,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, Options.Create(options),
+            registryClient, seams.Mailbox, seams.Worklist, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 

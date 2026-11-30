@@ -54,6 +54,24 @@ export interface IComposerAttachmentSource {
 }
 
 /**
+ * What `onUploadLocalAttachment` returns: the `sprk_document` it created for a locally picked file.
+ *
+ * `discard` (optional) deletes THAT document again, through the host's existing document delete. The composer calls it
+ * only for a document this composer instance uploaded and that no email can reference: the file was removed from the
+ * draft, the user discarded the email (or cancelled after a send that provably sent nothing), or the upload finished
+ * after the composer was gone, so its id never reached anyone. It is never called after a successful send, nor after a
+ * failed send that may have gone out (no response, 5xx, 2xx without an id): a sent email's attachment row would be
+ * silently unlinked, not refused. A document picked from existing records never has one. A host whose upload returns no
+ * `discard` keeps today's behaviour (the document stays).
+ */
+export interface IUploadedLocalAttachment {
+  documentId: string;
+  driveItemId?: string;
+  linkUrl?: string;
+  discard?: () => Promise<void>;
+}
+
+/**
  * A single attachment tracked by engine state, regardless of source.
  *
  * `documentId` (a `sprk_document` GUID) is what `sendCommunication()`'s
@@ -103,6 +121,13 @@ export interface IAttachmentItem {
    * to the `sprk_document`). Absent → the "link" toggle is not offered for the item.
    */
   linkUrl?: string;
+  /**
+   * Set only on a local file THIS composer (or the compose-only step that restored it) uploaded: deletes that one
+   * `sprk_document` row again (task 220, #2813; from `IUploadedLocalAttachment.discard`). Picked and host-passed
+   * documents never have it. Called only through `uploadDiscard.ts` (never after a send that carried it may have gone
+   * out). Not sent and not persisted.
+   */
+  discard?: () => Promise<void>;
 }
 
 /**
@@ -232,6 +257,24 @@ export interface IRecipient {
   entityType?: 'contact' | 'systemuser';
 }
 
+/**
+ * One advanced-lookup pick that could not be turned into a recipient: the record's display name and a short,
+ * user-facing reason ("the record could not be read ...", "it has no email address on file").
+ */
+export interface IRecipientLookupSkip {
+  /** The picked record's display name (a generic label when the picker gave none). */
+  name: string;
+  /** Why it was not added, as a clause that follows "Could not add {name}: ". */
+  reason: string;
+}
+
+/**
+ * What `onLookupRecipients` may return: the recipients to append, optionally carrying `skipped` - the picks that
+ * could not be resolved. It IS an `IRecipient[]`, so a host that declares the narrower `Promise<IRecipient[] | null>`
+ * still compiles; only the composer reads `skipped` and shows it, instead of dropping a pick silently.
+ */
+export type IRecipientLookupResult = IRecipient[] & { skipped?: IRecipientLookupSkip[] };
+
 // ---------------------------------------------------------------------------
 // Validation contract (design §5.8)
 // ---------------------------------------------------------------------------
@@ -351,7 +394,14 @@ export type EmailComposerAction =
   | { type: 'SET_MODE'; mode: EmailComposerMode; patch?: Partial<EmailComposerState> }
   | { type: 'ADD_ATTACHMENT'; item: IAttachmentItem }
   | { type: 'REMOVE_ATTACHMENT'; id: string }
-  | { type: 'RESOLVE_ATTACHMENT_DOCUMENT'; id: string; documentId: string; driveItemId?: string; linkUrl?: string }
+  | {
+      type: 'RESOLVE_ATTACHMENT_DOCUMENT';
+      id: string;
+      documentId: string;
+      driveItemId?: string;
+      linkUrl?: string;
+      discard?: () => Promise<void>;
+    }
   | { type: 'TOGGLE_ATTACHMENT_SELECTED'; id: string }
   | { type: 'TOGGLE_ATTACHMENT_LINK'; id: string }
   | { type: 'ADD_ASSOCIATION'; association: ICommunicationAssociation }
@@ -491,8 +541,12 @@ export interface IEmailComposerProps {
    * can opt into inserting a body link to the doc alongside (or instead of)
    * attaching the bytes (owner UAT 2026-07-30, item 9b). Omit it to offer
    * Attach only.
+   *
+   * An optional `discard` lets the composer remove the document again when the
+   * email is not sent (see {@link IUploadedLocalAttachment}). Omit it and the
+   * uploaded document is left in place, as before.
    */
-  onUploadLocalAttachment?: (file: File) => Promise<{ documentId: string; driveItemId?: string; linkUrl?: string }>;
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
   /**
    * Resolve the body link for a governed `sprk_document` the author toggled **Link** on. Called AT SEND
    * for every such attachment that has a `documentId`; the returned URL REPLACES the attachment's
@@ -517,7 +571,7 @@ export interface IEmailComposerProps {
    * and resolves the picked record(s) to email address(es). Additive to the typeahead — the
    * user can still type. Returns the recipients to append (or empty/null if cancelled).
    */
-  onLookupRecipients?: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipient[] | null>;
+  onLookupRecipients?: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipient[] | IRecipientLookupResult | null>;
 
   /**
    * Record-lookup targets for the attachments "look up a record" tool (owner UAT round 5).
@@ -703,6 +757,12 @@ export interface IEmailComposerHandle {
   send(): Promise<{ communicationId: string }>;
   saveDraft(): Promise<{ communicationId: string }>;
   getState(): EmailComposerState;
+  /**
+   * The user asked to close (a host's own close control, e.g. `SendEmailDialog`'s ×). Same path as the composer's
+   * Cancel: a draft with typed content asks "Discard this email?" first; on discard (or when there is nothing to lose)
+   * the documents this composer uploaded are removed (see `IUploadedLocalAttachment.discard`) and `onCancel` runs.
+   */
+  requestCancel(): void;
 }
 
 /** Ref type alias used by wrapper components (task 021). */

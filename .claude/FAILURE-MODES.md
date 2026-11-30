@@ -62,6 +62,8 @@ The distinction matters because the fix is different. Anti-patterns require *unl
 - [G-23: A narrowed Exchange role entry refuses `-ErrorAction` — and the module calls it a "server side error"](#g-23-a-narrowed-exchange-role-entry-refuses--erroraction--and-the-module-calls-it-a-server-side-error)
 - [G-24: A full test run on a shared machine reports load failures as defects](#g-24-a-full-test-run-on-a-shared-machine-reports-load-failures-as-defects)
 - [G-25: Sub-agent worktrees pile up in the main checkout and hang sessions opened there](#g-25-sub-agent-worktrees-pile-up-in-the-main-checkout-and-hang-sessions-opened-there)
+- [G-26: Tool-call children outlive their call and spin for days](#g-26-tool-call-children-outlive-their-call-and-spin-for-days)
+- [G-27: A stopped test host stays in memory, and a long BFF test leg slows down as it goes](#g-27-a-stopped-test-host-stays-in-memory-and-a-long-bff-test-leg-slows-down-as-it-goes)
 
 ---
 
@@ -275,7 +277,7 @@ Existing uppercase chunks in dev were intentionally left as-is per owner decisio
 
 **Classification**: Gotcha (Azure platform constraint; not obvious unless you've hit it)
 
-**What happened**: The `privilege_group_ids` field was supposed to be deployed from `infrastructure/ai-search/spaarke-knowledge-index-v2.json:228` (which correctly declares `filterable: true, retrievable: true`), but the deploy script [`scripts/ai-search/Deploy-IndexSchemas.ps1:42`](../../scripts/ai-search/Deploy-IndexSchemas.ps1) targeted the **wrong index name** (`spaarke-knowledge-index` vs the actually-used `-v2`), so the schema file was never applied. When a 400 error surfaced for null writes, the field was added manually via the Azure Portal UI to unblock the immediate problem — and Portal defaults landed `filterable: false`. Subsequent attempts to change it via REST API returned: *"Existing field 'privilege_group_ids' cannot be modified."*
+**What happened**: The `privilege_group_ids` field was supposed to be deployed from `infrastructure/ai-search/spaarke-knowledge-index-v2.json:228` (which correctly declares `filterable: true, retrievable: true`), but the deploy script `scripts/ai-search/Deploy-IndexSchemas.ps1:42` targeted the **wrong index name** (`spaarke-knowledge-index` vs the actually-used `-v2`), so the schema file was never applied. When a 400 error surfaced for null writes, the field was added manually via the Azure Portal UI to unblock the immediate problem — and Portal defaults landed `filterable: false`. Subsequent attempts to change it via REST API returned: *"Existing field 'privilege_group_ids' cannot be modified."*
 
 **Root cause**:
 1. **Azure AI Search field properties are largely immutable post-creation.** `filterable`, `searchable`, `sortable`, `facetable`, and `analyzer` cannot be changed after a field is first created. Only the field-level `retrievable` flag and a few collection-level settings (synonym maps, scoring profiles) are mutable.
@@ -1190,7 +1192,7 @@ Cross-session concurrency is not enforceable by settings; it stays a practice.
 
 > **Added 2026-10-15** by `spaarkeai-word-add-in-r1` (nightly quality alert #1906). **Class**: test-environment artifact mistaken for a timing or product defect.
 
-**What happens.** Fluent v9's focus manager (tabster) hides everything outside an open modal by setting `aria-hidden="true"`. In jsdom its modalizer is sometimes not active when the surface takes focus. This happens most often for the first dialog opened in a test file, and on a timer for nested dialogs. The `DialogSurface` itself then ends up `aria-hidden`. Testing Library's role queries (`getByRole`, `findByRole`, `within(...).getByRole`) skip `aria-hidden` subtrees by default, so they report "Unable to find an accessible element with the role ..." for an element that is in the DOM and clickable. Waiting longer never helps. The failure can look like a flake, because which query loses the race varies from run to run. In #1906 it accounted for three of seven red packages: `DecisionWizard`, `ReconciliationWorkspace` and `PinnedMemoryListWidget`. One of them had already been "fixed" with a 4000 ms wait.
+**What happens.** Fluent v9's focus manager (tabster) hides everything outside an open modal by setting `aria-hidden="true"`. In jsdom its modalizer is sometimes not active when the surface takes focus. This happens most often for the first dialog opened in a test file, and on a timer for nested dialogs. The `DialogSurface` itself then ends up `aria-hidden`. Testing Library's role queries (`getByRole`, `findByRole`, `within(...).getByRole`) skip `aria-hidden` subtrees by default, so they report "Unable to find an accessible element with the role ..." for an element that is in the DOM and clickable. Waiting longer never helps. The failure can look like a flake, because which query loses the race varies from run to run. In #1906 it accounted for three of seven red packages: `DecisionWizard`, `ReconciliationWorkspace` and `PinnedMemoryListWidget`. One of them had already been "fixed" with a 4000 ms wait. "Only the first dialog in a file" is not a safe assumption: on 2026-11-25 the same file's second dialog ("Save changes") lost the race, so cover every role query inside a dialog, not only the first (helper: `dialogButton` in `PinnedMemoryListWidget.test.tsx`).
 
 **Not a product bug.** Checked in a real browser on 2026-10-15 (Communication Reconciliation modal in dev). The page root and the backdrop carry `aria-hidden="true"`, as a modal should arrange. The surface (`role="dialog" aria-modal="true"`) does not, so screen readers can read it.
 
@@ -1289,6 +1291,46 @@ Never call a run green or red from a loaded full run alone.
 - Call PowerShell scripts that take `[string[]]` with `-Command "& script -Path @('a','b')"` or in-process, never `pwsh -File script -Path a,b`: `-File` binds the one string `"a,b"`, and every path is refused as missing.
 
 **Enforced by:** `scripts/worktree/Clean-AgentWorktrees.ps1`, with controls in `tests/scripts/Clean-AgentWorktrees.Tests.ps1` (CI `agent-guard-tests`), run by `/devops-project-archive` Step 5.5. Prose for the VS Code exclusion, because `.vscode/settings.json` is per machine and not in git.
+
+---
+
+### G-26: Tool-call children outlive their call and spin for days
+
+> **Added 2026-11-26** after a machine-wide slowdown. **Class**: shared mutable state between parallel sessions (CPU).
+
+**What happens.** The Bash and PowerShell tools time out and move on, but a child the command started can keep running, often after its parent has exited. Nobody notices until every command on the machine is slow and test suites fail with mass `TaskCanceledException` HTTP timeouts (CPU starvation, not code; see G-24). Occurrences:
+- 2026-10-13: two `python -` processes spun a core each for 2–3 days (G-22).
+- 2026-11-26: `python -` stuck in three sessions plus an ontology script, about 410,000 CPU-seconds since 11/23. The same sweep found a `pwsh -Command` whose bash `$d` sat inside single quotes and never expanded (spun 4 h), an `until grep …; do sleep 5; done` poll on output that never matched (12 h), a `cat >` waiting on stdin (38 h), five orphaned dotnet-format BuildHosts, an Azurite emulator holding port 10002 (68 h) and `tail -f /dev/null` keep-alives (17–29 h). A full BFF run then took 3 h 41 m with 654 failures.
+
+Which process is safe to stop is not obvious: several sessions share the machine, a detached test shard of an active session looks exactly like a leftover, and the shared Roslyn build server (`VBCSCompiler`) legitimately uses several cores for hours.
+
+**Rule.**
+- Do not feed a program its script on stdin from Bash (`python - <<EOF`); write the file and run it. Bound every poll loop, or use Monitor. Do not put bash `$vars` inside a single-quoted `pwsh -Command`. Prefer the PowerShell tool on Windows.
+- When the machine is slow, run `python scripts/quality/runaway-processes.py`. It names each flagged process's session (via its `claude.exe --resume=<id>` ancestor, or a session path on a child's command line) or, for an orphan, the session or worktree its command lines point to. A process under a live session is at most `check`, because the session may be waiting on it; a session counts as active while its transcript, subagent transcripts or background-task output change. A tree holding a deploy, `git`, a build server, an MCP server or a `claude.exe` is never offered as stoppable.
+- Stop a process only on the user's yes, with `python scripts/quality/runaway-processes.py kill <pid>`. It scans again first, stops only a tree that is still safe-to-stop, likely-leaked or idle-leftover (`check` and `busy` need `--force`), names every PID it stops instead of using `taskkill /T`, and never stops a Claude session or the caller's own shell. Stop the build server with `dotnet build-server shutdown` when no build is running, never by PID.
+
+**Enforced by:** detection, not prevention: `scripts/quality/runaway-processes.py`, run at every session start by the `SessionStart` (`startup|resume`) hook, which shows the last scan and starts a new one in the background when the last is over 10 minutes old; and, between sessions, by an optional per-user scheduled task (`scripts/quality/Register-RunawayScan.ps1`) that runs `runaway-processes.py notify` every 15 minutes and shows one Windows notification per new spinning tree. The notifications appear as "Spaarke runaway processes", the Start-menu shortcut the script installs. Windows drops a notification silently when that shortcut is missing or notifications are turned off, so each run checks both; while either is the case it holds the notification and the banner says so. Controls in `scripts/quality/tests/test_runaway_processes.py` (CI `agent-guard-tests`). The `python3` case is also refused up front by `guard-python3-stub.py` (G-22). The other leak shapes are prose for now: a PreToolUse guard for them is a follow-up.
+
+---
+
+### G-27: A stopped test host stays in memory, and a long BFF test leg slows down as it goes
+
+> **Added 2026-11-29** (quality alerts #2060, #2067). **Class**: resource held past its owner's lifetime.
+
+**What happens.** A test process that starts and stops many `WebApplicationFactory` hosts keeps every stopped host when anything still running references it. Each one held about 18 MB; over 60 hosts the heap after a full GC grew from 300 MB to 1.3 GB and GC pause from under 1 s to 14 s, and the office-scope legs crept up to their 20-minute cap. Four things held them:
+- the user-secrets file watcher. Test hosts run as Development; where the machine has the API's user-secrets folder, `secrets.json` gets its own file provider, which the host never disposes. CI runners have no such folder;
+- the rate-limiting middleware's replenish timer (the middleware never disposes its limiter);
+- `IHttpClientFactory` handler expiry timers (2 minutes, factory not disposable);
+- console logger factories built at startup and never disposed. A thread keeps the async context it started in, and during host building that context points at the host.
+
+A test can also leave a host undisposed itself. Office save tests built their host as `new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(...)` and disposed only the derived factory. The fixture's Service Bus stub then read `Services` on the outer factory, which started the outer factory's own host. Nothing disposed it, and OpenTelemetry's process-wide meter listener kept it. Through its list of derived factories, it also kept the derived host. Those tests left 190 hosts and a 1.7 GB heap behind. The stub also wrote the worker's "processed" mark into the wrong host's cache.
+
+**Rule.**
+- In API code, dispose anything that starts a thread or timer when you are done with it (`using var loggers = LoggerFactory.Create(...)`). Do not start one during startup that you never stop.
+- Inside a fixture's host configuration (mock callbacks, service factories), never read the factory's own `Services`. Take what you need from the `IServiceProvider` of the host being built. A test may be using a derived factory whose host is a different one.
+- The test-side releases for the framework holders live in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`. To find a new holder, record the stopped host's `IServiceProvider` in a `WeakReference`, collect, and walk from static fields to it. Also compare thread names (`GetThreadDescription`) before and after.
+
+**Enforced by:** `TestHostReleaseTests.A_stopped_host_is_collected`, which fails when a holder on the `CustomWebAppFactory` + `GET /ping` path comes back; holders on other paths are not seen. `OfficeVersionSaveFactoryTests` covers the derived Office save host: the mark lands in the host that saved, and the stopped host is collected. Must-fire checks confirm that the rate limiter and every configuration file provider were released. The release reaches only `Sprk.Bff.Api.Tests` (and `Mcp.Conformance.Host`); other test assemblies get only the API fixes.
 
 ---
 

@@ -111,7 +111,8 @@ describe('CreateInvoiceWizard — correctionInvoiceId', () => {
     const server = makeServer();
     const t = mount(server);
     expect(screen.getByText('Reading the invoice')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Submit corrected invoice' })).toBeInTheDocument();
+    // ISS-061: embedded, the wizard draws no title bar (the platform dialog has one); the wizard root is still named by its title.
+    expect(await screen.findByLabelText('Submit corrected invoice')).toBeInTheDocument();
     // No Record step and no firm step; the record and the firm are the invoice's own.
     expect(screen.queryByRole('radiogroup', { name: 'Records' })).not.toBeInTheDocument();
     await toDetails(t.container);
@@ -152,7 +153,8 @@ describe('CreateInvoiceWizard — correctionInvoiceId', () => {
     });
     expect(server.calls.filter(c => c.method === 'POST')).toHaveLength(1);
     await act(async () => answer(reply(202, { submissionId: SUBMISSION_ID, trackingNumber: 'INV-9.2' })));
-    expect(await screen.findByText('Invoice received')).toBeInTheDocument();
+    // iss048: the result heading follows the polled status; this server answers Accepted within the act.
+    expect(await screen.findByText('Invoice accepted')).toBeInTheDocument();
     expect(server.calls.filter(c => c.method === 'POST')).toHaveLength(1);
   });
 
@@ -214,7 +216,7 @@ describe('CreateInvoiceWizard — correctionInvoiceId', () => {
     );
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: /try again/i }));
-    expect(await screen.findByRole('heading', { name: 'Submit corrected invoice' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Submit corrected invoice')).toBeInTheDocument();
     expect(flaky.calls.filter(c => c.url.includes('correction-prefill'))).toHaveLength(2);
   });
 
@@ -234,7 +236,7 @@ describe('CreateInvoiceWizard — correctionInvoiceId', () => {
   it('must-not-fire: without correctionInvoiceId nothing is read from the prefill route and the title is the new-invoice title', async () => {
     const server = makeServer();
     mount(server, { correctionInvoiceId: undefined });
-    expect(await screen.findByRole('heading', { name: 'Create New Invoice' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Create New Invoice')).toBeInTheDocument();
     expect(server.calls.some(c => c.url.includes('correction-prefill'))).toBe(false);
   });
 });

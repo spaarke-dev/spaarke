@@ -10,6 +10,7 @@
 // Doubles are module boundaries only (ADR-038 §4): the REAL job, relocator and resolver over task 148's and task 166's worlds.
 
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Documents;
@@ -249,6 +250,116 @@ public class RefilePassRoundOneTests
         results[4].Refile.GetProperty("carried").GetInt32().Should().Be(0);
         results[5].Success.Should().BeTrue("dropped: no longer carried");
         results[5].Refile.GetProperty("retriedRows").GetInt32().Should().Be(0);
+    }
+
+    // ── #3390: a document the container resolver REFUSES as undecidable data (the 409 container_ancestor_unresolved /
+    //    container_ancestor_ambiguous) is named and counted, never moved, and does not fail the run on its own. A failed
+    //    read (the 503 form) and any other fault still fail it. ──
+
+    private static readonly Guid FiledUnder = Id(0x3390);
+    private static readonly Guid AboveIt = Id(0x3391);
+    private static readonly Guid SecureProject = Id(0x3392);
+    private const string SecureProjectContainer = "b!secure-project-own-container";
+
+    /// <summary>
+    /// A document filed under a non-secure work assignment that is filed regarding a matter (<see cref="AboveIt"/>); for
+    /// <c>ambiguous</c>, regarding the secure matter AND a secure project instead (two different secure roots).
+    /// </summary>
+    private static (World Pointer, SecureChildShareWorld Job, Guid Document) FiledUnderAWorkAssignment(bool ambiguous = false)
+    {
+        var pointer = R.Env();
+        var document = Id(0x3393);
+        var row = R.Doc(document, matter: null, T.CustomerA1Container);
+        row["sprk_workassignment"] = new EntityReference("sprk_workassignment", FiledUnder);
+        pointer.Rows[("sprk_document", document)] = row;
+        var assignment = new Entity("sprk_workassignment", FiledUnder)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", ambiguous ? T.SecureMatter : AboveIt),
+        };
+        if (ambiguous)
+        {
+            assignment["sprk_regardingproject"] = new EntityReference("sprk_project", SecureProject);
+            pointer.SecureClaims[SecureProjectContainer] = ("sprk_project", SecureProject);
+            pointer.Rows[("sprk_project", SecureProject)] = new Entity("sprk_project", SecureProject)
+            {
+                ["sprk_issecure"] = true,
+                ["sprk_containerid"] = SecureProjectContainer,
+                ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA),
+            };
+        }
+
+        pointer.Rows[("sprk_workassignment", FiledUnder)] = assignment;
+        return (pointer, R.JobWorld((document, T.CustomerA1Container, false)), document);
+    }
+
+    /// <summary>Dataverse's "does not exist" fault (ObjectDoesNotExist), as a read of a deleted row answers.</summary>
+    private static Exception RowDoesNotExist() => new System.ServiceModel.FaultException<OrganizationServiceFault>(
+        new OrganizationServiceFault { ErrorCode = -2147220969 }, new System.ServiceModel.FaultReason("does not exist"));
+
+    [Theory(DisplayName = "#3390 must fire: a document the resolver refuses as undecidable (409) is named in one warning, not moved, and the run succeeds")]
+    [InlineData(false, "container_ancestor_unresolved")]
+    [InlineData(true, "container_ancestor_ambiguous")]
+    public async Task ADocumentTheResolverRefusesAsUndecidable_IsNamed_NotMoved_AndDoesNotFailTheRun(bool ambiguous, string code)
+    {
+        var (pointer, job, document) = FiledUnderAWorkAssignment(ambiguous);
+        if (!ambiguous)
+            pointer.RetrieveFault = (table, _) => table == "sprk_matter" ? RowDoesNotExist() : null; // the matter was deleted
+        var log = new Sprk.Bff.Api.Tests.Services.Communication.CapturingLogger<SecureChildReconciliationJob>();
+        var harness = new R.JobHarness(job, new T.Rig(pointer), logger: log);
+
+        var (result, refile, _) = await harness.RunAsync();
+
+        result.Success.Should().BeTrue("an undecidable document is the data's state, not a fault of the run: {0}", result.ErrorMessage);
+        refile.GetProperty("undecidable").GetInt32().Should().Be(1);
+        refile.GetProperty("undecidableRefused").GetInt32().Should().Be(1);
+        var named = refile.GetProperty("undecidableRefusedDocuments").EnumerateArray().Should().ContainSingle().Subject;
+        named.GetProperty("id").GetGuid().Should().Be(document);
+        named.GetProperty("code").GetString().Should().Be(code);
+        refile.GetProperty("moved").GetInt32().Should().Be(0);
+        refile.GetProperty("wouldMove").GetInt32().Should().Be(0);
+        refile.GetProperty("carried").GetInt32().Should().Be(1, "still carried, as every undecidable row is (B6)");
+        pointer.Updates.Should().BeEmpty("nothing is written or relocated for an undecidable document");
+
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(document.ToString())
+                                                && e.Message.Contains(code), "one named line per document per run");
+        log.Entries.Should().NotContain(e => e.Exception != null, "a refusal is a verdict, not a logged exception");
+        log.Entries.Should().ContainSingle(e => e.Message.Contains("[SECURE-CHILD-RECONCILE] heartbeat"))
+            .Which.Message.Should().Contain("undecidable=1").And.Contain("undecidableRefused=1");
+    }
+
+    [Theory(DisplayName = "#3390 must not fire: a failed read (503 container_ancestor_unresolved) or any other fault still fails the run")]
+    [InlineData("sprk_matter")]          // the row above the work assignment could not be READ: the 503 form
+    [InlineData("sprk_workassignment")]  // the document's own record could not be read: a raw fault
+    public async Task AnUndecidedDocumentThatIsAFault_StillFailsTheRun(string faultingTable)
+    {
+        var (pointer, job, document) = FiledUnderAWorkAssignment();
+        pointer.Rows[("sprk_matter", AboveIt)] = new Entity("sprk_matter", AboveIt)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+        };
+        pointer.RetrieveFault = (table, _) => table == faultingTable ? new TimeoutException("Dataverse timed out") : null;
+        if (faultingTable == "sprk_matter")
+        {
+            // The arrange is the 503 form the resolver's callers retry, not the 409 verdict.
+            var act = async () => await new T.Rig(pointer).Resolver.ResolveForRecordAsync("sprk_workassignment", FiledUnder);
+            var refusal = (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>()).Which;
+            refusal.Code.Should().Be("container_ancestor_unresolved");
+            refusal.StatusCode.Should().Be(503);
+        }
+
+        var harness = new R.JobHarness(job, new T.Rig(pointer));
+
+        var (result, refile, _) = await harness.RunAsync();
+
+        result.Success.Should().BeFalse("a read fault is unfinished work, never the data's verdict");
+        refile.GetProperty("undecidable").GetInt32().Should().Be(1);
+        refile.GetProperty("undecidableRefused").GetInt32().Should().Be(0);
+        refile.GetProperty("moved").GetInt32().Should().Be(0);
+        R.Ids(refile, "undecidableDocuments").Should().Equal(document);
+        pointer.Updates.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "B6: past the carry's limit the watermark is held (watermarkHeld), at the limit it moves")]

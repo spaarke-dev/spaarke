@@ -218,7 +218,7 @@ Invoice classification, field extraction, and financial aggregation.
 
 **Endpoints**:
 ```
-/api/finance/invoice-review/confirm       Confirm + enqueue extraction
+/api/finance/invoice-review/confirm       Confirm + submit as an invoice (202; the job creates the invoice)
 /api/finance/invoice-review/reject        Reject as non-invoice
 /api/finance/invoices/search              Semantic invoice search
 /api/finance/matters/{matterId}/summary   Financial summary per matter
@@ -273,12 +273,9 @@ All async work runs through Azure Service Bus with a single `ServiceBusJobProces
 | `AppOnlyDocumentAnalysisJobHandler` | Background analysis (app-only auth) | API enqueue |
 | `AttachmentClassificationJobHandler` | Attachment type classification | Upload completion |
 | `BulkRagIndexingJobHandler` | Batch embedding generation | Admin trigger |
-| `DocumentProcessingJobHandler` | Chunking, extraction, indexing | Upload completion |
-| `EmailAnalysisJobHandler` | Email content analysis | Email save |
 | `IncomingCommunicationJobHandler` | Inbound email processing | Webhook |
 | `InvoiceSubmissionProcessingJobHandler` | Invoice read, evaluation and persistence | Finance confirm (via the submission) |
 | `InvoiceIndexingJobHandler` | Invoice → AI Search | Post-extraction |
-| `ProfileSummaryJobHandler` | Matter profile aggregation | Scheduled |
 | `RagIndexingJobHandler` | Single document indexing | Knowledge source upload |
 | `SpendSnapshotGenerationJobHandler` | Financial snapshot generation | Scheduled |
 

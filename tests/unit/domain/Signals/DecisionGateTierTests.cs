@@ -67,8 +67,9 @@ public class DecisionGateTierTests
     [Fact]
     public void OnlyTheInquiryAndTheReminderLeaveTheItemOpen_AndOnlyTheMessagesSend()
     {
-        // D-119: the inquiry is an intermediate step; D-128 Q18: so is the Do-lane reminder. Everything else resolves when taken.
-        DecisionActionCatalog.All.Where(a => !a.ResolvesSignal).Select(a => a.Code).Should().Equal("send-budget-inquiry", "send-reminder");
+        // D-119: the inquiry is an intermediate step; D-128 Q18: so is the Do-lane reminder; task 016: complete-triage leaves its item
+        // for the re-evaluation to close ConditionCleared (never Acted). Everything else resolves when taken.
+        DecisionActionCatalog.All.Where(a => !a.ResolvesSignal).Select(a => a.Code).Should().Equal("send-budget-inquiry", "complete-triage", "send-reminder");
         DecisionActionCatalog.All.Where(a => a.SendsMessage).Select(a => a.Code)
             .Should().BeEquivalentTo("send-budget-inquiry", "send-reminder", "send-email");
     }

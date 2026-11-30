@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -12,6 +13,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Signals.Actions;
 
@@ -50,10 +52,15 @@ public enum WorklistSet
     ClosedEarlier,
 
     /// <summary>
-    /// Task 045 (D-47): the Decision Record tab. Every Signal a person resolved through a Decision Record whose record the caller
-    /// can read, within <see cref="SignalReadService.DecidedWindowDays"/> days, newest first on the client. Membership is the
-    /// configuration's <c>closedEarlier</c> query with its window widened and a "has a Decision Record" condition; an item whose
-    /// record the caller cannot read is absent.
+    /// Task 045 (D-47), read record first since task 226 (D-231, #2015): the Decision Record tab. Every Decision Record the ontology
+    /// writer created (<see cref="WriterCreatedRecord"/>) and the caller's own read returns, decided within
+    /// <see cref="SignalReadService.DecidedWindowDays"/> days (<c>sprk_decidedon</c>), newest first on the client. A record that resolved
+    /// Signals is listed once under each of them the caller's worklist read admits (the configuration's <c>closedEarlier</c> query, narrowed
+    /// to those Signals, under every rule of the other sets), so each review of a Signal reviewed twice is its own row; a record none of
+    /// whose Signals is admitted is absent. An email-gate record (it resolves none) is in its group's <see cref="WorklistGroup.Records"/>,
+    /// and so, since task 235 (D-234), is a Record Procedure, invoice-level billing (D-236: not a line decision) or assign-firm record that
+    /// resolved none, under its core record only;
+    /// any other record that resolved no Signal is not listed.
     /// </summary>
     Decided,
 }
@@ -89,7 +96,19 @@ public sealed record WorklistResponse(string Set, IReadOnlyList<WorklistLaneGrou
 public sealed record WorklistLaneGroups(string Lane, IReadOnlyList<WorklistGroup> Groups);
 
 /// <summary>A core record's items (D-34/D-36), or the caller's "Not filed" items (D-35) when <see cref="Core"/> is null.</summary>
-public sealed record WorklistGroup(WorklistCoreRecord? Core, bool NotFiled, IReadOnlyList<WorklistItemRow> Items);
+/// <param name="Records">Task 226 (D-231): <see cref="WorklistSet.Decided"/> only. The email-gate Decision Records in this group (D-139:
+/// they resolve no Signal), each listed with its summary and no Open: there is no Work Item behind it to reopen. Read AS THE CALLER, only
+/// when the caller's own read returns the communication the record was made on, and kept by the record's own core-record stamp (the
+/// caller's read of the core returns it); with no core record, in a Not filed group. Task 235 (D-234): also the Record Procedure,
+/// invoice-level billing (D-236: never a line decision) and assign-firm Decision Records that resolved no Signal, read AS THE CALLER only
+/// when the caller's own read returns their core record, kept by the same core-record rule, and never in a Not filed group. Carried
+/// without its steps or follow-ons.
+/// Null, and not serialized, in every other set and when the group has none.</param>
+public sealed record WorklistGroup(
+    WorklistCoreRecord? Core,
+    bool NotFiled,
+    IReadOnlyList<WorklistItemRow> Items,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorklistDecisionRecord>? Records = null);
 
 /// <summary>The catalog-driven identity of a core record (task 051's <c>WorklistCore</c>). No field is type-specific (D-36).</summary>
 public sealed record WorklistCoreRecord(string RecordType, Guid RecordId, string? TypeLabel, string? Name, string? Number);
@@ -113,7 +132,12 @@ public sealed record WorklistCoreRecord(string RecordType, Guid RecordId, string
 /// <param name="SubjectRecordId">Do lane only: the subject's id, with <see cref="SubjectRecordType"/>. Null on a Decide-lane row.</param>
 /// <param name="Decision">Closed today, Closed earlier and Decided sets only (task 045, #1959 item 2): the Decision Record that closed
 /// the item, read AS THE CALLER. Null when the item was closed by the system (no record), or when the caller cannot read the record
-/// (omitted, never withheld by name).</param>
+/// (omitted, never withheld by name). In the Decided set (task 226, D-231) the set is read record-first: an item comes back once per
+/// record that resolved it, each row carrying its own record, so an item reviewed twice is two rows.</param>
+/// <param name="InvoiceReview">Task 174 (D-207): set only on a billing item, an item whose subject is an invoice or an invoice line, so
+/// the Console can open Invoice Review on the right invoice (billing decisions are made there, never through the commit route).
+/// Null on every other item, and on a billing item whose invoice cannot be named (the caller cannot read the line, the line has no
+/// invoice, or the read of the lines faulted): never an <c>invoiceId</c> that is not known.</param>
 public sealed record WorklistItemRow(
     Guid SignalId,
     string Lane,
@@ -133,7 +157,22 @@ public sealed record WorklistItemRow(
     string? Sentence = null,
     string? SubjectRecordType = null,
     Guid? SubjectRecordId = null,
-    WorklistDecisionRecord? Decision = null);
+    WorklistDecisionRecord? Decision = null,
+    WorklistInvoiceReview? InvoiceReview = null);
+
+/// <summary>Task 174 (D-207): the invoice a billing Work Item is decided on. <paramref name="LineId"/> is the subject when it is an
+/// invoice line (its <paramref name="InvoiceId"/> is the line's parent invoice), and null when the subject is the invoice itself.</summary>
+public sealed record WorklistInvoiceReview(Guid InvoiceId, Guid? LineId);
+
+/// <summary>D-42's item rank keys: severity rank (Critical 0, unknown 3), the subject's high-priority flag, and when the Signal was first
+/// detected. They order items within a group and, through the group's best item, the groups.</summary>
+public readonly record struct RankKey(int SeverityRank, bool HighPriority, DateTimeOffset? FirstDetected);
+
+/// <summary>What <see cref="SignalReadService"/> knows about a returned Signal that <see cref="WorklistItemRow"/> deliberately does not carry
+/// (the Console's REST response gains no member, task 015): the rank keys the Decide-lane page's cursor orders by, and what its privilege flag
+/// is derived from (FR-04 as amended 2026-11-08, task 018: <see cref="WorkItemPrivilege.SourcesOf"/> over the subject and the STORED evidence;
+/// the page reads the classification once, <see cref="WorkItemPrivilege.FlaggedAsync{TKey}"/>).</summary>
+public sealed record WorklistItemExtras(RankKey Rank, WorkItemPrivilegeSources Privilege);
 
 /// <summary>
 /// The Signal read route's service (task 038). Every row-visibility question is asked AS THE CALLER through
@@ -196,7 +235,20 @@ public sealed class SignalReadService
     /// <summary>Witness ids per batched caller read (task 151, D-142: In lists of at most 200 ids).</summary>
     internal const int WitnessIdChunk = 200;
 
+    /// <summary>
+    /// Ontology task 222 (D): the most Dataverse requests one read has in flight at once. Its independent reads (the caller and the
+    /// configuration, the saved fetches, the per-type and per-chunk core and subject reads, the witness chunks, the pair check, the
+    /// policy columns) share one per-read <see cref="DataverseConcurrencyGate"/> of this many permits. Small and fixed: Dataverse's
+    /// service protection allows about 52 concurrent requests per user, and the caller may have other requests in flight.
+    /// </summary>
+    internal const int DefaultMaxConcurrentReads = 4;
+
+    /// <summary>The permits of each read's gate (<see cref="DefaultMaxConcurrentReads"/>). Settable by tests only: 1 sends one request
+    /// at a time, as before task 222.</summary>
+    internal int MaxConcurrentReads { get; set; } = DefaultMaxConcurrentReads;
+
     internal const string SignalEntitySet = "sprk_signals";
+
     internal const string HighPriorityColumn = "sprk_highpriority";
 
     /// <summary><c>sprk_todo.sprk_notes</c>: it carries the inquiry hint of an inquiry-outcome To Do (task 071, task 154).</summary>
@@ -307,34 +359,96 @@ public sealed class SignalReadService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>The caller's visible Signals in <paramref name="set"/>, grouped and ordered.</summary>
-    public async Task<SignalReadResult> ReadAsync(WorklistSet set, ClaimsPrincipal? user, CancellationToken ct)
+    /// <summary>
+    /// The caller's visible Signals in <paramref name="set"/>, grouped and ordered. When <paramref name="extras"/> is given it is also
+    /// filled with, for each returned Signal, what the row type does not carry (<see cref="WorklistItemExtras"/>: the D-42 rank keys and
+    /// the privilege sources, task 018), for the slim Decide-lane page (spaarkeai-mcp-bff-api-r1 task 015). The pipeline, the read rules and the
+    /// returned <see cref="WorklistResponse"/> are the same whether or not it is given. One method, not an overload pair: the task 167
+    /// authorization guard credits a route only when every overload reaches the caller's Dataverse client in its own body.
+    /// <para><b>One Work Item (ontology task 222, B).</b> When <paramref name="onlySignalId"/> is given, each of the set's saved fetches
+    /// is narrowed to that Signal (<see cref="NarrowedToSignal"/>) and everything else is unchanged: the same caller read, the same rules,
+    /// the same shaping. A Signal the set shows comes back as the one row the set has for it, identical; a Signal any rule hides, or that
+    /// does not exist, comes back as the empty response (no detail tells the two apart). The id is never logged.</para>
+    /// <para><b>Concurrency (task 222, D).</b> Independent reads run at the same time through one per-read gate of
+    /// <see cref="MaxConcurrentReads"/> permits; their answers are merged, and their failures judged, in the order the steps ran one after
+    /// another before, so the response, and which failure answers, are as before. Every started read is awaited before this returns.</para>
+    /// </summary>
+    public async Task<SignalReadResult> ReadAsync(
+        WorklistSet set, ClaimsPrincipal? user, CancellationToken ct, IDictionary<Guid, WorklistItemExtras>? extras = null,
+        Guid? onlySignalId = null)
     {
+        var gate = new DataverseConcurrencyGate(MaxConcurrentReads);
+
+        // (3) The configuration (task 050's row) is read app-only and needs nothing from the caller, so it is read beside (1) + (2).
+        var fetchesRead = gate.RunAsync(c => ReadFetchesAsync(set, c), ct);
+
         // (1) + (2) Who the caller is and their linked contact: the inputs of the Do-lane "mine" rule.
-        var caller = await ResolveMineCallerAsync(_user, _identity, _logger, ct).ConfigureAwait(false);
+        MineCaller caller;
+        try
+        {
+            caller = await gate.RunAsync(c => ResolveMineCallerAsync(_user, _identity, _logger, c), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            await SettledAsync(fetchesRead).ConfigureAwait(false);
+            throw;
+        }
+
         if (caller.Failure is { } callerFailure)
         {
+            await SettledAsync(fetchesRead).ConfigureAwait(false);
             return callerFailure;
         }
 
         var callerId = caller.CallerId;
         var contactId = caller.ContactId;
 
+        // Reads started ahead of their step (6b, 11): each is awaited at its step, and always before this method returns.
+        var started = new List<Task>();
         try
         {
-            // (3) The configuration (task 050's row): which FetchXML runs for this set.
-            var fetches = await ReadFetchesAsync(set, ct).ConfigureAwait(false);
+            var fetches = await fetchesRead.ConfigureAwait(false);
             if (fetches is null)
             {
                 return SignalReadResult.Unavailable("configuration_invalid");
             }
 
-            // (4) The Signals, AS THE CALLER. Dataverse trims by the Signal's own business unit and shares first.
+            if (onlySignalId is { } only)
+            {
+                fetches = [.. fetches.Select(f => NarrowedToSignal(f, only))];
+            }
+
+            // (3b) Task 226 (D-231, #2015): the Decided set is read RECORD FIRST. The caller's own read of the writer's Decision Records
+            // that resolved Signals, decided in the window, names the Signals read at (4): exactly those the records resolved, through the
+            // configuration's query narrowed to them, so every rule below still decides whether each Signal is shown. No record, no Signal
+            // query. The gate records are read beside them (their own bound, only those whose email the caller reads), and so are the
+            // Record Procedure, invoice-level billing and assign-firm records (task 235, D-234, D-236: a bound per kind and core table,
+            // only those whose core record the caller reads; not for a one-Work-Item read, which lists none of them); all are admitted
+            // at (10b).
+            DecidedRecords? decided = null;
+            if (set == WorklistSet.Decided)
+            {
+                decided = await ReadDecidedRecordsAsync(gate, withSignalLess: onlySignalId is null, ct).ConfigureAwait(false);
+                if (decided.Outcome is { } decidedFailure)
+                {
+                    return decidedFailure;
+                }
+
+                var template = fetches.Single();
+                fetches = [.. decided.Records.SelectMany(r => r.SignalIds).Distinct()
+                    .Where(id => onlySignalId is null || id == onlySignalId)
+                    .Chunk(IdChunk).Select(chunk => NarrowedToSignals(template, chunk))];
+            }
+
+            // (4) The Signals, AS THE CALLER. Dataverse trims by the Signal's own business unit and shares first. The saved fetches are
+            // read at the same time; their pages are taken in the configuration's order, and the first fetch that failed answers.
+            var pages = fetches.Select(f => gate.RunAsync(c => FetchAllAsCallerAsync(f, c), ct)).ToList();
+            await SettledAsync(pages).ConfigureAwait(false);
             var rows = new List<SignalRow>();
             var seen = new HashSet<Guid>();
-            foreach (var fetch in fetches)
+            foreach (var pageRead in pages)
             {
-                var page = await FetchAllAsCallerAsync(fetch, ct).ConfigureAwait(false);
+                var page = await pageRead.ConfigureAwait(false);
                 if (page.Outcome is { } failure)
                 {
                     return failure;
@@ -351,21 +465,35 @@ public sealed class SignalReadService
 
             if (rows.Count == 0)
             {
-                return Ok(set, []);
+                // Task 226: a Decided answer can still list the records that resolved no Signal (10b).
+                var recordsOnly = await ListUnbackedRecordsAsync(decided, onlySignalId, gate, ct).ConfigureAwait(false);
+                if (recordsOnly.Outcome is { } recordsOnlyFailure)
+                {
+                    return recordsOnlyFailure;
+                }
+
+                return recordsOnly.Listed.Count == 0
+                    ? Ok(set, [])
+                    : Ok(set, Shape(set, [], new Dictionary<(Guid, Guid), (string?, string?)>(), new Dictionary<Guid, CatalogRow>(),
+                        new Dictionary<Guid, WorklistDecisionRecord>(), recordsOnly.Listed));
             }
 
+            // (6b) reads only the rows, so it runs beside (5) and (6); it is judged after (6), as before.
+            var pairChecked = gate.RunAsync(c => NoCoreRowsWithAStoredPairAsync(rows, c), ct);
+            started.Add(pairChecked);
+
             // (5) The record-type catalog rows the page names (core and subject types), one app-only query.
-            var catalog = await ReadCatalogAsync(rows, ct).ConfigureAwait(false);
+            var catalog = await gate.RunAsync(c => ReadCatalogAsync(rows, c), ct).ConfigureAwait(false);
 
             // (6) Core-record access: one caller read per core type per chunk. Unreadable, malformed or non-core: dropped.
-            var cores = await ReadReadableCoresAsync(rows, catalog, ct).ConfigureAwait(false);
+            var cores = await ReadReadableCoresAsync(rows, catalog, gate, ct).ConfigureAwait(false);
             if (cores.Outcome is { } coreFailure)
             {
                 return coreFailure;
             }
 
             // (6b) The no-core rows the caller's read returned are confirmed by the BFF's own batched read of the pair. A fault is 503.
-            var pairCheck = await NoCoreRowsWithAStoredPairAsync(rows, ct).ConfigureAwait(false);
+            var pairCheck = await pairChecked.ConfigureAwait(false);
             if (pairCheck.Outcome is { } pairFailure)
             {
                 return pairFailure;
@@ -401,7 +529,7 @@ public sealed class SignalReadService
 
             // (7) Do lane: the caller's own work only (also proves the caller reads the subject). Also the subject flag and,
             // for the closed sets, the assignee whose day decides "today".
-            var subjects = await ReadSubjectsAsync(candidates, catalog, callerId, contactId, ct).ConfigureAwait(false);
+            var subjects = await ReadSubjectsAsync(candidates, catalog, callerId, contactId, gate, ct).ConfigureAwait(false);
             if (subjects.Outcome is { } subjectFailure)
             {
                 return subjectFailure;
@@ -438,20 +566,42 @@ public sealed class SignalReadService
             // and sender only when the caller's own read returns its witness AND the witness is in the Signal's own known secure family.
             // D-176 (task 157): a billing Duplicate's earlier-invoice references are taken from the STORED evidence first, because (9)
             // removes the text of every line whose ref is not a witness, which is every billing line.
+            // (11), started here: for every set but Decided the policy ids of the returned rows are fixed from here on (steps 9 to 10 change
+            // no row's policy and drop none), so the BFF's policy read runs beside them. Applied, and its fault judged, at (11), as before.
+            var admitted = visible;
+            Task<Dictionary<Guid, PolicyColumns>?>? policyRead = null;
+            if (set != WorklistSet.Decided)
+            {
+                policyRead = gate.RunAsync(c => ReadPolicyColumnsAsync(admitted, user, c), ct);
+                started.Add(policyRead);
+            }
+
+            // (9a) Task 174 (D-207): the parent invoice of every invoice-line subject, read ONCE as the caller. The Duplicate rule below
+            // (D-176, the same read of the same lines) and the invoiceReview member (12) both use it, so a response never reads it twice.
+            // It reads only the subjects, which (9) does not change, so it runs beside (9).
+            var lineInvoicesRead = gate.RunAsync(c => ReadLineInvoicesAsync(admitted, catalog, c), ct);
+            started.Add(lineInvoicesRead);
+
             var duplicates = DuplicateQuotesOf(visible);
-            visible = await ApplyWitnessRuleAsync(visible, ct).ConfigureAwait(false);
+            visible = await ApplyWitnessRuleAsync(visible, gate, ct).ConfigureAwait(false);
+            var lineInvoices = await lineInvoicesRead.ConfigureAwait(false);
 
             // (9b) D-176 (task 157): a Duplicate keeps its earlier-invoice detail only when the caller's own read returns that invoice;
             // otherwise it is shaped as ebilling withholds it at write time. Runs after (9); both rules must keep.
             if (duplicates.Count > 0)
             {
-                visible = await ApplyDuplicateRuleAsync(visible, duplicates, catalog, ct).ConfigureAwait(false);
+                visible = await ApplyDuplicateRuleAsync(visible, duplicates, catalog, lineInvoices, ct).ConfigureAwait(false);
             }
 
             // (10) Task 045 (#1959 item 2, D-47): the Decision Record of each closed item, read AS THE CALLER. A record the caller
-            // cannot read is omitted; in the Decided set an item without a readable record is not listed at all.
+            // cannot read is omitted. Task 226: the Decided set already holds its records (3b); each is listed once under every one of its
+            // Signals that (4) to (9b) kept, so a Signal reviewed twice is two rows, and a record none of whose Signals was kept is not listed.
             var decisions = new Dictionary<Guid, WorklistDecisionRecord>();
-            if (set is WorklistSet.ClosedToday or WorklistSet.ClosedEarlier or WorklistSet.Decided)
+            if (decided is not null)
+            {
+                visible = ListedUnderTheirSignals(visible, decided);
+            }
+            else if (set is WorklistSet.ClosedToday or WorklistSet.ClosedEarlier)
             {
                 var records = await ReadDecisionRecordsAsync(visible.Select(v => v.Row.DecisionRecordId), ct).ConfigureAwait(false);
                 if (records.Outcome is { } recordFailure)
@@ -466,21 +616,44 @@ public sealed class SignalReadService
                         decisions[v.Row.SignalId] = found;
                     }
                 }
-
-                if (set == WorklistSet.Decided)
-                {
-                    visible = [.. visible.Where(v => decisions.ContainsKey(v.Row.SignalId))];
-                }
             }
 
             // (11) D-185 (task 163, #2285): the policy short name, work type and severity of the rows that are returned, read as the
             // BFF. A read fault is caught below as "fault" (503): severity ranks the list, so rows are never returned without it.
-            visible = await ApplyPolicyColumnsAsync(visible, user, ct).ConfigureAwait(false);
+            var policies = policyRead is null
+                ? await ReadPolicyColumnsAsync(visible, user, ct).ConfigureAwait(false)
+                : await policyRead.ConfigureAwait(false);
+            visible = WithPolicyColumns(visible, policies);
+
+            // (12) Task 174 (D-207): the invoice each billing item is decided on, one batched read for the lines' parent invoices.
+            // Never fails the response: a fault leaves the lines without the member.
+            visible = ApplyInvoiceReview(visible, catalog, lineInvoices);
+
+            // (10b) Task 226 (D-231): the Decided set's records with no Signal (email-gate records; task 235, D-234: Record Procedure,
+            // billing and assign-firm records), each kept only when the caller's own read returns its core record (or, for a gate record
+            // with none, by the communication read that returned it). Listed with no Open.
+            var unbacked = await ListUnbackedRecordsAsync(decided, onlySignalId, gate, ct).ConfigureAwait(false);
+            if (unbacked.Outcome is { } unbackedFailure)
+            {
+                return unbackedFailure;
+            }
 
             _logger.LogInformation(
                 "Signal read: set {Set}, {Read} Signals read as the caller, {Visible} returned.", set, rows.Count, visible.Count);
 
-            return Ok(set, Shape(set, visible, cores.Readable, catalog, decisions));
+            if (extras is not null)
+            {
+                // Task 018 (FR-04): the privilege sources from the subject and the evidence AS STORED (steps 9 and 9b reshape the returned
+                // lines; a reference they drop must still count). No read here: the page reads the classification once, for its own items.
+                var stored = rows.ToDictionary(r => r.SignalId, r => r.EvidenceRefs);
+                foreach (var v in visible)
+                {
+                    extras[v.Row.SignalId] = new WorklistItemExtras(
+                        RankOf(v), WorkItemPrivilege.SourcesOf(SubjectTable(v.Row, catalog), v.Row.SubjectId, stored.GetValueOrDefault(v.Row.SignalId)));
+                }
+            }
+
+            return Ok(set, Shape(set, visible, cores.Readable, catalog, decisions, unbacked.Listed));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -488,6 +661,60 @@ public sealed class SignalReadService
             _logger.LogError("Signal read: faulted ({ExceptionType}); unavailable.", ex.GetType().Name);
             return SignalReadResult.Unavailable("fault");
         }
+        finally
+        {
+            // No read outlives the answer: a step that answered early (a failure, or an empty list) still waits for the reads it started.
+            await SettledAsync(started).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Task 222 (D): waits until every one of <paramref name="reads"/> has finished, whatever it answered. It never throws: the caller
+    /// then awaits each read again, in the order the steps used to run one after another, so the first failure the serial read would
+    /// have met (an exception, rethrown as it was, or a failure outcome) is the one that answers.
+    /// </summary>
+    private static async Task SettledAsync(IEnumerable<Task> reads)
+    {
+        try
+        {
+            await Task.WhenAll(reads).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Judged by the caller, read by read, in serial order.
+        }
+    }
+
+    private static Task SettledAsync(Task read) => SettledAsync([read]);
+
+    /// <summary>
+    /// Task 222 (B): <paramref name="fetchXml"/> narrowed to one Signal. The root entity's top-level filters and the condition
+    /// <c>sprk_signalid eq <paramref name="signalId"/></c> are wrapped in ONE <c>&lt;filter type="and"&gt;</c>, so the id can only narrow
+    /// the configuration's own predicate, never widen it (whatever type its filters have). Attributes, link-entities and orders are untouched.
+    /// </summary>
+    internal static string NarrowedToSignal(string fetchXml, Guid signalId) =>
+        Narrowed(fetchXml, new XElement("condition", new XAttribute("attribute", "sprk_signalid"), new XAttribute("operator", "eq"),
+            new XAttribute("value", signalId.ToString("D"))));
+
+    /// <summary>
+    /// Task 226 (D-231): <paramref name="fetchXml"/> narrowed to <paramref name="signalIds"/> (at most <see cref="IdChunk"/>), the same way as
+    /// <see cref="NarrowedToSignal"/>: the condition <c>sprk_signalid in (…)</c> and the configuration's own filters in ONE
+    /// <c>&lt;filter type="and"&gt;</c>, so the ids only narrow.
+    /// </summary>
+    internal static string NarrowedToSignals(string fetchXml, IReadOnlyCollection<Guid> signalIds) =>
+        Narrowed(fetchXml, new XElement("condition", new XAttribute("attribute", "sprk_signalid"), new XAttribute("operator", "in"),
+            signalIds.Select(id => new XElement("value", id.ToString("D")))));
+
+    private static string Narrowed(string fetchXml, XElement condition)
+    {
+        var doc = XDocument.Parse(fetchXml);
+        var entity = doc.Root!.Element("entity")!;
+        var filters = entity.Elements("filter").ToList();
+        filters.ForEach(f => f.Remove());
+        var narrowed = new XElement("filter", new XAttribute("type", "and"), condition, filters);
+        var lastAttribute = entity.Elements("attribute").LastOrDefault();
+        if (lastAttribute is null) entity.AddFirst(narrowed); else lastAttribute.AddAfterSelf(narrowed);
+        return doc.ToString(SaveOptions.DisableFormatting);
     }
 
     private static SignalReadResult Ok(WorklistSet set, IReadOnlyList<WorklistLaneGroups> lanes) =>
@@ -582,6 +809,9 @@ public sealed class SignalReadService
                 {
                     WorklistSet.ClosedToday or WorklistSet.ClosedEarlier => WithDecisionRecordColumn(fetch),
                     WorklistSet.Decided => DecidedFetch(fetch),
+                    // Task 018 (FR-04): the privilege sources need the stored evidence; the live configuration already selects it, so this is a
+                    // no-op today and keeps a configuration edit from silently dropping the witness communications.
+                    WorklistSet.Lanes => WithColumn(fetch, "sprk_evidencerefs"),
                     _ => fetch,
                 });
             }
@@ -596,24 +826,34 @@ public sealed class SignalReadService
 
     /// <summary>The query with <c>sprk_decisionrecord</c> selected (a no-op when the configuration already selects it), so a closed
     /// item can be joined to its record whatever version of the configuration row is live (task 045).</summary>
-    private static string WithDecisionRecordColumn(string fetchXml)
+    private static string WithDecisionRecordColumn(string fetchXml) => WithColumn(fetchXml, "sprk_decisionrecord");
+
+    /// <summary>
+    /// The query with <paramref name="column"/> selected (a no-op when the configuration already selects it), whatever version of the
+    /// configuration row is live. Only a selected column is added: no filter, order or link changes, so membership and order are the
+    /// configuration's.
+    /// </summary>
+    private static string WithColumn(string fetchXml, string column)
     {
         var doc = XDocument.Parse(fetchXml);
         var entity = doc.Root!.Element("entity")!;
-        if (!entity.Elements("attribute").Any(a => a.Attribute("name")?.Value == "sprk_decisionrecord"))
+        if (!entity.Elements("attribute").Any(a => a.Attribute("name")?.Value == column))
         {
             var last = entity.Elements("attribute").LastOrDefault();
-            var column = new XElement("attribute", new XAttribute("name", "sprk_decisionrecord"));
-            if (last is null) entity.AddFirst(column); else last.AddAfterSelf(column);
+            var attribute = new XElement("attribute", new XAttribute("name", column));
+            if (last is null) entity.AddFirst(attribute); else last.AddAfterSelf(attribute);
         }
 
         return doc.ToString(SaveOptions.DisableFormatting);
     }
 
     /// <summary>
-    /// The <see cref="WorklistSet.Decided"/> query: the configuration's closedEarlier query with its resolved-on window replaced by
-    /// <see cref="DecidedWindowDays"/> days and a "has a Decision Record" condition added. Null when the query has no resolved-on
-    /// window to replace (a configuration this build does not understand fails closed, 503, rather than reading everything).
+    /// The <see cref="WorklistSet.Decided"/> query TEMPLATE: the configuration's closedEarlier query (its columns, its other conditions, its
+    /// order) without its resolved-on window and its status condition. Task 226 (D-231): the window is the Decision Record's own
+    /// <c>sprk_decidedon</c> (<see cref="DecidedRecordsFetch"/>), and a Signal is read because a record in that window resolved it, whatever
+    /// its status now (a Signal still Acknowledged after an inquiry has no resolved-on date at all). The template is never run as it is:
+    /// <see cref="ReadAsync"/> runs it only narrowed to the records' Signals (<see cref="NarrowedToSignals"/>). Null when the query has no
+    /// resolved-on window or status condition to take out (a configuration this build does not understand fails closed, 503).
     /// </summary>
     private static string? DecidedFetch(string closedEarlierFetch)
     {
@@ -626,15 +866,8 @@ public sealed class SignalReadService
             return null;
         }
 
-        // A review that leaves its Signal open (inquiry sent, reminder, follow-on only) writes a Decision Record and leaves the Signal
-        // Acknowledged: those records belong in the history too, so Acknowledged joins Resolved here (closedToday / closedEarlier unchanged).
-        status.SetAttributeValue("operator", "in");
-        status.SetAttributeValue("value", null);
-        status.Add(new XElement("value", "100000001"), new XElement("value", "100000002"));
-
-        window.SetAttributeValue("operator", "last-x-days");
-        window.SetAttributeValue("value", DecidedWindowDays.ToString(CultureInfo.InvariantCulture));
-        filter.Add(new XElement("condition", new XAttribute("attribute", "sprk_decisionrecord"), new XAttribute("operator", "not-null")));
+        window.Remove();
+        status.Remove();
         return doc.ToString(SaveOptions.DisableFormatting);
     }
 
@@ -766,19 +999,22 @@ public sealed class SignalReadService
     /// A caller who is external or unknown (<see cref="IsExternalOrUnknownCallerAsync"/>) gets no BFF enrichment and no query: they get only
     /// what their own read returned (the same blanks as the caller-run link gave), so the BFF read never shows them more than their own read did.
     /// </summary>
-    private async Task<List<VisibleRow>> ApplyPolicyColumnsAsync(List<VisibleRow> visible, ClaimsPrincipal? user, CancellationToken ct)
+    /// <remarks>Task 222 (D): read (<see cref="ReadPolicyColumnsAsync"/>) and applied (<see cref="WithPolicyColumns"/>) in two halves, so
+    /// the read can run beside steps (9) to (10); the rule is unchanged.</remarks>
+    private async Task<Dictionary<Guid, PolicyColumns>?> ReadPolicyColumnsAsync(
+        IReadOnlyList<VisibleRow> visible, ClaimsPrincipal? user, CancellationToken ct)
     {
         var ids = visible.Select(v => v.Row.PolicyId).Where(id => id is { } g && g != Guid.Empty).Select(id => id!.Value).Distinct().ToArray();
         if (ids.Length == 0)
         {
-            return visible;
+            return null;
         }
 
         // D-185 (uac-r2 condition): a caller who is external or unknown gets no enrichment and no sprk_policy query. Their rows keep what
         // the caller-run read carried (blank name and work type, severity unknown, ranked last), as when the link was caller-run.
         if (await IsExternalOrUnknownCallerAsync(_callerResolver, _systemUsers, user, _logger, ct).ConfigureAwait(false))
         {
-            return visible;
+            return null;
         }
 
         var found = new Dictionary<Guid, PolicyColumns>();
@@ -796,10 +1032,17 @@ public sealed class SignalReadService
             }
         }
 
-        return [.. visible.Select(v => v.Row.PolicyId is { } id && found.TryGetValue(id, out var p)
-            ? v with { Row = v.Row with { RuleShortName = p.ShortName, WorkType = p.WorkType, Severity = p.Severity } }
-            : v)];
+        return found;
     }
+
+    /// <summary>Each row whose policy <paramref name="found"/> names takes its three columns; every other row keeps what its Signal row
+    /// carried. Null <paramref name="found"/> (no policy ids, or an external or unknown caller): the rows unchanged.</summary>
+    private static List<VisibleRow> WithPolicyColumns(List<VisibleRow> visible, Dictionary<Guid, PolicyColumns>? found) =>
+        found is null
+            ? visible
+            : [.. visible.Select(v => v.Row.PolicyId is { } id && found.TryGetValue(id, out var p)
+                ? v with { Row = v.Row with { RuleShortName = p.ShortName, WorkType = p.WorkType, Severity = p.Severity } }
+                : v)];
 
     /// <summary>
     /// True when the caller is external or unknown: <c>ISystemUserIdentityResolver.IsExternalAsync</c> is true, the resolver cannot match
@@ -844,10 +1087,13 @@ public sealed class SignalReadService
     /// <summary>One <c>sprk_recordtype_ref</c> row: the table it names and the field names its catalog entry declares.</summary>
     internal sealed record CatalogRow(string LogicalName, string? Label, string? DisplayField, string? NumberField);
 
-    private async Task<Dictionary<Guid, CatalogRow>> ReadCatalogAsync(IReadOnlyList<SignalRow> rows, CancellationToken ct)
+    private Task<Dictionary<Guid, CatalogRow>> ReadCatalogAsync(IReadOnlyList<SignalRow> rows, CancellationToken ct) =>
+        ReadCatalogAsync(rows.SelectMany(r => new[] { r.CoreTypeId, r.SubjectTypeId }), ct);
+
+    /// <summary>The catalog rows of <paramref name="typeIds"/> (task 226: also the core types of the Decided set's records with no Signal).</summary>
+    private async Task<Dictionary<Guid, CatalogRow>> ReadCatalogAsync(IEnumerable<Guid?> typeIds, CancellationToken ct)
     {
-        var ids = rows.SelectMany(r => new[] { r.CoreTypeId, r.SubjectTypeId })
-            .Where(id => id is { } g && g != Guid.Empty).Select(id => id!.Value).Distinct().ToArray();
+        var ids = typeIds.Where(id => id is { } g && g != Guid.Empty).Select(id => id!.Value).Distinct().ToArray();
         var catalog = new Dictionary<Guid, CatalogRow>();
         if (ids.Length == 0)
         {
@@ -887,32 +1133,85 @@ public sealed class SignalReadService
 
     private sealed record CoreAccess(Dictionary<(Guid TypeId, Guid CoreId), (string? Name, string? Number)> Readable, SignalReadResult? Outcome);
 
+    /// <summary>
+    /// Task 222 (D): one table's batched caller reads, started together. <see cref="EntitySet"/> is read first (app-only metadata); each
+    /// chunk's read waits for it, then for a gate permit. Null <see cref="EntitySet"/>: the table is not read (a K2-dropped core type).
+    /// </summary>
+    private sealed record TableReads(Task<string>? EntitySet, IReadOnlyList<(Guid[] Chunk, Task<DataverseUserResponse> Read)> Chunks);
+
+    /// <summary>Task 222 (D): <paramref name="table"/>'s entity set name, then one caller read per chunk of <paramref name="ids"/>,
+    /// all started now through <paramref name="gate"/>. <paramref name="path"/> builds a chunk's request from the entity set name.</summary>
+    private TableReads StartTableReads(
+        string table, IEnumerable<Guid> ids, int chunkSize, Func<string, Guid[], string> path, DataverseConcurrencyGate gate, CancellationToken ct)
+    {
+        var entitySet = gate.RunAsync(c => _entities.GetEntitySetNameAsync(table, c), ct);
+        var chunks = ids.Chunk(chunkSize).Select(chunk => (chunk, ReadAfterAsync(entitySet, chunk))).ToList();
+        return new TableReads(entitySet, chunks);
+
+        async Task<DataverseUserResponse> ReadAfterAsync(Task<string> set, Guid[] chunk)
+        {
+            var name = await set.ConfigureAwait(false);
+            return await gate.RunAsync(c => _user.GetAsync(path(name, chunk), c), ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Every task <paramref name="reads"/> started (to settle them all before they are judged).</summary>
+    private static IEnumerable<Task> AllOf(IEnumerable<TableReads> reads) =>
+        reads.SelectMany(r => (r.EntitySet is null ? Enumerable.Empty<Task>() : new Task[] { r.EntitySet }).Concat(r.Chunks.Select(c => (Task)c.Read)));
+
+    private Task<CoreAccess> ReadReadableCoresAsync(
+        IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, DataverseConcurrencyGate gate, CancellationToken ct) =>
+        ReadReadableCoresAsync(
+            [.. rows.Where(r => r.CoreTypeId is not null && r.CoreId is not null).Select(r => (r.CoreTypeId!.Value, r.CoreId!.Value))],
+            catalog, gate, "Signals", ct);
+
+    /// <summary>The core records of <paramref name="pairs"/> (one per row that names them) the caller's own read returns, by
+    /// (type, id). <paramref name="what"/> names the rows in the log (task 226: "Decision Records" for the Decided set's records with no
+    /// Signal, which use the same rule).</summary>
     private async Task<CoreAccess> ReadReadableCoresAsync(
-        IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, CancellationToken ct)
+        IReadOnlyList<(Guid TypeId, Guid CoreId)> pairs, IReadOnlyDictionary<Guid, CatalogRow> catalog, DataverseConcurrencyGate gate,
+        string what, CancellationToken ct)
     {
         var readable = new Dictionary<(Guid, Guid), (string?, string?)>();
-        foreach (var byType in rows.Where(r => r.CoreTypeId is not null && r.CoreId is not null).GroupBy(r => r.CoreTypeId!.Value))
+
+        // Task 222 (D): every core type's reads start together; they are judged below in the serial order (type by first appearance,
+        // then chunk), so the dictionary, the logs and the failure that answers are those of the serial loop.
+        var types = new List<(Guid TypeId, int Count, CatalogRow? Type, string Pk, TableReads Reads)>();
+        foreach (var byType in pairs.GroupBy(p => p.TypeId))
         {
             if (!catalog.TryGetValue(byType.Key, out var type)
                 || !CoreAncestorResolver.CoreRecordEntities.Contains(type.LogicalName, StringComparer.OrdinalIgnoreCase))
             {
-                // K2 (as SignalCoreRecordAccess): a type that does not resolve, or is not one of uac-r2's core types, is a forged or
-                // stale pointer. The rows are dropped; the route is never a probe of an arbitrary table.
-                _logger.LogWarning("Signal read: {Count} Signals name a core record type that is not an access-control core type; dropped.",
-                    byType.Count());
+                types.Add((byType.Key, byType.Count(), null, string.Empty, new TableReads(null, [])));
                 continue;
             }
 
-            var entitySet = await _entities.GetEntitySetNameAsync(type.LogicalName, ct).ConfigureAwait(false);
             var pk = $"{type.LogicalName}id";
             var select = new List<string> { pk };
             if (type.DisplayField is { } d && d != pk) select.Add(d);
             if (type.NumberField is { } n && n != pk && !select.Contains(n)) select.Add(n);
+            var columns = string.Join(',', select);
+            types.Add((byType.Key, byType.Count(), type, pk, StartTableReads(
+                type.LogicalName, byType.Select(p => p.CoreId).Distinct(), IdChunk,
+                (entitySet, chunk) => $"{entitySet}?$select={columns}&$filter={InFilter(pk, chunk)}", gate, ct)));
+        }
 
-            foreach (var chunk in byType.Select(r => r.CoreId!.Value).Distinct().Chunk(IdChunk))
+        await SettledAsync(AllOf(types.Select(t => t.Reads))).ConfigureAwait(false);
+        foreach (var (typeId, count, type, pk, reads) in types)
+        {
+            if (type is null)
             {
-                var response = await _user.GetAsync(
-                    $"{entitySet}?$select={string.Join(',', select)}&$filter={InFilter(pk, chunk)}", ct).ConfigureAwait(false);
+                // K2 (as SignalCoreRecordAccess): a type that does not resolve, or is not one of uac-r2's core types, is a forged or
+                // stale pointer. The rows are dropped; the route is never a probe of an arbitrary table.
+                _logger.LogWarning("Signal read: {Count} {What} name a core record type that is not an access-control core type; dropped.",
+                    count, what);
+                continue;
+            }
+
+            await reads.EntitySet!.ConfigureAwait(false);
+            foreach (var (chunk, read) in reads.Chunks)
+            {
+                var response = await read.ConfigureAwait(false);
                 var result = ReadAccessRows(response, "core record");
                 if (result.Outcome is { } failure)
                 {
@@ -923,7 +1222,7 @@ public sealed class SignalReadService
                 {
                     if (TryReadGuid(core, pk, out var id) && chunk.Contains(id))
                     {
-                        readable[(byType.Key, id)] = (
+                        readable[(typeId, id)] = (
                             type.DisplayField is { } df ? ReadDisplay(core, df) : null,
                             type.NumberField is { } nf ? ReadDisplay(core, nf) : null);
                     }
@@ -1035,13 +1334,18 @@ public sealed class SignalReadService
     private sealed record SubjectReads(Dictionary<Guid, MineSubject> MineDo, Dictionary<Guid, MineSubject> Decide, SignalReadResult? Outcome);
 
     private async Task<SubjectReads> ReadSubjectsAsync(
-        IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, Guid callerId, Guid? contactId, CancellationToken ct)
+        IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, Guid callerId, Guid? contactId,
+        DataverseConcurrencyGate gate, CancellationToken ct)
     {
         var mine = new Dictionary<Guid, MineSubject>();
         var decide = new Dictionary<Guid, MineSubject>();
 
+        // Task 222 (D): every Do rule table's and every Decide table's reads start together; they are judged below in the serial order
+        // (the Do rules, then the Decide tables by first appearance; chunk by chunk), so the dictionaries, the logs and the failure that
+        // answers are those of the serial loop.
         // Do lane: per rule table, the subject ids typed to it, plus every untyped id (a GUID matches in its own table only).
         var doRows = rows.Where(r => r.Lane == DecisionLane.Do && r.SubjectId is not null).ToList();
+        var doReads = new List<(DoLaneMineRule Rule, TableReads Reads)>();
         foreach (var rule in DoLaneMineRules.Values)
         {
             var ids = doRows
@@ -1052,12 +1356,36 @@ public sealed class SignalReadService
                 continue;
             }
 
-            var entitySet = await _entities.GetEntitySetNameAsync(rule.Table, ct).ConfigureAwait(false);
+            doReads.Add((rule, StartTableReads(rule.Table, ids, IdChunk,
+                (entitySet, chunk) => MineSubjectQuery(rule, entitySet, chunk, callerId, contactId), gate, ct)));
+        }
+
+        // Decide lane: the flag and, for the closed sets' per-item day (D-25 as amended by D-129), the subject's individual (its
+        // Assigned To contact, OwnedChildWrite.ForPersonColumns). A subject the caller cannot read is simply not flagged and has no
+        // assignee (its day is UTC); the row stays (D-15 checks the core).
+        var decideReads = new List<(string Table, string? Person, TableReads Reads)>();
+        foreach (var byTable in rows.Where(r => r.Lane == DecisionLane.Decide && r.SubjectId is not null)
+                     .GroupBy(r => SubjectTable(r, catalog))
+                     .Where(g => g.Key is { } t && HighPriorityTables.Contains(t)))
+        {
+            var table = byTable.Key!;
+            var pk = $"{table}id";
+            var person = OwnedChildWrite.ForPersonColumns.TryGetValue(table, out var column)
+                && string.Equals(column.RelatedTable, "contact", StringComparison.Ordinal) ? column.Column : null;
+            var select = $"{pk},{HighPriorityColumn}" + (person is null ? string.Empty : $",_{person}_value");
+            decideReads.Add((table, person, StartTableReads(table, byTable.Select(r => r.SubjectId!.Value).Distinct(), IdChunk,
+                (entitySet, chunk) => $"{entitySet}?$select={select}&$filter={InFilter(pk, chunk)}", gate, ct)));
+        }
+
+        await SettledAsync(AllOf(doReads.Select(r => r.Reads).Concat(decideReads.Select(r => r.Reads)))).ConfigureAwait(false);
+
+        foreach (var (rule, reads) in doReads)
+        {
+            await reads.EntitySet!.ConfigureAwait(false);
             var pk = $"{rule.Table}id";
-            foreach (var chunk in ids.Chunk(IdChunk))
+            foreach (var (chunk, read) in reads.Chunks)
             {
-                var response = await _user.GetAsync(
-                    MineSubjectQuery(rule, entitySet, chunk, callerId, contactId), ct).ConfigureAwait(false);
+                var response = await read.ConfigureAwait(false);
                 var result = ReadAccessRows(response, "Do-lane subject");
                 if (result.Outcome is { } failure)
                 {
@@ -1077,23 +1405,13 @@ public sealed class SignalReadService
             }
         }
 
-        // Decide lane: the flag and, for the closed sets' per-item day (D-25 as amended by D-129), the subject's individual (its
-        // Assigned To contact, OwnedChildWrite.ForPersonColumns). A subject the caller cannot read is simply not flagged and has no
-        // assignee (its day is UTC); the row stays (D-15 checks the core).
-        foreach (var byTable in rows.Where(r => r.Lane == DecisionLane.Decide && r.SubjectId is not null)
-                     .GroupBy(r => SubjectTable(r, catalog))
-                     .Where(g => g.Key is { } t && HighPriorityTables.Contains(t)))
+        foreach (var (table, person, reads) in decideReads)
         {
-            var table = byTable.Key!;
-            var entitySet = await _entities.GetEntitySetNameAsync(table, ct).ConfigureAwait(false);
+            await reads.EntitySet!.ConfigureAwait(false);
             var pk = $"{table}id";
-            var person = OwnedChildWrite.ForPersonColumns.TryGetValue(table, out var column)
-                && string.Equals(column.RelatedTable, "contact", StringComparison.Ordinal) ? column.Column : null;
-            var select = $"{pk},{HighPriorityColumn}" + (person is null ? string.Empty : $",_{person}_value");
-            foreach (var chunk in byTable.Select(r => r.SubjectId!.Value).Distinct().Chunk(IdChunk))
+            foreach (var (chunk, read) in reads.Chunks)
             {
-                var response = await _user.GetAsync(
-                    $"{entitySet}?$select={select}&$filter={InFilter(pk, chunk)}", ct).ConfigureAwait(false);
+                var response = await read.ConfigureAwait(false);
                 var result = ReadAccessRows(response, "Decide-lane subject");
                 if (result.Outcome is { } failure)
                 {
@@ -1288,14 +1606,12 @@ public sealed class SignalReadService
             var fetch = new XElement("fetch",
                 new XElement("entity", new XAttribute("name", "sprk_decisionrecord"),
                     WorklistDecisionRecordReader.Columns.Select(c => new XElement("attribute", new XAttribute("name", c))),
-                    new XElement("link-entity", new XAttribute("name", "systemuser"), new XAttribute("from", "systemuserid"),
-                        new XAttribute("to", "sprk_confirmedby"), new XAttribute("link-type", "outer"), new XAttribute("alias", "by"),
-                        new XElement("attribute", new XAttribute("name", "fullname"))),
+                    ConfirmedByNameLink(),
                     new XElement("filter", new XAttribute("type", "and"),
                         new XElement("condition", new XAttribute("attribute", "sprk_decisionrecordid"), new XAttribute("operator", "in"),
                             chunk.Select(id => new XElement("value", id.ToString("D")))),
-                        new XElement("condition", new XAttribute("attribute", DecisionRecordWriter.CreatedByColumn), new XAttribute("operator", "eq"),
-                            new XAttribute("value", writerUserId.ToString("D"))))));
+                        // Task 223 (DI-144): the one rule, WriterCreatedRecord (createdby the writer AND createdonbehalfby empty).
+                        WriterCreatedRecord.FetchXmlFilter(writerUserId))));
 
             var response = await _user.GetAsync(
                 $"{DecisionRecordEntitySet}?fetchXml={Uri.EscapeDataString(fetch.ToString(SaveOptions.DisableFormatting))}", ct).ConfigureAwait(false);
@@ -1332,6 +1648,423 @@ public sealed class SignalReadService
         return new DecisionRecordReads(found, null);
     }
 
+    /// <summary>The outer link to the confirming user's name (<c>by.fullname</c>): the record's OWN <c>sprk_confirmedby</c>, never its
+    /// owner (D-129).</summary>
+    private static XElement ConfirmedByNameLink() =>
+        new("link-entity", new XAttribute("name", "systemuser"), new XAttribute("from", "systemuserid"),
+            new XAttribute("to", "sprk_confirmedby"), new XAttribute("link-type", "outer"), new XAttribute("alias", "by"),
+            new XElement("attribute", new XAttribute("name", "fullname")));
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // (3b, 10, 10b) the Decided set, record first (task 226, D-231, #2015)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The communication table: an email-gate record's subject (D-139), joined by <see cref="GateRecordsFetch"/>.</summary>
+    private const string GateSubjectTable = "sprk_communication";
+
+    /// <summary>
+    /// The <c>sprk_steps</c> LIKE pattern of a record that resolved no Signal: the envelope the writer serializes compactly
+    /// (<c>"resolvedSignalIds":[]</c>, pinned by the gate writer's tests). The pattern needs no escape (fix round 2): <c>_</c> is the one
+    /// <c>[</c>, and a lone <c>]</c> is literal in a Dataverse LIKE. Only the empty array has a single character between the key's colon
+    /// and a <c>]</c> (a listed id starts with a quote, then 36 characters). The record query asks for its negation (a record that resolved
+    /// Signals), the gate query for it.
+    /// </summary>
+    internal const string NoResolvedSignalsLike = "%\"resolvedSignalIds\":_]%";
+
+    /// <summary>The literal text <see cref="NoResolvedSignalsLike"/> matches in a stored envelope.</summary>
+    internal const string NoResolvedSignalsText = "\"resolvedSignalIds\":[]";
+
+    /// <summary>The columns of the gate record read: what the tab shows (no <c>sprk_steps</c>, <c>sprk_followons</c> or confirmer, which a
+    /// gate record has none of to show) and the core-record stamp (D-34/D-36).</summary>
+    internal static readonly string[] GateRecordColumns =
+        [.. WorklistDecisionRecordReader.Columns.Where(c => c is not ("sprk_steps" or "sprk_followons" or "sprk_confirmedby")),
+            "sprk_corerecordtype", "sprk_corerecordid"];
+
+    /// <summary>One record of the Decided set as the caller's read returned it.</summary>
+    /// <param name="SignalIds">The Signals it resolved (its <c>sprk_steps</c> <c>resolvedSignalIds</c>, as the writer stored them); empty for an
+    /// email-gate, Record Procedure, invoice-level billing or assign-firm record that resolved none. Never the Signal's own <c>sprk_decisionrecord</c> lookup, which a user can write and a later review overwrites.</param>
+    /// <param name="CoreTypeId">The record's core-record stamp type, with <paramref name="CoreId"/>; both null for a half pair or none.</param>
+    /// <param name="HasNoCore">Neither half of the stamp is present.</param>
+    private sealed record DecidedRecord(WorklistDecisionRecord Record, IReadOnlyList<Guid> SignalIds, Guid? CoreTypeId, Guid? CoreId, bool HasNoCore);
+
+    private sealed record DecidedRecords(List<DecidedRecord> Records, SignalReadResult? Outcome);
+
+    /// <summary>The window and authorship conditions both Decided reads share: decided in the last <see cref="DecidedWindowDays"/> days
+    /// (<c>sprk_decidedon</c>) and created by the ontology writer (<see cref="WriterCreatedRecord"/>).</summary>
+    private static IEnumerable<XElement> DecidedRecordConditions(Guid writerUserId) =>
+    [
+        new XElement("condition", new XAttribute("attribute", "sprk_decidedon"), new XAttribute("operator", "last-x-days"),
+            new XAttribute("value", DecidedWindowDays.ToString(CultureInfo.InvariantCulture))),
+        WriterCreatedRecord.FetchXmlFilter(writerUserId),
+    ];
+
+    private static IEnumerable<XElement> DecidedRecordOrder() =>
+    [
+        new XElement("order", new XAttribute("attribute", "sprk_decidedon"), new XAttribute("descending", "true")),
+        new XElement("order", new XAttribute("attribute", "sprk_decisionrecordid"), new XAttribute("descending", "false")),
+    ];
+
+    /// <summary>
+    /// The Decided set's record query (task 226, D-231): every <c>sprk_decisionrecord</c> the ontology writer created
+    /// (<see cref="WriterCreatedRecord"/>) decided in the last <see cref="DecidedWindowDays"/> days (<c>sprk_decidedon</c>) that resolved a
+    /// Signal (its <c>sprk_steps</c> does not list none), newest first, with the confirming user's name through the record's own
+    /// <c>sprk_confirmedby</c>. Gate records and the other records that resolved no Signal are not read here, so they never count toward
+    /// its <see cref="MaxPages"/> bound (fix round 1, F1).
+    /// </summary>
+    internal static string DecidedRecordsFetch(Guid writerUserId) =>
+        new XElement("fetch",
+            new XElement("entity", new XAttribute("name", "sprk_decisionrecord"),
+                WorklistDecisionRecordReader.Columns.Select(c => new XElement("attribute", new XAttribute("name", c))),
+                ConfirmedByNameLink(),
+                new XElement("filter", new XAttribute("type", "and"),
+                    DecidedRecordConditions(writerUserId),
+                    new XElement("condition", new XAttribute("attribute", "sprk_steps"), new XAttribute("operator", "not-like"),
+                        new XAttribute("value", NoResolvedSignalsLike))),
+                DecidedRecordOrder()))
+            .ToString(SaveOptions.DisableFormatting);
+
+    /// <summary>
+    /// The Decided set's gate record query (task 226, D-231; fix round 1, F1): the ontology writer's email-gate records (D-139) decided in the
+    /// window, as the writer itself finds one (<c>DecisionRecordWriter.FindGateRecordAsync</c>): filed under a communication, no confirming
+    /// user, no policy version, and no Signal resolved. A gate record whose communication lookup was cleared is in neither query (fails closed). The communication is an INNER join, so Dataverse returns only the records whose email the CALLER can
+    /// read (its owner, a person it is shared with, or a member of its core record's family): the bound counts only what the caller could be
+    /// shown, never the business unit's every assessed email. Only the columns the tab shows (<see cref="GateRecordColumns"/>).
+    /// </summary>
+    internal static string GateRecordsFetch(Guid writerUserId) =>
+        new XElement("fetch",
+            new XElement("entity", new XAttribute("name", "sprk_decisionrecord"),
+                GateRecordColumns.Select(c => new XElement("attribute", new XAttribute("name", c))),
+                new XElement("link-entity", new XAttribute("name", GateSubjectTable), new XAttribute("from", $"{GateSubjectTable}id"),
+                    new XAttribute("to", "sprk_regardingcommunication"), new XAttribute("link-type", "inner"), new XAttribute("alias", "email")),
+                new XElement("filter", new XAttribute("type", "and"),
+                    DecidedRecordConditions(writerUserId),
+                    new XElement("condition", new XAttribute("attribute", "sprk_regardingcommunication"), new XAttribute("operator", "not-null")),
+                    new XElement("condition", new XAttribute("attribute", "sprk_confirmedby"), new XAttribute("operator", "null")),
+                    // The gate writes no policy version; a person's review always carries one (fix round 2: one more guard).
+                    new XElement("condition", new XAttribute("attribute", "sprk_policyversion"), new XAttribute("operator", "null")),
+                    new XElement("condition", new XAttribute("attribute", "sprk_steps"), new XAttribute("operator", "like"),
+                        new XAttribute("value", NoResolvedSignalsLike))),
+                DecidedRecordOrder()))
+            .ToString(SaveOptions.DisableFormatting);
+
+    /// <summary>
+    /// Task 235 (D-234, #3283): a kind of writer record that resolves no Signal and is listed under its core record, told apart by the
+    /// catalog code the writer stores in <c>sprk_actioncode</c> (written only by the writer, from the catalog definition; trusted only on a
+    /// <see cref="WriterCreatedRecord"/> row). The writer's entries take disjoint code sets (its P1 check).
+    /// </summary>
+    /// <param name="Name">The kind, as logged.</param>
+    /// <param name="TooMany">The 503 reason when its read passes <see cref="MaxPages"/>.</param>
+    /// <param name="Codes">Its <c>sprk_actioncode</c> values, ordinal order.</param>
+    internal sealed record SignalLessKind(string Name, string TooMany, IReadOnlyList<string> Codes);
+
+    /// <summary>Task 235 (D-234): the Record Procedure decisions (<c>DecisionRecordWriter.WriteRecordProcedureDecisionAsync</c>, which always
+    /// writes <c>resolvedSignalIds: []</c>), the INVOICE-level billing decisions other than Set firm (<c>WriteBillingDecisionAsync</c>,
+    /// through <c>BillingDecisionRecorder</c>), and Set firm (<see cref="InvoiceAssignFirmService.AssignFirmActionCode"/>, a billing code
+    /// that never resolves a Signal), each its own read so one kind's volume never fills another's bound. D-236 (owner, option a of the
+    /// review's F1): a billing code the writer files under the LINE (<see cref="DecisionRecordWriter.BillingSubjectEntityOf"/> is
+    /// <see cref="DecisionRecordWriter.BillingLineEntity"/>: accept, reduce, disallow, add line) is not listed. The line entry writes one
+    /// record per line, so listing them would let a few large invoices pass the read's bound and 503 the whole tab; the invoice-level
+    /// codes grow with invoices, not lines.</summary>
+    internal static readonly IReadOnlyList<SignalLessKind> SignalLessKinds =
+    [
+        new("Record Procedure", "too_many_procedure_decision_records",
+            [.. DecisionActionCatalog.RecordProcedureActions.Select(d => d.Code).Order(StringComparer.Ordinal)]),
+        new("billing", "too_many_billing_decision_records",
+            [.. DecisionActionCatalog.BillingActions.Select(d => d.Code)
+                .Where(c => c != InvoiceAssignFirmService.AssignFirmActionCode
+                    && DecisionRecordWriter.BillingSubjectEntityOf(c) == DecisionRecordWriter.BillingInvoiceEntity)
+                .Order(StringComparer.Ordinal)]),
+        new("assign-firm", "too_many_assign_firm_decision_records", [InvoiceAssignFirmService.AssignFirmActionCode]),
+    ];
+
+    /// <summary>The columns of a <see cref="SignalLessKind"/> read: what the tab shows, the confirming user (named through
+    /// <see cref="ConfirmedByNameLink"/>) and the core-record stamp (D-34/D-36); no <c>sprk_steps</c> or <c>sprk_followons</c>, which nothing
+    /// replays for a record with no Open.</summary>
+    internal static readonly string[] SignalLessRecordColumns =
+        [.. WorklistDecisionRecordReader.Columns.Where(c => c is not ("sprk_steps" or "sprk_followons")), "sprk_corerecordtype", "sprk_corerecordid"];
+
+    /// <summary>
+    /// Task 235 (D-234): one <see cref="SignalLessKind"/>'s records on one filing core table: the writer's records
+    /// (<see cref="WriterCreatedRecord"/>) decided in the window, with one of the kind's codes, that resolved no Signal (so a record that
+    /// resolved one stays only in <see cref="DecidedRecordsFetch"/> and is listed once, under its Signal). The core table is an INNER link
+    /// on the record's typed lineage lookup (<see cref="DecisionRecordWriter.LineageColumnByCoreEntity"/>, written at create from the same
+    /// core as the core pair), so Dataverse returns only the records whose core record the CALLER can read: the bound counts only what the
+    /// caller could be shown, never the business unit's every record (the Deep read of D-144; the #3277 F1 lesson).
+    /// </summary>
+    internal static string SignalLessRecordsFetch(Guid writerUserId, SignalLessKind kind, string coreTable) =>
+        new XElement("fetch",
+            new XElement("entity", new XAttribute("name", "sprk_decisionrecord"),
+                SignalLessRecordColumns.Select(c => new XElement("attribute", new XAttribute("name", c))),
+                ConfirmedByNameLink(),
+                new XElement("link-entity", new XAttribute("name", coreTable), new XAttribute("from", $"{coreTable}id"),
+                    new XAttribute("to", DecisionRecordWriter.LineageColumnByCoreEntity[coreTable]), new XAttribute("link-type", "inner"),
+                    new XAttribute("alias", "core")),
+                new XElement("filter", new XAttribute("type", "and"),
+                    DecidedRecordConditions(writerUserId),
+                    new XElement("condition", new XAttribute("attribute", "sprk_actioncode"), new XAttribute("operator", "in"),
+                        kind.Codes.Select(code => new XElement("value", code))),
+                    new XElement("condition", new XAttribute("attribute", "sprk_steps"), new XAttribute("operator", "like"),
+                        new XAttribute("value", NoResolvedSignalsLike))),
+                DecidedRecordOrder()))
+            .ToString(SaveOptions.DisableFormatting);
+
+    /// <summary>Every (kind, filing core table) read of <see cref="SignalLessRecordsFetch"/>, in a fixed order.</summary>
+    private static readonly IReadOnlyList<(SignalLessKind Kind, string CoreTable)> SignalLessReads =
+        [.. SignalLessKinds.SelectMany(k => DecisionRecordWriter.LineageColumnByCoreEntity.Keys.Order(StringComparer.Ordinal).Select(t => (k, t)))];
+
+    /// <summary>
+    /// (3b) The Decided set's records, AS THE CALLER: the records that resolved Signals (<see cref="DecidedRecordsFetch"/>), the gate
+    /// records (<see cref="GateRecordsFetch"/>) and, unless <paramref name="withSignalLess"/> is false, each <see cref="SignalLessKind"/>'s
+    /// records per filing core table (<see cref="SignalLessRecordsFetch"/>, task 235, D-234), read at the same time, each paged within its own
+    /// <see cref="MaxPages"/> bound (then 503 rather than a shorter history). Dataverse trims every one by the caller's own security: a secure
+    /// child reaches only its family's members through the mirrored shares (D-33/D-123). Only the writer's own records are asked for (a
+    /// person's forged row is never listed, task 223). A writer record that resolved no Signal and is none of these (no kind's code, and not a
+    /// gate record) is read by none and not listed. The first read that failed answers, in the order above.
+    /// </summary>
+    private async Task<DecidedRecords> ReadDecidedRecordsAsync(DataverseConcurrencyGate gate, bool withSignalLess, CancellationToken ct)
+    {
+        // A WhoAmI fault throws to ReadAsync's catch (503), as in ReadDecisionRecordsAsync.
+        var writerUserId = await _records.WriterUserIdAsync(ct).ConfigureAwait(false);
+        var backed = gate.RunAsync(c => ReadRecordPagesAsync(DecidedRecordsFetch(writerUserId), "Decision Record", "too_many_decision_records", TryReadSignalBackedRecord, c), ct);
+        var gated = gate.RunAsync(c => ReadRecordPagesAsync(GateRecordsFetch(writerUserId), "gate Decision Record", "too_many_gate_decision_records", TryReadGateRecord, c), ct);
+        List<Task<DecidedRecords>> reads = [backed, gated];
+        if (withSignalLess)
+        {
+            reads.AddRange(SignalLessReads.Select(r => gate.RunAsync(
+                c => ReadRecordPagesAsync(SignalLessRecordsFetch(writerUserId, r.Kind, r.CoreTable), $"{r.Kind.Name} Decision Record",
+                    r.Kind.TooMany, TryReadSignalLessRecord, c), ct)));
+        }
+
+        await SettledAsync(reads).ConfigureAwait(false);
+        var records = new List<DecidedRecord>();
+        foreach (var read in reads)
+        {
+            var result = await read.ConfigureAwait(false);
+            if (result.Outcome is not null)
+            {
+                return result;
+            }
+
+            records.AddRange(result.Records);
+        }
+
+        return new DecidedRecords(records, null);
+    }
+
+    /// <summary>
+    /// One Decided read's pages, AS THE CALLER, at most <see cref="MaxPages"/> (then <paramref name="tooMany"/>, 503). No Read on the table is
+    /// an empty set (the records are omitted, with a warning); a 401, a refused later page or any other failure is a fault (503). A row
+    /// <paramref name="parse"/> cannot classify is not listed, with a warning count.
+    /// </summary>
+    private async Task<DecidedRecords> ReadRecordPagesAsync(
+        string fetchXml, string what, string tooMany, DecidedRecordParser parse, CancellationToken ct)
+    {
+        var found = new List<DecidedRecord>();
+        var fetch = XDocument.Parse(fetchXml);
+        var root = fetch.Root!;
+        var unclassified = 0;
+        for (var page = 1; ; page++)
+        {
+            if (page > MaxPages)
+            {
+                _logger.LogError("Signal read: more than {MaxPages} pages of {What}s for one caller; refusing rather than listing a partial history.", MaxPages, what);
+                return new DecidedRecords(found, SignalReadResult.Unavailable(tooMany));
+            }
+
+            var response = await _user.GetAsync(
+                $"{DecisionRecordEntitySet}?fetchXml={Uri.EscapeDataString(fetch.ToString(SaveOptions.DisableFormatting))}", ct).ConfigureAwait(false);
+            if (!response.IsSuccess && response.ErrorCode == DataverseUserClientErrorCodes.AccessDenied)
+            {
+                if (response.StatusCode == 401 || page > 1)
+                {
+                    // A token that failed mid-request, or a page refused after page 1 was read: a fault, not a verdict.
+                    _logger.LogWarning("Signal read: the {What} read was refused ({StatusCode}, page {Page}); unavailable.", what, response.StatusCode, page);
+                    return new DecidedRecords(found, SignalReadResult.Unavailable("decision record read unauthorized"));
+                }
+
+                _logger.LogWarning("Signal read: the caller's {What} read was refused (403); the records are omitted.", what);
+                return new DecidedRecords([], null);
+            }
+
+            var result = ReadAccessRows(response, "decision record");
+            if (result.Outcome is { } failure)
+            {
+                return new DecidedRecords(found, failure);
+            }
+
+            foreach (var raw in result.Rows)
+            {
+                if (parse(raw, out var record))
+                {
+                    found.Add(record);
+                }
+                else
+                {
+                    unclassified++;
+                }
+            }
+
+            if (response.Body is not { } body || !HasMoreRecords(body))
+            {
+                break;
+            }
+
+            var cookie = PagingCookieOf(body);
+            if (cookie is null)
+            {
+                return new DecidedRecords(found, SignalReadResult.Unavailable("paging_cookie_missing"));
+            }
+
+            root.SetAttributeValue("page", (page + 1).ToString(CultureInfo.InvariantCulture));
+            root.SetAttributeValue("paging-cookie", cookie);
+        }
+
+        if (unclassified > 0)
+        {
+            _logger.LogWarning("Signal read: {Count} {What}s could not be classified; not listed.", unclassified, what);
+        }
+
+        return new DecidedRecords(found, null);
+    }
+
+    private delegate bool DecidedRecordParser(JsonElement raw, out DecidedRecord record);
+
+    /// <summary>A record that resolved Signals: listed only under them (step 10). One whose <c>sprk_steps</c> cannot say which Signals it
+    /// resolved, or says none, is not classified (no rule could decide who sees it).</summary>
+    private static bool TryReadSignalBackedRecord(JsonElement raw, out DecidedRecord record)
+    {
+        record = null!;
+        if (!WorklistDecisionRecordReader.TryParse(raw, out var row)
+            || DecisionCommitService.ResolvedSignalIdsOf(ReadString(raw, "sprk_steps")) is not { } signals
+            || signals.Where(id => id != Guid.Empty).Distinct().ToList() is not { Count: > 0 } ids)
+        {
+            return false;
+        }
+
+        record = new DecidedRecord(row, ids, null, null, false);
+        return true;
+    }
+
+    /// <summary>A gate record: listed by its own core-record stamp (step 10b). As SignalRow, a half pair (type without id, or id without
+    /// type) is neither "no core" nor a core to check, so it is never listed.</summary>
+    private static bool TryReadGateRecord(JsonElement raw, out DecidedRecord record)
+    {
+        record = null!;
+        if (!WorklistDecisionRecordReader.TryParse(raw, out var row))
+        {
+            return false;
+        }
+
+        var hasType = TryReadGuid(raw, "_sprk_corerecordtype_value", out var coreType);
+        var coreText = ReadString(raw, "sprk_corerecordid");
+        var hasCoreId = Guid.TryParse(coreText, out var coreId) && coreId != Guid.Empty;
+        record = new DecidedRecord(
+            row,
+            [],
+            hasType && hasCoreId ? coreType : null,
+            hasType && hasCoreId ? coreId : null,
+            !hasType && string.IsNullOrWhiteSpace(coreText));
+        return true;
+    }
+
+    /// <summary>Task 235 (D-234): a <see cref="SignalLessKind"/> record, listed only under its core record (step 10b): never Not filed
+    /// (<c>HasNoCore</c> is false, whatever the stamp), and a half pair is no core to check, so neither is ever listed.</summary>
+    private static bool TryReadSignalLessRecord(JsonElement raw, out DecidedRecord record)
+    {
+        if (!TryReadGateRecord(raw, out record))
+        {
+            return false;
+        }
+
+        record = record with { HasNoCore = false };
+        return true;
+    }
+
+    /// <summary>
+    /// (10) Each record of <paramref name="decided"/> once under every one of its Signals in <paramref name="visible"/> (the rows steps 4 to
+    /// 9b kept), carrying that record, in the records' order (newest decision first). A Signal two records resolved is two rows; a record
+    /// none of whose Signals is visible is not listed.
+    /// </summary>
+    private static List<VisibleRow> ListedUnderTheirSignals(List<VisibleRow> visible, DecidedRecords decided)
+    {
+        var bySignal = new Dictionary<Guid, VisibleRow>();
+        foreach (var v in visible)
+        {
+            bySignal.TryAdd(v.Row.SignalId, v);
+        }
+
+        var listed = new List<VisibleRow>();
+        foreach (var record in decided.Records)
+        {
+            foreach (var signalId in record.SignalIds)
+            {
+                if (bySignal.TryGetValue(signalId, out var row))
+                {
+                    listed.Add(row with { Decision = record.Record });
+                }
+            }
+        }
+
+        return listed;
+    }
+
+    /// <summary>A Decided-set record with no Signal, as listed, and the core record it is grouped under (null: Not filed).</summary>
+    private sealed record ListedRecord(WorklistCoreRecord? Core, WorklistDecisionRecord Record);
+
+    private sealed record UnbackedRecords(List<ListedRecord> Listed, SignalReadResult? Outcome);
+
+    /// <summary>
+    /// (10b) Task 226 (D-231): the records of <paramref name="decided"/> that resolved no Signal: the gate records (D-139), each back through
+    /// the caller's own read of its communication (<see cref="GateRecordsFetch"/>'s inner join), and, task 235 (D-234), the Record Procedure,
+    /// invoice-level billing (D-236) and assign-firm records, each back through the caller's own read of its core record
+    /// (<see cref="SignalLessRecordsFetch"/>'s inner join). Each is then kept by the record's OWN core stamp, as the worklist keeps a Signal: with a core record (D-34/D-36), only
+    /// when the caller's own batched read of that core returns it (a type outside uac-r2's core taxonomy is dropped); with a half pair, never;
+    /// with no core record (D-35/D-39), a gate record is listed Not filed (the communication read above is its rule) and no other is. Each is
+    /// listed once (by id), newest decision first (stable: records decided at the same time keep the order they were read in), with no steps
+    /// or follow-ons (there is no Open to replay them). None when <paramref name="onlySignalId"/> is given (a one-Work-Item read). A fault
+    /// is 503, never a shorter list.
+    /// </summary>
+    private async Task<UnbackedRecords> ListUnbackedRecordsAsync(
+        DecidedRecords? decided, Guid? onlySignalId, DataverseConcurrencyGate gate, CancellationToken ct)
+    {
+        var listed = new List<ListedRecord>();
+        var records = decided is null || onlySignalId is not null
+            ? []
+            : decided.Records.Where(r => r.SignalIds.Count == 0).DistinctBy(r => r.Record.RecordId)
+                .OrderByDescending(r => r.Record.DecidedOn).ToList();
+        if (records.Count == 0)
+        {
+            return new UnbackedRecords(listed, null);
+        }
+
+        var catalog = await gate.RunAsync(c => ReadCatalogAsync(records.Select(r => r.CoreTypeId), c), ct).ConfigureAwait(false);
+        var cores = await ReadReadableCoresAsync(
+            [.. records.Where(r => r.CoreTypeId is not null && r.CoreId is not null).Select(r => (r.CoreTypeId!.Value, r.CoreId!.Value))],
+            catalog, gate, "Decision Records", ct).ConfigureAwait(false);
+        if (cores.Outcome is { } coreFailure)
+        {
+            return new UnbackedRecords(listed, coreFailure);
+        }
+
+        foreach (var r in records)
+        {
+            var shown = r.Record with { Steps = null, FollowOns = [] };
+            if (r.HasNoCore)
+            {
+                listed.Add(new ListedRecord(null, shown));
+                continue;
+            }
+
+            if (r.CoreTypeId is { } typeId && r.CoreId is { } coreId && cores.Readable.TryGetValue((typeId, coreId), out var display))
+            {
+                var type = catalog[typeId];
+                listed.Add(new ListedRecord(new WorklistCoreRecord(type.LogicalName, coreId, type.Label, display.Name, display.Number), shown));
+            }
+        }
+
+        return new UnbackedRecords(listed, null);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // (9) the witness rule at read time (D-123)
     // ---------------------------------------------------------------------------------------------------------------
@@ -1344,7 +2077,7 @@ public sealed class SignalReadService
     /// either judgement withholds every such line (fail closed; the list itself is unchanged). Stored evidence that is not a JSON array
     /// is returned as null: what it holds cannot be judged line by line.
     /// </summary>
-    private async Task<List<VisibleRow>> ApplyWitnessRuleAsync(List<VisibleRow> rows, CancellationToken ct)
+    private async Task<List<VisibleRow>> ApplyWitnessRuleAsync(List<VisibleRow> rows, DataverseConcurrencyGate gate, CancellationToken ct)
     {
         var parsed = new Dictionary<Guid, JsonArray?>();
         var asked = new List<(Guid SignalId, IReadOnlyList<string> References)>();
@@ -1373,8 +2106,10 @@ public sealed class SignalReadService
         IReadOnlyDictionary<Guid, IReadOnlySet<string>>? shown = new Dictionary<Guid, IReadOnlySet<string>>();
         if (asked.Count > 0)
         {
-            var readable = await WitnessesTheCallerReadsAsync(asked.SelectMany(a => a.References), ct).ConfigureAwait(false);
-            shown = readable is null ? null : await _families.WitnessDetailShownOnReadAsync(asked, readable, ct).ConfigureAwait(false);
+            var readable = await WitnessesTheCallerReadsAsync(asked.SelectMany(a => a.References), gate, ct).ConfigureAwait(false);
+            shown = readable is null
+                ? null
+                : await gate.RunAsync(c => _families.WitnessDetailShownOnReadAsync(asked, readable, c), ct).ConfigureAwait(false);
         }
 
         var withheld = 0;
@@ -1436,26 +2171,41 @@ public sealed class SignalReadService
     /// the rows a Signal's evidence quotes, so this applies the same caller read to the witness rows. Cost of doing nothing: a reader
     /// sees the subject and sender of a communication they cannot open (re-filed to another business unit's matter, or unfiled and
     /// privately owned), contrary to D-142.</remarks>
-    private async Task<IReadOnlySet<(string Table, Guid Id)>?> WitnessesTheCallerReadsAsync(IEnumerable<string> references, CancellationToken ct)
+    private async Task<IReadOnlySet<(string Table, Guid Id)>?> WitnessesTheCallerReadsAsync(
+        IEnumerable<string> references, DataverseConcurrencyGate gate, CancellationToken ct)
     {
         var readable = new HashSet<(string Table, Guid Id)>();
-        foreach (var byTable in references.Select(SignalSuppressionService.WitnessOf).OfType<(string Table, Guid Id)>().Distinct()
-                     .GroupBy(w => w.Table, StringComparer.Ordinal))
+
+        // Task 222 (D): every (table, chunk) read starts together; they are judged below in the serial order, so the first failure the
+        // serial loop met is the one logged and answered (null), as before.
+        var reads = references.Select(SignalSuppressionService.WitnessOf).OfType<(string Table, Guid Id)>().Distinct()
+            .GroupBy(w => w.Table, StringComparer.Ordinal)
+            .Select(byTable =>
+            {
+                var lineage = SecureChildLineage.Children[byTable.Key];
+                var pk = lineage.IdColumn;
+                return (Table: byTable.Key, Pk: pk, Chunks: byTable.Select(w => w.Id).Chunk(WitnessIdChunk)
+                    .Select(chunk => (Chunk: chunk, Read: gate.RunAsync(
+                        c => _user.GetAsync($"{lineage.EntitySet}?$select={pk}&$filter={InFilter(pk, chunk)}", c), ct)))
+                    .ToList());
+            })
+            .ToList();
+        await SettledAsync(reads.SelectMany(t => t.Chunks.Select(c => (Task)c.Read))).ConfigureAwait(false);
+
+        foreach (var (table, pk, chunks) in reads)
         {
-            var lineage = SecureChildLineage.Children[byTable.Key];
-            var pk = lineage.IdColumn;
-            foreach (var chunk in byTable.Select(w => w.Id).Chunk(WitnessIdChunk))
+            foreach (var (chunk, read) in chunks)
             {
                 DataverseUserResponse response;
                 try
                 {
-                    response = await _user.GetAsync($"{lineage.EntitySet}?$select={pk}&$filter={InFilter(pk, chunk)}", ct).ConfigureAwait(false);
+                    response = await read.ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
                         "Signal read: the caller's read of {Table} witnesses faulted ({ExceptionType}); every witness line is shown without its detail (D-142, fail closed).",
-                        byTable.Key, ex.GetType().Name);
+                        table, ex.GetType().Name);
                     return null;
                 }
 
@@ -1466,7 +2216,7 @@ public sealed class SignalReadService
                     {
                         if (TryReadGuid(row, pk, out var id) && chunk.Contains(id))
                         {
-                            readable.Add((byTable.Key, id));
+                            readable.Add((table, id));
                         }
                     }
 
@@ -1482,7 +2232,7 @@ public sealed class SignalReadService
 
                 _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
                     "Signal read: the caller's read of {Table} witnesses failed ({ErrorCode}); every witness line is shown without its detail (D-142, fail closed).",
-                    byTable.Key, response.IsSuccess ? "unparseable" : response.ErrorCode);
+                    table, response.IsSuccess ? "unparseable" : response.ErrorCode);
                 return null;
             }
         }
@@ -1587,9 +2337,10 @@ public sealed class SignalReadService
         List<VisibleRow> rows,
         IReadOnlyDictionary<Guid, DuplicateQuote> duplicates,
         IReadOnlyDictionary<Guid, CatalogRow> catalog,
+        Dictionary<Guid, Guid>? invoiceOfLine,
         CancellationToken ct)
     {
-        var shown = await DuplicatesShownAsync(rows, duplicates, catalog, ct).ConfigureAwait(false);
+        var shown = await DuplicatesShownAsync(rows, duplicates, catalog, invoiceOfLine, ct).ConfigureAwait(false);
         var withheld = 0;
         var result = new List<VisibleRow>(rows.Count);
         foreach (var row in rows)
@@ -1637,6 +2388,7 @@ public sealed class SignalReadService
         List<VisibleRow> rows,
         IReadOnlyDictionary<Guid, DuplicateQuote> duplicates,
         IReadOnlyDictionary<Guid, CatalogRow> catalog,
+        Dictionary<Guid, Guid>? invoiceOfLine,
         CancellationToken ct)
     {
         var shown = new HashSet<Guid>();
@@ -1660,9 +2412,8 @@ public sealed class SignalReadService
 
         if (eventOf.Count > 0)
         {
-            var invoiceOfEvent = await CallerLookupAsync(
-                BillingEventEntitySet, "sprk_billingeventid", EarlierInvoiceReadability.InvoiceColumn, eventOf.Values, BillingEventTable, ct)
-                .ConfigureAwait(false);
+            // Task 174: read once for every line subject in the response (ReadLineInvoicesAsync), not here; null is a fault, as before.
+            var invoiceOfEvent = invoiceOfLine;
             if (invoiceOfEvent is null)
             {
                 return shown;
@@ -1758,13 +2509,14 @@ public sealed class SignalReadService
     /// <summary>One lookup column of the rows the CALLER's batched read returns (In lists of at most <see cref="WitnessIdChunk"/> ids):
     /// id → the lookup's value; a row without it is absent. Null on a fault (<see cref="EarlierInvoiceReadability.ReadAsCallerAsync"/>).</summary>
     private async Task<Dictionary<Guid, Guid>?> CallerLookupAsync(
-        string entitySet, string key, string lookup, IEnumerable<Guid> ids, string table, CancellationToken ct)
+        string entitySet, string key, string lookup, IEnumerable<Guid> ids, string table, CancellationToken ct,
+        string check = EarlierInvoiceReadability.DuplicateCheck, string consequence = EarlierInvoiceReadability.DuplicateConsequence)
     {
         var found = new Dictionary<Guid, Guid>();
         foreach (var chunk in ids.Distinct().Chunk(WitnessIdChunk))
         {
             var rows = await _earlierInvoices.ReadAsCallerAsync(
-                _user, $"{entitySet}?$select={key},{lookup}&$filter={InFilter(key, chunk)}", table, ct).ConfigureAwait(false);
+                _user, $"{entitySet}?$select={key},{lookup}&$filter={InFilter(key, chunk)}", table, ct, check, consequence).ConfigureAwait(false);
             if (rows is null)
             {
                 return null;
@@ -1845,18 +2597,114 @@ public sealed class SignalReadService
     }
 
     // ---------------------------------------------------------------------------------------------------------------
+    // (9a) and (12) task 174 (D-207): the invoice a billing Work Item is decided on
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Task 174 (D-207): the parent invoice (<c>sprk_billingevent.sprk_invoice</c>) of every invoice-LINE subject among
+    /// <paramref name="rows"/>, in ONE batched read as the caller (<see cref="CallerLookupAsync"/>: In lists of at most
+    /// <see cref="WitnessIdChunk"/> ids, so a response of more lines than that reads one more per chunk). A line the caller cannot read, or
+    /// that has no invoice, is absent from the answer. No line subjects: an empty answer and no read. Null on a fault, logged ONCE by the
+    /// read helper (the table, the error code and what it costs: no invoiceReview on any line and no line-level Duplicate detail), which the
+    /// Duplicate rule treats as before (D-176) and <see cref="ApplyInvoiceReview"/> as "no invoiceReview on any line". Never fails the worklist.
+    /// </summary>
+    private async Task<Dictionary<Guid, Guid>?> ReadLineInvoicesAsync(
+        IEnumerable<VisibleRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, CancellationToken ct)
+    {
+        var lines = rows
+            .Where(r => r.Row.SubjectId is not null && SubjectTable(r.Row, catalog) == BillingEventTable)
+            .Select(r => r.Row.SubjectId!.Value)
+            .Distinct()
+            .ToList();
+        if (lines.Count == 0)
+        {
+            return [];
+        }
+
+        // ReadAsCallerAsync never throws (it logs a fault once, with this label) and answers null for any fault.
+        return await CallerLookupAsync(
+            BillingEventEntitySet, "sprk_billingeventid", EarlierInvoiceReadability.InvoiceColumn, lines, BillingEventTable, ct,
+            check: "Worklist invoice-line read",
+            consequence: "invoiceReview is omitted on invoice-line items and a line-level Duplicate's earlier-invoice detail is withheld (D-207, D-176, fail closed)")
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 174 (D-207): gives each billing item (a Signal whose subject, by its catalog type, is an invoice or an invoice line) the
+    /// invoice Invoice Review opens on. An invoice subject names itself. A line subject's parent invoice comes from
+    /// <paramref name="invoiceOfLine"/> (<see cref="ReadLineInvoicesAsync"/>). A line with no known parent (not returned, no invoice) is left
+    /// without the member and named once, by id, at Warning (the caller cannot read the line, or the line has no invoice); when the read faulted (<paramref name="invoiceOfLine"/> is null) every line is
+    /// left without it. The member is never emitted without an invoice id.
+    /// </summary>
+    private List<VisibleRow> ApplyInvoiceReview(
+        List<VisibleRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, Dictionary<Guid, Guid>? invoiceOfLine)
+    {
+        var result = new List<VisibleRow>(rows.Count);
+        var orphans = new HashSet<Guid>();
+        foreach (var row in rows)
+        {
+            WorklistInvoiceReview? review = null;
+            if (row.Row.SubjectId is { } subject)
+            {
+                var table = SubjectTable(row.Row, catalog);
+                if (table == InvoiceCoreRecordTable)
+                {
+                    review = new WorklistInvoiceReview(subject, LineId: null);
+                }
+                else if (table == BillingEventTable && invoiceOfLine is not null)
+                {
+                    if (invoiceOfLine.TryGetValue(subject, out var invoice))
+                    {
+                        review = new WorklistInvoiceReview(invoice, subject);
+                    }
+                    else
+                    {
+                        orphans.Add(subject);
+                    }
+                }
+            }
+
+            result.Add(review is null ? row : row with { InvoiceReview = review });
+        }
+
+        if (orphans.Count > 0)
+        {
+            _logger.LogWarning("Signal read: {Count} invoice line item(s) have no invoiceReview (D-207): the caller cannot read the line, or the line has no invoice: {LineIds}.",
+                orphans.Count, string.Join(',', orphans.Select(l => l.ToString("D"))));
+        }
+
+        return result;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
     // shaping and D-42 order
     // ---------------------------------------------------------------------------------------------------------------
 
     /// <param name="SubjectTable">Do lane: the table whose caller-scoped "mine" read returned the subject; null on a Decide row.</param>
-    private sealed record VisibleRow(SignalRow Row, bool HighPriority, Guid? AssigneeContact, string? SubjectTable);
+    /// <param name="InvoiceReview">Task 174: the invoice a billing item is decided on; null otherwise.</param>
+    /// <param name="Decision">Task 226: the Decided set's record this row lists (one row per record per Signal); null in every other set,
+    /// whose record comes from the Signal's own lookup (step 10).</param>
+    private sealed record VisibleRow(
+        SignalRow Row, bool HighPriority, Guid? AssigneeContact, string? SubjectTable, WorklistInvoiceReview? InvoiceReview = null,
+        WorklistDecisionRecord? Decision = null);
+
+    /// <summary>One group as it is built: its items and (Decided set only, task 226) its records with no Signal.</summary>
+    private sealed class GroupBuilder(WorklistCoreRecord? core, List<WorklistItemRow> items)
+    {
+        public WorklistCoreRecord? Core { get; } = core;
+
+        public List<WorklistItemRow> Items { get; } = items;
+
+        public List<WorklistDecisionRecord>? Records { get; set; }
+    }
 
     private static IReadOnlyList<WorklistLaneGroups> Shape(
         WorklistSet set,
         IReadOnlyList<VisibleRow> rows,
         IReadOnlyDictionary<(Guid TypeId, Guid CoreId), (string? Name, string? Number)> cores,
         IReadOnlyDictionary<Guid, CatalogRow> catalog,
-        IReadOnlyDictionary<Guid, WorklistDecisionRecord> decisions)
+        IReadOnlyDictionary<Guid, WorklistDecisionRecord> decisions,
+        IReadOnlyList<ListedRecord>? records = null)
     {
         var lanes = new List<WorklistLaneGroups>();
         foreach (var lane in new[] { DecisionLane.Decide, DecisionLane.Do })
@@ -1905,18 +2753,45 @@ public sealed class SignalReadService
             if (lane == DecisionLane.Do)
             {
                 // HANDOFF 1.2 (task 154, #1959 item 3): in every set, the Do lane's "Not filed" group (D-35) comes last; every other
-                // group keeps its order above. Stable, so nothing else moves. The Decide lane has no Not filed group (no-core rows
-                // are Do-only).
+                // group keeps its order above. Stable, so nothing else moves. The Decide lane has no Not filed group of ITEMS (no-core
+                // rows are Do-only); in the Decided set it can have one of records (task 226: a gate record with no core record, below).
                 groups = [.. groups.Where(g => g.Core is not null), .. groups.Where(g => g.Core is null)];
             }
 
-            lanes.Add(new WorklistLaneGroups(LaneName(lane), groups
-                .Select(g => new WorklistGroup(g.Core, g.Core is null, g.Rows.Select(r => ToItem(r, decisions)).ToList()))
+            var built = groups.Select(g => new GroupBuilder(g.Core, [.. g.Rows.Select(r => ToItem(r, decisions))])).ToList();
+            if (lane == DecisionLane.Decide && records is { Count: > 0 })
+            {
+                // Task 226 (D-231): the Decided set's records with no Signal join their core record's Decide group (a new group after the
+                // others when it has no item), in the records' order; those with no core record (gate records only) form a Not filed
+                // group, last. Task 235 (D-234, D-236): Record Procedure, invoice-level billing and assign-firm records join their core's
+                // group the same way.
+                foreach (var listed in records)
+                {
+                    var group = built.FirstOrDefault(b => SameCore(b.Core, listed.Core));
+                    if (group is null)
+                    {
+                        group = new GroupBuilder(listed.Core, []);
+                        built.Add(group);
+                    }
+
+                    (group.Records ??= []).Add(listed.Record);
+                }
+
+                built = [.. built.Where(b => b.Core is not null), .. built.Where(b => b.Core is null)];
+            }
+
+            lanes.Add(new WorklistLaneGroups(LaneName(lane), built
+                .Select(b => new WorklistGroup(b.Core, b.Core is null, b.Items, b.Records))
                 .ToList()));
         }
 
         return lanes;
     }
+
+    private static bool SameCore(WorklistCoreRecord? a, WorklistCoreRecord? b) =>
+        a is null
+            ? b is null
+            : b is not null && a.RecordId == b.RecordId && string.Equals(a.RecordType, b.RecordType, StringComparison.OrdinalIgnoreCase);
 
     private static int CompareItems(VisibleRow a, VisibleRow b)
     {
@@ -1924,15 +2799,20 @@ public sealed class SignalReadService
         return byRank != 0 ? byRank : a.Row.SignalId.CompareTo(b.Row.SignalId);
     }
 
+    private static RankKey RankOf(VisibleRow v) => new(SeverityRank(v.Row.Severity), v.HighPriority, v.Row.FirstDetected);
+
+    private static int CompareRankKeys(VisibleRow a, VisibleRow b) => CompareRankKeys(RankOf(a), RankOf(b));
+
     /// <summary>D-42's item keys: severity (Critical first, unknown last), flagged first, oldest first (undated last).</summary>
-    private static int CompareRankKeys(VisibleRow a, VisibleRow b)
+    internal static int CompareRankKeys(RankKey a, RankKey b)
     {
-        var bySeverity = SeverityRank(a.Row.Severity).CompareTo(SeverityRank(b.Row.Severity));
+        var bySeverity = a.SeverityRank.CompareTo(b.SeverityRank);
         if (bySeverity != 0) return bySeverity;
         var byFlag = (a.HighPriority ? 0 : 1).CompareTo(b.HighPriority ? 0 : 1);
         if (byFlag != 0) return byFlag;
-        return (a.Row.FirstDetected ?? DateTimeOffset.MaxValue).CompareTo(b.Row.FirstDetected ?? DateTimeOffset.MaxValue);
+        return (a.FirstDetected ?? DateTimeOffset.MaxValue).CompareTo(b.FirstDetected ?? DateTimeOffset.MaxValue);
     }
+
 
     internal static int SeverityRank(int? severity) => severity switch
     {
@@ -1971,7 +2851,8 @@ public sealed class SignalReadService
             row.Sentence,
             subjectTable,
             subjectTable is null ? null : row.SubjectId,
-            decisions.GetValueOrDefault(row.SignalId));
+            visible.Decision ?? decisions.GetValueOrDefault(row.SignalId),
+            visible.InvoiceReview);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -2124,7 +3005,7 @@ public sealed class SignalReadService
 
         /// <summary>The <c>policy</c> link-entity column, present only under the pre-D-185 configuration: the Web API names it
         /// <c>policy.{column}</c> (verified live on spaarkedev1, 2026-10-14); the OData-escaped <c>policy_x002e_{column}</c> is accepted
-        /// too. Since D-185 the BFF reads these columns itself (<c>ApplyPolicyColumnsAsync</c>) and the configuration has no link.</summary>
+        /// too. Since D-185 the BFF reads these columns itself (<c>ReadPolicyColumnsAsync</c>) and the configuration has no link.</summary>
         private static JsonElement? Aliased(JsonElement raw, string column) =>
             raw.TryGetProperty($"policy.{column}", out var v) || raw.TryGetProperty($"policy_x002e_{column}", out v) ? v : null;
 

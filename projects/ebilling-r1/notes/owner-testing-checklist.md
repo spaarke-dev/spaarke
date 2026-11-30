@@ -1,6 +1,6 @@
 # eBilling R1 — owner testing checklist
 
-Updated 2026-11-21. Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
+Updated 2026-11-29 (dev BFF 5fb5cfb389). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
 
 ## A. Testable on dev now (pane from #2789 / #2793, plus #2913 live 2026-11-18)
 
@@ -124,7 +124,7 @@ These states are hard to cause by hand; they need a fault during a decision. If 
 
 ## M. Notifications (task 132): ready to test on dev (BFF 5ae2804884 live ~02:01Z 2026-11-19; firm notice Action seeded ~02:05Z)
 
-Firm emails come from the shared mailbox. Reject and Return emails go only when the reviewer confirms a notice. The step that does that is built (132ui) but is not on dev until the Invoice Review page is redeployed (see M2).
+Firm emails come from the shared mailbox. Reject and Return emails go only when the reviewer confirms a notice. The step that does that is built (132ui) but is not on dev until task 112 deploys the Invoice Review page (see M2).
 - [ ] Submit an invoice that the checks reject. The submitter (and the firm's billing contact, if they can open that matter) gets one email with the findings table in the body.
 - [ ] Approve an invoice with an adjustment. The same two people get one email; approving with no adjustment sends none.
 - [ ] A billing contact who has no access to a secure matter gets no email for that matter's invoice.
@@ -133,7 +133,7 @@ Firm emails come from the shared mailbox. Reject and Return emails go only when 
 - [ ] With eBilling switched off, the portal bell shows no billing items.
 - [ ] The "notice text" field is locked (applied to dev 2026-11-17, ready to test now). As a non-admin user, the submission form shows the field masked (\*\*\*\*\*) and you can't edit it. It disappears from the form once the SpaarkeMaster release with task 132's form change is imported.
 
-### M2. Notice to the firm on Reject / Return (task 132ui): after the Invoice Review page is redeployed to dev (your OK)
+### M2. Notice to the firm on Reject / Return (task 132ui): after task 112 deploys the Invoice Review page to dev (owner 2026-11-23: wait for 112; the page has never been on dev)
 
 On an In Review invoice, choose Decide → Reject or Return to firm, give a reason, then Next:
 - [ ] A **Notify firm** step shows the drafted subject and message, and says whether the AI wrote it or the standard wording was used. Approve never shows this step.
@@ -142,6 +142,7 @@ On an In Review invoice, choose Decide → Reject or Return to firm, give a reas
 - [ ] Turn "Send this notice to the firm" off, or Skip the step. The Confirm step says the firm gets no email, and none is sent. The decision is still recorded.
 - [ ] Switch between Reject and Return. Each keeps its own draft and edits.
 - [ ] "Restore draft" puts back the drafted text.
+- [ ] (ISS-041) A stranded Reject or Return finished after a page reload: if a "Finish decision…" banner shows on an invoice (a Reject or Return that stopped part way), reload the page and use the banner. The finish form offers the same Notify fields, and the firm's email carries the notice you confirm there. Turning sending off sends none. Hard to set up by hand; skip it if no banner appears.
 
 ## N. Billing Guidelines in the external portal (task 135): the dev BFF carries it (5ae2804884); test after spa-r4 deploys the external SPA
 
@@ -169,4 +170,150 @@ Merged into the work branch 2026-11-22 (18b02cbdcf). Nothing visible changes; th
 - [ ] Submit an invoice from the Create Invoice wizard: it is read and coded as before (In Review, lines filled).
 - [ ] In Invoice Review, **Confirm** an invoice document from the review queue: it still creates the invoice through the submission (as 050a).
 - [ ] The BFF starts with no warnings about `Finance:InvoiceExtractionPlaybookId` or `Finance:ExtractionDeploymentName` (both keys are gone).
-- Owner choice, no test: the old **FinanceExtraction** (PB-013) playbook rows in dev Dataverse are now unused. Leave them, or tell me to deactivate them (a live change).
+- DONE 2026-11-30 (no test needed): the old **FinanceExtraction** (PB-013) playbook was removed from dev, ACME and the package new customer environments get (DEF-075 #3368).
+
+## Q. A firm submits through the external portal (task 053): PASSED 2026-11-24 (053 closed)
+This closes task 053. After it, task 079 has no open dependency. The dev BFF and the external portal both run master (the portal was deployed 2026-11-23).
+- 2026-11-24, first run: **Failed** on matter MAT-000113. The cause is that matter's dev setup, not the invoice: MAT-000113 and MAT-000065 cannot take invoices on dev. Re-run on another of the firm's matters, e.g. PAT-792345. In the form, type the invoice number as `2026024892` (the portal stores exactly what is typed in Invoice number and PO number) and leave PO number blank.
+- 2026-11-24 ~16:10Z: the dev setup that blocked MAT-000113 was fixed (owner-approved, done by uac-r2), so MAT-000113 can take invoices again; PAT-792345 is still fine. Use a matter, project or work assignment that already exists; one newly created with no parent may still hit the same block (#3047).
+- 2026-11-24 ~22:05Z, second run: **Passed** on MAT-000113. The invoice was accepted with tracking number INV-123.1.1, and in Spaarke it is In Review with 42 lines (1 Flagged) and an approval portion (checked read-only). Found: the lines carry no resolved UTBMS code in their code columns; ISS-051 #3080 is filed. The Invoice Review page was blank on dev because it had not been deployed; it was deployed ahead of task 112 at 22:48Z (section S).
+- [x] Sign in to the external portal as a firm user who has access to a matter. Submit the sample `Accepted-sample-B-0050-INV-2026024892.pdf` (sent in the session; evaluation-set B-0050, invoice 2026024892) on that matter. The portal shows **Processing**, then **Accepted**, with a tracking number such as `INV-123.1`.
+- [x] In Spaarke, that invoice is **In Review** on the matter. Its lines are filled in with codes, and it has an approval portion.
+- Moved to task 079 (2026-11-24): the **Rejected** check. Dev has no published Reject rule yet; 079 step 10 publishes the first rules. Once it does, you submit `Rejected-sample-B-0082-INV-2025-34586-dated-2025-04-01.pdf` (sent in the session), which breaks a 180-day invoice-age rule, and the portal should show **Rejected**.
+- [ ] The portal's submission screens look right in dark mode too.
+- [ ] After the next portal deploy from master (iss048): the result screen's title follows the outcome ("Invoice accepted", "Invoice rejected", "Invoice not processed"). A failure caused by the record's setup no longer says "Submit it again".
+
+## R. Office add-in no longer files to an invoice (task 096): live on dev since 2026-11-24 (BFF 996928732e)
+- [ ] In the Outlook add-in, open Save and search for an invoice. It appears in the search results, but it cannot be chosen as the place to save the email.
+- [ ] Saving an email to a matter or a project still works, and so does quick-create of a matter or a project.
+
+## S. Invoice Review page on dev (deployed ahead of task 112, 2026-11-24 22:48Z)
+Deployed with the owner's go: web resource `sprk_invoicereviewpage` built from master fa96792811 (sha256 08b373e0…ae43ee, read back from dev). Dev's BFF is 20129e985c, so the ISS-050 lock renewal (#3073) is not live yet; the ISS-041 Finish-step change is in the page. The web resource is in the Default solution only; task 112 adds it to SpaarkeMaster (AddSolutionComponent, type 61) so the next export carries it.
+- [ ] In the Console, open the review worklist and open the invoice "Morrison Foerster LLP - INV-123.1" (MAT-000113). The dialog is no longer blank: the lines grid shows 42 lines (38 Fee, 4 Expense), one Flagged, with the PDF on the right.
+- [ ] Click the Flagged line: the pane shows the finding (rule, severity) and the line's values on the PDF.
+- [ ] The resolved UTBMS codes show on the lines (the page reads them from the coding result; ISS-051 is about other readers, not this page).
+- [ ] Dark mode: the page follows it and the PDF page stays light.
+- Optional, changes data (only if you want to try it): decide one line (Accept or Reduce with a reason), then Approve. Approve needs you to be an eligible approver on MAT-000113.
+
+## T. Resolved codes on invoice lines (ISS-051): the dev BFF carries iss051 since 2026-11-25 15:58:53Z (a1b7db1def); the backfill waits for your typed OK
+Once a dev BFF with iss051 is live, new and corrected lines carry the resolved UTBMS code in their task / activity / expense code fields. Existing lines need a one-off backfill, which is a live dev write that needs your typed OK. Run it only after that BFF is live, because today's dev BFF does not update the fields when a reviewer corrects a code. Report run on 2026-11-24: 80 lines on open (In Review) invoices, 139 fields to set; lines of Sent to AP and Superseded invoices are skipped so they keep matching what AP received.
+- [ ] Owner OK, then `-Apply` and the re-index sweep the script prints.
+- [ ] Open INV-123.1's lines in Spaarke: the Task / Activity / Expense code columns show codes.
+- [ ] After the next AP export of a coded invoice, the export file carries the resolved code, not the firm's own text.
+
+## U. Links on the portal's "Invoice received" screen (ISS-052): dev BFF done (a1b7db1def, 2026-11-25 15:58:53Z); test after spa-r4 deploys the external portal from master
+- [ ] Submit an invoice in the portal. When it is Accepted, the result screen shows **Open invoice** and **Open matter** (or project / work assignment). Each opens that record.
+- [ ] Open the resume link (`/invoices/submit?submissionId=…`) of the same submission: the same two links show.
+- [ ] From a matter's record view, use **Submit invoice**; on the result, **Open invoice** opens the invoice over the matter, and closing it returns you to the matter with focus on the Submit invoice button. **Open matter** just closes back to the matter.
+- [ ] A Rejected submission shows no **Open invoice**, and its red bar says "The invoice was rejected." with no code like `invoice.read.unreadable` (the report below still lists rule findings with their descriptions).
+
+## V. Task 079 on dev: Billing tab, Rule Review page (2026-11-25, by script; owner plan A)
+Live on dev since ~02:20Z. The billing-rule-draft Action and Binding, the Billing-tab firm fields, the Rule Review page (`sprk_rulereviewpage`, built from master 2146b8fdaf) and its menu entry. There is no command on the rule-set form yet (DEF-069, #3112): open Rule Review from the menu.
+- [ ] Open a matter's main form: the **Billing** tab has a "Billing firm" section with **Billing firm** and **Billing responsible**. Do the same on a project, and on a work assignment, which now has a Billing tab of its own.
+- [ ] The forms still load as before: no script error, and the header and other tabs are unchanged.
+- [ ] In the Spaarke Administration app, the eBilling group lists **Rule Review** after Rule Sets. It opens the page, which lists rule sets, in light and dark mode.
+- [ ] Signed-in route checks (079 step 9, second half). I need a token for each user, so I do these with you:
+  - As a billing admin, the WP3 reads answer 2xx.
+  - As a non-admin, a write answers 403.
+  - As a flagged-external test user, `/review` answers 403, and `/invoice-submissions/{id}` answers the same 404 for a real id and a made-up id.
+  - The four retired `/documents` routes answer 404.
+- [ ] 079 step 12: 077's UI tests against dev, including dark mode. This runs after the step 10 data exists.
+
+## W. Invoice Review review points 2-4 (#3130, merged 2026-11-25 at 6e04bc024e): READY, all three checks (page live 14:19:37Z, dev BFF a1b7db1def live 15:58:53Z)
+uac-r2 deployed `sprk_invoicereviewpage` from a fresh worktree at 6e04bc024e: 2,002,832 B, sha256 fc4b9ec2…231095, read back identical (it replaced the 2026-11-24 build, 08b373e0…43ee). The first two checks can run now; the descriptions check waits for the dev BFF.
+- **2026-11-25 22:20Z: all three W checks can run now, the descriptions check included.** The batch 4 deploy (dev BFF and page from aa933c09e6, which contains 6e04bc024e) replaced the builds above and passed uac-r2's 30-minute gate; the only 5xx was the known catalog 503.
+Your review points: (2) UTBMS code without its description, (3) the highlight covering two invoice lines, (4) By rule showing nothing. Point 1 (no `<` `>` to the next invoice) is filed as DEF-070, #3124.
+- [ ] Open INV-123.1 (MAT-000113) and click a line that shares its timekeeper and rate with the line above or below it: the yellow row box covers only that line on the PDF, not its neighbour. Click a value (Hours, Amount): the value box sits inside the row box.
+- [ ] Switch to **By rule**. Rule findings show first (if any). Then the heading "Other checks (not billing rules)" lists groups such as "UTBMS code differs from the firm's", "Codes not checked by the AI" or "Timekeeper not on the firm's roster", each with a line count. Clicking **Line n** selects that line in the grid. An invoice with nothing flagged shows "No rule findings or other checks on these lines."
+- [ ] UTBMS descriptions (point 2): the dev BFF carries #3130 since 2026-11-25 15:58:53Z (a1b7db1def, uac-r2). Reload the page; the pane shows the code with its description from the matter's code set (for example "L190 · …"), and a line whose code differs from the firm's shows a "Firm billed" line with the firm's code and its description.
+
+## X. Batch 4 on dev (#3155): READY since 2026-11-25 21:50Z (dev BFF aa933c09e6 live 21:49:11Z; Invoice Review page from the same SHA 21:50:21Z, uac-r2's deploy)
+- **30-minute gate PASSED** (uac-r2, checked 22:20Z): the only 5xx was the known catalog 503.
+- [ ] **SKIP for now.** The Billing firm field that sets a missing firm (095d-3) is built on work (9ad5c99e02) but not deployed, and dev has no invoice without a firm. The page's behaviour is covered by jest. Original check: **Firm gate opens without a reload (ISS-014):** open an In Review invoice whose firm is not set in Invoice Review (the lines grid, By-rule suggestions, corrections and Add line are disabled and the firm-needed message shows). In another tab (or the Office add-in) set the firm. Expected: within about the Pending-line poll interval the review page enables itself on its own; no reload, no click.
+- [ ] **Too-large file refused (DEF-052), only if convenient:** submit an invoice from email (Office add-in) marking an attachment bigger than the per-file limit (eBilling settings, default MB). Expected: a clear "Each marked file may be at most N MB. Nothing was submitted or saved." message; no invoice, no saved email. A portal upload over the limit was already refused before this change.
+- Nothing else in batch 4 is visible: ISS-053 is a build check, DEF-063 is a deploy-script fix.
+
+## Y. Batch 5 on dev (#3174): READY since 2026-11-26 01:59Z (dev BFF 1e64e94168 live 01:56:50Z; Invoice Review page from the same SHA 01:59:31Z, uac-r2's deploy; 30-minute gate PASSED 02:27Z, 146 requests, 0 5xx)
+- [ ] **A decision can't be left while it saves (ISS-016):** in Invoice Review, open an invoice decision (Approve, Reject or Return) and press Finish. While it saves, the ‹ › step buttons, ×, Escape, clicking outside and Cancel do nothing, and the extra buttons at the bottom left are greyed. When it finishes, the wizard closes or shows the result as before.
+- [ ] **Pages still open after the shared-code move (#2965), only if convenient:** AP Export, Invoice Files and the Rule Review page still open and load normally. Those three pages were not redeployed this time, so this check waits for our next page deploy.
+- Nothing else in batch 5 is visible: DEF-046 is a deploy-script fix, DEF-064 is a build check.
+
+## Z. Billing firm field in Invoice Review (#3211, merged 2026-11-26 04:37:54Z at 1459a14916): READY since 2026-11-26 12:15:10Z (page from 1459a14916, uac-r2's deploy; dev BFF unchanged 1e64e94168)
+
+Deployed by uac-r2 on your go in its session: `sprk_invoicereviewpage` live 12:15:10Z, sha256 e124c6d2…1306 (read-back equals the build). Rollback 49a8243a…9502.
+
+- [ ] **Set the firm from the header (095d-3):** open an invoice that has no firm. The header's firm value is a dropdown listing the firms linked to its matter; the note under the lines says to set the firm in the header. Pick a firm and save: the field shows the firm, and once the rules re-run finishes the lines, By-rule suggestions, corrections and Add line unlock without a reload. Needs a dev invoice with no firm; dev had none on 2026-11-26, so skip this if there still is none.
+- [ ] **Read-only otherwise:** on an invoice that already has a firm, or as a user who can't edit the invoice, the firm is plain text, not a dropdown.
+- [ ] **Pages still open after the shared-code move (#2965), only if convenient:** carried over from Y; AP Export, Invoice Files and Rule Review are not in this deploy either.
+
+## AA. Invoice Review in the Console's own modal, with browse (task 195): READY on dev
+
+Merged to master 2026-11-27 21:28Z (#3274, merge commit c55b9812d8). Both parts are on dev from that commit: the Console (`sprk_spaarkeai`, the modal and browse) since 21:33Z, deployed automatically by the Deploy SpaarkeAi workflow on the master push; the Invoice Review page (`sprk_invoicereviewpage`, the compact cards and the unsaved-work answer) since 21:44Z, deployed by uac-r2 on your go, read-back hash equal to the build. Hard-refresh (Ctrl+F5) before testing.
+
+- [ ] **Opens in the Console, not the platform dialog:** in the Console, open a billing item in the Worklist. Invoice Review opens in Spaarke's own modal: the title bar says "Invoice Review" in the Console's style (dark when the Console is dark), not the grey Dataverse dialog bar.
+- [ ] **Dark mode with no stored choice:** with the Console in dark mode and no theme picked in Spaarke's own theme menu, the page inside the modal is dark too.
+- [ ] **"N of M" browse:** the header shows "1 of 5" style counts over the billing items of the lane you clicked in (with its count filter, if one is on), one entry per invoice. Next and previous move to the neighbouring invoice. At the first invoice previous is greyed; at the last, next is. A lane with one invoice shows "1 of 1" with both greyed.
+- [ ] **Unsaved work is not lost:** type in a note box (don't save), then press next: you are asked "Discard what you haven't saved?". Cancel keeps you on the invoice with the text; Discard moves on. The same question comes with an open decision wizard, a firm chosen but not set, or a save still running. With nothing unsaved, next moves at once with no question. Opening "View decision" on a decided invoice is not unsaved work.
+- [ ] **Back button:** after a few next presses, the browser Back button does not change the invoice inside the modal while the count stays put.
+- [ ] **Keyboard at the ends:** using Tab and Enter on next until the last invoice, focus stays on a header button (previous, or close) instead of jumping out of the dialog.
+- [ ] **Closing refreshes the lanes:** close the modal with ×; the Worklist lanes reload (an invoice you decided moves or drops out).
+- [ ] **Nothing stuck after closing:** after closing, the Console responds to clicks and keys as normal (nothing stays greyed or unreachable). Open a different billing item next: the modal opens fresh on that one ("3 of 3", say), not on the one you closed.
+- [ ] **Count cards on one row:** at 1280 px wide or more, the five cards (All lines, Processing, To decide, Clean, Decided) sit on one row as shorter cards; count, label and the "done today" line stay readable.
+- [ ] **Navigator still there:** the Navigator side pane still registers on the page inside the modal, as it did in the old dialog.
+
+When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
+
+## AB. Create Invoice and Rule Review fixes (#3339 + #3345, master 486146eb53): ALL on dev, ready to check
+
+**Live on dev 2026-11-28:** the Console (auto-deploy run 46198671270, from 486146eb53); the pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and the web resource `sprk_/scripts/apexport_ribbon.js` (uac-r2, 23:11Z, read back by hash); the Rule Set ribbon import (the "Rule Review" command, ~23:14Z, verified in the ribbon). Nothing here has been opened in a browser yet.
+
+- [ ] **Invoice locked to the record (ISS-057, #3334):** on a matter, Billing tab > "+ New Invoice". The wizard opens on the file upload: there is no "Choose the record" step and no way to pick another record. Same from a project and a work assignment.
+- [ ] **Create Invoice in the Console (DEF-071, #3335):** in the Console, open Quick Start. A "Create Invoice" card is there. It opens the wizard in the Console's own modal (Console-styled title bar, not the white Dataverse dialog). The Record step has "Choose a record": it opens the Dataverse lookup over matters, projects and work assignments; the one you pick shows as "Selected: name · kind" and Next becomes available. Cancelling the lookup keeps what was selected. The list below still works too.
+- [ ] **Keyboard at the ends of any browse modal (ISS-055, #3262):** in any modal with ‹ › (Invoice Review, record browse in the portal, wizard browse), press Enter on › until the last record: focus moves to ‹ instead of leaving the dialog; the same at the first record with ‹. If both arrows are off, focus is on Close.
+- [ ] **Rule Review from a rule set (DEF-069, #3112):** open a rule set record. The command bar has "Rule Review"; it is not there on a new, unsaved rule set. It opens the Rule Review page in a dialog straight on that rule set (not the list). Back in the page shows the list. Closing the dialog refreshes the rule set form. A user without the billing administrator right sees the page's read-only notice.
+- [ ] **Keyboard after a refused or partial save (ISS-058, #3343; merged in #3345):** in any form modal that stays open after a failed Save (for example Invoice Review > Override… on a held invoice when the service answers an error), press Enter on the Save / Override button. After the error appears, keyboard focus is back on that button (Tab moves inside the form), not on the page behind it. The same for a confirm modal that stays open after an error.
+
+## AC. Add a law firm inside Create Invoice (DEF-072, #3336): merged to master 2026-11-29 (PR #3348, e14c0dab84). ALL LIVE on dev, ready to check: Console (run 46207638756) and the form launch (`sprk_createinvoicewizard` deployed by uac-r2 from e14c0dab84, published 2026-11-29 01:40Z)
+
+Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses); 5fb5cfb389 carries them.
+
+**Changed by #3369 (2026-11-29, in the Console since run 46297897446; the form launch gets it with uac-r2's next `sprk_createinvoicewizard` deploy):** "Add a law firm…" now opens the Dataverse side-pane lookup over law firms (active rows of the Law Firm type, no recent-records list) instead of the search list, and the Record step is the lookup only. The dev server 5d7286a9bb (live 2026-11-30 03:5xZ) also sets the record's **Billing firm** to the added firm when it has none. So in the checks below, read "a search over law firms" as the side-pane lookup, and add: after the add, the matter's Billing firm shows the firm if it was empty, and is unchanged if it already had one.
+
+- [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
+- [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.
+- [ ] **The add, then the invoice:** press "Add firm". Spaarke's own sentence about access appears (for example "<firm>'s people will get access to this record."), the upload appears, and the invoice submits as usual. On the matter, the firm is now assigned (the same as assigning it on the record).
+- [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
+- [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.
+
+## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
+
+Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice INV-12345, no command pressed):
+- The command bar is on top, in the stated order. "Decide invoice…" is first and plain. With nothing ticked, the five commands fit on one row.
+- The record header, count cards and PDF pane are in place.
+- The indicator column shows one mark per line with a count, and its hover text names every mark.
+- The column menus are there.
+
+**Found and fixed on the work branch (faacce4231, not yet on dev):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). The fix gives each column its own width. Until it reaches dev you will still see equal columns. The sign-in problem from earlier is gone.
+
+Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
+
+Still yours: dark mode, the Console modal, ticking lines, sort and filter in use, and the keyboard check (it saves, so Claude did not do it).
+
+Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
+
+- [ ] **Reads like a form:** top to bottom: the command bar, the record header (firm and invoice number with the status badge and tracking number on the left; Matter or Project, Period and Invoice date on the right), any banners, the totals, then the lines. There is no footer bar at the bottom any more.
+- [ ] **Commands:** "Decide invoice…" (or "View decision") is first and plain, not blue. Then Accept all clean lines (n), Correct an invoice value…, Add line…, Submit corrected invoice…. Tick lines: Accept selected (n)…, Disallow selected (n)… and Clear selection appear. While something saves, the commands grey out (they do not vanish) and "Saving…" shows at the end of the bar. A command you are not allowed to use is not shown at all.
+- [ ] **Width:** with lines ticked the bar holds 7 buttons. In the modal, does it fit, or wrap onto a second row in a way you can live with? (If not, the less-used commands move into a "More" menu.)
+- [ ] **One indicator column:** right after the tick box, one small icon per line: low confidence, timekeeper not on the roster, AI observation, or added by you (no more "Added" text in Status). Several marks show the top one with a count. Hover names all of them. Clicking it selects the line (for low confidence, the PDF boxes the value).
+- [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
+- [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
+
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): NOT READY. On the work branch, not merged; needs the master PR, then the Console updates itself and uac-r2 redeploys `sprk_createinvoicewizard`
+
+Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
+
+- [ ] **Close while processing:** submit an invoice. While it says Processing, the caption reads "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes." and the button reads **Close**. Press Close: the wizard closes at once.
+- [ ] **The notification:** within about a minute or two, the bell at the top of the app shows "Invoice <number> accepted" (or refused, held for review, or could not be processed). Its link opens the invoice (or the submission, when there is no invoice).
+- [ ] **From the Console too:** start Create Invoice from the Spaarke Console, submit, press Close while it processes. Is the bell visible there, and does the notification arrive? (If the Console has no bell, say so: the wording then promises something the Console cannot show.)
+- [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
+- [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.

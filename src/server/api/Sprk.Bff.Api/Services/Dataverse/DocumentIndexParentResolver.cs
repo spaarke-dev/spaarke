@@ -209,13 +209,53 @@ public sealed class DocumentIndexParentResolver
             return null;
         }
 
+        return (await DecideForRowAsync(id, row, DirectCandidates(row), ct).ConfigureAwait(false)).Parent;
+    }
+
+    /// <summary>
+    /// The decision for a document known only by id: <see cref="ResolveAsync(string?, CancellationToken)"/>'s derivation with the
+    /// "could not decide" answer kept apart from "no parent". A document that is not a record id, or whose row does not exist
+    /// (Dataverse answered not-found), has no parent and that is DECIDED (nothing governs a document that is not there); a row
+    /// that cannot be read is <see cref="IndexParentDecision.Undecided"/>. For callers that need the difference (the matter-type
+    /// resolver seals "belongs to nothing" only on a decided answer).
+    /// </summary>
+    public async Task<IndexParentDecision> DecideAsync(string? documentId, CancellationToken ct)
+    {
+        if (!Guid.TryParse(documentId, out var id) || id == Guid.Empty)
+        {
+            return IndexParentDecision.NothingNamed;
+        }
+
+        Entity? row;
+        try
+        {
+            row = await _dataverse.RetrieveAsync(DocumentEntity, id, RowColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            _logger.LogInformation("Index parent: document {DocumentId} no longer exists; it has no parent.", id);
+            return IndexParentDecision.NothingNamed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Index parent: document {DocumentId}'s row could not be read; undecided.", id);
+            return IndexParentDecision.Undecided;
+        }
+
+        return row is null
+            ? IndexParentDecision.NothingNamed
+            : await DecideForRowAsync(id, row, DirectCandidates(row), ct).ConfigureAwait(false);
+    }
+
+    private static List<IndexParentCandidate> DirectCandidates(Entity row)
+    {
         var candidates = new List<IndexParentCandidate>(8);
         foreach (var (column, table, searchType, unknownName) in DirectLinks)
         {
             AddCandidate(candidates, row, column, table, searchType, unknownName);
         }
 
-        return (await DecideForRowAsync(id, row, candidates, ct).ConfigureAwait(false)).Parent;
+        return candidates;
     }
 
     /// <summary>
@@ -348,10 +388,11 @@ public sealed class DocumentIndexParentResolver
 
             if (string.Equals(table, ServiceRequestTable, StringComparison.OrdinalIgnoreCase))
             {
-                var requestRow = await ReadServiceRequestAsync(link.Id, ct).ConfigureAwait(false);
+                var (requestRow, requestReadFailed) = await ReadServiceRequestAsync(link.Id, ct).ConfigureAwait(false);
                 if (requestRow is null)
                 {
-                    return new IndexParentDecision(null, named, Decided: false);
+                    // A request that does not exist is an answer (nothing governs the document); one that could not be read is not.
+                    return new IndexParentDecision(null, named, Decided: false) { RowUnreadable = requestReadFailed };
                 }
 
                 foreach (var core in CoreRegardingsOf(requestRow, coreSearchType => CoreOrder.First(o => o.SearchType == coreSearchType).UnknownName))
@@ -367,10 +408,13 @@ public sealed class DocumentIndexParentResolver
             ct.ThrowIfCancellationRequested();
             if (!ancestors.Succeeded)
             {
+                // A read or metadata fault (RefusalKind Transient) is "could not read": the stored parent must survive it. A
+                // record that is not there, or that names two different roots, is a data condition a retry does not change.
+                var readFailed = !ancestors.IsPermanent;
                 _logger.LogWarning(
-                    "Index parent: document {DocumentId}'s {Table} {Id} has no readable core ancestor ({Error}); indexing without a parent.",
-                    documentId, table, link.Id, ancestors.Error);
-                return new IndexParentDecision(null, named, Decided: false);
+                    "Index parent: document {DocumentId}'s {Table} {Id} has no readable core ancestor ({Error}); indexing without a parent{Retry}.",
+                    documentId, table, link.Id, ancestors.Error, readFailed ? " (could not be read: the stored parent is kept)" : string.Empty);
+                return new IndexParentDecision(null, named, Decided: false) { RowUnreadable = readFailed };
             }
 
             foreach (var (coreTable, searchType, coreUnknownName) in CoreOrder)
@@ -407,9 +451,10 @@ public sealed class DocumentIndexParentResolver
 
     /// <summary>
     /// A related service request's row, carrying only its core regarding lookups (the records its documents are stored
-    /// under). Null when it cannot be read or is not found: the caller then fails closed and undecided.
+    /// under). A null row is fail closed and undecided; <c>ReadFailed</c> tells the two causes apart: <c>true</c> when the read
+    /// itself failed (an exception that is not a not-found: a throttle, a timeout), <c>false</c> when the request is not there.
     /// </summary>
-    private async Task<Entity?> ReadServiceRequestAsync(Guid serviceRequestId, CancellationToken ct)
+    private async Task<(Entity? Row, bool ReadFailed)> ReadServiceRequestAsync(Guid serviceRequestId, CancellationToken ct)
     {
         var columns = CoreOrder.Select(o => CoreAncestorResolver.StampColumnFor(o.Table)).ToArray();
         try
@@ -421,13 +466,19 @@ public sealed class DocumentIndexParentResolver
                     "Index parent: service request {Id} was not found; indexing without a parent (fail closed).", serviceRequestId);
             }
 
-            return row;
+            return (row, false);
+        }
+        catch (Exception ex) when (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            _logger.LogWarning(
+                "Index parent: service request {Id} was not found; indexing without a parent (fail closed).", serviceRequestId);
+            return (null, false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
                 "Index parent: service request {Id} could not be read; indexing without a parent (fail closed).", serviceRequestId);
-            return null;
+            return (null, true);
         }
     }
 
@@ -483,13 +534,27 @@ internal sealed record IndexParentCandidate(string Table, Guid Id, ParentEntityC
 /// </summary>
 /// <param name="Parent">The governing record, or <c>null</c>.</param>
 /// <param name="Named">The records the row names directly (a related event as <c>event</c>) — empty when it names none.</param>
-/// <param name="Decided"><c>false</c> when the answer is <c>null</c> because something could not be read or the rule
-/// failed closed — a caller must then NOT substitute a parent of its own.</param>
+/// <param name="Decided"><c>false</c> when the answer is <c>null</c> and a caller must NOT substitute a parent of its own.
+/// Two kinds of "false", told apart by <see cref="IndexParentDecision.RowUnreadable"/>: COULD NOT READ (the document row, or the
+/// intermediate event, communication or service request, failed to read for a transient reason: <c>RowUnreadable</c> is true and
+/// nothing was decided), and THE RULE FAILED CLOSED (the record the document names is not there, names two different roots, or
+/// the rule found two different secure roots or could not read a secure state: <c>RowUnreadable</c> is false, and "no parent" IS the
+/// answer an index write may store).</param>
 public sealed record IndexParentDecision(ParentEntityContext? Parent, IReadOnlyList<ParentEntityContext> Named, bool Decided)
 {
     /// <summary>The row names no record: no parent, decided.</summary>
     public static readonly IndexParentDecision NothingNamed = new(null, Array.Empty<ParentEntityContext>(), Decided: true);
 
     /// <summary>The row could not be read: no parent, and no substitute.</summary>
-    public static readonly IndexParentDecision Undecided = new(null, Array.Empty<ParentEntityContext>(), Decided: false);
+    public static readonly IndexParentDecision Undecided = new(null, Array.Empty<ParentEntityContext>(), Decided: false) { RowUnreadable = true };
+
+    /// <summary>
+    /// <c>true</c> when the document's row, or the event, communication or service request it is related to, could not be read
+    /// for a transient reason (an exception, a throttle, a timeout), so NOTHING was decided about its parent. A record that is
+    /// not found, or that names two different roots, is an answer, not this. A <c>null</c>
+    /// <see cref="Parent"/> with this <c>false</c> is an answer ("no parent", including the fail-closed secure-state one) that an
+    /// index write may replace the stored parent with; with this <c>true</c> it is only the absence of an answer, and an index
+    /// write must leave the stored parent alone (or fail and retry).
+    /// </summary>
+    public bool RowUnreadable { get; init; }
 }

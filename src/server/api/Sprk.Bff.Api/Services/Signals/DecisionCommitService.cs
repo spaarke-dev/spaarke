@@ -11,11 +11,13 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Signals.Actions;
+using Sprk.Bff.Api.Services.Signals.Billing;
 using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Signals;
@@ -233,6 +235,10 @@ public static class DecisionCommitReasons
     public const string DismissalReasonUnknown = "ontology.decision.dismissal_reason_unknown";
     public const string DismissalDetailRequired = "ontology.decision.dismissal_detail_required";
     public const string DismissalWithActions = "ontology.decision.dismissal_with_actions";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)): an intake approval item is approved or rejected, never
+    /// dismissed. Refused before any write, so it is never a dismissal and never counts toward suppression (D-11).</summary>
+    public const string DismissalNotAllowed = "ontology.decision.dismissal_not_allowed";
     public const string AlsoResolveNotAllowed = "ontology.decision.also_resolve_not_allowed";
 
     /// <summary>Task 142 fix round 2 (K3): the secure families of the review's items could not be read (a fault or a short answer).
@@ -272,6 +278,12 @@ public static class DecisionCommitReasons
     /// same case is the bare <see cref="ReplaySubjectMissingWarning"/>, as the replay's other warnings are bare.</summary>
     public const string SignalSubjectMissing = "ontology.decision.signal_subject_missing";
 
+    /// <summary>Task 174 (D-207, ebilling EB-D-194): a Signal whose subject is an invoice or an invoice line is decided only in
+    /// Invoice Review, never through this route (409). Raised after the readability check and the app-only read of the Signals,
+    /// before the caller-rights probe, any executor, any write and the Decision Record. Never raised for a review that is already
+    /// RECORDED (a decision made before D-207): see the step (1c-billing) comment.</summary>
+    public const string DecidedInInvoiceReview = "ontology.decision.decided_in_invoice_review";
+
     /// <summary>The replay-repair warning for <see cref="SignalSubjectMissing"/> (the sibling of <c>signal_close_not_authorized</c>).</summary>
     public const string ReplaySubjectMissingWarning = "signal_subject_missing";
 }
@@ -288,7 +300,8 @@ public static class DecisionCommitEvents
     /// <summary>Warning: the record was written but a Signal could not be closed or linked.</summary>
     public static readonly EventId SignalCloseFailed = new(50362, nameof(SignalCloseFailed));
 
-    /// <summary>Warning: a follow-on effect after the record (the budget-revision trigger, suppression) did not run.</summary>
+    /// <summary>Warning: a follow-on effect after the record (the budget-revision trigger, suppression, the inline secure-child share of
+    /// ontology task 225) did not run.</summary>
     public static readonly EventId AfterRecordFailed = new(50363, nameof(AfterRecordFailed));
 
     /// <summary>Information: a review was recorded. Counts and ids only.</summary>
@@ -338,7 +351,7 @@ public sealed class DecisionCommitService
     [
         "sprk_lane", "sprk_policy", "sprk_policyversion", "sprk_corerecordtype", "sprk_corerecordid", "sprk_signalstatus",
         "sprk_resolutiontype", "sprk_resolvedon", "sprk_regardingrecordid",
-        "sprk_factsnapshot", "sprk_privilegeflagged", "sprk_dedupekey", "sprk_decisionrecord", "versionnumber",
+        "sprk_factsnapshot", "sprk_evidencerefs", "sprk_dedupekey", "sprk_decisionrecord", "versionnumber",
         .. SignalWriter.RegardingLookupByEntity.Values,
     ];
 
@@ -357,7 +370,11 @@ public sealed class DecisionCommitService
     private readonly DecisionCommitFollowUps _followUps;
     private readonly IScheduledJobLease _lease;
     private readonly DecisionPlanReadStamp _planReads;
+    private readonly SecureChildShareSynchronizer _shares;
+    private readonly WorkItemPrivilege _privilege;
+    private readonly IDataverseUserClient _caller;
     private readonly TimeProvider _clock;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<DecisionCommitService> _logger;
 
     public DecisionCommitService(
@@ -374,7 +391,11 @@ public sealed class DecisionCommitService
         DecisionCommitFollowUps followUps,
         IScheduledJobLease lease,
         DecisionPlanReadStamp planReads,
+        SecureChildShareSynchronizer shares,
+        WorkItemPrivilege privilege,
+        IDataverseUserClient caller,
         TimeProvider clock,
+        IConfiguration configuration,
         ILogger<DecisionCommitService> logger)
     {
         _access = access ?? throw new ArgumentNullException(nameof(access));
@@ -390,7 +411,11 @@ public sealed class DecisionCommitService
         _followUps = followUps ?? throw new ArgumentNullException(nameof(followUps));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
         _planReads = planReads ?? throw new ArgumentNullException(nameof(planReads));
+        _shares = shares ?? throw new ArgumentNullException(nameof(shares));
+        _privilege = privilege ?? throw new ArgumentNullException(nameof(privilege));
+        _caller = caller ?? throw new ArgumentNullException(nameof(caller));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -422,6 +447,9 @@ public sealed class DecisionCommitService
         result is { Status: DecisionCommitStatus.Failed, Resumable: true, Landed.Count: > 0 };
 
     /// <summary>What the route read about one Signal, app-only (server-written columns; never from the request).</summary>
+    /// <remarks>Ontology task 225 (D-212, #2630): <c>EvidenceRefs</c> is the stored <c>sprk_evidencerefs</c>, read so the Decision Record's
+    /// privilege flag is derived from the Signal's communications (<see cref="WorkItemPrivilege.SourcesOf"/>).
+    /// <c>sprk_signal.sprk_privilegeflagged</c> is not read: nothing writes it (DI-64).</remarks>
     public sealed record SignalRow(
         Guid Id,
         DecisionLane? Lane,
@@ -436,7 +464,7 @@ public sealed class DecisionCommitService
         string? SubjectEntity,
         Guid? SubjectId,
         string? FactSnapshot,
-        bool PrivilegeFlagged,
+        string? EvidenceRefs,
         string? DedupeKey,
         Guid? DecisionRecordId,
         string? RowVersion)
@@ -515,10 +543,12 @@ public sealed class DecisionCommitService
         var ids = new List<Guid> { signalId };
         ids.AddRange(also);
         var lanes = new Dictionary<Guid, SignalAccessDecision>();
+        // Task 205 (DI-146): items on one core record ask the caller's Read on it once; each Signal is still read as the caller.
+        var coreReads = new SignalCoreRecordAccess.CoreReadMemo();
         foreach (var id in ids)
         {
             // Readability only here; the Do-lane "mine" half (D-141) follows below, once the review id is known (task 150).
-            var decision = await _access.AuthorizeAsync(id, ct, enforceDoLaneMine: false).ConfigureAwait(false);
+            var decision = await _access.AuthorizeAsync(id, ct, enforceDoLaneMine: false, coreReads).ConfigureAwait(false);
             if (decision.Outcome == SignalAccessOutcome.CallerUnresolved)
                 return new DecisionCommitResult { Status = DecisionCommitStatus.CallerUnresolved, ReviewId = review.ReviewId };
             if (decision.Outcome == SignalAccessOutcome.Unavailable)
@@ -922,11 +952,12 @@ public sealed class DecisionCommitService
             return first with { Replayed = true };
 
         // K5: the caller's rights, again, on what the repair would touch: AppendTo on the core record and Write on each subject.
-        var primary = await ReadSignalAsync(ids[0], CancellationToken.None).ConfigureAwait(false);
+        var read = await ReadSignalsAsync([ids[0], .. open], CancellationToken.None).ConfigureAwait(false);
+        var primary = read?.GetValueOrDefault(ids[0]);
         var rows = new List<SignalRow>();
         foreach (var id in open)
         {
-            if (await ReadSignalAsync(id, CancellationToken.None).ConfigureAwait(false) is { } row)
+            if (read?.GetValueOrDefault(id) is { } row)
                 rows.Add(row);
         }
 
@@ -972,15 +1003,37 @@ public sealed class DecisionCommitService
         return updated with { Replayed = true };
     }
 
+    /// <summary>Task 205 (DI-146): how many Signals of one decision are closed at the same time. Each close is still its own
+    /// row-version update with its own outcome; the bound only keeps a large row from waiting on one round trip after another.</summary>
+    internal const int CloseParallelism = 4;
+
     /// <summary>Closes (or links) <paramref name="signalIds"/> with an already-written record. Uncancellable: these are writes
-    /// after the record.</summary>
+    /// after the record. Results are in the order of <paramref name="signalIds"/>.</summary>
+    /// <remarks>Task 205 (DI-146): the Signals are first read together in pages (<see cref="ReadSignalsAsync"/>), after the record was
+    /// written, and each close starts from its own row's read; then up to <see cref="CloseParallelism"/> closes run at once. Every rule of
+    /// <see cref="CloseSignalAsync"/> is per item and unchanged: a row that changed since that read fails its row-version update and is
+    /// read again on its own and decided again; a row the paged read did not return (or a read that faulted) is read on its own; and one
+    /// item's outcome never depends on another's.</remarks>
     private async Task<IReadOnlyList<DecisionCommitSignal>> CloseAllAsync(
         IReadOnlyList<Guid> signalIds, Resolution resolution, string? dismissalText, Guid recordId, Guid confirmedBy, DateTimeOffset reviewStart,
         DateTimeOffset? clearedSince = null)
     {
-        var signals = new List<DecisionCommitSignal>();
-        foreach (var id in signalIds)
-            signals.Add(await CloseSignalAsync(id, resolution, dismissalText, recordId, confirmedBy, reviewStart, CancellationToken.None, clearedSince).ConfigureAwait(false));
+        var read = await ReadSignalsAsync(signalIds, CancellationToken.None).ConfigureAwait(false);
+        var signals = new DecisionCommitSignal[signalIds.Count];
+        using var slots = new SemaphoreSlim(CloseParallelism);
+        await Task.WhenAll(signalIds.Select(async (id, i) =>
+        {
+            await slots.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                signals[i] = await CloseSignalAsync(id, resolution, dismissalText, recordId, confirmedBy, reviewStart, CancellationToken.None, clearedSince,
+                    read?.GetValueOrDefault(id)).ConfigureAwait(false);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        })).ConfigureAwait(false);
         return signals;
     }
 
@@ -1225,14 +1278,35 @@ public sealed class DecisionCommitService
         if (existingRecord is { } stored && !stored.Covers(ids, hash))
             return Refused(reviewId, DecisionCommitReasons.ReviewChanged, "This review id was already used for a different decision.");
 
-        // ---- (1c) The Signals, app-only: their server-written columns -------------------------------------------------
+        // ---- (1c) The Signals, app-only: their server-written columns (task 205: read in pages, not one Retrieve per item) ---
+        var read = await ReadSignalsAsync(ids, ct).ConfigureAwait(false);
         var rows = new List<SignalRow>();
         foreach (var id in ids)
         {
-            var row = await ReadSignalAsync(id, ct).ConfigureAwait(false);
-            if (row is null)
+            if (read?.GetValueOrDefault(id) is not { } row)
                 return Unavailable(reviewId, DecisionCommitReasons.SignalUnreadable, "An item in this decision could not be read; nothing was done.");
             rows.Add(row);
+        }
+
+        // ---- (1c-billing) Task 174 (D-207): invoice and invoice-line decisions are made only in Invoice Review. The whole review is
+        // refused when ANY Signal in it (the primary or an Also resolve) has an invoice or invoice-line subject. Placed after (1a)
+        // (an item the caller cannot read already got the uniform 404, so nothing about it shows here) and after (1c) (the subject
+        // comes from the rows just read, no new read and no new caller-token ask), and before PrepareAsync, the caller-rights probe
+        // (FR-51: a person role holds only Read on sprk_billingevent, D-90, so that probe would answer a misleading 403), any
+        // executor and every write. A Signal whose subject cannot be derived is not billing here and keeps its current refusal.
+        // A review that is already RECORDED is not refused: it is a decision made before D-207, and finishing its closes (this branch
+        // when the ledger forgot but the record stays; a ledger replay never reaches this step, CommitLeasedAsync) must still complete.
+        // "Recorded" is decided only from what the server stored: the review's Decision Record found by (caller, review id) in (1b),
+        // already checked to cover exactly these Signals and this content (F1), never anything in the request body.
+        if (existingRecord is null && rows.Any(r => IsBillingSubject(r.SubjectEntity)))
+        {
+            return new DecisionCommitResult
+            {
+                Status = DecisionCommitStatus.Conflict,
+                ReviewId = reviewId,
+                ReasonCode = DecisionCommitReasons.DecidedInInvoiceReview,
+                Detail = "Invoice and invoice-line items are decided in Invoice Review. Open the invoice there; nothing was done.",
+            };
         }
 
         var finishing = existingRecord is not null && resume is null;
@@ -1245,17 +1319,27 @@ public sealed class DecisionCommitService
         // ---- (1c') FR-51: as the caller, Write on every Signal's subject and AppendTo on its core record. A decision acts on the
         // item and files a record under the matter, even when it only dismisses or approves (record-only actions write nothing
         // of their own, so no executor preflight would ask). Fails closed.
+        // ISS-010 C: from here the commit's caller-access answers are kept per request (DecisionAccessWindow): FR-51, every
+        // preflight and step 1's execute share window 0; the record-access part clears after every step; it is closed for the
+        // replay, before the Decision Record and before the follow-ups, and removed on every return path (using).
+        using var accessWindow = DecisionAccessWindow.Open(http, confirmedBy, _logger, DecisionAccessWindow.IsEnabled(_configuration, _logger));
         if (await CallerMayDecideAsync(http, p.Core, p.Resolved, ct).ConfigureAwait(false) is { } denied)
             return denied with { ReviewId = reviewId };
 
         if (finishing)
         {
+            accessWindow.Close();
             // The ledger forgot the outcome (or never got it): the record answers, validated and authorized as above, and any
             // Signal not yet closed with it is closed with the RECORD's resolution (never the body's).
             var (resolution, dismissalText) = existingRecord!.RecordedResolution();
             var closedNow = await CloseAllAsync(ids, resolution, dismissalText, existingRecord.Id, confirmedBy, reviewStart, clearedSince).ConfigureAwait(false);
             var finishWarnings = closedNow.Where(x => x.Warning is not null).Select(x => x.Warning!).ToList();
             finishWarnings.AddRange(await SuppressAfterRepairAsync(resolution, p.Resolved, closedNow).ConfigureAwait(false));
+
+            // Task 225 fix round 1 (D-229): the record may have been written by an attempt that stopped before its inline share (a crash
+            // between the write and the share, retried at once), so it is shared here too, app-only and idempotent. Not gated on an owner
+            // answer: none is resolved on this path, and SyncChildAsync decides from the stored row (NotApplicable unless Secure-team-owned).
+            await ShareSecureRecordAsync(reviewId, existingRecord.Id).ConfigureAwait(false);
             return new DecisionCommitResult
             {
                 Status = DecisionCommitStatus.Recorded,
@@ -1311,7 +1395,7 @@ public sealed class DecisionCommitService
             DecisionActionOutcome? refused;
             try
             {
-                refused = await executor.PreflightAsync(Request(http, p, step, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
+                refused = await executor.PreflightAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1320,22 +1404,19 @@ public sealed class DecisionCommitService
             }
 
             if (refused is not null)
-            {
-                return new DecisionCommitResult
-                {
-                    Status = refused.ReasonCode == DecisionActionReasons.NotAuthorized ? DecisionCommitStatus.Forbidden : DecisionCommitStatus.Refused,
-                    ReviewId = reviewId,
-                    ActionCode = step.Def.Code,
-                    ReasonCode = refused.ReasonCode,
-                    Detail = refused.Detail,
-                };
-            }
+                return RefusalResult(reviewId, step.Def.Code, refused);
         }
+
+        // ---- (1d') Ontology task 225 (D-212, #2630): the record's privilege flag, derived from the communications the covered Signals are
+        // about (each Signal's subject and its stored evidence), read AS THE CALLER and failing closed, through the one shared rule
+        // (WorkItemPrivilege, mcp-bff task 018). Never the Signal's own sprk_privilegeflagged (DI-64: nothing writes it). Record accuracy
+        // only (ADR-015): nothing below branches on it. Read before the first write; a review whose record already exists writes none.
+        var privilegeFlagged = existingRecord is null && await PrivilegeFlaggedAsync(p.Resolved, ct).ConfigureAwait(false);
 
         // ---- (1e) The record writer's own no-I/O preflight on the projected record ----------------------------------------
         try
         {
-            _records.Preflight(RecordRequest(review, p, confirmedBy, now, ProjectedSteps(p), ProjectedFollowOns(p), executed: null, hash, deciderContact));
+            _records.Preflight(RecordRequest(review, p, confirmedBy, now, ProjectedSteps(p), ProjectedFollowOns(p), executed: null, hash, privilegeFlagged, deciderContact));
         }
         catch (DecisionRecordRefusedException ex)
         {
@@ -1361,7 +1442,7 @@ public sealed class DecisionCommitService
         DecisionRecordOwner recordOwner;
         try
         {
-            recordOwner = await _records.ResolveOwnerAsync(RecordRequest(review, p, confirmedBy, now, ProjectedSteps(p), ProjectedFollowOns(p), executed: null, hash, deciderContact, assignee), ct).ConfigureAwait(false);
+            recordOwner = await _records.ResolveOwnerAsync(RecordRequest(review, p, confirmedBy, now, ProjectedSteps(p), ProjectedFollowOns(p), executed: null, hash, privilegeFlagged, deciderContact, assignee), ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex) when (ex.Reason is DecisionRecordRefusalReason.OwnerResolutionFailed or DecisionRecordRefusalReason.FilingFailed)
         {
@@ -1404,22 +1485,44 @@ public sealed class DecisionCommitService
 
             _executors.TryGet(step.Def.Code, out var executor);
             DecisionActionOutcome outcome;
+            accessWindow.BeginStep(executor);
             try
             {
-                outcome = await executor.ExecuteAsync(Request(http, p, step, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
+                outcome = await executor.ExecuteAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), writeCt).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 _logger.LogError(DecisionCommitEvents.StepFailed, ex, "Decision commit: {Code} threw for review {ReviewId}.", step.Def.Code, reviewId);
                 outcome = DecisionActionOutcome.Failed(step.Def.Code, DecisionActionReasons.WriteFailed, "The step did not finish; it may have been applied.");
             }
+            finally
+            {
+                accessWindow.EndStep();
+            }
 
             var record = ToStep(step, outcome);
             executed.Add(record);
             if (outcome.Status != DecisionActionStatus.Done)
             {
+                accessWindow.Close();
+
+                // Task 240: the executor's own re-check refused (a right, a state or a switch changed since the preflight just above, or
+                // the check could not be answered) before anything was written, and no step ran before it. That is the preflight's
+                // refusal arriving late: the same answer, nothing stored, so the review id is free for a fresh attempt (a Failed outcome
+                // here would be stored, and a repeat would only get that failure back). A refusal after an earlier step ran, or one that
+                // names a record, is not this case: it keeps the Failed outcome below. Every executor that writes reports a failed
+                // write as Failed, never Refused, so a Refused first step has written nothing.
+                if (outcome is { Status: DecisionActionStatus.Refused, Written.Count: 0, PossiblyWritten.Count: 0 }
+                    && executed.Count == 1)
+                {
+                    _logger.LogWarning(DecisionCommitEvents.StepFailed, outcome.Fault,
+                        "Decision commit: step {Phase} ({Code}) was refused at execute time for review {ReviewId}: {ReasonCode}. Nothing was written; the review id is free.",
+                        step.Phase, step.Def.Code, reviewId, outcome.ReasonCode);
+                    return RefusalResult(reviewId, step.Def.Code, outcome);
+                }
+
                 var failed = Failure(reviewId, step, outcome, executed, p);
-                _logger.LogError(DecisionCommitEvents.StepFailed,
+                _logger.LogError(DecisionCommitEvents.StepFailed, outcome.Fault,
                     "Decision commit: step {Phase} ({Code}) {Status} for review {ReviewId}: {ReasonCode}. No record written; {Landed} write(s) landed.",
                     step.Phase, step.Def.Code, outcome.Status, reviewId, outcome.ReasonCode, failed.Landed.Count);
                 OntologyWriterTelemetry.RecordFailure("decision_commit_step_failed");
@@ -1430,6 +1533,7 @@ public sealed class DecisionCommitService
         }
 
         // ---- (5) The ONE Decision Record, listing what actually happened --------------------------------------------------
+        accessWindow.Close();
         var steps = RecordSteps(p, executed);
         var followOns = RecordFollowOns(p, executed);
         Guid recordId;
@@ -1444,7 +1548,7 @@ public sealed class DecisionCommitService
         {
             try
             {
-                var written = await _records.WriteAsync(RecordRequest(review, p, confirmedBy, now, steps, followOns, executed, hash, deciderContact, assignee), recordOwner, writeCt).ConfigureAwait(false);
+                var written = await _records.WriteAsync(RecordRequest(review, p, confirmedBy, now, steps, followOns, executed, hash, privilegeFlagged, deciderContact, assignee), recordOwner, writeCt).ConfigureAwait(false);
                 recordId = written.RecordId;
                 recordClass = written.RecordClass.ToString();
             }
@@ -1462,16 +1566,19 @@ public sealed class DecisionCommitService
             }
         }
 
+        // ---- (5b) Ontology task 225 (D-229, #1980): a record owned by the Secure Record Owners team (a secure child, D-33) is shared now,
+        // for that ONE record, with uac-r2's own per-child mirror (SecureChildShareSynchronizer.SyncChildAsync: exactly what the
+        // two-minute reconcile computes for it), so the deciding user reads it at once. Never fails or undoes the decision: a fault is
+        // logged and the reconcile, still the backstop, repairs it. Not a warning to the person (the wizard does not re-read the record).
+        // A record written by an earlier attempt (the found branch above) is shared whatever this request's owner answer says (task 225
+        // fix round 1: a parent unsecured between the attempts must not skip it); SyncChildAsync decides from the stored row. A record
+        // written now is shared only when the resolver placed it under the Secure Record Owners team.
+        if (existingRecord is not null || recordOwner.Resolution.IsSecureOwner)
+            await ShareSecureRecordAsync(reviewId, recordId).ConfigureAwait(false);
+
         // ---- (6) Close (or, for an inquiry only, link) every Signal the decision covers -------------------------------------
-        var signals = new List<DecisionCommitSignal>();
-        var warnings = new List<string>();
-        foreach (var row in p.Resolved)
-        {
-            var closed = await CloseSignalAsync(row.Id, p.Resolution, p.DismissalText, recordId, confirmedBy, reviewStart, writeCt, clearedSince).ConfigureAwait(false);
-            signals.Add(closed);
-            if (closed.Warning is { } warning)
-                warnings.Add(warning);
-        }
+        var signals = await CloseAllAsync(p.Resolved.Select(r => r.Id).ToList(), p.Resolution, p.DismissalText, recordId, confirmedBy, reviewStart, clearedSince).ConfigureAwait(false);
+        var warnings = signals.Where(s => s.Warning is not null).Select(s => s.Warning!).ToList();
 
         // A step that finished (Done) with a warning of its own: the budget inquiry sent but its .eml was not archived (D-216).
         warnings.AddRange(executed.Where(e => !string.IsNullOrEmpty(e.Warning)).Select(e => e.Warning!));
@@ -1511,6 +1618,55 @@ public sealed class DecisionCommitService
         };
     }
 
+    /// <summary>
+    /// Ontology task 225 (D-212, #2630): whether the Decision Record is privilege-flagged. True when any covered Signal's subject (when it
+    /// is a communication) or any of its stored evidence communications is Privileged or Potentially Privileged, through the one shared
+    /// rule (<see cref="WorkItemPrivilege.SourcesOf"/>, <see cref="WorkItemPrivilege.FlaggedAsync{TKey}"/>), read with the deciding
+    /// caller's client. Fails closed: undetermined sources, an unreadable communication or a read fault flag the record.
+    /// </summary>
+    private async Task<bool> PrivilegeFlaggedAsync(IReadOnlyList<SignalRow> resolved, CancellationToken ct)
+    {
+        var sources = resolved
+            .DistinctBy(r => r.Id)
+            .ToDictionary(r => r.Id, r => WorkItemPrivilege.SourcesOf(r.SubjectEntity, r.SubjectId, r.EvidenceRefs));
+        try
+        {
+            return (await _privilege.FlaggedAsync(_caller, sources, ct).ConfigureAwait(false)).Count > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // FlaggedAsync answers its own faults; this is the defensive net (fail closed, D-212).
+            _logger.LogWarning("Decision commit: the privilege flag could not be derived ({ExceptionType}); the record is flagged.", ex.GetType().Name);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Ontology task 225 (D-229, #1980): the inline share of ONE new secure-child Decision Record, through uac-r2's per-child mirror
+    /// (<see cref="SecureChildShareSynchronizer.SyncChildAsync"/>, the call <c>RecordCreationService</c> makes after a secure create).
+    /// Never throws: an incomplete or faulted share is logged and left to the scheduled reconcile.
+    /// </summary>
+    private async Task ShareSecureRecordAsync(Guid reviewId, Guid recordId)
+    {
+        try
+        {
+            var shared = await _shares.SyncChildAsync(DecisionRecordTable, recordId, CancellationToken.None).ConfigureAwait(false);
+            if (shared.Status is SecureChildShareSyncStatus.Failed or SecureChildShareSyncStatus.Incomplete)
+            {
+                _logger.LogWarning(DecisionCommitEvents.AfterRecordFailed,
+                    "Decision commit: review {ReviewId} recorded as {RecordId}; the secure record's sharees were not mirrored ({Status}: {Detail}); the reconcile completes it.",
+                    reviewId, recordId, shared.Status, shared.Detail);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(DecisionCommitEvents.AfterRecordFailed, ex,
+                "Decision commit: review {ReviewId} recorded as {RecordId}; the secure record's share stopped; the reconcile completes it.", reviewId, recordId);
+        }
+    }
+
+    private const string DecisionRecordTable = "sprk_decisionrecord";
+
     // ── Validation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -1544,6 +1700,48 @@ public sealed class DecisionCommitService
 
         return null;
     }
+
+    /// <summary>
+    /// Task 017 (ontology-r1 condition (c)): the refusal when an Also resolve item is an intake approval, else null. Only an item about a
+    /// service request can be one (the intake approval policy's subject), so only those have their plan read: every other Also resolve item
+    /// is decided exactly as before, with no extra read. A plan that cannot be read or resolved is not taken to be "not intake" (fail closed).
+    /// </summary>
+    private async Task<DecisionCommitResult?> IntakeApprovalAmongAsync(IEnumerable<SignalRow> others, CancellationToken ct)
+    {
+        foreach (var other in others.Where(o => string.Equals(o.SubjectEntity, IntakeApprovalSubject, StringComparison.OrdinalIgnoreCase)))
+        {
+            DecisionPlanResolution otherPlan;
+            try
+            {
+                otherPlan = other.PolicyVersionId is { } otherVersion
+                    ? await _plans.GetAsync(otherVersion, DecisionLane.Decide, ct).ConfigureAwait(false)
+                    : new DecisionPlanResolution(null, DecisionCommitReasons.PlanRefused);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Decision commit: an Also resolve item's plan could not be read ({ExceptionType}); refusing.", ex.GetType().Name);
+                return new DecisionCommitResult
+                {
+                    Status = DecisionCommitStatus.Unavailable,
+                    ReasonCode = DecisionCommitReasons.SignalUnreadable,
+                    Detail = "An item in Also resolve could not be checked right now; nothing was done. Try again shortly.",
+                };
+            }
+
+            if (otherPlan.Plan is not { } p || DecisionActionCatalog.IsIntakeDecisionPlan(p.Actions.Select(a => a.Code)))
+                return new DecisionCommitResult
+                {
+                    Status = DecisionCommitStatus.Refused,
+                    ReasonCode = DecisionCommitReasons.AlsoResolveNotAllowed,
+                    Detail = "An intake approval or triage item is decided on its own; remove it from Also resolve.",
+                };
+        }
+
+        return null;
+    }
+
+    /// <summary>The intake approval policy's subject table (task 017).</summary>
+    private const string IntakeApprovalSubject = "sprk_servicerequest";
 
     private async Task<(DecisionCommitResult? Refusal, Prepared? Ready)> PrepareAsync(
         DecisionReview review, IReadOnlyList<SignalRow> rows, IReadOnlyDictionary<Guid, SignalAccessDecision> access,
@@ -1584,6 +1782,14 @@ public sealed class DecisionCommitService
         var resolution = await _plans.GetAsync(versionId, lane, ct).ConfigureAwait(false);
         if (resolution.Plan is not { } plan)
             return No(DecisionCommitReasons.PlanRefused, "This item's decision plan does not resolve against the action catalog.");
+
+        // spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (c)), task 016: an intake decision item (its plan offers approve-intake,
+        // reject-intake or complete-triage) is decided on its own: it resolves no other item, and no other decision resolves it. Both before any write.
+        var intakeApproval = DecisionActionCatalog.IsIntakeDecisionPlan(plan.Actions.Select(a => a.Code));
+        if (rows.Count > 1 && intakeApproval)
+            return No(DecisionCommitReasons.AlsoResolveNotAllowed, "An intake approval or triage item is decided on its own; it cannot resolve other items.");
+        if (rows.Count > 1 && await IntakeApprovalAmongAsync(rows.Skip(1), ct).ConfigureAwait(false) is { } intakeRefusal)
+            return (intakeRefusal, null);
 
         var given = review.Actions ?? [];
 
@@ -1717,6 +1923,10 @@ public sealed class DecisionCommitService
         Resolution outcome;
         if (taken.Count == 0 && next.Count == 0)
         {
+            // Task 017 (ontology-r1 condition (c)): an intake approval is approved or rejected, never dismissed (and so never counted
+            // toward suppression, D-11).
+            if (intakeApproval)
+                return No(DecisionCommitReasons.DismissalNotAllowed, "An intake approval or triage item cannot be dismissed; take one of its actions.");
             if (review.Dismissal is not { Code: { Length: > 0 } code } dismissal)
                 return No(DecisionCommitReasons.DismissalReasonRequired, "Taking nothing is a dismissal, and a dismissal needs a reason.");
             var reason = DecisionActionCatalog.DismissalReasons(lane).FirstOrDefault(r => r.Code == code);
@@ -1885,6 +2095,38 @@ public sealed class DecisionCommitService
         }
     }
 
+    /// <summary>
+    /// Task 205 (DI-146): <paramref name="ids"/> read app-only in pages of <see cref="ResolvedSignalReadPage"/> (one <c>RetrieveMultiple</c>
+    /// per page, the paging <see cref="ResolvedSignalSubjectsOfRecordAsync"/> uses), on the same writer connection, with the same columns
+    /// and row version as <see cref="ReadSignalAsync"/>. A Signal that no longer exists is absent from the answer; any fault answers null
+    /// (nothing is known).
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, SignalRow>?> ReadSignalsAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var read = new Dictionary<Guid, SignalRow>();
+        try
+        {
+            foreach (var page in ids.Distinct().Chunk(ResolvedSignalReadPage))
+            {
+                var query = new QueryExpression("sprk_signal") { ColumnSet = new ColumnSet(SignalColumns) };
+                query.Criteria.AddCondition("sprk_signalid", ConditionOperator.In, page.Cast<object>().ToArray());
+                var signals = await _writer.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+                foreach (var signal in signals.Entities)
+                {
+                    if (page.Contains(signal.Id))
+                        read[signal.Id] = ToRow(signal.Id, signal);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Decision commit: {Count} Signal(s) could not be read app-only ({ExceptionType}).", ids.Count, ex.GetType().Name);
+            return null;
+        }
+
+        return read;
+    }
+
     internal static SignalRow ToRow(Guid id, Entity e)
     {
         var laneValue = e.GetAttributeValue<OptionSetValue>("sprk_lane")?.Value;
@@ -1913,7 +2155,7 @@ public sealed class DecisionCommitService
             subjectId is { } pairId ? SignalWriter.SubjectEntityOf(pairId, lookup => e.GetAttributeValue<EntityReference>(lookup)?.Id) : null,
             subjectId,
             e.GetAttributeValue<string>("sprk_factsnapshot"),
-            e.GetAttributeValue<bool>("sprk_privilegeflagged"),
+            e.GetAttributeValue<string>("sprk_evidencerefs"),
             e.GetAttributeValue<string>("sprk_dedupekey"),
             e.GetAttributeValue<EntityReference>("sprk_decisionrecord")?.Id,
             version);
@@ -1943,6 +2185,12 @@ public sealed class DecisionCommitService
     /// <summary>Fixed text for a no-core item whose Decision Record owner cannot be resolved (nothing about the row or the resolver's
     /// reason is echoed: F4-b).</summary>
     private const string ItemOwnerUnsupportedDetail = "The item's decision cannot be filed under an owning team, so it cannot be recorded; nothing was done.";
+
+    /// <summary>Task 174 (D-207): whether a Signal's subject table is an invoice or an invoice line, the two subjects that are decided
+    /// only in Invoice Review. Shared with the worklist route (<c>invoiceReview</c> is offered for exactly these subjects).</summary>
+    internal static bool IsBillingSubject(string? subjectEntity) =>
+        string.Equals(subjectEntity, BillingFactLoader.InvoiceEntity, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(subjectEntity, BillingFactLoader.LineEntity, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A no-core Signal's subject record (the subject lookup that carries the pair id <c>sprk_regardingrecordid</c>, task 141), server-written;
     /// null when it names none. D-39 / D-129: the Decision Record's owner is uac-r2's answer for THIS record as the parent, resolved
@@ -2157,8 +2405,9 @@ public sealed class DecisionCommitService
         // Create on sprk_decisionrecord, and sprk_confirmedby / sprk_steps are not field-secured, so a person can write a row carrying their own
         // confirmer, this review id, the (predictable) review hash and the Signals; without this condition it would be taken as "already written"
         // and the finishing path would close the Signals with the forged resolution, running no executor. A WhoAmI fault throws here and lands in
-        // the caller's catch (Unavailable, fail closed), never as "no record found".
-        query.Criteria.AddCondition(DecisionRecordWriter.CreatedByColumn, ConditionOperator.Equal, await _writer.GetWriterUserIdAsync(ct).ConfigureAwait(false));
+        // the caller's catch (Unavailable, fail closed), never as "no record found". Task 223 (DI-144): through WriterCreatedRecord, so a row
+        // created on the writer's behalf by another identity (createdonbehalfby set) is not the writer's own either.
+        WriterCreatedRecord.AddConditions(query.Criteria, await _writer.GetWriterUserIdAsync(ct).ConfigureAwait(false));
         var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         return rows.Entities.FirstOrDefault() is { } row && row.Id != Guid.Empty ? StoredRecord.From(row) : null;
     }
@@ -2222,14 +2471,16 @@ public sealed class DecisionCommitService
 
     // ── Steps and the record ─────────────────────────────────────────────────────────────────────────────────────────
 
-    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, IReadOnlyList<DecisionRecordRef>? landed = null) =>
+    private static DecisionActionRequest Request(HttpContext http, Prepared p, ExecStep step, Guid reviewId, IReadOnlyList<DecisionRecordRef>? landed = null) =>
         new(http,
             p.Primary.Id,
             p.Primary.SubjectEntity is { Length: > 0 } entity && p.Primary.SubjectId is { } id ? new DecisionRecordRef(entity, id) : null,
             p.Core,
             p.MatterId,
             step.Values,
-            landed);
+            landed,
+            // spaarke-intake-pipeline-r1 task 016 review: the review's identity, so complete-triage can tell a retry of its own step.
+            reviewId);
 
     /// <summary>Step status for an inquiry the person chose to record without sending (D-223). Carried forward like Done.</summary>
     internal const string NotSentByChoiceStatus = "NotSentByChoice";
@@ -2297,7 +2548,7 @@ public sealed class DecisionCommitService
     private static DecisionRecordRequest RecordRequest(
         DecisionReview review, Prepared p, Guid confirmedBy, DateTimeOffset now,
         IReadOnlyList<DecisionRecordStep> steps, IReadOnlyList<DecisionRecordFollowOn> followOns, IReadOnlyList<DecisionCommitStep>? executed,
-        string reviewHash, Guid? deciderContact, Guid? assignee = null) =>
+        string reviewHash, bool privilegeFlagged, Guid? deciderContact, Guid? assignee = null) =>
         new(review.ReviewId,
             p.Primary.PolicyVersionId!.Value,
             p.RecordCore,
@@ -2313,7 +2564,8 @@ public sealed class DecisionCommitService
             DeciderRole: null,
             Because: string.IsNullOrWhiteSpace(review.Because) ? null : review.Because.Trim(),
             Reason: p.DismissalText,
-            PrivilegeFlagged: p.Resolved.Any(r => r.PrivilegeFlagged),
+            // Task 225 (D-212): derived from the covered Signals' communications (PrivilegeFlaggedAsync), never the Signal column.
+            PrivilegeFlagged: privilegeFlagged,
             // A Next step that ran but named no row (a notification whose communication row was not tracked) is still something
             // done: listed in sprk_steps, so the record never reads as a dismissal after an email went out.
             UnnamedNextSteps: (executed ?? [])
@@ -2445,16 +2697,18 @@ public sealed class DecisionCommitService
     /// <summary>
     /// Closes (or links) one Signal with the record. Applied only to a Signal still open, or one the SYSTEM resolved since the
     /// review started (re-closed with this decision, so Signal and record agree). A Signal a person resolved is left alone.
-    /// Row-version conditional; a concurrent change is re-read once.
+    /// Row-version conditional; a concurrent change is re-read once, and a second one is reported as signal_changed (not metered as a failure). Task 205: <paramref name="alreadyRead"/>, when given, is this row as
+    /// read after the record was written (<see cref="CloseAllAsync"/>'s paged read) and stands in for the first attempt's read; the retry
+    /// after a version mismatch always reads the row again by id.
     /// </summary>
     private async Task<DecisionCommitSignal> CloseSignalAsync(
         Guid signalId, Resolution resolution, string? dismissalText, Guid recordId, Guid confirmedBy, DateTimeOffset reviewStart, CancellationToken ct,
-        DateTimeOffset? clearedSince = null)
+        DateTimeOffset? clearedSince = null, SignalRow? alreadyRead = null)
     {
         var state = resolution.ToString();
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var row = await ReadSignalAsync(signalId, ct).ConfigureAwait(false);
+            var row = attempt == 0 && alreadyRead is not null ? alreadyRead : await ReadSignalAsync(signalId, ct).ConfigureAwait(false);
             if (row is null)
                 return Warn(signalId, "signal_unreadable", "The item could not be read to close it.");
 
@@ -2501,6 +2755,10 @@ public sealed class DecisionCommitService
             {
                 continue; // changed since read: read again and decide again
             }
+            catch (Exception ex) when (IsVersionMismatch(ex))
+            {
+                break; // changed again after the re-read: reported below as signal_changed (DI-167), not as a failed close
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(DecisionCommitEvents.SignalCloseFailed, ex,
@@ -2510,13 +2768,15 @@ public sealed class DecisionCommitService
             }
         }
 
-        return Warn(signalId, "signal_changed", "The item kept changing while it was being closed; it was left as it is.");
+        // An expected race (the item changed twice while it was closed), not a writer failure: logged, never metered on ontology.writer.failures.
+        return Warn(signalId, "signal_changed", "The item kept changing while it was being closed; it was left as it is.", countAsFailure: false);
 
-        DecisionCommitSignal Warn(Guid id, string code, string why)
+        DecisionCommitSignal Warn(Guid id, string code, string why, bool countAsFailure = true)
         {
             _logger.LogWarning(DecisionCommitEvents.SignalCloseFailed,
                 "Decision commit: Signal {SignalId} not closed with record {RecordId}: {Code}.", id, recordId, code);
-            OntologyWriterTelemetry.RecordFailure("decision_commit_signal_close_failed");
+            if (countAsFailure)
+                OntologyWriterTelemetry.RecordFailure("decision_commit_signal_close_failed");
             return new DecisionCommitSignal(id, Unchanged, code);
         }
     }
@@ -2583,6 +2843,27 @@ public sealed class DecisionCommitService
         static object? Canonical(IReadOnlyDictionary<string, JsonElement>? values) =>
             values?.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => new[] { v.Key, v.Value.GetRawText() }).ToArray();
     }
+
+    /// <summary>
+    /// The result of an executor's refusal, nothing written: the ONE mapping of its reason to a status, used when the preflight refuses
+    /// and (task 240) when the executor's own re-check refuses at execute time before anything landed. NotAuthorized is 403; the
+    /// action's kill switch (task 017, ADR-032) or a check that could not be answered (<see cref="DecisionCommitReasons.StepFailed"/>,
+    /// the code a faulted preflight already answers with) is 503, never a "no"; any other refusal is 422.
+    /// </summary>
+    private static DecisionCommitResult RefusalResult(Guid reviewId, string actionCode, DecisionActionOutcome refused) =>
+        new()
+        {
+            Status = refused.ReasonCode switch
+            {
+                DecisionActionReasons.NotAuthorized => DecisionCommitStatus.Forbidden,
+                DecisionActionReasons.Disabled or DecisionCommitReasons.StepFailed => DecisionCommitStatus.Unavailable,
+                _ => DecisionCommitStatus.Refused,
+            },
+            ReviewId = reviewId,
+            ActionCode = actionCode,
+            ReasonCode = refused.ReasonCode,
+            Detail = refused.Detail,
+        };
 
     private static DecisionCommitResult Refused(Guid reviewId, string reason, string detail, string? action = null) =>
         new() { Status = DecisionCommitStatus.Refused, ReviewId = reviewId, ReasonCode = reason, Detail = detail, ActionCode = action };

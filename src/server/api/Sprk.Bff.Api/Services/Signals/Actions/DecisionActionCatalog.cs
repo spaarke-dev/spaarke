@@ -155,6 +155,30 @@ public static class DecisionActionCatalog
     /// <summary>The <see cref="DecisionActionDefinition.Composer"/> value for the shared EmailComposer (task 160, D-179).</summary>
     public const string EmailComposer = "email";
 
+    /// <summary>spaarke-intake-pipeline-r1 task 017: the intake approval actions. A plan that offers either is an intake decision plan
+    /// (<see cref="IsIntakeDecisionPlan"/>), which the commit route never lets be dismissed or resolved alongside other items.</summary>
+    public const string ApproveIntakeCode = "approve-intake";
+
+    /// <inheritdoc cref="ApproveIntakeCode"/>
+    public const string RejectIntakeCode = "reject-intake";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 016: the intake triage Work Item's one action (moves the request from Needs triage to In
+    /// review). An intake decision code (<see cref="IsIntakeDecisionPlan"/>), and the one that leaves its Signal open
+    /// (<see cref="DecisionActionDefinition.ResolvesSignal"/> false): the re-evaluation closes it ConditionCleared.</summary>
+    public const string CompleteTriageCode = "complete-triage";
+
+    /// <summary>Tasks 016/017: every intake decision code, the ONE list <see cref="IsIntakeDecisionPlan"/> reads. Only the intake policies'
+    /// definition kind (<c>scripts/Apply-DoLanePolicies.ps1</c>, <c>intake-approval-policies</c>) may author them.</summary>
+    public static readonly IReadOnlyList<string> IntakeDecisionCodes = [ApproveIntakeCode, RejectIntakeCode, CompleteTriageCode];
+
+    /// <summary>
+    /// True when <paramref name="actionCodes"/> names an intake decision action (task 017's approve/reject, task 016's complete-triage). THE
+    /// one rule (ontology-r1, 2026-11-28) behind three refusals that must never drift apart: the plan offers no dismissal reason
+    /// (<see cref="DecisionPlanService"/>), and the commit route refuses a dismissal and any Also resolve of such an item.
+    /// </summary>
+    public static bool IsIntakeDecisionPlan(IEnumerable<string> actionCodes) =>
+        actionCodes.Any(code => IntakeDecisionCodes.Contains(code, StringComparer.Ordinal));
+
     private const string ApproveVarianceEffect = "The Decision Record is the approval; nothing else is written";
 
     private static readonly DecisionActionParameter[] MessageParameters =
@@ -185,7 +209,7 @@ public static class DecisionActionCatalog
                     LookupEntity: "sprk_organization"),
             ],
             [
-                "Sends the message above to the recipient",
+                "Sends the message to the recipient",
                 "Records the inquiry against the matter",
                 "The item stays open until the budget is revised or the variance approved",
             ],
@@ -196,7 +220,7 @@ public static class DecisionActionCatalog
         new("revise-budget", "Revise budget", DecisionLane.Decide, IsNextStep: false, WorkType: "fund",
             [
                 new("budget", "Budget to revise", DecisionParameterKind.Lookup, Required: true,
-                    Hint: "Pre-selected when the matter has one budget; the user picks one when it has several (D-18)",
+                    Hint: "Chosen automatically when the matter has one budget; pick the budget to revise when it has several.",
                     LookupEntity: "sprk_budget"),
                 new("amount", "New budget", DecisionParameterKind.Money, Required: true),
                 new("reason", "Reason for revision", DecisionParameterKind.TextArea, Required: true),
@@ -250,6 +274,46 @@ public static class DecisionActionCatalog
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
 
+        // spaarke-intake-pipeline-r1 task 017 (owner decision 2026-11-28, ontology-r1 condition (a)4): the intake approval Work Item's two
+        // actions, about the request (sprk_servicerequest). Exactly one is taken (mutual Excludes). Approve releases the AI output to the
+        // requester through the door's return, which cannot be called back (Tier4, external). WorkType is null on purpose: the Console's
+        // Decide lane has no card for an approval yet (task 019 adds the work type, its labels and the parity corpus); until then the
+        // item shows under "Other".
+        new(ApproveIntakeCode, "Approve", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("note", "Approval note", DecisionParameterKind.TextArea, Required: false)],
+            [
+                "Records the approved version of each output document",
+                "Continues the request: the output is returned to the requester",
+            ],
+            Excludes: [RejectIntakeCode],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true, RecordOfTruthImpact: true) },
+
+        new(RejectIntakeCode, "Reject", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("reason", "Reason for rejecting", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [
+                "Ends this run without returning its output",
+                "Moves the request back to In review",
+            ],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
+
+        // spaarke-intake-pipeline-r1 task 016 (owner decision 2026-11-28; ontology-r1 guidance): the intake triage Work Item's one action,
+        // about the request. ResolvesSignal = false, the non-resolving Decide semantics (D-119's inquiry, D-128's reminder): the Signal stays
+        // open, Acknowledged and linked to the review's record, and the re-evaluation the executor queues closes it ConditionCleared once the
+        // stage has left Needs triage. Never Acted, so a later Needs triage of the same request raises a NEW episode (no #3340 re-raise gap).
+        // WorkType null for the same reason as the approval's (task 019).
+        new(CompleteTriageCode, "Complete triage", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("note", "Triage note", DecisionParameterKind.TextArea, Required: false)],
+            [
+                "Moves the request from Needs triage to In review",
+                "The item closes once the request has left Needs triage",
+            ],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true), ResolvesSignal = false },
+
         // D-178 (task 159): the no-budget decision creates a Task (a sprk_event of type Task), not a Work Assignment. A Decide-lane plan
         // action only: Add To Do and Assign Work are what the plan offers as its Next steps.
         new("assign-task", "Assign Task", DecisionLane.Decide, IsNextStep: false, WorkType: null,
@@ -262,7 +326,7 @@ public static class DecisionActionCatalog
                     Hint: "Emails the person the task, and notifies them in Spaarke", DefaultValue: "true"),
             ],
             [
-                "Creates a task (an event of type Task) linked to the record, assigned to the person above, when the decision is recorded",
+                "Creates a task (an event of type Task) linked to the record, assigned to the person you choose, when the decision is recorded",
                 "With Send email notification on, emails the person the task and notifies them in Spaarke",
             ],
             Excludes: [],
@@ -292,14 +356,14 @@ public static class DecisionActionCatalog
                 new("assignee", "Reassign to", DecisionParameterKind.Person, Required: true),
                 new("note", "Note to them", DecisionParameterKind.TextArea, Required: false),
             ],
-            ["Assigns the item to the person above"],
+            ["Assigns the item to the person you choose"],
             Excludes: [],
             DecisionRecordClass.Routine)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
 
         new("send-reminder", "Send a reminder", DecisionLane.Do, IsNextStep: false, WorkType: null,
             MessageParameters,
-            ["Sends the message above to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
+            ["Sends the message to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), ResolvesSignal = false, SendsMessage = true, Composer = EmailComposer },
@@ -355,7 +419,7 @@ public static class DecisionActionCatalog
 
         new("send-email", "Send Notification Email", PlanLane: null, IsNextStep: true, WorkType: null,
             MessageParameters,
-            ["Sends the message above when the decision is recorded"],
+            ["Sends the message when the decision is recorded"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), SendsMessage = true, Composer = EmailComposer },
@@ -623,14 +687,14 @@ public static class DecisionActionCatalog
 
         new("pin-procedure", "Pin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Applies the Procedure to the record at the version above"],
+            ["Applies the Procedure to the record at the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },
 
         new("unpin-procedure", "Unpin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Removes the record's pin of the Procedure to the version above"],
+            ["Removes the record's pin of the Procedure to the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },

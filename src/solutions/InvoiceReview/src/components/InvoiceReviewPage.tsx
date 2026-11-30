@@ -1,17 +1,23 @@
 /**
- * The Invoice Review workspace (ebilling-r1 task 110; FR-31, FR-32, D-58 layout A): header and totals, count filters, the lines grid (or
- * By rule) on the left, and a resizable right pane with the Review tab (the selected line above the invoice PDF, boxed at the line and
- * value). An action bar carries Accept all clean lines, the ticked-rows actions and the "Decide invoice" slot.
+ * The Invoice Review workspace (ebilling-r1 task 110; FR-31, FR-32, D-58 layout A): the command bar, the record header and totals, count
+ * filters, the lines grid (or By rule) on the left, and a resizable right pane with the Review tab (the selected line above the invoice PDF,
+ * boxed at the line and value).
+ *
+ * DEF-074 (#3367): the page reads top to bottom as the model-driven form does: command bar (RecordCommandBar, labelled variant; Decide invoice,
+ * Accept all clean lines or the ticked-rows actions, Correct an invoice value, Add line, Submit corrected invoice), record header
+ * (RecordFormHeader), banners, totals, then the grid and pane. The footer action bar is gone; its "Saving…" spinner ends the command bar. The
+ * grid's columns sort and filter (the shared header menu); the filters, like the count cards, only choose which lines are SHOWN: a tick on a
+ * line a filter later hides stays ticked, and the bulk commands count every ticked line.
  *
  * Shared components only (ADR-012, task 110 reuse constraint): MetricCardRow fed MetricCardConfig[] (count filters), PanelSplitter +
  * useTwoPanelLayout (the pane), PdfHighlightViewer (108), StatusBar / StatusBadge (109 statusOverride), EvidenceLine, AiFieldTag,
- * FormModal, Fluent Accordion and RadioGroup. Nothing is copied from the prototype.
+ * FormModal, RecordCommandBar, RecordFormHeader, Fluent Accordion and RadioGroup. Nothing is copied from the prototype.
  *
  * Server truth (ADR-002, I-1): every write is one BFF call; after it succeeds the page re-reads the review and shows the server's totals and
  * statuses. A refused write shows the server's message and changes nothing on the page. A 403 on a write turns the page read-only.
  * While any line is Processing (stored Pending, F-1) the page re-reads the review on a timer and stops when none is.
  *
- * Add line (task 164, EB-D-188): a toolbar button, shown when the caller can decide and the invoice is In Review, opens AddLineModal. One
+ * Add line (task 164, EB-D-188): a command-bar command, shown when the caller can decide and the invoice is In Review, opens AddLineModal. One
  * requestId is made when the form opens and is kept for every send from it, including Repeat after a 503 incomplete, so the server adds the
  * line once. The page checks none of what the server owns; a refusal shows in the form.
  *
@@ -19,7 +25,8 @@
  * a click uses, and scrolls its row into view. An id that is not one of the invoice's lines does nothing (no error, default selection).
  *
  * Slots for task 111: `paneTabs` (Context, Related work, History), `headerExtras` (Awaiting approvers), `banners` (the blocked-submission
- * state) and `invoiceActions` (Decide invoice…).
+ * state) and `commandBar` (the whole command bar: it gets the page's own actions as `pageActions` and draws them with the decision actions;
+ * without it the page draws a RecordCommandBar of `pageActions`).
  */
 
 import * as React from 'react';
@@ -36,14 +43,19 @@ import {
   Text,
   makeStyles,
   tokens,
+  type Theme,
 } from '@fluentui/react-components';
 import {
   MetricCardRow,
   PanelSplitter,
   PdfHighlightViewer,
-  StatusBadge,
+  RECORD_ACTION_ICONS,
+  RecordCommandBar,
+  RecordFormHeader,
   useTwoPanelLayout,
+  type ChipState,
   type PdfBytes,
+  type RecordCommandBarAction,
 } from '@spaarke/ui-components';
 import {
   addLineFailureMessage,
@@ -55,6 +67,7 @@ import {
   staysInNoteDialog,
   isRetryableRepeatFailure,
   repeatFailureMessage,
+  setFirmFailureMessage,
   writeFailureMessage,
   type ApiFailure,
   type ApiResult,
@@ -67,11 +80,13 @@ import {
   CORE_ENTITY,
   CORE_KIND_LABEL,
   FIRM_FIRST_WORDS,
+  applyColumnFilters,
   buildAddLineRequest,
   buildLineCountCards,
   canAddLine,
   fieldLabel,
   filterLines,
+  hasColumnFilters,
   highlightFor,
   invoiceStatusView,
   isDecidable,
@@ -79,18 +94,23 @@ import {
   nextToDecide,
   resolveFilterKey,
   reviewAccess,
+  setFirmSuccessWords,
   shortDate,
   signedMoney,
+  sortLines,
   type AddLineForm,
   type LineFilterKey,
+  type LineSort,
   type RuleGroup,
   type SuggestionPlan,
 } from '../services/reviewModel';
 import { isNoteRefusal, noteMember, noteRefusalMessage } from '../services/noteModel';
+import { useDirtyCheckResponder, useReportDirty } from './useDirtyCheck';
 import { LinesGrid } from './LinesGrid';
 import { LineReviewPane, type PaneDecision } from './LineReviewPane';
 import { RuleGroups } from './RuleGroups';
 import { ProcedureChangeNotice } from './ProcedureChangeNotice';
+import { SetFirmField } from './SetFirmField';
 import {
   AddLineModal,
   BulkDecisionModal,
@@ -111,21 +131,16 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
     color: tokens.colorNeutralForeground1,
   },
-  header: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: tokens.spacingHorizontalL,
-    paddingTop: tokens.spacingVerticalM,
-    paddingBottom: tokens.spacingVerticalM,
-    paddingLeft: tokens.spacingHorizontalXL,
-    paddingRight: tokens.spacingHorizontalXL,
+  // The command bar sits above the record header, like the model-driven form's.
+  commandBar: {
+    paddingTop: tokens.spacingVerticalXS,
+    paddingBottom: tokens.spacingVerticalXS,
+    paddingLeft: tokens.spacingHorizontalL,
+    paddingRight: tokens.spacingHorizontalL,
     backgroundColor: tokens.colorNeutralBackground1,
     borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     flexShrink: 0,
   },
-  headMain: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
-  meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', color: tokens.colorNeutralForeground3 },
   muted: { color: tokens.colorNeutralForeground3 },
   banners: {
     display: 'flex',
@@ -149,7 +164,15 @@ const useStyles = makeStyles({
   },
   stat: { display: 'flex', flexDirection: 'column' },
   statBig: { fontSize: tokens.fontSizeBase500, lineHeight: tokens.lineHeightBase500, fontWeight: tokens.fontWeightSemibold },
-  main: { flex: 1, minHeight: 0, display: 'flex', paddingLeft: tokens.spacingHorizontalXL, paddingRight: tokens.spacingHorizontalXL },
+  main: {
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    paddingLeft: tokens.spacingHorizontalXL,
+    paddingRight: tokens.spacingHorizontalXL,
+    // The footer is gone: the card ends the page, so it keeps the gutter the footer's top margin used to give.
+    paddingBottom: tokens.spacingVerticalM,
+  },
   card: {
     display: 'flex',
     flexDirection: 'column',
@@ -171,28 +194,40 @@ const useStyles = makeStyles({
     borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     flexWrap: 'wrap',
   },
-  cards: { flex: 1, minWidth: 0 },
+  // The count cards own the toolbar's first row: a 480px basis leaves them the whole row when the tabs and Add line do not fit beside
+  // them (they drop to the next row), so five cards always have room for one row.
+  cards: { flex: '1 1 480px', minWidth: 0 },
+  // Task 195: the five count cards on ONE row as shorter rectangles. Page-local: it re-lays the shared row's grid and tightens each card
+  // through descendant selectors (the row hands no class to its cards), so the shared MetricCard / MetricCardRow defaults every other
+  // screen uses are unchanged. The count and the label share a line; "n of m done today" and its bar sit under them (the All card, about
+  // 62px tall at 1280px and wider; the others fill the same height). Card colours, hover and selected states stay the shared card's.
+  cardsRow: {
+    gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+    gap: tokens.spacingHorizontalS,
+    '& > [role="button"]': {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      alignContent: 'center',
+      columnGap: tokens.spacingHorizontalS,
+      rowGap: tokens.spacingVerticalXXS,
+      paddingTop: tokens.spacingVerticalXS,
+      paddingBottom: tokens.spacingVerticalXS,
+      paddingLeft: tokens.spacingHorizontalS,
+      paddingRight: tokens.spacingHorizontalS,
+    },
+    '& > [role="button"] > span:first-of-type': {
+      fontSize: tokens.fontSizeBase500,
+      lineHeight: tokens.lineHeightBase500,
+      marginBottom: 0,
+    },
+  },
   paneTabs: { borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, flexShrink: 0, paddingLeft: tokens.spacingHorizontalS },
   paneBody: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
   paneTop: { flex: '1 1 50%', minHeight: 0, overflowY: 'auto' },
   paneDoc: { flex: '1 1 50%', minHeight: '200px', display: 'flex', flexDirection: 'column', borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
   paneScroll: { flex: 1, minHeight: 0, overflowY: 'auto' },
   docMessage: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
-  actionBar: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    paddingLeft: tokens.spacingHorizontalXL,
-    paddingRight: tokens.spacingHorizontalXL,
-    marginTop: tokens.spacingVerticalM,
-    backgroundColor: tokens.colorNeutralBackground1,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    flexWrap: 'wrap',
-  },
-  spacer: { flex: 1 },
   centered: {
     display: 'flex',
     flexDirection: 'column',
@@ -221,6 +256,16 @@ export interface ReviewSlotContext {
   reload: () => Promise<InvoiceReview | null>;
 }
 
+/**
+ * What the `commandBar` slot receives (DEF-074): the slot context, the page's own commands in order (Accept all clean lines or the ticked-rows
+ * commands, Correct an invoice value, Add line), and the content that ends the bar ("Saving…" while a write is out). The slot draws ONE bar,
+ * so it puts its decision commands around `pageActions` and passes `trailing` on.
+ */
+export interface CommandBarSlotContext extends ReviewSlotContext {
+  pageActions: RecordCommandBarAction[];
+  trailing: React.ReactNode;
+}
+
 export interface InvoiceReviewPageProps {
   invoiceId: string;
   /** The line to preselect once the lines have loaded (the launch `lineId`, EB-D-194). Applied once; an unknown id is ignored. */
@@ -236,10 +281,19 @@ export interface InvoiceReviewPageProps {
    * would refuse off the screen. Default false (the page alone has no approval state).
    */
   firmNeeded?: boolean;
+  /**
+   * ISS-014: re-reads the approval state; resolves with what is shown after the read (null when there is nothing to show). While `firmNeeded` is
+   * true the page calls it every `pollIntervalMs`, so a firm set elsewhere (another tab or user, the From-email firm step) opens the line actions
+   * without a reload. Once the answer says the firm is no longer needed the poll stops and the review is re-read once. Absent: no poll.
+   */
+  refreshApproval?: () => Promise<{ firmNeeded?: boolean } | null>;
   paneTabs?: PaneTabSlot[];
   headerExtras?: (ctx: ReviewSlotContext) => React.ReactNode;
   banners?: (ctx: ReviewSlotContext) => React.ReactNode;
-  invoiceActions?: (ctx: ReviewSlotContext) => React.ReactNode;
+  /** The whole command bar (see {@link CommandBarSlotContext}). Absent: `<RecordCommandBar variant="labelled" actions={pageActions} />`. */
+  commandBar?: (ctx: CommandBarSlotContext) => React.ReactNode;
+  /** The active Fluent theme (from `main.tsx`): the grid's header menus are portals and re-wrap themselves in it, so dark mode reaches them. */
+  theme?: Theme;
 }
 
 type View = 'lines' | 'rules';
@@ -301,7 +355,7 @@ function Stat({ label, value, big, testId }: { label: string; value: string; big
 }
 
 export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
-  const { invoiceId, initialLineId, api, openRecord, pollIntervalMs = 5000, firmNeeded = false, paneTabs = [], headerExtras, banners, invoiceActions } = props;
+  const { invoiceId, initialLineId, api, openRecord, pollIntervalMs = 5000, firmNeeded = false, refreshApproval, paneTabs = [], headerExtras, banners, commandBar, theme } = props;
   const s = useStyles();
 
   const [review, setReview] = React.useState<InvoiceReview | null>(null);
@@ -310,7 +364,12 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const [refused403, setRefused403] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
+  /** Set firm (095d-3): the server's sentence for a refused Set firm, shown beside the Billing firm field. The field keeps the chosen firm. */
+  const [firmFault, setFirmFault] = React.useState<string | null>(null);
   const [filter, setFilter] = React.useState<LineFilterKey>('all');
+  /** The grid's column sort (null: invoice order) and column filters (the shared header menu's state); both only choose what is shown. */
+  const [sort, setSort] = React.useState<LineSort | null>(null);
+  const [columnFilters, setColumnFilters] = React.useState<ChipState>({});
   const [view, setView] = React.useState<View>('lines');
   const [tab, setTab] = React.useState('review');
   const [checked, setChecked] = React.useState<Set<string>>(new Set());
@@ -343,6 +402,12 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const unsureSends = React.useRef(new Set<string>());
 
   const panes = useTwoPanelLayout({ defaultDetailWidth: 560, minPrimaryWidth: 520, minDetailWidth: 420, storageKey: 'sprk-invoice-review-pane' });
+
+  // Task 195: the Console opens this page in an iframe with browse between invoices and asks before it moves. Answer that check (once, for
+  // the whole page: the decision wizard and the banners are children of this page) and report the page-level state here: a write is in
+  // flight. The forms and the wizard report their own unsaved work (`useReportDirty` in the pane, the dialogs and the decision actions).
+  useDirtyCheckResponder();
+  useReportDirty(busy);
 
   const alive = React.useRef(true);
   /** A review has been shown: a later failed re-read keeps it (and says so) instead of replacing the page with an error. */
@@ -413,11 +478,43 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
     return () => clearInterval(t);
   }, [processing, reload, pollIntervalMs]);
 
+  // ISS-014: while the invoice needs its firm, re-read the approval state at the same interval (nothing else re-reads it when the firm is set
+  // elsewhere). When the answer says the firm is no longer needed, the review is re-read once so the line actions enable on current data, and
+  // the poll stops with the prop. A tick is skipped while the previous read is out; a failed read leaves the shown state (still firmNeeded), so
+  // the next tick asks again and nothing is shown for it.
+  React.useEffect(() => {
+    if (!firmNeeded || !refreshApproval) return undefined;
+    let out = false;
+    const t = setInterval(() => {
+      if (out) return;
+      out = true;
+      void refreshApproval()
+        .then(state => {
+          if (state && state.firmNeeded !== true) void reload();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          out = false;
+        });
+    }, pollIntervalMs);
+    return () => clearInterval(t);
+  }, [firmNeeded, refreshApproval, reload, pollIntervalMs]);
+
   const lines = React.useMemo(() => (review ? [...review.lines].sort((a, b) => a.sequence - b.sequence) : []), [review]);
   const access = review ? reviewAccess(review, refused403) : { canWrite: false, reason: null };
   const canWrite = access.canWrite;
+  // 095d-3: the firm is a field only while the invoice has none, the approval state needs it and the caller can write. An invoice that has a
+  // firm is never editable (the server refuses a change: ebilling.assign_firm.firm_already_set).
+  const firmEditable = review !== null && canWrite && firmNeeded && review.header.firm == null;
+  // A refusal shown beside the field goes when the field does (a 409 re-read that finds the firm set): no red bar beside a set firm.
+  React.useEffect(() => {
+    if (!firmEditable && firmFault !== null) setFirmFault(null);
+  }, [firmEditable, firmFault]);
   const resolvedFilter = resolveFilterKey(lines, filter);
   const shown = React.useMemo(() => filterLines(lines, resolvedFilter), [lines, resolvedFilter]);
+  // The grid draws the count-card lines through the column filters, in the column sort. By rule reads `shown` (the cards only).
+  const gridLines = React.useMemo(() => sortLines(applyColumnFilters(shown, columnFilters), sort), [shown, columnFilters, sort]);
+  const columnFiltersOn = hasColumnFilters(columnFilters);
   const selectedLine = lines.find(l => l.id === selectedLineId) ?? null;
   const cleanCount = lines.filter(l => l.status === 'Clean' && l.type !== 'Adjustment').length;
   const toDecideCount = lines.filter(l => l.status === 'Flagged').length;
@@ -477,13 +574,20 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
     async <T,>(
       call: () => Promise<ApiResult<T>>,
       opts: {
-        success: string;
+        /** The success sentence; a function of the server's answer when the sentence carries what it returned (Set firm's tracking number). */
+        success: string | ((value: T) => string);
         /** The write was sent from a dialog: an ordinary refusal stays in the dialog. */
         inDialog?: boolean;
         /** Closes that dialog: on a 403 or a 503 incomplete the outcome belongs to the page, not the form. */
         closeDialog?: () => void;
         /** The sentence for a refusal (default: the shared write-failure sentence). */
         failureText?: (f: ApiFailure) => string;
+        /**
+         * Set firm (095d-3): a refusal is shown beside its field, with this sentence, not as the page notice. A 409 or no answer re-reads the
+         * review first. A 403 is shown there too and does NOT make the page read-only (it is about the chosen firm). A 503 incomplete and a
+         * Repeat keep the page's own handling.
+         */
+        inField?: (text: string) => void;
         /** A refusal that also stays in the dialog (default: only the firm-first 409), for forms whose 409s are fixed by editing the form. */
         staysInDialog?: (f: ApiFailure) => boolean;
         /**
@@ -525,7 +629,7 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
         // The write is saved; if the re-read failed, what is on the page is NOT the server's state: say so instead of a plain "Saved".
         // A write the server found already in place (and so did not store the note) is a warning, never a plain "Saved".
         const warn = opts.warnAfter?.(result.value, opts.isRepeat === true) ?? null;
-        const text = warn ?? opts.success;
+        const text = warn ?? (typeof opts.success === 'function' ? opts.success(result.value) : opts.success);
         setNotice(
           fresh
             ? { intent: warn ? 'warning' : 'success', text }
@@ -541,15 +645,22 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
         setNoteFault({ where: opts.noteField, message: noteRefusalMessage(f), lineId: opts.noteLine });
         return false;
       }
-      if (f.status === 403) setRefused403(true);
+      // A 403 turns the page read-only, except for a write that answers it in its field (Set firm: the 403 is about the CHOSEN firm, not the invoice).
+      if (f.status === 403 && !opts.inField) setRefused403(true);
       const ordinaryText = (opts.failureText ?? writeFailureMessage)(f);
       const text = opts.isRepeat ? repeatFailureMessage(f, ordinaryText) : ordinaryText;
       const incomplete = isIncomplete(f);
       const repeatAgain = opts.isRepeat === true && isRetryableRepeatFailure(f);
       // 503 incomplete: part of the change was saved. Show the server's state (the page still shows the old one) before offering Repeat.
-      if (incomplete) await reload();
+      const inField = opts.inField && !opts.isRepeat && !incomplete ? opts.inField : null;
+      // A 409 (another user may have set the firm) and no answer at all (the write may have landed) re-read the review, so what is true shows.
+      if (incomplete || (inField && (f.status === 409 || f.status === 0))) await reload();
       if (!alive.current) return false;
       setBusy(false);
+      if (inField) {
+        inField(text);
+        return false;
+      }
       // An ordinary refusal stays in its form so nothing is lost. A 409 (the invoice or line changed) cannot be fixed in the form: the page
       // notice offers Reload instead. EB-D-185: a 409 firm_missing is an ordinary refusal - nothing changed, so there is nothing to reload: the
       // dialog stays open with what the reviewer typed and shows the server's sentence, and the page notice (a decision made in the pane)
@@ -609,6 +720,23 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                 lines: f.committedLineIds.map(id => ({ lineId: id, approvedAmount: null })),
               })
           : () => api.acceptClean(invoiceId, decisionId),
+    });
+  };
+
+  /**
+   * Set firm (095d-3): one write through `runWrite` (busy, the re-read, the 503 incomplete Repeat). The server gives the invoice the firm's next
+   * tracking number and queues the rules re-run; the page then re-reads the approval state once, and the firm-gate poll (ISS-014) unlocks the
+   * page when the re-run finishes. Nothing here checks the firm: an invoice that already has one is refused by the server (409).
+   */
+  const submitFirm = (firmId: string) => {
+    setFirmFault(null);
+    void runWrite(() => api.setFirm(invoiceId, firmId), {
+      success: r => setFirmSuccessWords(r),
+      failureText: setFirmFailureMessage,
+      inField: text => setFirmFault(text),
+      after: () => {
+        void Promise.resolve(refreshApproval?.()).catch(() => undefined);
+      },
     });
   };
 
@@ -815,6 +943,87 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   }, [api, pdfFileId]);
   const highlight = React.useMemo(() => highlightFor(selectedLine, selectedField), [selectedLine, selectedField]);
 
+  // ── Command bar ───────────────────────────────────────────────────────────
+
+  /**
+   * The page's own commands, in the order the bar shows them. Access hides a command (`visible`), never disables it (owner D1, EB-D-269); a
+   * passing state disables it: a write is out, or the invoice needs its firm first. With rows ticked, Accept all clean lines gives way to the
+   * ticked-rows commands and Clear selection, each counting the ticked lines (including any a filter now hides).
+   */
+  function buildPageActions(r: InvoiceReview): RecordCommandBarAction[] {
+    const ticked = checkedIds.length;
+    const passing = busy || firmNeeded;
+    const AcceptIcon = RECORD_ACTION_ICONS.accept;
+    const DisallowIcon = RECORD_ACTION_ICONS.disallow;
+    const ClearIcon = RECORD_ACTION_ICONS.clearSelection;
+    const EditIcon = RECORD_ACTION_ICONS.edit;
+    const AddIcon = RECORD_ACTION_ICONS.add;
+    const acceptCleanLabel = `Accept all clean lines (${cleanCount})`;
+    const acceptSelectedLabel = `Accept selected (${ticked})…`;
+    const disallowSelectedLabel = `Disallow selected (${ticked})…`;
+    return [
+      {
+        id: 'accept-clean',
+        label: acceptCleanLabel,
+        tooltip: acceptCleanLabel,
+        icon: <AcceptIcon />,
+        onClick: acceptClean,
+        visible: canWrite && ticked === 0,
+        disabled: passing || cleanCount === 0,
+        testId: 'accept-clean',
+      },
+      {
+        id: 'bulk-accept',
+        label: acceptSelectedLabel,
+        tooltip: acceptSelectedLabel,
+        icon: <AcceptIcon />,
+        onClick: () => openBulk('accept'),
+        visible: canWrite && ticked > 0,
+        disabled: passing,
+        testId: 'bulk-accept',
+      },
+      {
+        id: 'bulk-disallow',
+        label: disallowSelectedLabel,
+        tooltip: disallowSelectedLabel,
+        icon: <DisallowIcon />,
+        onClick: () => openBulk('disallow'),
+        visible: canWrite && ticked > 0,
+        disabled: passing,
+        testId: 'bulk-disallow',
+      },
+      {
+        id: 'clear-selection',
+        label: 'Clear selection',
+        tooltip: 'Clear selection',
+        icon: <ClearIcon />,
+        onClick: () => setChecked(new Set()),
+        visible: canWrite && ticked > 0,
+        testId: 'clear-selection',
+      },
+      {
+        id: 'correct-header',
+        label: 'Correct an invoice value…',
+        tooltip: 'Correct an invoice value…',
+        icon: <EditIcon />,
+        onClick: openHeaderCorrect,
+        visible: canWrite,
+        disabled: passing,
+        testId: 'correct-header',
+      },
+      {
+        id: 'add-line',
+        label: 'Add line…',
+        tooltip: 'Add line…',
+        icon: <AddIcon />,
+        onClick: openAddLine,
+        visible: canAddLine(r, refused403),
+        disabled: passing,
+        testId: 'add-line',
+      },
+    ];
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   if (!review) {
@@ -842,6 +1051,9 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const status = invoiceStatusView(h);
   const slotCtx: ReviewSlotContext = { review, canWrite, reload };
   const core = h.coreRecord;
+  const pageActions = buildPageActions(review);
+  // The end of the command bar: the page's "Saving…" while a write is out (it used to sit in the footer).
+  const trailing = busy ? <Spinner size="tiny" label="Saving…" /> : null;
   const totals = review.totals;
   const activeTab = tab === 'review' || paneTabs.some(t => t.value === tab) ? tab : 'review';
 
@@ -860,40 +1072,58 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
 
   return (
     <div className={s.page} data-testid="invoice-review">
-      <header className={s.header}>
-        <div className={s.headMain}>
-          <div className={s.titleRow}>
-            <Text size={500} weight="semibold" data-testid="review-title">
-              {h.firm?.name ?? 'Unknown firm'} · Invoice {h.firmInvoiceNumber ?? '—'}
-            </Text>
-            {h.trackingNumber && <Caption1 className={s.muted}>{h.trackingNumber}</Caption1>}
-            <StatusBadge label={status.label} tone={status.tone} />
-          </div>
-          <div className={s.meta}>
-            {core && (
-              <Link
-                onClick={() => openRecord?.(CORE_ENTITY[core.type] ?? core.type, core.id)}
-                disabled={!openRecord || !CORE_ENTITY[core.type]}
-                data-testid="core-link"
-              >
-                {CORE_KIND_LABEL[core.type] ?? core.type}: {core.name ?? core.id} ›
-              </Link>
-            )}
-            <Caption1>
-              Period {shortDate(h.periodStart)} – {shortDate(h.periodEnd)}
-            </Caption1>
-            <Caption1>Invoice date {shortDate(h.invoiceDate)}</Caption1>
-            {headerExtras?.(slotCtx)}
-          </div>
-        </div>
-        {canWrite && (
-          <Button size="small" appearance="subtle" onClick={openHeaderCorrect} disabled={busy || firmNeeded} data-testid="correct-header">
-            Correct an invoice value…
-          </Button>
+      <div className={s.commandBar} data-testid="command-bar">
+        {commandBar ? (
+          commandBar({ ...slotCtx, pageActions, trailing })
+        ) : (
+          <RecordCommandBar variant="labelled" ariaLabel="Invoice actions" actions={pageActions} trailing={trailing} />
         )}
-      </header>
+      </div>
+
+      <RecordFormHeader
+        title={`${firmEditable ? '' : `${h.firm?.name ?? 'Unknown firm'} · `}Invoice ${h.firmInvoiceNumber ?? '—'}`}
+        titleTestId="review-title"
+        status={status}
+        subtitle={h.trackingNumber ?? undefined}
+        fields={[
+          ...(core
+            ? [
+                {
+                  id: 'core',
+                  label: CORE_KIND_LABEL[core.type] ?? core.type,
+                  value: (
+                    <Link
+                      onClick={() => openRecord?.(CORE_ENTITY[core.type] ?? core.type, core.id)}
+                      disabled={!openRecord || !CORE_ENTITY[core.type]}
+                      data-testid="core-link"
+                    >
+                      {core.name ?? core.id} ›
+                    </Link>
+                  ),
+                },
+              ]
+            : []),
+          { id: 'period', label: 'Period', value: `${shortDate(h.periodStart)} – ${shortDate(h.periodEnd)}` },
+          { id: 'invoice-date', label: 'Invoice date', value: shortDate(h.invoiceDate) },
+        ]}
+      >
+        {firmEditable && <SetFirmField api={api} core={core} busy={busy} onSet={submitFirm} onChoose={() => setFirmFault(null)} />}
+        {headerExtras?.(slotCtx)}
+      </RecordFormHeader>
 
       <div className={s.banners}>
+        {firmFault && (
+          <MessageBar intent="error" data-testid="set-firm-fault">
+            <MessageBarBody>{firmFault}</MessageBarBody>
+            <MessageBarActions
+              containerAction={
+                <Button appearance="transparent" size="small" aria-label="Dismiss" onClick={() => setFirmFault(null)}>
+                  ×
+                </Button>
+              }
+            />
+          </MessageBar>
+        )}
         {banners?.(slotCtx)}
         {canWrite && firmNeeded && (
           <MessageBar intent="warning" data-testid="firm-first-notice">
@@ -938,11 +1168,19 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
           <div className={s.card} style={{ flex: 1 }} ref={gridRef}>
             <div className={s.toolbar}>
               <div className={s.cards}>
-                <MetricCardRow layout="wide" ariaLabel="Line filters" cards={cards} />
+                <MetricCardRow layout="wide" ariaLabel="Line filters" className={s.cardsRow} cards={cards} />
               </div>
-              {resolvedFilter !== 'all' && (
-                <Caption1 className={s.muted}>
-                  Showing {shown.length} of {lines.length} · <Link onClick={() => setFilter('all')}>Show all</Link>
+              {(resolvedFilter !== 'all' || (columnFiltersOn && view === 'lines')) && (
+                <Caption1 className={s.muted} data-testid="showing-count">
+                  Showing {view === 'lines' ? gridLines.length : shown.length} of {lines.length} ·{' '}
+                  <Link
+                    onClick={() => {
+                      setFilter('all');
+                      setColumnFilters({});
+                    }}
+                  >
+                    Show all
+                  </Link>
                 </Caption1>
               )}
               <TabList size="small" selectedValue={view} onTabSelect={(_, d) => setView(d.value as View)} aria-label="View">
@@ -951,21 +1189,21 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                   By rule
                 </Tab>
               </TabList>
-              {canAddLine(review, refused403) && (
-                <Button size="small" onClick={openAddLine} disabled={busy || firmNeeded} data-testid="add-line">
-                  Add line…
-                </Button>
-              )}
             </div>
             {view === 'lines' ? (
               <LinesGrid
-                lines={shown}
+                lines={gridLines}
                 checked={checked}
                 onCheck={onCheck}
                 canTick={canWrite}
                 selectedLineId={selectedLineId}
                 selectedField={selectedField}
                 onSelect={onSelect}
+                sort={sort}
+                onSortChange={setSort}
+                filters={columnFilters}
+                onFiltersChange={setColumnFilters}
+                theme={theme}
               />
             ) : (
               <RuleGroups lines={shown} canWrite={canWrite} busy={busy || firmNeeded} onSelectLine={id => onSelect(id, null)} onApply={openApply} />
@@ -1012,34 +1250,6 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
           )}
         </div>
       </div>
-
-      <footer className={s.actionBar}>
-        {canWrite && checkedIds.length > 0 ? (
-          <>
-            <Text weight="semibold">{checkedIds.length} selected</Text>
-            <Button onClick={() => openBulk('accept')} disabled={busy || firmNeeded} data-testid="bulk-accept">
-              Accept…
-            </Button>
-            <Button onClick={() => openBulk('disallow')} disabled={busy || firmNeeded} data-testid="bulk-disallow">
-              Disallow…
-            </Button>
-            <Button appearance="subtle" onClick={() => setChecked(new Set())}>
-              Clear selection
-            </Button>
-          </>
-        ) : canWrite ? (
-          <Button disabled={busy || firmNeeded || cleanCount === 0} onClick={acceptClean} data-testid="accept-clean">
-            Accept all clean lines ({cleanCount})
-          </Button>
-        ) : null}
-        {busy && <Spinner size="tiny" label="Saving…" />}
-        <div className={s.spacer} />
-        <Caption1 className={s.muted} data-testid="progress">
-          {toDecideCount} to decide
-          {processing ? ` · ${lines.filter(l => l.status === 'Pending').length} processing` : ''}
-        </Caption1>
-        {invoiceActions?.(slotCtx)}
-      </footer>
 
       {correct && (
         <CorrectValueModal
