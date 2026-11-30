@@ -21,7 +21,8 @@
  *     same Work Item is in the user's Decide lane there. Used when master-detail cannot be shown either (the frame is narrower than
  *     `MIN_DETAIL_WIDTH`, or it threw). The Console has no link to one item, so the link is to the Console page itself.
  * The wizard closing, after the user finished, discarded or pressed Escape, reads the lane again in place (a decision may have been
- * recorded, and an item may have left the lane) and puts the focus back on the row the user opened it from. The display mode is never
+ * recorded, and an item may have left the lane) and puts the focus back on the lane's Start review button, the control it was opened
+ * from (the lane shows cards only, so there is no row, ISS-013). The display mode is never
  * changed, so closing has none to restore.
  *
  * Nothing here records a decision: `spaarke_complete_decision` is reached only by the wizard's own Record decision button. Opening,
@@ -187,8 +188,8 @@ export function WizardDialog({
     bridge,
   };
 
-  // The row the wizard was opened from, to give the focus back to when it closes (see the effect below).
-  const returnFocus = React.useRef<{ signalId: string; readsAtClose: number } | null>(null);
+  // Set when the wizard closes, so the focus goes back to the lane's Start review button (see the effect below).
+  const returnFocus = React.useRef<{ readsAtClose: number } | null>(null);
 
   /** Takes or releases the one open decision, and tells the lane. */
   const setActive = React.useCallback((next: typeof active.current) => {
@@ -204,8 +205,8 @@ export function WizardDialog({
     setPlace(prev => ({ place: 'idle', launch: prev.launch }));
     if (was) {
       // Whatever happened in the wizard (a decision recorded, one found gone, nothing), the lane is read again in place, so what it shows is
-      // what is there; and the focus goes back to the row the user opened it from.
-      returnFocus.current = { signalId: was.event.signalId, readsAtClose: latest.current.laneReads };
+      // what is there; and the focus goes back to the lane's Start review button, where the user opened it from.
+      returnFocus.current = { readsAtClose: latest.current.laneReads };
       latest.current.onReloadLane?.();
     }
   }, [setActive]);
@@ -347,20 +348,18 @@ export function WizardDialog({
     section.scrollIntoView?.({ block: 'start' });
   }, [place]);
 
-  // When the wizard has closed, the focus goes back to the row it was opened from, the way a dialog gives it back to its opener (the
-  // in-frame dialog's own focus return finds nothing to return to once the lane has been read again). The lane is read again in place, so
-  // the row is usually still there; when the read lands and the row has gone (it was decided), the focus goes to the lane.
+  // When the wizard has closed, the focus goes back to the lane's Start review button, the way a dialog gives it back to its opener (the
+  // in-frame dialog's own focus return finds nothing to return to once the lane has been read again). The lane shows cards only (ISS-013),
+  // so there is no row to return to; the button is there unless the lane has emptied or is still being read, and then the focus goes to
+  // the lane itself.
   React.useEffect(() => {
     const pending = returnFocus.current;
     if (!pending || place.place !== 'idle') return;
     const current = document.activeElement;
     // Focus the user has already moved on to is left alone; focus that was lost (the wizard's controls were removed) is returned.
     if (!current || current === document.body || !current.isConnected) {
-      const wanted = pending.signalId.toLowerCase();
-      const row = Array.from(document.querySelectorAll<HTMLElement>('button[data-signal-id]')).find(
-        el => el.dataset.signalId?.toLowerCase() === wanted
-      );
-      (row ?? masterRef.current)?.focus();
+      const start = masterRef.current?.querySelector<HTMLElement>('[data-testid="lane-start-Decide"]:not([disabled])');
+      (start ?? masterRef.current)?.focus();
     }
     // The lane has been read since the wizard closed: what it shows is what there is, so there is nothing more to return to.
     if (laneReads !== pending.readsAtClose) returnFocus.current = null;

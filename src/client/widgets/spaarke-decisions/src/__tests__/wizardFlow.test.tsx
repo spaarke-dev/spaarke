@@ -5,7 +5,7 @@
  *
  * Stated contract (acceptance criteria):
  *  - one Work Item of each lookup-bearing action type (revise-budget, reassign, add-todo, assign-work, assign-task, an inquiry to an
- *    outside firm) is completed with its lookup resolved through the type-ahead; the row then leaves the lane and the count drops by one
+ *    outside firm) is completed with its lookup resolved through the type-ahead; the item then leaves the lane and the count drops by one
  *  - every parameter kind (text, text area, choice, money, date, boolean, person, lookup) renders and submits
  *  - a `because` rationale typed on Confirm is sent in the review
  *  - negative: a refusal (not_authorized, a stale plan) shows the server's message and leaves the Work Item open and in the lane;
@@ -40,15 +40,21 @@ installResponseStandIn();
 // The type-ahead waits 300 ms in the shared field and 300 ms more in the widget before it asks the server.
 configure({ asyncUtilTimeout: 4000 });
 
-const LANE_OPEN_KEY = 'spaarke.worklist.laneOpen';
-
 const exact = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-const button = (name: string) => screen.getByRole('button', { name: exact(name) });
+// The lane's review bar has its own Previous / Next buttons, so a bare "Next" would name two: the wizard's are the ones outside the bar.
+const button = (name: string) => {
+  const found = screen
+    .getAllByRole('button', { name: exact(name) })
+    .filter(el => !el.closest('[data-testid="decide-review-bar"]'));
+  if (found.length !== 1) throw new Error(`Expected one wizard button named "${name}", found ${found.length}`);
+  return found[0];
+};
 const enter = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
-const lane = () => screen.getByTestId('worklist-lane-Decide');
-const lines = () => within(lane()).getAllByTestId('issue-line');
-const lineIds = () => lines().map(l => l.getAttribute('data-signal-id'));
 const count = () => screen.getByTestId('lane-count-Decide');
+// The lane shows cards only (ISS-013): a Work Item is opened by Start review, and the review bar's "n of N" says how many the wizard can
+// still walk in the lane as last read (N drops when an item has left it).
+const startReview = () => fireEvent.click(screen.getByTestId('lane-start-Decide'));
+const reviewPosition = () => screen.getByTestId('decide-review-position');
 
 const items = (plan: ServerItem['plan'], more = 2): ServerItem[] => [
   { n: 1, plan, core: MATTERS.a.id },
@@ -73,10 +79,10 @@ function mount(host: WizardHost, connection: Partial<McpHostConnection> = {}) {
   );
 }
 
-/** Opens the lane (collapsed by default) and the Work Item `n`'s row; resolves when the wizard shows What was found. */
-async function openItem(n: number) {
+/** Starts the review, which opens the lane's first Work Item; resolves when the wizard shows What was found. */
+async function openItem() {
   await screen.findByTestId('decide-lane');
-  fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === guid('5', n))!);
+  startReview();
   return screen.findByTestId('step-found');
 }
 
@@ -109,11 +115,6 @@ async function confirmAndRecord(host: WizardHost, because = 'Because the matter 
   await waitFor(() => expect(host.callsTo(COMPLETE_TOOL)).toHaveLength(1));
   return host.callsTo(COMPLETE_TOOL)[0].args as { signalId: string; review: DecisionReview };
 }
-
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
 
 describe('each lookup-bearing action type is completed with its lookup resolved through the type-ahead', () => {
   const cases: Array<{
@@ -207,11 +208,11 @@ describe('each lookup-bearing action type is completed with its lookup resolved 
   ];
 
   it.each(cases)(
-    '$name: records once, sends the because, and the row leaves the lane',
+    '$name: records once, sends the because, and the item leaves the lane',
     async ({ plan, fill, values, expected }) => {
       const host = wizardHost(items(plan));
       mount(host);
-      await openItem(1);
+      await openItem();
       next();
       await fill();
 
@@ -226,10 +227,10 @@ describe('each lookup-bearing action type is completed with its lookup resolved 
       expect(searches.length).toBeGreaterThan(0);
       expect(searches.every(s => s.args.signalId === guid('5', 1))).toBe(true);
 
-      // The row leaves the lane and the count drops by one (the lane is read again, as the server answers it).
+      // The item leaves the lane and the count drops by one (the lane is read again, as the server answers it); the review under way
+      // keeps the two that are left.
       await waitFor(() => expect(count()).toHaveTextContent('2'));
-      expect(lineIds()).not.toContain(guid('5', 1));
-      expect(lineIds()).toEqual([guid('5', 2), guid('5', 3)]);
+      await waitFor(() => expect(reviewPosition()).toHaveTextContent('1 of 2'));
     }
   );
 });
@@ -238,7 +239,7 @@ describe('the type-ahead inside the wizard', () => {
   it('asks the tool nothing for one character, and once (not once per keystroke) for the text that was typed', async () => {
     const host = wizardHost(items(PLANS.reviseBudget, 0));
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-revise-budget');
 
@@ -275,7 +276,7 @@ describe('the type-ahead inside the wizard', () => {
       },
     };
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-revise-budget');
     const field = screen.getByPlaceholderText(/search budget to revise/i);
@@ -295,7 +296,7 @@ describe('every parameter kind renders and submits', () => {
   it('text, text area, choice, money, date, boolean, person and lookup', async () => {
     const host = wizardHost(items(PLANS.everyKind, 0));
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-every-kind');
 
@@ -340,7 +341,7 @@ describe('what the server says is shown, and the Work Item stays open', () => {
   /** Walks Revise budget to Confirm and presses Record decision, once. */
   async function recordRevise(host: WizardHost) {
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-revise-budget');
     await pick(/search budget to revise/i, 'fy26 lit', BUDGET.name);
@@ -388,7 +389,7 @@ describe('what the server says is shown, and the Work Item stays open', () => {
       expect(button('Record decision')).toBeEnabled();
       expect(host.callsTo(COMPLETE_TOOL)).toHaveLength(1);
       expect(count()).toHaveTextContent('3');
-      expect(lineIds()).toContain(guid('5', 1));
+      expect(reviewPosition()).toHaveTextContent('1 of 3');
     }
   );
 
@@ -438,7 +439,7 @@ describe('what the server says is shown, and the Work Item stays open', () => {
     };
     const host = wizardHost(items(PLANS.inquiry), options);
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-send-budget-inquiry');
     enter(screen.getByRole('textbox', { name: /^To\b/ }), 'budgets@acme.example');
@@ -457,7 +458,7 @@ describe('nothing is written before Confirm', () => {
   it('only the lane page, the plan (once) and the lookup are called while a Work Item is opened, walked and closed', async () => {
     const host = wizardHost(items(PLANS.reviseBudget));
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-revise-budget');
     await pick(/search budget to revise/i, 'fy26 lit', BUDGET.name);
@@ -486,10 +487,10 @@ describe('nothing is written before Confirm', () => {
   it('opening a Work Item again reads its plan again, so the plan-read stamp is fresh', async () => {
     const host = wizardHost(items(PLANS.reviseBudget));
     mount(host);
-    await openItem(1);
+    await openItem();
     fireEvent.click(button('Close'));
     await waitFor(() => expect(screen.queryByTestId('step-found')).toBeNull());
-    await openItem(1);
+    await openItem();
     expect(host.callsTo(PLAN_TOOL)).toHaveLength(2);
   });
 });
@@ -498,7 +499,7 @@ describe('the display chain (O-5)', () => {
   it('the wizard is a dialog in the frame, opened without asking the host for any display mode', async () => {
     const host = wizardHost(items(PLANS.reviseBudget));
     mount(host);
-    await openItem(1);
+    await openItem();
     expect(host.requestDisplayMode).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByTestId('wizard-place')).toHaveAttribute('data-place', 'dialog');
@@ -508,7 +509,7 @@ describe('the display chain (O-5)', () => {
   it('the dialog failing: master-detail, the wizard beside the lane with no dialog, and no display mode requested', async () => {
     const host = wizardHost(items(PLANS.reviseBudget), { dialogFails: true });
     mount(host);
-    await openItem(1);
+    await openItem();
     expect(host.requestDisplayMode).not.toHaveBeenCalled();
     expect(screen.getByTestId('wizard-place')).toHaveAttribute('data-place', 'detail');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -516,13 +517,14 @@ describe('the display chain (O-5)', () => {
     expect(within(detail).getByTestId('step-found')).toBeInTheDocument();
     // The lane is still there, as the master.
     expect(screen.getByTestId('decide-lane')).toBeInTheDocument();
-    expect(lineIds()).toHaveLength(3);
+    expect(count()).toHaveTextContent('3');
+    expect(reviewPosition()).toHaveTextContent('1 of 3');
   });
 
   it('a host that offers only inline still gets the dialog, inline: nothing depends on the modes it lists', async () => {
     const host = wizardHost(items(PLANS.reviseBudget));
     mount(host, { hostContext: { theme: 'light', availableDisplayModes: ['inline'] } });
-    await openItem(1);
+    await openItem();
     expect(host.requestDisplayMode).not.toHaveBeenCalled();
     expect(screen.getByTestId('wizard-place')).toHaveAttribute('data-place', 'dialog');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -547,26 +549,16 @@ describe('the display chain (O-5)', () => {
     expect(screen.queryByTestId('step-found')).toBeNull();
     expect(host.callsTo(PLAN_TOOL)).toHaveLength(0);
     // The lane is untouched and the banner can be closed.
-    expect(lineIds()).toHaveLength(3);
+    expect(count()).toHaveTextContent('3');
     fireEvent.click(screen.getByTestId('wizard-link-close'));
     expect(screen.queryByTestId('wizard-link-fallback')).toBeNull();
-  });
-
-  it('a second Work Item opened while one is open is refused, and the open one is not replaced', async () => {
-    const host = wizardHost(items(PLANS.reviseBudget), { dialogFails: true });
-    mount(host);
-    await openItem(1);
-    fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === guid('5', 2))!);
-    expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent('Finish or close the open decision');
-    expect(within(screen.getByTestId('wizard-detail')).getByTestId('step-found')).toBeInTheDocument();
-    expect(host.callsTo(PLAN_TOOL)).toHaveLength(1);
   });
 
   it('a review step taken while a decision is open is refused, and the review keeps naming the item in front of the user', async () => {
     const host = wizardHost(items(PLANS.reviseBudget), { dialogFails: true });
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(screen.getByTestId('lane-start-Decide'));
+    startReview();
     await screen.findByTestId('step-found');
     expect(screen.getByTestId('decide-review-position')).toHaveTextContent('1 of 3');
 
@@ -580,19 +572,19 @@ describe('the display chain (O-5)', () => {
   it('once the open decision is closed, the next one opens', async () => {
     const host = wizardHost(items(PLANS.reviseBudget), { dialogFails: true });
     mount(host);
-    await openItem(1);
+    await openItem();
     fireEvent.click(button('Close'));
     await waitFor(() => expect(screen.queryByTestId('step-found')).toBeNull());
-    fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === guid('5', 2))!);
+    fireEvent.click(screen.getByTestId('decide-review-next'));
     await screen.findByTestId('step-found');
     expect(host.callsTo(PLAN_TOOL).map(c => c.args.signalId)).toEqual([guid('5', 1), guid('5', 2)]);
   });
 });
 
-/** The lane row is clickable in a narrow frame as in any other: it opens nothing but the link. */
+/** Start review works in a narrow frame as in any other: it opens nothing but the link. */
 async function openItem1Link() {
   await screen.findByTestId('decide-lane');
-  fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === guid('5', 1))!);
+  startReview();
 }
 
 describe('a Work Item the wizard cannot read', () => {
@@ -602,7 +594,7 @@ describe('a Work Item the wizard cannot read', () => {
     });
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(lines()[0]);
+    startReview();
     expect(await screen.findByTestId('item-error')).toHaveTextContent('This item is not available to you.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(host.callsTo(COMPLETE_TOOL)).toHaveLength(0);
@@ -621,7 +613,7 @@ describe('a Work Item the wizard cannot read', () => {
     });
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(lines()[0]);
+    startReview();
     expect(await screen.findByTestId('item-error')).toHaveTextContent(
       'The details of this item could not be read. Try again.'
     );
@@ -638,7 +630,7 @@ describe('a Work Item the wizard cannot read', () => {
     };
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(lines()[0]);
+    startReview();
     expect(await screen.findByTestId('item-error')).toHaveTextContent('The decision could not be read. Try again.');
   });
 });
@@ -647,7 +639,7 @@ describe('the Because box', () => {
   it('is on Confirm, optional, and a blank one is not sent', async () => {
     const host = wizardHost(items(PLANS.reviseBudget));
     mount(host);
-    await openItem(1);
+    await openItem();
     next();
     await screen.findByTestId('step-action-revise-budget');
     await pick(/search budget to revise/i, 'fy26 lit', BUDGET.name);
