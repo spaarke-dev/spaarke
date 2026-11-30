@@ -235,3 +235,10 @@ Owner's words verbatim, then what each one means here.
 - **Owner answers:** "this should be for internal users only"; then "external uses will not have access--no issue is required".
 - **Decision:** the summary stays one value for internal users, built from the generating user's view (FR-10 unchanged). External users do not reach matters through the Console, the Matter/Record Header card or the Copilot connector, so there is no code gate, no field security and no issue. The finding is closed as a known limit by owner decision.
 - **Revisit if:** external users are ever given model-driven or Copilot access to matters. Then gate the tool and the run on `ISystemUserIdentityResolver.IsExternalAsync`, and field-secure the column.
+
+## D-032-internal-gaps (2026-11-30): internal readers of a matter share one summary built from the generating user's view
+
+- **Finding (uac-r2 access review of 95f219af93, F1):** `MatterSummaryWorkflow` reads events and documents with the generating user A's row security and saves the narrative on the matter. Internal user B, who can read the matter but not one of A's narrower child records (a child whose Access Permission is narrower than the matter's, a document from an internal-only or private message), sees A's account of it.
+- **Owner answer (asked with three options: only matter-wide inputs / accept for internal users / personal summary):** "Accept for internal users".
+- **Decision:** no change. Every internal user who can read the matter sees the one shared summary, drawn from what the generating user could see. Together with D-032-internal (external users have no access to these surfaces), the finding is closed as a known limit by owner decision.
+- **Revisit if:** the product starts relying on internal child-record restrictions for confidentiality between internal users (ethical walls, for example). Then build the summary from matter-wide inputs only.
