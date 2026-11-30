@@ -6,7 +6,7 @@ note: All parties, people and places are fictional. Not a real agreement.
 
 # CONFIDENTIALITY AGREEMENT (ONE-WAY)
 
-This Confidentiality Agreement (the "Agreement") is made as of 19 January 2026 between **Tamarack Ridge Foods LLC**, a Florida limited liability company with offices at 215 Saltmeadow Avenue, Greywater Bay, Florida (the "Discloser"), and **Northgate Lumenworks Corp.**, a Delaware corporation with offices at 90 Anvil Court, Kestrel Falls, Ohio (the "Recipient").
+This Confidentiality Agreement (the "Agreement") is made as of 19 January 2026 (the "Effective Date") between **Tamarack Ridge Foods LLC**, a Florida limited liability company with offices at 215 Saltmeadow Avenue, Greywater Bay, Florida (the "Discloser"), and **Northgate Lumenworks Corp.**, a Delaware corporation with offices at 90 Anvil Court, Kestrel Falls, Ohio (the "Recipient").
 
 **1. Purpose.** The Discloser will share information about its recipes, supplier terms and plant design so that the Recipient can assess whether to bid to supply packaging machinery (the "Purpose").
 
