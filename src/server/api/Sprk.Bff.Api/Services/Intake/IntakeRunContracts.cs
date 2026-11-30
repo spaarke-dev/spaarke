@@ -154,6 +154,14 @@ public sealed class IntakeRunState
 
     public IntakeAwaitingStep? Awaiting { get; set; }
 
+    /// <summary>
+    /// The engine dispatch attempt each external step was last started under, by step name (#3353; numbered across the run, see
+    /// <see cref="BeginExternalStep"/>). A step whose wait ended without a result (a held check, the hard timeout) and is started again
+    /// after an administrator re-drove the run gets a new number: attempt N is spent once its completion or timeout was handled, and the
+    /// dispatcher treats a repeat of N as already sent.
+    /// </summary>
+    public Dictionary<string, int> DispatchAttempts { get; set; } = new(StringComparer.Ordinal);
+
     public IntakePersistedOutputs? Outputs { get; set; }
 
     /// <summary>Set by the approval endpoint (task 017) when the attorney approves; the run then continues at Return.</summary>
@@ -173,6 +181,32 @@ public sealed class IntakeRunState
     public IntakeRunHold? Held { get; set; }
 
     public IntakeRunClaim? Claim { get; set; }
+
+    /// <summary>
+    /// Marks the external <paramref name="step"/> awaiting (not dispatched yet) and returns the attempt to dispatch it under (#3353).
+    /// Attempts are numbered across the whole run, not per step, so the order the dispatches are sent in is the order the completion
+    /// handler ranks them in (<c>IntakeEngineDispatchId.Position</c>: attempt first, then segment before redline):
+    /// <list type="bullet">
+    /// <item>A delivery that finds the step already marked awaiting and not dispatched (the delivery that marked it crashed before
+    /// recording the send) keeps the attempt, so the repeat is the same dispatch and the dispatcher's marker makes it a no-op.</item>
+    /// <item>A step started again (its wait was cleared by a hold, and an administrator re-drove the run) takes one more than the
+    /// highest attempt of the run.</item>
+    /// <item>A step's first start takes the highest attempt of the run (1 for the first step), so the redline after a re-driven segment
+    /// ranks after it.</item>
+    /// </list>
+    /// Engine steps are named by operation (task 014), so two steps never share an operation and a first start never repeats a key.
+    /// </summary>
+    public int BeginExternalStep(string step, DateTimeOffset now)
+    {
+        var highest = DispatchAttempts.Count == 0 ? 0 : DispatchAttempts.Values.Max();
+        var last = DispatchAttempts.TryGetValue(step, out var recorded) ? recorded : 0;
+        var attempt = last == 0
+            ? Math.Max(highest, 1)
+            : Awaiting is { Dispatched: false } awaiting && awaiting.Step == step ? last : highest + 1;
+        DispatchAttempts[step] = attempt;
+        Awaiting = new IntakeAwaitingStep(step, now);
+        return attempt;
+    }
 
     public bool IsCompleted(IntakeRunStage stage) => Completed.Contains(stage.ToString(), StringComparer.Ordinal);
 
@@ -281,6 +315,9 @@ public enum IntakeRedriveMarkOutcome
 
     /// <summary>Other writers kept changing the row (the live delivery, an engine completion): nothing was written, try again.</summary>
     Changed = 3,
+
+    /// <summary>The marker was asked for a held run only, and the run is not held (it is running, waiting or was resumed): nothing was written.</summary>
+    NotHeld = 4,
 }
 
 /// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>

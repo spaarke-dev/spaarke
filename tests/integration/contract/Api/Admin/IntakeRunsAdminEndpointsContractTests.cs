@@ -49,6 +49,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         { "GET", $"{Base}/runs/{Guid.NewGuid()}" },
         { "GET", $"{Base}/dlq" },
         { "POST", $"{Base}/dlq/redrive" },
+        { "POST", $"{Base}/runs/{Guid.NewGuid()}/redrive" },
     };
 
     [Theory]
@@ -192,6 +193,114 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         unknownAnswer.Status.Should().Be(HttpStatusCode.NotFound);
         officeAnswer.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
         unknownAnswer.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+    }
+
+    // ── Runs: re-drive a held run with nothing in a DLQ (#3353) ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task RedriveRun_OfAHeldRun_Is202_MarksTheRunBeforeSendingOneJob_LeavesTheDlqAlone_AndTheRunResumes()
+    {
+        var (bed, runId, message) = await HeldRunAsync();
+        bed.Options.CurrentValue = new IntakePipelineOptions(); // the operator re-enabled the harness
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{runId}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Accepted);
+        body!["runId"]!.GetValue<Guid>().Should().Be(runId);
+        body["redriveCount"]!.GetValue<int>().Should().Be(1);
+        body["heldCode"]!.GetValue<string>().Should().Be(IntakeRunCodes.HarnessDisabled);
+        body["heldStage"]!.GetValue<string>().Should().Be("Analyse");
+        var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        row.GetAttributeValue<int>(IntakeRunStore.RunRedriveCount).Should().Be(1);
+        row.GetAttributeValue<DateTime?>(IntakeRunStore.RunLastRedrive).Should().NotBeNull();
+        var sent = Bus.Sent.Should().ContainSingle().Which;
+        sent.Queue.Should().Be(IntakeAdminHostFixture.JobsQueue);
+        sent.MarkerWrittenBeforeSend.Should().BeTrue("the re-drive marker is written before the job is sent");
+        sent.Message.Subject.Should().Be(IntakeRunJobHandler.JobTypeName);
+        Bus.ReceiverQueues.Should().BeEmpty("no DLQ is read: the run re-drive needs no dead-lettered message");
+        Bus.Completed.Should().BeEmpty();
+        Bus.DeadLettersOf(IntakeAdminHostFixture.JobsQueue).Should().Contain(m => m.SequenceNumber == message.SequenceNumber);
+
+        // The job is delivered to the real orchestrator: the run resumes from its stored state.
+        var job = JsonSerializer.Deserialize<JobContract>(sent.Message.Body.ToString(), FakeDlqServiceBus.Json)!;
+        job.SubjectId.Should().Be(runId.ToString("D"));
+        job.CorrelationId.Should().Be(IntakeRunTestBed.CorrelationId);
+        job.DeliveryCount = 1;
+        var outcome = await bed.CreateHandler().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+        bed.ClassifyCalls.Should().Be(1, "a stored classification is never paid for again after a re-drive");
+    }
+
+    [Fact]
+    public async Task RedriveRun_OfARunThatIsNotHeld_Is409NotHeld_AndMarksAndSendsNothing()
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 31, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{runId}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotHeldCode);
+        body["correlationId"].Should().NotBeNull();
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ProcessingJobStatus.Completed)]
+    [InlineData(ProcessingJobStatus.Failed)]
+    [InlineData(ProcessingJobStatus.Cancelled)]
+    public async Task RedriveRun_OfATerminalRun_Is409Terminal_AndMarksAndSendsNothing(ProcessingJobStatus terminal)
+    {
+        var bed = _fixture.Arrange();
+        var runId = SeedRun(bed, 32, terminal, "Record", DateTime.UtcNow);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{runId}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunTerminalCode);
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RedriveRun_ForAnOfficeJobOrAnUnknownId_Is404_AndMarksAndSendsNothing()
+    {
+        var bed = _fixture.Arrange();
+        var office = SeedRun(bed, 33, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType: ProcessingJobType.DocumentSave);
+        using var client = _fixture.CreateAdminClient();
+
+        var officeAnswer = await PostAsync(client, $"{Base}/runs/{office}/redrive", new { });
+        var unknownAnswer = await PostAsync(client, $"{Base}/runs/{Guid.NewGuid()}/redrive", new { });
+
+        officeAnswer.Status.Should().Be(HttpStatusCode.NotFound);
+        unknownAnswer.Status.Should().Be(HttpStatusCode.NotFound);
+        officeAnswer.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RedriveRun_WhenTheJobCannotBeSent_Is503_WithTheMarkerKept_AndNothingSent()
+    {
+        var (bed, runId, _) = await HeldRunAsync();
+        Bus.SendFault = _ => new ServiceBusException("the send was refused", ServiceBusFailureReason.ServiceBusy);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{runId}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunRedriveUnavailableCode);
+        body["redriveCount"]!.GetValue<int>().Should().Be(1);
+        bed.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<int>(IntakeRunStore.RunRedriveCount).Should().Be(1, "the marker shows the re-drive was tried");
+        bed.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<string>(IntakeRunStore.RunErrorCode)
+            .Should().Be(IntakeRunCodes.HarnessDisabled, "the run is still held: nothing resumed it");
+        Bus.Sent.Should().BeEmpty();
     }
 
     // ── DLQ: the list ───────────────────────────────────────────────────────────────────────────────────────

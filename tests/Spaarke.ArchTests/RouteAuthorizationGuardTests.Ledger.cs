@@ -1910,6 +1910,7 @@ public partial class RouteAuthorizationGuardTests
                 "GET /api/admin/intake/runs/{runId:guid}",
                 "GET /api/admin/intake/dlq",
                 "POST /api/admin/intake/dlq/redrive",
+                "POST /api/admin/intake/runs/{runId:guid}/redrive",
             }),
         new AdminOnlyGroup("Api/Admin/MembershipAdminEndpoints.cs", SystemAdminPolicy,
             "Membership-field discovery audit and metadata-cache refresh: tenant-wide configuration diagnostics "

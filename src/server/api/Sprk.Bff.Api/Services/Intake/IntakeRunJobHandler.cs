@@ -357,13 +357,14 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 return await HoldAsync(d, stage, IntakeRunCodes.HarnessDisabled, harness.Key, ct).ConfigureAwait(false);
             }
 
-            // The stage is shown before the step runs; an external step is marked awaiting BEFORE it is sent.
+            // The stage is shown before the step runs; an external step is marked awaiting BEFORE it is sent, with the dispatch
+            // attempt it is sent under (#3353: a start after a hold takes a new attempt, a repeat of an unrecorded send keeps it).
             state = await WriteAsync(d, stage, s =>
             {
                 // The engine completion may have recorded this step's result since the claim read: never mark it again.
                 if (step.External && !s.Steps.ContainsKey(step.Name))
                 {
-                    s.Awaiting = new IntakeAwaitingStep(step.Name, _time.GetUtcNow());
+                    s.BeginExternalStep(step.Name, _time.GetUtcNow());
                 }
 
                 MarkCompletedStages(s, harness); // a result recorded meanwhile may have completed its stage
@@ -374,7 +375,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
             }
 
             var completedSteps = state.Steps;
-            var outcome = await WhileHeartbeatingAsync(d, t => harness.RunStepAsync(step, harnessRequest, completedSteps, t), ct).ConfigureAwait(false);
+            var stepRequest = step.External && state.DispatchAttempts.TryGetValue(step.Name, out var dispatchAttempt)
+                ? harnessRequest with { DispatchAttempt = dispatchAttempt }
+                : harnessRequest;
+            var outcome = await WhileHeartbeatingAsync(d, t => harness.RunStepAsync(step, stepRequest, completedSteps, t), ct).ConfigureAwait(false);
             switch (outcome.Kind)
             {
                 case IntakeHarnessStepOutcomeKind.Completed when outcome.Result is not null:
