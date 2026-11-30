@@ -211,6 +211,18 @@ public static class HandlerRunInputs
                 // T267 (#2618): the ontology writer's own business unit (H10) — S24 checks it by id and resolves the role there.
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId)),
             ],
+            [HandlerIds.H7c] =
+            [
+                Tenant,
+                // #2429: H7b's environment and identity — the environment H5 adopted, signed in to as the BFF app registration (H3).
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                RunInput.Output(nameof(InterStepState.BffAppRegId)),
+                // The customer's top business unit H10 created — the owner teams live there (never the root).
+                RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
+                // Task 267/269: the ontology writer's own unit (H10) — never a customer unit; checked against the unit of its
+                // name (absent → found by name only, as scripts/common/OntologyWriterUnit.ps1 does).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
+            ],
             [HandlerIds.H8] =
             [
                 Tenant,
@@ -267,6 +279,8 @@ public static class HandlerRunInputs
                 // Data-setup plan D4: legal-standard (default, stored at CreateRun) | none — the starter taxonomy pack.
                 RunInput.Intake(IntakeParameterCatalog.ReferenceDataPack, required: false),
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // #2300: the policies scope owns the rows it creates by the restricted-content owner team H7c recorded (H12b <- H11 <- H7 <- H9 <- H7c).
+                RunInput.Output(nameof(InterStepState.RestrictedContentOwnerTeamId)),
             ],
             [HandlerIds.H12c] =
             [
@@ -308,6 +322,8 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],
             [HandlerIds.H14] =
             [

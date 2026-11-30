@@ -277,7 +277,9 @@ public sealed class H12bAppConfigSeedHandler : IProvisioningHandler
                 diagnostic);
         }
 
-        var input = new AppConfigSeedInput(envelope.CustomerId, tenantId, dataverseUrl, referenceDataPack);
+        // #2300: the policies seeder owns the rows it creates by H7c's restricted-content owner team; a null id fails that scope closed.
+        var input = new AppConfigSeedInput(
+            envelope.CustomerId, tenantId, dataverseUrl, referenceDataPack, run.InterStepState.RestrictedContentOwnerTeamId);
         var scopeOutcomes = new List<ScopeOutcome>(_seeders.Count);
         foreach (var seeder in _seeders)
         {

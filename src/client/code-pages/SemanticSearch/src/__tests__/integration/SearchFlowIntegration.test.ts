@@ -126,7 +126,8 @@ function makeDocResult(id: string, name: string, score: number): DocumentSearchR
 function makeDocResponse(
   results: DocumentSearchResult[],
   totalResults: number,
-  durationMs = 200
+  durationMs = 200,
+  nextOffset: number | null = null
 ): DocumentSearchResponse {
   return {
     results,
@@ -135,6 +136,7 @@ function makeDocResponse(
       returnedResults: results.length,
       searchDurationMs: durationMs,
       embeddingDurationMs: 30,
+      nextOffset,
     },
   };
 }
@@ -591,11 +593,12 @@ describe('SearchFlowIntegration', () => {
 
   describe('Pagination via loadMore', () => {
     it('should append results from second page with correct offset (document search)', async () => {
-      // First page: 20 results out of 50
+      // First page: 20 results, and the server says the next page starts at index row 27 (#3422: a page can be
+      // filled from further down the index than its own size).
       const page1Results = Array.from({ length: 20 }, (_, i) =>
         makeDocResult(`doc-${i}`, `Document ${i}`, 0.9 - i * 0.01)
       );
-      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page1Results, 50)));
+      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page1Results, 20, 200, 27)));
 
       const { result } = renderHook(() => useSemanticSearch());
 
@@ -609,7 +612,7 @@ describe('SearchFlowIntegration', () => {
       const page2Results = Array.from({ length: 20 }, (_, i) =>
         makeDocResult(`doc-${20 + i}`, `Document ${20 + i}`, 0.7 - i * 0.01)
       );
-      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page2Results, 50)));
+      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page2Results, 20)));
 
       await act(async () => {
         result.current.loadMore();
@@ -618,10 +621,11 @@ describe('SearchFlowIntegration', () => {
       expect(result.current.results).toHaveLength(40);
       expect(result.current.results[0].documentId).toBe('doc-0');
       expect(result.current.results[20].documentId).toBe('doc-20');
+      expect(result.current.hasMore).toBe(false);
 
-      // Verify offset was 20 in second call
+      // The second call starts where the server said, not at the number of results shown
       const secondCallBody = JSON.parse(mockFetch.mock.calls[1][1]?.body as string);
-      expect(secondCallBody.options.offset).toBe(20);
+      expect(secondCallBody.options.offset).toBe(27);
     });
 
     it('should append results from second page with correct offset (record search)', async () => {
@@ -675,7 +679,7 @@ describe('SearchFlowIntegration', () => {
 
     it('should transition through loadingMore state', async () => {
       const page1 = Array.from({ length: 20 }, (_, i) => makeDocResult(`doc-${i}`, `Doc ${i}`, 0.9));
-      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page1, 50)));
+      mockFetch.mockResolvedValueOnce(createFetchResponse(makeDocResponse(page1, 20, 200, 20)));
 
       const { result } = renderHook(() => useSemanticSearch());
 

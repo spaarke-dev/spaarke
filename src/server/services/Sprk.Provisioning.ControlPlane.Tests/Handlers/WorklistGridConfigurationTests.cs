@@ -10,7 +10,7 @@
 //     mismatch, GET or PATCH error, token failure -> Failed.
 //   - WorklistConfigurationVerifier (H13 step 7d): in sync -> Passed; absent / inactive / drift -> Failed; read, token
 //     or input failure -> Inconclusive. Never writes.
-//   - DI: the worklist seeder is registered in H12b between data-grid and workspace-layout.
+//   - DI: the worklist seeder is registered in H12b right after data-grid (the policies seeder, #2300, follows it).
 //
 // ADR-038: a real HttpClient over a hand-rolled HttpMessageHandler (no Mock<HttpMessageHandler>), a fake TokenCredential.
 // -----------------------------------------------------------------------------
@@ -308,7 +308,9 @@ public sealed class WorklistGridConfigurationTests
 
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.Worklist);
         order.IndexOf(AppConfigSeedScopes.Worklist).Should().Be(order.IndexOf(AppConfigSeedScopes.DataGrid) + 1);
-        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
+        // #2300: the policies seeder (1c) follows the worklist (1b); the workspace layouts follow the policies.
+        order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
+        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.Policies) + 1);
     }
 
     // ======================= H13 verifier =======================

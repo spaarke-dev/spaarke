@@ -228,6 +228,14 @@ public static class E2EAcceptanceModule
         services.AddScoped<IWorklistConfigurationVerifier>(sp => new WorklistConfigurationVerifier(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorklistConfigurationVerifier.HttpClientName),
             sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
+        // #2429: H13's customer owner teams check — H7c's procedure over H7b's seam (ISecureRecordSetupDataverse, registered
+        // by AddH7bSecureRecordSetupHandler). Scoped: the seam is scoped.
+        services.AddScoped<ICustomerOwnerTeamsVerifier, CustomerOwnerTeamsVerifier>();
+        // #2300: H13's ontology-policy check. Read-only; shares H12b's definitions, compare, options and credential idiom.
+        services.AddHttpClient(PolicyConfigurationVerifier.HttpClientName);
+        services.AddScoped<IPolicyConfigurationVerifier>(sp => new PolicyConfigurationVerifier(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(PolicyConfigurationVerifier.HttpClientName),
+            sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
         services.AddScoped<H13E2EAcceptanceGateHandler>();
 
         return services;
