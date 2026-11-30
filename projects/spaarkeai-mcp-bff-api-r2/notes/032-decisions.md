@@ -74,3 +74,12 @@ ADRs considered: 001, 002, 006, 007, 008, 009, 010, 012, 013, 015, 021, 028, 038
 1. Run `scripts/dataverse/Set-MatterSummaryCapability.ps1 -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` on dev (two Actions + the Binding retarget). **Behaviour change:** the Console's "summarize this document and save the summary to the matter" will then produce a whole-matter summary (the Binding's one producer). Narrate tier defaults to Standard. Afterwards re-export the `scripts/seed-data/ai-content` rows.
 2. Deploy MatterHeader 1.0.23 and RecordHeader 1.1.14 (the card renders the envelope instead of raw JSON).
 3. The BFF itself ships with the next dev candidate through uac-r2, on the owner's go for that SHA.
+
+## Dev data, 2026-11-30 (owner: "Yes, run it")
+
+- Ran `scripts/dataverse/Set-MatterSummaryCapability.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` (after `-WhatIf`), WITHOUT `-NarrateSystemPromptFile`, so only steps (a) and (b) ran:
+  - (a) CREATED `SUM-MATTER@v1` `d5d9887e-e7ec-f111-84ea-002248359bb2` (Coded, `MatterSummaryWorkflow`);
+  - (b) CREATED `SUM-MATTER-NARRATE@v1` `4f9cdb7a-e7ec-f111-84ea-7ced8dda31f8` (Prompted, Standard), no system prompt yet;
+  - (c) SKIPPED by the script's own guard. The Binding `05618e5d-…` still targets `SUM-CHAT@v1` (`eeb05bfd-…`), so the Console's behaviour on dev is unchanged.
+- **Why (c) waits:** dev's BFF (`e3f9a78279`) has no `MatterSummaryWorkflow`; retargeting before r2's BFF is live would break the Console's "save the summary to the matter" on dev. A re-run `-WhatIf` reports no change for (a) and (b).
+- **To finish, after r2's BFF is live on dev:** re-run with `-NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` (patches the prompt into (b), then retargets the Binding), then run `scripts/seed-data/ai-content/Export-AiContent.ps1` and commit the reviewed diff. Not exported now: a half-applied set would ship a narrate Action with no prompt to new stamps.
