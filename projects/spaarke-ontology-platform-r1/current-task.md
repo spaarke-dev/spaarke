@@ -3,7 +3,7 @@
 > **Last Updated**: 2026-11-30 (budget inquiry run on dev BFF `fe9df633b4`; DI-184..186 filed). State only; history in git log, task `<completion>` blocks and
 > `notes/handoff-history/2026-11.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: [`notes/decisions.md`](notes/decisions.md) (D-1..**D-238**). Deferred work: one GitHub issue per item, label `ontology-deferred`,
-> plus a DI-nn row in both tables of `notes/defer-issues.md` (next free: **DI-189**). Sub-agents never edit this file.
+> plus a DI-nn row in both tables of `notes/defer-issues.md` (next free: **DI-190**). Sub-agents never edit this file.
 
 ## Quick Recovery (READ THIS FIRST)
 
