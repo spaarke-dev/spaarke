@@ -224,6 +224,94 @@ public sealed class InquiryRecordFactsRealShapeTests
         rig.OnlyWarning().Should().Contain("recipient not confirmed internal");
     }
 
+    // =================================================================================================
+    // DI-185 round 2 (uac-r2 access review): a SECURE matter is visible only to its secure family, so it is never named in the footer
+    // =================================================================================================
+
+    [Theory]
+    [InlineData("false", false)]
+    [InlineData("true", true)]
+    public async Task The_real_reader_hands_a_two_option_back_as_a_bool_the_secure_test_reads(string json, bool expected)
+    {
+        // Pinned from the reader's side, as the choice is: JSON true/false reach the caller as a boxed bool.
+        var rig = new Rig { SecureJson = json };
+
+        var row = await rig.ReadMatterAsync();
+
+        row["sprk_issecure"].Should().BeOfType<bool>().Which.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task A_Standard_matter_that_is_not_secure_is_still_named_to_all_internal_recipients()
+    {
+        var rig = new Rig { SecureJson = "false" }.WithUser("a@spaarke.example", UserA);
+
+        var extras = await rig.ResolveAsync("a@spaarke.example");
+
+        extras.RecordLabel.Should().Be(Label);
+        rig.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_Standard_matter_that_is_secure_is_not_named_to_all_internal_recipients_and_the_reason_is_logged_once()
+    {
+        var rig = new Rig { SecureJson = "true" }.WithUser("a@spaarke.example", UserA);
+
+        var extras = await rig.ResolveAsync("a@spaarke.example");
+
+        extras.RecordLabel.Should().BeNull("a secure matter's name must not reach an internal user outside its secure family");
+        extras.LinkLines.Should().Equal($"Open this matter in Spaarke: {AppLink}");
+        rig.OnlyWarning().Should().Contain("record is secure");
+        rig.Entries.Should().ContainSingle().Which.Properties.Should().NotContainKey("Fault");
+    }
+
+    [Theory]
+    [InlineData("null")]       // never set, or masked by field-level security
+    [InlineData(null)]         // the attribute is not in the row at all
+    [InlineData("\"false\"")] // a string, not a two-option
+    [InlineData("\"true\"")]
+    [InlineData("0")]          // a number, not a two-option
+    [InlineData("1")]
+    public async Task A_Standard_matter_whose_secure_flag_is_not_a_boolean_false_is_not_named_and_the_reason_is_logged_once(string? json)
+    {
+        var rig = new Rig { SecureJson = json }.WithUser("a@spaarke.example", UserA);
+
+        var extras = await rig.ResolveAsync("a@spaarke.example");
+
+        extras.RecordLabel.Should().BeNull("only a positively non-secure matter is named");
+        extras.LinkLines.Should().Equal($"Open this matter in Spaarke: {AppLink}");
+        rig.OnlyWarning().Should().Contain("secure flag not confirmed");
+        rig.Entries.Should().ContainSingle().Which.Properties.Should().NotContainKey("Fault");
+    }
+
+    [Fact]
+    public async Task A_secure_matter_that_is_also_not_Standard_logs_the_access_permission_as_its_one_reason()
+    {
+        var rig = new Rig { SecureJson = "true", AccessPermission = Limited }.WithUser("a@spaarke.example", UserA);
+
+        (await rig.ResolveAsync("a@spaarke.example")).RecordLabel.Should().BeNull();
+        rig.OnlyWarning().Should().Contain("record not Standard");
+    }
+
+    [Fact]
+    public async Task The_secure_flag_is_read_in_the_same_call_as_the_name_number_and_access_permission()
+    {
+        var requested = new List<string[]>();
+        var appOnly = new Mock<IFieldMappingDataverseService>();
+        appOnly.Setup(a => a.RetrieveRecordFieldsAsync("sprk_matter", Matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid _, string[] fields, CancellationToken _) => requested.Add(fields))
+            .ReturnsAsync(new Dictionary<string, object?>());
+        var facts = new InquiryRecordFacts(appOnly.Object, Mock.Of<IContactIdentityStore>(), Mock.Of<ISystemUserIdentityResolver>(),
+            new CustomerIdentity(Options.Create(new CustomerOptions { Id = Key }), new ConfigurationBuilder().Build(),
+                NullLogger<CustomerIdentity>.Instance),
+            new ConfigurationBuilder().Build(), Options.Create(new DataverseOptions { EnvironmentUrl = Env }), NullLogger<InquiryRecordFacts>.Instance);
+
+        await facts.ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None);
+
+        requested.Should().ContainSingle().Which.Should()
+            .BeEquivalentTo("sprk_mattername", "sprk_matternumber", "sprk_accesspermission", "sprk_issecure");
+    }
+
     [Theory]
     [InlineData(Limited)]
     [InlineData(Restricted)]
@@ -334,6 +422,8 @@ public sealed class InquiryRecordFactsRealShapeTests
             new Rig { AccessPermission = Restricted }.WithUser("a@spaarke.example", UserA),
             new Rig { MatterStatus = HttpStatusCode.NotFound }.WithUser("a@spaarke.example", UserA),
             new Rig { MatterName = null, MatterNumber = null }.WithUser("a@spaarke.example", UserA),
+            new Rig { SecureJson = "true" }.WithUser("a@spaarke.example", UserA),
+            new Rig { SecureJson = null }.WithUser("a@spaarke.example", UserA),
             new Rig().WithUser("a@spaarke.example", UserA, external: true),
             new Rig(),
         };
@@ -431,13 +521,14 @@ public sealed class InquiryRecordFactsRealShapeTests
     public async Task The_Warning_names_the_core_record_and_carries_no_address_name_or_other_id()
     {
         var restricted = new Rig { AccessPermission = Restricted }.WithUser("a@spaarke.example", UserA);
+        var secure = new Rig { SecureJson = "true" }.WithUser("a@spaarke.example", UserA);
         var failed = new Rig { MatterStatus = HttpStatusCode.InternalServerError }.WithUser("a@spaarke.example", UserA);
         var external = new Rig().WithUser("a@spaarke.example", UserA, external: true);
         var broken = new Rig { ExternalityFails = true }.WithUser("a@spaarke.example", UserA);
         var slow = new Rig { ReadDeadline = TimeSpan.FromMilliseconds(150), ExternalityDelay = TimeSpan.FromSeconds(30) }
             .WithUser("a@spaarke.example", UserA);
 
-        var rigs = new[] { restricted, failed, external, broken, slow };
+        var rigs = new[] { restricted, secure, failed, external, broken, slow };
         foreach (var rig in rigs)
             await rig.ResolveAsync("a@spaarke.example").WaitAsync(TimeSpan.FromSeconds(20));
 
@@ -526,6 +617,22 @@ public sealed class InquiryRecordFactsRealShapeTests
         rig.OnlyWarning().Should().Contain("record not Standard");
     }
 
+    [Theory]
+    [InlineData("true", "record is secure")]
+    [InlineData("null", "secure flag not confirmed")]
+    [InlineData(null, "secure flag not confirmed")]
+    public async Task The_send_names_the_inquiry_by_its_subject_when_the_Standard_matter_is_secure_or_not_confirmed_non_secure(
+        string? json, string reason)
+    {
+        var rig = new Rig { SecureJson = json }.WithUser("a@spaarke.example", UserA);
+
+        var send = await rig.PrepareAsync(new BudgetInquiryRequest(Matter, ["a@spaarke.example"], Subject, "Please explain.", true));
+
+        send.Associations![0].EntityName.Should().Be(Subject, "the footer and sprk_regardingrecordname never carry a secure matter's name");
+        send.Body.Should().Be($"Please explain.\n\nOpen this matter in Spaarke: {AppLink}");
+        rig.OnlyWarning().Should().Contain(reason);
+    }
+
     [Fact]
     public async Task The_send_names_the_inquiry_by_its_subject_when_the_matter_read_fails_or_times_out()
     {
@@ -557,6 +664,7 @@ public sealed class InquiryRecordFactsRealShapeTests
                 ["sprk_mattername"] = "Acme v. Roe",
                 ["sprk_matternumber"] = "MAT-000123",
                 ["sprk_accesspermission"] = access,
+                ["sprk_issecure"] = false,
             });
         var identities = new Mock<IContactIdentityStore>();
         identities.Setup(i => i.FindEnabledSystemUsersByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -587,6 +695,12 @@ public sealed class InquiryRecordFactsRealShapeTests
         public TimeSpan ReadDeadline { get; init; } = TimeSpan.FromSeconds(10);
         public TimeSpan ExternalityDelay { get; init; } = TimeSpan.Zero;
         public bool ExternalityFails { get; init; }
+
+        /// <summary>
+        /// The raw JSON the matter's <c>sprk_issecure</c> arrives as: <c>false</c>/<c>true</c> as Dataverse sends a two-option, <c>null</c>
+        /// as a value masked by field-level security can arrive; a C# null leaves the attribute out of the row altogether.
+        /// </summary>
+        public string? SecureJson { get; init; } = "false";
 
         /// <summary>The externality read answers (as it would for an internal user) the instant the deadline cancels it.</summary>
         public bool ExternalityAnswersAtDeadline { get; init; }
@@ -637,7 +751,7 @@ public sealed class InquiryRecordFactsRealShapeTests
         /// <summary>The matter read through the production Web API service, as the facts make it.</summary>
         public Task<Dictionary<string, object?>> ReadMatterAsync() =>
             Reader().RetrieveRecordFieldsAsync(
-                "sprk_matter", Matter, ["sprk_mattername", "sprk_matternumber", "sprk_accesspermission"], CancellationToken.None);
+                "sprk_matter", Matter, ["sprk_mattername", "sprk_matternumber", "sprk_accesspermission", "sprk_issecure"], CancellationToken.None);
 
         private IConfiguration Config() =>
             new ConfigurationBuilder()
@@ -716,9 +830,11 @@ public sealed class InquiryRecordFactsRealShapeTests
                 if (MatterStatus != HttpStatusCode.OK)
                     return Json(MatterStatus, "{\"error\":{\"code\":\"0x80040217\",\"message\":\"x\"}}");
 
+                var secure = SecureJson is null ? "" : $"\"sprk_issecure\":{SecureJson},";
                 var access = AccessPermission is { } value
                     ? $"\"sprk_accesspermission\":{value},\"sprk_accesspermission@OData.Community.Display.V1.FormattedValue\":\"Standard\","
                     : "\"sprk_accesspermission\":null,";
+                access += secure;
                 return Json(HttpStatusCode.OK,
                     "{\"@odata.context\":\"" + Env + "/api/data/v9.2/$metadata#sprk_matters(sprk_mattername,sprk_matternumber,sprk_accesspermission)/$entity\","
                     + "\"@odata.etag\":\"W/\\\"900001\\\"\",\"sprk_mattername\":" + JsonText(MatterName) + ",\"sprk_matternumber\":" + JsonText(MatterNumber) + ","

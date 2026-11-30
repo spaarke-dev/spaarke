@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Text;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -29,7 +30,9 @@ public sealed record InquiryEmailExtras(string? RecordLabel, IReadOnlyList<strin
 /// <see cref="ContactBindingDecision.DecideLicensedUserEmail"/>); a recipient it cannot answer for is treated as external (Warning).</para>
 /// <para><b>Who may see the record's name (uac-r2 review F1).</b> The footer names the record to EVERY recipient, so the label is
 /// internal-only: it is returned only when the record is positively Standard (<c>sprk_accesspermission</c> is exactly Standard; a
-/// Restricted, Limited, blank or unreadable value gets no label) AND every recipient is internal. For the label a recipient is internal
+/// Restricted, Limited, blank or unreadable value gets no label), positively NOT secure (<c>sprk_issecure</c> is exactly the boolean
+/// false; a secure matter is visible only to its secure family, so an internal recipient outside it must not learn the name, which can
+/// be a sensitive codename: D-33, D-123; true, blank, unreadable or any other value gets no label) AND every recipient is internal. For the label a recipient is internal
 /// only when an enabled systemuser matches the address and is not flagged <c>sprk_isexternal</c>
 /// (<see cref="ISystemUserIdentityResolver.IsExternalAsync"/>); a contact, an unknown address, a flagged systemuser, no recipients, or a
 /// check that failed or ran past the deadline means no label, and the caller-approved subject names the inquiry instead. This test is
@@ -54,6 +57,8 @@ public class InquiryRecordFacts
     // Why the record's name is left out of the footer: the ONE reason logged per send (DI-185). Fixed words: no address, name or id.
     private const string ReasonLabelRead = "label read null";
     private const string ReasonNotStandard = "record not Standard";
+    private const string ReasonSecure = "record is secure";
+    private const string ReasonSecureUnknown = "secure flag not confirmed";
     private const string ReasonRecipient = "recipient not confirmed internal";
     private const string ReasonDeadline = "deadline";
 
@@ -214,7 +219,8 @@ public class InquiryRecordFacts
     /// a failed read already does; the label stays null. The label is also null unless EVERY recipient was positively found internal
     /// (an enabled systemuser, not flagged external) within the same gate and deadline; see the class remarks.
     /// <para>DI-185: a label that is left out says why in exactly ONE Warning per send (<see cref="ReasonLabelRead"/>,
-    /// <see cref="ReasonNotStandard"/>, <see cref="ReasonRecipient"/> or <see cref="ReasonDeadline"/>), naming the core record's type and
+    /// <see cref="ReasonNotStandard"/>, <see cref="ReasonSecure"/>, <see cref="ReasonSecureUnknown"/>, <see cref="ReasonRecipient"/> or
+    /// <see cref="ReasonDeadline"/>), naming the core record's type and
     /// id and, when a read threw, that exception's TYPE name (<c>Fault</c>: never its message, which can carry Dataverse's own text), so
     /// a failed read does not read as a genuinely external recipient; the faults themselves are logged at Debug. A core type with no
     /// label columns was never going to be named, so it logs nothing above Debug (except a deadline).</para>
@@ -343,7 +349,9 @@ public class InquiryRecordFacts
     }
 
     /// <summary>The label and, when there is none, why: <see cref="ReasonLabelRead"/> (the read failed, found no row, or the row has
-    /// no name or number) or <see cref="ReasonNotStandard"/>; and, when the read threw, the exception's type name (never its message).
+    /// no name or number), <see cref="ReasonNotStandard"/>, <see cref="ReasonSecure"/> (<c>sprk_issecure</c> is true) or
+    /// <see cref="ReasonSecureUnknown"/> (it is null, missing, unreadable or not a boolean); and, when the read threw, the exception's
+    /// type name (never its message).
     /// A null reason with no label is a core type with no label columns, or a read cancelled at the deadline (which
     /// <see cref="ReadAsync"/> reports itself).</summary>
     private async Task<(string? Label, string? Gap, string? Fault)> ReadLabelAsync(string coreLogicalName, Guid coreId, CancellationToken ct)
@@ -353,9 +361,11 @@ public class InquiryRecordFacts
 
         try
         {
-            // The access permission is read in the same call as the name, so the name is never read without it.
+            // The access permission and the secure flag are read in the same call as the name, so the name is never read without them.
             var row = await _appOnly.RetrieveRecordFieldsAsync(
-                coreLogicalName, coreId, [columns.Name, columns.Number, InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+                coreLogicalName, coreId,
+                [columns.Name, columns.Number, InheritedAccessPermission.Column, SecurableEntityRegistry.SecureFlagAttribute], ct)
+                .ConfigureAwait(false);
             if (row.Count == 0)
             {
                 // The service answers a row that does not exist with an empty row.
@@ -367,6 +377,16 @@ public class InquiryRecordFacts
                 // Fail closed: only a positively Standard record is named in the footer.
                 return (null, ReasonNotStandard, null);
             }
+
+            // DI-185 round 2 (uac-r2 access review): a secure matter at Standard is visible only to its secure family, and the footer
+            // reaches every recipient, so only a matter that is positively NOT secure is named. The reader hands a two-option back as a
+            // bool (DataverseWebApiService.ConvertJsonElementToObject: JsonValueKind.True/False); a null (never set, or masked by
+            // field-level security), a missing key or any other type is "not confirmed", never "not secure".
+            if (row.GetValueOrDefault(SecurableEntityRegistry.SecureFlagAttribute) is not bool secure)
+                return (null, ReasonSecureUnknown, null);
+
+            if (secure)
+                return (null, ReasonSecure, null);
 
             var label = RecordLabel(row.GetValueOrDefault(columns.Name) as string, row.GetValueOrDefault(columns.Number) as string);
             return label is null ? (null, ReasonLabelRead, null) : (label, null, null);

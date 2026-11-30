@@ -93,3 +93,39 @@ record missing, no name and number, failed externality check, deadline, several 
 - `FullyQualifiedName~AssignTask|FullyQualifiedName~BudgetInquiry`: 396 passed, 0 failed.
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. Only `InquiryRecordFacts.cs` and its test file changed, so
   ArchTests and the publish size were not re-run (a few more bytes of IL at most).
+
+## Fix round 2: secure matters (uac-r2 access review, binding F-class)
+
+- **Gap.** `ReadLabelAsync` checked only that `sprk_accesspermission` is Standard and every recipient is internal. A matter flagged
+  `sprk_issecure` is visible only to its secure family (`SecureRecordRoot.Matter`; D-33, D-123: no stamp or text lets a non-member infer
+  a hidden secure item), so an internal recipient outside the family would have been told the name (it can be a codename) by the footer
+  and `sprk_regardingrecordname`. Master never named anything, so this PR is what opened the path.
+- **Fix.** `sprk_issecure` (`SecurableEntityRegistry.SecureFlagAttribute`, the existing constant) is added to the SAME
+  `RetrieveRecordFieldsAsync` select as the name, number and access permission. A label is returned only when the value is exactly the
+  boolean `false`. The real reader returns a two-option as a boxed `bool` (`ConvertJsonElementToObject`: `JsonValueKind.True/False`), pinned
+  by a test over the faked wire. `true` logs `record is secure`; null (never set, or masked by field-level security), a missing key, a
+  string, a number or any other type logs `secure flag not confirmed`. Both are fixed words in the same closed set of log reasons as
+  `label read null` / `record not Standard` / `recipient not confirmed internal` / `deadline`; they are log wording, not Decision
+  Action reason codes, and no code was added. A matter that is both not Standard and secure logs `record not Standard` (checked first).
+- **Other outgoing names on this path.** The only producer of a record label is `InquiryRecordFacts.ReadLabelAsync`.
+  `BudgetInquiryExecutor.Build` (`EntityName = extras?.RecordLabel ?? subject`) and `AssignTaskNotifier.RecordFactsAsync` (`_facts.ResolveAsync(...).RecordLabel`,
+  internal assignee only; an external assignee never gets a name) both take it from that gate, so both pick up the secure test; a
+  non-matter core never has a label. Two other places write a name into a communication association and do NOT go through the gate:
+  `DecisionActionExecutors.cs:1299` (`EntityName = core.Name`) and `:1502` (`sprk_regardingrecordname` from `core.Name`).
+  `DecisionCoreRecord.Name` is never set by any production constructor call (every `new DecisionCoreRecord(...)` omits it), so they are
+  dormant today; they would name a record to its recipients with no secure or access test the day something sets `Name`.
+  Not changed here. `DecisionParameterSources.BudgetInquiryTextAsync` reads the matter name AS THE CALLER to pre-fill the subject and body
+  the caller then approves; that text is caller-authorised, not the footer label.
+- **Dev check to watch.** `sprk_issecure` is field-secured (field-level security). If the BFF app identity cannot read it, it comes back
+  null and every matter is left out with `secure flag not confirmed` (fail closed); the Warning says so, so it will not look like an
+  external recipient. `ProvisionProjectEndpoint` already reads it back as the app identity, so the profile is expected to allow it.
+- **Tests.** Real reader over the faked wire: the two-option arrives as a `bool`; `false` is named; `true` is not (`record is secure`);
+  JSON `null`, an omitted attribute, `"false"`, `"true"`, `0` and `1` are not (`secure flag not confirmed`); a secure and Limited matter
+  logs `record not Standard`; the send-level `EntityName` is the subject and the body keeps the link; the select asks for all four columns
+  in one call; the privacy test includes the secure matter. The composer test's fake now returns the flag as a bool.
+- **Fail-before (secure).** With `InquiryRecordFacts.cs` at the round-1 commit `cb30342516`, 14 of 118 tests in the two facts test
+  classes fail (the secure matter, six non-boolean shapes, the three send-level cases, the column list in both classes, the composer
+  fail-closed test, the no-Fault test). With the round-2 source all 118 pass.
+- **Results.** `Inquiry`: 489 passed, 0 failed. `AssignTask|BudgetInquiry`: 397 passed, 0 failed. `Signals`: 5,899 total, 5,892 passed, 6
+  skipped, 1 failed: the known master failure (`WorkItemOrderAndMembershipTests.NothingWritesOrReadsASavedRankScore_RankLivesInTheReadRoute`,
+  unrelated; see Results above). BFF build: 0 errors, 0 warnings.

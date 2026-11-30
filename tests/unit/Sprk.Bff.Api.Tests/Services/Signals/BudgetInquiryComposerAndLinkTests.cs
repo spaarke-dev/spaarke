@@ -612,7 +612,25 @@ public sealed class BudgetInquiryComposerAndLinkTests
 
         await facts.ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None);
 
-        requested.Should().ContainSingle().Which.Should().BeEquivalentTo("sprk_mattername", "sprk_matternumber", "sprk_accesspermission");
+        requested.Should().ContainSingle().Which.Should()
+            .BeEquivalentTo("sprk_mattername", "sprk_matternumber", "sprk_accesspermission", "sprk_issecure");
+    }
+
+    [Fact]
+    public async Task A_secure_matter_or_an_unconfirmed_secure_flag_has_no_label_fail_closed()
+    {
+        // uac-r2 review (DI-185 round 2): a secure matter at Standard is visible only to its secure family. Only a boolean false is named.
+        foreach (var secure in new object?[] { true, null, "false", "true", 0, 1, 0.0 })
+        {
+            var facts = Facts(internalAddresses: ["a@spaarke.example"], secure: () => secure);
+
+            (await facts.ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None)).RecordLabel
+                .Should().BeNull($"a sprk_issecure of {(secure ?? "null")} is not a positively non-secure matter");
+        }
+
+        (await Facts(internalAddresses: ["a@spaarke.example"], secure: () => false)
+            .ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None)).RecordLabel
+            .Should().Be("Acme v. Roe (MAT-000123)");
     }
 
     [Fact]
@@ -656,7 +674,7 @@ public sealed class BudgetInquiryComposerAndLinkTests
         string environmentUrl = Env, string? matterName = "Acme v. Roe", string? matterNumber = "MAT-000123", bool matterReadThrows = false,
         Warnings? log = null, Func<string, Task<SystemUserEmailLookup>>? classify = null, TimeSpan? readDeadline = null,
         int? accessPermission = Standard, string[]? flaggedExternal = null, Func<Guid, Task<bool>>? externality = null,
-        Action<string[]>? onMatterRead = null)
+        Action<string[]>? onMatterRead = null, Func<object?>? secure = null)
     {
         var appOnly = new Mock<IFieldMappingDataverseService>();
         var read = appOnly.Setup(a => a.RetrieveRecordFieldsAsync("sprk_matter", Matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()));
@@ -674,6 +692,8 @@ public sealed class BudgetInquiryComposerAndLinkTests
                     ["sprk_mattername"] = matterName,
                     ["sprk_matternumber"] = matterNumber,
                     ["sprk_accesspermission"] = accessPermission is { } i ? (double)i : null,
+                    // A two-option comes back as a bool (DataverseWebApiService.ConvertJsonElementToObject); null when never set or masked.
+                    ["sprk_issecure"] = secure is null ? false : secure(),
                 });
             });
 
