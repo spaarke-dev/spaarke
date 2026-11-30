@@ -4,7 +4,7 @@
     <title>usePcfTheme hook in pcf-safe; adopt it in the 7 Communication* hosts and RegardingResolver</title>
     <phase>3 Surfaces that bypass the module</phase>
     <gate>blocked: needs 011, 013, 020</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag pcf; new shared hook plus code changes in 8 PCF hosts</rigor-reason>
     <model-tier>opus</model-tier>
