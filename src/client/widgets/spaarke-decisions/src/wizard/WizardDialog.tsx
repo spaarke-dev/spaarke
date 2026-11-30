@@ -375,6 +375,9 @@ export function WizardDialog({
     evidenceLinks: true,
     // Escape closes the decision (through the same discard check as Close), in the dialog and beside the lane: the host's own way out.
     closeOnEscape: true,
+    // Task 025 (ontology-r1 F1): the widget's fetch maps no claim route, so a claim prerequisite says to claim the item in Spaarke
+    // (no Claim button that could only fail); Next stays held until the plan says the caller holds the claim.
+    claimElsewhere: true,
   } as const;
 
   const master = (

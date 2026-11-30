@@ -164,7 +164,11 @@ export const FoundStep: React.FC = () => {
             </Body1>
           ) : (
             <>
-              <Body1>Claim this item before you decide it.</Body1>
+              <Body1>
+                {claim.canClaim
+                  ? 'Claim this item before you decide it.'
+                  : 'Claim this item in Spaarke before you decide it.'}
+              </Body1>
               {claim.canClaim ? (
                 <Button
                   appearance="primary"

@@ -372,12 +372,15 @@ describe('(C) the plan-described claim prerequisite', () => {
     expect(button('Next')).toBeEnabled();
   });
 
-  it('a service with no claim method: the prompt shows with no button and Next stays held', async () => {
+  it('a service with no claim method: the prompt says to claim in Spaarke, with no button, and Next stays held', async () => {
     setupWith(claimService([[{ kind: 'claim', satisfied: false }]]));
 
     const found = await screen.findByTestId('step-found');
 
-    expect(within(found).getByTestId('claim-prerequisite')).toHaveTextContent('Claim this item before you decide it.');
+    // ontology-r1 F1 (task 025): a host with no claim route (the Copilot widget) points the user to Spaarke instead of a dead button.
+    expect(within(found).getByTestId('claim-prerequisite')).toHaveTextContent(
+      'Claim this item in Spaarke before you decide it.'
+    );
     expect(screen.queryByTestId('claim-button')).toBeNull();
     expect(button('Next')).toBeDisabled();
   });
