@@ -12,25 +12,27 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
-| **Active work** | (2026-11-30 ~19:40Z) **Dev BFF ab23e2aaec GATE PASS (19:32Z; notices sent):**
-  - 183 requests; the only 5xx is the catalog 503; 0 SdapProblem; no MCP-ORIGIN refusals; DLL = local.
-  - #3417's logging diagnosed #3391: incomplete=5 are all flagsUnreadable=5.
-  - The inbound-email faults at 19:10Z are pre-existing: filed #3444, commented on #2850.
-  - secure-child success=False = DR-1248 data.
+| **Active work** | (2026-11-30 ~21:55Z) **Dev BFF 78c2de884c LIVE 21:46Z (owner go HERE "Go BFF deploy 78c2de884c"); GATE running in background (sleep 1860, then gate41.log in scratchpad). On completion: read gate41.log, send GATE to the notice list + the Worklist-refresh session (pipe dbcf3a50…), then checkpoint.**
 
-**Intake task 025 (signal-claim route, fbd4fb795f):** Opus review sent to intake:
-  - F4 fix required: `DecisionCapability.Claim.cs:20-23` must use `enforceDoLaneMine:false` and map Unavailable to NotFound.
-  - K1: guard that the claimer column is not secured.
-  - K2: guard that the Readers profile is on every BU default team.
-  - K3: accepted.
-  - F4 fix at 2f2190c5fb re-checked: **PASS** (~20:10Z); K1 guard ArchTest present. Clear for intake's PR.
-- **Next-candidate access status:**
-  - #3430 (ontology 243, Internet-Message-Id capture): **PASS**; K1/K2 filed as #3446/#3447; auto-merge on.
-  - #3431 (ontology 242, footer): F1 fixed at 1c39d64580 (label only when `sprk_issecure` is bool false): **PASS**. Ontology turns auto-merge back on. After deploy, watch for "secure flag not confirmed" on a non-secure Standard matter (would mean the app user can't read the flag). The dormant `core.Name` write path is to be filed with an ArchTest guard (ontology).
-  - DR-1248 deleted on dev (ontology, owner go), so the secure-child job should run clean.
+**Peer reviews:**
+- Intake 025: F4 fix 2f2190c5fb PASS; K1 guard present; clear for their PR.
+- #3430 (ontology 243): PASS; K1/K2 filed as #3446/#3447.
+- #3431 (ontology 242 footer): F1 fixed at 1c39d64580, PASS. After it is deployed, watch for "secure flag not confirmed" on a non-secure Standard matter.
+- #3452 (dormant `core.Name`) filed by ontology.
+- #3421 (Worklist refresh): PASS. K: any default-scheme user (incl. a flagged guest) can trigger the run, once per 5 min. Accepted.
+- #3457 (word-add-in 146): no access change; waits for the owner's merge go there.
+- #3454 (ebilling Invoice Review pane, UI only): needs a `sprk_invoicereviewpage` redeploy on the owner's go after it merges.
 
-Open: PR #3435 (invoice-family lock accessmode-as-double fix, mine; owner go "merge when green"; auto-merge SQUASH pinned at 97049d78e1). Peer reviews DONE (all PASS unless noted): #3423 (deployed now), #3424 (#3396 report job; dev enable needs SHA go + setting go HERE), #3438 (spa-r4 D-27 canDelete), #3441 (search cursor; FAIL→fixed at 0a2166e51c PASS; awaiting owner decision), spike d987dc4c23 (deployed now), mcp-r2 032 c3414e7af7 (F1 closed by owner D-032-internal-gaps; F2/K1 fixed). Coming: mcp-r2 task 019 deploy diff (includes /api/agent removal, draft PR #3259: check route census + HandoffUrlBuilder signing). My next fix round: #3264 D-43 (real path: Dataverse fault→403 + infinite privilege-refused retry), #3265 D-44 + #3315 D-47 (caller ids in logs), and secure-child ordinary-move refusal record_owner_parent_unresolved should not fail the run (same treatment as #3417). Routed: ontology-r1 DR-1248 test data delete (owner go there) + #3427 (DI-187). Filed #3425 (appnotification statecode dedupe). Shared reader double-boxing systemic question = ontology-r1 DI for owner. |
-| **Dev BFF (CURRENT)** | **`ab23e2aaec`** (= master 93dee771f2 [#3423 merge patch f10c55c2db27 = reviewed head ee8be4a29e; #3417 squash 1d397422ab patch d028b99fe84a = reviewed head 9f8af83e36] + spike re-merge 78c5e7f545 [pushed; tip d987dc4c23 incl. G3 HMAC header hashes; merge-tree = tip; spike patch-id 6a4d371e5f4a = reviewed] + probe [range-diff 1=1, patch-id 570cc08044cb]), owner go HERE "Go BFF deploy ab23e2aaec". issecured 0. From `C:/wtdep40`: 42.58 MB, 4/4 SHA-256, live DLL 8FAC8D17…34F1 = local, healthz 200, CORS 2/2, smoke usual pattern (tools/list 10, widget = dist). BEFORE + LIVE sent. Rollback **e3f9a78279** (`C:/wtdep39`; GATE PASS 17:20Z: 302 req, 0 5xx, 0 SdapProblem). Older rollback fe9df633b4 (`C:/wtdep38`). Settings unchanged (Enforce ON, sweep ON, MCP AllowedHosts). PAGES LIVE 17:17Z from 9bf61cb93d (C:/wtpg39): sprk_invoicereviewpage 0f87b8c3…cbe6, sprk_createinvoicewizard 3a6e5da6…79c7; rollback C:/wtpg38. ebilling AE covered the Console embed only; standalone wizard (form/ribbon) check = owner after hard refresh. |
+**Next candidate:** #3430 + #3431 once merged (spike re-merge by specialist, then probe, then exact-SHA ask).
+**Still coming:** mcp-r2 task 019 (the /api/agent removal: route census + HandoffUrlBuilder signing); #3441 awaits an owner decision.
+**My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run. DR-1248 deleted. |
+| **Dev BFF (CURRENT)** | **`78c2de884c`** = master c21023c9f7 (adds #3421 f1e8ef6bdb, #3435 bfc8347957, #3428, #3424 [off], #3438, #3402/#3409 over 93dee771f2)
+  - spike re-merge 590156d307 by specialist: merge-tree = tip tree d8faca78; spike patch-id 6a4d371e5f4a unchanged.
+  - probe cherry-pick: range-diff 1=1, patch-id 570cc08044cb.
+  - issecured 0. From `C:/wtdep41`: 42.61 MB, 4/4 SHA-256, live DLL 4CCA5690…5BDD = local, healthz 200, CORS 2/2. Smoke usual (catalog 503, preview 403, bogus 404, spike 404, mcp 200, tools 10, widget 47D67731… = dist). GET /api/v1/signals/worklist/refresh 200 idle.
+  - BEFORE + LIVE sent.
+  - Rollback **ab23e2aaec** (`C:/wtdep40`, GATE PASS 19:32Z). Older: e3f9a78279 (`C:/wtdep39`).
+  - Settings unchanged. PAGES LIVE from 9bf61cb93d (C:/wtpg39). |
 | **Dev SPA** | b5caaae5c3 (spa-r4 task 048 phone layout, deployed by R4 on the owner's go, run 46281195427 at 15:57:57Z 2026-11-29; pairs with BFF 5fb5cfb389, no BFF change; rollback tag external-spa-dev-c438119bca). Previous: c438119bca. Invoice Review page: sha256 00fb8d16…ba1d from c55b9812d8 (21:44Z). |
 | **Agents running** | None. |
 
