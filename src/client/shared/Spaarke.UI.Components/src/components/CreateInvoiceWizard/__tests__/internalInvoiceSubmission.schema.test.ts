@@ -19,9 +19,20 @@ function findEntitiesDir(): string {
   throw new Error('SpaarkeMaster Entities folder not found above ' + __dirname);
 }
 
+/**
+ * The entity's folder, matched without regard to case: the solution names folders by schema name (`sprk_Matter`) while
+ * CORE_KINDS holds logical names (`sprk_matter`), and the Linux CI disk is case-sensitive.
+ */
+function entityDir(entity: string): string {
+  const entitiesDir = findEntitiesDir();
+  const folder = fs.readdirSync(entitiesDir).find(name => name.toLowerCase() === entity.toLowerCase());
+  if (!folder) throw new Error(`No folder for ${entity} in ${entitiesDir}`);
+  return path.join(entitiesDir, folder);
+}
+
 /** Logical names (lower-cased PhysicalName) of every attribute in an entity's Entity.xml. */
 function attributesOf(entity: string): Set<string> {
-  const xml = fs.readFileSync(path.join(findEntitiesDir(), entity, 'Entity.xml'), 'utf8');
+  const xml = fs.readFileSync(path.join(entityDir(entity), 'Entity.xml'), 'utf8');
   const names = new Set<string>();
   for (const m of xml.matchAll(/<attribute\s+PhysicalName="([^"]+)"/g)) names.add(m[1].toLowerCase());
   return names;
