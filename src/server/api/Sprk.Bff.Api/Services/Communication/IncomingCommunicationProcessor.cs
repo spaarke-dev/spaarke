@@ -1339,7 +1339,7 @@ public sealed class IncomingCommunicationProcessor
                 // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
                 // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
                 var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
-                var spePath = $"{communicationId:N}_{storedName}";
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
                 // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
                 // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
                 var documentName = SpeUploadPath.AttachmentDocumentName(

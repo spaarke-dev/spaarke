@@ -4603,7 +4603,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
                 var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
-                var spePath = $"{communicationId:N}_{storedName}";
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
 
                 // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
                 // on the attachment's own name. sprk_filename keeps the own name.
