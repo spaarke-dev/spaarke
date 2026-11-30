@@ -378,6 +378,15 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.GridConfig.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
 
+    <!-- ISS-050 (#3379): the ontology worklist row definition, the same file
+         scripts/Apply-WorklistGridConfiguration.ps1 applies on a release.
+         Seeded by DataverseWebApiWorklistConfigSeeder (H12b) and asserted by
+         WorklistConfigurationVerifier (H13); WorklistGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\worklist.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\Worklist\worklist.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Worklist.worklist.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- ISS-039: the Tier 1 product-configuration reference tables (event types,
          agreement types, triage categories), exported with their fixed primary
          keys by scripts/seed-data/reference/Export-ReferenceData.ps1 and seeded
