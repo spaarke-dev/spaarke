@@ -118,13 +118,31 @@ A save that is refused before the dialog opens can show two messages: the platfo
 - `sprk_recorddecisions` (added to `spaarke_core`) and `sprk_recorddecisions_launcher.js` (added to `SpaarkeMaster`), created and published. Only these two were deployed, with a scoped script. `Deploy-WizardCodePages.ps1` was not used because it pushes every wizard page that has a build output.
 - The ribbon was imported by `scripts/Deploy-RecordDecisionsRibbon.ps1 -Apply`. That script uses a ribbon-only `ServiceRequestRibbons` solution and copies the NoAccessEntry precedent; its dry run was clean, and Verify passed.
 
-**Open: the Decisions button does not render.** RetrieveEntityRibbon shows the button, its command and its rule; the command appeared about 10 minutes after the import. The app, however, keeps requesting command-bar metadata at an older metadata version than the import, so the form still renders the old command bar. The Command Checker does not list the button at all. These did not fix it:
-- a scoped re-publish of the table;
+**Open: the Decisions button does not render.**
+
+What the server holds is correct. `RetrieveEntityRibbon` (`Deploy-RecordDecisionsRibbon.ps1 -Verify` passes) shows:
+- the button in `Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls`, after `FinishStage`, template alias o1 (group template Flexible3);
+- its command and its enable rule.
+
+The command appeared about 10 minutes after the import.
+
+The app's form command bar does not have it. The Command Checker for "Form : sprk_servicerequest" does not list the button at all, not even as hidden. The same list does show the old Assign hide from this table's diff.
+
+These did not fix it:
+- a scoped re-publish of the table (twice);
 - a scoped publish of the Matter Management app (nothing was pending);
 - "Regenerate ribbon metadata" in the Command Checker;
-- clearing this browser's Dynamics cache.
+- **Publish All on dev (owner's OK, 2026-11-30)**;
+- clearing this browser pane's Dynamics client state: IndexedDB, Cache Storage (14 caches), the service worker, localStorage and sessionStorage.
 
-The remaining lever is a tenant-wide Publish All, which needs the owner's OK. Waiting longer may also be enough.
+The server metadata version stayed at the same value through all of the above. The earlier theory, that the client was stuck on an older metadata version, was wrong.
+
+Not yet tried:
+- a different browser or user session;
+- waiting longer (the server-side ribbon cache);
+- a fresh `-Apply` of the ribbon solution.
+
+The launcher itself works when called directly (table below).
 
 **ui-tests, run by calling `Spaarke.RecordDecisions.open` (the same call the button makes) from the form:**
 
