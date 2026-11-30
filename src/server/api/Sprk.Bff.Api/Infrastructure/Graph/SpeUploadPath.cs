@@ -125,6 +125,124 @@ public static class SpeUploadPath
     }
 
     /// <summary>
+    /// The name the DOCUMENT of an attachment carries (<c>sprk_documentname</c>): the attachment's own name, unsanitized and
+    /// unprefixed, with the SAME <c>" (n)"</c> its stored file got from <see cref="UniqueFileName"/> when the own name repeats
+    /// among the email's attachments: <c>exhibit1.pdf</c>, <c>exhibit1 (2).pdf</c>, <c>exhibit1 (3).pdf</c>
+    /// (spaarkeai-word-add-in-r1 task 146, owner 2026-11-30).
+    /// </summary>
+    /// <remarks>
+    /// <para>The number is READ from <paramref name="storedName"/>, the one decision <see cref="UniqueFileName"/> made, never
+    /// counted again here, so the two cannot disagree (an add to a saved <c>.eml</c> whose <c>" (2)"</c> is already taken stores
+    /// and names the new file <c>" (3)"</c>).</para>
+    /// <para>A name that does not repeat keeps exactly its own name, even when its stored name got a suffix because a DIFFERENT
+    /// name sanitizes to the same stored name (<c>a?.pdf</c> and <c>a.pdf</c>). <c>sprk_filename</c> stays the own name: the
+    /// saved-name matches read it back with <see cref="IsRepeatSuffixedName"/>.</para>
+    /// </remarks>
+    /// <param name="ownName">The attachment's own name, as the email has it.</param>
+    /// <param name="storedName">The name <see cref="UniqueFileName"/> returned for it (without the owner-id prefix).</param>
+    /// <param name="ownNameRepeats">Whether another attachment of the same email has the same own name (case-insensitive).</param>
+    public static string AttachmentDocumentName(string ownName, string storedName, bool ownNameRepeats)
+    {
+        ArgumentNullException.ThrowIfNull(ownName);
+        if (!ownNameRepeats || storedName is null)
+        {
+            return ownName;
+        }
+
+        var n = RepeatNumberOf(SanitizeFileName(ownName), storedName);
+        return n >= 2 ? WithRepeatSuffix(ownName, n) : ownName;
+    }
+
+    /// <summary>
+    /// True when <paramref name="documentName"/> is exactly <paramref name="fileName"/> with <c>" (n)"</c> (n ≥ 2) inserted
+    /// before its extension — the shape <see cref="AttachmentDocumentName"/> writes for a repeated attachment name, whose
+    /// <c>sprk_filename</c> is the attachment's own name (task 146). Ordinal: the two are written from one value.
+    /// </summary>
+    public static bool IsRepeatSuffixedName(string? documentName, string? fileName)
+    {
+        if (string.IsNullOrEmpty(documentName) || string.IsNullOrEmpty(fileName))
+        {
+            return false;
+        }
+
+        var (stem, extension) = SplitExtension(fileName);
+        var prefix = stem + " (";
+        var suffix = ")" + extension;
+        if (documentName.Length <= prefix.Length + suffix.Length
+            || !documentName.StartsWith(prefix, StringComparison.Ordinal)
+            || !documentName.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return ParseRepeatNumber(documentName.AsSpan(prefix.Length, documentName.Length - prefix.Length - suffix.Length)) >= 2;
+    }
+
+    /// <summary>The n of <paramref name="storedName"/> = <c>"{stem} ({n}){extension}"</c> of <paramref name="safeName"/>, exactly
+    /// as <see cref="UniqueFileName"/> builds it; 0 when it is <paramref name="safeName"/> itself or not of that shape.</summary>
+    private static int RepeatNumberOf(string safeName, string storedName)
+    {
+        if (string.Equals(storedName, safeName, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        var prefix = Path.GetFileNameWithoutExtension(safeName) + " (";
+        var suffix = ")" + Path.GetExtension(safeName);
+        if (storedName.Length <= prefix.Length + suffix.Length
+            || !storedName.StartsWith(prefix, StringComparison.Ordinal)
+            || !storedName.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        return ParseRepeatNumber(storedName.AsSpan(prefix.Length, storedName.Length - prefix.Length - suffix.Length));
+    }
+
+    /// <summary>The digits <see cref="UniqueFileName"/> writes (an int, no sign, no leading zero), else 0.</summary>
+    private static int ParseRepeatNumber(ReadOnlySpan<char> digits)
+    {
+        if (digits.IsEmpty || digits[0] == '0')
+        {
+            return 0;
+        }
+
+        foreach (var ch in digits)
+        {
+            if (ch is < '0' or > '9')
+            {
+                return 0;
+            }
+        }
+
+        return int.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? n
+            : 0;
+    }
+
+    /// <summary><paramref name="ownName"/> with <c>" (n)"</c> before its extension, as <see cref="UniqueFileName"/> places it.</summary>
+    private static string WithRepeatSuffix(string ownName, int n)
+    {
+        var (stem, extension) = SplitExtension(ownName);
+        return $"{stem} ({n}){extension}";
+    }
+
+    /// <summary>
+    /// A raw name's stem and extension, the way <see cref="Path.GetExtension(string?)"/> splits a file name (the last <c>'.'</c>
+    /// that is not the last character), but over the WHOLE raw name: an attachment's own name may hold <c>'/'</c> or
+    /// <c>'\\'</c>, which the <see cref="Path"/> helpers would read as a folder and drop. A <c>'.'</c> before such a character
+    /// is not an extension.
+    /// </summary>
+    private static (string Stem, string Extension) SplitExtension(string name)
+    {
+        var dot = name.LastIndexOf('.');
+        var separator = name.LastIndexOfAny(new[] { '/', '\\' });
+        return dot > separator && dot < name.Length - 1
+            ? (name[..dot], name[dot..])
+            : (name, string.Empty);
+    }
+
+    /// <summary>
     /// True when <paramref name="segment"/> is usable as ONE segment of an SPE path: non-blank, not a
     /// relative-navigation token, and free of every character that is invalid in a name.
     /// </summary>

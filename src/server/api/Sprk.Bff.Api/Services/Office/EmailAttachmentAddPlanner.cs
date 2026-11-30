@@ -1047,8 +1047,17 @@ public class EmailAttachmentAddPlanner
     /// one of these, case-insensitive", and task 141's <c>savedAttachmentNames</c> on the email identity response is these names
     /// for every child the caller may read, so the pane marks an attachment saved by the same rule (a case-insensitive match).
     /// </summary>
+    /// <remarks>Task 146: a repeated attachment's document is named <c>"{name} ({n})"</c> and filed under the own name
+    /// (<see cref="AttachmentNameOf"/>); it saves only that own name, never the suffixed one (which a different attachment may
+    /// really have).</remarks>
     internal static IEnumerable<string> SavedNamesOf(DocumentEntity child)
     {
+        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName))
+        {
+            yield return child.FileName!;
+            yield break;
+        }
+
         if (!string.IsNullOrEmpty(child.Name))
         {
             yield return child.Name;
@@ -1058,6 +1067,27 @@ public class EmailAttachmentAddPlanner
         {
             yield return child.FileName;
         }
+    }
+
+    /// <summary>
+    /// THE one attachment name of a saved attachment document, for every match that needs a single key (the per-name counts of
+    /// the email identity answer first of all). Task 146: when <c>sprk_documentname</c> is exactly <c>sprk_filename</c> with
+    /// <c>" (n)"</c> (n ≥ 2) before its extension — the shape a repeated attachment's document is written in
+    /// (<see cref="SpeUploadPath.AttachmentDocumentName"/>) — the name is <c>sprk_filename</c>, the attachment's own name;
+    /// otherwise it is <c>sprk_documentname</c> (empty → <c>sprk_filename</c>), as before this task. Every row written before it
+    /// answers as it did: both names equal, or (the pane's save-one row, task 143) the own name as the document name and a
+    /// hash-suffixed stored name. <see langword="null"/> when the row has neither.
+    /// </summary>
+    internal static string? AttachmentNameOf(DocumentEntity child)
+    {
+        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName))
+        {
+            return child.FileName;
+        }
+
+        return !string.IsNullOrEmpty(child.Name) ? child.Name
+            : !string.IsNullOrEmpty(child.FileName) ? child.FileName
+            : null;
     }
 
     /// <summary>
