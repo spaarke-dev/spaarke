@@ -1,0 +1,74 @@
+# Task 242 — budget inquiry footer names the record (DI-185, #3415)
+
+Branch `fix/ontology-242-inquiry-footer-label`, off master `9bf61cb93d`.
+
+## Cause (proven)
+
+The footer and `sprk_communication.sprk_regardingrecordname` named the inquiry's subject because `InquiryRecordFacts` returned **no
+label for any record on a real Dataverse**, not only for this recipient. The record read never saw a Standard matter.
+
+1. `DataverseWebApiService.ConvertJsonElementToObject` (`src/server/shared/Spaarke.Dataverse/DataverseWebApiService.cs:2419`) is
+   `JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble()`. The type of that conditional is `double`
+   (`long` converts implicitly to `double`, not the other way), so **every JSON number is boxed as a `double`**, a whole choice value
+   included. `RetrieveRecordFieldsAsync` therefore returns `sprk_accesspermission` as `100000000.0` (a `System.Double`), never a `long`.
+2. `InquiryRecordFacts.IsStandard` (`InquiryRecordFacts.cs:314-319` at `9bf61cb93d`) matched `int` and `long` only, so `100000000.0`
+   fell to `_ => false`. `ReadLabelAsync` returned null **silently** (no log), `ReadAsync` returned a null label, and
+   `BudgetInquiryExecutor.Build` (`BudgetInquiryExecutor.cs:176`) fell back to the subject.
+3. The recipient classification, the link choice, the externality read and its cache were all correct, which is why the app link was
+   chosen, the matter GET returned 200 and no Warning was logged: every step but the one silent `return null` did its job.
+
+The unit tests missed it because `BudgetInquiryComposerAndLinkTests.Facts` returned `(long)accessPermission` from its fake of
+`IFieldMappingDataverseService`, with the comment "As the real service answers ... the picklist as a long". The real service does not.
+
+### How it was proved
+
+- `InquiryRecordFactsRealShapeTests` runs `InquiryRecordFacts` on the production `DataverseWebApiService` (through its protected test
+  constructor, over a faked HTTP wire carrying Dataverse's JSON), `DataverseContactIdentityStore` (same wire) and the production
+  `SystemUserIdentityResolver` (a faked `IDataverseService` returning real `Entity` rows, a real `MemoryDistributedCache`).
+- The first version of that rig, run on `9bf61cb93d` before any edit, failed 16 of 19: the dev case gave a null label and no Warning.
+- A throwaway probe through the same real reader printed the type of a choice read from `{"sprk_accesspermission":100000000}`:
+  `System.Double` (not committed).
+- Isolation: with the final tests and every other edit in place, disabling only the `double` arm of `IsStandard` fails 27 of 94
+  (the dev case among them); restoring it passes all 94.
+- Ruled out by the same rig, which passes with only that arm added: the typed address in a different case from
+  `internalemailaddress`, a user matched only by `domainname`, an empty externality cache, a cache holding an earlier internal
+  answer, `sprk_isexternal` absent on the row, and the ordering of the concurrent label read and recipient checks.
+
+## Fix
+
+- `IsStandard` also accepts a `double` (exact comparison, so `100000000.5`, NaN, a string, a bool and a decimal are still not
+  Standard). `InquiryRecordFacts.cs` only; `DataverseWebApiService` is unchanged (see Found, not fixed).
+- One Warning per send that leaves the name out, naming the core record's type and id and a fixed reason: `label read null`,
+  `record not Standard`, `recipient not confirmed internal`, `deadline`. The per-task Warnings that carried exception text
+  (`ReadLabelAsync`, `AllInternalAsync`) moved to Debug so a send logs the reason once, not per recipient. A deadline now always
+  leaves the name out. A core type with no label columns (anything but a matter) logs nothing above Debug: it was never going to be
+  named.
+- The existing fake in `BudgetInquiryComposerAndLinkTests.Facts` now returns a `double`, as the real reader does.
+
+## D-181 kept
+
+The name reaches the email only when every recipient (To, Cc, Bcc) is positively internal and the record is positively Standard.
+Tests (real reader, each a single Warning with its reason, link lines unchanged): external, unknown (no systemuser; failed lookup),
+flagged-external systemuser, cached external answer, Bcc external, Limited, Restricted, blank permission, record read failed,
+record missing, no name and number, failed externality check, deadline, several non-internal recipients, no recipients.
+
+## Found, not fixed (outside this task)
+
+- `DataverseWebApiService.ConvertJsonElementToObject` (`:2419`) is the origin: every caller that reads a whole number by `long` or
+  `int` alone is wrong on a real Dataverse. `InvoiceTotalsService.ReadMoney`, `ProjectMatterFiling.VersionOf` and
+  `SignalEvaluationService` already accept a `double`.
+- `InvoiceFamilyLockedWrite.cs:192` (`value switch { long l => l, int i => i, _ => (long?)null }` on `systemuser.accessmode` from
+  `RetrieveRecordFieldsAsync`) has the same shape bug: `mode` would always be null, so the locked-write check would deny every user.
+  Not run here; it needs its own check and fix, in the invoice-family owner's code.
+
+## Results
+
+- `FullyQualifiedName~Inquiry`: 465 passed, 0 failed.
+- `FullyQualifiedName~Signals`: 5,875 total, 5,868 passed, 6 skipped, 1 failed. The one failure,
+  `WorkItemOrderAndMembershipTests.NothingWritesOrReadsASavedRankScore_RankLivesInTheReadRoute`, fails the same way on master: its only
+  offender is `src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/WorklistGridConfigurationTests.cs`, which names
+  `sprk_rankscore` in code (added with ISS-050 #3379). Not touched by this task. No contract baseline changed.
+- `tests/Spaarke.ArchTests` (built first, run in full): 2,915 passed, 0 failed.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings.
+- Publish size (Release, `Compress-Archive` Optimal, master vs this branch): 194 files and 43,954,460 bytes before, 194 files and
+  43,954,684 bytes after (+224 bytes).

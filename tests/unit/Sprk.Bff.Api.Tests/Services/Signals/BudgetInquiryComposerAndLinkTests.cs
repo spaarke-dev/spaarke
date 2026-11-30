@@ -666,12 +666,14 @@ public sealed class BudgetInquiryComposerAndLinkTests
             read.Returns((string _, Guid _, string[] fields, CancellationToken _) =>
             {
                 onMatterRead?.Invoke(fields);
-                // As the real service answers: a key per requested field, the picklist as a long.
+                // As the real service answers: a key per requested field, and a picklist as a DOUBLE (DataverseWebApiService boxes every
+                // JSON number as one; DI-185 found this fake had been handing back a long, which the real reader never does).
+                // InquiryRecordFactsRealShapeTests runs the real reader.
                 return Task.FromResult(new Dictionary<string, object?>
                 {
                     ["sprk_mattername"] = matterName,
                     ["sprk_matternumber"] = matterNumber,
-                    ["sprk_accesspermission"] = accessPermission is { } i ? (long)i : null,
+                    ["sprk_accesspermission"] = accessPermission is { } i ? (double)i : null,
                 });
             });
 
