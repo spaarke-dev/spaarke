@@ -197,7 +197,7 @@ public static class SemanticSearchEndpoints
                 }
 
                 response = await AuthorizeRowsByParentAsync(
-                    response, callerLimit, callerObjectId, callerToken,
+                    response, callerLimit, searchRequest.Options?.Offset ?? 0, callerObjectId, callerToken,
                     authorizationService, logger, cancellationToken);
             }
             else
@@ -569,6 +569,7 @@ public static class SemanticSearchEndpoints
     private static async Task<SemanticSearchResponse> AuthorizeRowsByParentAsync(
         SemanticSearchResponse response,
         int callerLimit,
+        int requestOffset,
         string callerObjectId,
         string callerToken,
         AuthorizationService authorizationService,
@@ -583,12 +584,21 @@ public static class SemanticSearchEndpoints
         var unresolvableParents = 0;
         var budgetExhausted = false;
 
-        // GitHub #3422: the first row this page did not get to, if it stopped early. The next page starts there.
+        // GitHub #3422: rows are checked in INDEX order, so "where this page stopped" is a position in the index and the
+        // next page can start exactly there. Score order can disagree with index order (the semantic ranker reranks only
+        // the top rows, and scores are normalised and clamped), and walking it could leave earlier rows unchecked behind
+        // a next offset that never moves forward. The page is still shown best score first (below). Rows with no recorded
+        // position keep the order they came in.
+        var inIndexOrder = response.Results
+            .OrderBy(r => r.IndexPosition ?? int.MaxValue)
+            .ToList();
+
+        // The first row (in index order) this page did not get to, if it stopped early. The next page starts there.
         int? firstUnexamined = null;
 
-        for (var i = 0; i < response.Results.Count; i++)
+        for (var i = 0; i < inIndexOrder.Count; i++)
         {
-            var row = response.Results[i];
+            var row = inIndexOrder[i];
 
             if (permitted.Count >= callerLimit)
             {
@@ -636,7 +646,9 @@ public static class SemanticSearchEndpoints
 
         // Pointers stripped for the same reason as every other scope: under the broker-only decision no
         // client needs driveId/speFileId, and returning them invites clients to address SPE directly.
+        // Shown best score first, as the service ranks them; equal scores keep index order (a stable sort).
         var sanitized = permitted
+            .OrderByDescending(r => r.CombinedScore)
             .Select(r => r with { DriveId = null, SpeFileId = null })
             .ToList();
 
@@ -697,7 +709,7 @@ public static class SemanticSearchEndpoints
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
                 Warnings = warnings.Count > 0 ? warnings : null,
-                NextOffset = CrossRecordNextOffset(response, firstUnexamined)
+                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset)
             }
         };
     }
@@ -709,28 +721,18 @@ public static class SemanticSearchEndpoints
     /// This page was filled from a window of up to <see cref="CrossRecordOverFetchFactor"/> pages of index rows, so the
     /// caller's <c>offset + limit</c> would land inside the window and repeat documents. If every fetched row was
     /// examined, the next page starts after the window: the service's own next offset, which is null when the index had
-    /// no more. If the page stopped early, it starts at the earliest index row among the rows not examined, so no row is
-    /// skipped. A row with no recorded position stops paging rather than guessing.
+    /// no more. If the page stopped early, it starts at the first row (in index order) not examined, so no row is
+    /// skipped. A row with no recorded position stops paging rather than guessing, and a next offset that would not move
+    /// past the request's own offset is never offered, so a client following it cannot loop.
     /// </remarks>
-    private static int? CrossRecordNextOffset(SemanticSearchResponse response, int? firstUnexamined)
+    private static int? CrossRecordNextOffset(
+        SemanticSearchResponse response, IReadOnlyList<SearchResult> inIndexOrder, int? firstUnexamined, int requestOffset)
     {
-        if (firstUnexamined is not { } first)
-        {
-            return response.Metadata.NextOffset;
-        }
+        int? next = firstUnexamined is { } first
+            ? inIndexOrder[first].IndexPosition is { } position ? SemanticSearchService.NextOffsetWithinLimit(position) : null
+            : response.Metadata.NextOffset;
 
-        int? earliest = null;
-        for (var i = first; i < response.Results.Count; i++)
-        {
-            if (response.Results[i].IndexPosition is not { } position)
-            {
-                return null;
-            }
-
-            earliest = earliest is { } e ? Math.Min(e, position) : position;
-        }
-
-        return earliest is { } next ? SemanticSearchService.NextOffsetWithinLimit(next) : null;
+        return next > requestOffset ? next : null;
     }
 
     /// <summary>

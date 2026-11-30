@@ -180,7 +180,6 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 limit,
                 offset,
                 includeHighlights,
-                matchAll,
                 hasQueryText);
 
             // Step 6: Execute search
@@ -188,8 +187,24 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 ? processedRequest.Query
                 : "*";
 
-            var response = await searchClient.SearchAsync<KnowledgeDocument>(
-                searchText, searchOptions, cancellationToken);
+            Response<SearchResults<KnowledgeDocument>> response;
+            try
+            {
+                response = await searchClient.SearchAsync<KnowledgeDocument>(
+                    searchText, searchOptions, cancellationToken);
+            }
+            catch (RequestFailedException ex) when (ex.Status == 400 && searchOptions.OrderBy.Count > 0)
+            {
+                // GitHub #3422: an index created before documentId was made sortable refuses the sort. Search without
+                // it rather than fail every search with no query text; paging such an index can then repeat or skip
+                // documents, which the warning names so the index can be rebuilt.
+                _logger.LogWarning(ex,
+                    "Index {IndexName} refused a sort by document id; searched without it. Rebuild the index with a sortable documentId field for stable paging.",
+                    searchClient.IndexName);
+                searchOptions.OrderBy.Clear();
+                response = await searchClient.SearchAsync<KnowledgeDocument>(
+                    searchText, searchOptions, cancellationToken);
+            }
             var searchResults = response.Value;
             searchStopwatch.Stop();
 
@@ -202,7 +217,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
             // GitHub #3422: where the next page starts. The index returned every row asked for, so more may follow
             // right after the last one read. A short read is the end of the results.
-            int? nextOffset = rowsRead >= limit ? NextOffsetWithinLimit(offset + rowsRead) : null;
+            int? nextOffset = rowsRead > 0 && rowsRead >= limit ? NextOffsetWithinLimit(offset + rowsRead) : null;
 
             // The raw count from Azure AI Search is the number of CHUNKS matching the
             // filter (RAG-indexed docs are split into multiple chunks). After
@@ -400,7 +415,6 @@ public sealed class SemanticSearchService : ISemanticSearchService
         int limit,
         int offset,
         bool includeHighlights,
-        bool matchAll,
         bool hasQueryText)
     {
         var searchOptions = new Azure.Search.Documents.SearchOptions
@@ -448,8 +462,10 @@ public sealed class SemanticSearchService : ISemanticSearchService
             }
         }
 
-        // Enable semantic ranking for hybrid and keyword modes (not for a match-all "*": nothing for the ranker to rank)
-        if (useKeyword && !matchAll)
+        // Enable semantic ranking for hybrid and keyword modes, only when there is query text: with none (empty or "*")
+        // there is nothing for the ranker to rank, and the sort above may not be combined with semantic ranking (the
+        // index answers 400; GitHub #3422 review).
+        if (useKeyword && hasQueryText)
         {
             searchOptions.QueryType = SearchQueryType.Semantic;
             searchOptions.SemanticSearch = new SemanticSearchOptions
@@ -461,8 +477,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
         // Enable highlighting — only when a keyword query runs. A vector-only request is sent with the match-all text "*",
         // i.e. a pure vector query, and Azure AI Search rejects highlighting on those (400).
-        // A match-all has no terms to mark.
-        if (includeHighlights && useKeyword && !matchAll)
+        // A search with no query text has no terms to mark.
+        if (includeHighlights && useKeyword && hasQueryText)
         {
             searchOptions.HighlightFields.Add("content");
         }

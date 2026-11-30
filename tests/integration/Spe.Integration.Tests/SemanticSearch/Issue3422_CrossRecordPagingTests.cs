@@ -160,6 +160,62 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         _fixture.Index.Calls[1].OrderBy.Should().BeEmpty("a query-text search is ranked by relevance");
     }
 
+    [Theory]
+    [InlineData(HybridSearchMode.Rrf)]
+    [InlineData(HybridSearchMode.KeywordOnly)]
+    public async Task ASearchWithNoQueryText_NeverSortsAndRanksSemanticallyInOneRequest(string hybridMode)
+    {
+        // The index refuses a sort combined with semantic ranking (400). An empty query (the page's Refresh and first
+        // load) is sorted, so it must not ask for semantic ranking or highlights.
+        var callerId = Guid.NewGuid().ToString();
+        var readable = Guid.NewGuid();
+        _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
+        _fixture.Index.AddDocument("doc-00", readable, chunks: 1);
+
+        await SearchAsync(callerId, "", limit: 5, offset: 0, hybridMode);
+        await SearchAsync(callerId, "*", limit: 5, offset: 0, hybridMode);
+
+        _fixture.Index.Calls.Should().HaveCount(2).And.OnlyContain(c =>
+            c.OrderBy.Count == 1 && c.QueryType != SearchQueryType.Semantic && c.HighlightFields.Count == 0);
+    }
+
+    [Fact]
+    public async Task PagingAQueryTextSearch_WhoseScoresDisagreeWithTheIndexOrder_ReturnsEachDocumentOnceAndEnds()
+    {
+        // Later rows score higher than earlier ones, the opposite of the index's ranking. Choosing rows by score would
+        // leave the earlier rows unchecked behind a next offset that never moves forward.
+        var callerId = Guid.NewGuid().ToString();
+        var readable = Guid.NewGuid();
+        _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
+        for (var i = 0; i < 30; i++)
+        {
+            _fixture.Index.AddDocument($"doc-{i:D2}", readable, chunks: 1, score: 0.1 * (i + 1));
+        }
+
+        var pages = await PageToTheEndAsync(callerId, "lease", limit: 5);
+
+        var served = pages.SelectMany(p => p.Results).Select(r => r.DocumentId!).ToList();
+        served.Should().OnlyHaveUniqueItems();
+        served.Should().BeEquivalentTo(Enumerable.Range(0, 30).Select(i => $"doc-{i:D2}"));
+        pages[0].Results.Select(r => r.CombinedScore).Should().BeInDescendingOrder("a page is shown best score first");
+    }
+
+    [Fact]
+    public async Task AnIndexThatRefusesTheSort_IsSearchedWithoutIt()
+    {
+        // An index created before documentId was sortable answers 400 to the sort. The search still answers.
+        var callerId = Guid.NewGuid().ToString();
+        var readable = Guid.NewGuid();
+        _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
+        _fixture.Index.AddDocument("doc-00", readable, chunks: 1);
+        _fixture.Index.RefuseSort = true;
+
+        var page = await SearchAsync(callerId, "*", limit: 5, offset: 0);
+
+        page.Results.Select(r => r.DocumentId).Should().Equal(["doc-00"]);
+        _fixture.Index.Calls.Select(c => c.OrderBy.Count).Should().Equal([1, 0]);
+    }
+
     private async Task<List<SemanticSearchResponse>> PageToTheEndAsync(string callerId, string query, int limit)
     {
         var pages = new List<SemanticSearchResponse>();
@@ -182,14 +238,15 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         return pages;
     }
 
-    private async Task<SemanticSearchResponse> SearchAsync(string callerId, string query, int limit, int offset)
+    private async Task<SemanticSearchResponse> SearchAsync(
+        string callerId, string query, int limit, int offset, string hybridMode = HybridSearchMode.KeywordOnly)
     {
         var client = _fixture.CreateAuthenticatedClient(Tenant, callerId);
         var response = await client.PostAsJsonAsync("/api/ai/search", new SemanticSearchRequest
         {
             Query = query,
             Scope = SearchScope.All,
-            Options = new AppSearchOptions { Limit = limit, Offset = offset, HybridMode = HybridSearchMode.KeywordOnly },
+            Options = new AppSearchOptions { Limit = limit, Offset = offset, HybridMode = hybridMode },
         }, Json);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
@@ -217,7 +274,11 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
     public sealed class FakeIndex
     {
         private readonly List<KnowledgeDocument> _rows = [];
+        private readonly Dictionary<string, double> _scores = [];
         private int _call;
+
+        /// <summary>When set, a request that sorts is refused with 400, as by an index whose documentId is not sortable.</summary>
+        public bool RefuseSort { get; set; }
 
         public List<AzureSearchOptions> Calls { get; } = [];
 
@@ -225,13 +286,16 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         {
             _rows.Clear();
             Calls.Clear();
+            _scores.Clear();
             _call = 0;
+            RefuseSort = false;
         }
 
-        public void AddDocument(string documentId, Guid parentMatterId, int chunks)
+        public void AddDocument(string documentId, Guid parentMatterId, int chunks, double score = 1.0)
         {
             for (var c = 0; c < chunks; c++)
             {
+                _scores[$"{documentId}_{c}"] = score;
                 _rows.Add(new KnowledgeDocument
                 {
                     Id = $"{documentId}_{c}",
@@ -251,9 +315,13 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
             var client = new Mock<SearchClient>();
             client
                 .Setup(c => c.SearchAsync<KnowledgeDocument>(It.IsAny<string>(), It.IsAny<AzureSearchOptions>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, AzureSearchOptions options, CancellationToken _) =>
+                .ReturnsAsync((string text, AzureSearchOptions options, CancellationToken _) =>
                 {
-                    Calls.Add(options);
+                    Calls.Add(Snapshot(options));
+                    if (RefuseSort && options.OrderBy.Count > 0)
+                    {
+                        throw new RequestFailedException(400, "The field 'documentId' is not sortable.");
+                    }
                     var matching = options.Filter?.Contains(SearchFilterBuilder.FirstChunkClause, StringComparison.Ordinal) == true
                         ? _rows.Where(r => r.ChunkIndex is null or 0).ToList()
                         : _rows.ToList();
@@ -263,6 +331,12 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
                     {
                         ordered = matching.OrderBy(r => r.DocumentId, StringComparer.Ordinal).ThenBy(r => r.ChunkIndex).ToList();
                     }
+                    else if (text != "*")
+                    {
+                        // A ranked query: the index's own ranking, which the row scores need not agree with once the
+                        // service normalises them (the semantic ranker reranks only the top rows; scores are clamped).
+                        ordered = matching;
+                    }
                     else
                     {
                         var shift = matching.Count == 0 ? 0 : (++_call * 7) % matching.Count;
@@ -270,10 +344,31 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
                     }
 
                     var page = ordered.Skip(options.Skip ?? 0).Take(options.Size ?? 50)
-                        .Select(r => SearchModelFactory.SearchResult(r, 1.0, null)).ToList();
+                        .Select(r => SearchModelFactory.SearchResult(r, _scores[r.Id!], null)).ToList();
                     return Response.FromValue(SearchModelFactory.SearchResults(page, matching.Count, null, null, null!), null!);
                 });
             return client.Object;
+        }
+
+        // The service clears OrderBy before a retry, so record what each call asked for at the time.
+        private static AzureSearchOptions Snapshot(AzureSearchOptions options)
+        {
+            var copy = new AzureSearchOptions
+            {
+                Filter = options.Filter,
+                Size = options.Size,
+                Skip = options.Skip,
+                QueryType = options.QueryType,
+            };
+            foreach (var order in options.OrderBy)
+            {
+                copy.OrderBy.Add(order);
+            }
+            foreach (var field in options.HighlightFields)
+            {
+                copy.HighlightFields.Add(field);
+            }
+            return copy;
         }
     }
 

@@ -729,6 +729,90 @@ describe('useSemanticSearch', () => {
       expect(mockSearch).toHaveBeenCalledTimes(3);
       expect(result.current.searchState).toBe('success');
       expect(result.current.results).toEqual([]);
+      // The server still reports more, so the page must not present the empty list as all there is.
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('should not report stopping early when the search simply has nothing', async () => {
+      mockSearch.mockResolvedValueOnce(makeResponse([], 0));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.stoppedEarly).toBe(false);
+    });
+
+    it('should count pages with nothing new across load-more calls', async () => {
+      // Each load-more brings a page with nothing new; the limit spans calls, so the scroll cannot fetch forever.
+      mockSearch.mockResolvedValueOnce(firstPage(20));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      mockSearch.mockResolvedValue(makeResponse([makeResult('doc-0')], 1, 200, 40));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(4);
+      expect(result.current.results).toHaveLength(20);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+
+      act(() => {
+        result.current.loadMore();
+      });
+      expect(mockSearch).toHaveBeenCalledTimes(4);
+    });
+
+    it('should start the empty-page count again after a page that adds results', async () => {
+      mockSearch
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 20))
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 40))
+        .mockResolvedValueOnce(makeResponse([makeResult('a')], 1, 200, 60));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.hasMore).toBe(true);
+
+      mockSearch
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 80))
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 100))
+        .mockResolvedValueOnce(makeResponse([makeResult('b')], 1, 200, 120));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(6);
+      expect(result.current.results.map(r => r.documentId)).toEqual(['a', 'b']);
+      expect(result.current.stoppedEarly).toBe(false);
+    });
+
+    it('should clear stopping early on a new search', async () => {
+      mockSearch.mockResolvedValue(makeResponse([], 0, 200, 15));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.stoppedEarly).toBe(true);
+
+      mockSearch.mockReset();
+      mockSearch.mockResolvedValueOnce(firstPage(20));
+      await act(async () => {
+        result.current.search('lease', defaultFilters);
+      });
+
+      expect(result.current.stoppedEarly).toBe(false);
+      expect(result.current.hasMore).toBe(true);
     });
 
     it('should be no-op when searchState is not success', () => {
