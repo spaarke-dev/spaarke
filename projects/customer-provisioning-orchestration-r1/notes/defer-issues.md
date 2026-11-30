@@ -885,7 +885,7 @@ URLs to BFF hosts and defaults to the deleted `spe-api-dev-67e2xz`. The non-ship
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed by PR #3385 (pending merge; no L2 Worker deploy yet) |
 | **Urgency** | now |
 | **Filed** | 2026-11-30 |
 | **Source** | ACME Console check as persona Jane Smith (W6), 2026-11-30: Worklist showed "The worklist could not be read"; ACME BFF log: "Signal read: the worklist configuration row 00000000-0000-4000-8000-000000005010 is missing or inactive" |
@@ -906,6 +906,10 @@ Console's Worklist tab shows an error from the first sign-in. ACME was fixed by 
 - `src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs:220` (`WorklistConfigurationId`)
 - `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/` (H12b seed handler)
 - `scripts/Deploy-Release.ps1` Phase 2b
+
+**Fix (PR #3385, branch claude/iss-050-worklist-gridconfig)**
+
+H12b scope `worklist` seeds the row after H9; H13 gate `h13-worklist-configuration` checks it IN SYNC; the upgrade from the old row stays Deploy-Release Phase 2b. Stamps get it only after an L2 Worker deploy (owner OK).
 
 **Suggested fix**
 
