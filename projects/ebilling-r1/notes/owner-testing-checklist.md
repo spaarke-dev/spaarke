@@ -328,4 +328,12 @@ Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (o
 - [ ] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice.
 - [ ] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there.
 - [ ] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered.
-- [ ] **Scrollbars:** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Hidden scrollbars are not used: the scrolling-lists rule (ADR-051) asks for this thin one; say if you want them hidden and I will raise the rule change.
+- [ ] **Scrollbars:** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Owner 2026-11-30: keep the ADR-051 rule and the thin scrollbar (path C); "hidden until hover" is liked as a possible later rule change, not built.
+
+## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): committed locally, PR after #3454 merges
+
+Needs: a master PR (owner go), then the Console (auto on master push) and uac-r2's `sprk_createinvoicewizard` redeploy (owner go there).
+
+- [ ] **Wording:** on a matter with two or more law firms, Create Invoice's Firm step says "This record has more than one law firm. Pick the one that issued this invoice." It no longer says "Your account belongs to more than one firm".
+- [ ] **Firm list:** a list of two firms shows no scrollbar. A long list scrolls down only, with the thin grey scrollbar.
+- [ ] **Portal unchanged in words:** the firm portal's submit page still says "Your account belongs to more than one firm…" (its firm list gets the same thin scrollbar).
