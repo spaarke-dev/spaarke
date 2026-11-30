@@ -287,7 +287,17 @@ Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (th
 
 ## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
 
-Not checked by Claude: the Claude browser pane could not get a sign-in token for the Spaarke server ("Sign-in could not be verified for this session"), so every check below is still yours.
+Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice INV-12345, no command pressed):
+- The command bar is on top, in the stated order. "Decide invoice…" is first and plain. With nothing ticked, the five commands fit on one row.
+- The record header, count cards and PDF pane are in place.
+- The indicator column shows one mark per line with a count, and its hover text names every mark.
+- The column menus are there.
+
+**Found and fixed on the work branch (faacce4231, not yet on dev):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). The fix gives each column its own width. Until it reaches dev you will still see equal columns. The sign-in problem from earlier is gone.
+
+Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
+
+Still yours: dark mode, the Console modal, ticking lines, sort and filter in use, and the keyboard check (it saves, so Claude did not do it).
 
 Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
 
