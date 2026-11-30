@@ -4,7 +4,7 @@
     <title>ADR-006 revision 2.2: theme-menu allowance</title>
     <phase>2 Theme module</phase>
     <gate>none: merges in the same PR as task 020</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation-only, but carries explicit ADR constraints (an owner-approved ADR-006 amendment, root CLAUDE.md §6.5 Path B)</rigor-reason>
     <model-tier>opus</model-tier>

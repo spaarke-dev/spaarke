@@ -4,7 +4,7 @@
     <title>VisualHost "+" passes the same dialog titles as the ribbon scripts</title>
     <phase>3 Surfaces that bypass the module</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag pcf; modifies VisualHost .tsx code and its version</rigor-reason>
     <model-tier>sonnet</model-tier>

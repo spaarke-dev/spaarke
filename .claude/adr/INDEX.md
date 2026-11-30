@@ -24,7 +24,7 @@ This directory contains AI-optimized versions of Architecture Decision Records. 
 |-----|-------|----------------|--------|
 | ADR-001 | Minimal API BFF runtime | BFF endpoints in Minimal API, one pipeline; no Functions / Durable Task packages inside the BFF assembly; background-work placement → ADR-052 | Accepted (amended 2026-09-12, A1) |
 | ADR-002 | Dataverse plugins not used + Server-Side Write Path | **No plugins** (C#, plugin-backed Custom API, low-code). Record invariants have ONE BFF server-side owner (WP-1); client previews only (WP-2); invariant-bearing tables written via BFF (WP-3); security/on-load UX inline (WP-4); non-product writes → async fix-up/reconciliation (WP-5); security fails closed (WP-6) | Accepted (reviewed 2026-09-25, §6.5 Path C) |
-| ADR-006 | UI Surface Architecture | Code Pages are default for new UI; PCF only for form binding | Accepted (Revised 2026-03-19) |
+| ADR-006 | UI Surface Architecture | Code Pages are default for new UI; PCF only for form binding | Accepted (Revised 2026-03-19; amended 2026-10-08, 2026-11-30) |
 | ADR-007 | SpeFileStore facade | No Graph SDK types leak above facade | Accepted |
 | ADR-008 | Endpoint filters for auth | No global auth middleware | Accepted |
 | ADR-010 | DI minimalism | Feature-module DI composition; ~15 `Program.cs` lines is a readability target, not a count | Accepted |
