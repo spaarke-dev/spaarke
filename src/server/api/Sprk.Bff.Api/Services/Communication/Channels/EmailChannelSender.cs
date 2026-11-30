@@ -23,13 +23,18 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
 {
     private readonly IGraphClientFactory _graphClientFactory;
     private readonly ILogger<EmailChannelSender> _logger;
+    private readonly TimeProvider _timeProvider;
 
+    /// <param name="timeProvider">Paces the Sent Items lookup's retry wait (DI supplies <see cref="TimeProvider.System"/>, which the
+    /// Communication module already registers; tests supply a fake clock). Null means the system clock.</param>
     public EmailChannelSender(
         IGraphClientFactory graphClientFactory,
-        ILogger<EmailChannelSender> logger)
+        ILogger<EmailChannelSender> logger,
+        TimeProvider? timeProvider = null)
     {
         _graphClientFactory = graphClientFactory;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -597,6 +602,20 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
     internal static readonly TimeSpan SentItemsLookupMargin = TimeSpan.FromMinutes(2);
 
     /// <summary>
+    /// Ontology task 243 (DI-184, #3414): the waits between the Sent Items lookup's attempts, used only while it misses. Graph
+    /// answers a send with 202 once the message is a draft; it reaches Sent Items after transport takes it (Microsoft Learn,
+    /// "Overview of the Microsoft Graph send mail process", steps 1 and 4), which a lookup 0.2 s after the 202 does not wait for.
+    /// Three attempts, 2.5 s of waiting at most.
+    /// </summary>
+    internal static readonly TimeSpan[] SentItemsRetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5)];
+
+    /// <summary>
+    /// The capture's time budget, measured from its first lookup: a repeat starts only if its wait still ends inside the budget, so
+    /// slow lookups cannot stretch the request past it (the decision commit route's latency is tracked, ISS-010 #3184).
+    /// </summary>
+    internal static readonly TimeSpan SentItemsCaptureBudget = TimeSpan.FromSeconds(3);
+
+    /// <summary>
     /// The Sent Items <c>$filter</c>. Graph answers 400 <c>InefficientFilter</c> to a messages query whose <c>$orderby</c>
     /// property is not also in <c>$filter</c>, before any property that is not ordered (Microsoft Learn, "List messages",
     /// "Using filter and orderby in the same query"), so the ordered <c>sentDateTime</c> leads the filter and <c>subject</c>
@@ -613,6 +632,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
     /// Locates the just-sent message in Sent Items (by subject, no older than the send start less
     /// <see cref="SentItemsLookupMargin"/>, newest first) and returns its Internet-Message-Id. Best-effort — any failure is
     /// logged and swallowed, returning null.
+    /// Task 243 (DI-184, #3414): the message reaches Sent Items after Graph's 202, so a lookup that finds nothing is repeated, after
+    /// each of <see cref="SentItemsRetryDelays"/>, while the wait still ends inside <see cref="SentItemsCaptureBudget"/> counted
+    /// from the first lookup. A Graph error is not a miss: it ends the capture at once, with no wait. A capture that finds nothing
+    /// logs one warning, not one per attempt.
     /// (Relocated verbatim from CommunicationService.TryStampInternetMessageIdAsync; the Dataverse
     /// stamp itself remains in CommunicationService as channel-agnostic persistence.)
     /// </summary>
@@ -628,40 +651,37 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         try
         {
             var filter = BuildSentItemsFilter(subject, sendStartedUtc);
-            List<Message>? messages;
-            if (userMode)
+            var captureStarted = _timeProvider.GetTimestamp();
+
+            for (var attempt = 0; ; attempt++)
             {
-                var page = await graphClient.Me.MailFolders["sentitems"].Messages.GetAsync(rc =>
+                var internetMessageId = await LookupSentItemsAsync(graphClient, userMode, senderEmail, filter, ct);
+                if (!string.IsNullOrWhiteSpace(internetMessageId))
                 {
-                    rc.QueryParameters.Filter = filter;
-                    rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
-                    rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
-                    rc.QueryParameters.Top = 3;
-                }, ct);
-                messages = page?.Value;
-            }
-            else
-            {
-                var page = await graphClient.Users[senderEmail].MailFolders["sentitems"].Messages.GetAsync(rc =>
-                {
-                    rc.QueryParameters.Filter = filter;
-                    rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
-                    rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
-                    rc.QueryParameters.Top = 3;
-                }, ct);
-                messages = page?.Value;
+                    if (attempt > 0)
+                    {
+                        _logger.LogInformation(
+                            "Internet-Message-Id found in Sent Items after {Attempts} lookups | CorrelationId: {CorrelationId}",
+                            attempt + 1, correlationId);
+                    }
+
+                    return internetMessageId;
+                }
+
+                if (attempt >= SentItemsRetryDelays.Length)
+                    break;
+
+                var delay = SentItemsRetryDelays[attempt];
+                if (_timeProvider.GetElapsedTime(captureStarted) + delay > SentItemsCaptureBudget)
+                    break;
+
+                await Task.Delay(delay, _timeProvider, ct);
             }
 
-            var internetMessageId = messages?.FirstOrDefault()?.InternetMessageId;
-            if (string.IsNullOrWhiteSpace(internetMessageId))
-            {
-                _logger.LogWarning(
-                    "Internet-Message-Id not found in Sent Items (subject match); reply-thread closure may be impaired | CorrelationId: {CorrelationId}",
-                    correlationId);
-                return null;
-            }
-
-            return internetMessageId;
+            _logger.LogWarning(
+                "Internet-Message-Id not found in Sent Items (subject match); reply-thread closure may be impaired | CorrelationId: {CorrelationId}",
+                correlationId);
+            return null;
         }
         catch (Exception ex)
         {
@@ -671,5 +691,40 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 correlationId);
             return null;
         }
+    }
+
+    /// <summary>One Sent Items read for the just-sent message (task 214's query, unchanged): its Internet-Message-Id, or null when no row matched.</summary>
+    private static async Task<string?> LookupSentItemsAsync(
+        GraphServiceClient graphClient,
+        bool userMode,
+        string senderEmail,
+        string filter,
+        CancellationToken ct)
+    {
+        List<Message>? messages;
+        if (userMode)
+        {
+            var page = await graphClient.Me.MailFolders["sentitems"].Messages.GetAsync(rc =>
+            {
+                rc.QueryParameters.Filter = filter;
+                rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
+                rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
+                rc.QueryParameters.Top = 3;
+            }, ct);
+            messages = page?.Value;
+        }
+        else
+        {
+            var page = await graphClient.Users[senderEmail].MailFolders["sentitems"].Messages.GetAsync(rc =>
+            {
+                rc.QueryParameters.Filter = filter;
+                rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
+                rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
+                rc.QueryParameters.Top = 3;
+            }, ct);
+            messages = page?.Value;
+        }
+
+        return messages?.FirstOrDefault()?.InternetMessageId;
     }
 }

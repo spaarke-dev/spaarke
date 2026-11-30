@@ -72,12 +72,15 @@ public class EmailChannelSenderSentItemsLookupTests
     public async Task ANotFoundLookup_ReturnsNull_AndTheSendStillSucceeds(bool userMode)
     {
         var transport = new Transport(Reply.Messages());
+        var clock = new EmailChannelSenderInternetMessageIdCaptureTests.PacedClock();
 
-        var result = await Sender(transport, userMode).SendAsync(Request(userMode, "Budget inquiry"));
+        // Task 243: a lookup that finds nothing is repeated (on a fake clock, so the test does not wait), then gives up.
+        var result = await clock.RunAsync(Sender(transport, userMode, clock).SendAsync(Request(userMode, "Budget inquiry")));
 
         result.ProviderMessageId.Should().BeNull();
         result.FromAddress.Should().Be("mailbox@contoso.com");
-        transport.Lookups.Should().ContainSingle().Which.GraphRefusal.Should().BeNull();
+        transport.Lookups.Should().HaveCount(EmailChannelSender.SentItemsRetryDelays.Length + 1);
+        transport.Lookups.Should().OnlyContain(l => l.GraphRefusal == null);
     }
 
     [Theory]
@@ -134,7 +137,7 @@ public class EmailChannelSenderSentItemsLookupTests
         (Transport.Refusal(filter, orderby) is not null).Should().Be(refused);
     }
 
-    private static EmailChannelSender Sender(Transport transport, bool userMode)
+    private static EmailChannelSender Sender(Transport transport, bool userMode, TimeProvider? clock = null)
     {
         var client = new GraphServiceClient(new HttpClient(transport));
         var factory = new Mock<IGraphClientFactory>();
@@ -142,7 +145,7 @@ public class EmailChannelSenderSentItemsLookupTests
             factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(client);
         else
             factory.Setup(f => f.ForApp()).Returns(client);
-        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, clock);
     }
 
     private static ChannelSendRequest Request(bool userMode, string subject) => new()
