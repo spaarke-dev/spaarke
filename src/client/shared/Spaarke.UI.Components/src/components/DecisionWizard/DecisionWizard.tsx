@@ -22,7 +22,7 @@ import * as React from 'react';
 import { ConfirmModal } from '../SprkModal/presets/ConfirmModal';
 import type { SprkModalNav } from '../SprkModal/SprkModal.types';
 import { DecisionItemWizard, hasRecordedDecision } from './DecisionItemWizard';
-import type { DecisionItemView } from './DecisionItemWizard';
+import type { DecisionItemView, DecisionItemWizardProps } from './DecisionItemWizard';
 import { buildReview, draftFromReview, emptyDraft, hasUnrecordedChoices, newReviewId } from './decisionDraft';
 import type { ItemDraft } from './decisionDraft';
 import type { DecisionLookup, DecisionOpenLookupForItem } from './decisionItemContext';
@@ -100,6 +100,17 @@ export interface DecisionWizardProps {
    * or false: Escape never closes it (the shell's explicit dismissal), as before.
    */
   closeOnEscape?: boolean;
+  /**
+   * Optional seam: with `embedded`, do not draw the wizard's own title bar and Close, for a host whose frame already carries the title
+   * (ADR-050). Absent or false: the title bar, as before (the Console, the Copilot widget). A host that hides it supplies its own way
+   * out through `contentHeader`, which closes through the same discard check.
+   */
+  hideTitle?: boolean;
+  /**
+   * Optional seam: content drawn above the wizard, given the title the title bar would show and `requestClose` (the discard check,
+   * then `onClose`). For a host that hid the title bar and needs a way back. Absent: nothing, as before.
+   */
+  contentHeader?: DecisionItemWizardProps['contentHeader'];
 }
 
 type Loaded =
@@ -151,6 +162,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
+  hideTitle,
+  contentHeader,
 }) => {
   const today = React.useMemo(() => todayProp ?? new Date(), [todayProp]);
 
@@ -591,6 +604,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
       embedded={embedded}
       defaultMaximized={defaultMaximized}
       confirmGuardMs={confirmGuardMs}
+      hideTitle={hideTitle}
+      contentHeader={contentHeader}
     />
   );
 

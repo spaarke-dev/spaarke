@@ -176,6 +176,26 @@ export interface DecisionItemWizardProps {
    * Absent or 0: no guard, as before. A fake timer drives it in tests.
    */
   confirmGuardMs?: number;
+  /**
+   * Optional seam: do not draw the shell's own title bar (and its Close), for an `embedded` host whose frame already carries the title
+   * (ADR-050: a wizard under platform chrome). Pass-through to `WizardShell`'s `hideTitle`. Absent or false: the title bar, as before.
+   * A host that hides it supplies its own way out through `contentHeader`.
+   */
+  hideTitle?: boolean;
+  /**
+   * Optional seam: content drawn above the shell, in the host's own layout (for a host that hid the title bar and needs a way back). It
+   * is given the title the title bar would show (`title`, the one value the shell is given) and the wizard's close (`requestClose`, the
+   * same path as the title bar's Close: the host's discard check runs first). Absent: nothing is drawn, as before.
+   */
+  contentHeader?: (context: DecisionContentHeaderContext) => React.ReactNode;
+}
+
+/** What `contentHeader` is given. */
+export interface DecisionContentHeaderContext {
+  /** The text the shell's title bar would show for the item now showing. */
+  title: string;
+  /** Close the wizard through the discard check (a no-op while a request is out). */
+  requestClose: () => void;
 }
 
 const useStyles = makeStyles({
@@ -310,6 +330,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   embedded,
   defaultMaximized,
   confirmGuardMs,
+  hideTitle,
+  contentHeader,
 }) => {
   const styles = useStyles();
   const ready = view.status === 'ready' ? view.ready : null;
@@ -638,6 +660,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
 
   return (
     <DecisionItemContext.Provider value={contextValue}>
+      {contentHeader ? contentHeader({ title, requestClose: onClose }) : null}
       <WizardShell
         ref={shellRef}
         open
@@ -654,6 +677,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         dismiss="explicit"
         uiScale={uiScale}
         embedded={embedded}
+        hideTitle={hideTitle}
         defaultMaximized={defaultMaximized}
         nav={nav}
         statusBar={statusBar}

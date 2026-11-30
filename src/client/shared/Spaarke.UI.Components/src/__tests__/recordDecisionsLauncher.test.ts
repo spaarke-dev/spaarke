@@ -56,9 +56,10 @@ function harness(navigateResult: 'resolve' | 'reject' = 'resolve') {
   const pages: Array<{ page: Record<string, unknown>; options: Record<string, unknown> }> = [];
   const alerts: Array<{ text?: string }> = [];
   const errors: Array<{ message?: string }> = [];
+  const logged: unknown[][] = [];
   let close: () => void = () => undefined;
   const context: Record<string, unknown> = {
-    console: { warn: () => undefined, error: () => undefined, log: () => undefined },
+    console: { warn: () => undefined, error: (...args: unknown[]) => void logged.push(args), log: () => undefined },
     Promise,
     Object,
     String,
@@ -83,7 +84,7 @@ function harness(navigateResult: 'resolve' | 'reject' = 'resolve') {
     (
       context as unknown as { Spaarke: { RecordDecisions: { open: (f: unknown) => void } } }
     ).Spaarke.RecordDecisions.open(form);
-  return { open, pages, alerts, errors, closeDialog: () => close() };
+  return { open, pages, alerts, errors, logged, closeDialog: () => close() };
 }
 
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -161,6 +162,39 @@ describe('Spaarke.RecordDecisions.open', () => {
     await settle();
     expect(h.pages).toHaveLength(0);
     expect(h.errors).toEqual([{ message: 'Required field is missing' }]);
+  });
+
+  it('a rejected save is not swallowed: it is logged once by type and code only, never with the record text, and the form is not refreshed', async () => {
+    const SECRET = 'Name "Sample Value" already exists';
+    const failure = Object.assign(new Error(SECRET), { errorCode: -2147220969 });
+    const save = jest.fn().mockRejectedValue(failure);
+    const h = harness();
+    const form = makeForm({ dirty: true, save });
+    h.open(form);
+    await settle();
+
+    expect(h.pages).toHaveLength(0);
+    expect(form.data.refresh).not.toHaveBeenCalled();
+    expect(h.errors).toHaveLength(1);
+    expect(h.logged).toHaveLength(1);
+    const text = JSON.stringify(h.logged);
+    expect(text).toContain('Error');
+    expect(text).toContain('-2147220969');
+    expect(text).not.toContain('Sample Value');
+    expect(text).not.toContain('already exists');
+    // Not the error object itself (its message and stack carry the text).
+    expect(h.logged[0].some(arg => arg instanceof Error)).toBe(false);
+  });
+
+  it('a rejected save with no usable error is still reported, not swallowed', async () => {
+    const save = jest.fn().mockRejectedValue(undefined);
+    const h = harness();
+    h.open(makeForm({ dirty: true, save }));
+    await settle();
+    expect(h.pages).toHaveLength(0);
+    expect(h.logged).toHaveLength(1);
+    expect(h.errors).toHaveLength(1);
+    expect(h.errors[0].message).toMatch(/could not be saved/i);
   });
 });
 

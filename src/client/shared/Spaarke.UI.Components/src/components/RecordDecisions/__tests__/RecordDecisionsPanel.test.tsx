@@ -211,6 +211,58 @@ describe('the wizard', () => {
     expect(screen.queryByTestId('open-decisions-count')).toBeNull();
   });
 
+  it('draws no second header (ADR-050): a Back row with the item headline as the one level-1 heading, and no title-bar Close or counter', async () => {
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: /beta item/i }));
+    await screen.findByTestId('step-found');
+
+    const row = screen.getByTestId('record-decisions-back-row');
+    expect(within(row).getByRole('button', { name: 'Back to decisions' })).toBeInTheDocument();
+    const headings = screen.getAllByRole('heading', { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(row).toContainElement(headings[0]);
+    expect(headings[0]).toHaveTextContent(/beta item/i);
+    // The wizard's own title bar (a Close) and its N-of-M counter are not drawn; no window controls.
+    expect(screen.queryByRole('button', { name: /^close$/i })).toBeNull();
+    expect(screen.queryByText(/1 of 2|2 of 2/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /maximi[sz]e|restore/i })).toBeNull();
+  });
+
+  it('Back to decisions returns to the list at once when nothing is unrecorded, and writes nothing', async () => {
+    const { service } = setup();
+    fireEvent.click(await screen.findByRole('button', { name: /beta item/i }));
+    await screen.findByTestId('step-found');
+
+    fireEvent.click(button('Back to decisions'));
+
+    expect(await screen.findByTestId('open-decisions-count')).toBeInTheDocument();
+    expect(screen.queryByTestId('record-decisions-back-row')).toBeNull();
+    expect(service.commit).not.toHaveBeenCalled();
+  });
+
+  it('Back to decisions goes through the wizard discard check when a choice was made', async () => {
+    const { service } = setup();
+    fireEvent.click(await screen.findByRole('button', { name: /beta item/i }));
+    await screen.findByTestId('step-found');
+    fireEvent.click(button('Next')); // to the action
+    await screen.findByTestId('step-action-confirm-action');
+    fireEvent.click(button('Next')); // takes it: an unrecorded choice
+    await screen.findByTestId('step-confirm');
+
+    fireEvent.click(button('Back to decisions'));
+    expect(await screen.findByText('Discard unrecorded choices?')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-decisions-count')).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep deciding', hidden: true }));
+    await waitFor(() => expect(screen.queryByText('Discard unrecorded choices?')).toBeNull());
+    expect(screen.getByTestId('step-confirm')).toBeInTheDocument();
+
+    fireEvent.click(button('Back to decisions'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard and close', hidden: true }));
+    expect(await screen.findByTestId('open-decisions-count')).toBeInTheDocument();
+    expect(service.commit).not.toHaveBeenCalled();
+  });
+
   it('offers Claim only when the plan carries a claim prerequisite, and never claims by itself', async () => {
     const claim = jest.fn().mockResolvedValue({ ok: true });
     const plans = {
@@ -227,7 +279,7 @@ describe('the wizard', () => {
     expect(claim).not.toHaveBeenCalled();
 
     // The same panel on an item whose plan has no prerequisite: no Claim anywhere.
-    fireEvent.click(button('Close'));
+    fireEvent.click(button('Back to decisions'));
     fireEvent.click(await screen.findByRole('button', { name: /beta item/i }));
     await screen.findByTestId('step-found');
     expect(screen.queryByTestId('claim-prerequisite')).toBeNull();
@@ -256,7 +308,7 @@ describe('the wizard', () => {
     const after = worklistData();
     after.Decide[0].items = after.Decide[0].items.filter(i => i.signalId !== ALPHA);
     const { service, read } = setup({ reads: [worklistData(), after] });
-    service.commit.mockResolvedValue(commitResult({ signals: [{ signalId: ALPHA, state: 'Resolved' }] }));
+    service.commit.mockResolvedValue(commitResult({ signals: [{ signalId: ALPHA, state: 'Acted' }] }));
 
     fireEvent.click(await screen.findByRole('button', { name: /alpha item/i }));
     await screen.findByTestId('step-found');
@@ -273,7 +325,7 @@ describe('the wizard', () => {
     expect(await screen.findByTestId('status-bar')).toBeInTheDocument();
     expect(screen.queryByTestId('open-decisions-count')).toBeNull();
 
-    fireEvent.click(screen.getAllByRole('button', { name: exact('Close') })[0]);
+    fireEvent.click(button('Back to decisions'));
     expect(await screen.findByText('Beta item')).toBeInTheDocument();
     expect(screen.queryByText('Alpha item')).toBeNull();
     expect(screen.getByTestId('open-decisions-count')).toHaveTextContent('1 open decision');
@@ -299,7 +351,7 @@ describe('the wizard', () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     await screen.findByTestId('status-bar');
 
-    fireEvent.click(screen.getAllByRole('button', { name: exact('Close') })[0]);
+    fireEvent.click(button('Back to decisions'));
     expect(await screen.findByText('Beta item')).toBeInTheDocument();
     expect(screen.queryByText('Alpha item')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -313,7 +365,7 @@ describe('the wizard', () => {
     await screen.findByTestId('step-found');
     expect(screen.getByTestId('record-decisions-wizard').contains(document.activeElement)).toBe(true);
 
-    fireEvent.click(screen.getAllByRole('button', { name: exact('Close') })[0]);
+    fireEvent.click(button('Back to decisions'));
     const back = await screen.findByRole('button', { name: /alpha item/i });
     await waitFor(() => expect(document.activeElement).toBe(back));
   });

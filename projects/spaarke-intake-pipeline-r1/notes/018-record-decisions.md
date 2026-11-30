@@ -68,3 +68,41 @@ Please review `src/client/shared/Spaarke.UI.Components/src/components/RecordDeci
 ### To the theme / record-modal session (modal family, size, envelope, theming)
 
 Please review the dialog's modal choices (task 018): (1) launched by a ribbon `Xrm.Navigation.navigateTo` webresource dialog (ADR-050 family: the platform frame is the modal and its title the only header; no SprkModal / WizardShell / Dialog inside the page); (2) size `OOB_MODAL_SIZES.wizard` (60% x 70%, centred), with `createForm` (70% x 80%) as the fallback if the ui-test shows it cramped; (3) no envelope; (4) theme only through `useWizardPageBootstrap` (stored choice, no `theme=` in the launch data), `thinScrollbarStyle` on the list; (5) while an item is open the embedded wizard draws its own item title bar, so the page then has two headers (platform title plus the item bar); (6) the light platform title bar in dark mode is an accepted limit; (7) `WizardStepHeader` is not on master, so not used; (8) the Navigator side pane is not registered on this dialog page. Files: `src/solutions/RecordDecisions/`, `src/solutions/webresources/sprk_recorddecisions_launcher.js`.
+
+## Fix-round-2 (2026-11-30): no double header, launcher save failure, review follow-ups
+
+From the theme / record-modal review (approved 018 with one required change and one check) and ontology-r1's review. Not imported or deployed.
+
+| Item | What changed |
+|---|---|
+| (5a) `hideTitle` | Optional `hideTitle` on `DecisionWizard` and `DecisionItemWizard`, passed to `WizardShell` as `hideTitle={hideTitle}`. Absent = the title bar, as before. `DecisionWizardHost` does not forward it: the panel mounts `DecisionWizard` directly and the Console / widget must not change. |
+| (5b) panel | `RecordDecisionsPanel` passes `hideTitle`. |
+| (5c) Back row | A content-level row above the wizard: "Back to decisions" (subtle Fluent button, arrow icon) and the item headline as the one level-1 heading (`Text as="h1"`, the level the title bar used). No x, no window controls, no N-of-M counter. Fluent v9 tokens only. |
+| (9) launcher | The save rejection was already surfaced (error dialog), but the log wrote the whole error object, which can carry record text. It now logs the error type and numeric code only (`describeError`); the error dialog is unchanged. SpaarkeMaster mirror updated (byte-identical to the source). |
+| K1 | Panel doc comment: `itemsOfRecord` matches the group's CORE record only; suits core-table forms; on a child-table form (invoice, event) it says "No open decisions". Read before adding the button to a non-core form. |
+| K4 | The commit doubles in the panel re-read test and the page test use `Acted` (was `Resolved`). |
+
+### One deviation: a small slot, `contentHeader`
+
+The Back row must close "through the wizard's discard check", and its headline must be "exactly what the title bar would show, from one source". Neither is reachable from outside `DecisionWizard`: the discard check (`requestClose`) and the title (composed from the loaded item) are internal. So `DecisionWizard` and `DecisionItemWizard` take one more optional prop, `contentHeader?: ({ title, requestClose }) => ReactNode`. `DecisionItemWizard` renders it above the shell with the very `title` it gives `WizardShell` and its own `onClose` (= the discard-checked close). Absent: nothing renders. Justification (root section 11): existing = none (no way for a host to reach the discard check or the title); extension = it is the extension; cost of nothing = the dialog would need a recomposed headline and an unchecked close, which silently discards a review. `WizardShell` is not touched.
+
+### Ways out with the title bar hidden
+
+- "Back to decisions": through the wizard's discard check (asks only when a choice is unrecorded; nothing is written either way; ignored while a request is out, as Close was).
+- The wizard's footer Cancel (unchanged, same close).
+- Escape: the panel does not pass `closeOnEscape`, so Escape inside the wizard closes nothing (as before; the title bar never gave an Escape).
+- The platform dialog's own close (x) or its Escape cannot run the check: it unloads the frame. An unrecorded review (choices held only in the page's memory) is lost, nothing is written (a decision is posted only by Record decision), and the form refreshes (the launcher's close handler). Accepted, same as every other `navigateTo` wizard dialog.
+
+### Launcher: two messages on a failed save
+
+A save that is refused before the dialog opens can show two messages: the platform's own validation notice on the form, and the launcher's error dialog (the error's message). Accepted: the second guarantees the rejection is never silent, and the log carries the type and code only.
+
+### Tests
+
+- New: `DecisionWizard/__tests__/DecisionWizard.hideTitle.test.tsx` (9): embedded keeps the title bar (heading + Close); embedded + hideTitle draws neither and keeps steps/footer; `hideTitle={false}` = absent; the modal wizard (Console form) is a titled dialog; `contentHeader` gets the title bar's exact text, closes at once with nothing unrecorded, and with a choice asks first (Keep deciding closes nothing, Discard closes); `DecisionWizardHost` default keeps the title (modal: titled dialog; in-page: heading + Close).
+- Panel (3 new): one level-1 heading inside the Back row, no title-bar Close / counter / window controls; Back returns to the list with nothing unrecorded; Back goes through the discard check. Two existing tests that closed the wizard through the title-bar Close now use Back.
+- Launcher (2 new): a rejected save logs once, by type and code, no message or error object, opens nothing, no form refresh; a rejection with no usable error is still reported.
+- Widget (`src/client/widgets/spaarke-decisions/src/__tests__/wizardTitleBar.test.tsx`, 2): the dialog is titled; master-detail draws the title bar heading and Close (the widget never passes `hideTitle`).
+- Fail-before: removing the `hideTitle` pass-through fails 2; removing the `contentHeader` render fails 10; defaulting `hideTitle` to true fails 3; the old launcher fails the new log test (1; the second launcher test is a guard that passes before and after).
+- Runs: shared lib DecisionWizard + RecordDecisions + Worklist + Wizard + the page/launcher tests: 61 suites, 970 tests, 2 snapshots passed (no snapshot or characterization baseline of `DecisionWizard` / `WizardShell` changed); widget jest: 21 suites, 374 passed, 2 skipped (pre-existing); client-lint `--package ui-components` ok; prettier clean on changed files; `tsc --noEmit` shows no error in the changed areas; Vite build of `src/solutions/RecordDecisions` ok (about 1.55 MB).
+- Not run: ui-test in a live form (no import or deploy); the Back row's look at 60% x 70% is for task 029's ui-test.

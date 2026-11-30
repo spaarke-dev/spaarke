@@ -97,8 +97,7 @@ function makeServer() {
       claimed = true;
       return ok({ signalId: MINE, claim: { state: 'mine' } });
     }
-    if (url.endsWith(`/${MINE}/decision`))
-      return ok(commitResult({ signals: [{ signalId: MINE, state: 'Resolved' }] }));
+    if (url.endsWith(`/${MINE}/decision`)) return ok(commitResult({ signals: [{ signalId: MINE, state: 'Acted' }] }));
     throw new Error(`unexpected call ${method} ${url}`);
   });
   return { fetchMock, calls };

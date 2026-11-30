@@ -11,6 +11,14 @@
  * frame is the modal and its title is the only header (ADR-050), and it reads no route, token or `Xrm` (ADR-012): the worklist reader and
  * the wizard service are injected, so a later in-app host mounts the same component.
  *
+ * Which forms: `itemsOfRecord` matches a group's CORE record only (the item's core, as the worklist groups it), so this panel suits forms of
+ * core tables (a service request, a matter, a project, ...). On a child-table form (an invoice, an event) it shows "No open decisions on
+ * this record" even when items concern that record. Read this before adding the button to a non-core form.
+ *
+ * Header: the wizard opens `embedded` with its own title bar hidden (`hideTitle`; the host's frame carries the title, ADR-050). A content-level
+ * row stands in its place: "Back to decisions" (the wizard's own close, so unrecorded choices go through its discard check) and the item's
+ * headline, handed over by the wizard (`contentHeader`), the same text its title bar would show.
+ *
  * Items: each is built from the rows the list read already returned, with the Worklist's own `buildWizardItem`, and held for as long as
  * the wizard is open, so the list reloading behind a recorded decision never changes what the wizard is browsing (it offers "Next open
  * item" from the snapshot it was opened with). Items billed through Invoice Review (D-207) are never decided here: the wizard does not
@@ -29,12 +37,15 @@ import {
   MessageBarBody,
   Spinner,
   Subtitle2,
+  Text,
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { ArrowLeftRegular } from '@fluentui/react-icons';
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { cleanGuid } from '../../utils/guid';
 import { DecisionWizard } from '../DecisionWizard/DecisionWizard';
+import type { DecisionContentHeaderContext } from '../DecisionWizard/DecisionItemWizard';
 import { closesSignal } from '../DecisionWizard/decisionRecording';
 import type {
   DecisionCommitResult,
@@ -164,6 +175,28 @@ const useStyles = makeStyles({
   },
   rowDetail: { color: tokens.colorNeutralForeground3 },
   wizardHost: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' },
+  // The way back and the item's headline: the content-level row that stands where the wizard's own title bar was (hidden under the platform frame).
+  backRow: {
+    display: 'flex',
+    alignItems: 'center',
+    columnGap: tokens.spacingHorizontalM,
+    paddingBlock: tokens.spacingVerticalS,
+    paddingInline: tokens.spacingHorizontalL,
+    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    flexShrink: 0,
+  },
+  backTitle: {
+    flex: '1 1 auto',
+    minWidth: 0,
+    margin: 0,
+    color: tokens.colorNeutralForeground1,
+    fontWeight: tokens.fontWeightSemibold,
+    fontSize: tokens.fontSizeBase400,
+    lineHeight: tokens.lineHeightBase400,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
 });
 
 const LOAD_FAILED = 'The decisions on this record could not be loaded.';
@@ -283,6 +316,19 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
     },
     [load]
   );
+  // The row above the wizard: Back to decisions (the wizard's own close, so unrecorded choices go through its discard check) and the
+  // headline, the very text the wizard's title bar would show (the shell's title, handed over; never composed again here).
+  const renderBackRow = ({ title, requestClose }: DecisionContentHeaderContext): React.ReactNode => (
+    <div className={styles.backRow} data-testid="record-decisions-back-row">
+      <Button appearance="subtle" icon={<ArrowLeftRegular />} onClick={requestClose}>
+        Back to decisions
+      </Button>
+      <Text as="h1" className={styles.backTitle} title={title}>
+        {title}
+      </Text>
+    </div>
+  );
+
   if (opened) {
     return (
       <div className={styles.root}>
@@ -300,6 +346,8 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
             uiScale={uiScale}
             today={today}
             embedded
+            hideTitle
+            contentHeader={renderBackRow}
           />
         </div>
       </div>

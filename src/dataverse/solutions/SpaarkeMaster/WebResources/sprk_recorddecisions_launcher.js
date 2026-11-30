@@ -46,6 +46,16 @@ Spaarke.RecordDecisions = Spaarke.RecordDecisions || {};
     };
 
     /**
+     * What a failure is, for the log: its type and numeric code only. Never its message or the error object: a save failure can name a
+     * field value of the record, and record text is not logged. (The user sees the failure in the platform error dialog.)
+     */
+    function describeError(err) {
+        var type = err && typeof err.name === "string" ? err.name : typeof err;
+        var code = err && typeof err.errorCode === "number" ? err.errorCode : null;
+        return code === null ? { type: type } : { type: type, code: code };
+    }
+
+    /**
      * Ribbon Action: open the Record Decisions dialog for the form's record, then refresh the form when it closes.
      *
      * @param {object} primaryControl - the form context (ribbon `PrimaryControl`)
@@ -94,7 +104,7 @@ Spaarke.RecordDecisions = Spaarke.RecordDecisions || {};
             var isDirty = typeof entity.getIsDirty === "function" && entity.getIsDirty() === true;
             if (isDirty && typeof primaryControl.data.save === "function") {
                 primaryControl.data.save().then(openDialog, function (saveErr) {
-                    console.error("[RecordDecisions v" + ns.VERSION + "] save before decisions failed:", saveErr);
+                    console.error("[RecordDecisions v" + ns.VERSION + "] save before decisions failed:", describeError(saveErr));
                     Xrm.Navigation.openErrorDialog({
                         message: (saveErr && saveErr.message) || "The record could not be saved, so its decisions were not opened."
                     });
