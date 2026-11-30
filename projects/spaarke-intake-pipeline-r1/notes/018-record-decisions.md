@@ -112,3 +112,30 @@ A save that is refused before the dialog opens can show two messages: the platfo
 - **Theme and record-modal review (2026-11-30): approved at `1ab325587f`.** The hideTitle pass-through and the Back row match ADR-050's rule for an embedded wizard under platform chrome; nothing conflicts with the modal-selection direction. Still open: the light platform title bar in dark mode (accepted D1 limit), and 60% x 70% vs createForm, which waits for the dev ui-test.
 - **Merge coordination:** the Theme session's task 050 guard (`work/spaarke-mda-darkmode-theme-r3`) has a baseline line `wizard-hide-title|...DecisionItemWizard.tsx` in `scripts/quality/theme-guards.baseline.txt`. This change makes that line stale, and the ratchet fails on a stale entry. Whichever PR merges to master second deletes that one line in the same PR.
 - **ontology-r1 (2026-11-30): PASS** on `2636bade13` + `65245cdb1a..1ab325587f` (F2 and all four conditions hold). Known limit K4: `contentHeader` renders outside the shell, so it is for embedded hosts only; the prop doc now says so.
+## Dev import and ui-tests (2026-11-30, owner "Yes, import to dev")
+
+**Deployed to spaarkedev1, in task 029 step 6's order:**
+- `sprk_recorddecisions` (added to `spaarke_core`) and `sprk_recorddecisions_launcher.js` (added to `SpaarkeMaster`), created and published. Only these two were deployed, with a scoped script. `Deploy-WizardCodePages.ps1` was not used because it pushes every wizard page that has a build output.
+- The ribbon was imported by `scripts/Deploy-RecordDecisionsRibbon.ps1 -Apply`. That script uses a ribbon-only `ServiceRequestRibbons` solution and copies the NoAccessEntry precedent; its dry run was clean, and Verify passed.
+
+**Open: the Decisions button does not render.** RetrieveEntityRibbon shows the button, its command and its rule; the command appeared about 10 minutes after the import. The app, however, keeps requesting command-bar metadata at an older metadata version than the import, so the form still renders the old command bar. The Command Checker does not list the button at all. These did not fix it:
+- a scoped re-publish of the table;
+- a scoped publish of the Matter Management app (nothing was pending);
+- "Regenerate ribbon metadata" in the Command Checker;
+- clearing this browser's Dynamics cache.
+
+The remaining lever is a tenant-wide Publish All, which needs the owner's OK. Waiting longer may also be enough.
+
+**ui-tests, run by calling `Spaarke.RecordDecisions.open` (the same call the button makes) from the form:**
+
+| Test | Result |
+|---|---|
+| Empty state on a service request | PASS: "No open decisions on this record"; one header (the platform title, close and expand); one `GET /api/v1/signals/worklist?set=lanes` returning 200; no `/api/api`. Dev has no decision items on any service request (no intake door yet). |
+| A matter with one open Decide item | PASS: the list shows "1 open decision"; the embedded wizard opens with a "Back to decisions" row and the item's headline, with no second title bar; Back returns to the list. |
+| Discard check | PASS: after an entry was typed but not recorded, Back asked "Discard unrecorded choices?"; "Discard and close" wrote nothing. |
+| First plan load | Failed once ("The decision plan could not be loaded"), right as uac-r2's dev BFF deploy went live (21:46Z). "Try again" loaded it. |
+| Only this record's items | PASS: a matter whose Decide signals are not in this user's Decide lane (the route lists it only under Do) shows "No open decisions", the same as the Console would. |
+| Dark mode | PASS: the list, wizard, Back row and steps follow the stored theme, and switch live; the platform title bar stays light (accepted D1 limit). |
+| Claim and approve an intake item | NOT RUN: dev has no service-request decision items, and task 025's claim route is not on the dev BFF until it merges. |
+
+A test artifact, not a product defect: calling the launcher with `Xrm.Page` while a dialog was already open showed "Form context is not available", because `Xrm.Page` then refers to the dialog. The ribbon passes the form's own PrimaryControl.
