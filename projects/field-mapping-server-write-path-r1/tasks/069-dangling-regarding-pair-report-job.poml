@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="069" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>Report regarding pairs that name a deleted record (report-only scheduled job; #3396)</title>
+    <phase>6 W6 Standard, guards, docs, retirement</phase>
+    <gate>UAC-r2 access review of the PR before merge (touches RecordContainerResolver.cs); owner go for any dev enablement</gate>
+    <status>pending</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF scheduled job and a new accessor on RecordContainerResolver (access semantics file); bff-api.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Touches the container resolver's data; must stay strictly read-only and report-only.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, job, dataverse, security</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Owner 2026-11-30: "Take it here" (#3396), then "Yes, as recommended" (scan the 11 walked tables; enable on dev once after merge). Deleting a record named in a polymorphic regarding pair leaves the pair in place (no referential integrity), and the resolver then fails every record below it with container_ancestor_unresolved / _ambiguous. Nothing names the cause. Build a report-only scheduled job that finds such pairs. Design and UAC-r2's conditions: notes/3396-dangling-regarding-pair-design.md (§§2-7, §10).</prompt>
+  <role>SPAARKE BFF developer; Dataverse; ADR-036 scheduled jobs.</role>
+  <goal>A scheduled, app-only, off-by-default job that pages the pair-carrying rows of the 11 tables the resolver walks, finds pairs whose named row does not exist (and the other pair defects), and reports each as one structured log line (ids and table names only) plus counts in JobRunResult. It writes nothing to Dataverse and changes no resolver behaviour.</goal>
+
+  <knowledge>
+    <files>
+      <file>projects/field-mapping-server-write-path-r1/notes/3396-dangling-regarding-pair-design.md</file>
+      <file>src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/RecordContainerResolver.cs (ChildAncestorLinks, ByEntity, ResolvePolymorphicRegardingAsync, ReadRegardingTypeAsync)</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/DeletedDocumentIndexSweepJob.cs (reference implementation: paging, app-only scope, heartbeat log, Enabled option)</file>
+      <file>src/server/api/Sprk.Bff.Api/Infrastructure/DI/AnalysisServicesModule.cs:139-146 (registration with an Enabled option, default false)</file>
+      <file>src/server/shared/Spaarke.Scheduling/IScheduledJob.cs, JobRunResult.cs, ScheduledJobRegistration.cs</file>
+      <file>tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Membership/MembershipReconciliationJobTests.cs (job test shape)</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md, .claude/adr/ADR-052-workload-placement.md, ADR-002, ADR-024, ADR-038 (in .claude/adr/)</file>
+      <file>.claude/constraints/bff-extensions.md, .claude/constraints/jobs.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint>REPORT ONLY: no create, update, delete, associate or share call anywhere in the job. Tests use a mock whose write members throw.</constraint>
+    <constraint>App-only IGenericEntityService resolved from the job's own scope, as DeletedDocumentIndexSweepJob does.</constraint>
+    <constraint>Off by default: an Enabled option (default false) checked at the start of ExecuteAsync; registered with AddScheduledJob in an existing module; honours Scheduling:RunScheduledJobs. Weekly cron at night.</constraint>
+    <constraint>Accessor on RecordContainerResolver (UAC-r2 conditions 1-3): internal; immutable return type; built from the SAME ChildAncestorLinks map the resolver walks (no second construction, no copied list); pure data (walked flag, pair-has-type flag, typed columns compared with the pair); no method that resolves, decides or bypasses; no behaviour change in the resolver.</constraint>
+    <constraint>Log lines and JobRunResult carry table names, row ids, the pair id, the type logical name and category flags only, never a record name or field value. Prefix [REGARDING-PAIR] run={RunId}. Per-run cap on finding lines (option, default 500) and one summary line with counts by table and category.</constraint>
+    <constraint>Existence is checked with batched "in" queries (≤100 ids, select id only) per target table; the type id → logical name map is read once per run. No per-row target read.</constraint>
+    <constraint>Do not edit SecureChildShareReconciliationJob, SecureRootInheritance, or any file on the project's do-not-edit list.</constraint>
+    <constraint>New tests go under tests/unit/domain/** or the matching KEEP path, not new files under tests/unit/Sprk.Bff.Api.Tests/... (project gotcha 2026-10-20).</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Add the read-only accessor to RecordContainerResolver over ChildAncestorLinks.ByEntity (tables walked through the pair; whether the pair has a type column; the typed columns the pair is compared with).</step>
+    <step>Add the job (Services/Dataverse/, with its options class) and register it, off by default.</step>
+    <step>Categories: target_missing, type_missing, type_unknown, id_not_guid; flags: typed_disagrees (a compared typed lookup is set and names a different id), pair_only (none set). sprk_document has no type column: check its pair id against every table the resolver can walk to; no match = target_missing (untyped).</step>
+    <step>Tests (see acceptance), build, filtered verify-suites, ArchTests without --no-build, publish delta, CVE check.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Must fire: a todo whose pair names a matter id that no longer exists is reported target_missing, pair_only=true.</criterion>
+    <criterion>Must fire: a communication whose pair names a missing matter while sprk_regardingproject names a live project is reported target_missing, typed_disagrees=true.</criterion>
+    <criterion>Must not fire: a pair whose target exists is not reported, whether or not typed lookups are set.</criterion>
+    <criterion>type_missing, type_unknown (type row gone or blank logical name) and id_not_guid are each reported; an untyped sprk_document pair matching no walkable table is reported target_missing (untyped); one matching a live matter is not.</criterion>
+    <criterion>The per-run cap stops finding lines at the cap and the summary counts still include every finding.</criterion>
+    <criterion>Enabled=false: ExecuteAsync makes no Dataverse call.</criterion>
+    <criterion>No write member of IGenericEntityService is ever called (mock throws).</criterion>
+    <criterion>Accessor test: its walked-table set equals exactly the resolver's ByEntity entries with HasPolymorphicRegarding (11 tables today), and its typed columns per table equal what ResolvePolymorphicRegardingAsync compares; the accessor exposes no method other than data reads.</criterion>
+    <criterion>The job's registration passes the existing scheduling / workload placement guards.</criterion>
+  </acceptance-criteria>
+
+  <outputs>
+    <output>RecordContainerResolver.cs (accessor only); new job + options under Services/Dataverse/; registration in an existing DI module; tests; notes/task-069-notes.md (placement justification, publish delta, CVE, evidence).</output>
+  </outputs>
+</task>
