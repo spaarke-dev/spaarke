@@ -1,0 +1,332 @@
+// CONTRACT — spaarke_get_matter_summary on POST /mcp/legal-operations (spaarkeai-mcp-bff-api-r2 task 032a, the read half; spec FR-10, NFR-05, NFR-07;
+// ADR-013, ADR-015, ADR-028 A10). KEEP path: endpoint-contract.
+//
+// WHAT RUNS: the REAL BFF host (Program, through McpProgramHostFactory: production AddMcpModule, the A10 route filter, the per-tool policy) with
+// the PRODUCTION tool and the PRODUCTION RecordTopicReader (the read, the envelope parse, the freshness rule) behind IInsightsAi, over
+// module-boundary doubles only (MatterSummaryWorld): the caller's Dataverse (IDataverseUserClient), the caller's rights probe, the registry TTL
+// source and the clock. NOT HERE: the reader's own states and rights questions (RecordTopicReaderTests), the envelope parse (RecordTopicParseTests),
+// the MCP protocol suite (the mcp-conformance CI job). 032c adds the start branch and its tests; part a starts nothing.
+
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.MatterSummary;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Api.Mcp.MatterSummary;
+
+public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgramHostFactory>
+{
+    private static readonly Guid Oid = Guid.Parse("0320aaaa-0000-4000-8000-000000000032");
+
+    private readonly MatterSummaryProgramHostFactory _factory;
+
+    public GetMatterSummaryToolTests(MatterSummaryProgramHostFactory factory) => _factory = factory;
+
+    private MatterSummaryWorld World => _factory.World;
+
+    private Task<JsonElement> CallAsync(object? arguments, HttpClient client) =>
+        McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, arguments, McpProgramHostFactory.MintToken(Oid));
+
+    private static string Text(JsonElement result) =>
+        result.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString()!;
+
+    /// <summary>The result as bytes with the per-request correlation id blanked (the one thing two requests differ in).</summary>
+    private static string WithoutCorrelation(JsonElement result) =>
+        Regex.Replace(result.GetRawText(), "\"correlationId\":\"[^\"]*\"", "\"correlationId\":\"-\"");
+
+    // ---- tools/list -------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ToolsList_GetMatterSummary_IsModelVisible_WithNoWidget_AndAClosedSchemaRequiringMatterId()
+    {
+        using var client = _factory.CreateClient();
+
+        var tools = await McpCall.ListToolsAsync(client, McpProgramHostFactory.MintToken(Oid));
+
+        var tool = tools[GetMatterSummaryTool.ToolName];
+        tool.GetProperty("title").GetString().Should().Be("Get a matter's AI summary");
+        var description = tool.GetProperty("description").GetString()!;
+        description.Length.Should().BeLessThanOrEqualTo(1024);
+        description.Should().Contain("Use for:").And.Contain("Not for:").And.Contain("AI summary of one matter");
+        description.Should().Contain("spaarke_get_matter_finance", "it says where finance goes, and it is not finance or health");
+        var annotations = tool.GetProperty("annotations");
+
+        // readOnlyHint is TRUE while part a starts nothing: startup refuses a non-read-only tool that is not app-only or a named reversible
+        // write (McpToolAuthorization.ValidateTool). 032c flips it with the start branch and meets NFR-06 then.
+        annotations.GetProperty("readOnlyHint").GetBoolean().Should().BeTrue();
+        annotations.GetProperty("destructiveHint").GetBoolean().Should().BeFalse();
+        annotations.GetProperty("idempotentHint").GetBoolean().Should().BeTrue();
+        (tool.TryGetProperty("_meta", out var meta) && meta.TryGetProperty("ui", out _)).Should().BeFalse("no widget: model-visible by default");
+
+        var schema = tool.GetProperty("inputSchema");
+        schema.GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
+        schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("matterId");
+        schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().Equal("matterId");
+    }
+
+    // ---- fresh: the summary, no start -------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Fresh_ReturnsSummaryTldrAndDate_AsTheCaller_AndNeverAsksForRightsOrStartsAnything()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, MatterSummaryWorld.Envelope(MatterSummaryWorld.Now.AddMinutes(-10), "The matter is on track.", "Settled in principle", "Hearing in March"));
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out var isError).Should().BeFalse("a success result carries no isError (got " + isError + ")");
+        var body = result.GetProperty("structuredContent");
+        body.GetProperty("summary").GetString().Should().Be("The matter is on track.");
+        body.GetProperty("tldr").EnumerateArray().Select(t => t.GetString()).Should().Equal("Settled in principle", "Hearing in March");
+        body.GetProperty("generatedOn").GetString().Should().Be("2026-11-30T11:50:00Z");
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["summary", "tldr", "generatedOn"], "fresh is exactly { summary, tldr, generatedOn }");
+        Text(result).Should().Contain("generated 2026-11-30").And.Contain("- Settled in principle").And.Contain("The matter is on track.");
+
+        World.Probe.Questions.Should().NotContain(q => q.RecordId == matterId, "a fresh summary starts nothing, so Write is never asked");
+        World.Dataverse.Paths.Should().OnlyContain(
+            p => p.StartsWith("EntityDefinitions", StringComparison.Ordinal) || p.StartsWith("sprk_aitopicregistries?", StringComparison.Ordinal) || p.StartsWith("sprk_matters(", StringComparison.Ordinal),
+            "only reads, all through the caller's own Dataverse client");
+    }
+
+    // ---- unreadable and missing: one answer -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task UnreadableAndMissingMatters_AreByteIdenticalNotFound_AndNeverReachTheRightsQuestion()
+    {
+        using var client = _factory.CreateClient();
+        var forbidden = Guid.NewGuid();
+        var refusedAs404 = Guid.NewGuid();
+        var missing = Guid.NewGuid(); // never scripted: the scripted client answers 404
+        World.Dataverse.MatterAnswers(forbidden, 403);
+        World.Dataverse.MatterAnswers(refusedAs404, 404);
+
+        var a = await CallAsync(new { matterId = forbidden }, client);
+        var b = await CallAsync(new { matterId = refusedAs404 }, client);
+        var c = await CallAsync(new { matterId = missing }, client);
+
+        a.GetProperty("isError").GetBoolean().Should().BeTrue();
+        a.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("matter-summary.not_found");
+        a.GetProperty("structuredContent").GetProperty("status").GetInt32().Should().Be(404);
+        WithoutCorrelation(b).Should().Be(WithoutCorrelation(a), "a refused read and a missing matter are one answer (no existence oracle)");
+        WithoutCorrelation(c).Should().Be(WithoutCorrelation(a));
+        a.GetRawText().Should().NotContain(forbidden.ToString()).And.NotContain("SECRET", "ADR-015: no id and no Dataverse text");
+        World.Probe.Questions.Should().NotContain(q => q.RecordId == forbidden || q.RecordId == refusedAs404 || q.RecordId == missing);
+    }
+
+    [Fact]
+    public async Task NotGuidAndEmptyGuid_AreRefusedWithoutAReadOrAreTheSameNotFound()
+    {
+        using var client = _factory.CreateClient();
+        var before = World.Dataverse.Paths.Count;
+
+        var notGuid = await CallAsync(new { matterId = "not-a-guid" }, client);
+        var empty = await CallAsync(new { matterId = Guid.Empty }, client);
+        var unknownArgument = await CallAsync(new { matterId = Guid.NewGuid(), extra = 1 }, client);
+
+        notGuid.GetProperty("isError").GetBoolean().Should().BeTrue();
+        notGuid.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("invalid_id");
+        World.Dataverse.Paths.Count.Should().Be(before, "a value that is not a GUID reads nothing");
+        empty.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("matter-summary.not_found");
+        unknownArgument.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("mcp.invalid_argument");
+    }
+
+    // ---- no caller --------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task NoCaller_IsUserContextRequired_AndReadsNothing()
+    {
+        var matterId = Guid.NewGuid();
+        var before = World.Dataverse.Paths.Count;
+        var args = new Dictionary<string, JsonElement> { ["matterId"] = JsonSerializer.SerializeToElement(matterId.ToString()) };
+
+        var noContext = await GetMatterSummaryTool.RunAsync(args, null, World.Insights, NullLogger.Instance, CancellationToken.None);
+        var unauthenticated = await GetMatterSummaryTool.RunAsync(args, new DefaultHttpContext(), World.Insights, NullLogger.Instance, CancellationToken.None);
+
+        foreach (var run in new[] { noContext, unauthenticated })
+        {
+            run.Result.IsError.Should().BeTrue();
+            run.Result.StructuredContent!.Value.GetProperty("reasonCode").GetString().Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+            run.Outcome.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        }
+
+        World.Dataverse.Paths.Count.Should().Be(before, "no caller, no read, and no app-only fallback");
+    }
+
+    // ---- legacy and malformed values --------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task PlainTextLegacyValue_IsReturnedAsText_Stale_WithNoDate()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, "A plain legacy summary written before the envelope existed.");
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out _).Should().BeFalse();
+        var body = result.GetProperty("structuredContent");
+        body.GetProperty("summary").GetString().Should().Be("A plain legacy summary written before the envelope existed.");
+        body.GetProperty("stale").GetBoolean().Should().BeTrue();
+        body.TryGetProperty("generatedOn", out _).Should().BeFalse("a plain-text value has no date");
+        body.GetProperty("tldr").GetArrayLength().Should().Be(0);
+        Text(result).Should().Contain("A plain legacy summary").And.Contain("date is unknown");
+    }
+
+    [Fact]
+    public async Task MalformedJson_IsReturnedAsText_NotAsAnError()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        const string broken = "{\"schemaVersion\":\"1.0\",\"payload\":{\"summary\":\"cut off here";
+        World.Dataverse.Matter(matterId, broken);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out _).Should().BeFalse("malformed JSON is text, never a failure");
+        var body = result.GetProperty("structuredContent");
+        body.GetProperty("summary").GetString().Should().Be(broken);
+        body.GetProperty("stale").GetBoolean().Should().BeTrue();
+        body.TryGetProperty("generatedOn", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task LongSummary_IsCappedAt2000Characters_InStructuredContentAndText()
+    {
+        using var client = _factory.CreateClient();
+        var inEnvelope = Guid.NewGuid();
+        var asText = Guid.NewGuid();
+        World.Dataverse.Matter(inEnvelope, MatterSummaryWorld.Envelope(MatterSummaryWorld.Now.AddMinutes(-1), new string('e', 5000), new string('t', 900)));
+        World.Dataverse.Matter(asText, new string('p', 5000));
+
+        var envelope = await CallAsync(new { matterId = inEnvelope }, client);
+        var plain = await CallAsync(new { matterId = asText }, client);
+
+        envelope.GetProperty("structuredContent").GetProperty("summary").GetString()!.Length.Should().BeLessThanOrEqualTo(2000);
+        envelope.GetProperty("structuredContent").GetProperty("tldr")[0].GetString()!.Length.Should().BeLessThanOrEqualTo(500);
+        plain.GetProperty("structuredContent").GetProperty("summary").GetString()!.Length.Should().BeLessThanOrEqualTo(2000);
+        Text(envelope).Length.Should().BeLessThan(4000);
+        Text(plain).Length.Should().BeLessThan(2200);
+    }
+
+    // ---- stale, missing, and Write ----------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Stale_ReturnsTheStaleSummaryFlagged_AndNotGenerated_WithThePlaceholderReasonWhenTheCallerMayWrite()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, MatterSummaryWorld.Envelope(MatterSummaryWorld.Now.AddHours(-2), "Older summary", "Old point"));
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out _).Should().BeFalse();
+        var body = result.GetProperty("structuredContent");
+        body.GetProperty("summary").GetString().Should().Be("Older summary");
+        body.GetProperty("tldr")[0].GetString().Should().Be("Old point");
+        body.GetProperty("generatedOn").GetString().Should().Be("2026-11-30T10:00:00Z");
+        body.GetProperty("stale").GetBoolean().Should().BeTrue();
+        body.GetProperty("state").GetString().Should().Be("not-generated");
+        body.GetProperty("reason").GetString().Should().Be("matter-summary.start-pending", "032c replaces this placeholder with the start");
+        Text(result).Should().Contain("out of date").And.Contain("Older summary");
+    }
+
+    [Fact]
+    public async Task ReadWithoutWrite_IsNotGenerated_WriteRequired_WithTheStaleSummaryWhenThereIsOne_AndNoRun()
+    {
+        using var client = _factory.CreateClient();
+        var stale = Guid.NewGuid();
+        var missing = Guid.NewGuid();
+        World.Dataverse.Matter(stale, MatterSummaryWorld.Envelope(MatterSummaryWorld.Now.AddHours(-3), "Stale but useful"));
+        World.Dataverse.Matter(missing, null);
+        World.Probe.Grant(stale, AccessRights.Read);
+        World.Probe.Grant(missing, AccessRights.Read);
+
+        var withSummary = await CallAsync(new { matterId = stale }, client);
+        var without = await CallAsync(new { matterId = missing }, client);
+
+        var a = withSummary.GetProperty("structuredContent");
+        a.GetProperty("reason").GetString().Should().Be("matter-summary.write-required");
+        a.GetProperty("state").GetString().Should().Be("not-generated");
+        a.GetProperty("stale").GetBoolean().Should().BeTrue();
+        a.GetProperty("summary").GetString().Should().Be("Stale but useful");
+
+        var b = without.GetProperty("structuredContent");
+        b.GetProperty("reason").GetString().Should().Be("matter-summary.write-required");
+        b.GetProperty("state").GetString().Should().Be("not-generated");
+        b.TryGetProperty("summary", out _).Should().BeFalse("nothing is generated and there is no stale text");
+        b.TryGetProperty("stale", out _).Should().BeFalse();
+        without.TryGetProperty("isError", out _).Should().BeFalse("not-generated is an answer, not a failure");
+    }
+
+    [Fact]
+    public async Task Missing_WithWrite_IsNotGenerated_WithThePlaceholderReason()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        var body = result.GetProperty("structuredContent");
+        body.GetProperty("state").GetString().Should().Be("not-generated");
+        body.GetProperty("reason").GetString().Should().Be("matter-summary.start-pending");
+    }
+
+    // ---- as the caller ----------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task TheRightsQuestion_IsAskedWithTheCallersOwnBearer_OnTheMattersEntitySet()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        var token = McpProgramHostFactory.MintToken(Oid);
+        World.Dataverse.Matter(matterId, null);
+
+        await McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, new { matterId }, token);
+
+        var question = World.Probe.Questions.Single(q => q.RecordId == matterId);
+        question.Token.Should().Be(token, "ADR-028 A10: the rights are the caller's, asked with the caller's own bearer");
+        question.EntitySet.Should().Be("sprk_matters");
+    }
+
+    // ---- faults -----------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ADataverseFault_IsUnavailable_WithFixedText_NotNotFound()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.MatterAnswers(matterId, 500);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        result.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("matter-summary.unavailable");
+        result.GetRawText().Should().NotContain("SECRET", "ADR-015: nothing of the Dataverse message reaches the model");
+    }
+}
+
+/// <summary>The real BFF host with the facade's read behind the production <see cref="Sprk.Bff.Api.Services.Ai.Insights.RecordTopicReader"/>.</summary>
+public sealed class MatterSummaryProgramHostFactory : McpProgramHostFactory
+{
+    internal MatterSummaryWorld World { get; } = new();
+
+    protected override void ConfigureSeededServices(IServiceCollection services)
+    {
+        services.RemoveAll<IInsightsAi>();
+        services.AddSingleton(World.Insights);
+    }
+}

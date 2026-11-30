@@ -1528,6 +1528,12 @@ public static class AnalysisServicesModule
         // (500 instead of the contract-specified 503). Null peer (NullInsightsAi) is
         // registered in AddNullObjectsForCompoundOff. Scoped to match transitive lifetime.
         services.AddScoped<IInsightsAi, InsightsOrchestrator>();
+
+        // Task 032a (spaarkeai-mcp-bff-api-r2, FR-10): the caller-scoped read of a record's persisted topic value behind
+        // IInsightsAi.ReadRecordTopicAsCallerAsync. Concrete, no interface (ADR-010); consumed only by InsightsOrchestrator (above), so it
+        // sits behind the same compound-AI-ON gate and needs no Null peer (NullInsightsAi covers the OFF path). Its dependencies are
+        // IDataverseUserClient and CallerRecordAccessProbe (unconditional) and TopicRegistryTtlLookup (AddInsightsCache, same gate).
+        services.AddScoped<RecordTopicReader>();
     }
 
 

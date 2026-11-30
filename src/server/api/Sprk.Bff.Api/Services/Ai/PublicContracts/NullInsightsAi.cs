@@ -98,6 +98,16 @@ public sealed class NullInsightsAi : IInsightsAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
+        HttpContext http,
+        string topicName,
+        Guid recordId,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ReadRecordTopicAsCallerAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

@@ -306,6 +306,7 @@ public sealed class McpHostContractTests
                 "spaarke_run_playbook", // r2 task 030
                 "spaarke_get_playbook_run_results", // r2 task 037b (app-only)
                 "spaarke_get_matter_finance", // r2 task 033
+                "spaarke_get_matter_summary", // r2 task 032a
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 
