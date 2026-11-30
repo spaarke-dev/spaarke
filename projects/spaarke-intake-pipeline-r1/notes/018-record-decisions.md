@@ -111,4 +111,4 @@ A save that is refused before the dialog opens can show two messages: the platfo
 
 - **Theme and record-modal review (2026-11-30): approved at `1ab325587f`.** The hideTitle pass-through and the Back row match ADR-050's rule for an embedded wizard under platform chrome; nothing conflicts with the modal-selection direction. Still open: the light platform title bar in dark mode (accepted D1 limit), and 60% x 70% vs createForm, which waits for the dev ui-test.
 - **Merge coordination:** the Theme session's task 050 guard (`work/spaarke-mda-darkmode-theme-r3`) has a baseline line `wizard-hide-title|...DecisionItemWizard.tsx` in `scripts/quality/theme-guards.baseline.txt`. This change makes that line stale, and the ratchet fails on a stale entry. Whichever PR merges to master second deletes that one line in the same PR.
-- **ontology-r1:** re-check of `65245cdb1a..1ab325587f` requested; pending.
+- **ontology-r1 (2026-11-30): PASS** on `2636bade13` + `65245cdb1a..1ab325587f` (F2 and all four conditions hold). Known limit K4: `contentHeader` renders outside the shell, so it is for embedded hosts only; the prop doc now says so.

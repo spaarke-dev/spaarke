@@ -185,7 +185,8 @@ export interface DecisionItemWizardProps {
   /**
    * Optional seam: content drawn above the shell, in the host's own layout (for a host that hid the title bar and needs a way back). It
    * is given the title the title bar would show (`title`, the one value the shell is given) and the wizard's close (`requestClose`, the
-   * same path as the title bar's Close: the host's discard check runs first). Absent: nothing is drawn, as before.
+   * same path as the title bar's Close: the host's discard check runs first). Absent: nothing is drawn, as before. For an `embedded` host
+   * only: it is drawn outside the shell, so under a modal host it would sit outside the dialog frame.
    */
   contentHeader?: (context: DecisionContentHeaderContext) => React.ReactNode;
 }
