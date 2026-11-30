@@ -3,6 +3,9 @@
 > Status: **proposal, not adopted.** Written 2026-11-28 from WP-2, WP-5 and WP-6 and the W4/W5/W6 comparison.
 > It answers surfaces synthesis §6 decision 2 ("Word edition now or after WP-6?"): WP-6 passed, so here it is.
 > Adopting it would withdraw component protocol rule 4.2 for Word (see §6). Nothing here is built yet.
+> **2026-11-30:** copilot-platform-coordination reviewed this against Microsoft Copilot for legal and recommends a
+> narrower alternative: check-and-apply only, explicitly invoked, with Microsoft's review kept first. See §8. Both
+> are open owner decisions. Neither is approved.
 
 ## 1. The question
 
@@ -121,3 +124,55 @@ content model"), so the rating rules can't drift between editions. The applier i
 1. Adopt the Word edition direction (withdraw rule 4.2 for Word)? Or keep Microsoft Legal + playbook in Word?
 2. If yes: run WP-8 to WP-10 and AD-1 after WP-7, then build `nda-review-word` first.
 3. The app-id scheme in §6 (Cowork id kept; admin id derived).
+4. Full Word review (§4) or the check-and-apply alternative (§8)?
+
+## 8. Alternative: check-and-apply only (copilot-platform-coordination review, 2026-11-30)
+
+Source: `projects/copilot-platform-coordination/notes/word-edition-microsoft-alignment.md` on
+`work/copilot-platform-coordination`, written for the owner's rule that Spaarke is additive and doesn't conflict with
+what Microsoft has built. Their Microsoft facts were checked on 2026-11-30 and have not been re-tested here.
+
+**Facts it adds to §2:**
+- **Microsoft Copilot for legal's Word plugin is on by default** in Word desktop (Windows), with general availability
+  rolling out from mid-October to mid-December 2026 (MC1509799). It invokes itself when Copilot detects a legal
+  document.
+- It does three things:
+  - **Review contract** against a .docx playbook. Topic IDs and compromise positions are lost on import, and there
+    is no playbook API, MCP route or organisation library.
+  - **Edit contract**, as tracked changes.
+  - **Draft new contract**.
+- Microsoft documents no rule for which skill runs in Word when two can do the same job.
+- Microsoft says the plugin brings "partner-built plugins directly into Word", but it has published no partner
+  mechanism.
+
+**Its finding:** as written, §4 is **not additive**. `nda-review-word` does Microsoft's job, in the same app, and is
+triggered by the same requests. The result could be two redlines on one document. It is additive only where
+Microsoft doesn't reach:
+- governed positions;
+- structural safety;
+- playbook fidelity (a clause at a fallback passes);
+- traceable comments.
+
+**Its recommendation:**
+1. **Microsoft first.** Microsoft's review stays the default in Word, so rule 4.2 stands. Spaarke supplies the
+   playbook as a generated, versioned .docx (our tested Word tier).
+2. **A different job, not a rival review.** The Spaarke Word skill would:
+   - **check** a redline, Microsoft's or a person's, against the Spaarke playbook;
+   - **apply** an *approved* plan with the §4.3 applier.
+
+   It would be named for that job (for example `spaarke-nda-redline-check`), run only when explicitly invoked (`/` or
+   a chip), and have a description that doesn't match "review this contract".
+3. **WP-10 extended before any build:** run it with Microsoft's Legal plugin on and off, give both the same prompts,
+   and record which skill runs and whether one document can end up with two redlines. If routing can't be kept
+   clean, don't ship a Word skill.
+4. If Microsoft publishes a partner route or a playbook API, move Spaarke's positions there and re-check whether the
+   skill is still needed.
+5. Decide this with specialist-legal-agents-r1 D-A13: Microsoft-first, plus a "verification and structure-safe apply"
+   exception.
+
+**What changes here if the owner picks §8:**
+- The §4.3 applier and tests WP-7, WP-8 and AD-1 are unchanged.
+- §4.2's flow loses step 2: the review is Microsoft's or a person's, and our skill checks it.
+- WP-9 becomes "check a Microsoft redline, then apply the approved fixes".
+- WP-10 gains the Legal on/off runs.
+- Rule 4.2 is not withdrawn. It gains the one exception.

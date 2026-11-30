@@ -1,6 +1,6 @@
 # Current Task State - spaarke-legal-ai-accelerator-r1 (tiered package: individual base/advanced)
 
-> **Last Updated**: 2026-11-27 (WP-6 upload settled; Claude Desktop session `acclerator-r1`)
+> **Last Updated**: 2026-11-30 (v0.8 uploaded; coordination review + guard; Claude Desktop session `acclerator-r1`)
 > **Branch**: `work/spaarke-legal-ai-accelerator-r1` · **Worktree**: `C:\code_files\spaarke-wt-spaarke-legal-ai-accelerator-r1` · **PR**: #2528 (draft, unmerged)
 > Earlier checkpoints verbatim: `notes/handoff-history/2026-11.md` (the pre-rewrite file of 2026-11-27 is appended there). Narrative: `git log`.
 > This worktree's memory (`~/.claude/projects/c--code-files-spaarke-wt-spaarke-legal-ai-accelerator-r1/memory/`) is NOT auto-loaded; read it at start.
@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | **Active** | WP-6 DONE 2026-11-27: all five runs passed, hash-exact (`results.md`, "WP-6 runs"). New finding: Word's Copilot has two code runners (Office.js via sub-agent; HTML `(doc) => {}` with a Copilot-written shim); error channel proven on the HTML runner only. Probe still installed (P1b, app id `9248c601-…`) |
-| **Next action** | WP-7 built (probe v0.8, PR #3266 `c4d65a8696`; steps in `tier-test-script.md` WP-7, `cdb4ff8f52`), zips sent, coordination told before upload. Owner: update P1b in the admin center with `v0.8 no script new id.zip` (or remove + upload `v0.8 no script id admin-test-2.zip`, id `15c2936d-…` → P1c), then runs 7a–7d. Then: tell coordination which route landed; record results in `results.md` |
+| **Next action** | WP-7: owner uploaded v0.8 on 2026-11-29 as an **update of P1b** (same id `9248c601-…`; admin-test-2 not used, no P1c; coordination told). Owner runs 7a–7d about 45 min after upload, once `spaarke-word-probe-office-error` shows (checklist in `tier-test-script.md` WP-7). Then: record results in `results.md`; send findings to specialist-legal-agents-r1 |
 | **Uncommitted** | None (except the owner's untracked `notes/copilot v claude nda comparison/` — never commit it) |
 
 ### Admin-upload finding (2026-11-27, settled)
@@ -31,14 +31,15 @@
 
 ## Open owner questions
 1. WP-7 upload route + runs (above).
-2. **Word edition proposal** `notes/word-edition-design.md` (2026-11-28): adopt (withdraw protocol rule 4.2 for Word)? Then WP-8–WP-10 + AD-1 (admin center with a Python skill on a new id), app-id scheme (Cowork id kept, admin id derived). design.md §2.4.7/§2.4.8, protocol and synthesis now carry the WP facts, decisions marked "under review".
+2. **Word edition proposal** `notes/word-edition-design.md` (2026-11-28): adopt the full Word review (§4, withdraw rule 4.2) or coordination's 2026-11-30 alternative (§8: check-and-apply only, explicitly invoked, Microsoft's on-by-default Legal review first, WP-10 run with Legal on/off before any build)? Decide with specialist D-A13. Then WP-8–WP-10 + AD-1 (admin center with a Python skill on a new id), app-id scheme (Cowork id kept, admin id derived). design.md §2.4.7/§2.4.8, protocol and synthesis now carry the WP facts, decisions marked "under review".
 3. Surfaces synthesis §6 decisions (decision 2 now = adopt the proposal).
 3. Gap 2 (#3257): matter email via `spaarke_compose_email` — not started.
 4. User guide draft `notes/user-guide-draft.md` — owner review + 6 open items; then wire into `package_docs.py` via its own PR to master.
 5. Older: design.md body to four tiers; team/IT tier scripts; gaps #35, #27/#29; backlog X9, X12–X14.
 
 ## Related sessions
-- **copilot-platform-coordination**: send a row BEFORE any tenant upload; tell it on every probe upload/removal (row P1; v0.4 removed, v0.5/v0.6 refused, v0.7 planned).
+- **copilot-platform-coordination**: send a row BEFORE any tenant upload (the guard below checks the id is in the register); tell it on every probe upload/removal (row P1: v0.4 removed, v0.5/v0.6 refused, v0.7 = P1b, v0.8 = update of P1b 2026-11-29).
+  - **Registration guard (owner-approved 2026-11-30, dev tenant):** a coordination PR to master adds `scripts/quality/check-copilot-packages.py` (not merged as of 2026-11-30). After it merges: `build_accelerator.py` and `build_word_probe.py` run it with `--package <zip>` on every package they build; add `--product` only for a production package (without it, the zip name must contain test/probe/spike). `src/accelerators` change → its own PR to master.
 - **specialist-legal-agents-r1** (standing request, 2026-11-28): send it each finding on Copilot Chat agents, Cowork skills/plugins, Word, the Spaarke MCP connector or NDA review as we record it (one line + where written). It sends us its results in our area (G6 coexistence, task 024). Its D-A13 (Microsoft-first markup) pairs with our Word edition decision.
 - **intake-pipeline-r1**: messages us before changing the closed refusal code set; we message it before changing the engine CLI contract.
 - **mcp-r1 / mcp-r2** (`spaarkeai-mcp-bff-api-*`), **specialist-legal-agents-r1**, **accelerator-claude-r2**, **ontology-r1**, **provisioning-r1**: read-only from here.

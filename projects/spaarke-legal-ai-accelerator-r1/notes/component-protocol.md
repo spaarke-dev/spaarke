@@ -147,7 +147,15 @@ This is the "skills-only plugin plus code-only plugin" idea in a form the platfo
   - The NDA accelerator needs no matter data.
   - A connector is new BFF surface: CLAUDE.md §10 hygiene, an auth and security review, ADR-028.
   - It should follow the Word skills question, not precede it.
-- **Reuse first:** the tenant already has "Spaarke AI" and "Spaarke Dataverse MCP" agents (✅ Chat › Added). The v2 connector should extend those, not start new.
+- **Reuse first:** extend the **Spaarke MCP server** (the BFF route `/mcp/legal-operations`, reached through the
+  "Spaarke MCP" connector, on behalf of the user). It now exists on the dev tenant, and our `spaarke-decisions` probe
+  called it from Word (2026-11-26). Don't start a new connector, and don't build on Microsoft's Dataverse connection.
+  - *Corrected 2026-11-30:* this line used to say "extend the 'Spaarke AI' and 'Spaarke Dataverse MCP' agents".
+    "Spaarke AI" has been deleted. "Spaarke Dataverse MCP" (D5) is a Copilot Studio agent, built by hand on
+    Microsoft's Dataverse connection, that bypasses the BFF's write-path rules. It is not a product path, and the
+    owner is being asked whether to delete it. Source: copilot-platform-coordination,
+    `projects/copilot-platform-coordination/notes/dataverse-access-paths.md` on `work/copilot-platform-coordination`
+    (proposed rule 1: Copilot reaches Spaarke only through the Spaarke MCP server; awaiting owner decision).
 
 ## 8. Open questions and the tests that close them
 
