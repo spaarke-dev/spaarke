@@ -885,7 +885,7 @@ URLs to BFF hosts and defaults to the deleted `spe-api-dev-67e2xz`. The non-ship
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed by PR #3385 (pending merge; no L2 Worker deploy yet) |
+| **Status** | Done: PR #3385 merged 2026-11-30 (277e557cb4); issue #3379 closed. No L2 Worker deploy yet: a stamp run past H12b after that deploy quarantines at H13 unless the worklist row exists (K3) |
 | **Urgency** | now |
 | **Filed** | 2026-11-30 |
 | **Source** | ACME Console check as persona Jane Smith (W6), 2026-11-30: Worklist showed "The worklist could not be read"; ACME BFF log: "Signal read: the worklist configuration row 00000000-0000-4000-8000-000000005010 is missing or inactive" |
