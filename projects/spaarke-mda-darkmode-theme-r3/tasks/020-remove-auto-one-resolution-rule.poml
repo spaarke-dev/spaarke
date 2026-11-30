@@ -44,7 +44,7 @@
     <constraint source="ADR-021">No file changed here consults `prefers-color-scheme`, the navbar colour, the URL `flags`/`theme` parameters or `context.fluentDesignLanguage` to decide the theme.</constraint>
     <constraint source="ADR-012">Every `themeStorage.ts` export keeps its name and parameter list except the two deleted detectors; `getEffectiveDarkMode`, `resolveThemeWithUserPreference` and `setupThemeListener` keep their (now unused) `context` parameter so PCF callers compile unchanged.</constraint>
     <constraint source="project">`ThemePreference` narrows to `'light' | 'dark'`; no migration code, no rewriting of stored values on read (assumption 1).</constraint>
-    <constraint source="ADR-006">In `sprk_ThemeMenu.js` change only the Auto handling; `setTheme('auto')` from a not-yet-replaced ribbon button stores `light`. The URL routine is task 022's, persist-before-reload task 021's.</constraint>
+    <constraint source="ADR-006">This task's PR also carries task 024 (ADR-006 revision 2.2, the theme-menu allowance); do not merge it without those files. In `sprk_ThemeMenu.js` change only the Auto handling; `setTheme('auto')` from a not-yet-replaced ribbon button stores `light`. The URL routine is task 022's, persist-before-reload task 021's.</constraint>
     <constraint source="project">The SpaarkeMaster mirror equals the source in the same change (`tests/Spaarke.ArchTests/WebResourceMirrorParityGuardTests.cs`; no baseline entry).</constraint>
   </constraints>
 

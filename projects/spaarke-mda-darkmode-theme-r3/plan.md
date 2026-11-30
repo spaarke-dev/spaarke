@@ -117,7 +117,8 @@ Wrap-up: 090
 - Phase 1 and Phase 2 can start at once; they touch different files.
 - Phase 3's PCF work (`usePcfTheme`) needs Phase 2's resolution rule.
 - Phase 4 ribbon (FR-18) needs spike B (FR-04) and the FR-02 export.
-- Phase 6 needs spike A (FR-03) and the Phase 1 header fixes. The ADR-006 amendment merges with FR-20.
+- Phase 2 opens with ADR-006 revision 2.2 (theme-menu allowance, task 024), which merges in task 020's PR.
+- Phase 6 needs spike A (FR-03) and the Phase 1 header fixes. ADR-006 revision 2.3 (form host) merges with FR-20.
 - Phase 5 guards need Phases 1–3 done, so their baselines are small.
 
 **High-risk items**:
@@ -146,6 +147,7 @@ Wrap-up: 090
 
 ### Phase 2: Theme module
 **Deliverables**:
+- [ ] ADR-006 revision 2.2: the named `sprk_ThemeMenu.js` allowance, concise and full, merged in task 020's PR (FR-23, ADR Tensions row 2)
 - [ ] `ThemePreference = 'light' | 'dark'`; Auto gone from all UI (FR-09)
 - [ ] One resolution rule (FR-10)
 - [ ] `useTheme({ webApi, userId })` sync, wired in the Console and LegalWorkspace; ribbon persists before reload (FR-11)
@@ -175,7 +177,7 @@ Wrap-up: 090
 **Deliverables**:
 - [ ] Form-level host mounting `InAppWizardHost` (FR-20)
 - [ ] Ribbon scripts and VisualHost "+" route in-app, with a `navigateTo` fallback (FR-20)
-- [ ] ADR-006 amendment, concise and full (FR-23, ADR Tensions)
+- [ ] ADR-006 revision 2.3 (form host), concise and full (FR-23, ADR Tensions row 1)
 - [ ] Home-grid "New" decision recorded and implemented (FR-21)
 - [ ] Fluent pin, only if FR-01 shows drift (FR-22)
 

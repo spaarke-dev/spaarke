@@ -50,7 +50,7 @@
     <constraint source="FR-23">Applies to the two pattern files: they link to theme-consistency.md for the rules and keep only how-to code; any sentence that contradicts the constraint is removed, not reworded into a second rule.</constraint>
     <constraint source="ADR-021">Applies to both ADR-021 copies: only the theme table changes (D4 stock Fluent: Light `webLightTheme`, Dark `webDarkTheme`); no other ADR text is changed in this task.</constraint>
     <constraint source="FR-23">Applies to ui-dialog-shell-architecture.md: it marks `flags=themeOption%3Ddarkmode` as undocumented and unsupported (best effort, MDA dark mode unsupported) and replaces the per-entity ribbon prose with the FR-18 procedure (ThemeSwitch/ and its dry run, -Apply, -Verify).</constraint>
-    <constraint source="project">Applies to scope: ADR-006 files and `.claude/patterns/ui/record-modal-selection.md` are task 062's; do not edit them here.</constraint>
+    <constraint source="project">Applies to scope: ADR-006 files are tasks 024's and 062's, and `.claude/patterns/ui/record-modal-selection.md` is task 062's; do not edit them here.</constraint>
     <constraint source="project">Applies to all text: no person names; state rules, not weaknesses (public repo).</constraint>
   </constraints>
 
@@ -116,7 +116,7 @@
     <criterion testable="true">Negative: ADR-006 files and record-modal-selection.md are unchanged by this task.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-23 (all but the ADR-006 amendment, which is task 062), Success Criterion 9 (partial). If task 050 has not merged yet, cite the guard rule ids from its POML and confirm them before the PR.</notes>
+  <notes>Spec FR-23 (all but the ADR-006 revisions, which are tasks 024 and 062), Success Criterion 9 (partial). If task 050 has not merged yet, cite the guard rule ids from its POML and confirm them before the PR.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

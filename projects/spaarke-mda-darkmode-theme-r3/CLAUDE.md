@@ -36,13 +36,13 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - PCFs: platform React 16/17, no bundled React, under 5 MB, and shared-library imports through `dist/` or `pcf-safe` only (NFR-04, ADR-022).
 - MUST NOT inject CSS into, or manipulate, platform dialog chrome (ADR-050).
 - Every code page and PCF that bundles a changed shared component is rebuilt. The list comes from the import graph at the time of the change (NFR-07).
-- Phase 6 (FR-20, FR-21, the ADR-006 amendment) starts only after spike A's note (FR-03) records a pass.
+- Phase 6 (FR-20, FR-21, ADR-006 revision 2.3) starts only after spike A's note (FR-03) records a pass.
 - Deferred work and newly found issues: `/project-defer-issue-tracking` writes `notes/defer-issues.md` AND a GitHub issue, never one without the other.
 
 ADR tensions approved for this project (root CLAUDE.md §6.5):
 - ADR-006, Path B: a form-level host mounts `InAppWizardHost`; ribbon scripts hand launches to it and fall back to `navigateTo`. Spec ADR Tensions row 1.
 - ADR-006, Path B: a named allowance for `sprk_ThemeMenu.js` to save the preference and reload the shell. Spec ADR Tensions row 2.
-- One amendment covers both rows. It is drafted after spike A and merges with FR-20's code.
+- Two revisions (owner, 2026-11-29, `notes/decisions.md#adr-006`): 2.2, the theme-menu allowance, is task 024 and merges in task 020's PR; 2.3, the form host, is task 062 and merges with task 061 after spike A. No PR that changes `sprk_ThemeMenu.js` behaviour merges before 2.2.
 
 ## 3. Owner directives and standing decisions
 

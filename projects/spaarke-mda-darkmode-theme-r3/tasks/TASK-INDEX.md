@@ -1,7 +1,7 @@
 # Task Index — spaarke-mda-darkmode-theme-r3
 
 > **Created**: 2026-11-29 by `task-create` (via `/project-pipeline`)
-> **Total**: 31 tasks · Rigor: FULL 19 · STANDARD 11 · MINIMAL 1
+> **Total**: 32 tasks · Rigor: FULL 19 · STANDARD 12 · MINIMAL 1
 > Status tokens: `[open]` `[wip]` `[done]` `[escalated]` `[blocked]` `[cancelled]` `[deferred]` (task-create Step 5). After any status write run `pwsh scripts/check-task-status-drift.ps1`.
 
 ## Tasks
@@ -20,6 +20,7 @@
 | 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | 🔲 [open] | 020, 011 | Group C | opus / high |
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | 🔲 [open] | 021 | serial | sonnet / xhigh |
 | 023 | Theme module robustness (FR-13) | 2 Theme module | 🔲 [open] | 022 | serial | sonnet / high |
+| 024 | ADR-006 revision 2.2: theme-menu allowance (ADR Tensions row 2, FR-23) | 2 Theme module | 🔲 [open] | none (same PR as 020) | main (.claude/) | opus / high |
 | 030 | DocumentUploadWizard on the shared bootstrap (FR-14) | 3 Bypassing surfaces | 🔲 [open] | 012, 020 | Group C | sonnet / high |
 | 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | 🔲 [open] | 013, 020 | Group C | sonnet / high |
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | 🔲 [open] | 011, 013, 020 | Group C | opus / high |
@@ -34,7 +35,7 @@
 | 052 | r2 status correction (FR-25) | 5 Guards and rules | 🔲 [open] | none | Group B | sonnet / medium |
 | 060 | Form-level wizard host (FR-20) | 6 Record launches | 🔲 [open] | 003 (pass), 010, 012 | Group D | opus / high |
 | 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | 🔲 [open] | 060, 030, 033 | serial | opus / high |
-| 062 | ADR-006 amendment (ADR Tensions, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
+| 062 | ADR-006 revision 2.3: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | 🔲 [open] | 003 | main (owner decision) | sonnet / high |
 | 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🔲 [open] | 001 | Group D | sonnet / high |
 | 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | 🔲 [open] | 060–064 | main (owner go) | sonnet / high |
@@ -47,6 +48,7 @@ Concurrency cap: 6 agents per wave.
 - **Wave 1** (parallel, 6 agents): 001, 002, 010, 011, 012, 013. Goal-eligible: NO. 001 and 002 are dev-read evidence tasks with no transcript-visible end state.
 - **Wave 2** (parallel, 3 agents): 020, 033, 052. Prerequisite: 011 for 020, because both edit `themeStorage.ts`. 033 and 052 have none. Goal-eligible: YES. Condition: the UIC `npm test` and `npm run build` exit 0, the VisualHost `npm run build:prod` exits 0, and TASK-INDEX.md shows 020, 033 and 052 as `[done]`.
 - **Main session, owner present**: 003 (spike A) any time; 004 after 002.
+- **Main session, with Wave 2**: 024 (ADR-006 revision 2.2). Its files go in task 020's PR; that PR does not merge without them.
 - **Wave 3** (parallel, 4 agents): 021, 030, 031, 032. Prerequisites: 020, 011, 012, 013. Goal-eligible: NO. 021 is a SpaarkeAi hot path, and the wave spans 8 PCF consumers.
 - **Serial chain**: 022, then 023, then 042. They share `themeStorage.ts`, `useTheme.ts` and `App.tsx`. Goal-eligible: NO (1–2 task waves).
 - **After 004**: 040, then 041 (main, owner go).
@@ -79,9 +81,14 @@ Sub-agents cannot write to `.claude/`, so the main session does these:
 - after 032, update CAPABILITY-INDEX row 26 to name `usePcfTheme`, using the row text recorded in 032's notes;
 - after 060, add the in-app host row (part of 062).
 
+## ADR-006 timing (owner, 2026-11-29: split)
+
+- Revision 2.2, the `sprk_ThemeMenu.js` allowance, is task 024. It merges in task 020's PR, before 021 and 022 change the script further.
+- Revision 2.3, the form host, is task 062. It merges with 061 after spike A, and is cancelled if spike A fails.
+
 ## Open owner question (2026-11-29)
 
-The `sprk_ThemeMenu.js` allowance (ADR Tensions row 2) must merge before or with the first code that changes that script's save and reload logic (020, 021 and 022). 062 is gated on spike A, so as written it lands after them, and it never lands if spike A fails. 062 is not changed until the owner chooses.
+The theme menu also swaps the app header logo by changing header DOM (`updateLogo`/`initLogo`). Revision 2.2 does not cover it. The owner decides, before task 020's PR merges: keep it as a named exception, remove it, or use the app theme's logo setting (spec Unresolved Questions).
 
 ## High-Risk Items
 

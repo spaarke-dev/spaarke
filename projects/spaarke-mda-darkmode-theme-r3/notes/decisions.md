@@ -18,11 +18,13 @@ No brand palette. ADR-021's theme table is updated to match.
 This is a separate project in its own worktree from master, aligned with r1 and r2 (alignment table in `design.md`).
 
 ## 2026-11-29 — ADR-006 amendment, Path B {#adr-006}
-There are two tensions, and one amendment covers both:
+There are two tensions, each resolved by amending ADR-006:
 1. a form-level host that mounts the shared `InAppWizardHost`, which ribbon scripts call, with a `navigateTo` fallback;
 2. a named allowance for `sprk_ThemeMenu.js` to save the preference and reload the shell.
 
-The amendment text is drafted after spike A and merges with FR-20's code.
+**Timing (owner, 2026-11-29): split.** They land as two revisions, because tasks 020–022 change `sprk_ThemeMenu.js` long before spike A's verdict:
+- revision 2.2 (allowance 2) is task 024. It merges in the same PR as task 020, the first change to that script's behaviour.
+- revision 2.3 (allowance 1) is task 062. It is drafted after spike A passes and merges with task 061. If spike A fails, 2.3 is never written and 2.2 stands alone.
 
 ## 2026-11-29 — Phase 6 scope {#phase-6}
 Spike and rollout both happen in r3. Home-grid "New" behaviour is decided after spike A.
