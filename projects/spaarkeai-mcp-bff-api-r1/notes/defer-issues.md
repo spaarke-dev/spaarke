@@ -128,7 +128,7 @@ Log only the failure code and correlation id (or remove the April-era diagnostic
 
 | Field | Value |
 |---|---|
-| **Status** | In progress: ENFORCED on dev 2026-11-30. Open until mcp-r2's conformance and route-guard change merges (see "Progress 2026-11-30" below). |
+| **Status** | Done 2026-11-30: enforced on dev (Mode=Enforce, host list set) and guarded in code by PR #3410 (mcp-r2), merged `f62aa62247`; #2835 closed. |
 | **Urgency** | now |
 | **Filed** | 2026-11-14 |
 | **Source** | Task 025 conformance run (`--spec-version 2026-07-28 --suite all`) and its adversarial review |
@@ -169,6 +169,7 @@ Owner decision first (validate on `/mcp/*`, against which allow-list). Copilot a
    - (a) the conformance host runs Enforce with `127.0.0.1`/`localhost` allowed, and the baseline entry `dns-rebinding-protection:localhost-host-rebinding-rejected` is removed;
    - (b) `RouteAuthorizationGuardTests.Mcp.cs` requires `.RequireMcpOriginCheck()` on every `MapMcp`, with must-fire and must-not-fire controls.
    - mcp-r2 accepted both 2026-11-30: one PR to master from branch `fix/iss-2835-enforce-guards`. **mcp-r1 closes #2835 when that PR merges.**
+   - **Merged 2026-11-30: PR #3410 as `f62aa62247`** (owner go "Yes, merge when green"). The conformance host runs Enforce, the baseline entry is gone, and the route guard fails any `MapMcp` without `.RequireMcpOriginCheck()`. #2835 closed.
 7. **Customer environments.** No infrastructure code sets any `Mcp__*` setting today; customer stamps are out of v1 scope. The rule, Enforce plus the host list wherever `Mcp__Enabled` is true, is recorded as a MUST in the architecture doc and as a prerequisite in the runbook, so a stamp that turns MCP on picks it up there.
 
 ---

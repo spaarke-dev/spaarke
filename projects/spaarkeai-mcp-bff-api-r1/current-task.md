@@ -1,6 +1,6 @@
 # Current Task State - spaarkeai-mcp-bff-api-r1
 
-> **Last Updated**: 2026-11-30 15:30Z (checkpoint; rewritten as current state)
+> **Last Updated**: 2026-11-30 17:00Z (#3410 merged, #2835 closed; starting 090)
 > **History**: The verbatim pre-rewrite copy is `notes/handoff-history/2026-11-30-pre-rewrite.md` (deploy chain, ISS-010 parts C/D1/E, waves 6–8, the 2026-11-26 checklist). Older history is in `notes/handoff-history/2026-11-24-pre-042.md`, commit messages and `notes/wave{6,7,8}-review.md`.
 
 ---
@@ -9,12 +9,9 @@
 
 **Session:** `mcp-r1` (Claude Desktop). **Worktree:** `C:\code_files\spaarke-wt-spaarkeai-mcp-bff-api-r1`. **Branch:** `work/spaarkeai-mcp-bff-api-r1` (clean, pushed; master merged in at `a19d24ae44`). There are no other worktrees of ours.
 
-**Dev BFF now:** `fe9df633b4`, deployed by uac-r2 on the owner's go and live ~14:35Z 2026-11-30. Its 30-minute gate passed at 15:10Z. MCP is on (`Mcp__Enabled=true`). Rollback: `7efc3135dc`.
+**Dev BFF now:** `e3f9a78279`, deployed by uac-r2 on the owner's go, live 16:42Z 2026-11-30 (gate ~17:12Z). MCP is on; the Origin check stays Enforce. Previous: `fe9df633b4`.
 
-**Next action:** wait for mcp-r2's PR number (branch `fix/iss-2835-enforce-guards`, "Refs #2835"). Then:
-1. Review it.
-2. When it merges, close #2835 and mark ISS-007 Done in `notes/defer-issues.md`.
-3. Change the "pending" wording in the mcp-tool-handler skill row (`.claude/skills/mcp-tool-handler/SKILL.md`, the "Host/Origin check on every route" row) to name the guard test. This is a main-session edit (`.claude/`), and it needs a PR.
+**Next action:** task 090 wrap-up (owner 2026-11-30: "move forward with 090"). The skill-row PR (route guard named) is open from this branch, to merge when green on the owner's "yes push and merge".
 
 ## Done 2026-11-29 / 30
 
@@ -26,7 +23,7 @@
   - Chat and Cowork return 200. The only 403s were uac-r2's probes.
   - The owner's position (typed in uac-r2's session): keep Enforce unless it causes trouble. Rollback: delete `Mcp__OriginCheck__Mode`.
   - Docs **PR #3403 MERGED `c6687fd4b6`**, on the owner's "Yes, merge when green": architecture doc, runbook, HOW-TO area chain, skill rule.
-  - **Open, ACCEPTED by mcp-r2:** (a) the conformance host runs Enforce, and the baseline entry `dns-rebinding-protection:localhost-host-rebinding-rejected` is removed; (b) the route guard requires `.RequireMcpOriginCheck()` on every `MapMcp`.
+  - **DONE: PR #3410 (mcp-r2) merged `f62aa62247`.** The conformance host runs Enforce (baseline entry removed); the route guard requires `.RequireMcpOriginCheck()` on every `MapMcp`. **#2835 CLOSED.** The skill row now names the guard test.
 - **Owner item F is DONE.** S-1 ran 2026-11-24 and the owner deleted the spike plugin the same day (`notes/phase0-results.md`). It was wrongly still listed as open.
 - Worktrees `C:\wt3184e`, `C:\wt2835` and `C:\wt2835d` were removed with Remove-WorktreeSafe.
 - The merge conflict in `notes/iss-010-part-c-design.md` was resolved by keeping both sections.
