@@ -4,15 +4,39 @@
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_servicerequest.Assign.Hide" Location="Mscrm.Form.sprk_servicerequest.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_servicerequest.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_servicerequest.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_servicerequest.Assign.Hide" Location="Mscrm.SubGrid.sprk_servicerequest.Assign" />
+    <!-- spaarke-intake-pipeline-r1 task 018 (FR-11): "Decisions" opens the Record Decisions dialog for this record. Invocation only: the script
+         (sprk_recorddecisions_launcher.js, Spaarke.RecordDecisions.open) calls navigateTo on the sprk_recorddecisions code page and refreshes the
+         form when it closes. The same button works on any other form; nothing here is specific to service requests. -->
+    <CustomAction Id="sprk.RecordDecisions.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="10">
+      <CommandUIDefinition>
+        <Button Id="sprk.RecordDecisions.Form.Button" Command="sprk.RecordDecisions.Form.Command" LabelText="Decisions" Alt="Decisions" ToolTipTitle="Decisions" ToolTipDescription="Decide this record's open decisions without leaving the form." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Approve_16.png" Image32by32="/_imgs/ribbon/Approve_32.png" ModernImage="Accept" />
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.RecordDecisions.Form.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.RecordDecisions.Form.Saved.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_recorddecisions_launcher.js" FunctionName="Spaarke.RecordDecisions.open">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.RecordDecisions.Form.Saved.EnableRule">
+        <FormStateRule State="Existing" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
   <LocLabels />
 </RibbonDiffXml>
