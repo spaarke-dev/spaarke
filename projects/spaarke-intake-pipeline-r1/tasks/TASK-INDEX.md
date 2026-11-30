@@ -31,7 +31,7 @@
 | 022 | Console "Submit as a request" + POST /api/intake/requests (FR-14) | 1 | 🔲 [open] | 013, 010 | P1-G | sonnet / high |
 | 023 | Run admin endpoints + DLQ re-drive (FR-15, §10.1 item 3; 2 review passes, notes `notes/023-run-admin.md`) | 1 | ✅ [done] | 013, 011 | P1-D | sonnet / high |
 | 024 | Run status API, internal + external (FR-16) | 1 | 🔲 [open] | 013 | P1-E | opus / high |
-| 025 | Claim as a server-described capability of Decide-lane Work Items: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim` with a per-core-table handler; retires the intake claim route and 019's client Claim seams (FR-11; owner 2026-11-30; uac-r2 pins + ontology-r1 conditions in `notes/claim-capability-design.md`) | 1 | 🔲 [open] | 017, 019 | P1-D (after 019) | opus / high |
+| 025 | Claim as a server-described capability of Decide-lane Work Items: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim` with a per-core-table handler; retires the intake claim route and 019's client Claim seams (FR-11; owner 2026-11-30; uac-r2 pins + ontology-r1 conditions in `notes/claim-capability-design.md`) | 1 | 🔄 built `4c70104bc6`; ontology-r1 + uac-r2 reviews before merge | 017, 019 | P1-D (after 019) | opus / high |
 | 029 | Phase 1 dev deploy + end-to-end (owner OK per live action) | 1 | 🔲 [open] | 010–024 | P1-H | opus / high |
 | 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔲 [open] | 029 | P2-A | opus / high |
 | 041 | Job B "Submit as request" proposal, suggest-only (FR-18) | 2 | 🔲 [open] | 029, 040 | P2-B | opus / high |
