@@ -68,6 +68,16 @@ internal static class WorklistRefresh
     /// </summary>
     internal static readonly TimeSpan JoinGrace = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// The lock one POST holds while it re-reads the state, starts (or joins) the run and stores its ask, so two clicks that read the
+    /// same state cannot both start a run (an atomic set-if-absent over <c>IScheduledJobLease</c>, Redis across instances). Not the job's
+    /// own lease: that one is held for the whole run and only keeps runs from overlapping.
+    /// </summary>
+    internal const string AdmissionLockId = "signal-reevaluation:worklist-refresh-admission";
+
+    /// <summary>How long the admission lock lives if its holder never releases it (a crash between acquire and release).</summary>
+    internal static readonly TimeSpan AdmissionLockDuration = TimeSpan.FromSeconds(30);
+
     /// <summary>How long the last ask is kept. Losing it only shows the state as idle.</summary>
     private static readonly TimeSpan RequestLifetime = TimeSpan.FromDays(1);
 

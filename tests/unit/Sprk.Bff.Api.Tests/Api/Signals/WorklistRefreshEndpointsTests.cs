@@ -3,9 +3,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Api.Signals;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Api.Admin;
 using Xunit;
@@ -305,6 +309,72 @@ public sealed class WorklistRefreshEndpointsTests : IClassFixture<AdminJobsTestF
         job.Runs.Should().Be(0);
     }
 
+    // ── Admission (one click at a time decides whether a run starts) ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Post_WhileAnotherClickIsBeingAdmitted_FollowsItAndStartsNothing()
+    {
+        using var client = _fixture.CreateNonAdminClient();
+        var job = await ResetAsync();
+        var lease = _fixture.Services.GetRequiredService<IScheduledJobLease>();
+        var other = await lease.TryAcquireAsync(
+            WorklistRefresh.AdmissionLockId, null, WorklistRefresh.AdmissionLockDuration, CancellationToken.None);
+        other.Status.Should().Be(ScheduledJobLeaseStatus.Granted);
+        try
+        {
+            var response = await client.PostAsync(Route, content: null);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            var status = await ReadAsync(response);
+            status.Started.Should().BeFalse();
+            status.State.Should().Be(WorklistRefresh.Running, "the click follows the run the admitted click starts");
+            job.Runs.Should().Be(0, "only the admitted click may start a run");
+            (await Cache.GetStringAsync(WorklistRefresh.RequestCacheKey)).Should().BeNull(
+                "a click that was not admitted stores no ask, so it cannot overwrite the admitted one");
+        }
+        finally
+        {
+            await lease.ReleaseAsync(WorklistRefresh.AdmissionLockId, other.Token!, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Post_StaleFirstReadAfterAnotherClickRanAFastPass_RechecksTheCooldownUnderTheLockAndStartsNothing()
+    {
+        // The race: this click read the state before another click stored its ask; that click's run then finished fast and released the
+        // job's lease. Only the re-read under the admission lock sees the other click's ask, so the cooldown still holds.
+        var job = await ResetAsync();
+        var now = DateTimeOffset.UtcNow;
+        await SeedAsync(
+            new WorklistRefresh.RefreshRequest(now.AddSeconds(-20), now.AddSeconds(-20), Guid.NewGuid()),
+            new WorklistRefresh.LastRun(now.AddSeconds(-10), Success: true));
+        var staleFirstRead = new StaleFirstReadCache(Cache);
+
+        var result = await InvokeStartAsync(staleFirstRead);
+
+        staleFirstRead.StaleReads.Should().Be(3, "the first snapshot read saw none of the three keys");
+        var ok = result.Should().BeOfType<Ok<WorklistRefreshStatus>>().Subject;
+        ok.Value!.Started.Should().BeFalse();
+        ok.Value.State.Should().Be(WorklistRefresh.Completed);
+        ok.Value.NextRefreshAvailableOn.Should().NotBeNull();
+        job.Runs.Should().Be(0, "a second full pass inside the cooldown is exactly what the re-read prevents");
+    }
+
+    [Fact]
+    public async Task Post_StaleFirstReadWithNoOtherAsk_StartsARun()
+    {
+        // Must-not-fire control for the re-read: with nothing stored, the admitted click starts the run.
+        var job = await ResetAsync();
+        var staleFirstRead = new StaleFirstReadCache(Cache);
+
+        var result = await InvokeStartAsync(staleFirstRead);
+
+        var accepted = result.Should().BeOfType<Accepted<WorklistRefreshStatus>>().Subject;
+        accepted.Value!.Started.Should().BeTrue();
+        (await job.FirstRun.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
+        job.Runs.Should().Be(1);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private IDistributedCache Cache => _fixture.Services.GetRequiredService<IDistributedCache>();
@@ -360,6 +430,45 @@ public sealed class WorklistRefreshEndpointsTests : IClassFixture<AdminJobsTestF
         var status = await response.Content.ReadFromJsonAsync<WorklistRefreshStatus>(Json);
         status.Should().NotBeNull();
         return status!;
+    }
+
+    /// <summary>Calls the POST handler directly with the BFF's own singletons and the given cache (the HTTP pipeline cannot interleave two clicks).</summary>
+    private Task<IResult> InvokeStartAsync(IDistributedCache cache) =>
+        SignalReadEndpoints.StartWorklistRefreshAsync(
+            new DefaultHttpContext(),
+            _fixture.Services.GetRequiredService<ScheduledJobHost>(),
+            _fixture.Services.GetRequiredService<ScheduledJobHostOptions>(),
+            _fixture.Services.GetRequiredService<IBackgroundJobStore>(),
+            cache,
+            _fixture.Services.GetRequiredService<IScheduledJobLease>(),
+            TimeProvider.System,
+            NullLogger<WorklistRefreshStatus>.Instance,
+            CancellationToken.None);
+
+    /// <summary>The real cache, except that its first three reads (the first snapshot) find nothing: a read taken before another click stored its ask.</summary>
+    private sealed class StaleFirstReadCache(IDistributedCache inner) : IDistributedCache
+    {
+        private int _reads;
+
+        public int StaleReads => Math.Min(Volatile.Read(ref _reads), 3);
+
+        public byte[]? Get(string key) => Interlocked.Increment(ref _reads) <= 3 ? null : inner.Get(key);
+
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) =>
+            Interlocked.Increment(ref _reads) <= 3 ? Task.FromResult<byte[]?>(null) : inner.GetAsync(key, token);
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => inner.Set(key, value, options);
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            inner.SetAsync(key, value, options, token);
+
+        public void Refresh(string key) => inner.Refresh(key);
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => inner.RefreshAsync(key, token);
+
+        public void Remove(string key) => inner.Remove(key);
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => inner.RemoveAsync(key, token);
     }
 
     /// <summary>Stands in for <see cref="SignalReevaluationJob"/> under its id: counts runs and holds each until released.</summary>

@@ -402,9 +402,9 @@ public partial class SignalReevaluationJobTests
     [Fact]
     public async Task Run_UnsuccessfulRun_RecordsItsFinishAsFailed_NotRetrying()
     {
-        var h = new Harness(writerClientId: "", hostOptions: new ScheduledJobHostOptions()).WithPathBPolicy().WithMatterHit(MatterId);
+        var h = new Harness(writerClientId: "").WithPathBPolicy().WithMatterHit(MatterId);
 
-        (await h.RunAsync()).Success.Should().BeFalse();
+        (await h.RunAsync(attempt: 1, maxAttempts: 3)).Success.Should().BeFalse();
 
         var last = await ReadLastRunAsync(h);
         last.Success.Should().BeFalse();
@@ -417,26 +417,26 @@ public partial class SignalReevaluationJobTests
     [InlineData(3, false)]
     public async Task Run_PolicyReadThrows_RecordsFailed_RetryingUntilTheLastAttempt(int attempt, bool retrying)
     {
-        var h = new Harness(hostOptions: new ScheduledJobHostOptions()).WithPathBPolicy();
+        var h = new Harness().WithPathBPolicy();
         h.Sysadmin.CorruptShortName(PolicyCode);
 
-        var act = () => h.RunAsync(attempt);
+        var act = () => h.RunAsync(attempt, maxAttempts: 3);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*could not read the enabled policies*");
         var last = await ReadLastRunAsync(h);
         last.Success.Should().BeFalse();
-        last.Retrying.Should().Be(retrying, "attempt {0} of the default 3-attempt retry policy", attempt);
+        last.Retrying.Should().Be(retrying, "attempt {0} of 3", attempt);
     }
 
     [Fact]
-    public async Task Run_PolicyReadThrows_WithoutHostOptions_TreatsTheAttemptAsTheLast()
+    public async Task Run_PolicyReadThrows_WithNoAttemptLimitInTheContext_TreatsTheAttemptAsTheLast()
     {
         var h = new Harness().WithPathBPolicy();
         h.Sysadmin.CorruptShortName(PolicyCode);
 
         await ((Func<Task>)(() => h.RunAsync(1))).Should().ThrowAsync<InvalidOperationException>();
 
-        (await ReadLastRunAsync(h)).Retrying.Should().BeFalse("no retry policy known: the attempt is final");
+        (await ReadLastRunAsync(h)).Retrying.Should().BeFalse("a context without a limit (MaxAttempts defaults to 1): the attempt is final");
     }
 
     [Fact]
@@ -2743,7 +2743,7 @@ public partial class SignalReevaluationJobTests
 
         private RollupRecorder? _rollup;
 
-        public Harness(DateTimeOffset? runAt = null, string? writerClientId = null, IDistributedCache? cache = null, ScheduledJobHostOptions? hostOptions = null)
+        public Harness(DateTimeOffset? runAt = null, string? writerClientId = null, IDistributedCache? cache = null)
         {
             Cache = cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
             Clock = new FakeTimeProvider(runAt ?? RunAt);
@@ -2790,13 +2790,13 @@ public partial class SignalReevaluationJobTests
                 Sysadmin,
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
                 Clock, Logger<DecisionRecordWriter>(), new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
-            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, scopes, Clock, Logger<SignalReevaluationJob>(), hostOptions);
+            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, scopes, Clock, Logger<SignalReevaluationJob>());
             Sysadmin.Stub(new Entity("sprk_matter", MatterId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
             Sysadmin.Stub(new Entity("sprk_project", ProjectId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
         }
 
-        public Task<JobRunResult> RunAsync(int attempt = 1) =>
-            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>(), attempt), default);
+        public Task<JobRunResult> RunAsync(int attempt = 1, int maxAttempts = 1) =>
+            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>(), attempt, maxAttempts), default);
 
         public SignalEvaluationPolicy PathBPolicy() =>
             new(PolicyId, PolicyCode, SignalWriter.LaneDecide, VersionId, Existence.ToString(), PathBBody, PathBTemplate);

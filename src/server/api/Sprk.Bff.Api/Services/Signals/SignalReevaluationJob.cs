@@ -80,11 +80,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SignalReevaluationJob> _logger;
-    private readonly ScheduledJobHostOptions? _hostOptions;
 
-    /// <param name="hostOptions">The scheduler host's options (a registered singleton, so DI fills it): its retry policy tells a failed
-    /// attempt the host will retry from the final one. Optional so a caller that builds the job directly keeps compiling; absent, every
-    /// attempt is treated as the last.</param>
     public SignalReevaluationJob(
         SignalEvaluator evaluator,
         SignalWriter writer,
@@ -95,10 +91,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         IDistributedCache cache,
         IServiceScopeFactory scopes,
         TimeProvider timeProvider,
-        ILogger<SignalReevaluationJob> logger,
-        ScheduledJobHostOptions? hostOptions = null)
+        ILogger<SignalReevaluationJob> logger)
     {
-        _hostOptions = hostOptions;
         _evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _suppression = suppression ?? throw new ArgumentNullException(nameof(suppression));
@@ -142,9 +136,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
-            // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last: the Console must not read a retried attempt as the outcome.
+            // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last (the host passes its limit in the context, so the job
+            // stays host-neutral, A1 rule 7): the Console must not read a retried attempt as the outcome.
             await RecordLastRunAsync(
-                success: false, retrying: context.Attempt < (_hostOptions?.RetryPolicy.MaxAttempts ?? 1), cancellationToken).ConfigureAwait(false);
+                success: false, retrying: context.Attempt < context.MaxAttempts, cancellationToken).ConfigureAwait(false);
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Signal re-evaluation could not read the enabled policies; nothing was evaluated this attempt (attempt={Attempt}).",
                 context.Attempt);

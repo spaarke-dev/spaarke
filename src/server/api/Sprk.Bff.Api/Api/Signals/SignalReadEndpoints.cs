@@ -98,7 +98,8 @@ public static class SignalReadEndpoints
 
     /// <summary>
     /// <c>POST /api/v1/signals/worklist/refresh</c>: the cooldown first (a run in progress or a check in the last 5 minutes is answered
-    /// with the current state and starts nothing), then the job's slot guard and enabled flag, then the job's own trigger and lease.
+    /// with the current state and starts nothing), then the job's slot guard and enabled flag, then the admission lock (the cooldown is
+    /// checked again under it), then the job's own trigger and lease.
     /// </summary>
     internal static async Task<IResult> StartWorklistRefreshAsync(
         HttpContext httpContext,
@@ -106,6 +107,7 @@ public static class SignalReadEndpoints
         ScheduledJobHostOptions hostOptions,
         IBackgroundJobStore store,
         IDistributedCache cache,
+        IScheduledJobLease admissionLock,
         TimeProvider timeProvider,
         ILogger<WorklistRefreshStatus> logger,
         CancellationToken ct)
@@ -126,23 +128,9 @@ public static class SignalReadEndpoints
         }
 
         var now = timeProvider.GetUtcNow();
-        var current = WorklistRefresh.Describe(snapshot, now);
-
-        // A run can end without a recorded finish (host restart, a lost lease, MaxRunDuration), which would leave the ask "running" for
-        // the whole RunningWindow. The job's lease is the source of truth: an ask older than the cooldown that still reads running goes on
-        // to the trigger, which starts a new run if none holds the lease, or joins the one that does (busy).
-        var staleRunning = current.State == WorklistRefresh.Running
-            && snapshot.Request is { } pending
-            && pending.RequestedOn + WorklistRefresh.Cooldown <= now;
-
-        if (current.State == WorklistRefresh.Running && !staleRunning)
+        if (CooldownAnswer(snapshot, now) is { } early)
         {
-            return Results.Accepted(value: current);
-        }
-
-        if (!staleRunning && current.NextRefreshAvailableOn is not null)
-        {
-            return Results.Ok(current);
+            return early;
         }
 
         if (!hostOptions.RunScheduledJobs || !await IsJobEnabledAsync(store, ct).ConfigureAwait(false))
@@ -154,68 +142,128 @@ public static class SignalReadEndpoints
                 extensions: new Dictionary<string, object?> { ["reasonCode"] = WorklistRefresh.UnavailableReasonCode });
         }
 
-        WorklistRefresh.RefreshRequest request;
-        var started = false;
-        Guid? runId = null;
+        // Admission is atomic. Two clicks can read the same snapshot before either stores its ask; the job's lease alone only keeps their
+        // runs from overlapping, so a fast run could end and a delayed click start a second full pass inside the cooldown. One click at a
+        // time is admitted under the admission lock (an atomic set-if-absent across instances), and it reads the state again under it:
+        // a click admitted since the first read has stored its ask by then, and the cooldown holds.
+        ScheduledJobLeaseGrant admission;
         try
         {
-            var trigger = await host.TriggerNowAsync(WorklistRefresh.JobId, parameters: null, ct).ConfigureAwait(false);
-            started = true;
-            runId = trigger.RunId;
-            request = new WorklistRefresh.RefreshRequest(trigger.StartedAt, trigger.StartedAt, trigger.RunId);
-            logger.LogInformation(
-                "Worklist refresh started job '{JobId}' runId={RunId} for caller {CallerOid}", WorklistRefresh.JobId, trigger.RunId, caller);
-        }
-        catch (ScheduledJobBusyException)
-        {
-            // ADR-036 A1 rule 1: a run already holds the lease (the nightly tick, an admin run, or another instance's check). This ask
-            // joins it: the run that finishes next answers it.
-            request = new WorklistRefresh.RefreshRequest(now, now - WorklistRefresh.JoinGrace, RunId: null);
-            logger.LogInformation(
-                "Worklist refresh joined the run of job '{JobId}' already in progress for caller {CallerOid}", WorklistRefresh.JobId, caller);
+            admission = await admissionLock.TryAcquireAsync(
+                WorklistRefresh.AdmissionLockId, occurrenceUtc: null, WorklistRefresh.AdmissionLockDuration, ct).ConfigureAwait(false);
         }
         catch (ScheduledJobLeaseUnavailableException ex)
         {
             logger.LogError(ex, "Worklist refresh refused: the scheduler lease store is unavailable");
-            return Results.Problem(
-                title: "Scheduler Unavailable",
-                detail: "Work items cannot be checked right now. Try again shortly.",
-                statusCode: StatusCodes.Status503ServiceUnavailable);
-        }
-        catch (JobNotFoundException ex)
-        {
-            logger.LogError(ex, "Worklist refresh refused: job '{JobId}' is not registered", WorklistRefresh.JobId);
-            return Results.Problem(
-                title: "Refresh Unavailable",
-                detail: "Work items cannot be checked on demand here. They are checked by the nightly run.",
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                extensions: new Dictionary<string, object?> { ["reasonCode"] = WorklistRefresh.UnavailableReasonCode });
+            return SchedulerUnavailable();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
 
+        if (admission.Status != ScheduledJobLeaseStatus.Granted)
+        {
+            // Another click is being admitted right now: it starts the run (or joins the one in progress) and stores its ask. This click
+            // follows that run; it stores nothing, so it cannot overwrite the admitted ask.
+            var joining = new WorklistRefresh.RefreshRequest(now, now - WorklistRefresh.JoinGrace, RunId: null);
+            return Results.Accepted(value: WorklistRefresh.Describe(snapshot with { Request = joining }, now));
+        }
+
         try
         {
-            await WorklistRefresh.WriteRequestAsync(cache, request, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception first)
-        {
-            // The run is already started: one retry before giving up, since a transient store fault would otherwise lose the poll's view of it.
+            try
+            {
+                snapshot = await WorklistRefresh.ReadAsync(cache, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Worklist refresh refused: its run state could not be read");
+                return StateUnavailable();
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+            }
+
+            now = timeProvider.GetUtcNow();
+            if (CooldownAnswer(snapshot, now) is { } admittedElsewhere)
+            {
+                return admittedElsewhere;
+            }
+
+            WorklistRefresh.RefreshRequest request;
+            var started = false;
+            Guid? runId = null;
+            try
+            {
+                var trigger = await host.TriggerNowAsync(WorklistRefresh.JobId, parameters: null, ct).ConfigureAwait(false);
+                started = true;
+                runId = trigger.RunId;
+                request = new WorklistRefresh.RefreshRequest(trigger.StartedAt, trigger.StartedAt, trigger.RunId);
+                logger.LogInformation(
+                    "Worklist refresh started job '{JobId}' runId={RunId} for caller {CallerOid}", WorklistRefresh.JobId, trigger.RunId, caller);
+            }
+            catch (ScheduledJobBusyException)
+            {
+                // ADR-036 A1 rule 1: a run already holds the lease (the nightly tick, an admin run, or another instance's check). This ask
+                // joins it: the run that finishes next answers it.
+                request = new WorklistRefresh.RefreshRequest(now, now - WorklistRefresh.JoinGrace, RunId: null);
+                logger.LogInformation(
+                    "Worklist refresh joined the run of job '{JobId}' already in progress for caller {CallerOid}", WorklistRefresh.JobId, caller);
+            }
+            catch (ScheduledJobLeaseUnavailableException ex)
+            {
+                logger.LogError(ex, "Worklist refresh refused: the scheduler lease store is unavailable");
+                return SchedulerUnavailable();
+            }
+            catch (JobNotFoundException ex)
+            {
+                logger.LogError(ex, "Worklist refresh refused: job '{JobId}' is not registered", WorklistRefresh.JobId);
+                return Results.Problem(
+                    title: "Refresh Unavailable",
+                    detail: "Work items cannot be checked on demand here. They are checked by the nightly run.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    extensions: new Dictionary<string, object?> { ["reasonCode"] = WorklistRefresh.UnavailableReasonCode });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+            }
+
             try
             {
                 await WorklistRefresh.WriteRequestAsync(cache, request, CancellationToken.None).ConfigureAwait(false);
             }
+            catch (Exception first)
+            {
+                // The run is already started: one retry before giving up, since a transient store fault would otherwise lose the poll's view of it.
+                try
+                {
+                    await WorklistRefresh.WriteRequestAsync(cache, request, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // The run goes on regardless; only the poll's view of it is lost (it then reads the finish without this ask).
+                    logger.LogWarning(ex, "Worklist refresh: the ask could not be stored after a retry (first fault: {FirstFault}); the run continues", first.GetType().Name);
+                }
+            }
+
+            var answer = WorklistRefresh.Describe(snapshot with { Request = request }, now, started, runId);
+            return Results.Accepted(value: answer);
+        }
+        finally
+        {
+            try
+            {
+                await admissionLock.ReleaseAsync(WorklistRefresh.AdmissionLockId, admission.Token!, CancellationToken.None).ConfigureAwait(false);
+            }
             catch (Exception ex)
             {
-                // The run goes on regardless; only the poll's view of it is lost (it then reads the finish without this ask).
-                logger.LogWarning(ex, "Worklist refresh: the ask could not be stored after a retry (first fault: {FirstFault}); the run continues", first.GetType().Name);
+                // The lock expires on its own (AdmissionLockDuration); until then a click follows the run instead of being admitted.
+                logger.LogWarning(ex, "Worklist refresh: the admission lock could not be released; it expires on its own");
             }
         }
-
-        var answer = WorklistRefresh.Describe(snapshot with { Request = request }, now, started, runId);
-        return Results.Accepted(value: answer);
     }
 
     /// <summary><c>GET /api/v1/signals/worklist/refresh</c>: the state the Console polls, and the last-evaluated time it shows.</summary>
@@ -244,6 +292,34 @@ public static class SignalReadEndpoints
         var definition = definitions.FirstOrDefault(d => string.Equals(d.JobId, WorklistRefresh.JobId, StringComparison.Ordinal));
         return definition?.Enabled ?? true;
     }
+
+    /// <summary>
+    /// The answer that starts nothing: a run in progress (202) or the cooldown (200). Null when a check would start a run now.
+    /// </summary>
+    private static IResult? CooldownAnswer(WorklistRefresh.Snapshot snapshot, DateTimeOffset now)
+    {
+        var current = WorklistRefresh.Describe(snapshot, now);
+
+        // A run can end without a recorded finish (host restart, a lost lease, MaxRunDuration), which would leave the ask "running" for
+        // the whole RunningWindow. The job's lease is the source of truth: an ask older than the cooldown that still reads running goes on
+        // to the trigger, which starts a new run if none holds the lease, or joins the one that does (busy).
+        var staleRunning = current.State == WorklistRefresh.Running
+            && snapshot.Request is { } pending
+            && pending.RequestedOn + WorklistRefresh.Cooldown <= now;
+
+        if (current.State == WorklistRefresh.Running && !staleRunning)
+        {
+            return Results.Accepted(value: current);
+        }
+
+        return !staleRunning && current.NextRefreshAvailableOn is not null ? Results.Ok(current) : null;
+    }
+
+    private static IResult SchedulerUnavailable() =>
+        Results.Problem(
+            title: "Scheduler Unavailable",
+            detail: "Work items cannot be checked right now. Try again shortly.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static IResult StateUnavailable() =>
         Results.Problem(

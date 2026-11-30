@@ -862,8 +862,9 @@ public sealed class ScheduledJobHost : BackgroundService
                     "Dispatching {JobKind} '{JobId}' runId={RunId} correlationId={CorrelationId} attempt={Attempt}/{MaxAttempts}",
                     jobKind, jobId, context.RunId, context.CorrelationId, attempt, maxAttempts);
 
-                // Same run, same correlation id; the attempt number tells the job which retry this is (A1 rule 5).
-                var result = await handler.ExecuteAsync(context with { Attempt = attempt }, runToken).ConfigureAwait(false);
+                // Same run, same correlation id; the attempt number tells the job which retry this is (A1 rule 5), and the
+                // attempt limit whether a failure of this attempt is retried.
+                var result = await handler.ExecuteAsync(context with { Attempt = attempt, MaxAttempts = maxAttempts }, runToken).ConfigureAwait(false);
 
                 _logger.LogInformation(
                     "{JobKind} '{JobId}' completed runId={RunId} success={Success} processedItems={ProcessedItems} duration={DurationMs}ms attempt={Attempt}",
