@@ -413,3 +413,26 @@ When the `CommunicationPostSend` job finally fails to file a decision email's .e
 
 **Suggested fix**: another individual recipient (D-129), e.g. the Assigned To Internal contact's systemuser or the decider from the Decision Record; or show the unfiled state on the communication form.
 **Estimated effort**: half a day. **Blockers**: none. **Related**: #3184, #3260.
+
+### ISS-013 — Copilot widget: an open item list makes the decision wizard fill the whole frame; show only the lane cards
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-30 |
+| **Source** | Owner, during the 042 live checks in Copilot Chat (Run 5) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3442 |
+
+**Description**
+
+The widget's Decide lane has the Console's "Show items" / "Hide items" toggle (`WorklistLanePanel`; the open state is remembered per device by `useLaneOpen`). With the list open, Copilot sizes the frame to every row. The in-frame wizard opens maximized (`WizardDialog`, place `dialog`) and fills that whole frame, so it runs the full page height instead of its 640 px room. Owner direction: in Copilot, show only the count cards, with no Show/Hide toggle and no row list.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.UI.Components/src/components/Worklist/WorklistLanePanel.tsx` (toggle and list region)
+- `src/client/widgets/spaarke-decisions/src/lane/DecideLane.tsx` (mounts the panel)
+- `src/client/widgets/spaarke-decisions/src/wizard/WizardDialog.tsx` (`WIZARD_ROOM_HEIGHT`, maximized dialog)
+
+**Suggested fix**: an optional `hideItemList` prop on `WorklistLanePanel` (default false, so the Console is unchanged), passed by `DecideLane`. Agreed with mcp-r2 on 2026-11-30: r1 makes it as one PR from master; mcp-r2 reviews the widget side, ontology-r1 the shared panel; nothing in r2 depends on the row list.
+**Estimated effort**: half a day. **Blockers**: none. **Related**: 042 Run 5 (`live-e2e-results.md`).
