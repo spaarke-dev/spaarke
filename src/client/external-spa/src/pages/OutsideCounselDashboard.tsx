@@ -10,7 +10,7 @@
  *
  * Layout (matches mock-up):
  * ┌──────────────────────────────────────────────────────────────┐
- * │ My Workspace                         [Tasks ✓] [Bell 🔔]    │
+ * │ My Workspace                                   [Bell 🔔]    │
  * │ Welcome back, {email}                                         │
  * ├──────────────────┬───────────────────────────────────────────┤
  * │ Recent Activity  │  Upcoming Events & Tasks                  │
@@ -942,9 +942,6 @@ export const OutsideCounselDashboard: React.FC = () => {
         </div>
 
         <div className={styles.pageHeaderIcons}>
-          <Tooltip content="Tasks" relationship="label">
-            <Button appearance="subtle" size="small" icon={<CheckmarkCircleRegular />} aria-label="Tasks" />
-          </Tooltip>
           <NotificationsPopover items={notifications} />
         </div>
       </div>
