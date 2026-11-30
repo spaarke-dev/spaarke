@@ -2,7 +2,8 @@
 // some documents on two or three pages and never returned others. A scope=all page is filled from a window of up to
 // three pages of index rows, because rows the caller cannot open are dropped after the fetch, so a page can end well
 // past offset + limit. A client that asked for offset + limit next re-read part of the same window. The response now
-// says where the next page starts (metadata.nextOffset), and a search with no query text has a stable order.
+// carries an opaque cursor for the next page (metadata.nextCursor), bound to the caller and the search, and a search
+// with no query text has a stable order.
 //
 // The route, its authorization filter, the per-row parent check and the real SemanticSearchService run unchanged. Only
 // the index (a SearchClient double), embeddings, Dataverse document lookups and the access answers are faked. The index
@@ -48,12 +49,13 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         _fixture = fixture;
         _fixture.Index.Reset();
         _fixture.Trim.Reset();
+        _fixture.Clock.Reset();
     }
 
     [Theory]
     [InlineData("*")]
     [InlineData("")]
-    public async Task PagingAScopeAllSearch_ByNextOffset_ReturnsEachReadableDocumentExactlyOnce(string query)
+    public async Task PagingAScopeAllSearch_ByNextCursor_ReturnsEachReadableDocumentExactlyOnce(string query)
     {
         // Forty documents of two chunks each, alternating between a matter the caller can read and one they cannot, so
         // every page drops rows and has to reach past offset + limit to fill itself.
@@ -75,7 +77,7 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         served.Should().OnlyHaveUniqueItems("a document is served on one page only");
         served.Should().BeEquivalentTo(expected, "every document the caller can open is reached by paging");
         pages.Should().OnlyContain(p => p.Results.Count <= 5);
-        pages[^1].Metadata.NextOffset.Should().BeNull("the last page says there is nothing more");
+        pages[^1].Metadata.NextCursor.Should().BeNull("the last page says there is nothing more");
     }
 
     [Fact]
@@ -97,7 +99,7 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         var pages = await PageToTheEndAsync(callerId, "*", limit: 5);
 
         pages[0].Results.Select(r => r.DocumentId).Should().Equal(["doc-03", "doc-09"]);
-        pages[0].Metadata.NextOffset.Should().Be(15, "the next page starts after the fifteen rows this page checked");
+        _fixture.Index.Calls[1].Skip.Should().Be(15, "the next page starts after the fifteen rows this page checked");
         pages.SelectMany(p => p.Results).Select(r => r.DocumentId).Should().Equal(
             new[] { "doc-03", "doc-09" }.Concat(Enumerable.Range(20, 10).Select(i => $"doc-{i:D2}")));
     }
@@ -122,7 +124,9 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
 
         pages[0].Results.Should().BeEmpty("the first page ran out of checks before it reached the readable document");
         pages[0].Metadata.Warnings!.Select(w => w.Code).Should().Contain(SearchWarningCode.PartialResults);
-        pages[0].Metadata.NextOffset.Should().Be(25, "the next page starts at the first row the first page did not check");
+        pages[0].Metadata.StoppedEarly.Should().BeTrue("the page is empty because checking stopped");
+        pages[0].Metadata.NextCursor.Should().NotBeNull("the client may still continue");
+        _fixture.Index.Calls[1].Skip.Should().Be(25, "the next page starts at the first row the first page did not check");
         pages.SelectMany(p => p.Results).Select(r => r.DocumentId).Should().Equal(["doc-30"]);
     }
 
@@ -139,10 +143,10 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         }
         _fixture.Trim.Inner = new FailingTrim();
 
-        var page = await SearchAsync(callerId, "*", limit: 5, offset: 0);
+        var page = await SearchAsync(callerId, "*", limit: 5);
 
         page.Results.Should().BeEmpty();
-        page.Metadata.NextOffset.Should().BeNull();
+        page.Metadata.NextCursor.Should().BeNull();
     }
 
     [Fact]
@@ -153,8 +157,8 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
         _fixture.Index.AddDocument("doc-00", readable, chunks: 1);
 
-        await SearchAsync(callerId, "*", limit: 5, offset: 0);
-        await SearchAsync(callerId, "indemnity", limit: 5, offset: 0);
+        await SearchAsync(callerId, "*", limit: 5);
+        await SearchAsync(callerId, "indemnity", limit: 5);
 
         _fixture.Index.Calls[0].OrderBy.Should().Equal(["documentId asc"]);
         _fixture.Index.Calls[1].OrderBy.Should().BeEmpty("a query-text search is ranked by relevance");
@@ -172,8 +176,8 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
         _fixture.Index.AddDocument("doc-00", readable, chunks: 1);
 
-        await SearchAsync(callerId, "", limit: 5, offset: 0, hybridMode);
-        await SearchAsync(callerId, "*", limit: 5, offset: 0, hybridMode);
+        await SearchAsync(callerId, "", limit: 5, cursor: null, hybridMode);
+        await SearchAsync(callerId, "*", limit: 5, cursor: null, hybridMode);
 
         _fixture.Index.Calls.Should().HaveCount(2).And.OnlyContain(c =>
             c.OrderBy.Count == 1 && c.QueryType != SearchQueryType.Semantic && c.HighlightFields.Count == 0);
@@ -210,47 +214,180 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         _fixture.Index.AddDocument("doc-00", readable, chunks: 1);
         _fixture.Index.RefuseSort = true;
 
-        var page = await SearchAsync(callerId, "*", limit: 5, offset: 0);
+        var page = await SearchAsync(callerId, "*", limit: 5);
 
         page.Results.Select(r => r.DocumentId).Should().Equal(["doc-00"]);
         _fixture.Index.Calls.Select(c => c.OrderBy.Count).Should().Equal([1, 0]);
     }
 
+    [Fact]
+    public async Task ACrossRecordPageWithHiddenRows_GivesAnOpaqueCursorAndNoIndexPosition()
+    {
+        var (callerId, _) = AlternatingIndex();
+
+        var page = await SearchAsync(callerId, "*", limit: 5);
+
+        page.Results.Should().HaveCount(5);
+        page.Metadata.NextOffset.Should().BeNull();
+        page.Metadata.NextCursor.Should().NotBeNullOrEmpty();
+        var payload = System.Buffers.Text.Base64Url.DecodeFromChars(page.Metadata.NextCursor);
+        System.Text.Encoding.UTF8.GetString(payload).Should().NotContain("Offset", "the cursor's content is not readable");
+    }
+
+    [Fact]
+    public async Task ACursorIsRefused_ForAnotherCaller()
+    {
+        var (callerId, readable) = AlternatingIndex();
+        var otherCaller = Guid.NewGuid().ToString();
+        _fixture.Access.GrantRecord(otherCaller, MatterEntitySet, readable, AccessRights.Read);
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor;
+
+        await ShouldBeRefusedAsync(await PostAsync(otherCaller, CrossRecordRequest("*", 5, cursor)), SearchErrorCodes.InvalidCursor);
+    }
+
+    [Theory]
+    [InlineData("lease", 5, null)]
+    [InlineData("*", 10, null)]
+    [InlineData("*", 5, "pdf")]
+    public async Task ACursorIsRefused_ForAnotherSearch(string query, int limit, string? fileType)
+    {
+        var (callerId, _) = AlternatingIndex();
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor;
+
+        var other = CrossRecordRequest(query, limit, cursor);
+        if (fileType is not null)
+        {
+            other = other with { Filters = new SearchFilters { FileTypes = [fileType] } };
+        }
+
+        await ShouldBeRefusedAsync(await PostAsync(callerId, other), SearchErrorCodes.InvalidCursor);
+    }
+
+    [Fact]
+    public async Task ACursorIsRefused_WhenAlteredOrMalformed()
+    {
+        var (callerId, _) = AlternatingIndex();
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor!;
+        var altered = (cursor[^1] == 'A' ? cursor[..^1] + "B" : cursor[..^1] + "A");
+
+        await ShouldBeRefusedAsync(await PostAsync(callerId, CrossRecordRequest("*", 5, altered)), SearchErrorCodes.InvalidCursor);
+        await ShouldBeRefusedAsync(await PostAsync(callerId, CrossRecordRequest("*", 5, "not a cursor")), SearchErrorCodes.InvalidCursor);
+    }
+
+    [Fact]
+    public async Task ACursorIsRefused_AfterItExpires()
+    {
+        var (callerId, _) = AlternatingIndex();
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor;
+
+        _fixture.Clock.Advance(TimeSpan.FromMinutes(16));
+
+        await ShouldBeRefusedAsync(await PostAsync(callerId, CrossRecordRequest("*", 5, cursor)), SearchErrorCodes.InvalidCursor);
+    }
+
+    [Fact]
+    public async Task ACrossRecordSearch_DoesNotTakeAnOffset()
+    {
+        var (callerId, _) = AlternatingIndex();
+        var request = CrossRecordRequest("*", 5);
+
+        await ShouldBeRefusedAsync(
+            await PostAsync(callerId, request with { Options = request.Options! with { Offset = 15 } }), SearchErrorCodes.InvalidOffset);
+
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor;
+        await ShouldBeRefusedAsync(
+            await PostAsync(callerId, request with { Options = request.Options! with { Offset = 15, Cursor = cursor } }),
+            SearchErrorCodes.InvalidCursor);
+        _fixture.Index.Calls.Should().HaveCount(1, "a refused request never reaches the index");
+    }
+
+    [Fact]
+    public async Task ASearchWithinARecord_TakesNoCursor_AndStillPagesByOffset()
+    {
+        var (callerId, readable) = AlternatingIndex();
+        var cursor = (await SearchAsync(callerId, "*", limit: 5)).Metadata.NextCursor;
+        var withinRecord = new SemanticSearchRequest
+        {
+            Query = "*",
+            Scope = SearchScope.Entity,
+            EntityType = "matter",
+            EntityId = readable.ToString(),
+            Options = new AppSearchOptions { Limit = 5 },
+        };
+
+        await ShouldBeRefusedAsync(
+            await PostAsync(callerId, withinRecord with { Options = withinRecord.Options! with { Cursor = cursor } }),
+            SearchErrorCodes.InvalidCursor);
+
+        var response = await PostAsync(callerId, withinRecord);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var page = (await response.Content.ReadFromJsonAsync<SemanticSearchResponse>(Json))!;
+        page.Metadata.NextCursor.Should().BeNull();
+        page.Metadata.NextOffset.Should().Be(5);
+    }
+
     private async Task<List<SemanticSearchResponse>> PageToTheEndAsync(string callerId, string query, int limit)
     {
         var pages = new List<SemanticSearchResponse>();
-        int? offset = 0;
+        string? cursor = null;
 
-        while (offset is { } next)
+        do
         {
             pages.Count.Should().BeLessThan(50, "paging must end");
-            var page = await SearchAsync(callerId, query, limit, next);
+            var skipBefore = _fixture.Index.Calls.Count > 0 ? _fixture.Index.Calls[^1].Skip ?? 0 : -1;
+            var page = await SearchAsync(callerId, query, limit, cursor);
             pages.Add(page);
 
-            if (page.Metadata.NextOffset is { } following)
-            {
-                following.Should().BeGreaterThan(next, "each page moves forward in the index");
-            }
+            page.Metadata.NextOffset.Should().BeNull("a cross-record page gives no index position");
+            (_fixture.Index.Calls[^1].Skip ?? 0).Should().BeGreaterThan(skipBefore, "each page moves forward in the index");
 
-            offset = page.Metadata.NextOffset;
+            cursor = page.Metadata.NextCursor;
         }
+        while (cursor is not null);
 
         return pages;
     }
 
     private async Task<SemanticSearchResponse> SearchAsync(
-        string callerId, string query, int limit, int offset, string hybridMode = HybridSearchMode.KeywordOnly)
+        string callerId, string query, int limit, string? cursor = null, string hybridMode = HybridSearchMode.KeywordOnly)
     {
-        var client = _fixture.CreateAuthenticatedClient(Tenant, callerId);
-        var response = await client.PostAsJsonAsync("/api/ai/search", new SemanticSearchRequest
-        {
-            Query = query,
-            Scope = SearchScope.All,
-            Options = new AppSearchOptions { Limit = limit, Offset = offset, HybridMode = hybridMode },
-        }, Json);
+        var response = await PostAsync(callerId, CrossRecordRequest(query, limit, cursor, hybridMode));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<SemanticSearchResponse>(Json))!;
+    }
+
+    private static SemanticSearchRequest CrossRecordRequest(
+        string query, int limit, string? cursor = null, string hybridMode = HybridSearchMode.KeywordOnly) => new()
+        {
+            Query = query,
+            Scope = SearchScope.All,
+            Options = new AppSearchOptions { Limit = limit, Cursor = cursor, HybridMode = hybridMode },
+        };
+
+    private Task<HttpResponseMessage> PostAsync(string callerId, SemanticSearchRequest request) =>
+        _fixture.CreateAuthenticatedClient(Tenant, callerId).PostAsJsonAsync("/api/ai/search", request, Json);
+
+    private static async Task ShouldBeRefusedAsync(HttpResponseMessage response, string code)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonDocument.Parse(body).RootElement.GetProperty("code").GetString().Should().Be(code);
+    }
+
+    /// <summary>Forty one-chunk documents, every other one in a matter the caller can read: every page drops rows.</summary>
+    private (string CallerId, Guid Readable) AlternatingIndex()
+    {
+        var callerId = Guid.NewGuid().ToString();
+        var readable = Guid.NewGuid();
+        var unreadable = Guid.NewGuid();
+        _fixture.Access.GrantRecord(callerId, MatterEntitySet, readable, AccessRights.Read);
+        for (var i = 0; i < 40; i++)
+        {
+            _fixture.Index.AddDocument($"doc-{i:D2}", i % 2 == 0 ? readable : unreadable, chunks: 1);
+        }
+
+        return (callerId, readable);
     }
 
     private sealed class FailingTrim : IRetrievalAccessTrim
@@ -372,10 +509,25 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         }
     }
 
+    /// <summary>The real clock, moved forward by <see cref="Advance"/> until <see cref="Reset"/>.</summary>
+    public sealed class TestClock : TimeProvider
+    {
+        private TimeSpan _ahead;
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + _ahead;
+
+        public void Advance(TimeSpan by) => _ahead += by;
+
+        public void Reset() => _ahead = TimeSpan.Zero;
+    }
+
     /// <summary>The authorization fixture with the real search service over <see cref="Index"/>.</summary>
     public sealed class RealSearchFixture : SemanticSearchAuthorizationTestFixture
     {
         public FakeIndex Index { get; } = new();
+
+        /// <summary>The time the route sees, so a test can make a cursor expire.</summary>
+        public TestClock Clock { get; } = new();
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -385,6 +537,8 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
             {
                 services.RemoveAll<ISemanticSearchService>();
                 services.AddSingleton<ISemanticSearchService>(_ => CreateService());
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(Clock);
             });
         }
 

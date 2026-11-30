@@ -50,12 +50,28 @@ public sealed record SearchMetadata
     public IReadOnlyList<SearchWarning>? Warnings { get; init; }
 
     /// <summary>
-    /// Where the next page starts: send this value as <c>options.offset</c> to continue. Null when there is nothing more
-    /// to load. Not always <c>offset + limit</c>: a page can be filled from further down the index than its size, and
-    /// only this value says how far it went (GitHub #3422).
+    /// For a search within a record or a document set: where the next page starts. Send it as <c>options.offset</c> to
+    /// continue. Null when there is nothing more to load, and always null for a cross-record search, which returns
+    /// <see cref="NextCursor"/> instead (GitHub #3422).
     /// </summary>
     [JsonPropertyName("nextOffset")]
     public int? NextOffset { get; init; }
+
+    /// <summary>
+    /// For a cross-record search (<c>scope=all</c>): send this back unchanged as <c>options.cursor</c>, with the same
+    /// query, scope and filters, to get the next page. It is valid for a short time and only for the same caller and
+    /// search. Null when there is nothing more to load (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("nextCursor")]
+    public string? NextCursor { get; init; }
+
+    /// <summary>
+    /// True when a cross-record page is empty because the search stopped checking results before it found any the
+    /// caller can open. <see cref="NextCursor"/> may still continue it; a client can stop here and ask the user to
+    /// refine the search instead (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("stoppedEarly")]
+    public bool StoppedEarly { get; init; }
 }
 
 /// <summary>

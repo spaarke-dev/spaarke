@@ -734,6 +734,69 @@ describe('useSemanticSearch', () => {
       expect(result.current.hasMore).toBe(false);
     });
 
+    it("should continue a cross-record search with the server's cursor, sent back unchanged", async () => {
+      mockSearch.mockResolvedValueOnce({
+        ...firstPage(20),
+        metadata: { ...firstPage(20).metadata, nextOffset: null, nextCursor: 'opaque-1' },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.hasMore).toBe(true);
+
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('next-0')], 1));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      const options = (mockSearch.mock.calls[1][0] as { options: Record<string, unknown> }).options;
+      expect(options.cursor).toBe('opaque-1');
+      expect(options.offset).toBe(0);
+      expect(result.current.results).toHaveLength(21);
+    });
+
+    it('should stop at an empty page the server says it stopped checking early', async () => {
+      mockSearch.mockResolvedValue({
+        ...makeResponse([], 0),
+        metadata: { ...makeResponse([], 0).metadata, nextCursor: 'opaque-2', stoppedEarly: true },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('should keep the results and say more may exist when the cursor has expired', async () => {
+      mockSearch.mockResolvedValueOnce({
+        ...firstPage(20),
+        metadata: { ...firstPage(20).metadata, nextOffset: null, nextCursor: 'opaque-3' },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      const problem = { title: 'Invalid Cursor', status: 400, detail: 'Run the search again.', code: 'INVALID_CURSOR' };
+      mockSearch.mockRejectedValueOnce(new ThrownApiError(problem.detail, 400, problem));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(result.current.searchState).toBe('success');
+      expect(result.current.errorMessage).toBeNull();
+      expect(result.current.results).toHaveLength(20);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
     it('should not report stopping early when the search simply has nothing', async () => {
       mockSearch.mockResolvedValueOnce(makeResponse([], 0));
       const { result } = renderHook(() => useSemanticSearch());

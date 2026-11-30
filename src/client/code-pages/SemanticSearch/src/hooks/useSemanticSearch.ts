@@ -154,30 +154,53 @@ function buildSearchIndexNameFragment(searchIndexName: string | null | undefined
  */
 const MAX_EMPTY_PAGES_IN_A_ROW = 3;
 
-/** One or more pages fetched from a starting offset until something new arrives. */
+/**
+ * Where a page starts, as the server last said (#3422): an offset for a search within a record or document set, an
+ * opaque cursor for a cross-record search.
+ */
+type PageStart = { offset: number } | { cursor: string };
+
+const FIRST_PAGE: PageStart = { offset: 0 };
+
+/** The next page's start from a response, or null when there is nothing more. */
+function nextPageOf(response: DocumentSearchResponse): PageStart | null {
+  const { nextCursor, nextOffset } = response.metadata;
+  if (nextCursor) return { cursor: nextCursor };
+  return typeof nextOffset === 'number' ? { offset: nextOffset } : null;
+}
+
+/** The request options for a page starting at `start`. A cursor is sent with offset 0. */
+function optionsFrom(requestBody: DocumentSearchRequest, start: PageStart): DocumentSearchRequest['options'] {
+  const options = requestBody.options ?? { limit: PAGE_SIZE, offset: 0, includeHighlights: true, hybridMode: 'rrf' };
+  return 'cursor' in start ? { ...options, offset: 0, cursor: start.cursor } : { ...options, offset: start.offset };
+}
+
+/** One or more pages fetched from a start until something new arrives. */
 interface FetchedPages {
   added: DocumentSearchResult[];
   totalResults: number;
-  nextOffset: number | null;
+  nextPage: PageStart | null;
   searchDurationMs: number;
   /** How many pages were fetched. When `added` is empty, every one of them added nothing. */
   pagesFetched: number;
+  /** The server said the last page was empty because it stopped checking early; fetching stopped there. */
+  serverStoppedEarly: boolean;
 }
 
 /**
- * Fetch from `offset`, following the server's `nextOffset`, until at least one result not already in `loadedIds`
- * arrives, there is nothing more, or `maxPages` pages added nothing. A document seen again (a query-text search
- * returns one row per matching passage) is shown once.
+ * Fetch from `start`, following the server's next page, until at least one result not already in `loadedIds`
+ * arrives, there is nothing more, the server says it stopped early, or `maxPages` pages added nothing. A document
+ * seen again (a query-text search returns one row per matching passage) is shown once.
  */
 async function fetchNewResults(
   requestBody: DocumentSearchRequest,
-  offset: number,
+  start: PageStart,
   loadedIds: ReadonlySet<string>,
   signal: AbortSignal,
   maxPages: number
 ): Promise<FetchedPages> {
   const seen = new Set(loadedIds);
-  let next: number | null = offset;
+  let next: PageStart | null = start;
   let totalResults = 0;
   let searchDurationMs = 0;
   let pagesFetched = 0;
@@ -186,7 +209,7 @@ async function fetchNewResults(
     pagesFetched++;
     const response: DocumentSearchResponse = await searchDocuments({
       ...requestBody,
-      options: { ...requestBody.options, offset: next },
+      options: optionsFrom(requestBody, next),
     } as DocumentSearchRequest);
 
     const added: DocumentSearchResult[] = [];
@@ -200,14 +223,22 @@ async function fetchNewResults(
 
     totalResults = response.metadata.totalResults;
     searchDurationMs += response.metadata.searchDurationMs;
-    next = response.metadata.nextOffset ?? null;
+    next = nextPageOf(response);
 
     if (added.length > 0) {
-      return { added, totalResults, nextOffset: next, searchDurationMs, pagesFetched };
+      return { added, totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: false };
+    }
+    if (response.metadata.stoppedEarly === true) {
+      return { added: [], totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: true };
     }
   }
 
-  return { added: [], totalResults, nextOffset: next, searchDurationMs, pagesFetched };
+  return { added: [], totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: false };
+}
+
+/** #3422: the server could not continue from the cursor (it expired, or the server restarted). */
+function isCursorRefused(err: unknown): boolean {
+  return isApiError(err) && err.status === 400 && problemOf(err)?.code === 'INVALID_CURSOR';
 }
 
 /**
@@ -269,7 +300,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchTime, setSearchTime] = useState<number | null>(null);
   // #3318 / #3422: where the next page starts, as the server reported it. Null means nothing more to load.
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [nextPage, setNextPage] = useState<PageStart | null>(null);
   const [stoppedEarly, setStoppedEarly] = useState(false);
   // Pages in a row, across search() and loadMore(), that brought nothing new.
   const emptyStreakRef = useRef(0);
@@ -295,7 +326,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
   // --- Derived ---
   // #3318: the server says whether more results exist. The old test (total > loaded) never held, because the total
   // is the count on the returned page.
-  const hasMore = nextOffset !== null && !stoppedEarly && results.length < MAX_RESULTS;
+  const hasMore = nextPage !== null && !stoppedEarly && results.length < MAX_RESULTS;
 
   /**
    * #3422: counts pages in a row that brought nothing new, across search() and loadMore() calls, and stops
@@ -307,7 +338,10 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       return;
     }
     emptyStreakRef.current += fetched.pagesFetched;
-    if (fetched.nextOffset !== null && emptyStreakRef.current >= MAX_EMPTY_PAGES_IN_A_ROW) {
+    if (
+      fetched.nextPage !== null &&
+      (fetched.serverStoppedEarly || emptyStreakRef.current >= MAX_EMPTY_PAGES_IN_A_ROW)
+    ) {
       setStoppedEarly(true);
     }
   }, []);
@@ -344,7 +378,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       // Reset state for new search
       setResults([]);
       setTotalCount(0);
-      setNextOffset(null);
+      setNextPage(null);
       setStoppedEarly(false);
       emptyStreakRef.current = 0;
       setErrorMessage(null);
@@ -455,7 +489,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         ...buildSearchIndexNameFragment(effectiveSearchIndexName),
       } as DocumentSearchRequest;
 
-      fetchNewResults(requestBody, 0, new Set(), controller.signal, MAX_EMPTY_PAGES_IN_A_ROW)
+      fetchNewResults(requestBody, FIRST_PAGE, new Set(), controller.signal, MAX_EMPTY_PAGES_IN_A_ROW)
         .then((fetched: FetchedPages) => {
           // If this request was cancelled, discard the result
           if (controller.signal.aborted) return;
@@ -463,7 +497,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
           recordEmptyStreak(fetched);
           setResults(fetched.added);
           setTotalCount(Math.max(fetched.added.length, fetched.totalResults));
-          setNextOffset(fetched.nextOffset);
+          setNextPage(fetched.nextPage);
           setSearchTime(fetched.searchDurationMs);
           setSearchState('success');
         })
@@ -485,7 +519,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
    * results to fetch.
    */
   const loadMore = useCallback((): void => {
-    // hasMore implies a next offset (TypeScript narrows nextOffset to a number through it).
+    // hasMore implies a next page (TypeScript narrows nextPage to non-null through it).
     if (searchState !== 'success' || !hasMore) return;
 
     const filters = currentFiltersRef.current;
@@ -498,9 +532,9 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
     setSearchState('loadingMore');
 
-    // #3422: continue where the server said the last page stopped. A page can be filled from further down the index
-    // than its own size, so the number of results already shown is not the next offset.
-    const offset = nextOffset;
+    // #3422: continue where the server said the last page stopped (an offset, or a cross-record search's cursor). A
+    // page can be filled from further down the index than its own size, so the number of results shown is no guide.
+    const start = nextPage;
     const loadedIds = new Set(results.map(r => r.documentId).filter((id): id is string => !!id));
 
     // FR-CP-04 — Reuse the same `searchIndexName` captured at search() time
@@ -554,7 +588,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       filters: buildDocumentFilters(filters),
       options: {
         limit: PAGE_SIZE,
-        offset,
+        offset: 0,
         includeHighlights: true,
         hybridMode: filters.searchMode,
       },
@@ -563,7 +597,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
     fetchNewResults(
       requestBody,
-      offset,
+      start,
       loadedIds,
       controller.signal,
       Math.max(1, MAX_EMPTY_PAGES_IN_A_ROW - emptyStreakRef.current)
@@ -579,16 +613,23 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         // The server's total is a count for the returned page on most paths; the count shown is what is loaded,
         // unless the server reports a larger total for the whole result set.
         setTotalCount(Math.max(loaded, fetched.totalResults));
-        setNextOffset(fetched.nextOffset);
+        setNextPage(fetched.nextPage);
         setSearchState('success');
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
 
+        // #3422: a cursor expires after a while. Keep what is shown and say more may exist, rather than an error.
+        if (isCursorRefused(err)) {
+          setStoppedEarly(true);
+          setSearchState('success');
+          return;
+        }
+
         setErrorMessage(extractErrorMessage(err));
         setSearchState('error');
       });
-  }, [searchState, hasMore, nextOffset, results]);
+  }, [searchState, hasMore, nextPage, results]);
 
   /**
    * Reset all state back to idle defaults and cancel any in-flight request.
@@ -605,7 +646,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
     setResults([]);
     setTotalCount(0);
-    setNextOffset(null);
+    setNextPage(null);
     setStoppedEarly(false);
     emptyStreakRef.current = 0;
     setSearchState('idle');

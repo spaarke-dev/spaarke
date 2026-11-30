@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
@@ -113,6 +114,7 @@ public static class SemanticSearchEndpoints
         ISemanticSearchService searchService,
         AuthorizationService authorizationService,
         Sprk.Bff.Api.Services.Ai.PublicContracts.IRetrievalAccessTrim accessTrim,
+        IDataProtectionProvider dataProtection,
         HttpContext httpContext,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -157,6 +159,29 @@ public static class SemanticSearchEndpoints
                 detail: "Authorization context not available.");
         }
 
+        // GitHub #3422: a cross-record page is continued only by the cursor the previous page returned; the caller does
+        // not choose where in the index it starts. Other scopes page by offset and take no cursor.
+        var now = (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        IDataProtector? cursorProtector = null;
+        var pageRequest = request;
+        if (authorization.RequiresPerRowParentAuthorization)
+        {
+            cursorProtector = dataProtection.CreateProtector(SemanticSearchCursor.Purpose);
+            if (SemanticSearchCursor.StartOf(cursorProtector, request, tenantId, ExtractCallerObjectId(httpContext), now) is not { } start)
+            {
+                return request.Options?.Cursor is null ? CrossRecordOffsetRefused() : InvalidCursor();
+            }
+
+            pageRequest = request with
+            {
+                Options = (request.Options ?? new SearchOptions()) with { Offset = start, Cursor = null },
+            };
+        }
+        else if (request.Options?.Cursor is not null)
+        {
+            return InvalidCursor();
+        }
+
         try
         {
             logger.LogDebug(
@@ -168,7 +193,7 @@ public static class SemanticSearchEndpoints
             // scope=all draws a deeper candidate pool so that row-level authorization can still fill a
             // page when the caller's readable records rank below the page boundary. Every other scope
             // was already constrained by the filter and is fetched exactly as asked.
-            var searchRequest = NarrowToAuthorized(request, authorization);
+            var searchRequest = NarrowToAuthorized(pageRequest, authorization);
             if (authorization.RequiresPerRowParentAuthorization)
             {
                 searchRequest = WithCrossRecordCandidatePool(searchRequest, callerLimit);
@@ -211,6 +236,22 @@ public static class SemanticSearchEndpoints
             // page). Fail closed: a failed check returns no rows.
             response = await TrimToReadableDocumentsAsync(
                 response, accessTrim, ExtractCallerObjectId(httpContext), logger, cancellationToken);
+
+            if (cursorProtector is not null)
+            {
+                // GitHub #3422: where the next cross-record page starts is returned only as an opaque cursor.
+                var callerObjectId = ExtractCallerObjectId(httpContext);
+                response = response with
+                {
+                    Metadata = response.Metadata with
+                    {
+                        NextCursor = response.Metadata.NextOffset is { } next && !string.IsNullOrEmpty(callerObjectId)
+                            ? SemanticSearchCursor.Issue(cursorProtector, request, tenantId, callerObjectId, next, now)
+                            : null,
+                        NextOffset = null,
+                    }
+                };
+            }
 
             logger.LogInformation(
                 "Semantic search completed for tenant {TenantId}: {ReturnedResults}/{TotalResults} results in {DurationMs}ms",
@@ -709,7 +750,10 @@ public static class SemanticSearchEndpoints
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
                 Warnings = warnings.Count > 0 ? warnings : null,
-                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset)
+                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset),
+                // GitHub #3422: nothing on this page because checking stopped before any result the caller can open
+                // was found. The client may stop rather than keep fetching empty pages.
+                StoppedEarly = budgetExhausted && sanitized.Count == 0,
             }
         };
     }
@@ -767,6 +811,27 @@ public static class SemanticSearchEndpoints
         return httpContext.User.FindFirst(TidClaim)?.Value
             ?? httpContext.User.FindFirst(AltTidClaim)?.Value;
     }
+
+    /// <summary>GitHub #3422: the cursor cannot continue this search (malformed, expired, or for another caller or search).</summary>
+    private static IResult InvalidCursor() =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Cursor",
+            Detail = "This search cannot be continued from that point. Run the search again from the first page.",
+            Status = 400,
+            Extensions = { ["code"] = SearchErrorCodes.InvalidCursor }
+        });
+
+    /// <summary>GitHub #3422: a cross-record search does not take an offset; it is continued by cursor.</summary>
+    private static IResult CrossRecordOffsetRefused() =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Offset",
+            Detail = "A cross-record search (scope=all) is continued with options.cursor set to the previous response's "
+                     + "metadata.nextCursor; options.offset must be 0.",
+            Status = 400,
+            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset }
+        });
 
     /// <summary>
     /// Validate request scope.
