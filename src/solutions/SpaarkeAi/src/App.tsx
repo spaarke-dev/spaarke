@@ -49,6 +49,7 @@ import {
   cleanGuid,
   scaleTheme,
   useUiScale,
+  ThemeToggle,
 } from "@spaarke/ui-components";
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
@@ -78,11 +79,10 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorNeutralForeground1,
   },
-  // P0.5 (FR-06): the app-shell "Display size" affordance sits in a slim,
-  // right-aligned strip above the three-pane shell. SpaarkeAi has no
-  // pre-existing appearance/settings surface (ThemeToggle lives only in
-  // LegalWorkspace's standalone PageHeader) — this is the new, narrow,
-  // single-purpose home for it. Does not touch ThreePaneShell/pane headers.
+  // P0.5 (FR-06): a slim, right-aligned strip above the three-pane shell. It first
+  // held the "Display size" affordance (removed 2026-08-03); spaarke-mda-darkmode-theme-r3
+  // task 042 (FR-19) restores the strip for the Light/Dark ThemeToggle only, at full page.
+  // Does not touch ThreePaneShell/pane headers.
   scaleBar: {
     display: "flex",
     justifyContent: "flex-end",
@@ -211,6 +211,19 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // false ComposeWorkspace's BFF load will simply surface the standard
   // unauthorized error via its existing MessageBar (no special handling here).
   // -------------------------------------------------------------------------
+  // FR-19: full page = no launch context. Any launch prop means an embedded/launched run.
+  const isFullPage =
+    !props.composeMode &&
+    !props.entityLogicalName &&
+    !props.entityId &&
+    !props.matterId &&
+    !props.sessionId &&
+    !props.analysisMode &&
+    !props.analysisId &&
+    !props.worktype &&
+    !props.activeWorkType &&
+    !props.subDomain;
+
   const initialComposeDocument: ComposeDocumentRef | null =
     props.composeMode === "editor" && props.speDriveItemId
       ? {
@@ -234,11 +247,19 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
       {/* P0.5 (FR-06) "Display size" control — REMOVED from the embedded surface
           (owner UAT 2026-08-03): the manual toggle only scales Spaarke code-page
           content, not the surrounding OOB MDA chrome/views, which reads as broken
-          when SpaarkeAi runs inside the MDA. The auto ≥2560px breakpoint in
-          useUiScale() still applies (silent, load-bearing for 4K modal sizing).
-          Restore `<div className={styles.scaleBar}><DisplaySizeMenu /></div>`
-          (+ the DisplaySizeMenu import) when the three-pane page ships as a
-          standalone app, where whole-surface scaling is coherent. */}
+          when SpaarkeAi runs inside the MDA. DisplaySizeMenu stays removed. The auto
+          ≥2560px breakpoint in useUiScale() still applies (silent, load-bearing for
+          4K modal sizing).
+          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle sits
+          in the same strip slot, ONLY when the Console runs full page. A sitemap launch
+          or the Workspace ribbon (target 1) carries no launch context; every embedded
+          launch (the compose modal, a record or analysis launch, a session restore)
+          carries at least one of these props, so the toggle is hidden there. */}
+      {isFullPage && (
+        <div className={styles.scaleBar}>
+          <ThemeToggle />
+        </div>
+      )}
       <div className={styles.layoutShell}>
         <ThreePaneShell
           bffBaseUrl={bffBaseUrl}

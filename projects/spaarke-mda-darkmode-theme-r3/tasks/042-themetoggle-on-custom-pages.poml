@@ -4,7 +4,7 @@
     <title>ThemeToggle on every full-page code page; none when embedded</title>
     <phase>4 Theme switch reach</phase>
     <gate>blocked: needs 011, 020, 021</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx code in the shared library (DataGridPageShell) and in several code pages, including the SpaarkeAi hot path; depends on 3 tasks</rigor-reason>
     <model-tier>sonnet</model-tier>

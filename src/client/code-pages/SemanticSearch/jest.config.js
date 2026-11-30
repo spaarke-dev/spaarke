@@ -46,9 +46,15 @@ module.exports = {
     // Their dependencies are Fluent (mapped below to this page's copy) and utils/dateLocal (none).
     '^@spaarke/ui-components/components/SearchFilters$':
       '<rootDir>/../../shared/Spaarke.UI.Components/src/components/SearchFilters',
+    // Same file-scoped pattern for the shared Light/Dark ThemeToggle (spaarke-mda-darkmode-theme-r3 FR-19). It reaches
+    // the stored theme through hooks/useTheme and utils/themeStorage, which import only Fluent and utils/guid.
+    '^@spaarke/ui-components/components/ThemeToggle$':
+      '<rootDir>/../../shared/Spaarke.UI.Components/src/components/ThemeToggle',
     // One Fluent instance, so the shared filters read this page's FluentProvider (and resolve in CI,
     // where the shared lib has no node_modules).
     '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    // The toggle's sun and moon icons, from this page's copy for the same reason.
+    '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons',
     // Force a single React instance — mirror webpack.config.js. Without this,
     // jest resolves a second react copy from the shared lib's node_modules
     // and React-19 hooks throw "Cannot read properties of null (reading 'useState')".
