@@ -4,7 +4,7 @@
     <title>Email bodies stay readable in dark mode (adjust unreadable sender colours)</title>
     <phase>1 Shared-library visual fixes</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx in two shared libraries; renders untrusted email HTML (security-adjacent)</rigor-reason>
     <model-tier>sonnet</model-tier>

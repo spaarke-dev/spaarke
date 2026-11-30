@@ -16,7 +16,7 @@
 | 011 | CSS color-scheme follows the theme (FR-06) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 013 | Tokens instead of hard-coded colours (FR-08) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
-| 014 | Email bodies readable in dark mode (owner, 2026-11-30) | 1 Shared-library fixes | 🔄 [wip] | 011, 013 | serial | sonnet / xhigh |
+| 014 | Email bodies readable in dark mode (owner, 2026-11-30) | 1 Shared-library fixes | ✅ [done] | 011, 013 | serial | sonnet / xhigh |
 | 020 | Remove Auto; one resolution rule (FR-09, FR-10) | 2 Theme module | ✅ [done] | 011 | Group B | opus / high |
 | 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | ✅ [done] | 020, 011 | Group C | opus / high |
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | ✅ [done] | 021 | serial | sonnet / xhigh |
@@ -30,7 +30,7 @@
 | 040 | Single Theme switch ribbon definition + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004 | serial | sonnet / xhigh |
 | 041 | Import Theme switch ribbon on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 022 | main (owner go) | sonnet / high |
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
-| 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔲 [open] | 010–013, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
+| 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔲 [open] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | 🔲 [open] | 045, 041 | main | sonnet / high |
 | 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | 🔲 [open] | 010–013, 020–023, 030–032 | serial | sonnet / high |
 | 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | 🔲 [open] | 020, 022, 040 | main (.claude/) | sonnet / high |

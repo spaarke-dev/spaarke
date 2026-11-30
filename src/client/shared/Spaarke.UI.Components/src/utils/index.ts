@@ -11,6 +11,7 @@ export * from './quoteBody';
 export * from './relativeTime';
 export * from './safeRegardingRecordUrl';
 export * from './safeRegister';
+export * from './adaptEmailColoursForDark';
 export * from './sanitizeEmailHtml';
 export * from './themeStorage';
 export * from './xrmContext';
