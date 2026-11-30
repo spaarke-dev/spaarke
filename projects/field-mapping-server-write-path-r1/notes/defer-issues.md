@@ -531,7 +531,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3327 |
 | **Class** | Wording, user-visible. `RecordFamilyActionPanel.tsx` `SKIPPED_RULES_TEXT` says skipped fields are copied only at create; since #3326 a push also skips a rule whose target is server-managed, which is never copied by a mapping. |
 | **Need** | One fixed line covering both reasons; update its tests; rebuild the consumers that bundle the shared library. |
-| **Status** | Fixed in PR #3404 (branch `task/fm-3359-3327`, aeef725c67, 2026-11-30): the line names all three skip reasons (create-only, server-managed target, protected source). Console redeploys on merge; RecordFamily code page and TrackingFieldTrio PCF need a rebuild and deploy on the owner's go. |
+| **Status** | Fixed in PR #3404 (merged ad2b0401ba, 2026-11-30): the line names all three skip reasons. DEPLOYED to dev 2026-11-30 19:49Z on the owner's go: `sprk_recordfamily` from master ad8da9160e (live bytes = local build, 951,754 bytes, new text present). TrackingFieldTrio PCF NOT deployed: it bundles only the read-only RecordFamilyModal, not the action panel, so #3404 does not reach it; its fresh master build differs from dev 1.0.69 only by #3346 (another project's focus fix), left to that project. |
 
 ## DI-055 — Wizard step title and subtitle run together on one line
 
