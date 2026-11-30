@@ -1,24 +1,26 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: spec approved; running `/project-pipeline`
-## Active step: `/project-pipeline spaarke-mda-darkmode-theme-r3` (owner said go, 2026-11-29)
+## Status: initialized by `/project-pipeline`; tasks not started
+## Active step: project-pipeline Step 4.2 (GitHub registration), then wait for the owner before Step 5
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (pushed; no PR yet)
 
 ## State
-- Review done (`notes/theme-review-findings-2026-11-29.md`, evidence A–D in `notes/evidence/`).
-- `design.md` has owner decisions D1–D5 (2026-11-29) and the r1/r2 alignment table. Keep it unchanged from now on (design-to-spec rule).
-- `spec.md`: FR-01..FR-25 in phases 0–6. Both ADR-006 tensions are Path B, in one amendment. Owner answers recorded: theme sync extends `useTheme` (no new hook); the theme-menu allowance is folded into the ADR-006 amendment.
-- No code changed, nothing deployed. All dev writes need the owner's go each time.
+- `spec.md`, `plan.md`, `README.md`, `CLAUDE.md` and `notes/decisions.md` written.
+- 31 POMLs plus `tasks/TASK-INDEX.md`. Lint: 31 clean. Status drift: none.
+- Row added to `projects/INDEX.md`.
+- The decomposition source is `notes/drafts/task-plan.md`.
+- No code changed, nothing deployed. Every dev write needs the owner's go, each time.
 
 ## Open owner questions
-- Home-grid "New" behaviour: decided after spike A (spec Unresolved 1).
-- Host PCF choice: decided by spike A (spec Unresolved 4).
+1. **When the ADR-006 theme-menu allowance merges.** It must land before or with 020/021/022, which change `sprk_ThemeMenu.js`. Task 062 is gated on spike A, and does not run at all if the spike fails. See TASK-INDEX "Open owner question".
+2. **Start execution?** Wave 1 is 001, 002, 010, 011, 012, 013. Spikes 003 and 004 need the owner present for dev writes.
+3. **Later:** home-grid "New" behaviour (063) and the host choice, both decided by spike A.
 
 ## Gotchas
-- design.md says the D1 host "complies with ADR-050 (path C)". That is superseded: ADR-006 conflicts, and spec ADR Tensions records Path B.
-- PR #3369 (ebilling-r1) merged 2026-11-29. It fixed the invoice double header and removed the firm radio list.
-- The Console does NOT render `ThemeToggle`. `SpaarkeAi/src/App.tsx:81` mentions it only in a comment.
-- The original review commit also sits on branch `claude/confident-yonath-8d87df` (worktree `C:\code_files\spaarke-worktrees\confident-yonath-8d87df`). It is superseded by this branch.
+- design.md's "complies with ADR-050 (path C)" line is superseded by the spec's ADR Tensions (ADR-006 Path B).
+- `src/solutions/SpaarkeAi/src/App.tsx` no longer has `DisplaySizeMenu` (removed 2026-08-03). Task 042 places the toggle in the `scaleBar` slot and records it as a spec wording deviation.
+- `scripts/Export-ThemeRibbon.ps1` hard-codes paths in the main checkout. Task 002 adds parameters.
+- `Deploy-AllWebResources.ps1` does not upload `sprk_ThemeMenu.js`. Use `scripts/Deploy-ThemeMenuJs.ps1` instead.
 
 ## Next action
-Run `/project-pipeline spaarke-mda-darkmode-theme-r3` from the r3 worktree.
+Finish registration (Step 4.2), then ask the owner questions 1 and 2.

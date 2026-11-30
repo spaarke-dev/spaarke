@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="062" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>ADR-006 amendment (form host and theme-menu allowance)</title>
+    <phase>6 Record launches in SprkModal</phase>
+    <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation-only, but carries explicit ADR constraints (an owner-approved ADR-006 amendment, root CLAUDE.md §6.5 Path B)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>ADR-amendment authoring: the wording sets a binding rule for every future record-launched modal</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>003, 060</deps>
+    <tags>ribbon</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the owner-approved ADR-006 amendment (Path B) in its concise and full forms, and record the record-launch outcome in record-modal-selection.md and CAPABILITY-INDEX. The amendment allows exactly two things and nothing else; it merges in the same PR as task 061.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke ADR authoring and the root CLAUDE.md §6.5 amendment path.</role>
+  <goal>ADR-006 (concise and full) carries a dated amendment that allows (1) a form-level host mounting the shared InAppWizardHost, called by ribbon scripts that fall back to navigateTo, and (2) a named allowance for sprk_ThemeMenu.js to save the theme preference and reload the shell. Every other ribbon script stays invocation-only. record-modal-selection.md and CAPABILITY-INDEX match.</goal>
+
+  <context>
+    <background>Spec ADR Tensions rows 1 and 2 (both Path B, owner chose 2026-11-29, one amendment), FR-20, FR-23; notes/decisions.md#adr-006; project CLAUDE.md §2. The prior amendment (2026-10-08, form-event scripts, version 2.1) is the shape to copy: an Exceptions rule with listed limits, a MUST/MUST NOT edit in the concise file, and a Revision History row. ADR-050's launch rule already names PCFs with the component in their bundle as in-app callers; the amendment removes the disagreement on the ADR-006 side.</background>
+    <relevant-files>
+      <file role="modify">.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file role="modify">docs/adr/ADR-006-prefer-pcf-over-webresources.md</file>
+      <file role="modify">.claude/patterns/ui/record-modal-selection.md</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md (add the in-app wizard host row: InAppWizardHost, registerInAppWizardHost, the form host from task 060)</file>
+      <file role="modify">.claude/adr/INDEX.md (ADR-006 status cell: amended date)</file>
+      <file role="canonical-reference">.claude/adr/ADR-050-canonical-modal-shell.md (launch rule wording to stay consistent with)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_ThemeMenu.js</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Spike A pass verdict and the hand-off path</dependency>
+      <dependency task="060" status="pending">The host's real names and opener contract, cited in the amendment</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-006">The amendment text in both files allows exactly the two listed patterns; every other ribbon script stays invocation-only (call navigateTo or the host's opener), with no business logic and no remote calls.</constraint>
+    <constraint source="project">Allowance (1) is limited to: one host per main form that mounts the shared InAppWizardHost (no other UI); ribbon scripts may call its opener and must fall back to navigateTo; the wizard code pages stay deployable for the fallback and other hosts.</constraint>
+    <constraint source="project">Allowance (2) names sprk_ThemeMenu.js only and covers only saving the Light/Dark preference and reloading the shell (with its parity test against applyMdaTheme, FR-12); it grants nothing to any other script.</constraint>
+    <constraint source="ADR-050">The amendment wording does not contradict ADR-050's launch rule; if a contradiction remains, it is reported, not fixed by editing ADR-050 in this task.</constraint>
+    <constraint source="project">The repo is public: revision rows name "Spaarke Engineering" and the project, never people; the text states rules, not weaknesses.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>docs/adr/ADR-006-prefer-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (ADR Tensions)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Prior ADR-006 amendment" location="docs/adr/ADR-006-prefer-pcf-over-webresources.md">Exceptions rule 2 and Revision History 2.1 (2026-10-08): copy the structure, limits list and row format.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the spike A note. If its verdict is not "pass", STOP. Read task 060's notes for the host and opener names.</step>
+    <step order="2">Full ADR (docs/adr): add Exceptions rules for allowance (1) and allowance (2) with their limits; change rule 1 (ribbon scripts) to "invocation only: navigateTo, or the form host's opener with a navigateTo fallback"; add the host to AI-Directed Coding Guidance; add Revision History 2.2 with the date, Path B, owner-approved, spaarke-mda-darkmode-theme-r3.</step>
+    <step order="3">Concise ADR (.claude/adr): update the status line, the ribbon-script table row, the MUST rule on ribbon scripts, the MUST NOT on ribbon business logic (except the named theme-menu allowance), and add an amendment paragraph pointing to the full ADR; keep the file around its current length.</step>
+    <step order="4">record-modal-selection.md: replace the "navigateTo only from hostless ribbon scripts" rule with the outcome (in-app via the form host when present; navigateTo fallback; home-grid behaviour per task 063's decision or "decided in task 063"); bump Last Reviewed.</step>
+    <step order="5">CAPABILITY-INDEX.md: add a row for the in-app wizard host (canonical component, symbols, ADR-050/ADR-006, extension point: add a wizard name to the seam and a branch to the host). Update the ADR-006 cell in .claude/adr/INDEX.md.</step>
+    <step order="6">Compare the new text with ADR-050's launch rule and the ADR Tensions rows; list any remaining contradiction in the task notes. Run scripts/quality/Test-InstructionPaths.ps1 if present.</step>
+    <step order="7">Confirm the PR that carries task 061 will carry these files; record the PR in the task notes.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the spike A note does not record a "pass" verdict, STOP: phase 6 does not start, no amendment is written, and D1 returns to the owner.</trigger>
+    <trigger>If the spike or task 060 needs the ribbon script to do more than call the opener and fall back, STOP and output 🔔 ADR Conflict — Resolution Required: the owner approved only the two allowances.</trigger>
+    <trigger>If the amendment would contradict ADR-050, ADR-022 or ADR-028, STOP and escalate rather than editing those ADRs here.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">.claude/adr/ADR-006-pcf-over-webresources.md</output>
+    <output type="docs">docs/adr/ADR-006-prefer-pcf-over-webresources.md</output>
+    <output type="docs">.claude/patterns/ui/record-modal-selection.md</output>
+    <output type="docs">.claude/patterns/CAPABILITY-INDEX.md</output>
+    <output type="docs">.claude/adr/INDEX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both ADR-006 files contain the amendment, dated, citing Path B, owner approval and this project, and describe the same two allowances with the same limits.</criterion>
+    <criterion testable="true">Allowance (1) names the form-level host mounting the shared InAppWizardHost, the ribbon-script call to it, and the navigateTo fallback; it allows no other UI in a PCF and no other ribbon-script behaviour.</criterion>
+    <criterion testable="true">Allowance (2) names sprk_ThemeMenu.js and only the preference save and shell reload.</criterion>
+    <criterion testable="true">Negative: both files still state that every other ribbon script is invocation-only with no business logic and no remote calls.</criterion>
+    <criterion testable="true">record-modal-selection.md states the record-launch outcome and no longer says ribbon launches are always navigateTo; CAPABILITY-INDEX has a row for the in-app wizard host whose paths exist.</criterion>
+    <criterion testable="true">No contradiction with ADR-050's launch rule remains, or it is listed in the task notes and escalated.</criterion>
+    <criterion testable="true">No person is named in any changed file; the changes merge in the same PR as task 061.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23 assigns the ADR-021 table, theme-consistency.md and the other docs to task 051; this task owns only the ADR-006 amendment, record-modal-selection.md and the CAPABILITY-INDEX row. MODAL-DESIGN-SYSTEM.md's record-launch line is task 051's unless 051 is already done, in which case add it here and note it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Main session only: sub-agents cannot write to .claude/.</protocol>
+  </execution>
+</task>

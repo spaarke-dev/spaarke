@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>applyMdaTheme as the single, MDA-only URL-flag routine, with a ribbon parity test</title>
+    <phase>2 Theme module</phase>
+    <gate>blocked: needs 021</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts and .js code and adds a new test file; depends on the 020 → 021 chain</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single routine with a complete spec and an explicit reference (accessRibbon.secureCommands.test.ts); hard URL-edge-case depth but low ambiguity</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Serial chain W4: edits themeStorage.ts, useTheme.ts and sprk_ThemeMenu.js, which 021 (before) and 023 and 042 (after) also edit</parallel-reason>
+    <deps>021</deps>
+    <tags>frontend, fluent-ui, typescript, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Rewrite `applyMdaTheme` as the one implementation of the MDA dark-mode URL flag: URL-parsed, merging into an existing `flags` value, fragment-safe, and a no-op unless the top window is a model-driven app. Give `sprk_ThemeMenu.js` a hand-synced copy and add a parity test that fails when the two diverge; check ThemeEnforcer's placements read-only (spec FR-12).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in URL parsing, jsdom testing and classic Dataverse web resources.</role>
+  <goal>One pure URL builder in `themeStorage.ts` used by `applyMdaTheme`; the same algorithm in `sprk_ThemeMenu.js` used by `setTheme` and `init`; a parity test running both over one case table; `useTheme` no longer rewrites a non-MDA URL; a recorded ThemeEnforcer verdict.</goal>
+
+  <context>
+    <background>Today three string-concatenation copies exist (`themeStorage.ts:285-304`, `sprk_ThemeMenu.js` setTheme :57-71 and init :110-128, `ThemeEnforcer/index.ts:41-73`). They append `&amp;flags=…` after a `#fragment`, add a second `flags=` when one exists, and `useTheme.ts:42-46` calls `applyMdaTheme` unconditionally, so `ThemeToggle` rewrites the external SPA's URL. The flag is unsupported (project CLAUDE.md §6): the shell switch is best effort. The ribbon keeps a parity-tested copy (plain JS cannot import); its ADR-006 allowance is task 062.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (applyMdaTheme and MDA_DARK_MODE_FLAG, :271-304 before tasks 020/021; re-locate by name)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts (the applyMdaTheme call in setDarkLightMode, :42-46 before 020/021)</file>
+      <file role="modify">src/client/webresources/js/sprk_ThemeMenu.js (setTheme URL branch :50-71, init :102-128, updateLogo dark check :141)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js (mirror)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/__tests__/themeMenuUrlParity.test.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts (inject a web resource into jsdom)</file>
+      <file role="canonical-reference">src/client/pcf/ThemeEnforcer/index.ts (read only; third copy :41-73)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement/AppModuleSiteMap.xml (read only; ThemeEnforcer subarea `subarea_79794859` :189)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">`useTheme` persist-before-reload and the ribbon's persist promise exist; this task changes only what happens at the reload.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Within `themeStorage.ts`, the URL algorithm lives in one pure exported function `buildMdaThemeUrl(currentUrl: string, theme: ThemePreference): string | null` (null = no change). `applyMdaTheme` calls it and is otherwise only the MDA-host guard and the assignment.</constraint>
+    <constraint source="project">Algorithm (both copies): parse with `URL`/`URLSearchParams`; the `flags` value is a comma-separated list of `key=value` entries; dark sets `themeOption=darkmode` (replacing any other `themeOption` entry), light removes the `themeOption` entry and removes `flags` when it becomes empty; other entries keep their order; the `#fragment` is preserved after the query; the raw text of every parameter other than `flags` stays byte-identical (splice the `flags` segment; do not re-serialise the whole query); return null when the result equals the input.</constraint>
+    <constraint source="project">`applyMdaTheme` acts only when `window.top` is same-origin readable and its `location.pathname` is `/main.aspx` (case-insensitive). Otherwise it returns without navigating. A cross-origin `top` is caught and treated as non-MDA.</constraint>
+    <constraint source="ADR-006">`sprk_ThemeMenu.js` exposes its copy as `Spaarke.Theme.buildThemeUrl(url, theme)` and routes both `setTheme` and `init` through it. Plain ES5; keep the 021 persist-before-reload ordering; change nothing else in the file. Its header comment names `themeStorage.ts` `buildMdaThemeUrl` as the original and the parity test as the guard.</constraint>
+    <constraint source="project">Parity test: one case table, run through `buildMdaThemeUrl` and through `Spaarke.Theme.buildThemeUrl` (the real file injected into jsdom); every case must give equal results, and the table includes the edge cases in the acceptance criteria. Enforced by: this test (root CLAUDE.md §16 enforcement ladder — a type cannot span a classic web resource).</constraint>
+    <constraint source="project">ThemeEnforcer: read-only placement check only (source grep plus a read-only Web API GET of `systemforms` whose `formxml` contains `ThemeEnforcer`, and the sitemap). Do not delete, rebuild or redeploy ThemeEnforcer, and do not edit the sitemap in this task.</constraint>
+    <constraint source="project">The SpaarkeMaster mirror equals the source after this change (`WebResourceMirrorParityGuardTests`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>docs/architecture/ui-dialog-shell-architecture.md (URL flag section; read only — task 051 edits it)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-12, assumption 4)</file>
+    </files>
+    <patterns>
+      <pattern name="Web resource under Jest" location="src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts">Read the real script with fs and inject it as a script element so `Spaarke` becomes a global.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the case table first (acceptance criteria), as plain data in the new parity test file.</step>
+    <step order="2">Implement `buildMdaThemeUrl` in `themeStorage.ts`, make `applyMdaTheme` use it behind the MDA-host guard, and unit-test both in `themeStorage.test.ts` (guard cases: `/main.aspx`, `/WebResources/sprk_x`, a cross-origin `top` that throws).</step>
+    <step order="3">Port the same algorithm to `sprk_ThemeMenu.js` as `Spaarke.Theme.buildThemeUrl`; route `setTheme` and `init` through it; make `updateLogo`'s dark check read the parsed `themeOption` entry instead of `indexOf`. Copy to the mirror.</step>
+    <step order="4">Write the parity test running the table through both copies; then break one copy locally (for example drop fragment handling in the ribbon copy), confirm the parity test fails, and restore it — record the seeding proof in task notes.</step>
+    <step order="5">ThemeEnforcer check: grep source, run the read-only GET, record placements and a verdict in `notes/themeenforcer-placement.md` (known: MatterManagement sitemap `subarea_79794859`). If it is on no main form, file its retirement (after task 041) with `/project-defer-issue-tracking`.</step>
+    <step order="6">Run `npx jest src/__tests__/themeMenuUrlParity.test.ts src/utils/__tests__/themeStorage.test.ts src/hooks/__tests__/useTheme.test.tsx` and `npm run build` in UIC, and `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`. All pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">Record deviations and the bundling-consumer list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If ThemeEnforcer is placed on a live main form (or any surface other than the sitemap subarea) that FR-18's HomepageGrid/Form ribbon will not cover, STOP, keep ThemeEnforcer, and escalate with the placement list.</trigger>
+    <trigger>If evidence (a live MDA URL on dev) shows the `flags` value uses a separator other than a comma, or MDA rejects the re-encoded `flags` segment, STOP and escalate rather than guessing a format.</trigger>
+    <trigger>If a real model-driven host on dev uses a top-window path other than `/main.aspx` (for example an `/apps/` path), STOP and escalate before widening the guard.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`notes/reuse-scan.md` capability 7 (extend `applyMdaTheme`, `themeStorage.ts:285`; parity-tested copy in `sprk_ThemeMenu.js`) and capability 9 (Jest source-scan/web-resource tests: `__tests__/wizardLookupPatternGuard.test.ts`, `__tests__/accessRibbon.*.test.ts`). CAPABILITY-INDEX row 26 (`themeStorage.ts`).</existing>
+    <extension>`buildMdaThemeUrl` is extracted from `applyMdaTheme` itself (no new module), exported only so both copies can be tested as pure functions. The parity test cannot extend an existing suite: no suite loads `sprk_ThemeMenu.js`.</extension>
+    <cost-of-doing-nothing>The two copies drift silently; today both already break a URL with a `#fragment` or an existing `flags=` value, and `ThemeToggle` rewrites the external SPA URL (FR-12 acceptance fails).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="External SPA toggle does not navigate (FR-12)">
+      <url>{external-spa-url}</url>
+      <steps>
+        <step>Note the address bar; click ThemeToggle in the header</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>The theme switches in place; the URL is unchanged and the page does not reload</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entitylist&amp;etn=sprk_matter#view</url>
+      <steps>
+        <step>Choose Dark from the ribbon Theme menu on this URL (it has a fragment)</step>
+        <step>Verify the shell reloads once into dark, the URL has exactly one `flags=` with `themeOption%3Ddarkmode` before the `#`</step>
+        <step>Verify Spaarke surfaces on the page have dark backgrounds and light text</step>
+        <step>Choose Light; verify the flag entry is removed and the fragment kept</step>
+      </steps>
+      <expected>One correct flag; no white Spaarke panels in dark; light restores the original URL shape</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test UIC</tool>
+    <tool name="dotnet">Mirror ArchTest</tool>
+    <tool name="terminal">grep; read-only Web API GET for systemforms</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts</output>
+    <output type="code">src/client/webresources/js/sprk_ThemeMenu.js</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/themeMenuUrlParity.test.ts</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/themeenforcer-placement.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`buildMdaThemeUrl` gives these results (and the ribbon copy gives the same): dark on `/main.aspx` (no query) adds `?flags=themeOption%3Ddarkmode`; dark on `/main.aspx?appid=x` appends `&amp;flags=themeOption%3Ddarkmode`; dark on `/main.aspx?appid=x#view` puts the flag before `#view`; dark on `/main.aspx?flags=FCB.A%3Dtrue&amp;appid=x` yields one `flags` holding both entries; light on a URL whose only flag entry is `themeOption=darkmode` removes the `flags` parameter; light keeps other flag entries; dark on a URL already dark returns null; light on a URL without the flag returns null.</criterion>
+    <criterion testable="true">A parameter such as `data=a%20b%2Bc` keeps its exact raw text in every case.</criterion>
+    <criterion testable="true">Negative: `applyMdaTheme('dark')` with `top` at `http://localhost/` (jsdom), at `/WebResources/sprk_x`, or with a `top` whose `location` access throws, does not navigate and does not throw.</criterion>
+    <criterion testable="true">`ThemeToggle`/`useTheme` on a non-MDA page changes the theme without any navigation.</criterion>
+    <criterion testable="true">The parity test fails when either copy is changed to differ on any table case (seeding proof recorded in task notes).</criterion>
+    <criterion testable="true">`sprk_ThemeMenu.js` `setTheme` and `init` contain no URL string concatenation or `.replace` of the flag; both call `Spaarke.Theme.buildThemeUrl`; the mirror equals the source.</criterion>
+    <criterion testable="true">`notes/themeenforcer-placement.md` lists every placement found (source and dev, read-only) and a keep-or-retire verdict; a retire verdict has a defer issue in `notes/defer-issues.md` and on GitHub.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">UIC build and all touched tests pass; the mirror ArchTest passes.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - ThemeEnforcer is a bound control (`themeStatus`) and a MatterManagement sitemap page; FR-18 covers views and forms only, so anything beyond the sitemap entry is the owner's call.
+    - Bundling consumers needing a rebuild (task 045): every code page bundling `useTheme`/`ThemeToggle`/`applyMdaTheme` (SpaarkeAi, LegalWorkspace, external-spa, sprk_communicationconversationpage, `DataGridPageShell` pages) and the `sprk_ThemeMenu.js` upload.
+    - Spec refs: FR-12, assumptions 2, 4 and 7; project CLAUDE.md §6 "unconditional flag write".
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="050" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Source-scan guards with must-fire controls and baselines</title>
+    <phase>5 Guards, rules and records</phase>
+    <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates a new .ts guard test and a baseline file; depends on 3+ tasks; architecture/guard test whose only purpose is catching regressions (seeding proof required)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Test authoring with an explicit canonical reference to copy (wizardLookupPatternGuard.test.ts) and a closed rule list from FR-24</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Serial after wave W5 (023): the baselines must be recorded after phases 1-3 land so they list only true remaining violations</parallel-reason>
+    <deps>010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032</deps>
+    <tags>testing, unit-test, typescript</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add `themeGuards.test.ts`, a Jest source-scan guard in `@spaarke/ui-components` modelled on `wizardLookupPatternGuard.test.ts`, that fails on each of the eight FR-24 patterns. Each rule has must-fire and must-not-fire controls, existing violations sit in a ratchet baseline at `scripts/quality/theme-guards.baseline.txt`, and each rule gets one seeding proof.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Jest, TypeScript and source-scan architecture guards.</role>
+  <goal>`src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts` and `scripts/quality/theme-guards.baseline.txt` exist; the test passes on the current tree; each rule's must-fire control fires and its must-not-fire control stays quiet; a seeding proof per rule is recorded in task notes; CI runs the test.</goal>
+
+  <context>
+    <background>FR-24 (enforcement ladder, root CLAUDE.md §16): phases 1-3 remove OS theme reads, the wrong key, local detectors, broken step headers, hand-rolled scrollbars, hex colours and Auto. Without a guard each comes back with the next copied file. Reuse verdict `notes/reuse-scan.md` capability 9: extend the Jest source-scan guard pattern with a baseline file; no new guard framework. The UIC jest suite runs in CI through `.github/workflows/client-tests.yml`.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts</file>
+      <file role="new">scripts/quality/theme-guards.baseline.txt</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/wizardLookupPatternGuard.test.ts (structure: exported pure rule functions over ISourceFile, string-aware comment stripping, BASELINE ratchet, header with "Enforced by:")</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/pcfBundleReactRuntime.guard.test.ts (repo-path resolution from a UIC test)</file>
+      <file role="canonical-reference">scripts/quality/instruction-paths.baseline.txt (baseline file style)</file>
+      <file role="canonical-reference">scripts/quality/client-lint/client-lint.mjs (must-fire / must-not-fire marker convention; not modified)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx:874 (`hideTitle={embedded}` reference)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts (thinScrollbarStyle / thinScrollbarDescendantStyle names)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">WizardStepHeader owns stepSubtitle</dependency>
+      <dependency task="012" status="pending">thin scrollbars applied</dependency>
+      <dependency task="013" status="pending">hex sites replaced by tokens</dependency>
+      <dependency task="020" status="pending">'auto' removed</dependency>
+      <dependency task="023" status="pending">stray detectors folded into themeStorage</dependency>
+      <dependency task="030" status="pending">spaarke_theme removed from DocumentUploadWizard and sprk_wizard_commands.js</dependency>
+      <dependency task="031" status="pending">prefers-color-scheme removed outside office-addins</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-24">Applies to every rule: exactly these eight, each with its scan roots stated in the test header. (1) `prefers-color-scheme` in any .ts/.tsx/.js/.mjs/.html/.css under `src/` outside `src/client/office-addins/**`; (2) the string `spaarke_theme` anywhere under `src/`; (3) a declaration (function, const, export) named `getEffectiveDarkMode` or `getUserThemePreference` outside `src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts`; (4) a JSX `WizardShell` or `InvoiceSubmissionWizard` element under `src/solutions/**` or UIC `components/**` without a `hideTitle` attribute; (5) a UIC style slot with `overflow`/`overflowX`/`overflowY` set to `auto` or `scroll` and no `thinScrollbarStyle` or `thinScrollbarDescendantStyle` spread in the same slot; (6) a `stepSubtitle` style key outside `components/Wizard/WizardStepHeader.tsx`; (7) a hex colour literal in UIC style code; (8) an `'auto'` theme value (a theme/preference type, comparison or assignment using `auto`) in UIC, `src/client/webresources/js/**` and `src/solutions/**`.</constraint>
+    <constraint source="FR-24">Applies to every rule: a must-fire control (an in-test fixture source that the rule reports) and a must-not-fire control (a near miss it ignores: e.g. `overflow: 'auto'` for rule 8, a comment or string mentioning the pattern, `DataverseLookupField`-style lookalike names, an office-addins path for rule 1).</constraint>
+    <constraint source="project">Applies to the baseline: one line per known violation (`rule`, repo-relative path, reason). An unlisted violation fails; a listed entry that no longer violates fails until removed. New entries need a reason a reviewer can check; no entry for code written in this project.</constraint>
+    <constraint source="project">Applies to scan scope: exclude `node_modules`, `dist`, `out`, build output, `__tests__`/`*.test.*`/`*.spec.*` files and this guard itself; any further exclusion is a named path with a one-line reason in the test.</constraint>
+    <constraint source="ADR-038">Applies to the test: cover the stated contract plus the edge cases named here; anything beyond needs a one-line justification in task notes. One seeding proof per rule (insert a violation into a real non-test file, confirm the named rule fails, restore), not per branch.</constraint>
+    <constraint source="project">Applies to CI: no edit under `.github/workflows/` (hot-path declaration ci-workflows N); the guard runs in the existing UIC jest job.</constraint>
+    <constraint source="project">Applies to shared test setup: do not edit `jest.setup.js` (PR #1293 coordination, project CLAUDE.md §4).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-051-infinite-scroll-lists.md</file>
+      <file>.claude/patterns/ui/thin-scrollbar.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-24, Success Criteria 7, 8)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md (capability 9)</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="Jest source-scan guard with ratchet" location="src/client/shared/Spaarke.UI.Components/src/__tests__/wizardLookupPatternGuard.test.ts">Pure exported rule functions over {file, source}; string-aware comment stripping; BASELINE ratchet both ways; header explains why, what, how to fix, Enforced by.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read wizardLookupPatternGuard.test.ts in full. Copy its structure: a typed `GuardRule` union of the eight rule ids, exported pure rule functions taking `ISourceFile`, a repo walker, and the comment/string-aware scan (copy the approach; if you extract a shared helper, wizardLookupPatternGuard.test.ts must still pass unchanged in behaviour).</step>
+    <step order="2">Implement the eight rules exactly as the FR-24 constraint scopes them, each with a must-fire and a must-not-fire fixture test.</step>
+    <step order="3">Run the scan over the tree; write every current violation to `scripts/quality/theme-guards.baseline.txt` with a reason. Investigate each: one caused by an r3 task that should have removed it is a defect to fix now (or report), not a baseline entry.</step>
+    <step order="4">Implement the ratchet tests (unlisted violation fails; stale baseline entry fails).</step>
+    <step order="5">Seeding proof, one per rule: insert a violation into a real non-test file, run the test, confirm the named rule fails, restore; record each in task notes (file, rule, failing test name).</step>
+    <step order="6">Write the test header: why, the eight rules with roots, the baseline rule, how to fix, and "Enforced by: this test (UIC jest suite, run by .github/workflows/client-tests.yml)".</step>
+    <step order="7">Run `npx jest src/__tests__/themeGuards.test.ts src/__tests__/wizardLookupPatternGuard.test.ts` in UIC, then the full UIC suite; all pass.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="9">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a rule cannot be scanned reliably as text (for example rule 4 or 5 needs real AST parsing to avoid false positives), STOP and escalate with the options (Jest + TypeScript compiler API, or a client-lint `no-restricted-syntax` rule) rather than shipping a noisy guard.</trigger>
+    <trigger>If the baseline would hold more than 25 entries for one rule, STOP and report the list: the owning fix task likely missed scope.</trigger>
+    <trigger>If CI blocking status for this guard is required (Tier 1), STOP and escalate: that needs a workflow edit outside this task.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`notes/reuse-scan.md` capability 9 (verdict: extend the Jest source-scan guard pattern, wizardLookupPatternGuard.test.ts, with a baseline file; no new framework). Neighbours: src/__tests__/wizardLookupPatternGuard.test.ts, src/utils/__tests__/pcfBundleReactRuntime.guard.test.ts, scripts/quality/*.baseline.txt, scripts/quality/client-lint/. CAPABILITY-INDEX: no theme-guard row.</existing>
+    <extension>No: wizardLookupPatternGuard.test.ts is scoped to wizard lookup and email rules with its own closed rule type and BASELINE; adding eight repo-wide theme rules would give it a second responsibility. client-lint covers only .ts/.tsx of listed packages, not the .html, .css and plain web-resource .js that rules 1, 2 and 8 must scan.</extension>
+    <cost-of-doing-nothing>The next copied step file brings back the one-line "TitleSubtitle" header (#3358), a PCF re-adds a prefers-color-scheme read, or a ribbon script reads `spaarke_theme` again, and no build fails; Success Criteria 7 and 8 cannot be verified.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="npm">npx jest in src/client/shared/Spaarke.UI.Components</tool>
+    <tool name="terminal">git grep to cross-check scan results</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts</output>
+    <output type="code">scripts/quality/theme-guards.baseline.txt</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The test implements exactly the eight FR-24 rules with the scan roots stated in the constraint; its header names them and carries an "Enforced by:" line.</criterion>
+    <criterion testable="true">Each rule has a must-fire control that the rule reports and a must-not-fire control it ignores; deleting either control fails the suite (a count assertion per rule).</criterion>
+    <criterion testable="true">Rule 1 negative: a `prefers-color-scheme` under `src/client/office-addins/**` is not reported.</criterion>
+    <criterion testable="true">Rule 8 negative: `overflow: 'auto'` and other non-theme `auto` values are not reported.</criterion>
+    <criterion testable="true">Rule 4 negative: `hideTitle={embedded}` satisfies the rule; a comment containing `&lt;WizardShell` is not reported.</criterion>
+    <criterion testable="true">Ratchet: an unlisted violation fails naming rule and file; a baseline entry that no longer violates fails until removed; every baseline line has a reason.</criterion>
+    <criterion testable="true">One seeding proof per rule is recorded in task notes, each showing the named rule failed and the code was restored.</criterion>
+    <criterion testable="true">The UIC jest suite passes, including wizardLookupPatternGuard.test.ts, and client-tests.yml runs the new test with no workflow edit.</criterion>
+    <criterion testable="true">Negative: no file under `.github/workflows/` and no `jest.setup.js` is modified.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-24, Success Criteria 7 and 8. Rule 7's existing hex colour holders (for example brand ramp definitions in `src/theme/brand.ts`) go in the baseline or a named exclusion with a reason, not a folder-wide exclusion. Task 051 cites this test as the "Enforced by" for the matching rules in theme-consistency.md; keep the rule ids stable.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

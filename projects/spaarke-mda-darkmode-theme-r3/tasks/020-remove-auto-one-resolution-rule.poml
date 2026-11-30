@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Remove Auto; resolve the theme from the stored choice only</title>
+    <phase>2 Theme module</phase>
+    <gate>blocked: needs 011 (shares themeStorage.ts)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx/.js code in the shared theme module that every Spaarke surface resolves through</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to a public shared-library contract (ThemePreference, getEffectiveDarkMode, resolveCodePageTheme) consumed by 20+ code pages and PCFs</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011</deps>
+    <tags>frontend, fluent-ui, typescript, react, refactoring, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Remove the "auto" theme preference and resolve the theme from the stored `spaarke-theme` choice only, defaulting to light (spec FR-09, FR-10), in the shared module, `useTheme`, `ThemeToggle` and `sprk_ThemeMenu.js`.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in TypeScript, React hooks, Fluent UI v9 theming and classic Dataverse web resources.</role>
+  <goal>`ThemePreference` is `'light' | 'dark'`; a stored `auto`, missing or unknown value resolves to light; resolution ignores the URL flag, navbar colour and PCF context; `ThemeToggle` shows the mode actually rendered; `sprk_ThemeMenu.js` treats anything but `dark` as light; tests prove it.</goal>
+
+  <context>
+    <background>Owner decision D2: remove Auto. Today a stored `auto` falls through to the URL flag, the PCF context and a navbar-luminance guess, so PCFs and code pages can disagree and `ThemeToggle` can show light while the page renders dark (F11). FR-10 makes the stored choice the only input; the URL flag stays only as the MDA shell switch (task 022). No data migration (assumption 1).</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (type :46, getUserThemePreference :56-62, detectDarkModeFromUrl :137-163, detectDarkModeFromNavbar :174-209, getEffectiveDarkMode :234-256, applyMdaTheme 'auto' branch :294, resolveCodePageTheme :338-359, syncThemeFromDataverse 'auto' check :520)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts (preferenceToMode :18-20, initial state :39-40)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</file>
+      <file role="modify">src/client/webresources/js/sprk_ThemeMenu.js (VALID_THEMES :18, setTheme :31-72, isSelected :81-84, init :102-132)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js (mirror)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Worklist/openInvoiceReview.ts (comment :56 only)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useTheme.test.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts (web resource under jsdom)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">011 adds applyColorScheme to themeStorage.ts; 020 starts after it lands to avoid editing the same file in parallel. Runs in parallel with 033 and 052.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">In `themeStorage.ts`, `useTheme.ts`, `ThemeToggle.tsx` and `sprk_ThemeMenu.js` the only resolution input is `localStorage['spaarke-theme']`: `'dark'` is dark, anything else or nothing is light (FR-09/FR-10).</constraint>
+    <constraint source="ADR-021">No file changed here consults `prefers-color-scheme`, the navbar colour, the URL `flags`/`theme` parameters or `context.fluentDesignLanguage` to decide the theme.</constraint>
+    <constraint source="ADR-012">Every `themeStorage.ts` export keeps its name and parameter list except the two deleted detectors; `getEffectiveDarkMode`, `resolveThemeWithUserPreference` and `setupThemeListener` keep their (now unused) `context` parameter so PCF callers compile unchanged.</constraint>
+    <constraint source="project">`ThemePreference` narrows to `'light' | 'dark'`; no migration code, no rewriting of stored values on read (assumption 1).</constraint>
+    <constraint source="ADR-006">In `sprk_ThemeMenu.js` change only the Auto handling; `setTheme('auto')` from a not-yet-replaced ribbon button stores `light`. The URL routine is task 022's, persist-before-reload task 021's.</constraint>
+    <constraint source="project">The SpaarkeMaster mirror equals the source in the same change (`tests/Spaarke.ArchTests/WebResourceMirrorParityGuardTests.cs`; no baseline entry).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-09, FR-10, NFR-01, NFR-03)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Theme toggle visual" location="src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx">Keep the existing subtle Button with sun/moon icons and tooltip; no visual redesign, tokens only.</pattern>
+      <pattern name="Web resource under Jest" location="src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts">Inject the real script into jsdom to test `sprk_ThemeMenu.js` behaviour.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Grep `src` (excluding node_modules, dist, `src/client/office-addins/**`) for `ThemePreference` and `'auto'` and list consumers outside UIC that compare a theme value with `'auto'`. On 2026-11-29 only the local copies in `SpeDocumentViewerHost.tsx` (task 031) and `ThemeEnforcer/index.ts` (task 022) do; neither imports the UIC type.</step>
+    <step order="2">`themeStorage.ts`: narrow the type; `getUserThemePreference` returns `'dark'` only for stored `'dark'`; `getEffectiveDarkMode` and `resolveCodePageTheme` follow it alone; drop `'auto'` from `applyMdaTheme` and from `syncThemeFromDataverse`'s value check (a Dataverse `'auto'` reads as light). Update the JSDoc to the single rule.</step>
+    <step order="3">Delete `detectDarkModeFromUrl`, `detectDarkModeFromNavbar` and their tests (after step 2 only comments mention them). Reword the `openInvoiceReview.ts:56` comment; no code change there.</step>
+    <step order="4">`useTheme.ts`: derive `themeMode` and `theme` from one stored read so they cannot disagree. `ThemeToggle.tsx` keeps its logic; confirm no label says "Auto", "follows system" or "follows app".</step>
+    <step order="5">`sprk_ThemeMenu.js`: `VALID_THEMES = ['light', 'dark']`; `setTheme` stores `'light'` for any non-`'dark'` value (one `console.warn` for an unknown value); `isSelected` and `init` treat every non-`'dark'` value as light. Copy to the mirror.</step>
+    <step order="6">Tests: update `themeStorage.test.ts` (drop the `auto` and URL/navbar/context tier cases, add the acceptance cases); create `useTheme.test.tsx` for `themeMode`/`theme` agreement, the `ThemeToggle` label, and the injected `sprk_ThemeMenu.js` cases.</step>
+    <step order="7">Run `npx jest src/utils/__tests__/themeStorage.test.ts src/hooks/__tests__/useTheme.test.tsx` and `npm run build` in `src/client/shared/Spaarke.UI.Components`; then `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`. All pass.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">Record deviations, and the bundling-consumer list below, in `projects/spaarke-mda-darkmode-theme-r3/notes/` (task notes file for 020).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If removing Auto would change the name or parameter list of a public `themeStorage`/`useTheme` export used outside UIC (narrowing the `ThemePreference` union is expected and allowed), STOP and escalate per root CLAUDE.md §6 rather than editing the consumer's API.</trigger>
+    <trigger>If step 1 finds a consumer outside UIC, other than SpeDocumentViewer and ThemeEnforcer, that relies on `'auto'` or on the URL/navbar tiers for its own behaviour (not just a type), STOP and escalate: that is a behaviour change the spec did not list.</trigger>
+    <trigger>If a test outside the files listed here starts failing because it asserted the URL or navbar tier, STOP and report the file; do not delete another project's test.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`notes/reuse-scan.md` capabilities 2 and 7; CAPABILITY-INDEX row 26 (`themeStorage.ts`). The only new file is `hooks/__tests__/useTheme.test.tsx`; Glob of `hooks/__tests__/*` shows no test for `useTheme` or `ThemeToggle`.</existing>
+    <extension>No product surface is added. The new file tests existing surface; `themeStorage.test.ts` tests utilities, not React hooks.</extension>
+    <cost-of-doing-nothing>Without the hook test, the FR-09 negative case (stored `auto` renders light, and the toggle shows the mode in effect) has no automated check, and task 021 has no test file to extend for the sync behaviour.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Stored auto renders light (FR-09 negative)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=custom&amp;name={console-page}</url>
+      <steps>
+        <step>In DevTools run `localStorage.setItem('spaarke-theme','auto')` and reload</step>
+        <step>Open the Console, a Matter form with a Communication PCF, and one wizard code page</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Every surface renders light; no error is thrown; any visible theme control shows the light state</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set Dark from the ribbon Theme menu (or `localStorage.setItem('spaarke-theme','dark')` and reload)</step>
+        <step>Verify backgrounds adapt (no white panels) and text adapts (no black text) on the LegalWorkspace page and its ThemeToggle</step>
+        <step>Verify the ThemeToggle shows the moon; hover it on LegalWorkspace and the external SPA</step>
+      </steps>
+      <expected>Fluent v9 tokens only; toggle state matches the rendered theme; no tooltip says "Auto", "follows system" or "follows app"</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test the shared library (`npm run build`, `npx jest`)</tool>
+    <tool name="dotnet">Run the web-resource mirror ArchTest</tool>
+    <tool name="terminal">grep consumers</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx</output>
+    <output type="code">src/client/webresources/js/sprk_ThemeMenu.js</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useTheme.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`ThemePreference` is exactly `'light' | 'dark'`; the UIC build succeeds.</criterion>
+    <criterion testable="true">Given stored `dark`, `getEffectiveDarkMode()`, `resolveThemeWithUserPreference()` and `resolveCodePageTheme()` all give dark, and `useTheme()` returns `themeMode: 'dark'` with `webDarkTheme`.</criterion>
+    <criterion testable="true">Given stored `light`, `auto`, `garbage` or nothing, all four give light — including when the URL has `flags=themeOption%3Ddarkmode` or `theme=dark`, the navbar is `rgb(10, 10, 10)`, and the PCF context says `isDarkTheme: true`.</criterion>
+    <criterion testable="true">Negative: stored `auto` does not throw in any of the four, and `ThemeToggle` then shows the sun icon and the "Light theme" label (the mode in effect).</criterion>
+    <criterion testable="true">`detectDarkModeFromUrl` and `detectDarkModeFromNavbar` no longer exist, and no non-comment reference to them remains in `src/` (grep).</criterion>
+    <criterion testable="true">`sprk_ThemeMenu.js`: `setTheme('auto')` stores `light`; `setTheme('dark')` stores `dark`; `isSelected('light')` is true when nothing is stored; `init()` with stored `auto` behaves exactly as with stored `light`.</criterion>
+    <criterion testable="true">No string in `ThemeToggle.tsx`, `useTheme.ts` or `sprk_ThemeMenu.js` contains "Auto", "follows system" or "follows app" as a user-visible label or tooltip.</criterion>
+    <criterion testable="true">The SpaarkeMaster mirror of `sprk_ThemeMenu.js` equals the source; `WebResourceMirrorParityGuardTests` passes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">All UIC unit tests touched by this task pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - Ribbon XML still carries "Auto" buttons (`sprk.ThemeMenu.*` RibbonDiffs); FR-18 (tasks 040/041) removes them. Until then `setTheme('auto')` must store light, not fail.
+    - SpeDocumentViewer's local copy is task 031's; ThemeEnforcer already treats `auto` as light (task 022).
+    - Rebuild (task 045, from the import graph): every code page importing `@spaarke/ui-components` and every PCF importing `dist/utils/themeStorage` (grep), plus the `sprk_ThemeMenu.js` upload.
+    - Spec refs: FR-09, FR-10, NFR-01, NFR-03, assumptions 1 and 7.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

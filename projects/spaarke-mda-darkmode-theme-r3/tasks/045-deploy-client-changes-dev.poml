@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="045" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Rebuild and deploy every changed or bundling code page, PCF and web resource to dev</title>
+    <phase>Deploy (phases 1-4)</phase>
+    <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task (integration/deployment phase) with explicit constraints; creates the rebuild-list note; no code authored</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment steps through existing scripts and skills; the rebuild list is derived mechanically from the import graph</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Main session only: every code page, PCF and web resource deploy needs the owner's go in the session; runs after 050 and 051</parallel-reason>
+    <deps>010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042</deps>
+    <tags>deploy, pcf, frontend, dataverse</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the rebuild list from the import graph into `notes/rebuild-list.md` (every code page and PCF that bundles a shared component changed in phases 1-4, plus every changed web resource), rebuild them in dependency order, and deploy each to dev through the existing gates, with the owner's go before each deploy.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with the Spaarke client build chain, PCF solution-ZIP deploys and Dataverse web resources.</role>
+  <goal>`notes/rebuild-list.md` names every affected component with the reason (import path) and its deploy result; every listed component is built and deployed to dev; PCF versions are bumped per the deployment guide; nothing affected is left on an old bundle.</goal>
+
+  <context>
+    <background>NFR-07: changes to `@spaarke/ui-components` (UIC) only reach users once every bundling consumer is rebuilt; the list must come from the import graph at the time, not from memory. Code tasks 010-033 and 042 note their affected consumers in task notes; this task reconciles those notes with the graph.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/Build-AllClientComponents.ps1 (shared libraries first, then Vite solutions, webpack code pages, PCFs one at a time with build:prod)</file>
+      <file role="canonical-reference">scripts/Invoke-PcfBuildProd.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-WizardCodePages.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-AllWebResources.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-WizardCommandsJs.ps1 (sprk_wizard_commands.js)</file>
+      <file role="canonical-reference">scripts/Deploy-ThemeMenuJs.ps1 (sprk_ThemeMenu.js, if changed after 041)</file>
+      <file role="canonical-reference">scripts/Deploy-WebResourceInline.ps1 (single web resources without a dedicated script, e.g. sprk_todo_hide_tabnav.js)</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+      <file role="canonical-reference">.claude/skills/pcf-deploy/SKILL.md</file>
+      <file role="modify">src/client/pcf/*/ (version bumps only, per docs/guides/PCF-DEPLOYMENT-GUIDE.md)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/ (copies kept equal to deployed sources)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">WizardStepHeader + migrated steps</dependency>
+      <dependency task="011" status="pending">color-scheme on shared resolution paths</dependency>
+      <dependency task="012" status="pending">thin scrollbars</dependency>
+      <dependency task="013" status="pending">tokens instead of hard-coded colours</dependency>
+      <dependency task="020" status="pending">Auto removed; one resolution rule</dependency>
+      <dependency task="021" status="pending">useTheme sync; Console and LegalWorkspace wiring</dependency>
+      <dependency task="022" status="pending">applyMdaTheme single routine</dependency>
+      <dependency task="023" status="pending">theme module robustness</dependency>
+      <dependency task="030" status="pending">DocumentUploadWizard bootstrap</dependency>
+      <dependency task="031" status="pending">no OS theme in SpeDocumentViewer, EventCommands, todo_hide_tabnav</dependency>
+      <dependency task="032" status="pending">usePcfTheme in 8 PCFs</dependency>
+      <dependency task="033" status="pending">VisualHost dialog titles</dependency>
+      <dependency task="042" status="pending">ThemeToggle on full-page code pages</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-07">Applies to every dev write in this task (each code page upload, each PCF solution import, each web resource upload): the owner's explicit go in the session immediately before it, each time. One go covers one named deploy or one named batch the owner approved, nothing more.</constraint>
+    <constraint source="NFR-07">Applies to the rebuild list: every code page and PCF whose bundle imports a changed UIC module (directly or through another shared package) is listed and rebuilt, derived from the import graph at the time of this task.</constraint>
+    <constraint source="ADR-022">Applies to every PCF built: `npm run build:prod` (never `npm run build`, FAILURE-MODES AP-1), platform React 16/17, no bundled React, bundle under 5 MB; solution-ZIP import via /pcf-deploy, never `pac pcf push`.</constraint>
+    <constraint source="project">Applies to PCF versions: bump every location in the pcf-deploy version table plus the footer version, per docs/guides/PCF-DEPLOYMENT-GUIDE.md.</constraint>
+    <constraint source="project">Applies to environments: dev (`spaarkedev1`) only. No BFF deploy (r3 has no BFF change). Keep src/solutions/CalendarSidePane/ building (root CLAUDE.md §17).</constraint>
+    <constraint source="project">Applies to the note: no person names; state results, not weaknesses (public repo).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (NFR-07)</file>
+    </files>
+    <patterns>
+      <pattern name="Dependency-ordered client build" location="scripts/Build-AllClientComponents.ps1">Shared libraries first; PCFs one at a time with build:prod, judged from output.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">List the changed shared modules: `git diff --name-only master...HEAD -- src/client/shared src/client/webresources src/solutions src/client/pcf`.</step>
+    <step order="2">Build the import graph: for each code page under src/solutions and src/client/code-pages and each PCF under src/client/pcf, Grep its sources for imports of `@spaarke/ui-components` (and its `dist/` / `pcf-safe` deep paths) and of other shared packages that import a changed module; record each affected component with the import path that makes it affected. Add every changed web resource. Write `notes/rebuild-list.md` (component, type, reason, build command, deploy route, result column). Reconcile with the consumer lists in the code tasks' notes; any mismatch is investigated, not dropped.</step>
+    <step order="3">Build: run `scripts/Build-AllClientComponents.ps1` with `-Component` for the listed components (shared libraries first). Every row must succeed; PCF rows via build:prod and under 5 MB. Bump PCF versions per the deployment guide.</step>
+    <step order="4">Present the deploy batches to the owner (code pages; PCFs; web resources). Before EACH batch or item, get the owner's go in the session.</step>
+    <step order="5">After a go: deploy code pages with /code-page-deploy or `scripts/Deploy-WizardCodePages.ps1` / `scripts/Deploy-AllWebResources.ps1` as the list says; record each result.</step>
+    <step order="6">After a go: deploy each PCF with /pcf-deploy (solution-ZIP import); record each result.</step>
+    <step order="7">After a go: upload each changed plain web resource (`Deploy-WizardCommandsJs.ps1`, `Deploy-ThemeMenuJs.ps1`, `Deploy-WebResourceInline.ps1`); copy each to `src/dataverse/solutions/SpaarkeMaster/WebResources/` so the copy equals the source.</step>
+    <step order="8">Read-only smoke: open each deployed surface once (ui-tests below); record pass or fail in the note. Full verification is task 046.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="10">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before EACH dev write (code page upload, PCF import, web resource upload), STOP and ask the owner for the go in the session. No go, no write.</trigger>
+    <trigger>If a PCF build exceeds 5 MB, bundles React, or fails under build:prod, STOP and escalate rather than deploying a partial set.</trigger>
+    <trigger>If the import graph finds an affected component the code tasks did not note, or a component cannot be built from a clean checkout, STOP and report it before deploying anything that depends on it.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Deployed surface loads">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={page-webresource}</url>
+      <steps>
+        <step>Open each code page in notes/rebuild-list.md; open a form hosting each listed PCF</step>
+        <step>Verify the new build is served (version/footer or changed behaviour visible)</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>Every deployed surface loads its new build without console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set Spaarke to Dark; reload one code page and one form with a listed PCF</step>
+        <step>Verify backgrounds and text adapt (no white in dark, no black text in dark), native scrollbars dark</step>
+        <step>Verify icons use currentColor</step>
+      </steps>
+      <expected>Smoke surfaces follow the Spaarke choice using Fluent v9 semantic tokens</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="pwsh">Build-AllClientComponents.ps1 and the deploy scripts</tool>
+    <tool name="npm">build:prod for PCFs</tool>
+    <tool name="pac">Solution-ZIP import through /pcf-deploy</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/rebuild-list.md</output>
+    <output type="code">src/client/pcf/*/ version bumps</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/ copies</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`notes/rebuild-list.md` lists every component that imports a changed shared module, with its import path, plus every changed web resource; it reconciles with the code tasks' notes.</criterion>
+    <criterion testable="true">Every listed component built successfully (PCFs with build:prod, under 5 MB, no bundled React) and its deploy result is recorded.</criterion>
+    <criterion testable="true">The note records the owner's go before each deploy batch or item.</criterion>
+    <criterion testable="true">Every deployed PCF has its version bumped in every location the deployment guide names.</criterion>
+    <criterion testable="true">Each changed web resource's SpaarkeMaster copy equals its source after upload.</criterion>
+    <criterion testable="true">Negative: no listed component is left undeployed without a recorded reason, and no write was made to any environment other than dev or without its recorded go.</criterion>
+    <criterion testable="true">The smoke ui-tests pass on every deployed surface, with no console errors.</criterion>
+  </acceptance-criteria>
+
+  <notes>NFR-07. Order per the task plan: after 050 and 051, before 046. The Console is `sprk_spaarkeai` (Deploy-SpaarkeAi.ps1 / deploy-spaarke-ai.yml are its engineering names). Keep the stale-lock-file rule: `npm install --legacy-peer-deps --no-audit --no-fund` in src/solutions/*, not `npm ci`.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

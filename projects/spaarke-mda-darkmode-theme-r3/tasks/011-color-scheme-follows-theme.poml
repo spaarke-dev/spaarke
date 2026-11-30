@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>CSS color-scheme follows the resolved theme</title>
+    <phase>1 Shared-library visual fixes</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx code in four shared-library files and adds a test</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single behaviour added to three named resolution paths with an explicit helper contract</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>react, typescript, frontend, fluent-ui, unit-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the shared code-page theme paths set CSS color-scheme to dark or light on the document they own, and update it on every theme change, so native scrollbars and form controls follow Spaarke's theme instead of staying light (F5).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React hooks, Fluent UI v9 theming and Jest/RTL.</role>
+  <goal>themeStorage.ts exports applyColorScheme(isDark, root?); useTheme, useWizardPageBootstrap and DataGridPageShell call it at first render and on every theme change; a test proves dark and light and the change path.</goal>
+
+  <context>
+    <background>Findings F5: Spaarke resolves a dark Fluent theme but nothing sets CSS color-scheme, so the browser draws native scrollbars, checkboxes and selects light inside dark pages. The reuse scan (capability 8) found nothing that sets color-scheme from the resolved theme. Spec FR-06. PCF hosts get the same behaviour on their own container in task 032 (usePcfTheme); task 021 later adds Dataverse sync to useTheme and must keep this call.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (add applyColorScheme next to resolveCodePageTheme :338)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts (useTheme :38; initial state, setDarkLightMode, listener)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/useWizardPageBootstrap.ts (theme state :102, listener effect :108-110)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGridPageShell.tsx (resolved theme :286-298)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/colorScheme.test.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts (test setup for localStorage and theme events)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">applyColorScheme(isDark: boolean, root?: HTMLElement): void sets root.style.colorScheme to 'dark' or 'light', defaulting root to document.documentElement. It is a no-op when document is undefined and never throws (NFR-03).</constraint>
+    <constraint source="project">Within this task, applyColorScheme is called only from useTheme, useWizardPageBootstrap and DataGridPageShell. isDark is derived from the resolved theme (theme === webDarkTheme) or, in useTheme, from themeMode === 'dark'. DataGridPageShell calls it only when it resolves the theme itself (no explicit theme prop).</constraint>
+    <constraint source="ADR-050">Code paths changed in this task write color-scheme only on the document the Spaarke page owns (its own iframe or SPA document). They never reach into a parent or top window and never touch platform chrome.</constraint>
+    <constraint source="ADR-021">The resolved theme stays Spaarke's stored choice; this task adds no input to resolution and does not read prefers-color-scheme.</constraint>
+    <constraint source="project">This task does not change resolution logic, ThemePreference, applyMdaTheme or the Dataverse sync functions (tasks 020-023 own them), and edits no consumer outside the four files listed.</constraint>
+    <constraint source="ADR-038">Tests assert the observable style value (document.documentElement.style.colorScheme), not implementation calls.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="Fluent v9 theming" location=".claude/patterns/ui/fluent-v9-theming.md">Where code pages resolve and listen for the theme.</pattern>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">Resolution order and listener contract (unchanged here).</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped reference.</pattern>
+      <pattern name="Unit test structure" location=".claude/patterns/testing/unit-test-structure.md">renderHook + act for useTheme.</pattern>
+      <pattern name="Mocking patterns" location=".claude/patterns/testing/mocking-patterns.md">localStorage and storage-event setup.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add applyColorScheme to themeStorage.ts per the constraint, with a JSDoc line naming FR-06.</step>
+    <step order="2">useTheme: apply on first render (effect on themeMode) so mount, setDarkLightMode and the change listener all update it.</step>
+    <step order="3">useWizardPageBootstrap: apply in an effect keyed on the theme state, so the initial resolve and the listener both update it.</step>
+    <step order="4">DataGridPageShell: apply in an effect keyed on resolvedTheme when explicitTheme is not set.</step>
+    <step order="5">Write utils/__tests__/colorScheme.test.ts: helper sets dark and light on documentElement and on a passed root; useTheme sets 'dark' when the stored value is dark, 'light' when it is light, and switches after setDarkLightMode and after a spaarke-theme-change event.</step>
+    <step order="6">List in task notes the code pages that resolve the theme directly (grep resolveCodePageTheme and setupCodePageThemeListener in src/solutions and src/client/code-pages, excluding the three paths above) so tasks 042/045 and the owner see which pages still lack color-scheme; record the bundling consumers of the changed files for the task 045 rebuild list.</step>
+    <step order="7">Run npm run build and npx jest in src/client/shared/Spaarke.UI.Components; fix failures caused by this change.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a page in the step-6 list is reachable from the app sitemaps and would stay light without editing its own main.tsx, do not edit it here (file overlap with tasks 013, 030 and 042). Record it and file it through /project-defer-issue-tracking (notes/defer-issues.md and a GitHub issue together).</trigger>
+    <trigger>If any of the three paths is found running inside a PCF on a platform form (so documentElement would be the platform's document), STOP and escalate per root CLAUDE.md §6 instead of writing to it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md capability 8: none found that sets color-scheme from the resolved theme (searched colorScheme, color-scheme, data-theme). Nearest: SpeDocumentViewer.tsx:359 data-theme attribute local to one PCF, and static CSS in external-spa/public/auth-callback.html:11. CAPABILITY-INDEX: no row.</existing>
+    <extension>Yes, it extends themeStorage: one helper in the existing module, called from the three existing resolution paths, adds no new module or hook. A per-caller inline write would put three copies in place, and usePcfTheme (task 032) needs the same call with a container root.</extension>
+    <cost-of-doing-nothing>In dark mode, native scrollbars, checkboxes and selects on every Spaarke code page render light against a dark Fluent background (F5); FR-06's computed color-scheme check fails.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="color-scheme follows the theme on a wizard page">
+      <url>{local-harness-or-dev-host}/ (any wizard code page; on dev only after task 045 deploys)</url>
+      <steps>
+        <step>With the stored theme Light, open the page and read getComputedStyle(document.documentElement).colorScheme</step>
+        <step>Switch to Dark with the theme menu or ThemeToggle and read it again without reloading</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>'light' then 'dark'; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>In Dark, scroll a long list and open a native select or checkbox on a wizard page and a DataGridPageShell page</step>
+        <step>Verify native scrollbars and form controls render dark; no white control backgrounds</step>
+      </steps>
+      <expected>Native chrome inside Spaarke pages matches the dark theme</expected>
+    </test>
+    <test name="Light stays light">
+      <steps>
+        <step>Set Light with the OS in dark mode and reload</step>
+      </steps>
+      <expected>color-scheme is 'light' and native controls render light</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm run build; npx jest (in src/client/shared/Spaarke.UI.Components)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/useWizardPageBootstrap.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGridPageShell.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/colorScheme.test.ts</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given stored theme dark, when a component using useTheme mounts, document.documentElement.style.colorScheme is 'dark'.</criterion>
+    <criterion testable="true">Negative: given stored theme light (or none), it is 'light'.</criterion>
+    <criterion testable="true">When setDarkLightMode('dark') is called, or a spaarke-theme-change event reports dark, the value becomes 'dark' without a remount.</criterion>
+    <criterion testable="true">useWizardPageBootstrap and DataGridPageShell (without an explicit theme prop) set the same value on first render and after a theme change event.</criterion>
+    <criterion testable="true">Negative: applyColorScheme does not throw when document is undefined or root is a detached element.</criterion>
+    <criterion testable="true">Negative: no file other than the four listed and the new test changes, and resolution behaviour is unchanged (themeStorage.test.ts passes unmodified).</criterion>
+    <criterion testable="true">All UIC Jest tests pass. Cover the stated contract plus the edge cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-06; findings F5; reuse-scan capability 8. Task 021 edits useTheme for sync later and must keep the color-scheme effect. Task 032 calls applyColorScheme(isDark, container) from usePcfTheme. The Console (src/solutions/SpaarkeAi/src/App.tsx) resolves the theme directly and is a hot path; it is not edited here and should appear in the step-6 list.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
