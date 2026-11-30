@@ -57,7 +57,7 @@ Any later test uses a fresh app id, rebuilt from `projects/specialist-legal-agen
 
 | # | What | Choice |
 |---|---|---|
-| D1 | **D6/D7** "Copilot in Power Apps" drafts | Delete or keep (step 7 below). They aren't production, so under your direction they go unless someone uses them |
+| D1 | **D6/D7** "Copilot in Power Apps" drafts | **Delete** (owner 2026-11-30: "if we aren't using them then remove"). Steps: step 7 below |
 
 ### E. "Spaarke AI" and its bot (approved 2026-11-24)
 
@@ -105,3 +105,4 @@ Note on step 5: per Microsoft's governance page, uninstalling or deleting a plug
 | E1 | 2026-11-30 | owner | "i removed Spaarke AI" (relayed by the retire-agent-gateway session); inventory X5 |
 | E2 | 2026-11-30 | owner | Entra app and bot OAuth connection removed ("auth/app reg"), then "I deleted spaarke-bot-dev on Azure"; inventory X6 |
 | A1–A5 | 2026-11-30 | owner | "removed … g8 tests"; Registry search "legal-g8" returns 0 of 463 (screenshot), none found elsewhere. The two A5 skills were not in the skills list, so they went with the agent. Inventory X7–X12 |
+| B1 / 1 | 2026-11-30 | owner | "I removed the spaarke-visual-probe"; inventory X13 |
