@@ -2,7 +2,7 @@
 
 > Written 2026-11-30 for the owner ("anything we provide is intended to be additive and not conflict with what Microsoft has built and will build"). It reviews the accelerator's proposal `C:\code_files\spaarke-wt-spaarke-legal-ai-accelerator-r1\projects\spaarke-legal-ai-accelerator-r1\notes\word-edition-design.md`.
 > Microsoft sources were checked 2026-11-30. Detail and every link: `.claude/agent-memory/researcher/word-legal-review-skill-ms-alignment-2026-11-30.md`.
-> Status: **review for owner decision.** It is to be decided together with specialist-legal-agents-r1 D-A13 ("Microsoft-first" for contract markup), which is still open.
+> Status: **decided 2026-11-30 (reported by acclerator-r1, commit 6de4209d62): the owner chose the full Word review (accelerator `word-edition-design.md` §4), not the check-and-apply repositioning below.** Protocol rule 4.2 is withdrawn for Word. The routing risk in §3 is carried into WP-10 (Legal plugin on and off, same prompts, record which skill runs and whether a document can get two redlines). This note stays as the Microsoft facts. D-A13 (specialist) is still to be reconciled with this decision.
 
 ## 1. What Microsoft ships in Word today
 
