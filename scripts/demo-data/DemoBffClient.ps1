@@ -56,8 +56,8 @@ function Format-DemoBffError {
 function Invoke-DemoBff {
     <#
       One BFF call with the signed-in operator's token. -Body is JSON-serialised; -Bytes is sent raw (an upload).
-      Retries 429 (honouring Retry-After: the request was not processed) and, except for a PUT, 503/504. A PUT is an
-      upload, which a gateway timeout may have stored anyway: a retry would meet its own file (409), so it is not retried.
+      Retries 429 (honouring Retry-After: the request was not processed) and, except for a PUT or -NoGatewayRetry, 503/504. A
+      PUT is an upload, which a gateway timeout may have stored anyway: a retry would meet its own file (409), so it is not retried.
       Throws a terminating error whose message is the HTTP status and the problem details, with .Status on the
       exception's Data.
     #>
@@ -66,7 +66,10 @@ function Invoke-DemoBff {
         [Parameter(Mandatory)][string]$Path,
         $Body,
         [byte[]]$Bytes,
-        [string]$ContentType = 'application/json; charset=utf-8'
+        [string]$ContentType = 'application/json; charset=utf-8',
+        # A call that a gateway timeout may have carried out anyway (an invoice submission creates a row and enqueues a job),
+        # or whose 503 is a definitive answer (ebilling.disabled, storage_not_configured), is not retried on 503/504.
+        [switch]$NoGatewayRetry
     )
     if ($Method -ne 'GET' -and $WhatIfPreference) { throw 'Internal error: a BFF write was attempted under -WhatIf.' }
     if (-not $script:DemoBffSession) { throw 'Internal error: no BFF session (sign in first).' }
@@ -82,7 +85,7 @@ function Invoke-DemoBff {
         try { return Invoke-RestMethod @params -TimeoutSec 300 }
         catch {
             $e = Format-DemoBffError $_
-            $retryable = ($e.Status -eq 429) -or ($e.Status -in 503, 504 -and $Method -ne 'PUT')
+            $retryable = ($e.Status -eq 429) -or ($e.Status -in 503, 504 -and $Method -ne 'PUT' -and -not $NoGatewayRetry)
             if ($retryable -and $attempt -lt 5) {
                 $wait = [math]::Min(60, 5 * $attempt)
                 try { $ra = $_.Exception.Response.Headers.RetryAfter.Delta; if ($ra) { $wait = [math]::Min(120, [int]$ra.TotalSeconds + 1) } } catch { $null = $_ }
@@ -142,4 +145,57 @@ function Invoke-DemoDocumentDelete {
     <# Reset: delete a document that has a file through the BFF, which removes the SharePoint Embedded file and the row. #>
     param([Parameter(Mandatory)][string]$DocumentId)
     return Invoke-DemoBff -Method DELETE -Path "/api/documents/$DocumentId"
+}
+
+# --- eBilling (-Billing, demo environment plan W5) ------------------------------------------------------------------------
+# The product's own invoice intake, as the signed-in operator, exactly as the Console's Submit Invoice dialog sends it:
+#   S. POST /api/finance/{matters|projects}/{id}/invoice-submissions?firmId=<org>   multipart: file (PDF), firmInvoiceNumber
+#   T. GET  /api/finance/invoice-submissions/{id}                                    the submission's status (Received .. Accepted)
+# The BFF stages the file, the submission job reads it (Content Understanding), and the job alone writes the invoice, its lines,
+# the findings and the signals (InvoiceSubmissionPersister). This script never writes sprk_invoice or sprk_billingevent.
+
+function New-DemoMultipartBody {
+    <#
+      A multipart/form-data body: text fields, then one file part. Returns @{ Bytes; ContentType }. Pure (the boundary is
+      passed in so a test can pin it). Field values and the file name must not contain CR or LF (refused): a header line
+      cannot carry them.
+    #>
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Fields,
+        [Parameter(Mandatory)][string]$FileField,
+        [Parameter(Mandatory)][string]$FileName,
+        [Parameter(Mandatory)][string]$FileContentType,
+        [Parameter(Mandatory)][byte[]]$FileBytes,
+        [string]$Boundary = ('----SpaarkeDemo' + [guid]::NewGuid().ToString('N'))
+    )
+    foreach ($v in @($FileName) + @($Fields.Keys) + @($Fields.Values)) { if ("$v" -match '[\r\n"]') { throw "A multipart field name, value or file name may not contain a line break or a double quote ('$v')." } }
+    $enc = [System.Text.Encoding]::UTF8
+    $ms = New-Object System.IO.MemoryStream
+    $write = { param([string]$s) $b = $enc.GetBytes($s); $ms.Write($b, 0, $b.Length) }
+    foreach ($k in $Fields.Keys) {
+        & $write "--$Boundary`r`nContent-Disposition: form-data; name=`"$k`"`r`n`r`n$($Fields[$k])`r`n"
+    }
+    & $write "--$Boundary`r`nContent-Disposition: form-data; name=`"$FileField`"; filename=`"$FileName`"`r`nContent-Type: $FileContentType`r`n`r`n"
+    $ms.Write($FileBytes, 0, $FileBytes.Length)
+    & $write "`r`n--$Boundary--`r`n"
+    return @{ Bytes = $ms.ToArray(); ContentType = "multipart/form-data; boundary=$Boundary" }
+}
+
+function Send-DemoInvoiceSubmission {
+    <#
+      Step S for one invoice plan item: the PDF goes to the internal submission route of the item's matter or project, with the
+      firm in the query and the firm's invoice number in the form. Returns the 202 body (submissionId, jobId, trackingNumber,
+      statusUrl, warning). A refusal throws with the route's errorCode in the message (for example firm_not_linked, not_pdf,
+      ebilling.disabled, storage_not_configured).
+    #>
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][byte[]]$PdfBytes)
+    $set = switch ($Item.ParentEntity) { 'sprk_matter' { 'matters' } 'sprk_project' { 'projects' } default { throw "An invoice is filed under a matter or a project, not '$($Item.ParentEntity)'." } }
+    $body = New-DemoMultipartBody -Fields ([ordered]@{ firmInvoiceNumber = $Item.FirmInvoiceNumber }) -FileField 'file' -FileName $Item.FileName -FileContentType 'application/pdf' -FileBytes $PdfBytes
+    return Invoke-DemoBff -Method POST -Path "/api/finance/$set/$($Item.ParentId)/invoice-submissions?firmId=$($Item.FirmId)" -Bytes $body.Bytes -ContentType $body.ContentType -NoGatewayRetry
+}
+
+function Get-DemoInvoiceSubmissionStatus {
+    <# Step T: one submission's status view (GET; allowed under -WhatIf, though -WhatIf never signs in). #>
+    param([Parameter(Mandatory)][string]$SubmissionId)
+    return Invoke-DemoBff -Method GET -Path "/api/finance/invoice-submissions/$SubmissionId"
 }
