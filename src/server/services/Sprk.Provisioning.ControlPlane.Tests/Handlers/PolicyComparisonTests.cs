@@ -1,0 +1,100 @@
+// -----------------------------------------------------------------------------
+// PolicyComparisonTests.cs
+//
+// #2300: PolicyComparison is the public, HTTP-free comparison of a live policy / version row against its definition entry (the port of the
+// script's Get-PolicyDiffs, Get-VersionDiffs, Get-VersionEndAction). Shared by the H12b seeder and any read-only check; these tests
+// use it with no Dataverse at all. The seeder's own tests (DataverseWebApiPolicySeederTests) cover it through the HTTP flow.
+// -----------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
+using Xunit;
+
+namespace Sprk.Provisioning.ControlPlane.Tests.Handlers;
+
+public sealed class PolicyComparisonTests
+{
+    private static readonly Guid Owner = Guid.Parse("11111111-aaaa-4aaa-8aaa-111111111111");
+
+    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single();
+
+    /// <summary>Every label of every column gets its own number (the lookup a caller builds from the live picklists).</summary>
+    private static int? Option(string entity, string column, string? label)
+        => label is null ? null : (entity + column + label).Select(ch => (int)ch).Sum();
+
+    private static PolicyRowSnapshot InSyncPolicy(PolicyEntry p) => new(
+        p.Name, p.Code, p.ShortName, Option("sprk_policy", "sprk_lane", p.Lane), Option("sprk_policy", "sprk_subjecttype", p.SubjectType),
+        Option("sprk_policy", "sprk_worktype", p.WorkType), Option("sprk_policy", "sprk_severity", p.Severity), p.Priority, p.CountsTowardSuppression,
+        Enabled: false, p.Current.VersionId, Owner);
+
+    private static PolicyVersionRowSnapshot InSyncVersion(PolicyEntry p, PolicyVersionEntry v) => new(
+        p.PolicyId, v.VersionNumber, Option("sprk_policyversion", "sprk_ruletype", v.RuleType), v.RuleBodyCompact, v.DecisionPlanCompact,
+        v.MessageTemplate, v.ShortHeadline, v.ProposedAction, p.ExpectedInForceTo(v), StateCode: 0, Owner);
+
+    [Fact]
+    public void InSyncRows_HaveNoDifferences_AndEnabledIsNotCompared()
+    {
+        foreach (var p in PolicyDefinition.Embedded.SelectMany(d => d.Policies))
+        {
+            PolicyComparison.PolicyDiffs(p, InSyncPolicy(p), Option).Should().BeEmpty(p.Code);
+            PolicyComparison.PolicyDiffs(p, InSyncPolicy(p) with { Enabled = true }, Option).Should().BeEmpty("sprk_enabled is the owner's switch");
+            foreach (var v in p.Versions)
+            {
+                PolicyComparison.VersionDiffs(p, v, InSyncVersion(p, v), Option, includeEnd: true).Should().BeEmpty($"{p.Code} v{v.VersionNumber}");
+            }
+        }
+    }
+
+    [Fact]
+    public void PolicyDiffs_NameEachDifferingColumn()
+    {
+        var p = Know;
+        var live = InSyncPolicy(p) with { Priority = 1, Name = "x", CurrentVersionId = p.Versions[0].VersionId, Lane = 7 };
+
+        PolicyComparison.PolicyDiffs(p, live, Option).Select(d => d.Column)
+            .Should().BeEquivalentTo("sprk_priority", "sprk_name", "sprk_currentversion", "sprk_lane");
+    }
+
+    [Fact]
+    public void PolicyDiffs_ALabelTheLiveColumnLacks_IsADifference_NotAnException()
+    {
+        PolicyComparison.PolicyDiffs(Know, InSyncPolicy(Know), (_, _, _) => null).Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public void VersionDiffs_AreImmutableDrifts_AndIgnoreFormattingAndKeyOrder()
+    {
+        var p = Know;
+        var v = p.Versions[2];
+        var reordered = new JsonObject();
+        foreach (var property in JsonNode.Parse(v.RuleBodyCompact)!.AsObject().Reverse())
+        {
+            reordered[property.Key] = property.Value?.DeepClone();
+        }
+
+        var same = InSyncVersion(p, v) with { RuleBody = reordered.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) };
+        PolicyComparison.VersionDiffs(p, v, same, Option, includeEnd: true).Should().BeEmpty();
+
+        var drifted = InSyncVersion(p, v) with { MessageTemplate = "x", StateCode = 1, PolicyId = Owner, RuleBody = "{" };
+        PolicyComparison.VersionDiffs(p, v, drifted, Option, includeEnd: false)
+            .Should().BeEquivalentTo("sprk_messagetemplate", "statecode", "sprk_policy", "sprk_rulebody");
+    }
+
+    [Fact]
+    public void EndAction_NoneStampOrDrift()
+    {
+        var p = Know;
+        var v1 = p.Versions[0];
+        var v3 = p.Versions[2];
+        var v1Row = InSyncVersion(p, v1);
+
+        PolicyComparison.EndAction(p, v1, v1Row).Should().Be(PolicyVersionEnd.None);
+        PolicyComparison.EndAction(p, v1, v1Row with { InForceTo = "2026-10-22T00:00:00.000Z" }).Should().Be(PolicyVersionEnd.None);
+        PolicyComparison.EndAction(p, v1, v1Row with { InForceTo = null }).Should().Be(PolicyVersionEnd.Stamp);
+        PolicyComparison.EndAction(p, v1, v1Row with { InForceTo = "2026-12-31T00:00:00Z" }).Should().Be(PolicyVersionEnd.Drift);
+        PolicyComparison.EndAction(p, v3, InSyncVersion(p, v3)).Should().Be(PolicyVersionEnd.None);
+        PolicyComparison.EndAction(p, v3, InSyncVersion(p, v3) with { InForceTo = "2026-12-31T00:00:00Z" }).Should().Be(PolicyVersionEnd.Drift, "the current version has no end");
+        PolicyComparison.EndDiff(p, v1, v1Row with { InForceTo = null }).Should().Contain("expected='2026-10-22T00:00:00Z'");
+    }
+}

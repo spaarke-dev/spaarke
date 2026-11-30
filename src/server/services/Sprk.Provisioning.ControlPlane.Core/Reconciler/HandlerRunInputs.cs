@@ -279,6 +279,8 @@ public static class HandlerRunInputs
                 // Data-setup plan D4: legal-standard (default, stored at CreateRun) | none — the starter taxonomy pack.
                 RunInput.Intake(IntakeParameterCatalog.ReferenceDataPack, required: false),
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // #2300: the policies scope owns the rows it creates by the restricted-content owner team H7c recorded (H12b <- H11 <- H7 <- H9 <- H7c).
+                RunInput.Output(nameof(InterStepState.RestrictedContentOwnerTeamId)),
             ],
             [HandlerIds.H12c] =
             [
