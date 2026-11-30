@@ -63,6 +63,11 @@ public class DocumentEmailIdentityFilterTests
     private InternalRouteDocumentNarrowing? _narrowing;
     private int _nextCalls;
 
+    // What the next filter (DocumentAuthorizationFilter in production) saw when it was called: it reads these, so they must be
+    // written BEFORE next runs, not only by the time the filter returns.
+    private object? _documentIdSeenByNext;
+    private object? _resolutionSeenByNext;
+
     private static readonly AuthorizationResult Allow =
         new() { IsAllowed = true, ReasonCode = "sdap.access.allow.unit", RuleName = "Unit" };
 
@@ -263,6 +268,8 @@ public class DocumentEmailIdentityFilterTests
             .Should().BeOfType<DocumentUrlIdentityResolution.Resolution>()
             .Which.DocumentId.Should().Be(emlId);
         _nextCalls.Should().Be(1);
+        _documentIdSeenByNext.Should().Be(emlId.ToString("D"), "the authorization filter runs next and reads the id then");
+        _resolutionSeenByNext.Should().BeOfType<DocumentUrlIdentityResolution.Resolution>().Which.DocumentId.Should().Be(emlId);
         result.Should().BeSameAs(Downstream);
         _standaloneQueries.Should().BeEmpty("a readable match answers from the handler, which reads no standalone attachments here");
         _checks.Should().BeEmpty();
@@ -293,6 +300,7 @@ public class DocumentEmailIdentityFilterTests
         _nextCalls.Should().Be(1);
         // The identity was resolved first, so the authorization filter had its id to decide on.
         http.Request.RouteValues["documentId"].Should().Be(Id(0xE1).ToString("D"));
+        _documentIdSeenByNext.Should().Be(Id(0xE1).ToString("D"), "the authorization filter decided on the resolved id");
     }
 
     [Fact]
@@ -483,6 +491,8 @@ public class DocumentEmailIdentityFilterTests
         // The all-at-once call stops at the first deny (A, B); then A, B and C one at a time.
         _checks.Select(c => c.ResourceId).Should().Equal(
             Id(1).ToString(), Id(2).ToString(), Id(1).ToString(), Id(2).ToString(), Id(3).ToString());
+        _checks.Should().OnlyContain(c => c.UserId == Oid && c.Operation == "read" && c.UserAccessToken == Token && c.CorrelationId == TraceId,
+            "each document is checked on its own exactly as the all-at-once call checks it");
         _log.Warnings.Should().BeEmpty("an ordinary deny is a decision, not a fault");
     }
 
@@ -524,6 +534,7 @@ public class DocumentEmailIdentityFilterTests
         AssertPlainNotSaved(result);
         _checks.Select(c => c.ResourceId).Should().Equal(
             Id(1).ToString(), Id(2).ToString(), Id(1).ToString(), Id(2).ToString(), Id(3).ToString());
+        _checks.Should().OnlyContain(c => c.UserId == Oid && c.Operation == "read" && c.UserAccessToken == Token);
         _log.Warnings.Should().ContainSingle().Which.Message
             .Should().Contain(Id(3).ToString()).And.Contain("faulted");
     }
@@ -773,9 +784,11 @@ public class DocumentEmailIdentityFilterTests
         return http;
     }
 
-    private EndpointFilterDelegate Next(Func<object?>? downstream = null) => _ =>
+    private EndpointFilterDelegate Next(Func<object?>? downstream = null) => context =>
     {
         _nextCalls++;
+        _documentIdSeenByNext = context.HttpContext.Request.RouteValues["documentId"];
+        _resolutionSeenByNext = context.HttpContext.Items[DocumentUrlIdentityFilter.ResolutionItemKey];
         return ValueTask.FromResult(downstream is null ? Downstream : downstream());
     };
 
