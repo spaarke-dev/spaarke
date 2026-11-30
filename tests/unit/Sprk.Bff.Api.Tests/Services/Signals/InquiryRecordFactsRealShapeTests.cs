@@ -292,6 +292,60 @@ public sealed class InquiryRecordFactsRealShapeTests
     }
 
     [Fact]
+    public async Task A_failed_externality_check_logs_the_fault_type_so_it_does_not_read_as_an_external_recipient()
+    {
+        var failed = new Rig { ExternalityFails = true }.WithUser("a@spaarke.example", UserA);
+        var external = new Rig().WithUser("a@spaarke.example", UserA, external: true);
+
+        await failed.ResolveAsync("a@spaarke.example");
+        await external.ResolveAsync("a@spaarke.example");
+
+        failed.OnlyWarning().Should().Contain("recipient not confirmed internal").And.Contain("InvalidOperationException");
+        var entry = failed.Entries.Should().ContainSingle().Subject;
+        entry.Properties["Fault"].Should().Be(nameof(InvalidOperationException), "the type name of the externality read's fault, nothing else");
+        entry.Properties["Reason"].Should().Be("recipient not confirmed internal");
+        entry.Message.Should().NotContain("dataverse down", "the exception's message is detail, not the Warning");
+        entry.Exception.Should().BeNull("the Warning carries the type name, not the exception");
+
+        // A genuinely external recipient has no fault to name, so the two cases read differently in the logs.
+        external.OnlyWarning().Should().Contain("recipient not confirmed internal").And.NotContain("fault");
+        external.Entries.Should().ContainSingle().Which.Properties.Should().NotContainKey("Fault");
+    }
+
+    [Fact]
+    public async Task A_failed_matter_read_logs_the_fault_type_and_not_its_text()
+    {
+        var rig = new Rig { MatterStatus = HttpStatusCode.InternalServerError }.WithUser("a@spaarke.example", UserA);
+
+        await rig.ResolveAsync("a@spaarke.example");
+
+        var entry = rig.Entries.Should().ContainSingle().Subject;
+        entry.Properties["Reason"].Should().Be("label read null");
+        entry.Properties["Fault"].Should().BeOfType<string>().Which.Should().EndWith("Exception").And.NotContain(" ");
+        entry.Message.Should().NotContain("0x80040217", "the service's error text is detail, not the Warning");
+        entry.Exception.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_reason_that_is_not_a_fault_logs_no_Fault()
+    {
+        var rigs = new[]
+        {
+            new Rig { AccessPermission = Restricted }.WithUser("a@spaarke.example", UserA),
+            new Rig { MatterStatus = HttpStatusCode.NotFound }.WithUser("a@spaarke.example", UserA),
+            new Rig { MatterName = null, MatterNumber = null }.WithUser("a@spaarke.example", UserA),
+            new Rig().WithUser("a@spaarke.example", UserA, external: true),
+            new Rig(),
+        };
+
+        foreach (var rig in rigs)
+        {
+            await rig.ResolveAsync("a@spaarke.example");
+            rig.Entries.Should().ContainSingle().Which.Properties.Should().NotContainKey("Fault");
+        }
+    }
+
+    [Fact]
     public async Task Several_recipients_that_are_not_internal_still_log_the_reason_once()
     {
         var rig = new Rig().WithUser("a@spaarke.example", UserA, external: true).WithUser("b@spaarke.example", UserB, external: true);
@@ -321,6 +375,58 @@ public sealed class InquiryRecordFactsRealShapeTests
         rig.Warnings.Should().BeEmpty("nothing was left out that could have been shown");
     }
 
+    [Theory]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_workassignment")]
+    [InlineData("sprk_invoice")]
+    public async Task A_core_type_with_no_label_columns_and_a_recipient_not_confirmed_internal_is_not_a_warning(string core)
+    {
+        // AssignTaskNotifier asks the facts about these cores; master logged nothing here, and there was never a name to leave out.
+        var rigs = new[]
+        {
+            new Rig().WithUser("a@spaarke.example", UserA, external: true), // flagged external
+            new Rig().WithUser("a@spaarke.example", UserA),                  // internal; a second recipient is unknown
+            new Rig { ExternalityFails = true }.WithUser("a@spaarke.example", UserA), // externality read failed
+            new Rig(),                                                       // no recipient matches
+        };
+
+        foreach (var rig in rigs)
+        {
+            var extras = await rig.ResolveAsync(core, ["a@spaarke.example", "counsel@firm.example"], ["a@spaarke.example", "counsel@firm.example"]);
+
+            extras.RecordLabel.Should().BeNull();
+            rig.Left().Should().BeEmpty("a core type with no label columns never had a name to leave out");
+            rig.Warnings.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task A_core_type_with_no_label_columns_still_logs_a_deadline()
+    {
+        // The deadline branch is shared (master logged it for every core type): the email goes without what was read.
+        var rig = new Rig { ReadDeadline = TimeSpan.FromMilliseconds(200), ExternalityDelay = TimeSpan.FromSeconds(30) }
+            .WithUser("a@spaarke.example", UserA);
+
+        (await rig.ResolveAsync("sprk_project", ["a@spaarke.example"], ["a@spaarke.example"]).WaitAsync(TimeSpan.FromSeconds(20)))
+            .RecordLabel.Should().BeNull();
+        rig.OnlyWarning().Should().Contain("deadline");
+    }
+
+    [Fact]
+    public async Task A_deadline_that_races_the_completion_of_the_reads_is_still_a_deadline()
+    {
+        // The externality read answers "internal" at the instant the deadline cancels it, so every read completes and the facts' wait
+        // returns normally while the deadline is already cancelled. Whatever the reads returned then is not trusted: fail closed.
+        var rig = new Rig { ReadDeadline = TimeSpan.FromMilliseconds(500), ExternalityAnswersAtDeadline = true }
+            .WithUser("a@spaarke.example", UserA);
+
+        var extras = await rig.ResolveAsync("a@spaarke.example").WaitAsync(TimeSpan.FromSeconds(20));
+
+        extras.RecordLabel.Should().BeNull();
+        extras.LinkLines.Should().Equal($"Open this matter in Spaarke: {AppLink}");
+        rig.OnlyWarning().Should().Contain("deadline");
+    }
+
     [Fact]
     public async Task The_Warning_names_the_core_record_and_carries_no_address_name_or_other_id()
     {
@@ -340,8 +446,12 @@ public sealed class InquiryRecordFactsRealShapeTests
             line.Should().Contain("sprk_matter").And.Contain(Matter.ToString("D"));
             line.Should().NotContain("a@spaarke.example").And.NotContain("spaarke.example")
                 .And.NotContain(UserA.ToString("D")).And.NotContain("Acme").And.NotContain("MAT-000123")
-                .And.NotContain("dataverse down").And.NotContain("Exception");
+                .And.NotContain("dataverse down").And.NotContain("0x80040217");
         }
+
+        // What is allowed beyond the core record: a fault's TYPE name, and no exception object (whose message would be written).
+        rigs.SelectMany(r => r.Entries).Should().OnlyContain(e => e.Exception == null);
+        broken.Entries.Single().Properties["Fault"].Should().Be(nameof(InvalidOperationException));
     }
 
     // =================================================================================================
@@ -478,8 +588,14 @@ public sealed class InquiryRecordFactsRealShapeTests
         public TimeSpan ExternalityDelay { get; init; } = TimeSpan.Zero;
         public bool ExternalityFails { get; init; }
 
+        /// <summary>The externality read answers (as it would for an internal user) the instant the deadline cancels it.</summary>
+        public bool ExternalityAnswersAtDeadline { get; init; }
+
         /// <summary>Every Warning the facts logged.</summary>
         public IReadOnlyList<string> Warnings => _log.Warnings;
+
+        /// <summary>Every Warning with its structured properties and exception, as a log sink receives it.</summary>
+        public IReadOnlyList<LogEntry> Entries => _log.Entries;
 
         /// <summary>The Warnings that say the record's name was left out of the footer.</summary>
         public IReadOnlyList<string> Left() => _log.Warnings.Where(w => w.Contains(LeftOut, StringComparison.Ordinal)).ToList();
@@ -550,6 +666,15 @@ public sealed class InquiryRecordFactsRealShapeTests
                     Interlocked.Increment(ref _externalityReads);
                     if (ExternalityDelay > TimeSpan.Zero)
                         await Task.Delay(ExternalityDelay, ct);
+                    if (ExternalityAnswersAtDeadline)
+                    {
+                        // Registers AFTER the facts' own wait does, so on the deadline this runs first and the read completes.
+                        await Task.Delay(100, CancellationToken.None).ConfigureAwait(false);
+                        var cancelled = new TaskCompletionSource();
+                        using (ct.Register(() => cancelled.TrySetResult()))
+                            await cancelled.Task.ConfigureAwait(false);
+                    }
+
                     if (ExternalityFails)
                         throw new InvalidOperationException("dataverse down");
                     return SystemUserRow(query);
@@ -651,10 +776,14 @@ public sealed class InquiryRecordFactsRealShapeTests
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) => new(Token);
     }
 
+    /// <summary>One Warning as a sink receives it: the written text, the structured properties and the exception object.</summary>
+    private sealed record LogEntry(string Message, IReadOnlyDictionary<string, object?> Properties, Exception? Exception);
+
     /// <summary>The facts' own log: every Warning's text, formatted as it would be written.</summary>
     private sealed class Logs : ILogger<InquiryRecordFacts>
     {
         public List<string> Warnings { get; } = [];
+        public List<LogEntry> Entries { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
 
@@ -663,8 +792,18 @@ public sealed class InquiryRecordFactsRealShapeTests
             if (logLevel != LogLevel.Warning)
                 return;
 
+            var properties = new Dictionary<string, object?>();
+            if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
+            {
+                foreach (var pair in pairs)
+                    properties[pair.Key] = pair.Value;
+            }
+
             lock (Warnings)
+            {
                 Warnings.Add(formatter(state, exception));
+                Entries.Add(new LogEntry(Warnings[^1], properties, exception));
+            }
         }
     }
 }

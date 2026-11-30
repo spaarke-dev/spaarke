@@ -41,8 +41,19 @@ The unit tests missed it because `BudgetInquiryComposerAndLinkTests.Facts` retur
 - One Warning per send that leaves the name out, naming the core record's type and id and a fixed reason: `label read null`,
   `record not Standard`, `recipient not confirmed internal`, `deadline`. The per-task Warnings that carried exception text
   (`ReadLabelAsync`, `AllInternalAsync`) moved to Debug so a send logs the reason once, not per recipient. A deadline now always
-  leaves the name out. A core type with no label columns (anything but a matter) logs nothing above Debug: it was never going to be
-  named.
+  leaves the name out.
+- Fix round 1 (review F1): when a read threw, the Warning also carries `Fault`, the exception's TYPE name (`ex.GetType().Name`, never
+  the message, an id or an address), so a failed externality or matter read does not read the same as a genuinely external recipient
+  (production logs at Information, and `SystemUserIdentityResolver.IsExternalAsync` logs nothing itself). The first externality fault is
+  kept (`Interlocked.CompareExchange`; the checks run concurrently); the fault shown is the one behind the reason. A reason that is not
+  a fault (not Standard, a missing row, no name or number, an external recipient, a deadline) has no `Fault`. No new reason code.
+- Fix round 1 (review F2): a core type with no entry in `LabelColumns` (anything but a matter: `AssignTaskNotifier` asks about
+  project, work assignment and invoice) logs at Debug whatever the recipients are, as master did. The first version of this fix logged
+  the "recipient not confirmed internal" Warning for those cores too; the earlier statement here and in the PR that such a core logs
+  nothing above Debug was therefore wrong until round 1. The deadline Warning is shared by every core type, as on master.
+- Fix round 1 (review K2): after the wait, `timedOut |= deadline.IsCancellationRequested && !ct.IsCancellationRequested`, so a deadline
+  that races the completion of the reads (the cancelled reads return as "not found", or one answers at the deadline) still reports
+  the deadline and never names the record.
 - The existing fake in `BudgetInquiryComposerAndLinkTests.Facts` now returns a `double`, as the real reader does.
 
 ## D-181 kept
@@ -72,3 +83,13 @@ record missing, no name and number, failed externality check, deadline, several 
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings.
 - Publish size (Release, `Compress-Archive` Optimal, master vs this branch): 194 files and 43,954,460 bytes before, 194 files and
   43,954,684 bytes after (+224 bytes).
+
+### Fix round 1 results
+
+- New tests failed with the round-1 lines reverted (source at `d97cf0c4de`): 7 of 44 real-shape tests failed (the failed-externality
+  fault, the failed-matter-read fault, the three no-label-column cores, the privacy test, the deadline race). With only the K2 line
+  disabled, the deadline-race test alone fails (1 of 44). With the round-1 source all 44 pass.
+- `FullyQualifiedName~Inquiry`: 473 passed, 0 failed (465 before round 1, +8 new tests).
+- `FullyQualifiedName~AssignTask|FullyQualifiedName~BudgetInquiry`: 396 passed, 0 failed.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors, 0 warnings. Only `InquiryRecordFacts.cs` and its test file changed, so
+  ArchTests and the publish size were not re-run (a few more bytes of IL at most).
