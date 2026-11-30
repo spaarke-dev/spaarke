@@ -20,11 +20,11 @@
 2. **Task 020 ✅ (2026-11-30)** — demo load check PASSED for G1-a, G1-c, G5, G2-Q1 and Cowork on `fe9df633b4` (session ran it in the browser pane as demo; owner clicked each OAuth card). Results: `phase0/g1-nda/packages/UPLOAD.md` "Load check results". Notes for later: G2-Q1 still does not name its marker skill (023); Cowork named only skill (a) with plugins a–c added (022 picks the skill per run). Demo result sent to coordination.
 3. **Task 025 🔄** — plugin `spaarke-legal-pat-cowork-test` (app id `55352aad-2e90-41b5-a571-1d0e783ed9fc`, v1.0.0) built under `phase0/patents/package/` (zip gitignored); R4 row recorded PLANNED by coordination (row PAT-cw, `3314d3c510`); the owner may now upload via admin center Tools > Registry (never Cowork first) and runs SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md` "Spike package").
 4. **Task 021 🔄** — all required rows PASSED 2026-11-30 (session in the browser pane: G3-5 as demo, G3-1..G3-4 and G3-6 as owner; G3-7/8 optional, not run). Every call returned the caller's own profile, 1–9 ms. Header findings: `X-Microsoft-AI-ConversationId` on every surface (run-key candidate); `X-Microsoft-AI-AgentId` only on agent calls (agent vs no-agent known). Open: whether the values are per-chat / per-agent needs a salted-hash log line in the spike (spike change + redeploy via uac-r2, owner's call). Then write "Recommendation for Phase 1" and close 021.
-5. **Task 022** waits on the owner's Registry check for "g8" (removal reported 2026-11-30) and the Part B (B1–B4) decisions; 020 is done.
+5. **Task 022** (G8 cleared 2026-11-30) waits on the Part B (B1–B4) decisions; 020 is done.
 
 ## Open items outside the task list
 
-- **G8 removal REPORTED DONE by the owner 2026-11-30** (coordination `0e4ee40790`): NDA runs count the G8 artifacts as gone unless the owner's Registry check on "g8" finds one left; coordination moves the rows to Removed after that check. Was: remove G8-a agent + 2 skills, G8-p2 `802fd9cc`, G8-p2-sl `d38f8df8`, G8-p2-org-learn `0421c980`, G8-p2-dd `cb5afd1c`; then tell COPILOT-PLATFORM-COORDINATION to close the rows. Precedes task 022.
+- **G8 removal CONFIRMED 2026-11-30** (coordination): Registry search "legal-g8" returns 0 of 463; all G8 rows are Removed (X7–X12). NDA runs are clear of G8.
 - **PR #3213** (playbook-architecture docs + ADR-039 amendment, branch `docs/playbook-architecture`, worktree `C:\code_files\spaarke-wt-docs-playbook-architecture`): waiting on CI and the owner's merge; afterwards remove the worktree with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 - **Owner:** Spaarke AI tenant removal (coordination runbook E1/E2).
 - **design.md** (owner's document): lacks a `<hot-path-declaration>` block; §3.14/§12 D-A18 (7) and §3.15 stale.
