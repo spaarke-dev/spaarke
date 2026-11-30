@@ -4,7 +4,7 @@
     <title>Rebuild and deploy every changed or bundling code page, PCF and web resource to dev</title>
     <phase>Deploy (phases 1-4)</phase>
     <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042, 025</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task (integration/deployment phase) with explicit constraints; creates the rebuild-list note; no code authored</rigor-reason>
     <model-tier>sonnet</model-tier>

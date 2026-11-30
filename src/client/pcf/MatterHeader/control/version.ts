@@ -14,6 +14,9 @@
  * See docs/guides/PCF-DEPLOYMENT-GUIDE.md and .claude/skills/pcf-deploy/SKILL.md
  * for the update workflow.
  *
+ * 1.0.23 (2026-11-30) - rebuild for spaarke-mda-darkmode-theme-r3: picks up the shared theme resolution
+ *   (stored choice only, no OS theme) from @spaarke/ui-components. No change to this control's behaviour.
+ *
  * 1.0.22 (2026-10-10) - redeploy from master, no change to this control's behaviour: picks up
  *   what merged since 1.0.21 (the RecordHeader refactor #843, the build baseline repair #1123 and the
  *   shared-library updates). Dev was still serving the August build.
@@ -22,4 +25,4 @@
  * column deleted in the 2026-08-25 standardization, so Dataverse 400'd and the
  * whole header failed to load. Now reads the shared RECORDSUMMARY_FIELD.
  */
-export const CONTROL_VERSION = '1.0.22';
+export const CONTROL_VERSION = '1.0.23';
