@@ -237,31 +237,41 @@ function Invoke-GridConfigApplyVerify {
 # Phase 2b for one environment: the worklist row (ontology task 164, D-185), then, when -DocumentsApplyScript is given, the
 # external record Documents row (D-28 / #2963: the external SPA's record Documents list reads it; absent, every record's
 # Documents section shows a load error and no Upload). The Documents step runs only after the worklist step succeeded, and
-# the phase is $true only when both succeeded; any failure blocks Phase 3 through the gate.
+# the phase is $true only when both succeeded; any failure blocks Phase 3 through the gate. -FailedStep ([ref]) receives which
+# step failed: 'worklist' | 'documents' (left '' when both succeeded), so the Phase 3 message can name the step that failed.
 function Invoke-OntologyConfigPhase {
     param(
         [Parameter(Mandatory)][string]$ApplyScript,
         [Parameter(Mandatory)][string]$DataverseUrl,
         [bool]$WhatIfMode,
-        [string]$DocumentsApplyScript
+        [string]$DocumentsApplyScript,
+        [ref]$FailedStep
     )
+    if ($FailedStep) { $FailedStep.Value = '' }
     $ok = [bool](Invoke-GridConfigApplyVerify -ApplyScript $ApplyScript -DataverseUrl $DataverseUrl -Label 'Worklist' -WhatIfMode $WhatIfMode)
-    if ($ok -and $DocumentsApplyScript) {
+    if (-not $ok) {
+        if ($FailedStep) { $FailedStep.Value = 'worklist' }
+    } elseif ($DocumentsApplyScript) {
         $ok = [bool](Invoke-GridConfigApplyVerify -ApplyScript $DocumentsApplyScript -DataverseUrl $DataverseUrl -Label 'External record documents' -WhatIfMode $WhatIfMode)
+        if (-not $ok -and $FailedStep) { $FailedStep.Value = 'documents' }
     }
     return $ok
 }
+
 # Pure gate for Phase 2b / Phase 3 of ONE environment (ontology task 164, D-185). The loop decides from this result alone.
 #   RunConfig     - Phase 2b runs: the BFF did not fail and the operator did not skip the phase.
 #   Phase3Allowed - the SpaarkeMaster import may run: never after a failed BFF (the old BFF cannot read the new configuration),
 #                   never when the configuration did not run or failed; an explicit -SkipPhase OntologyConfig does not block it.
 #   Reason        - bff-failed | skipped | config-not-run | config-failed | ok
+#   FailedStep    - with Reason config-failed: 'worklist' | 'documents' (the step Invoke-OntologyConfigPhase reported; 'unknown'
+#                   when none was reported); '' for every other reason. The Phase 3 message names it.
 function Get-OntologyGate {
     param(
         [Parameter(Mandatory)][bool]$BffFailed,
         [Parameter(Mandatory)][bool]$SkipConfig,
         [bool]$ConfigRan = $false,
-        [bool]$ConfigOk = $false
+        [bool]$ConfigOk = $false,
+        [string]$ConfigFailedStep = ''
     )
     $runConfig = (-not $BffFailed) -and (-not $SkipConfig)
     if ($BffFailed) { $reason = 'bff-failed'; $p3 = $false }
@@ -269,7 +279,9 @@ function Get-OntologyGate {
     elseif (-not $ConfigRan) { $reason = 'config-not-run'; $p3 = $false }
     elseif (-not $ConfigOk) { $reason = 'config-failed'; $p3 = $false }
     else { $reason = 'ok'; $p3 = $true }
-    return [pscustomobject]@{ RunConfig = $runConfig; Phase3Allowed = $p3; Reason = $reason }
+    $failedStep = ''
+    if ($reason -eq 'config-failed') { $failedStep = if ($ConfigFailedStep) { $ConfigFailedStep } else { 'unknown' } }
+    return [pscustomobject]@{ RunConfig = $runConfig; Phase3Allowed = $p3; Reason = $reason; FailedStep = $failedStep }
 }
 
 # ─────────────────────────────────────────────────────────────────────
@@ -661,6 +673,7 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
     $bffFailed = $false              # Phase 2 FAILED for THIS environment (not skipped, not declined by -WhatIf)
     $configRan = $false              # Phase 2b ran for THIS environment
     $configOk = $false               # ... and succeeded
+    $configFailedStep = ''           # ... or which step failed: worklist | documents
 
     Write-Host ""
     Write-Host "╔═════════════════════════════════════════════════════════════════╗" -ForegroundColor Yellow
@@ -718,7 +731,7 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
         $applyScript = Join-Path $ScriptDir 'Apply-WorklistGridConfiguration.ps1'
         $documentsApplyScript = Join-Path $ScriptDir 'Apply-ExternalRecordDocumentsGridConfiguration.ps1'
         $configRan = $true
-        $configOk = [bool](Invoke-OntologyConfigPhase -ApplyScript $applyScript -DocumentsApplyScript $documentsApplyScript -DataverseUrl $env.DataverseUrl -WhatIfMode $WhatIfPreference)
+        $configOk = [bool](Invoke-OntologyConfigPhase -ApplyScript $applyScript -DocumentsApplyScript $documentsApplyScript -DataverseUrl $env.DataverseUrl -WhatIfMode $WhatIfPreference -FailedStep ([ref]$configFailedStep))
         if ($configOk) {
             Write-Ok "Ontology configuration phase done in $(Get-ElapsedString $phaseStart)"
         } else {
@@ -728,9 +741,9 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
         Write-Phase "Phase 2b" "Ontology configuration — SKIPPED (BFF failed)"
     } else {
         Write-Phase "Phase 2b" "Ontology configuration — SKIPPED"
-        Write-Warn "-SkipPhase OntologyConfig is an explicit choice: Phase 3 is NOT blocked and may remove policy Read before the worklist configuration is in place (D-185)."
+        Write-Warn "-SkipPhase OntologyConfig is an explicit choice: it skips BOTH the worklist and the external record Documents grid configuration rows. Phase 3 is NOT blocked and may remove policy Read before the worklist configuration is in place (D-185); without the Documents row every external record's Documents section shows a load error and no Upload (D-28)."
     }
-    $gate = Get-OntologyGate -BffFailed $bffFailed -SkipConfig (Test-PhaseSkipped 'OntologyConfig') -ConfigRan $configRan -ConfigOk $configOk
+    $gate = Get-OntologyGate -BffFailed $bffFailed -SkipConfig (Test-PhaseSkipped 'OntologyConfig') -ConfigRan $configRan -ConfigOk $configOk -ConfigFailedStep $configFailedStep
 
     # ── Phase 3: Dataverse Solutions ──────────────────────────────
 
@@ -741,7 +754,13 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
             Write-Fail "Phase 3 did not run for $($env.DisplayName): the BFF (Phase 2) failed, so the worklist configuration was not applied, and the SpaarkeMaster import carries the D-185 role change that needs it first (gate: $($gate.Reason))."
         } else {
             Write-Phase "Phase 3" "Dataverse Solutions — SKIPPED (ontology configuration $(if ($gate.Reason -eq 'config-failed') { 'failed' } else { 'did not run' }))"
-            Write-Fail "Phase 3 did not run for $($env.DisplayName): the SpaarkeMaster import carries the D-185 role change and needs the worklist configuration first (gate: $($gate.Reason))."
+            $stepName = switch ($gate.FailedStep) {
+                'documents' { 'the external record Documents grid configuration (apply or -Verify -RequireRow) failed' }
+                'worklist' { 'the worklist grid configuration (apply or -Verify -RequireRow) failed' }
+                default { 'the ontology configuration did not complete' }
+            }
+            $needs = if ($gate.FailedStep -eq 'documents') { 'Phase 3 stays blocked (conservative) until the Documents row is applied and in sync' } else { 'the SpaarkeMaster import carries the D-185 role change and needs the worklist configuration first' }
+            Write-Fail "Phase 3 did not run for $($env.DisplayName): $stepName; $needs (gate: $($gate.Reason), step: $(if ($gate.FailedStep) { $gate.FailedStep } else { 'none' }))."
         }
     } elseif ($envFailed -and $StopOnFailure) {
         Write-Phase "Phase 3" "Dataverse Solutions — SKIPPED (previous phase failed)"
