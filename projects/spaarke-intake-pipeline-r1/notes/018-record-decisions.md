@@ -106,3 +106,9 @@ A save that is refused before the dialog opens can show two messages: the platfo
 - Fail-before: removing the `hideTitle` pass-through fails 2; removing the `contentHeader` render fails 10; defaulting `hideTitle` to true fails 3; the old launcher fails the new log test (1; the second launcher test is a guard that passes before and after).
 - Runs: shared lib DecisionWizard + RecordDecisions + Worklist + Wizard + the page/launcher tests: 61 suites, 970 tests, 2 snapshots passed (no snapshot or characterization baseline of `DecisionWizard` / `WizardShell` changed); widget jest: 21 suites, 374 passed, 2 skipped (pre-existing); client-lint `--package ui-components` ok; prettier clean on changed files; `tsc --noEmit` shows no error in the changed areas; Vite build of `src/solutions/RecordDecisions` ok (about 1.55 MB).
 - Not run: ui-test in a live form (no import or deploy); the Back row's look at 60% x 70% is for task 029's ui-test.
+
+## Review outcome
+
+- **Theme and record-modal review (2026-11-30): approved at `1ab325587f`.** The hideTitle pass-through and the Back row match ADR-050's rule for an embedded wizard under platform chrome; nothing conflicts with the modal-selection direction. Still open: the light platform title bar in dark mode (accepted D1 limit), and 60% x 70% vs createForm, which waits for the dev ui-test.
+- **Merge coordination:** the Theme session's task 050 guard (`work/spaarke-mda-darkmode-theme-r3`) has a baseline line `wizard-hide-title|...DecisionItemWizard.tsx` in `scripts/quality/theme-guards.baseline.txt`. This change makes that line stale, and the ratchet fails on a stale entry. Whichever PR merges to master second deletes that one line in the same PR.
+- **ontology-r1:** re-check of `65245cdb1a..1ab325587f` requested; pending.
