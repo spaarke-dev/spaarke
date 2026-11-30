@@ -4,7 +4,7 @@
     <title>DocumentUploadWizard on useWizardPageBootstrap; drop spaarke_theme and launch-time theme guesses</title>
     <phase>3 Surfaces that bypass the module</phase>
     <gate>blocked: needs 012, 020</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx/.html/.js code in a code page and two ribbon scripts</rigor-reason>
     <model-tier>sonnet</model-tier>
