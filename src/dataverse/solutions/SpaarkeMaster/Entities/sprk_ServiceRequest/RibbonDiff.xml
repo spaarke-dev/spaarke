@@ -4,15 +4,82 @@
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_servicerequest.Assign.Hide" Location="Mscrm.Form.sprk_servicerequest.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_servicerequest.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_servicerequest.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_servicerequest.Assign.Hide" Location="Mscrm.SubGrid.sprk_servicerequest.Assign" />
+    <!-- spaarke-intake-pipeline-r1 task 018 (FR-11): Claim, Approve and Reject on the main form. Script: sprk_servicerequestribbon.js
+         (Spaarke.ServiceRequestRibbon). Claim calls the claim route; Approve and Reject record ONE decision through the decision commit
+         route. The rules only show or hide: the routes decide who may act. -->
+    <CustomAction Id="sprk.ServiceRequest.Claim.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="10">
+      <CommandUIDefinition>
+        <Button Id="sprk.ServiceRequest.Claim.Form.Button" Command="sprk.ServiceRequest.Claim.Form.Command" LabelText="Claim" Alt="Claim" ToolTipTitle="Claim" ToolTipDescription="Take this request so that you can approve or reject it, or complete its triage." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Assign_16.png" Image32by32="/_imgs/ribbon/Assign_32.png" ModernImage="Add" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ServiceRequest.Approve.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="20">
+      <CommandUIDefinition>
+        <Button Id="sprk.ServiceRequest.Approve.Form.Button" Command="sprk.ServiceRequest.Approve.Form.Command" LabelText="Approve" Alt="Approve" ToolTipTitle="Approve" ToolTipDescription="Approve this request. Its reviewed output is then returned to the requester." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Approve_16.png" Image32by32="/_imgs/ribbon/Approve_32.png" ModernImage="Accept" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ServiceRequest.Reject.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="30">
+      <CommandUIDefinition>
+        <Button Id="sprk.ServiceRequest.Reject.Form.Button" Command="sprk.ServiceRequest.Reject.Form.Command" LabelText="Reject" Alt="Reject" ToolTipTitle="Reject" ToolTipDescription="Reject this request with a reason. It goes back to In review." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Cancel_16.png" Image32by32="/_imgs/ribbon/Cancel_32.png" ModernImage="Cancel" />
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <!-- Libraries in order: sprk_/scripts/bff_auth.js (Spaarke.BffAuth; loaded by a no-op isNaN call), then the command script. -->
+    <CommandDefinition Id="sprk.ServiceRequest.Claim.Form.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ServiceRequest.CanClaim.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_servicerequestribbon.js" FunctionName="Spaarke.ServiceRequestRibbon.claim">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ServiceRequest.Approve.Form.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ServiceRequest.AwaitingApproval.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_servicerequestribbon.js" FunctionName="Spaarke.ServiceRequestRibbon.approve">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ServiceRequest.Reject.Form.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ServiceRequest.AwaitingApproval.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_servicerequestribbon.js" FunctionName="Spaarke.ServiceRequestRibbon.reject">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ServiceRequest.CanClaim.EnableRule">
+        <CustomRule Library="$webresource:sprk_servicerequestribbon.js" FunctionName="Spaarke.ServiceRequestRibbon.canClaim" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.ServiceRequest.AwaitingApproval.EnableRule">
+        <CustomRule Library="$webresource:sprk_servicerequestribbon.js" FunctionName="Spaarke.ServiceRequestRibbon.isAwaitingApproval" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
   <LocLabels />
 </RibbonDiffXml>
