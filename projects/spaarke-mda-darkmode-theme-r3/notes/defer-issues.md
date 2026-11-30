@@ -6,4 +6,4 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **GitHub**: #3378
 - **Found by**: the regression inventory, row C21.
 - **What**: `sprk_todo_hide_tabnav.js` `isAppDark` recolours the platform form-dialog frame. ADR-050 forbids changing platform dialog chrome.
-- **r3 handling**: task 031 changes only its OS fallback. Keep or retire is an owner / smart-todo-r3 decision.
+- **r3 handling**: owner decided 2026-11-29: retired for consistency in task 031 (`decisions.md#todo-chrome`). Close #3378 when 031 merges.

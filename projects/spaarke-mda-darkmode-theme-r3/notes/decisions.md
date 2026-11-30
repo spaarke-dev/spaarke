@@ -55,3 +55,16 @@ Owner: removing or replacing existing functionality is fine when we are building
 
 Applied as: a regression inventory of today's capabilities (`notes/regression-inventory.md`), built from the live code and the r1/r2 records rather than from the r3 review. Each row gets a verdict: keep, reuse (r3 builds on it), replace (named better mechanism and task), or remove (owner-approved). A capability lost with no verdict is a defect.
 
+## 2026-11-29 — To Do dialog frame {#todo-chrome}
+Owner: use the right technical approach to achieve dark mode, consistent with the project's goal of one theming approach. They asked why To Do is different from other code pages.
+
+**Why To Do differs.** To Do is not a code page. Smart To Do opens the platform's own `sprk_todo` record form as a `navigateTo` dialog, under an ADR-050 Path A exception: an iframe of `main.aspx` is unsupported. Its OnLoad script (`sprk_todo_hide_tabnav.js` v1.7.0, smart-todo R5 UAT) reaches into the shell document and recolours the dialog frame, and injects a scrollbar stylesheet. No other record dialog or code page does this. The script's own comment notes that the platform paints the frame white even in dark mode.
+
+**Chosen: retire the frame recolour and scrollbar injection** (task 031).
+- No supported API themes a platform dialog frame. Microsoft lists DOM access as unsupported, and the patch is a geometry heuristic that a platform update can break silently.
+- One rule everywhere:
+  - Spaarke-drawn dialogs (wizards) get fully dark frames through `SprkModal` (FR-20).
+  - Platform record-form dialogs keep the platform frame (D1), with dark content from the platform's dark mode.
+- Visible change: the To Do frame is no longer dark in Dark.
+- Rejected: one shared patch applied to every record dialog. It needs an ADR-050 amendment, depends on unsupported DOM, and contradicts the spec's no-chrome-injection scope.
+

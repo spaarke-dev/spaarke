@@ -206,7 +206,7 @@ R3 does five things:
     - Move these off the OS theme:
       - SpeDocumentViewer PCF: use the shared resolver and listener;
       - the three EventCommands dialogs: read `spaarke-theme`, minimal change (assumption 5);
-      - `sprk_todo_hide_tabnav.js`: drop its OS fallback.
+      - `sprk_todo_hide_tabnav.js`: retire its theme code (dialog-frame recolour and modal scrollbar injection), which is where its OS fallback lives. The To Do dialog then has the platform frame, like every other record-form dialog (owner, 2026-11-29).
     - Acceptance:
       - `prefers-color-scheme` appears in no production file outside `src/client/office-addins/**`;
       - **negative:** with the OS dark and Spaarke set to Light, these surfaces render light.
@@ -426,6 +426,7 @@ All other listed ADRs apply without exception.
 | Reuse: theme sync | Extend `useTheme` or add `useThemeDataverseSync`? | Extend `useTheme` | FR-11; §11 row is modify-only; `notes/reuse-scan.md` capability 2 |
 | ADR-006 theme menu | Fold the `sprk_ThemeMenu.js` save-and-reload allowance into the same ADR-006 amendment? | Yes | ADR Tensions row 2 is Path B |
 | Theme-menu logo swap | Keep the header logo swap, remove it, or use the app theme's logo setting? | The logo must be black in Light and white in Dark; choose whichever option supports that | Kept as a named part of revision 2.2 (FR-26): the theme's logo setting has one logo and no Light/Dark variant |
+| To Do dialog frame | The To Do form script recolours the platform dialog frame. Keep it, or make To Do consistent? | Use the right technical approach, consistent with the project goal | Retired (FR-15). No supported way exists to theme a record-form dialog frame; To Do joins every other record dialog. Wizards get fully dark frames through `SprkModal` (FR-20) |
 | ADR-006 timing | Merge the theme-menu allowance first, or keep one amendment and wait for spike A? | Split: the theme-menu part first | Revision 2.2 merges with FR-09's PR; revision 2.3 (form host) merges with FR-20 after spike A (FR-23) |
 
 ## Assumptions

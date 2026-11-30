@@ -35,7 +35,7 @@ Task 046 checks every row marked ✔ on dev, in both themes.
 | C18 | High-contrast support (`teamsHighContrastTheme`, `forced-colors` listeners) | C17 files | **Keep**: intentional OS dependence. The FR-24 guards allow-list it | 050 | ✔ Windows high contrast still applies to Matter header |
 | C19 | PCFs with no theme code (EmailProcessingMonitor, SpaarkeGridCustomizer) | — | **Keep** | — | — |
 | C20 | SpeDocumentViewer's own copy, with an OS fallback | `SpeDocumentViewerHost.tsx:36-70` | **Replace** with the shared resolver and listener | 031 | ✔ Document form viewer follows Light with OS dark |
-| C21 | To Do form dialogs: dark platform dialog chrome when the app is dark (luminance check, OS fallback) | `sprk_todo_hide_tabnav.js:106-136` | **Keep**; only the OS fallback changes to the stored choice. It restyles platform dialog chrome, which ADR-050 forbids. That is pre-existing, outside r3's scope (smart-todo-r3 owns the script), and filed as #3378 | 031 | ✔ To Do dialog dark in Dark, light in Light with OS dark |
+| C21 | To Do form dialogs: frame recoloured dark and a scrollbar stylesheet injected, by DOM, when the app is dark | `sprk_todo_hide_tabnav.js:106-136, 251-354` | **Remove** (owner, 2026-11-29: consistent approach). No supported API themes a record-form dialog frame. To Do becomes like every other record dialog: dark form content from the platform, platform frame. Visible change: the To Do frame is no longer dark in Dark. #3378 | 031 | ✔ To Do dialog opens and saves; content dark in Dark; frame matches other record dialogs |
 | C22 | EventCommands dialogs follow the OS theme | `EventCommands/dialogs/*.html` | **Replace** with the stored choice (minimal fix) | 031 | ✔ dialog light with Spaarke Light and OS dark |
 | C23 | External SPA: its own cascade and toggle; the Teams host writes its theme into `spaarke-theme` | `external-spa/src/App.tsx:216-241`, `TeamsHostAdapter.ts:309` | **Keep**; Teams writes `light`/`dark`, so Auto removal is safe. `applyMdaTheme` no longer touches its URL | 022 | ✔ SPA toggle; Teams tab follows the Teams theme |
 | C24 | Office add-ins: own key, OS-driven | `src/client/office-addins/**` | **Keep** (out of scope) | — | — |
@@ -63,4 +63,4 @@ Task 046 checks every row marked ✔ on dev, in both themes.
 
 ## Raised to the owner
 
-- **C21, the To Do dialog chrome.** It restyles the platform dialog frame, which ADR-050 forbids, and which design D1 treats as impossible to theme. r3 keeps it and touches only its OS fallback. Whether that pattern stays is smart-todo-r3's and the owner's call, not r3's.
+- **C21, the To Do dialog chrome.** Decided 2026-11-29: retired for consistency (task 031, `decisions.md#todo-chrome`).

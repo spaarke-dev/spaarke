@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="031" project="spaarke-mda-darkmode-theme-r3">
   <metadata>
-    <title>Remove the OS theme from SpeDocumentViewer, the EventCommands dialogs and sprk_todo_hide_tabnav</title>
+    <title>Remove the OS theme from SpeDocumentViewer and the EventCommands dialogs; retire the To Do frame recolour</title>
     <phase>3 Surfaces that bypass the module</phase>
     <gate>blocked: needs 013, 020</gate>
     <status>not-started</status>
@@ -17,12 +17,12 @@
     <estimated-effort>3 hours</estimated-effort>
   </metadata>
 
-  <prompt>Stop three surfaces from consulting the OS `prefers-color-scheme`: move the SpeDocumentViewer PCF onto the shared resolver and listener, make the three EventCommands dialogs read the stored `spaarke-theme` (minimal fix), and replace `sprk_todo_hide_tabnav.js`'s OS fallback with the stored choice (spec FR-15).</prompt>
+  <prompt>Stop three surfaces from consulting the OS `prefers-color-scheme`: move the SpeDocumentViewer PCF onto the shared resolver and listener, make the three EventCommands dialogs read the stored `spaarke-theme` (minimal fix), and retire `sprk_todo_hide_tabnav.js`'s theme code: the dialog-frame recolour and the modal scrollbar injection, which are its only uses of `isAppDark` and its OS fallback (spec FR-15; owner, 2026-11-29, `notes/decisions.md#todo-chrome`).</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in PCF controls on platform React 16/17, Fluent UI v9 and classic web resources.</role>
   <goal>No executable `prefers-color-scheme` use remains in these five files; with the OS dark and Spaarke Light they render light, and with Spaarke Dark they render dark; SpeDocumentViewer follows a change live.</goal>
 
   <context>
-    <background>F8: `SpeDocumentViewerHost.tsx` carries a private copy of the theme module with an `auto` tier, a navbar check and an OS fallback (:36-70) and an OS media-query listener (:246-256). The EventCommands dialogs switch their CSS variables on `@media (prefers-color-scheme: dark)`. `sprk_todo_hide_tabnav.js` `isAppDark` (:111-136) samples shell luminance and falls back to the OS. Assumption 5: the dialogs get a minimal fix, not a SprkModal rebuild.</background>
+    <background>F8: `SpeDocumentViewerHost.tsx` carries a private copy of the theme module with an `auto` tier, a navbar check and an OS fallback (:36-70) and an OS media-query listener (:246-256). The EventCommands dialogs switch their CSS variables on `@media (prefers-color-scheme: dark)`. `sprk_todo_hide_tabnav.js` `isAppDark` (:111-136) samples shell luminance and falls back to the OS. It feeds two theme steps that restyle platform UI by DOM: step 3 injects a scrollbar stylesheet into the form documents (:251-291), and step 4 recolours the `navigateTo` dialog frame (:293-354). No other record-form dialog does this, so To Do is the one dialog whose frame differs (regression inventory C21). Assumption 5: the dialogs get a minimal fix, not a SprkModal rebuild.</background>
     <relevant-files>
       <file role="modify">src/client/pcf/SpeDocumentViewer/control/SpeDocumentViewerHost.tsx (local theme copy :36-70; state :173; listener :241-256)</file>
       <file role="modify">src/client/pcf/SpeDocumentViewer/package.json (add the `@spaarke/ui-components` file: dependency; `prebuild`/`prebuild:prod` ensure-dist-fresh wiring already exists)</file>
@@ -30,7 +30,7 @@
       <file role="modify">src/client/pcf/SpeDocumentViewer/control/SpeDocumentViewer.tsx (CONTROL_VERSION :32)</file>
       <file role="modify">src/client/pcf/SpeDocumentViewer/solution/solution.xml and solution/pack.ps1 (version, per PCF-DEPLOYMENT-GUIDE Step 4)</file>
       <file role="modify">src/solutions/EventCommands/dialogs/sprk_event_complete_dialog.html (:22), sprk_event_reschedule_dialog.html (:20), sprk_event_reassign_dialog.html (:19)</file>
-      <file role="modify">src/client/webresources/js/sprk_todo_hide_tabnav.js (isAppDark :105-136; VERSION :76; header changelog :43)</file>
+      <file role="modify">src/client/webresources/js/sprk_todo_hide_tabnav.js (isAppDark :105-136; step 3 :251-291; step 4 :293-354; VERSION :76; header :1-63)</file>
       <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_todo_hide_tabnav (extensionless mirror)</file>
       <file role="canonical-reference">src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts (PCF importing `@spaarke/ui-components/dist/utils/themeStorage`)</file>
       <file role="canonical-reference">src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx (:79-99 state, shared listener, cleanup)</file>
@@ -46,7 +46,7 @@
     <constraint source="ADR-022">SpeDocumentViewer: import only `@spaarke/ui-components/dist/utils/themeStorage` (deep `dist/` path, `src/client/pcf/CLAUDE.md`); never the bare barrel or a `src/` path. Platform React 16/17 and Fluent stay as declared in the manifest; build with `npm run build:prod` (FAILURE-MODES AP-1); bundle stays under 5 MB.</constraint>
     <constraint source="project">SpeDocumentViewer version bump 1.0.29 → 1.0.30 in every location listed in `docs/guides/PCF-DEPLOYMENT-GUIDE.md` Step 4 (manifest, `CONTROL_VERSION`, `solution/solution.xml`, `pack.ps1` if hard-coded).</constraint>
     <constraint source="project">EventCommands dialogs (assumption 5, minimal): replace each `@media (prefers-color-scheme: dark) { :root { … } }` with `:root[data-theme="dark"] { … }` holding the same variables, plus `color-scheme: dark` there and `color-scheme: light` on `:root`; add one inline script in `head` that sets `data-theme="dark"` on `html` only when `localStorage.getItem('spaarke-theme') === 'dark'`, inside try/catch. Change nothing else in the dialogs.</constraint>
-    <constraint source="project">`sprk_todo_hide_tabnav.js`: only the fallback branch of `isAppDark` changes — when luminance gives no signal, return `true` only for a stored `'dark'` (guarded read), else `false`. Bump `ns.VERSION` to `1.7.1` with a one-line header changelog entry. Update the extensionless mirror to equal the source. The script's existing dialog-chrome recolouring is out of scope (smart-todo-r3 owns this form; do not extend or remove it).</constraint>
+    <constraint source="project">`sprk_todo_hide_tabnav.js`: remove step 3 (modal scrollbar injection), step 4 (dialog-frame recolour) and `isAppDark`, plus anything only they use. Steps 1 (tab navigator, supported API) and 2 (entity-name hide, not theme-related) are unchanged. Bump `ns.VERSION` to `1.8.0` with a one-line header changelog entry and correct the header's Purpose text. Update the extensionless mirror to equal the source. Coordinate with smart-todo-r3 before the PR (escalation).</constraint>
   </constraints>
 
   <knowledge>
@@ -78,7 +78,7 @@
     <step order="1">SpeDocumentViewer: add `"@spaarke/ui-components": "file:../../shared/Spaarke.UI.Components"` to `package.json` (same section as the other PCFs), install with `npm install --legacy-peer-deps --no-audit --no-fund`. In `SpeDocumentViewerHost.tsx` delete the local constants, type, `getUserThemePreference` and `getEffectiveDarkMode`; initialise state with the shared `getEffectiveDarkMode(context)`; replace the listener effect with `setupThemeListener(setIsDarkTheme, context)` and its cleanup. Keep `isDarkTheme` and everything downstream.</step>
     <step order="2">Bump the SpeDocumentViewer version in every Step 4 location; run `npm run build:prod` and `npx jest` in `src/client/pcf/SpeDocumentViewer`; record the bundle size before and after in task notes.</step>
     <step order="3">EventCommands: apply the minimal fix to the three dialogs.</step>
-    <step order="4">`sprk_todo_hide_tabnav.js`: change the fallback, reword the `isAppDark` comment, bump the version, copy to the mirror; run `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`.</step>
+    <step order="4">`sprk_todo_hide_tabnav.js`: remove steps 3 and 4 and `isAppDark`, update the header, bump the version, copy to the mirror; run `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`.</step>
     <step order="5">Grep `src/` (excluding `src/client/office-addins/**`, node_modules, dist, test setup files) for executable `prefers-color-scheme` and list what remains in task notes. Expected remainder: `src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_sidepanespike.html:30` (a mirror-only spike page with no source) — file it with `/project-defer-issue-tracking`; do not edit the mirror.</step>
     <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
     <step order="7">Record deviations and the deploy list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
@@ -139,7 +139,7 @@
     <criterion testable="true">A `spaarke-theme-change` event or cross-tab `storage` change re-renders the viewer; the listener is removed on unmount.</criterion>
     <criterion testable="true">SpeDocumentViewer `npm run build:prod` succeeds, the bundle is under 5 MB, the manifest still declares platform React and Fluent, and all four version locations read 1.0.30.</criterion>
     <criterion testable="true">Each EventCommands dialog: with stored `dark` the `html` element has `data-theme="dark"` and the dark variables apply; with `light`, `auto`, none, or a throwing `localStorage`, no `data-theme` is set and the light variables apply; no `@media (prefers-color-scheme` remains.</criterion>
-    <criterion testable="true">`sprk_todo_hide_tabnav.js` `isAppDark`, when luminance gives no signal, returns true only for stored `dark`; it contains no `matchMedia`; `ns.VERSION` is `1.7.1`; the mirror equals the source.</criterion>
+    <criterion testable="true">`sprk_todo_hide_tabnav.js` contains no `isAppDark`, no `matchMedia`, no scrollbar stylesheet and no dialog-frame recolour; steps 1 and 2 are unchanged; `ns.VERSION` is `1.8.0`; the mirror equals the source.</criterion>
     <criterion testable="true">Negative: with the OS dark and Spaarke Light, none of these surfaces renders dark (ui-tests).</criterion>
     <criterion testable="true">The remaining executable `prefers-color-scheme` list is in task notes, and `sprk_sidepanespike.html` has a defer issue in `notes/defer-issues.md` and on GitHub.</criterion>
     <criterion testable="true">SpeDocumentViewer jest suite and `WebResourceMirrorParityGuardTests` pass.</criterion>
