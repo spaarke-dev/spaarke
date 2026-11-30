@@ -23,3 +23,54 @@ The read half (column read as the caller, freshness vs registry TTL, uniform not
 3. **Chat-session start** (a detached `SessionDispatchOrchestrator` run on an ephemeral session with host context = the matter). Not recommended: needs a session store entry (a new store), summarizes session files not matter data, and is a second ADR-052 detached shape.
 
 Recommendation: option 2 if the owner wants the tool this wave; option 1 if FR-10's "start a run" must hold. They compose (2 first, 1 later adds the start branch).
+
+---
+
+# Task 032 completion record (2026-11-30)
+
+The escalation above was resolved by the owner (D-032-adr052, "Yes option A") and the task was rebuilt to `notes/032-design.md`, in four parts merged into `work/spaarkeai-mcp-bff-api-r2`. Code is complete at `c3414e7af7` plus this record.
+
+| Part | What | Merge |
+|---|---|---|
+| a | Read half: `IInsightsAi.ReadRecordTopicAsCallerAsync` (`RecordTopicReader`), `GetMatterSummaryTool`, ledger partial, pins | 43f0bcb4c4 |
+| d | Card + data: `parseRecordSummary`, MatterHeader 1.0.23 / RecordHeader 1.1.14, `scripts/dataverse/Set-MatterSummaryCapability.ps1` (not run), seed retarget | 960f0a1efc |
+| b | Capability: `MatterSummaryWorkflow` (`SUM-MATTER@v1`, narrated by `SUM-MATTER-NARRATE@v1`), `CodedWorkflowContext.HostRecord` | c3dbf38905 |
+| c | Detached start: `IPlaybookRunAi.StartBindingRunAsCallerAsync` (ADR-052 row 1b), per-caller in-flight dedupe, Kind=Coded run record, tool start branch, NFR-06 write declaration | 106d5364c4 |
+| Fixes | Shared registry row (reader = persister), safe failure code in logs, mid-run token expiry ends `auth_expired` (all save calls), scope inside the try, no-Spaarke-user reason, signed-in finance tests, app-only wording | 95f219af93, e11526878d, c3414e7af7 |
+
+## Reviews
+
+- **Two opus adversarial passes** (security; correctness). Fix-now findings fixed: reader/persister registry-row drift (F2), discarded workflow failure code (F2), mid-run token expiry never `auth_expired` plus a test that could not fail (F2+F4). K-class items fixed anyway: scope outside the try, `RunUserUnresolved` said "try again".
+- **Security F1** (stored summary readable more widely than its inputs): closed by owner decisions D-032-internal (external users have no access to these surfaces) and D-032-internal-gaps (internal matter readers share one summary). See `notes/decisions.md`.
+- **Scoped re-check (sonnet)** of the fix diff: one more F2 (the save's registry and entity-set reads did not carry the token failure) fixed in e11526878d, with fail-before proof (3 of 4 theory cases failed on the old persister).
+- **uac-r2 access review** (opus, row 1b caller path): F1 closed by D-032-internal-gaps; F2 (finance tested only without a signed-in user) closed by `tests/integration/auth/Ai/MatterSummaryFinanceAuthorizationTests.cs`; K1 (ledger entry written app-side) wording corrected. Re-check at c3414e7af7: PASS.
+
+## Remaining known limits (K)
+
+- The rights probe answers `None` on an outage, so an editor gets `write-required` during one (fails closed).
+- The client parser treats `{schemaVersion}` without `payload` as an envelope; the server needs both. No writer emits that shape.
+- The Binding has no host match condition, so a Console session on a non-matter host can pick it and gets the workflow's `host-not-matter` refusal (pre-existing for the old SUM-CHAT leg).
+- Dedupe and the per-caller cap are per BFF instance (ADR-052 row 1b states it).
+- A server-side token-exchange fault (not caller-fixable) ends as a plain failure with `matter-summary.caller-token-failed`, not `auth_expired`.
+- Finance during a token outage is marked unavailable rather than failing the run (`FinanceAuthorizationFilter` reports it as a system refusal; that filter is shared with REST).
+- Owner-less run sessions are kept in Redis/Cosmos for the normal retention, unreachable by any route.
+
+## ADR check (adr-check skill, diff 693aa85140..c3414e7af7)
+
+ADRs considered: 001, 002, 006, 007, 008, 009, 010, 012, 013, 015, 021, 028, 038, 039, 040, 050, 052; INDEX pass added none.
+
+- **Compliant:** ADR-001 (no Functions); ADR-002 (no plugins; the summary write is server-side as the caller); ADR-006/021 (PCF changes use Fluent v9, no hard-coded colours); ADR-007 (no Graph types); ADR-008 (the MCP route chain is unchanged; ledger partial); ADR-009 (no `IMemoryCache`; dedupe is in-process by design, row 1b); ADR-010 (no new interface; `DataverseCallerTokenException` is a type, not a seam; ceiling unchanged); ADR-012 (`parseRecordSummary` in the sanctioned shared library); ADR-013 (the tool reaches AI only through `IInsightsAi` / `IPlaybookRunAi`; the ADR-013 guard passes); ADR-015 (logs carry ids and codes only; NFR-05 test); ADR-028 A10 (caller token for every user read and the summary write; no app-only fallback; finance is the established filter-then-service path); ADR-038 (new tests under KEEP paths, FakeTimeProvider, no `Mock<HttpMessageHandler>`); ADR-039 (coded Action, no engine edit, no new node graph); ADR-040 (ledger store before persist); ADR-052 row 1b (same `Detach()` helper and runner, `DetachedHttpContextGuardTests` passes with no new baseline entry, `Task.Run` under `SuppressFlow`, bounded, authorized first, visible run record).
+- **Warnings:** the 9 `catch (Exception)` blocks are filtered (`when` on cancellation or auth) and end in a recorded state or a tool answer. They match the existing runner and tool pattern, so no change.
+- **Violations:** none.
+
+## BFF hygiene
+
+- **Placement:** in the BFF (an MCP tool plus an AI capability on the existing detached-run helper; ADR-052 row 1b).
+- **Publish size** (`Compress-Archive` Optimal, Release, fresh `origin/master` ad2b0401ba vs this branch at 106d5364c4): 43,954,373 → 44,708,059 bytes compressed (+0.75 MB for the whole r2 branch, of which 032 is C# only); 145.5 → 148.7 MB uncompressed. Under +5 MB, 55 MB and 60 MB.
+- **CVE:** `dotnet list package --vulnerable --include-transitive`: no vulnerable packages. No package added.
+
+## Owner go still needed (deploy time)
+
+1. Run `scripts/dataverse/Set-MatterSummaryCapability.ps1 -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` on dev (two Actions + the Binding retarget). **Behaviour change:** the Console's "summarize this document and save the summary to the matter" will then produce a whole-matter summary (the Binding's one producer). Narrate tier defaults to Standard. Afterwards re-export the `scripts/seed-data/ai-content` rows.
+2. Deploy MatterHeader 1.0.23 and RecordHeader 1.1.14 (the card renders the envelope instead of raw JSON).
+3. The BFF itself ships with the next dev candidate through uac-r2, on the owner's go for that SHA.

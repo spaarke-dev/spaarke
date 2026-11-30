@@ -4,7 +4,7 @@
     <title>Tool: spaarke_get_matter_summary (cached, else generate as a detached caller run of the matter-summary Binding)</title>
     <phase>2 Long-running work, AI, widgets, task writes</phase>
     <gate>r1 gate RELEASED 2026-11-25 (joint mcp-r1/mcp-r2 determination under the owner's delegation; see notes/decisions.md D-r1-gate). Before starting, merge origin/master into this branch (merge, never rebase). Do not edit r1's ISS-010 files (DecisionCommitService, Actions/DecisionActionExecutors, RecordCreationService, CallerWriteAuthorization, CallerRecordAccessProbe, CallerMetadataReadMemo, AssignTaskNotifier, the email-bell job handler) or the Decision wizard heading files (DecisionWizard/steps/FoundStep.tsx, Worklist/IssueLine.tsx, composeIssueLine.ts) without messaging mcp-r1 first.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <redesign>2026-11-30: rewritten from the escalation (notes/032-decisions.md) to the owner-chosen design notes/032-design.md (owner: "build this so it aligns with the best product solution"; ADR-052 row 1b approved "Yes option A", D-032-adr052). Four parts a-d.</redesign>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF surface; extends the detached caller-run helper (ADR-052 row 1b, token handling): two opus adversarial passes</rigor-reason>
