@@ -308,7 +308,7 @@ Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal a
 - [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
 - [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
 
-## AE. Close the invoice wizard while it processes (ISS-062, #3366): NOT READY. On the work branch, not merged; needs the master PR, then the Console updates itself and uac-r2 redeploys `sprk_createinvoicewizard`
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): READY IN THE CONSOLE. Merged 2026-11-30 (PR #3408, 65c8f8c2bd); the Console deployed from it (deploy run succeeded). The form launch (`sprk_createinvoicewizard`) waits for uac-r2's redeploy from 9bf61cb93d (with the Invoice Review page, #3413). Already confirmed by Claude: the Console header has the bell.
 
 Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
 
