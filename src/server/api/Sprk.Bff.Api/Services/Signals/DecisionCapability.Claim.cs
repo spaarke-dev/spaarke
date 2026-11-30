@@ -17,10 +17,15 @@ public sealed partial class DecisionCapability
             return SignalClaimResult.UserContextRequired(signalId);
         }
 
-        var decision = await _signalAccess.AuthorizeAsync(signalId, ct);
+        // uac-r2 F4 (2026-11-30): readability only. The Do-lane "mine" rule is not asked here: it could answer 503 or 403 for a
+        // readable Do-lane Signal before the record checks, and the claim route answers every non-Decide lane with the uniform 404
+        // below anyway (no handler). The only Unavailable left is a fault reading a no-core Do-lane Signal's subject, which can never
+        // be claimed, so it is the same 404 (uac-r2 pins P3/P4: nothing but the uniform 404 before both record checks pass).
+        var decision = await _signalAccess.AuthorizeAsync(signalId, ct, enforceDoLaneMine: false);
         if (decision.Outcome != SignalAccessOutcome.Allowed)
         {
-            return SignalClaimResult.NotAllowed(signalId, decision.Outcome);
+            return SignalClaimResult.NotAllowed(
+                signalId, decision.Outcome == SignalAccessOutcome.Unavailable ? SignalAccessOutcome.NotFound : decision.Outcome);
         }
 
         // The core record is the Signal's own link, as the access check read it as the caller; the client names only the Signal.

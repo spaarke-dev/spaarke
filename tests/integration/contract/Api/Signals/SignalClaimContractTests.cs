@@ -65,6 +65,10 @@ public sealed class SignalClaimContractTests
         public bool SignalUnreadable { get; set; }
         public bool CoreUnreadable { get; set; }
         public bool CallerUnresolved { get; set; }
+        /// <summary>uac-r2 F4: the Signal's subject is a To Do (a table with a Do-lane "mine" rule) instead of the request.</summary>
+        public bool SubjectIsTodo { get; set; }
+        /// <summary>uac-r2 F4: every read other than the Signal and its core record (the "mine" caller resolution and subject read) fails with this code.</summary>
+        public string? OtherReadsFail { get; set; }
 
         public Mock<IDataverseUserClient> User { get; } = new();
         public Mock<IGenericEntityService> Entities { get; } = new();
@@ -96,7 +100,8 @@ public sealed class SignalClaimContractTests
                     ["_sprk_policyversion_value"] = PolicyVersion.ToString("D"),
                     ["_sprk_corerecordtype_value"] = CoreType.ToString("D"),
                     ["sprk_corerecordid"] = CoreId.ToString("D"),
-                    ["_sprk_regardingservicerequest_value"] = CoreId.ToString("D"),
+                    [SubjectIsTodo ? "_sprk_regardingtodo_value" : "_sprk_regardingservicerequest_value"] = CoreId.ToString("D"),
+                    ["sprk_regardingrecordid"] = SubjectIsTodo ? CoreId.ToString("D") : null,
                 });
             }
 
@@ -107,6 +112,8 @@ public sealed class SignalClaimContractTests
                     : Ok(new Dictionary<string, object?> { ["createdon"] = "2026-11-01T00:00:00Z" });
             }
 
+            if (OtherReadsFail is { } code)
+                return DataverseUserResponse.Fail(code == DataverseUserClientErrorCodes.RateLimited ? 429 : 401, code, "scripted fault");
             return DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "unscripted");
         }
 
@@ -349,6 +356,9 @@ public sealed class SignalClaimContractTests
     {
         "signal-unreadable", "core-unreadable-to-signal-access", "request-unreadable", "request-read-without-write", "request-write-without-read",
         "request-probe-fault", "core-table-is-not-intake", "do-lane-signal", "request-not-an-intake-request",
+        // uac-r2 F4: a readable Do-lane Signal whose "mine" check would fault or not resolve the caller is still the uniform 404:
+        // the claim route asks only readability (enforceDoLaneMine false), and a non-Decide lane has no claim handler.
+        "do-lane-mine-read-throttled", "do-lane-mine-caller-unresolved",
     };
 
     [Theory]
@@ -371,6 +381,8 @@ public sealed class SignalClaimContractTests
             case "request-probe-fault": bed.RightsFault.Add(Alice.Token); break;
             case "core-table-is-not-intake": side.CoreType = MatterType; side.CoreId = Matter; break;
             case "do-lane-signal": side.Lane = DecisionLane.Do; break;
+            case "do-lane-mine-read-throttled": side.Lane = DecisionLane.Do; side.SubjectIsTodo = true; side.OtherReadsFail = DataverseUserClientErrorCodes.RateLimited; break;
+            case "do-lane-mine-caller-unresolved": side.Lane = DecisionLane.Do; side.SubjectIsTodo = true; side.OtherReadsFail = DataverseUserClientErrorCodes.UserContextRequired; break;
             case "request-not-an-intake-request": bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, null); break;
         }
 
