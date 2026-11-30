@@ -4,7 +4,12 @@
  * MINIMAL web resource per ADR-006.
  * Only handles ribbon invocation; actual logic in shared library.
  *
- * @see ADR-006 - Prefer PCF over web resources
+ * The URL routine (Spaarke.Theme.buildThemeUrl) is a hand-synced ES5 copy of buildMdaThemeUrl in
+ * src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts, which is the original: a plain web
+ * resource cannot import it. src/__tests__/themeMenuUrlParity.test.ts runs one case table through both and
+ * fails when they differ. Change both together.
+ *
+ * @see ADR-006 - Prefer PCF over web resources (revision 2.2: the theme-menu allowance)
  * @see projects/mda-darkmode-theme/spec.md Section 3.3
  */
 
@@ -22,11 +27,128 @@ Spaarke.Theme = Spaarke.Theme || {};
     // Light or Dark only (spec FR-09). Any other value, including a legacy 'auto', means light.
     var VALID_THEMES = ['light', 'dark'];
 
-    var DARK_MODE_FLAG = 'flags=themeOption%3Ddarkmode';
+    // The shell's theme entry inside the 'flags' URL parameter: flags=themeOption=darkmode
+    var THEME_OPTION_KEY = 'themeOption';
+    var THEME_OPTION_DARK_ENTRY = 'themeOption=darkmode';
 
     // Logo web resource names (without publisher prefix path)
     var LOGO_LIGHT = 'sprk_spaarkefulllogoSVG';    // Default colored logo for light mode
     var LOGO_DARK = 'sprk_spaarkelogoallwhite';    // White logo for dark mode
+
+    /** The key of a flags entry: the text before its first '='. */
+    function flagEntryKey(entry) {
+        var at = entry.indexOf('=');
+        return at === -1 ? entry : entry.slice(0, at);
+    }
+
+    /**
+     * Split a URL into its path, raw query segments and fragment, and list the entries of every 'flags'
+     * parameter (a comma-separated list of key=value entries) with the positions of those parameters.
+     * The query is split, never re-serialised, so every other parameter keeps its raw text.
+     */
+    function parseFlags(currentUrl) {
+        var hashAt = currentUrl.indexOf('#');
+        var fragment = hashAt === -1 ? '' : currentUrl.slice(hashAt);
+        var beforeFragment = hashAt === -1 ? currentUrl : currentUrl.slice(0, hashAt);
+        var queryAt = beforeFragment.indexOf('?');
+        var path = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+        var rawQuery = queryAt === -1 ? '' : beforeFragment.slice(queryAt + 1);
+        var segments = rawQuery === '' ? [] : rawQuery.split('&');
+        var entries = [];
+        var flagsAt = [];
+
+        for (var i = 0; i < segments.length; i++) {
+            var params = new URLSearchParams(segments[i]);
+            if (!params.has('flags')) continue;
+            flagsAt.push(i);
+            var parts = (params.get('flags') || '').split(',');
+            for (var j = 0; j < parts.length; j++) {
+                if (parts[j] !== '') entries.push(parts[j]);
+            }
+        }
+
+        return { path: path, segments: segments, fragment: fragment, entries: entries, flagsAt: flagsAt };
+    }
+
+    /**
+     * True when the URL's first themeOption entry is themeOption=darkmode.
+     * @param {string} currentUrl
+     * @returns {boolean}
+     */
+    function isDarkUrl(currentUrl) {
+        var entries = parseFlags(currentUrl).entries;
+        for (var i = 0; i < entries.length; i++) {
+            if (flagEntryKey(entries[i]) === THEME_OPTION_KEY) return entries[i] === THEME_OPTION_DARK_ENTRY;
+        }
+        return false;
+    }
+
+    /**
+     * Build the URL that puts the MDA shell in the given theme. Pure: it reads and writes nothing.
+     * Hand-synced copy of buildMdaThemeUrl (themeStorage.ts); themeMenuUrlParity.test.ts guards it.
+     *
+     * Dark sets the themeOption=darkmode entry of the 'flags' parameter (replacing any other themeOption entry
+     * in place, or appending it); light removes the themeOption entry and removes 'flags' when it becomes
+     * empty. Other entries keep their order, a repeated 'flags' parameter is merged into the first, the
+     * #fragment stays after the query, and every other parameter keeps its raw text.
+     *
+     * @param {string} currentUrl - The absolute URL of the top window
+     * @param {string} theme - 'light' or 'dark'
+     * @returns {string|null} The URL to navigate to, or null for no change
+     */
+    Spaarke.Theme.buildThemeUrl = function(currentUrl, theme) {
+        try {
+            new URL(currentUrl); // only an absolute URL can be navigated to
+        } catch (e) {
+            return null;
+        }
+
+        var parsed = parseFlags(currentUrl);
+        var before = parsed.entries;
+        var segments = parsed.segments;
+        var flagsAt = parsed.flagsAt;
+        var wantDark = theme === 'dark';
+        var after = [];
+        var placed = false;
+        var i;
+
+        // Dark: the first themeOption entry becomes themeOption=darkmode and any other is dropped; with none,
+        // append. Light: every themeOption entry is dropped.
+        for (i = 0; i < before.length; i++) {
+            if (flagEntryKey(before[i]) !== THEME_OPTION_KEY) {
+                after.push(before[i]);
+            } else if (wantDark && !placed) {
+                after.push(THEME_OPTION_DARK_ENTRY);
+                placed = true;
+            }
+        }
+        if (wantDark && !placed) after.push(THEME_OPTION_DARK_ENTRY);
+
+        // Already as wanted: no change, and no rewrite for an encoding difference alone.
+        var same = after.length === before.length;
+        for (i = 0; same && i < after.length; i++) {
+            if (after[i] !== before[i]) same = false;
+        }
+        if (same) return null;
+
+        // Each entry is encoded and the entries are joined with a literal comma: the list form Microsoft
+        // documents (flags=A=true,B=true), with the "=" encoded as the existing, verified themeOption%3Ddarkmode is.
+        var encoded = [];
+        for (i = 0; i < after.length; i++) encoded.push(encodeURIComponent(after[i]));
+        var flagsSegment = after.length > 0 ? 'flags=' + encoded.join(',') : null;
+        var next = [];
+        for (i = 0; i < segments.length; i++) {
+            if (flagsAt.indexOf(i) === -1) next.push(segments[i]);
+            else if (i === flagsAt[0] && flagsSegment !== null) next.push(flagsSegment);
+        }
+        if (flagsAt.length === 0 && flagsSegment !== null) {
+            if (next.length > 0 && next[next.length - 1] === '') next.pop(); // a trailing "&"
+            next.push(flagsSegment);
+        }
+
+        var query = next.join('&');
+        return parsed.path + (query === '' ? '' : '?' + query) + parsed.fragment;
+    };
 
     /**
      * Set theme - called by ribbon menu items
@@ -61,23 +183,10 @@ Spaarke.Theme = Spaarke.Theme || {};
         // Use top.location to navigate main window (web resources run in iframe context)
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
-        var hasDarkFlag = currentUrl.indexOf(DARK_MODE_FLAG) !== -1;
-        var newUrl = null;
+        // null = the URL already carries the right flag; otherwise reload into the new theme
+        var newUrl = Spaarke.Theme.buildThemeUrl(currentUrl, theme);
 
         console.log('[Spaarke.Theme] Current URL:', currentUrl);
-        console.log('[Spaarke.Theme] Has dark flag:', hasDarkFlag);
-
-        if (theme === 'dark' && !hasDarkFlag) {
-            // Add dark mode flag and reload
-            var separator = currentUrl.indexOf('?') !== -1 ? '&' : '?';
-            newUrl = currentUrl + separator + DARK_MODE_FLAG;
-        } else if (theme === 'light' && hasDarkFlag) {
-            // Remove dark mode flag and reload
-            newUrl = currentUrl
-                .replace('&' + DARK_MODE_FLAG, '')
-                .replace('?' + DARK_MODE_FLAG + '&', '?')
-                .replace('?' + DARK_MODE_FLAG, '');
-        }
 
         if (newUrl !== null) {
             navigateAfterPersist(persisting, topWindow, newUrl);
@@ -133,26 +242,19 @@ Spaarke.Theme = Spaarke.Theme || {};
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
         var storedTheme = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
-        var hasDarkFlag = currentUrl.indexOf(DARK_MODE_FLAG) !== -1;
+        var hasDarkFlag = isDarkUrl(currentUrl);
+        // null = the URL already matches the stored theme; otherwise it needs the flag added or removed
+        var newUrl = Spaarke.Theme.buildThemeUrl(currentUrl, storedTheme);
 
         console.log('[Spaarke.Theme] Init - stored theme:', storedTheme, 'hasDarkFlag:', hasDarkFlag);
 
-        // If user wants dark but URL doesn't have flag, add it
-        if (storedTheme === 'dark' && !hasDarkFlag) {
-            var separator = currentUrl.indexOf('?') !== -1 ? '&' : '?';
-            var newUrl = currentUrl + separator + DARK_MODE_FLAG;
-            console.log('[Spaarke.Theme] Auto-redirecting to dark mode:', newUrl);
-            topWindow.location.href = newUrl;
-            return;
-        }
-
-        // If user wants light (anything but dark) but URL has dark flag, remove it
-        if (storedTheme === 'light' && hasDarkFlag) {
-            var newUrl = currentUrl
-                .replace('&' + DARK_MODE_FLAG, '')
-                .replace('?' + DARK_MODE_FLAG + '&', '?')
-                .replace('?' + DARK_MODE_FLAG, '');
-            console.log('[Spaarke.Theme] Auto-redirecting to light mode:', newUrl);
+        if (newUrl !== null) {
+            console.log(
+                storedTheme === 'dark'
+                    ? '[Spaarke.Theme] Auto-redirecting to dark mode:'
+                    : '[Spaarke.Theme] Auto-redirecting to light mode:',
+                newUrl
+            );
             topWindow.location.href = newUrl;
             return;
         }
@@ -168,7 +270,7 @@ Spaarke.Theme = Spaarke.Theme || {};
     Spaarke.Theme.updateLogo = function() {
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
-        var isDarkMode = currentUrl.indexOf(DARK_MODE_FLAG) !== -1;
+        var isDarkMode = isDarkUrl(currentUrl);
 
         // Find the app header logo image
         // MDA header logo is typically in the navbar area

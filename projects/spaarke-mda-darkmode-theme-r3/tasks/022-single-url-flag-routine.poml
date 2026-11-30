@@ -4,7 +4,7 @@
     <title>applyMdaTheme as the single, MDA-only URL-flag routine, with a ribbon parity test</title>
     <phase>2 Theme module</phase>
     <gate>blocked: needs 021</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts and .js code and adds a new test file; depends on the 020 → 021 chain</rigor-reason>
     <model-tier>sonnet</model-tier>

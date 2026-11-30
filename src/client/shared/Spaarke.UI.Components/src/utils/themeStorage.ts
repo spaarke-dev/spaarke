@@ -186,7 +186,6 @@ export function setDisplaySizePreference(size: DisplaySizePreference): void {
  * @param context - PCF context. Unused; kept so PCF callers compile unchanged (ADR-012).
  * @returns true if dark mode should be active
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function getEffectiveDarkMode(context?: unknown): boolean {
   void context; // kept so PCF callers compile unchanged (ADR-012)
   try {
@@ -210,15 +209,112 @@ export function resolveThemeWithUserPreference(context?: unknown): Theme {
 // MDA Dark Mode URL Flag
 // ============================================================================
 
-const MDA_DARK_MODE_FLAG = 'flags=themeOption%3Ddarkmode';
+/** The key of the shell's theme entry inside the `flags` parameter (`flags=themeOption=darkmode`). */
+const THEME_OPTION_KEY = 'themeOption';
+const THEME_OPTION_DARK_ENTRY = 'themeOption=darkmode';
+
+/** The top-window path of a model-driven app. `applyMdaTheme` acts only here (spec FR-12). */
+const MDA_PATHNAME = '/main.aspx';
+
+/** The key of a `flags` entry: the text before its first `=`. */
+function flagEntryKey(entry: string): string {
+  const at = entry.indexOf('=');
+  return at === -1 ? entry : entry.slice(0, at);
+}
 
 /**
- * Apply theme to the full MDA application by manipulating the dark mode URL flag
- * and reloading the page.
+ * Build the URL that puts the MDA shell in the given theme: the one implementation of the shell's dark-mode
+ * URL flag (spec FR-12). Pure: it reads and writes nothing. `applyMdaTheme` calls it behind the MDA-host guard.
+ *
+ * The flag is `flags=themeOption=darkmode`, where `flags` holds a comma-separated list of `key=value` entries.
+ * - `'dark'` sets the `themeOption=darkmode` entry (replacing any other `themeOption` entry in place, or
+ *   appending it); `'light'` removes the `themeOption` entry and removes `flags` when it becomes empty.
+ * - Other entries keep their order. A repeated `flags` parameter is merged into the first.
+ * - The `#fragment` stays after the query. The raw text of every parameter other than `flags` is kept
+ *   byte-identical: the `flags` segment is spliced in, and the query is not re-serialised.
+ *
+ * `sprk_ThemeMenu.js` holds a hand-synced ES5 copy, `Spaarke.Theme.buildThemeUrl`; `themeMenuUrlParity.test.ts`
+ * runs one case table through both and fails when they differ. Change both together.
+ *
+ * The flag is undocumented and unsupported, so the shell switch is best effort.
+ *
+ * @param currentUrl - The absolute URL of the top window
+ * @param theme - The theme to put the shell in
+ * @returns The URL to navigate to, or `null` for "no change" (the flag already matches, or the input is not an absolute URL)
+ */
+export function buildMdaThemeUrl(currentUrl: string, theme: ThemePreference): string | null {
+  try {
+    void new URL(currentUrl); // only an absolute URL can be navigated to
+  } catch {
+    return null;
+  }
+
+  const hashAt = currentUrl.indexOf('#');
+  const fragment = hashAt === -1 ? '' : currentUrl.slice(hashAt);
+  const beforeFragment = hashAt === -1 ? currentUrl : currentUrl.slice(0, hashAt);
+  const queryAt = beforeFragment.indexOf('?');
+  const path = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+  const rawQuery = queryAt === -1 ? '' : beforeFragment.slice(queryAt + 1);
+  const segments = rawQuery === '' ? [] : rawQuery.split('&');
+
+  // The entries of every `flags` parameter, in order, and the positions of those parameters.
+  const before: string[] = [];
+  const flagsAt: number[] = [];
+  segments.forEach((segment, index) => {
+    const params = new URLSearchParams(segment);
+    if (!params.has('flags')) return;
+    flagsAt.push(index);
+    (params.get('flags') ?? '').split(',').forEach(entry => {
+      if (entry !== '') before.push(entry);
+    });
+  });
+
+  // Dark: the first `themeOption` entry becomes `themeOption=darkmode` and any other is dropped; with none, append.
+  // Light: every `themeOption` entry is dropped.
+  const wantDark = theme === 'dark';
+  const after: string[] = [];
+  let placed = false;
+  before.forEach(entry => {
+    if (flagEntryKey(entry) !== THEME_OPTION_KEY) {
+      after.push(entry);
+    } else if (wantDark && !placed) {
+      after.push(THEME_OPTION_DARK_ENTRY);
+      placed = true;
+    }
+  });
+  if (wantDark && !placed) after.push(THEME_OPTION_DARK_ENTRY);
+
+  // Already as wanted: no change, and no rewrite for an encoding difference alone.
+  if (after.length === before.length && after.every((entry, index) => entry === before[index])) return null;
+
+  // Each entry is encoded and the entries are joined with a literal comma: the list form Microsoft documents
+  // (`flags=A=true,B=true`), with the "=" encoded as the existing, verified `themeOption%3Ddarkmode` is.
+  const flagsSegment = after.length > 0 ? 'flags=' + after.map(entry => encodeURIComponent(entry)).join(',') : null;
+  const next: string[] = [];
+  segments.forEach((segment, index) => {
+    if (flagsAt.indexOf(index) === -1) next.push(segment);
+    else if (index === flagsAt[0] && flagsSegment !== null) next.push(flagsSegment);
+  });
+  if (flagsAt.length === 0 && flagsSegment !== null) {
+    if (next.length > 0 && next[next.length - 1] === '') next.pop(); // a trailing "&"
+    next.push(flagsSegment);
+  }
+
+  const query = next.join('&');
+  return path + (query === '' ? '' : '?' + query) + fragment;
+}
+
+/**
+ * Apply theme to the full MDA application by setting the dark mode URL flag on the top window and
+ * reloading the page.
  *
  * This triggers a full page navigation so the MDA shell (header, nav, form chrome)
  * switches between light and dark mode. The reload also causes all embedded surfaces
  * (PCF controls, Code Pages) to re-initialize with the new theme from localStorage.
+ *
+ * It acts only when the top window is a model-driven app (its path is `/main.aspx`, any case). On any other
+ * host (the external SPA, a standalone page, a cross-origin top) it does nothing, so a theme toggle there
+ * changes the theme without a navigation (spec FR-12). It never throws.
  *
  * Call this AFTER setUserThemePreference() has updated localStorage.
  *
@@ -227,19 +323,11 @@ const MDA_DARK_MODE_FLAG = 'flags=themeOption%3Ddarkmode';
 export function applyMdaTheme(theme: ThemePreference): void {
   try {
     const topWindow = window.top || window;
-    const currentUrl = topWindow.location.href;
-    const hasDarkFlag = currentUrl.indexOf(MDA_DARK_MODE_FLAG) !== -1;
+    // A cross-origin top window throws on this read: that is a non-MDA host.
+    if (topWindow.location.pathname.toLowerCase() !== MDA_PATHNAME) return;
 
-    if (theme === 'dark' && !hasDarkFlag) {
-      const separator = currentUrl.indexOf('?') !== -1 ? '&' : '?';
-      topWindow.location.href = currentUrl + separator + MDA_DARK_MODE_FLAG;
-    } else if (theme !== 'dark' && hasDarkFlag) {
-      topWindow.location.href = currentUrl
-        .replace('&' + MDA_DARK_MODE_FLAG, '')
-        .replace('?' + MDA_DARK_MODE_FLAG + '&', '?')
-        .replace('?' + MDA_DARK_MODE_FLAG, '');
-    }
-    // If flag already matches theme, no reload needed
+    const newUrl = buildMdaThemeUrl(topWindow.location.href, theme);
+    if (newUrl !== null) topWindow.location.href = newUrl;
   } catch {
     // Cross-origin or top window not accessible — React re-render is still applied
   }

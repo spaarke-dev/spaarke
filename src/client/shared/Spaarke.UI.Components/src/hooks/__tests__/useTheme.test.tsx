@@ -384,6 +384,69 @@ describe('ThemeToggle', () => {
   });
 });
 
+describe('a theme change outside a model-driven app (FR-12)', () => {
+  // The module-level mock stands in for applyMdaTheme everywhere else; here the REAL routine runs, because what
+  // matters is whether it navigates. jsdom does not implement navigation: an attempt is reported as
+  // "Not implemented: navigation", which is the evidence.
+  const applyMock = applyMdaTheme as jest.Mock;
+  let errorSpy: jest.SpyInstance;
+  const navigations = () => errorSpy.mock.calls.filter(call => String(call[0]).includes('Not implemented: navigation'));
+
+  beforeEach(() => {
+    applyMock.mockReset();
+    applyMock.mockImplementation(jest.requireActual('../../utils/themeStorage').applyMdaTheme);
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    applyMock.mockReset();
+    errorSpy.mockRestore();
+  });
+
+  const mountToggle = () =>
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <ThemeToggle />
+      </FluentProvider>
+    );
+
+  it.each([
+    ['http://localhost/', '/'],
+    ['a standalone code page', '/WebResources/sprk_x?appid=x'],
+  ])('a ThemeToggle click on %s changes the theme and does not navigate', (_label, url) => {
+    window.history.replaceState({}, '', url);
+    mountToggle();
+
+    fireEvent.click(screen.getByRole('button', { name: /Current theme: Light theme\./ }));
+    expect(screen.getByRole('button', { name: /Current theme: Dark theme\./ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Current theme: Dark theme\./ }));
+    expect(screen.getByRole('button', { name: /Current theme: Light theme\./ })).toBeInTheDocument();
+
+    expect(applyMock).toHaveBeenCalledTimes(2); // the real routine ran, and found nothing to switch
+    expect(navigations()).toHaveLength(0);
+  });
+
+  it('control: the same click on /main.aspx does attempt the shell navigation', () => {
+    window.history.replaceState({}, '', '/main.aspx?appid=x');
+    mountToggle();
+
+    fireEvent.click(screen.getByRole('button', { name: /Current theme: Light theme\./ }));
+
+    expect(navigations()).toHaveLength(1);
+  });
+
+  it('setDarkLightMode from useTheme on a non-MDA page stores the choice and does not navigate', () => {
+    window.history.replaceState({}, '', '/');
+    const { result } = renderHook(() => useTheme());
+
+    act(() => result.current.setDarkLightMode('dark'));
+
+    expect(result.current.themeMode).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(navigations()).toHaveLength(0);
+  });
+});
+
 describe('sprk_ThemeMenu.js (injected web resource)', () => {
   type Win = typeof window & { Spaarke?: any };
   const win = window as Win;

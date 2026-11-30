@@ -19,3 +19,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 031 (executable `prefers-color-scheme` sweep).
 - **What**: `sprk_sidepanespike.html` exists only in the SpaarkeMaster mirror (no source) and keeps an executable `@media (prefers-color-scheme: dark)` block.
 - **r3 handling**: out of scope (no source to fix). Task 050's guard lists it as a known remainder until #3401 is resolved.
+
+## DI-004 — Retire ThemeEnforcer after the Theme switch ribbon is live (2026-11-30)
+- **GitHub**: #3418
+- **Found by**: task 022 (read-only placement check; `notes/themeenforcer-placement.md`).
+- **What**: ThemeEnforcer is on no form on dev; its only placement is the Matter Management sitemap subarea `subarea_79794859`. It holds the third, unfixed copy of the URL-flag routine.
+- **r3 handling**: keep until task 041 is imported and task 046 passes row C04; then retire (owner go for each dev change).

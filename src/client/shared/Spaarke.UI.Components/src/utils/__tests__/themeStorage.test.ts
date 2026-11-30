@@ -23,6 +23,8 @@ import {
   setupCodePageThemeListener,
   syncThemeFromDataverse,
   persistThemeToDataverse,
+  applyMdaTheme,
+  buildMdaThemeUrl,
   IThemeWebApi,
 } from '../themeStorage';
 import * as themeStorageModule from '../themeStorage';
@@ -482,6 +484,75 @@ describe('themeStorage', () => {
         'sprk_UserId@odata.bind': `/systemusers(${USER})`,
       });
       expect(webApi.updateRecord).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('buildMdaThemeUrl (the case table is in src/__tests__/themeMenuUrlParity.test.ts)', () => {
+    it('is pure: it returns the URL and neither navigates nor changes the current location', () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      window.history.replaceState({}, '', '/main.aspx?appid=x');
+      try {
+        const url = 'https://org.crm.dynamics.com/main.aspx?appid=x';
+        const first = buildMdaThemeUrl(url, 'dark');
+        const second = buildMdaThemeUrl(url, 'dark');
+
+        expect(first).toBe('https://org.crm.dynamics.com/main.aspx?appid=x&flags=themeOption%3Ddarkmode');
+        expect(second).toBe(first);
+        expect(window.location.pathname + window.location.search).toBe('/main.aspx?appid=x');
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+        window.history.replaceState({}, '', '/');
+      }
+    });
+  });
+
+  describe('applyMdaTheme (jsdom: the window is its own top; the shell switch acts only on /main.aspx)', () => {
+    let errorSpy: jest.SpyInstance;
+    // jsdom does not implement navigation: an attempt is reported as "Not implemented: navigation".
+    const navigations = () =>
+      errorSpy.mock.calls.filter(call => String(call[0]).includes('Not implemented: navigation'));
+
+    beforeEach(() => {
+      errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      errorSpy.mockRestore();
+      window.history.replaceState({}, '', '/');
+    });
+
+    it.each([
+      ['http://localhost/', '/'],
+      ['/WebResources/sprk_x', '/WebResources/sprk_x?appid=x'],
+      ['a path that only ends in main.aspx', '/apps/main.aspx?appid=x'],
+    ])('negative: top at %s does not navigate and does not throw', (_label, url) => {
+      window.history.replaceState({}, '', url);
+
+      expect(() => applyMdaTheme('dark')).not.toThrow();
+      expect(() => applyMdaTheme('light')).not.toThrow();
+
+      expect(navigations()).toHaveLength(0);
+    });
+
+    it.each([['/main.aspx?appid=x'], ['/MAIN.ASPX?appid=x']])(
+      'top at %s navigates once when the flag must change',
+      url => {
+        window.history.replaceState({}, '', url);
+
+        applyMdaTheme('dark');
+
+        expect(navigations()).toHaveLength(1);
+      }
+    );
+
+    it('top at /main.aspx does not navigate when the flag already matches the theme', () => {
+      window.history.replaceState({}, '', '/main.aspx?appid=x&flags=themeOption%3Ddarkmode');
+      applyMdaTheme('dark');
+      window.history.replaceState({}, '', '/main.aspx?appid=x');
+      applyMdaTheme('light');
+
+      expect(navigations()).toHaveLength(0);
     });
   });
 
