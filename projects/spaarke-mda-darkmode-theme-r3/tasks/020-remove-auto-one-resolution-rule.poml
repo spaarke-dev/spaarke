@@ -4,7 +4,7 @@
     <title>Remove Auto; resolve the theme from the stored choice only</title>
     <phase>2 Theme module</phase>
     <gate>blocked: needs 011 (shares themeStorage.ts)</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx/.js code in the shared theme module that every Spaarke surface resolves through</rigor-reason>
     <model-tier>opus</model-tier>
