@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Graph;
 using Moq;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
@@ -30,6 +31,8 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// Round 3 (D-239): the lookup is by a one-use tag every Sent-Items-saved send carries (a single-value extended property), not by
 /// subject. MUTATION: matching on the subject again fails the same-subject test; dropping the tag from a payload, adding a second
 /// one, or reusing a value fails the payload tests; a subject fallback on a tag miss fails the fail-safe test.
+/// Round 4: Graph may REFUSE the tag (a settled 400, nothing delivered) and that must never cost the email. MUTATION: removing the
+/// untagged retry fails the "refused" tests; retrying on a 401, 403, 429, 5xx or 408 fails the "not retried" tests.
 /// </summary>
 public class EmailChannelSenderInternetMessageIdCaptureTests
 {
@@ -351,6 +354,129 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
         transport.Payloads.Should().ContainSingle().Which.Path.Should().EndWith("/sendMail");
     }
 
+    // ── Round 4: Graph REFUSES the tag ────────────────────────────────────────────────────────────────────────
+
+    // A settled 400 on the tagged sendMail (nothing delivered): sent again once without the tag. No tag to find, so no lookup and no id.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendMail_WhenGraphRefusesTheTag_IsSentOnceMoreWithoutIt_WithNoIdAndOneWarning(bool userMode)
+    {
+        var clock = new PacedClock();
+        var logger = new CapturingLogger();
+        var transport = new Transport(clock) { PerSendIds = true, TaggedStatus = HttpStatusCode.BadRequest };
+
+        var result = await clock.RunAsync(Sender(transport, clock, userMode, logger).SendAsync(Request(userMode, reply: false)));
+
+        result.ProviderMessageId.Should().BeNull("there is no tag to find");
+        result.FromAddress.Should().Be(Mailbox);
+        var sendMails = transport.Payloads.Where(pl => pl.Path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase)).ToList();
+        sendMails.Should().HaveCount(2, "exactly two sendMail calls");
+        sendMails[0].Tags.Should().ContainSingle("the first attempt carried the tag");
+        sendMails[1].Tags.Should().BeEmpty("the retry carries no extended property");
+        transport.Lookups.Should().BeEmpty("no tag, no lookup");
+        clock.Waits.Should().BeEmpty();
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
+        warnings.Should().ContainSingle().Which.Message.Should().Contain("refused the send tag").And.Contain("task-243")
+            .And.NotContain("firm@example.com").And.NotContain(Mailbox);
+        logger.Entries.Should().NotContain(e => e.Level >= LogLevel.Error, "the first failure was recovered from");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reply_WhenGraphRefusesTheTagOnTheDraftUpdate_TheUpdateIsMadeOnceMoreWithoutIt(bool userMode)
+    {
+        var clock = new PacedClock();
+        var logger = new CapturingLogger();
+        var transport = new Transport(clock) { PerSendIds = true, TaggedStatus = HttpStatusCode.BadRequest };
+
+        var result = await clock.RunAsync(Sender(transport, clock, userMode, logger).SendAsync(Request(userMode, reply: true)));
+
+        result.ProviderMessageId.Should().BeNull();
+        var patches = transport.Payloads.Where(pl => pl.Method == "PATCH").ToList();
+        patches.Should().HaveCount(2);
+        patches[0].Tags.Should().ContainSingle();
+        patches[1].Tags.Should().BeEmpty("the retry carries no extended property");
+        transport.Payloads.Count(pl => pl.Path.EndsWith("/createReply", StringComparison.Ordinal)).Should().Be(1, "the draft is kept, not recreated");
+        transport.SendRequests.Should().Be(1, "the draft is sent once");
+        transport.Lookups.Should().BeEmpty();
+        logger.Entries.Where(e => e.Level == LogLevel.Warning).Should().ContainSingle().Which.Message.Should().Contain("refused the send tag");
+        logger.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    // Both attempts refused: today's failure, unchanged (a settled 400 is NotSent).
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task WhenBothAttemptsAreRefused_TheSendFailsAsToday(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { TaggedStatus = HttpStatusCode.BadRequest, UntaggedStatus = HttpStatusCode.BadRequest };
+
+        var act = () => clock.RunAsync(Sender(transport, clock, userMode).SendAsync(Request(userMode, reply)));
+
+        var failure = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        failure.Code.Should().Be("GRAPH_SEND_FAILED");
+        failure.StatusCode.Should().Be(400);
+        failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeNotSent);
+        transport.Payloads.Count(pl => reply ? pl.Method == "PATCH" : pl.Path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase))
+            .Should().Be(2, "one tagged attempt and one untagged retry, never a third");
+        transport.SendRequests.Should().Be(0, "nothing was sent");
+        transport.Lookups.Should().BeEmpty();
+    }
+
+    // Only a settled 400 is retried. A 401, 403 or 429 is a different refusal; a 5xx or a 408 leaves the outcome unknown (the email may
+    // have gone): none is sent again.
+    [Theory]
+    [InlineData(false, false, 401, "NotSent")]
+    [InlineData(false, false, 403, "NotSent")]
+    [InlineData(false, false, 429, "NotSent")]
+    [InlineData(false, false, 500, "Unknown")]
+    [InlineData(false, false, 503, "Unknown")]
+    [InlineData(false, false, 408, "Unknown")]
+    [InlineData(true, false, 403, "NotSent")]
+    [InlineData(true, false, 429, "NotSent")]
+    [InlineData(true, false, 500, "Unknown")]
+    [InlineData(false, true, 401, "NotSent")]
+    [InlineData(false, true, 403, "NotSent")]
+    [InlineData(false, true, 429, "NotSent")]
+    [InlineData(true, true, 500, "NotSent")]
+    [InlineData(false, true, 503, "NotSent")]
+    public async Task OtherFailures_AreNotRetried_AndAreClassifiedAsBefore(bool userMode, bool reply, int status, string outcome)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { TaggedStatus = (HttpStatusCode)status };
+
+        var act = () => clock.RunAsync(Sender(transport, clock, userMode).SendAsync(Request(userMode, reply)));
+
+        var failure = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        failure.Code.Should().Be("GRAPH_SEND_FAILED");
+        failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(outcome);
+        transport.Payloads.Count(pl => reply ? pl.Method == "PATCH" : pl.Path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase))
+            .Should().Be(1, "a refusal that is not a settled 400 is not sent again");
+        transport.Lookups.Should().BeEmpty();
+    }
+
+    // Must-not-fire: a send Graph accepts with its tag is sent once and its tag is looked up; no refusal warning.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenGraphAcceptsTheTag_NoRetryAndNoRefusalWarning(bool userMode)
+    {
+        var clock = new PacedClock();
+        var logger = new CapturingLogger();
+        var transport = new Transport(clock) { PerSendIds = true };
+
+        var result = await clock.RunAsync(Sender(transport, clock, userMode, logger).SendAsync(Request(userMode, reply: false)));
+
+        result.ProviderMessageId.Should().NotBeNull();
+        transport.Payloads.Count(pl => pl.Path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+        logger.Entries.Should().NotContain(e => e.Message.Contains("refused the send tag"));
+    }
+
     // ── Harness ───────────────────────────────────────────────────────────────────────────────────────────────
 
     private const string Mailbox = "mailbox@contoso.example";
@@ -448,6 +574,12 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
 
         public string? EarlierSameSubjectId { get; init; }
 
+        /// <summary>Round 4: the status a sendMail or draft update answers when it carries the tag (null: accepted).</summary>
+        public HttpStatusCode? TaggedStatus { get; init; }
+
+        /// <summary>Round 4: the status a sendMail or draft update answers when it carries no tag (null: accepted).</summary>
+        public HttpStatusCode? UntaggedStatus { get; init; }
+
         /// <summary>Every tag a request carried, in the order sent.</summary>
         public List<Tag> Tags { get; } = new();
 
@@ -481,6 +613,10 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
             {
                 var tags = TagsIn(body);
                 Payloads.Add(new Payload(request.Method.Method, path, tags));
+                var writesTheMessage = path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase) || request.Method == HttpMethod.Patch;
+                if (writesTheMessage && (tags.Count > 0 ? TaggedStatus : UntaggedStatus) is { } refusal)
+                    return Json(refusal, "{\"error\":{\"code\":\"ErrorInvalidProperty\",\"message\":\"refused\"}}");
+
                 foreach (var tag in tags)
                 {
                     Tags.Add(tag);

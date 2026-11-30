@@ -70,7 +70,9 @@ public class EmailChannelSenderSendOutcomeTests
 
         var failure = await SendAndFail(transport, userMode);
 
-        transport.SendMailRequests.Should().Be(1);
+        // Task 243, fix round 4: a settled 400 on a tagged send is sent once more without the tag (it may be the tag Graph refused); a
+        // 400 on that one too is today's failure.
+        transport.SendMailRequests.Should().Be(2);
         failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeNotSent);
     }
 

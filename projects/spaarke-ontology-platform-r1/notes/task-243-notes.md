@@ -67,5 +67,22 @@ Built (all in `EmailChannelSender`):
 - No new permission: sendMail stays on Mail.Send; the read uses the Mail.Read already consented.
 - The existing exact-payload regression (`Intake10_1_Item7`, "same sendMail request as before") now checks the one tag and removes it before the exact comparison.
 
-Dev check (after deploy): send a budget inquiry and confirm `sprk_internetmessageid` is stored on its `sprk_communication` row, and that no "Internet-Message-Id not found in Sent Items" warning is logged for it. If the warning appears every time, Graph is dropping the tag from sendMail; the fail-safe then returns null (never another message's id) and the next option is the draft route (Mail.ReadWrite, changes the send).
+Dev check (after deploy), as set in fix round 4: see "Dev check" at the end of this file.
 
+## Fix round 4: a refused tag must not cost the email
+
+Risk found by review: if Graph answers sendMail (or the reply's draft PATCH) with a settled 400 because of the extended property, nothing is delivered and every non-system email would fail with GRAPH_SEND_FAILED, so the best-effort capture would break the send.
+
+- Fix (`EmailChannelSender`): a 400 that task 191's classification calls settled (SendOutcome NotSent), on a request that carried the tag, is retried ONCE without the tag, on a fresh `NoTransientRetryOption`. One Warning says the tag was refused (correlation id, Graph error code and mode; no address or other id). The capture lookup is then skipped (no tag to find) and the result has no id. If the untagged attempt fails too, that failure is classified and thrown exactly as today.
+- Reply path: the 400 can only come from the draft PATCH (nothing is sent before it), so the PATCH is repeated once without the tag on the same draft (the draft is kept, createReply is not repeated).
+- Not retried: 401, 403, 429, any 5xx, 408 and any unknown outcome. The task 191 classification (`NoTransientRetryOption`, `SendOutcome`) is unchanged for everything else.
+- Existing test change: `A400OnSendMail_IsNotSent` now sees two sendMail requests (tagged, then untagged) and the same NotSent failure.
+- Doc nit: the "Relocated verbatim" comment on `TryCaptureInternetMessageIdAsync` said the code was unchanged; it now says what changed.
+
+## Dev check (owner option A relies on undocumented behaviour)
+
+After deploy, on dev:
+- (a) sendMail answers 202 in BOTH `/me` (OBO) and `/users/{sender}` (app-only) modes, for a tagged send.
+- (b) `sprk_internetmessageid` is stored on a sent budget inquiry's `sprk_communication` row, with no "Internet-Message-Id not found in Sent Items" warning for it.
+- (c) The lookup's duration as observed (time from the 202 to the id found; the wait is at most 2.5 s inside a 3 s budget).
+- (d) No "Graph refused the send tag" warning. If it appears, Graph refuses the property on sendMail: the send still goes out untagged, with no id, and the next step is the documented draft route (Mail.ReadWrite, which changes the send), an owner decision.

@@ -86,20 +86,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         // never by its subject. A system-mail send keeps no copy there, does no lookup and carries no tag.
         var saveToSentItems = request.Communication.SystemMail is null;
         var sendTag = saveToSentItems ? NewSendTag() : null;
-        var message = BuildGraphMessage(request, sendTag);
-
-        if (request.Attachments is { Count: > 0 })
-        {
-            message.Attachments = request.Attachments
-                .Select(a => (Attachment)new FileAttachment
-                {
-                    OdataType = "#microsoft.graph.fileAttachment",
-                    Name = a.Name,
-                    ContentType = a.ContentType,
-                    ContentBytes = a.Content
-                })
-                .ToList();
-        }
+        var message = BuildSendMailMessage(request, sendTag);
 
         // Task 185 (owner round 98 Q4): a system-mail send (an invite link with its one-time code) keeps no copy in the
         // sending mailbox's Sent Items. Every other send is unchanged (true); see saveToSentItems above.
@@ -113,29 +100,20 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         GraphServiceClient graphClient;
         try
         {
-            if (request.UserMode)
+            try
             {
-                graphClient = await _graphClientFactory.ForUserAsync(request.HttpContext!, cancellationToken);
-                await graphClient.Me.SendMail.PostAsync(
-                    new Microsoft.Graph.Me.SendMail.SendMailPostRequestBody
-                    {
-                        Message = message,
-                        SaveToSentItems = saveToSentItems
-                    },
-                    rc => rc.Options.Add(sendOption),
-                    cancellationToken);
+                graphClient = await PostSendMailAsync(request, message, saveToSentItems, sendOption, cancellationToken);
             }
-            else
+            catch (ODataError refused) when (sendTag is not null && IsTagRefusal(sendOption, refused))
             {
-                graphClient = _graphClientFactory.ForApp();
-                await graphClient.Users[request.FromAddress].SendMail.PostAsync(
-                    new Microsoft.Graph.Users.Item.SendMail.SendMailPostRequestBody
-                    {
-                        Message = message,
-                        SaveToSentItems = saveToSentItems
-                    },
-                    rc => rc.Options.Add(sendOption),
-                    cancellationToken);
+                // Ontology task 243, fix round 4: Graph settled the send as a 400 (nothing delivered) while the one-use tag was on it. The
+                // tag only serves the Sent Items read-back, so it must never cost the email: one retry without it, on a fresh option
+                // (the first is closed). If this attempt fails too, its failure is classified and thrown below exactly as without a tag.
+                LogTagRefused(request, refused);
+                sendTag = null;
+                message = BuildSendMailMessage(request, null);
+                sendOption = new NoTransientRetryOption();
+                graphClient = await PostSendMailAsync(request, message, saveToSentItems, sendOption, cancellationToken);
             }
 
             _logger.LogInformation(
@@ -189,6 +167,71 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             ProviderMessageId = internetMessageId
         };
     }
+
+    /// <summary>The Graph message of a sendMail: <see cref="BuildGraphMessage"/> plus its attachments, carrying <paramref name="sendTag"/> when given.</summary>
+    private static Message BuildSendMailMessage(ChannelSendRequest request, string? sendTag)
+    {
+        var message = BuildGraphMessage(request, sendTag);
+
+        if (request.Attachments is { Count: > 0 })
+        {
+            message.Attachments = request.Attachments
+                .Select(a => (Attachment)new FileAttachment
+                {
+                    OdataType = "#microsoft.graph.fileAttachment",
+                    Name = a.Name,
+                    ContentType = a.ContentType,
+                    ContentBytes = a.Content
+                })
+                .ToList();
+        }
+
+        return message;
+    }
+
+    /// <summary>One sendMail POST, in the caller's mailbox (<c>/me</c>, OBO) or the sender's (<c>/users/{from}</c>); returns the client it used.</summary>
+    private async Task<GraphServiceClient> PostSendMailAsync(
+        ChannelSendRequest request, Message message, bool saveToSentItems, NoTransientRetryOption sendOption, CancellationToken cancellationToken)
+    {
+        if (request.UserMode)
+        {
+            var userClient = await _graphClientFactory.ForUserAsync(request.HttpContext!, cancellationToken);
+            await userClient.Me.SendMail.PostAsync(
+                new Microsoft.Graph.Me.SendMail.SendMailPostRequestBody
+                {
+                    Message = message,
+                    SaveToSentItems = saveToSentItems
+                },
+                rc => rc.Options.Add(sendOption),
+                cancellationToken);
+            return userClient;
+        }
+
+        var appClient = _graphClientFactory.ForApp();
+        await appClient.Users[request.FromAddress].SendMail.PostAsync(
+            new Microsoft.Graph.Users.Item.SendMail.SendMailPostRequestBody
+            {
+                Message = message,
+                SaveToSentItems = saveToSentItems
+            },
+            rc => rc.Options.Add(sendOption),
+            cancellationToken);
+        return appClient;
+    }
+
+    /// <summary>
+    /// Ontology task 243, fix round 4: a 400 that Graph settled (task 191's classification: <see cref="SendOutcomeNotSent"/>, so nothing was
+    /// delivered). Only that is retried without the tag; a 401, 403 or 429, a 5xx, a 408 and any unknown outcome are not. Reading the
+    /// outcome closes <paramref name="option"/>, which the retry replaces.
+    /// </summary>
+    private static bool IsTagRefusal(NoTransientRetryOption option, ODataError ex) =>
+        ex.ResponseStatusCode == 400 && OutcomeOf(option, ex) == SendOutcomeNotSent;
+
+    /// <summary>The one warning of a refused tag: the correlation id and Graph's error code, no address or other id.</summary>
+    private void LogTagRefused(ChannelSendRequest request, ODataError ex) =>
+        _logger.LogWarning(
+            "Graph refused the send tag (400); retrying the send once without it, so the Internet-Message-Id cannot be captured | CorrelationId: {CorrelationId}, ErrorCode: {ErrorCode}, UserMode: {UserMode}",
+            request.CorrelationId, ex.Error?.Code, request.UserMode);
 
     /// <summary>
     /// Ontology task 191 (D-223, #2779): <see cref="SendOutcomeUnknown"/> when an attempt left and its answer did not settle that
@@ -254,7 +297,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         }
 
         var sendOption = new NoTransientRetryOption();
-        var sendTag = NewSendTag();
+        string? sendTag = NewSendTag();
         var sendAttempted = false;
         ReplyMailbox? mailbox = null;
         string? draftId = null;
@@ -291,7 +334,19 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 : null;
 
             draftId = await mailbox.CreateReplyAsync(parentId, markerHeaders, cancellationToken);
-            await mailbox.UpdateDraftAsync(draftId, update, cancellationToken);
+            try
+            {
+                await mailbox.UpdateDraftAsync(draftId, update, cancellationToken);
+            }
+            catch (ODataError refused) when (refused.ResponseStatusCode == 400)
+            {
+                // Task 243, fix round 4: nothing has been sent yet, so a 400 on the draft update may be the tag. The update is made
+                // once more without it (the draft is kept); if that fails too, the failure is classified below as before.
+                LogTagRefused(request, refused);
+                sendTag = null;
+                await mailbox.UpdateDraftAsync(draftId, BuildGraphMessage(request, null, carryServerSendMarker: false), cancellationToken);
+            }
+
 
             foreach (var attachment in request.Attachments ?? [])
             {
@@ -344,8 +399,11 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             throw MapGraphFailure(request, ex, outcome);
         }
 
-        var internetMessageId = await TryCaptureInternetMessageIdAsync(
-            graphClient, request.UserMode, request.FromAddress, sendTag, request.CorrelationId, cancellationToken);
+        // A refused tag left nothing to find: no lookup, no id.
+        var internetMessageId = sendTag is not null
+            ? await TryCaptureInternetMessageIdAsync(
+                graphClient, request.UserMode, request.FromAddress, sendTag, request.CorrelationId, cancellationToken)
+            : null;
 
         return new ChannelSendResult
         {
@@ -647,8 +705,8 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
     /// each of <see cref="SentItemsRetryDelays"/>, while the wait still ends inside <see cref="SentItemsCaptureBudget"/> counted
     /// from the first lookup. A Graph error is not a miss: it ends the capture at once, with no wait. A capture that finds nothing
     /// logs one warning, not one per attempt.
-    /// (Relocated verbatim from CommunicationService.TryStampInternetMessageIdAsync; the Dataverse
-    /// stamp itself remains in CommunicationService as channel-agnostic persistence.)
+    /// (Relocated from CommunicationService.TryStampInternetMessageIdAsync and since changed: task 214 fixed its query, task 243 made it
+    /// retry and match on a per-send tag. The Dataverse stamp itself remains in CommunicationService as channel-agnostic persistence.)
     /// </summary>
     private async Task<string?> TryCaptureInternetMessageIdAsync(
         GraphServiceClient graphClient,
