@@ -337,6 +337,7 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         { "auth-unavailable", PlaybookRunReasonCodes.AuthUnavailable },
         { "record-access-denied", "matter-summary.write-required" },
         { "binding-unavailable", "matter-summary.generation-unavailable" },
+        { "run-user-unresolved", "matter-summary.no-spaarke-user" },
         { "not-accepted", "matter-summary.start-failed" },
     };
 
@@ -355,6 +356,7 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
             "auth-unavailable" => new PlaybookRunStartResult(PlaybookRunStartOutcome.AuthUnavailable, null, null),
             "record-access-denied" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.RecordAccessDenied, null),
             "binding-unavailable" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.PlaybookUnavailable, null),
+            "run-user-unresolved" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.RunUserUnresolved, null),
             _ => new PlaybookRunStartResult(PlaybookRunStartOutcome.NotAccepted, null, null),
         });
 
@@ -365,6 +367,23 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         body.GetProperty("state").GetString().Should().Be("not-generated");
         body.GetProperty("reason").GetString().Should().Be(reason);
         body.TryGetProperty("runId", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "032 review: a caller with no Spaarke user in the environment is told so and to contact the administrator, never to try again")]
+    public async Task AStartForACallerWithNoSpaarkeUser_SaysContactTheAdministrator_NotTryAgain()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+        World.Runs.Script(matterId, new PlaybookRunStartResult(
+            PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.RunUserUnresolved, null));
+
+        var result = await CallAsync(new { matterId }, client);
+
+        var message = result.GetProperty("structuredContent").GetProperty("message").GetString();
+        message.Should().Contain("no Spaarke user in this environment").And.Contain("administrator");
+        message.Should().NotContainEquivalentOf("try again");
     }
 
     [Fact]

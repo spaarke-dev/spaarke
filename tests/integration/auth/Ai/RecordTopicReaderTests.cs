@@ -20,7 +20,7 @@ public sealed class RecordTopicReaderTests
     private const string Topic = MatterSummaryWorld.TopicName;
 
     private static async Task<RecordTopicReadResult> ReadAsync(MatterSummaryWorld world, Guid matterId, HttpContext? http = null) =>
-        await world.Reader.ReadAsync(http ?? MatterSummaryWorld.CallerContext(), Topic, matterId, CancellationToken.None);
+        await world.Reader.ReadAsync(http ?? MatterSummaryWorld.CallerContext(), Topic, MatterSummaryWorld.MatterEntity, matterId, CancellationToken.None);
 
     // ---- freshness against the registry TTL ----------------------------------------------------------------------------------------
 
@@ -140,9 +140,33 @@ public sealed class RecordTopicReaderTests
 
         world.Dataverse.Paths.Should().ContainInOrder(
             "EntityDefinitions(LogicalName='sprk_aitopicregistry')?$select=EntitySetName",
-            "sprk_aitopicregistries?$select=sprk_topicname,sprk_hostentity,sprk_targetfield&$filter=sprk_topicname eq 'matter-summary' and sprk_enabled eq true and statecode eq 0",
+            "sprk_aitopicregistries?$select=sprk_topicname,sprk_mode,sprk_hostentity,sprk_targetfield&$filter=sprk_topicname eq 'matter-summary' and sprk_enabled eq true and statecode eq 0&$orderby=sprk_aitopicregistryid asc",
             "EntityDefinitions(LogicalName='sprk_matter')?$select=EntitySetName",
             $"sprk_matters({matterId:D})?$select=sprk_recordsummary");
+    }
+
+    [Fact(DisplayName = "032 review: with two enabled registry rows for the topic on different tables, the read takes the row for the record's table, the row the persister writes by")]
+    public async Task TwoRegistryRows_TheHostEntitySelectsTheRow_AsThePersisterDoes()
+    {
+        var world = new MatterSummaryWorld();
+        var rows = MatterSummaryWorld.Rows(
+            $$"""{"value":[{"sprk_topicname":"{{Topic}}","sprk_mode":2,"sprk_hostentity":"sprk_project","sprk_targetfield":"sprk_projectsummary"},{"sprk_topicname":"{{Topic}}","sprk_mode":1,"sprk_hostentity":"sprk_matter","sprk_targetfield":"{{MatterSummaryWorld.Column}}"}]}""");
+        world.Dataverse.RegistryOverride = rows;
+        var matterId = Guid.NewGuid();
+        world.Dataverse.Matter(matterId, MatterSummaryWorld.Envelope(MatterSummaryWorld.Now.AddMinutes(-5), "From the matter row"));
+
+        var read = await ReadAsync(world, matterId);
+
+        read.State.Should().Be(RecordTopicReadState.Fresh);
+        read.Summary.Should().Be("From the matter row");
+        world.Dataverse.Paths.Should().Contain($"sprk_matters({matterId:D})?$select={MatterSummaryWorld.Column}");
+        world.Dataverse.Paths.Should().NotContain(p => p.Contains("sprk_project", StringComparison.Ordinal));
+
+        // The persister's own selection over the same rows, for a session hosted on the matter, is the same row.
+        var persisterChoice = Sprk.Bff.Api.Services.Ai.TopicRegistryWorkProductPersister.SelectRegistryTarget(
+            Sprk.Bff.Api.Services.Ai.TopicRegistryWorkProductPersister.RegistryRows(rows.Body),
+            new Sprk.Bff.Api.Models.Ai.Chat.ChatHostContext(MatterSummaryWorld.MatterEntity, matterId.ToString("D")).EntityType);
+        (persisterChoice.HostEntity, persisterChoice.TargetField).Should().Be(("sprk_matter", MatterSummaryWorld.Column));
     }
 
     // ---- faults are not "not found" ----------------------------------------------------------------------------------------------------

@@ -4,8 +4,9 @@
 //
 // WHAT IS REAL: DetachedPlaybookRunner (the one detached-run helper), CodedWorkflowRegistry, OutputRouter over a real ChatSessionManager,
 // TopicRegistryWorkProductPersister (the work-product write), RecordTopicReader (the results read), PlaybookRunRecordStore,
-// HttpContextAccessor. SUBSTITUTED at the boundaries only: the Binding catalog (IConsumerRoutingService), the coded workflow itself
-// (a scripted ICodedWorkflow), the caller's Dataverse (IDataverseUserClient, scripted: it records the bearer each write was made with),
+// HttpContextAccessor; and, in the tests that ask for it (realMatterSummary), the production MatterSummaryWorkflow over the caller's
+// client, with only its catalog read and its prompted executor (the LLM boundary) substituted. SUBSTITUTED at the boundaries only: the
+// Binding catalog (IConsumerRoutingService), the coded workflow elsewhere (a scripted ICodedWorkflow), the caller's Dataverse (IDataverseUserClient, scripted: it records the bearer each write was made with),
 // the caller's rights probe (CallerRecordAccessProbe's documented substitution point), the run record's Dataverse seam
 // (IGenericEntityService), the Graph OBO factory (the pre-warm), the clock and the host lifetime.
 
@@ -19,7 +20,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -32,10 +32,14 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Services.Ai.Insights;
+using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Workflows;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Mcp.Playbooks;
 using Xunit;
 
@@ -299,12 +303,39 @@ public sealed class DetachedBindingRunTests
 
     // ---- fail closed ------------------------------------------------------------------------------------------------------------------
 
-    [Fact(DisplayName = "032c fail closed: an authentication failure mid-run ends it Failed (playbook.run-auth-expired); nothing is saved or retried, never app-only")]
-    public async Task AuthExpired_FailsClosed()
+    /// <summary>The real workflow's caller reads: the matter itself, then two of its secondary sections.</summary>
+    public static TheoryData<string> CallerReadsOfTheWorkflow() => new() { "matter", "sprk_events?", "sprk_documents?" };
+
+    [Theory(DisplayName = "032 review fail closed: the caller's token expiring mid-run (the client's OboExchangeFailed) on any read of the REAL MatterSummaryWorkflow ends the run Failed (playbook.run-auth-expired); nothing is narrated, saved or retried, never app-only")]
+    [MemberData(nameof(CallerReadsOfTheWorkflow))]
+    public async Task AuthExpired_MidRun_FailsClosed(string read)
+    {
+        await using var world = new BindingRunWorld(realMatterSummary: true);
+        var matterId = world.WritableMatter();
+        world.UserClient.TokenExchangeFailsFor = read == "matter" ? $"sprk_matters({matterId:D})?$select=sprk_mattername" : read;
+
+        var started = await StartAsync(world, world.CallerContext(), matterId);
+        await world.RunFinished();
+
+        var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
+        view!.Phase.Should().Be(PlaybookRunPhase.Failed);
+        view.ReasonCode.Should().Be(PlaybookRunReasonCodes.AuthExpired);
+        world.ActionRunner.Invocations.Should().BeEmpty("nothing is narrated without the caller's data");
+        world.UserClient.Patches.Should().BeEmpty();
+        world.VerifyNoAppOnlyAccess();
+        world.RunRecordWrites(started.Run.RunId)[^1].GetAttributeValue<OptionSetValue>(PlaybookRunRecordStore.StatusColumn).Value
+            .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Failed));
+        world.RunRecordWrites(started.Run.RunId)[^1].GetAttributeValue<string>(PlaybookRunRecordStore.ErrorCodeColumn)
+            .Should().Be(PlaybookRunReasonCodes.AuthExpired);
+        world.Logs.Entries.Should().NotContain(e => e.Contains("invalid_grant"), "the exception type only (NFR-05)");
+    }
+
+    [Fact(DisplayName = "032 review fail closed: the caller's token expiring at the work-product save ends the run Failed (playbook.run-auth-expired), not run-save-failed")]
+    public async Task AuthExpired_AtTheSave_IsAuthExpired_NotSaveFailed()
     {
         await using var world = new BindingRunWorld();
         var matterId = world.WritableMatter();
-        world.Workflow.Failure = new MsalUiRequiredException("invalid_grant", "SECRET msal text");
+        world.UserClient.PatchTokenExchangeFails = true;
 
         var started = await StartAsync(world, world.CallerContext(), matterId);
         world.Workflow.Gate.SetResult();
@@ -313,12 +344,65 @@ public sealed class DetachedBindingRunTests
         var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
         view!.Phase.Should().Be(PlaybookRunPhase.Failed);
         view.ReasonCode.Should().Be(PlaybookRunReasonCodes.AuthExpired);
-        world.Workflow.Calls.Should().HaveCount(1, "nothing is retried");
-        world.UserClient.Patches.Should().BeEmpty();
+        world.UserClient.Patches.Should().HaveCount(1, "nothing is retried");
         world.VerifyNoAppOnlyAccess();
-        world.RunRecordWrites(started.Run.RunId)[^1].GetAttributeValue<OptionSetValue>(PlaybookRunRecordStore.StatusColumn).Value
-            .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Failed));
-        world.Logs.Entries.Should().NotContain(e => e.Contains("SECRET msal text"), "the exception type only (NFR-05)");
+    }
+
+    [Fact(DisplayName = "032 review: a workflow failure is logged with the workflow's own leading code (matter-summary.narrate-action-missing) and none of the message after it")]
+    public async Task AWorkflowFailure_LogsItsSafeCode()
+    {
+        await using var world = new BindingRunWorld(realMatterSummary: true);
+        world.NarrateActionExists = false;
+        var matterId = world.WritableMatter();
+
+        var started = await StartAsync(world, world.CallerContext(), matterId);
+        await world.RunFinished();
+
+        var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
+        view!.Phase.Should().Be(PlaybookRunPhase.Failed);
+        view.ReasonCode.Should().Be(PlaybookRunReasonCodes.Failed);
+        world.Logs.Entries.Should().Contain(e => e.Contains("Detached playbook run ended") && e.Contains("FailureCode=matter-summary.narrate-action-missing"));
+        world.Logs.Entries.Should().NotContain(e => e.Contains("is not in the catalog"), "the code only, never the rest of the message (NFR-05)");
+    }
+
+    [Fact(DisplayName = "032 review: with two enabled registry rows for the topic on different tables, the save and the results read resolve the SAME (matter) row")]
+    public async Task TwoRegistryRows_TheSaveAndTheReadResolveTheSameRow()
+    {
+        await using var world = new BindingRunWorld();
+        world.UserClient.RegistryRowsJson =
+            """{"value":[{"sprk_topicname":"matter-summary","sprk_mode":2,"sprk_hostentity":"sprk_project","sprk_targetfield":"sprk_projectsummary"},{"sprk_topicname":"matter-summary","sprk_mode":1,"sprk_hostentity":"sprk_matter","sprk_targetfield":"sprk_recordsummary"}]}""";
+        var matterId = world.WritableMatter();
+
+        var started = await StartAsync(world, world.CallerContext(), matterId);
+        world.Workflow.Gate.SetResult();
+        await world.RunFinished();
+
+        world.UserClient.Patches.Single().Path.Should().Be($"sprk_matters({matterId:D})");
+        world.UserClient.Matters[matterId].Should().Contain("Fresh summary", "the persister wrote the matter row's column");
+        var results = await world.Runs.ReadResultsAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
+        results!.State.Should().Be(PlaybookRunResultsState.Available, "the read took the row the save wrote by");
+        results.WorkingDocument.Should().Contain("Fresh summary");
+    }
+
+    [Fact(DisplayName = "032 review: a run whose scope cannot be created (the provider is already disposed at shutdown) ends Failed and is never left Running")]
+    public async Task ADisposedProvider_EndsTheRun_NeverLeftRunning()
+    {
+        await using var world = new BindingRunWorld();
+        var dead = new ServiceCollection().BuildServiceProvider();
+        var scopes = dead.GetRequiredService<IServiceScopeFactory>();
+        await dead.DisposeAsync();
+        var runner = world.NewRunner(scopes);
+        var matterId = world.WritableMatter();
+
+        var started = await runner.StartBindingRunAsCallerAsync(world.CallerContext(), ConsumerType, ConsumerCode, Matter, matterId, CancellationToken.None);
+        started.Outcome.Should().Be(PlaybookRunStartOutcome.Started);
+        await world.RunFinished();
+
+        var view = await runner.ReadAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
+        view!.Phase.Should().Be(PlaybookRunPhase.Failed);
+        view.ReasonCode.Should().Be(PlaybookRunReasonCodes.Failed);
+        world.Workflow.Calls.Should().BeEmpty();
+        world.Logs.Entries.Should().Contain(e => e.Contains("Detached playbook run record not written"), "with no scope the end record cannot be written, and says so");
     }
 
     [Fact(DisplayName = "032c no app-only: the only app-only write is the run record; the summary is written through the caller's client, and Graph is never asked for the app")]
@@ -437,7 +521,12 @@ internal sealed class BindingRunWorld : IAsyncDisposable
     private bool _holdPrewarm;
     private int _prewarms;
 
-    public BindingRunWorld(bool aiDisabled = false)
+    /// <param name="aiDisabled">The null engine (AI off).</param>
+    /// <param name="realMatterSummary">
+    /// Task 032 review: the Binding runs the PRODUCTION <see cref="MatterSummaryWorkflow"/> over this world's caller client, with the
+    /// catalog read (<see cref="Actions"/>) and the prompted executor (<see cref="ActionRunner"/>, the LLM boundary) substituted.
+    /// </param>
+    public BindingRunWorld(bool aiDisabled = false, bool realMatterSummary = false)
     {
         Binding = new Binding
         {
@@ -446,7 +535,7 @@ internal sealed class BindingRunWorld : IAsyncDisposable
             ConsumerCode = "matter-summary",
             ActionId = ActionId,
             ActionKind = ActionKind.Coded,
-            WorkflowClass = ScriptedWorkflow.ClassRef,
+            WorkflowClass = realMatterSummary ? nameof(MatterSummaryWorkflow) : ScriptedWorkflow.ClassRef,
             Disposition = BindingDisposition.WorkProduct,
             Ucid = "UC-MS-1",
         };
@@ -502,6 +591,21 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
         services.AddSingleton(Routing.Object);
         services.AddSingleton<ICodedWorkflow>(Workflow);
+        if (realMatterSummary)
+        {
+            Actions.Setup(a => a.GetActionByCodeAsync(MatterSummaryWorkflow.NarrateActionCode, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => NarrateActionExists
+                    ? new AnalysisAction { Id = Guid.NewGuid(), Name = MatterSummaryWorkflow.NarrateActionCode, SystemPrompt = "Summarize.", OutputSchemaJson = "{}" }
+                    : null);
+            ActionRunner
+                .Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => JsonDocument.Parse(
+                    """{"tldr":["Point A"],"summary":"Fresh summary","keywords":"k","entities":{"organizations":[],"persons":[]}}""").RootElement.Clone());
+            services.AddSingleton<ICodedWorkflow>(sp => new MatterSummaryWorkflow(
+                sp.GetRequiredService<IDataverseUserClient>(), Actions.Object, ActionRunner.Object, new Mock<IFinanceSummaryService>().Object,
+                sp.GetRequiredService<IHttpContextAccessor>(), sp.GetRequiredService<ILogger<MatterSummaryWorkflow>>()));
+        }
+
         services.AddSingleton<ICodedWorkflowRegistry, CodedWorkflowRegistry>();
         services.AddSingleton<ITenantCache>(Cache);
         services.AddSingleton(new ChatSessionManager(Cache, new Mock<IChatDataverseRepository>().Object, NullLogger<ChatSessionManager>.Instance));
@@ -554,6 +658,23 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
     public ScriptedWorkflow Workflow { get; } = new();
 
+    /// <summary>The catalog read of the real workflow's narrate Action (with <c>realMatterSummary</c>).</summary>
+    public Mock<AnalysisActionService> Actions { get; } = new(
+        MockBehavior.Loose,
+        new HttpClient { BaseAddress = new Uri("https://example.crm.dynamics.com/api/data/v9.2/") },
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Dataverse:ServiceUrl"] = "https://example.crm.dynamics.com/api/data/v9.2/",
+        }).Build(),
+        new NoTokenCredential(),
+        NullLogger<AnalysisActionService>.Instance);
+
+    /// <summary>Whether the catalog has the narrate Action (with <c>realMatterSummary</c>).</summary>
+    public bool NarrateActionExists { get; set; } = true;
+
+    /// <summary>The real workflow's prompted executor (the LLM boundary; with <c>realMatterSummary</c>).</summary>
+    public Mock<IActionRunner> ActionRunner { get; } = new();
+
     public ScriptedUserClient UserClient { get; } = new();
 
     public RightsProbe Probe { get; } = new();
@@ -602,9 +723,12 @@ internal sealed class BindingRunWorld : IAsyncDisposable
         return http;
     }
 
-    /// <summary>A second runner over the same services (another BFF instance: an empty run table).</summary>
-    public IPlaybookRunAi NewRunner() => new DetachedPlaybookRunner(
-        _root.GetRequiredService<IServiceScopeFactory>(), Lifetime, Time, new Mock<IAnalysisStartAi>().Object,
+    /// <summary>
+    /// A second runner over the same services (another BFF instance: an empty run table), or, with <paramref name="scopes"/>, one whose
+    /// detached runs take their scope from that factory.
+    /// </summary>
+    public IPlaybookRunAi NewRunner(IServiceScopeFactory? scopes = null) => new DetachedPlaybookRunner(
+        scopes ?? _root.GetRequiredService<IServiceScopeFactory>(), Lifetime, Time, new Mock<IAnalysisStartAi>().Object,
         _root.GetRequiredService<ILogger<DetachedPlaybookRunner>>());
 
     public Task RunFinished(int count = 1) => Logs.WaitForAsync("Detached playbook run finished", count);
@@ -770,6 +894,21 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
         public bool PatchFails { get; set; }
 
+        /// <summary>Task 032 review: the PATCH answers as the real client does when the caller's token exchange fails mid-run.</summary>
+        public bool PatchTokenExchangeFails { get; set; }
+
+        /// <summary>Task 032 review: reads whose path starts with this prefix answer with a failed token exchange (WhoAmI never does).</summary>
+        public string? TokenExchangeFailsFor { get; set; }
+
+        /// <summary>Task 032 review: the topic registry's rows (JSON), instead of the one matter row.</summary>
+        public string? RegistryRowsJson { get; set; }
+
+        /// <summary>What the real client answers when the caller's grant has expired (MSAL invalid_grant, caught by the client).</summary>
+        public static DataverseUserResponse TokenExchangeFailed() =>
+            DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed,
+                "On-Behalf-Of token exchange for Dataverse failed (invalid_grant).") with
+            { IsCallerFixable = true };
+
         public IReadOnlyList<(string Path, string? Authorization)> Patches => _patches.ToList();
 
         public ScriptedUserClient Bind(IHttpContextAccessor accessor)
@@ -785,6 +924,11 @@ internal sealed class BindingRunWorld : IAsyncDisposable
                 return Ok("{}");
             }
 
+            if (TokenExchangeFailsFor is { } failing && relativePath.StartsWith(failing, StringComparison.Ordinal))
+            {
+                return Task.FromResult(TokenExchangeFailed());
+            }
+
             if (relativePath.StartsWith("EntityDefinitions(LogicalName='sprk_aitopicregistry')", StringComparison.Ordinal))
             {
                 return Ok("""{"EntitySetName":"sprk_aitopicregistries"}""");
@@ -797,7 +941,14 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
             if (relativePath.StartsWith("sprk_aitopicregistries?", StringComparison.Ordinal))
             {
-                return Ok("""{"value":[{"sprk_topicname":"matter-summary","sprk_mode":1,"sprk_hostentity":"sprk_matter","sprk_targetfield":"sprk_recordsummary"}]}""");
+                return Ok(RegistryRowsJson
+                          ?? """{"value":[{"sprk_topicname":"matter-summary","sprk_mode":1,"sprk_hostentity":"sprk_matter","sprk_targetfield":"sprk_recordsummary"}]}""");
+            }
+
+            // The real MatterSummaryWorkflow's section reads: none of the matters here has events or documents.
+            if (relativePath.StartsWith("sprk_events?", StringComparison.Ordinal) || relativePath.StartsWith("sprk_documents?", StringComparison.Ordinal))
+            {
+                return Ok("""{"value":[]}""");
             }
 
             if (relativePath.StartsWith("sprk_matters(", StringComparison.Ordinal))
@@ -814,6 +965,11 @@ internal sealed class BindingRunWorld : IAsyncDisposable
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, CancellationToken cancellationToken)
         {
             _patches.Enqueue((relativePath, _accessor?.HttpContext?.Request.Headers.Authorization.ToString()));
+            if (PatchTokenExchangeFails)
+            {
+                return Task.FromResult(TokenExchangeFailed());
+            }
+
             if (PatchFails)
             {
                 return Task.FromResult(DataverseUserResponse.Fail(500, "DATAVERSE_ERROR", "write failed"));
@@ -869,12 +1025,22 @@ internal sealed class BindingRunWorld : IAsyncDisposable
         }
     }
 
+    /// <summary>The narrate Action's catalog read is substituted, so no token is ever asked for.</summary>
+    private sealed class NoTokenCredential : Azure.Core.TokenCredential
+    {
+        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The catalog read is substituted.");
+
+        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The catalog read is substituted.");
+    }
+
     /// <summary><see cref="IInsightsAi"/> with the production <see cref="RecordTopicReader"/> behind the read member (the results read).</summary>
     private sealed class ReaderInsights(RecordTopicReader reader) : IInsightsAi
     {
         public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
-            HttpContext http, string topicName, Guid recordId, CancellationToken cancellationToken = default) =>
-            reader.ReadAsync(http, topicName, recordId, cancellationToken);
+            HttpContext http, string topicName, string hostEntity, Guid recordId, CancellationToken cancellationToken = default) =>
+            reader.ReadAsync(http, topicName, hostEntity, recordId, cancellationToken);
 
         public Task<InsightsAgentResult> AnswerQuestionAsync(InsightsAgentRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 

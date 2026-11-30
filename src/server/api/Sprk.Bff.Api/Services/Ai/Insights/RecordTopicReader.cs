@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -12,12 +11,13 @@ namespace Sprk.Bff.Api.Services.Ai.Insights;
 // spaarkeai-mcp-bff-api-r2 task 032a (spec FR-10; ADR-013, ADR-028 A10, ADR-015).
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
-//   Existing: TopicRegistryWorkProductPersister (the WRITE of the envelope into the registry-declared column; its registry resolution is
-//     private and throws for a write), TopicRegistryTtlLookup (the TTL by topic name), CallerRecordAccessProbe (the caller's rights on one
-//     record), IDataverseUserClient (the caller's own Dataverse context).
-//   Extension: none of them reads the persisted value back. The persister's resolution cannot be called (private, tied to a session's
-//     host context) and is not edited here (it is the write path; REST and chat bytes stay as they are). This class CALLS the other three
-//     and adds only what no one has: reading the column as the caller, parsing the envelope, and the Fresh / Stale / Missing decision.
+//   Existing: TopicRegistryWorkProductPersister (the WRITE of the envelope into the registry-declared column), TopicRegistryTtlLookup (the
+//     TTL by topic name), CallerRecordAccessProbe (the caller's rights on one record), IDataverseUserClient (the caller's own Dataverse
+//     context).
+//   Extension: none of them reads the persisted value back. The registry read and row selection are the persister's own, called here
+//     (TopicRegistryWorkProductPersister.RegistryTargetQuery / SelectRegistryTarget; task 032 review), so the read resolves the row the
+//     write did. This class CALLS the others and adds only what no one has: reading the column as the caller, parsing the envelope, and
+//     the Fresh / Stale / Missing decision.
 //     It is a separate class so the 11-dependency InsightsOrchestrator does not take four more and the logic is testable at the module
 //     boundary (ADR-038); no interface (ADR-010): IInsightsAi is the seam.
 //   Cost of doing nothing: Copilot cannot read a matter's AI summary without starting a run (FR-10 fails), and the freshness rule would be
@@ -34,8 +34,10 @@ namespace Sprk.Bff.Api.Services.Ai.Insights;
 /// (Dataverse answers 403 or 404) is <see cref="RecordTopicReadState.NotFound"/>, the same answer as a record that does not exist; the
 /// rights question (<see cref="CallerRecordAccessProbe"/>) is asked only AFTER the read succeeded, so a refused or missing record never
 /// reaches it and the two cannot differ in timing.</para>
-/// <para><b>Where.</b> Host table and column come from the topic's <c>sprk_aitopicregistry</c> row (the row the persister writes by), never
-/// from code. TTL: <see cref="TopicRegistryTtlLookup.TryGetTtlForPlaybookNameAsync"/>, which keys on the row's <c>sprk_playbookname</c>
+/// <para><b>Where.</b> Host table and column come from the topic's <c>sprk_aitopicregistry</c> row for the record's table, never from code:
+/// the same registry read and the same row selection the persister writes by
+/// (<see cref="TopicRegistryWorkProductPersister.SelectRegistryTarget"/>; a topic may have several enabled rows, one per mode, and distinct
+/// modes may target different tables). TTL: <see cref="TopicRegistryTtlLookup.TryGetTtlForPlaybookNameAsync"/>, which keys on the row's <c>sprk_playbookname</c>
 /// (task 012 set it to the topic name for <c>matter-summary</c>); <see cref="DefaultTtl"/> when the registry has none.</para>
 /// <para><b>Value.</b> The work-product envelope (<see cref="WorkProductEnvelope"/>): <c>generatedAt</c> and <c>payload.tldr</c> /
 /// <c>payload.summary</c>. Anything else (plain text, malformed JSON, JSON that is not an envelope) is the summary text with no date, and
@@ -52,10 +54,7 @@ public sealed partial class RecordTopicReader
     /// <summary>The longest TL;DR point a result carries (the schema says 140; an older or edited value may be longer).</summary>
     internal const int TldrPointMaxChars = 500;
 
-    private const string RegistryLogicalName = "sprk_aitopicregistry";
-
-    [GeneratedRegex(@"^[a-z][a-z0-9_]*\z")]
-    private static partial Regex LogicalNameRegex();
+    private const string RegistryLogicalName = TopicRegistryWorkProductPersister.RegistryLogicalName;
 
     private readonly IDataverseUserClient _dataverse;
     private readonly TopicRegistryTtlLookup _ttl;
@@ -79,17 +78,19 @@ public sealed partial class RecordTopicReader
 
     /// <summary>See <see cref="IInsightsAi.ReadRecordTopicAsCallerAsync"/>.</summary>
     public async Task<RecordTopicReadResult> ReadAsync(
-        HttpContext http, string topicName, Guid recordId, CancellationToken cancellationToken)
+        HttpContext http, string topicName, string hostEntity, Guid recordId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostEntity);
 
         if (recordId == Guid.Empty)
         {
             return RecordTopicReadResult.NotFound;
         }
 
-        var (hostEntity, targetField) = await ResolveTargetAsync(topicName, cancellationToken).ConfigureAwait(false);
+        string targetField;
+        (hostEntity, targetField) = await ResolveTargetAsync(topicName, hostEntity, cancellationToken).ConfigureAwait(false);
         var hostEntitySet = await GetEntitySetNameAsync(hostEntity, cancellationToken).ConfigureAwait(false);
 
         // The caller's own read: Dataverse applies the caller's security, so an unreadable record answers 403 or 404 here.
@@ -230,43 +231,33 @@ public sealed partial class RecordTopicReader
     // ---- registry and metadata (as the caller) --------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The host table and column of <paramref name="topic"/> from its enabled, active registry row. Loud on every miss: a topic with no
-    /// resolvable row is a catalog authoring error, never "no value".
+    /// The host table and column of <paramref name="topic"/> for <paramref name="hostEntity"/>: THE registry read and row selection the
+    /// writer uses (<see cref="TopicRegistryWorkProductPersister.RegistryTargetQuery"/>,
+    /// <see cref="TopicRegistryWorkProductPersister.SelectRegistryTarget"/>), so this reads the column the persister wrote. Loud on every
+    /// miss: a topic with no resolvable row is a catalog authoring error, never "no value".
     /// </summary>
-    private async Task<(string HostEntity, string TargetField)> ResolveTargetAsync(string topic, CancellationToken cancellationToken)
+    private async Task<(string HostEntity, string TargetField)> ResolveTargetAsync(
+        string topic, string hostEntity, CancellationToken cancellationToken)
     {
         var registrySet = await GetEntitySetNameAsync(RegistryLogicalName, cancellationToken).ConfigureAwait(false);
-        var escapedTopic = topic.Replace("'", "''", StringComparison.Ordinal);
-        var response = await _dataverse.GetAsync(
-            $"{registrySet}?$select=sprk_topicname,sprk_hostentity,sprk_targetfield"
-            + $"&$filter=sprk_topicname eq '{escapedTopic}' and sprk_enabled eq true and statecode eq 0",
-            cancellationToken).ConfigureAwait(false);
+        var response = await _dataverse
+            .GetAsync(TopicRegistryWorkProductPersister.RegistryTargetQuery(registrySet, topic), cancellationToken)
+            .ConfigureAwait(false);
         EnsureAnswered(response, "the topic registry read");
 
-        var rows = response.Body is { ValueKind: JsonValueKind.Object } body
-                   && body.TryGetProperty("value", out var value)
-                   && value.ValueKind == JsonValueKind.Array
-            ? value.EnumerateArray().ToList()
-            : [];
-        foreach (var row in rows)
+        var selection = TopicRegistryWorkProductPersister.SelectRegistryTarget(
+            TopicRegistryWorkProductPersister.RegistryRows(response.Body), hostEntity);
+        return selection.Outcome switch
         {
-            var hostEntity = StringOf(row, "sprk_hostentity");
-            var targetField = StringOf(row, "sprk_targetfield");
-            if (hostEntity is null || targetField is null)
-            {
-                continue;
-            }
+            TopicRegistryWorkProductPersister.RegistryTargetOutcome.Found => (selection.HostEntity!, selection.TargetField!),
 
             // The registry is maker-editable text: only plain logical names reach an OData path.
-            if (!LogicalNameRegex().IsMatch(hostEntity) || !LogicalNameRegex().IsMatch(targetField))
-            {
-                throw new InvalidOperationException("The topic registry row carries a malformed host entity or target field.");
-            }
-
-            return (hostEntity, targetField);
-        }
-
-        throw new InvalidOperationException("No enabled topic registry row names a host entity and target field for the topic.");
+            TopicRegistryWorkProductPersister.RegistryTargetOutcome.Malformed =>
+                throw new InvalidOperationException("The topic registry row carries a malformed host entity or target field."),
+            TopicRegistryWorkProductPersister.RegistryTargetOutcome.NoRowForHost =>
+                throw new InvalidOperationException("No enabled topic registry row for the topic targets the record's table."),
+            _ => throw new InvalidOperationException("No enabled topic registry row names a host entity and target field for the topic."),
+        };
     }
 
     private async Task<string> GetEntitySetNameAsync(string logicalName, CancellationToken cancellationToken)

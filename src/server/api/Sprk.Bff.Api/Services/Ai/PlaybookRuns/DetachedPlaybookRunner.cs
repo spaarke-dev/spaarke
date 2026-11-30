@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.Identity.Client;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
@@ -70,7 +71,7 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// cancelled.</item>
 /// </list>
 /// </remarks>
-internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
+internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 {
     /// <summary>The caller's delegated access could not be obtained at the start (pre-warm failed). Nothing ran.</summary>
     internal const string AuthUnavailableReasonCode = PlaybookRunReasonCodes.AuthUnavailable;
@@ -583,10 +584,15 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
     {
         var token = launch.Token;
         var started = _time.GetTimestamp();
-        await using var scope = _scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
+
+        // Task 032 review: the scope is created inside the try (as row 1a's is), so a provider already disposed at shutdown still ends the
+        // run, records its end where it can and disposes the launch. It lives until after the end record, which is written through it.
+        AsyncServiceScope? scope = null;
+        IServiceProvider? services = null;
         try
         {
+            scope = _scopes.CreateAsyncScope();
+            services = scope.Value.ServiceProvider;
             await WriteBindingRunRecordAsync(services, run, target, launch, PlaybookRunState.Running, completedAt: null, errorCode: null)
                 .ConfigureAwait(false);
 
@@ -670,8 +676,11 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         catch (Exception ex)
         {
             run.EndBinding(PlaybookRunPhase.Failed, FailedReasonCode, _time.GetUtcNow());
-            _logger.LogWarning("Detached playbook run ended - Outcome: {Outcome}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
-                FailedReasonCode, ex.GetType().Name, launch.CorrelationId);
+
+            // Task 032 review: the workflow's own leading code (e.g. matter-summary.narrate-action-missing) says which failure it was; that
+            // token only, never the rest of the message (NFR-05: a message can carry names or claim values).
+            _logger.LogWarning("Detached playbook run ended - Outcome: {Outcome}, ErrorType: {ErrorType}, FailureCode: {FailureCode}, CorrelationId: {CorrelationId}",
+                FailedReasonCode, ex.GetType().Name, SafeFailureCodeOf(ex), launch.CorrelationId);
         }
         finally
         {
@@ -690,16 +699,39 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             _logger.LogInformation("Detached playbook run finished - Outcome: {Outcome}, ReasonCode: {ReasonCode}, ElapsedMs: {ElapsedMs}, CorrelationId: {CorrelationId}",
                 view.Phase.ToString(), view.ReasonCode, (long)_time.GetElapsedTime(started).TotalMilliseconds, launch.CorrelationId);
             launch.Dispose();
+
+            if (scope is { } created)
+            {
+                try
+                {
+                    await created.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning("Detached playbook run scope not disposed - RunId: {RunId}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
+                        run.RunId, ex.GetType().Name, launch.CorrelationId);
+                }
+            }
         }
     }
+
+    [GeneratedRegex(@"^([a-z-]+\.[a-z-]+):")]
+    private static partial Regex SafeFailureCodeRegex();
+
+    /// <summary>
+    /// Task 032 review: the leading code a coded workflow puts first in its exception message (<c>matter-summary.narrate-action-missing:</c>),
+    /// or <c>null</c> when the message does not start with one. Only the code is returned: the text after it is never logged (NFR-05).
+    /// </summary>
+    internal static string? SafeFailureCodeOf(Exception ex) =>
+        SafeFailureCodeRegex().Match(ex.Message) is { Success: true } match ? match.Groups[1].Value : null;
 
     /// <summary>
     /// Task 032c: writes a Binding run's record (<see cref="PlaybookRunKind.Coded"/>, the Binding and its Action, regarding the record, the
     /// caller's Dataverse user). Bounded by its own token (the run's may be the cancelled one); never throws: a failed write is logged with
-    /// the error type only and the run carries on.
+    /// the error type only and the run carries on. No <paramref name="services"/> (the run's scope could not be created) is a failed write.
     /// </summary>
     private async Task WriteBindingRunRecordAsync(
-        IServiceProvider services,
+        IServiceProvider? services,
         DetachedRun run,
         BindingTarget target,
         Launch launch,
@@ -709,8 +741,9 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
     {
         try
         {
-            var store = services.GetService<PlaybookRunRecordStore>()
-                ?? throw new InvalidOperationException("The run record store is not registered.");
+            var store = (services ?? throw new ObjectDisposedException("The run's service scope could not be created."))
+                            .GetService<PlaybookRunRecordStore>()
+                        ?? throw new InvalidOperationException("The run record store is not registered.");
             using var bound = new CancellationTokenSource(RunRecordWriteBudget, _time);
             await store.WriteRunAsync(
                 new PlaybookRunRecord
@@ -815,7 +848,7 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             if (live.Subject is { } subject)
             {
                 return await PlaybookRunResultsReader
-                    .ReadRecordSubjectAsync(http, run, subject.Key.BindingId, subject.Key.RecordId, this, cancellationToken)
+                    .ReadRecordSubjectAsync(http, run, subject.Key.BindingId, subject.HostEntity, subject.Key.RecordId, this, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -831,7 +864,7 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
                 && await ReadStoredCodedRunAsync(http, runId, callerOid, cancellationToken).ConfigureAwait(false) is { Regarding: { } regarding } coded)
             {
                 return await PlaybookRunResultsReader
-                    .ReadRecordSubjectAsync(http, run, coded.BindingId, regarding.RecordId, this, cancellationToken)
+                    .ReadRecordSubjectAsync(http, run, coded.BindingId, regarding.EntityLogicalName, regarding.RecordId, this, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -1051,6 +1084,11 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             switch (e)
             {
                 case MsalUiRequiredException:
+                    return true;
+
+                // Task 032 review: the caller's Dataverse client reports the same MSAL failures as data (OboExchangeFailed); a reader that
+                // fails closed on one throws this, with the client's own classification (the caller's grant, or Entra's policy).
+                case DataverseCallerTokenException { NeedsTheCaller: true }:
                     return true;
                 case MsalServiceException service when !string.IsNullOrEmpty(service.Claims)
                                                       || string.Equals(service.ErrorCode, "invalid_grant", StringComparison.Ordinal)

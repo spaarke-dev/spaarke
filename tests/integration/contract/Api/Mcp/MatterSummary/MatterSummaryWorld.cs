@@ -32,6 +32,9 @@ internal sealed class MatterSummaryWorld
 
     internal const string Column = "sprk_recordsummary";
 
+    /// <summary>The matter's table: the host entity the tool and a matter run read the topic for.</summary>
+    internal const string MatterEntity = "sprk_matter";
+
     internal MatterSummaryWorld(int registryTtlMinutes = 60)
     {
         Clock = new FakeTimeProvider(Now);
@@ -263,8 +266,8 @@ internal sealed class MatterSummaryWorld
     private sealed class ReadOnlyInsights(RecordTopicReader reader) : IInsightsAi
     {
         public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
-            HttpContext http, string topicName, Guid recordId, CancellationToken cancellationToken = default) =>
-            reader.ReadAsync(http, topicName, recordId, cancellationToken);
+            HttpContext http, string topicName, string hostEntity, Guid recordId, CancellationToken cancellationToken = default) =>
+            reader.ReadAsync(http, topicName, hostEntity, recordId, cancellationToken);
 
         public Task<InsightsAgentResult> AnswerQuestionAsync(InsightsAgentRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 

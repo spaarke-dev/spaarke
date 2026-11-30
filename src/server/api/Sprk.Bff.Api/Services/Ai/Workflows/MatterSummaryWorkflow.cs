@@ -48,7 +48,10 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// (<see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/>, the rule of the REST summary route and of
 /// <c>spaarke_get_matter_finance</c>); then <see cref="IFinanceSummaryService"/> is called as those callers call it. A matter
 /// the caller cannot read and one that does not exist fail alike. A secondary section that cannot be read is marked
-/// unavailable in the input (the prompt says not to infer from it) rather than failing the whole summary.</para>
+/// unavailable in the input (the prompt says not to infer from it) rather than failing the whole summary, EXCEPT when the
+/// caller's token could not be exchanged (<see cref="DataverseUserClientErrorCodes.OboExchangeFailed"/>) on any caller read:
+/// then nothing more can be read as the caller, and the summary fails closed with <see cref="DataverseCallerTokenException"/>
+/// (<see cref="CallerTokenFailedCode"/>), which a detached run ends as its sign-in-again answer (task 032 review).</para>
 /// <para><b>Bounded input.</b> See <see cref="MaxPromptInputChars"/>.</para>
 /// <para><b>Output.</b> The narrator's structured output is normalized to exactly the <c>sum-chat-v1</c> shape
 /// (<see cref="NormalizeOutput"/>): a structurally wrong output fails; over-long text is clipped to the schema's limits.</para>
@@ -76,6 +79,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     internal const string MatterUnreadableCode = "matter-summary.matter-read-failed";
     internal const string NarrateActionMissingCode = "matter-summary.narrate-action-missing";
     internal const string OutputInvalidCode = "matter-summary.output-invalid";
+    internal const string CallerTokenFailedCode = "matter-summary.caller-token-failed";
 
     // ── Input bounds ─────────────────────────────────────────────────────────────────────────────────────────────────
     // The prompt input is bounded BY CONSTRUCTION: every list has a row cap (the Dataverse query asks for at most that many
@@ -244,6 +248,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         var matterResponse = await _dataverse
             .GetAsync($"sprk_matters({matterId:D})?$select={string.Join(",", MatterColumns)}", ct)
             .ConfigureAwait(false);
+        FailClosedOnTokenExchange(matterResponse);
         if (!matterResponse.IsSuccess || matterResponse.Body is not { ValueKind: JsonValueKind.Object } matterRow)
         {
             // A matter the caller cannot read and one that does not exist fail alike (no existence oracle).
@@ -291,6 +296,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         }
 
         var response = await _dataverse.GetAsync($"{entitySet}({id.Value:D})?$select={nameColumn}", ct).ConfigureAwait(false);
+        FailClosedOnTokenExchange(response);
         if (!response.IsSuccess || response.Body is not { ValueKind: JsonValueKind.Object } row)
         {
             LogSectionUnavailable(entitySet, response.ErrorCode);
@@ -313,6 +319,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         var response = await _dataverse
             .GetAsync($"{entitySet}?$select={idColumn},{nameColumn}&$filter={filter}", ct)
             .ConfigureAwait(false);
+        FailClosedOnTokenExchange(response);
         if (!response.IsSuccess)
         {
             LogSectionUnavailable(entitySet, response.ErrorCode);
@@ -337,6 +344,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
             $"sprk_events?$select={string.Join(",", EventColumns)}" +
             $"&$filter=_sprk_regardingmatter_value eq {matterId:D}&$orderby=createdon desc&$top={MaxEvents}", ct)
             .ConfigureAwait(false);
+        FailClosedOnTokenExchange(response);
         if (!response.IsSuccess)
         {
             LogSectionUnavailable("sprk_events", response.ErrorCode);
@@ -352,6 +360,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
             $"sprk_documents?$select={string.Join(",", DocumentColumns)}" +
             $"&$filter=_sprk_matter_value eq {matterId:D} and statecode eq {StateActive}&$orderby=createdon desc&$top={MaxDocuments}", ct)
             .ConfigureAwait(false);
+        FailClosedOnTokenExchange(response);
         if (!response.IsSuccess)
         {
             LogSectionUnavailable("sprk_documents", response.ErrorCode);
@@ -407,6 +416,19 @@ public class MatterSummaryWorkflow : ICodedWorkflow
             // The exception type only (ADR-015: a Dataverse message can carry ids and amounts).
             LogSectionUnavailable("finance", ex.GetType().Name);
             return FinanceSection.Unavailable;
+        }
+    }
+
+    /// <summary>
+    /// Task 032 review (ADR-052 condition 5): a caller read whose token exchange failed stops the summary. Nothing more can be read as the
+    /// caller, so the section is not marked unavailable and narrated around; a detached run ends as its sign-in-again answer.
+    /// </summary>
+    private static void FailClosedOnTokenExchange(DataverseUserResponse response)
+    {
+        if (DataverseCallerTokenException.IsExchangeFailure(response))
+        {
+            throw new DataverseCallerTokenException(
+                $"{CallerTokenFailedCode}: the caller's access to Dataverse could not be obtained, so the matter summary stops.", response);
         }
     }
 

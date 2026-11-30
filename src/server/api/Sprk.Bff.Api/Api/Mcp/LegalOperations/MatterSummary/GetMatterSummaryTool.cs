@@ -102,6 +102,12 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
     /// <summary><c>reasonCode</c> when the start faulted or ended in a way that has no reason of its own.</summary>
     internal const string StartFailedReasonCode = "matter-summary.start-failed";
 
+    /// <summary>
+    /// <c>reasonCode</c> when the caller has no Spaarke (Dataverse) user in this environment, so a run cannot be recorded as theirs
+    /// (<see cref="PlaybookRunAuthorizationOutcome.RunUserUnresolved"/>). Not a retry: only an administrator can add the user.
+    /// </summary>
+    internal const string NoSpaarkeUserReasonCode = "matter-summary.no-spaarke-user";
+
     /// <summary>The <c>outcome</c> logged when a generation run was started.</summary>
     internal const string OutcomeStarted = "started";
 
@@ -257,7 +263,7 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
         RecordTopicReadResult read;
         try
         {
-            read = await insights.ReadRecordTopicAsCallerAsync(http!, TopicName, matterId, cancellationToken);
+            read = await insights.ReadRecordTopicAsCallerAsync(http!, TopicName, MatterEntity, matterId, cancellationToken);
         }
         catch (UnauthorizedAccessException)
         {
@@ -437,6 +443,7 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
             {
                 PlaybookRunAuthorizationOutcome.RecordAccessDenied => WriteRequiredReasonCode,
                 PlaybookRunAuthorizationOutcome.PlaybookUnavailable => GenerationUnavailableReasonCode,
+                PlaybookRunAuthorizationOutcome.RunUserUnresolved => NoSpaarkeUserReasonCode,
                 _ => StartFailedReasonCode,
             },
             PlaybookRunStartOutcome.Unavailable => PlaybookRunReasonCodes.Unavailable,
@@ -474,6 +481,8 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
         {
             WriteRequiredReasonCode => "No current summary exists for this matter, and you need permission to edit the matter to generate one.",
             GenerationUnavailableReasonCode => "No current summary exists for this matter, and generating one is not set up in Spaarke.",
+            NoSpaarkeUserReasonCode => "No current summary exists for this matter, and one cannot be generated for this user: they have no "
+                                       + "Spaarke user in this environment. Contact the Spaarke administrator to be added.",
             PlaybookRunReasonCodes.Unavailable => "No current summary exists for this matter, and generating one is not available right now. Try again later.",
             PlaybookRunReasonCodes.RunLimit => "No current summary exists for this matter, and the user already has the most runs running at once. "
                                                + "Nothing new was started; try again when one finishes.",

@@ -152,6 +152,41 @@ public sealed class MatterSummaryWorkflowTests
         world.Runner.Invocations.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("sprk_matters(")]
+    [InlineData("sprk_mattertype_refs(")]
+    [InlineData("contacts?")]
+    [InlineData("sprk_organizations?")]
+    [InlineData("sprk_events?")]
+    [InlineData("sprk_documents?")]
+    public async Task ExecuteAsync_TokenExchangeFailsOnAnyCallerRead_FailsClosed_AndNarratesNothing(string read)
+    {
+        // Task 032 review (ADR-052 condition 5): the caller client reports an expired grant as OboExchangeFailed, never as an exception.
+        var world = new World { TokenExchangeFailsFor = read };
+
+        var act = () => world.RunAsync();
+
+        var thrown = (await act.Should().ThrowAsync<DataverseCallerTokenException>()).Which;
+        thrown.NeedsTheCaller.Should().BeTrue();
+        thrown.Message.Should().StartWith($"{CallerTokenFailedCode}:");
+        world.Runner.Invocations.Should().BeEmpty("a section that could not be read as the caller is not narrated around");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TokenExchangeFailsForTheServer_StillFailsClosed_ButNeedsNoSignIn()
+    {
+        var world = new World
+        {
+            TokenExchangeFailsFor = "sprk_events?",
+            TokenExchangeFailure = DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed, "temporarily_unavailable"),
+        };
+
+        var act = () => world.RunAsync();
+
+        (await act.Should().ThrowAsync<DataverseCallerTokenException>()).Which.NeedsTheCaller.Should().BeFalse();
+        world.Runner.Invocations.Should().BeEmpty();
+    }
+
     // ── Input bound ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -464,6 +499,13 @@ public sealed class MatterSummaryWorkflowTests
         public string RunnerOutput { get; init; } = ValidOutput;
         public bool NarrateActionExists { get; init; } = true;
         public bool HasRequestContext { get; init; } = true;
+
+        /// <summary>Reads whose path starts with this prefix answer <see cref="TokenExchangeFailure"/>.</summary>
+        public string? TokenExchangeFailsFor { get; init; }
+
+        /// <summary>What the caller client answers when the caller's grant has expired (its MSAL catch, caller-fixable).</summary>
+        public DataverseUserResponse TokenExchangeFailure { get; init; } =
+            DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed, "invalid_grant") with { IsCallerFixable = true };
         public JsonElement? CapturedInput { get; private set; }
         public AnalysisAction? CapturedAction { get; private set; }
 
@@ -537,6 +579,8 @@ public sealed class MatterSummaryWorkflowTests
 
         private DataverseUserResponse Respond(string path)
         {
+            if (TokenExchangeFailsFor is { } failing && path.StartsWith(failing, StringComparison.Ordinal))
+                return TokenExchangeFailure;
             if (path.StartsWith("sprk_matters(", StringComparison.Ordinal))
                 return MatterResponse;
             if (path.StartsWith("sprk_mattertype_refs(", StringComparison.Ordinal))
