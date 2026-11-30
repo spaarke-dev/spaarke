@@ -56,7 +56,7 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         outcome.IsSuccess.Should().BeTrue();
         world.Created.Should().HaveCount(2, "each ticked attachment becomes its own document");
-        world.Created.Select(c => c.Name).Should().Equal(new[] { SameName, "report (2).pdf" },
+        world.Children().Select(c => c.Name).Should().Equal(new[] { SameName, "report (2).pdf" },
             "task 146: the second document of a repeated name carries its stored file's \" (2)\"");
         world.Created.Select(c => world.Drive.BytesOf(c.FilePointer!.ItemId))
             .Should().BeEquivalentTo(new[] { First, Second }, o => o.WithStrictOrdering(), "each document reads back its own file");

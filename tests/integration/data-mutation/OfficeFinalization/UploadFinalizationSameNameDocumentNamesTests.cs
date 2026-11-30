@@ -27,7 +27,7 @@ public class UploadFinalizationSameNameDocumentNamesTests
         (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName })), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
 
-        world.Created.Select(c => c.Name).Should().Equal(SameName, "report (2).pdf");
+        world.Children().Select(c => c.Name).Should().Equal(SameName, "report (2).pdf");
         world.Drive.BytesOf(world.Created[1].FilePointer!.ItemId).Should().Equal(Second, "the (2) document holds the second file");
         FileNamesWritten(world).Should().Equal(new[] { SameName, SameName }, "sprk_filename stays the attachment's own name");
         world.Drive.Paths.Should().BeEquivalentTo($"{EmlDocumentId:N}_{SameName}", $"{EmlDocumentId:N}_report (2).pdf");
@@ -40,7 +40,7 @@ public class UploadFinalizationSameNameDocumentNamesTests
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
-        world.Created.Select(c => c.Name).Should().Equal(SameName, "report (2).pdf", "report (3).pdf");
+        world.Children().Select(c => c.Name).Should().Equal(SameName, "report (2).pdf", "report (3).pdf");
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public class UploadFinalizationSameNameDocumentNamesTests
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
-        world.Created.Select(c => c.Name).Should().Equal(SameName, "report (3).pdf", "report (2).pdf");
+        world.Children().Select(c => c.Name).Should().Equal(SameName, "report (3).pdf", "report (2).pdf");
         world.Drive.Paths.Should().BeEquivalentTo(
             $"{EmlDocumentId:N}_{SameName}", $"{EmlDocumentId:N}_report (3).pdf", $"{EmlDocumentId:N}_report (2).pdf");
     }
@@ -66,7 +66,7 @@ public class UploadFinalizationSameNameDocumentNamesTests
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
-        world.Created.Select(c => c.Name).Should().Equal("a.pdf", "a?.pdf", "brief.pdf");
+        world.Children().Select(c => c.Name).Should().Equal("a.pdf", "a?.pdf", "brief.pdf");
         world.Drive.Paths.Should().HaveCount(3, "the two names that sanitize to one are still stored apart");
     }
 
@@ -78,13 +78,13 @@ public class UploadFinalizationSameNameDocumentNamesTests
         // The first save ticked only the first file: one document, named report.pdf.
         (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName }, selectedAttachments: Picks(world, "a1"))), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
-        world.Created.Should().ContainSingle().Which.Name.Should().Be(SameName);
+        world.Children().Should().ContainSingle().Which.Name.Should().Be(SameName);
 
         // The add of the second file.
         (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName }, attachmentsOnly: true, selectedAttachments: Hashed(Second))), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
         world.Created.Should().HaveCount(2, "exactly one document is added");
-        world.Created[1].Name.Should().Be("report (2).pdf");
+        world.Children()[1].Name.Should().Be("report (2).pdf");
         world.Drive.BytesOf(world.Created[1].FilePointer!.ItemId).Should().Equal(Second);
 
         // Adding either saved file again creates nothing (task 145's skip rule, by content).
@@ -120,7 +120,7 @@ public class UploadFinalizationSameNameDocumentNamesTests
         (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
         (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
-        world.Created.Select(c => c.Name).Should().Equal(SameName, "report (2).pdf");
+        world.Children().Select(c => c.Name).Should().Equal(SameName, "report (2).pdf");
         world.Drive.Paths.Should().HaveCount(2);
     }
 
