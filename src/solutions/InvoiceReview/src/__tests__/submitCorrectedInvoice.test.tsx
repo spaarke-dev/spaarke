@@ -78,14 +78,14 @@ describe('Submit corrected invoice: when the action shows', () => {
     async status => {
       const { api } = renderPage({ status });
       await waitFor(() => expect(api.getReview).toHaveBeenCalled());
-      await screen.findByTestId('progress');
+      await screen.findByTestId('review-title');
       expect(screen.queryByTestId('submit-corrected-invoice')).not.toBeInTheDocument();
     }
   );
 
   it('must-not-fire: a page given no launcher has no such action (the page as it was)', async () => {
     renderPage({ open: null });
-    await screen.findByTestId('progress');
+    await screen.findByTestId('review-title');
     expect(screen.queryByTestId('submit-corrected-invoice')).not.toBeInTheDocument();
     expect(screen.queryByTestId('correction-notice')).not.toBeInTheDocument();
   });
@@ -93,7 +93,7 @@ describe('Submit corrected invoice: when the action shows', () => {
   it('must-fire: a view-only caller (no Write on the invoice) does not see the action, and the page never reads the prefill', async () => {
     const { api, decision } = renderPage({ canDecide: false });
     await waitFor(() => expect(api.getReview).toHaveBeenCalled());
-    await screen.findByTestId('progress');
+    await screen.findByTestId('review-title');
     expect(screen.queryByTestId('submit-corrected-invoice')).not.toBeInTheDocument();
     expect(decision.getCorrectionPrefill).not.toHaveBeenCalled();
   });
@@ -106,7 +106,7 @@ describe('Submit corrected invoice: when the action shows', () => {
   it('works in dark mode: the provider carries the dark tokens and the button draws no colour of its own', async () => {
     const dark = renderPage({ theme: webDarkTheme });
     const button = await action();
-    // No inline colour or background on the button or its footer: colour comes from Fluent classes and tokens only.
+    // No inline colour or background on the button or its command bar: colour comes from Fluent classes and tokens only.
     expect(button.getAttribute('style')).toBeNull();
     const provider = button.closest('.fui-FluentProvider') as HTMLElement | null;
     expect(provider).not.toBeNull();

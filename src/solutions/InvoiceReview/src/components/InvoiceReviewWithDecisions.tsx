@@ -4,26 +4,29 @@
  *   paneTabs       Context, Related work, History
  *   headerExtras   Awaiting approvers
  *   banners        the blocked-submission view (Override, Return); a decision stranded before its record (Finish, ISS-032)
- *   invoiceActions Decide invoice… / View decision
+ *   commandBar     Decide invoice… / View decision, the page's own commands, Submit corrected invoice… (DEF-074: one bar; it was the footer's
+ *                  `invoiceActions` slot)
  *
- * One `ApprovalProvider` holds the approval state (task 103) that the header line, the action and the wizard share; the slots are called
- * inline by the page, so each returns an element and keeps its hooks in its own component.
+ * One `ApprovalProvider` holds the approval state (task 103) that the header line, the commands and the wizard share; the slots are called
+ * inline by the page, so each returns an element and keeps its hooks in its own component (`DecisionCommandBar` for the command bar).
  */
 
 import * as React from 'react';
 import { Button, MessageBar, MessageBarActions, MessageBarBody } from '@fluentui/react-components';
-import { InvoiceReviewPage, type InvoiceReviewPageProps, type PaneTabSlot } from './InvoiceReviewPage';
+import { RecordCommandBar, type RecordCommandBarAction } from '@spaarke/ui-components';
+import { InvoiceReviewPage, type CommandBarSlotContext, type InvoiceReviewPageProps, type PaneTabSlot } from './InvoiceReviewPage';
 import { ApprovalProvider, useApproval } from './decision/ApprovalProvider';
 import { AwaitingApprovers } from './decision/AwaitingApprovers';
 import { BlockedBanner } from './decision/BlockedBanner';
-import { DecideInvoiceAction, IncompleteDecisionBanner } from './decision/DecideInvoiceAction';
-import { SubmitCorrectedInvoiceAction, type OpenCorrectionWizard } from './decision/SubmitCorrectedInvoiceAction';
+import { IncompleteDecisionBanner, useDecideInvoiceCommand } from './decision/DecideInvoiceAction';
+import { useSubmitCorrectedInvoiceCommand, type OpenCorrectionWizard } from './decision/SubmitCorrectedInvoiceAction';
 import { ContextTab } from './tabs/ContextTab';
 import { HistoryTab } from './tabs/HistoryTab';
 import { RelatedWorkTab } from './tabs/RelatedWorkTab';
 import type { InvoiceDecisionApi } from '../services/decisionApi';
 
-export interface InvoiceReviewWithDecisionsProps extends Pick<InvoiceReviewPageProps, 'invoiceId' | 'initialLineId' | 'api' | 'openRecord' | 'pollIntervalMs'> {
+export interface InvoiceReviewWithDecisionsProps
+  extends Pick<InvoiceReviewPageProps, 'invoiceId' | 'initialLineId' | 'api' | 'openRecord' | 'pollIntervalMs' | 'theme'> {
   decisionApi: InvoiceDecisionApi;
   /**
    * Task 095f-2e2b: opens the Create Invoice wizard in Correction mode for an invoice and resolves when it closes. Absent: the page has no
@@ -42,8 +45,47 @@ function ReviewPageWithApproval(props: InvoiceReviewPageProps) {
   return <InvoiceReviewPage {...props} firmNeeded={state?.firmNeeded === true} refreshApproval={refresh} />;
 }
 
-export function InvoiceReviewWithDecisions({ invoiceId, initialLineId, api, decisionApi, openRecord, pollIntervalMs, openCorrectionWizard }: InvoiceReviewWithDecisionsProps) {
-  // The plain sentence of a refused "Submit corrected invoice" (shown with the page's banners, not in the footer's one row).
+/**
+ * The one command bar: Decide invoice… / View decision first, the page's own commands (Accept all clean lines or the ticked-rows commands,
+ * Correct an invoice value…, Add line…), then Submit corrected invoice…, with the decision wizard's dialog beside it. The two decision commands
+ * are hooks (so the approval sync and the dirty reports of the old footer components are unchanged); this is a component so the hooks sit in
+ * their own fibre, never in the page's render.
+ */
+function DecisionCommandBar({
+  ctx,
+  invoiceId,
+  decisionApi,
+  openCorrectionWizard,
+  onNotice,
+}: {
+  ctx: CommandBarSlotContext;
+  invoiceId: string;
+  decisionApi: InvoiceDecisionApi;
+  openCorrectionWizard: OpenCorrectionWizard | undefined;
+  onNotice: (message: string | null) => void;
+}) {
+  const decide = useDecideInvoiceCommand(ctx.review, ctx.canWrite, ctx.reload);
+  const submit = useSubmitCorrectedInvoiceCommand({
+    review: ctx.review,
+    canWrite: ctx.canWrite,
+    invoiceId,
+    api: decisionApi,
+    openCorrectionWizard,
+    reload: ctx.reload,
+    onNotice,
+  });
+  const actions = [decide.action, ...ctx.pageActions, submit.action].filter((a): a is RecordCommandBarAction => a !== null);
+  return (
+    <>
+      <RecordCommandBar variant="labelled" ariaLabel="Invoice actions" actions={actions} trailing={ctx.trailing} />
+      {decide.dialog}
+      {submit.dialog}
+    </>
+  );
+}
+
+export function InvoiceReviewWithDecisions({ invoiceId, initialLineId, api, decisionApi, openRecord, pollIntervalMs, theme, openCorrectionWizard }: InvoiceReviewWithDecisionsProps) {
+  // The plain sentence of a refused "Submit corrected invoice" (shown with the page's banners, not in the command bar).
   const [correctionNotice, setCorrectionNotice] = React.useState<string | null>(null);
 
   const paneTabs = React.useMemo<PaneTabSlot[]>(
@@ -63,6 +105,7 @@ export function InvoiceReviewWithDecisions({ invoiceId, initialLineId, api, deci
         api={api}
         openRecord={openRecord}
         pollIntervalMs={pollIntervalMs}
+        theme={theme}
         paneTabs={paneTabs}
         headerExtras={ctx => <AwaitingApprovers review={ctx.review} />}
         banners={ctx => (
@@ -82,21 +125,14 @@ export function InvoiceReviewWithDecisions({ invoiceId, initialLineId, api, deci
             )}
           </>
         )}
-        invoiceActions={ctx => (
-          <>
-            <DecideInvoiceAction review={ctx.review} canWrite={ctx.canWrite} reload={ctx.reload} />
-            {openCorrectionWizard && (
-              <SubmitCorrectedInvoiceAction
-                review={ctx.review}
-                canWrite={ctx.canWrite}
-                invoiceId={invoiceId}
-                api={decisionApi}
-                openCorrectionWizard={openCorrectionWizard}
-                reload={ctx.reload}
-                onNotice={setCorrectionNotice}
-              />
-            )}
-          </>
+        commandBar={ctx => (
+          <DecisionCommandBar
+            ctx={ctx}
+            invoiceId={invoiceId}
+            decisionApi={decisionApi}
+            openCorrectionWizard={openCorrectionWizard}
+            onNotice={setCorrectionNotice}
+          />
         )}
       />
     </ApprovalProvider>
