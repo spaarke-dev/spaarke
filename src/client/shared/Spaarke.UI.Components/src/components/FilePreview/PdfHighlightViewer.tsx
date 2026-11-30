@@ -31,10 +31,28 @@
  */
 
 import * as React from 'react';
-import { Button, Caption1, FluentProvider, Spinner, Text, makeStyles, mergeClasses, tokens, webLightTheme } from '@fluentui/react-components';
+import {
+  Button,
+  Caption1,
+  FluentProvider,
+  Spinner,
+  Text,
+  makeStyles,
+  mergeClasses,
+  tokens,
+  webLightTheme,
+} from '@fluentui/react-components';
 import { DocumentPdf16Regular } from '@fluentui/react-icons';
 import { loadPdfJs, type IPdfJsDocument, type IPdfJsLoadingTask } from '../../utils/pdfJsLoader';
-import { boxToCss, clampBox, computeScrollTop, isValidPage, pagesToRender, type IPdfNormalisedBox } from './pdfHighlightGeometry';
+import {
+  boxToCss,
+  clampBox,
+  computeScrollTop,
+  isValidPage,
+  pagesToRender,
+  type IPdfNormalisedBox,
+} from './pdfHighlightGeometry';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -129,6 +147,8 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
+    // ADR-051: the canonical thin scrollbar on the one scroller.
+    ...thinScrollbarStyle,
     padding: tokens.spacingHorizontalM,
     backgroundColor: tokens.colorNeutralBackground4,
     display: 'flex',
@@ -218,7 +238,11 @@ function isRenderCancelled(e: unknown): boolean {
 
 function prefersReducedMotion(): boolean {
   try {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
   } catch {
     // matchMedia can throw in unusual embeds; animating is the safe default.
     return false;
@@ -252,7 +276,16 @@ interface IPdfPageProps {
   onAspect: (pageNumber: number, aspect: number) => void;
 }
 
-const PdfPage: React.FC<IPdfPageProps> = ({ doc, pageNumber, aspect, render, maxPageWidth, highlight, registerElement, onAspect }) => {
+const PdfPage: React.FC<IPdfPageProps> = ({
+  doc,
+  pageNumber,
+  aspect,
+  render,
+  maxPageWidth,
+  highlight,
+  registerElement,
+  onAspect,
+}) => {
   const styles = useStyles();
   const elRef = React.useRef<HTMLDivElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
@@ -482,13 +515,20 @@ export const PdfHighlightViewer: React.FC<IPdfHighlightViewerProps> = ({
   const highlightPage = activeHighlight ? activeHighlight.page : null;
 
   const renderWindow = React.useMemo(() => {
-    if (!canObserve) return new Set(pagesToRender(Array.from({ length: pageCount }, (_, i) => i + 1), pageCount, 0));
+    if (!canObserve)
+      return new Set(
+        pagesToRender(
+          Array.from({ length: pageCount }, (_, i) => i + 1),
+          pageCount,
+          0
+        )
+      );
     const seeds = highlightPage ? [...visible, highlightPage] : visible;
     return new Set(pagesToRender(seeds, pageCount, RENDER_NEIGHBOURS));
   }, [visible, highlightPage, pageCount, canObserve]);
 
   // ---- Scroll to the highlighted row --------------------------------------
-  const targetY = activeHighlight ? activeHighlight.row?.y ?? activeHighlight.field?.y ?? 0 : null;
+  const targetY = activeHighlight ? (activeHighlight.row?.y ?? activeHighlight.field?.y ?? 0) : null;
   const knownAspect = highlightPage ? aspects[highlightPage] : undefined;
   React.useEffect(() => {
     const scroller = scrollerRef.current;
@@ -530,9 +570,7 @@ export const PdfHighlightViewer: React.FC<IPdfHighlightViewerProps> = ({
           <Text size={200} className={styles.subtle}>
             Unable to load the document. The file may be unsupported or temporarily unavailable.
           </Text>
-          {errorMessage && (
-            <Caption1 className={styles.subtle}>{errorMessage}</Caption1>
-          )}
+          {errorMessage && <Caption1 className={styles.subtle}>{errorMessage}</Caption1>}
           <Button appearance="primary" onClick={handleRetry}>
             Retry
           </Button>
@@ -552,7 +590,12 @@ export const PdfHighlightViewer: React.FC<IPdfHighlightViewerProps> = ({
       // Nested light provider: pages stay light in dark mode. Inline transparent background, never a className (F-10).
       <FluentProvider
         theme={webLightTheme}
-        style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, backgroundColor: 'transparent' }}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: tokens.spacingVerticalM,
+          backgroundColor: 'transparent',
+        }}
       >
         {pages.map(p => (
           <PdfPage
@@ -573,7 +616,9 @@ export const PdfHighlightViewer: React.FC<IPdfHighlightViewerProps> = ({
 
   let meta = '';
   if (status === 'ready') {
-    meta = activeHighlight ? `Page ${activeHighlight.page} of ${pageCount}` : `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}`;
+    meta = activeHighlight
+      ? `Page ${activeHighlight.page} of ${pageCount}`
+      : `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}`;
   }
 
   return (
