@@ -3055,6 +3055,30 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 **Estimated effort**: half a day to measure; fix unknown. **Blockers**: none. **Related**: 161 (pipeline timings), task 132 notifications.
 
+**Measured 2026-11-30** (App Insights `spe-insights-dev-67e2xz`, the owner's test submission 67ca0eca, INV-12345.1, 42 lines, 29 Nov 15:39Z):
+
+| Stage | Time | Note |
+|---|---|---|
+| Submit (POST, 202) | 1.7 s | 15:39:36.6 |
+| Queue wait | ~0 s | job started 15:39:38.35 |
+| Setup before extraction | ~7 s | to the first Content Understanding poll at 15:39:45 |
+| Content Understanding | ~36 s | 15:39:45 → 15:40:21; polls every 2 s until 15:39:59, then the service's `Retry-After` made the client wait ~22 s (`ContentUnderstandingClient.PollAsync` honours it, capped at 30 s) |
+| Mapping, code set, routing | ~7 s | 15:40:21 → 15:40:28 |
+| Line coding (`invoice-line-code`, gpt-4o-mini) | ~10 s | 2 chunks of up to 25 lines, run one after the other: 6.3 s + 3.4 s |
+| Evaluation and commit | < 1 s | "steps 1-5" at 15:40:38.97 |
+| After-commit steps | ~9 s | Signals, Decision Record, index enqueue, approvers, notification; terminal status written LAST (D-130 a) |
+| **Total, submit → terminal** | **~72 s** | job 69.9 s |
+
+The wizard polled every 2 s for 20 s, then at 15:40:34 and 15:40:49 (the browser throttled its timer, most likely because the page was in the background); it showed the result at 15:40:49, 1 s after completion. Other dev runs since 23 Nov: 18 s, 27 s, 37 s, 66 s (job time). The owner's "about 2 minutes" likely includes the upload before Submit.
+
+Options (owner's choice): (a) let the user close the wizard once the submission is Received ("Processing — you'll be notified"); the biggest win, independent of speed. (b) Code the chunks in parallel (~3 s here, more on long invoices). (c) Cap the service's `Retry-After` lower while polling (up to ~20 s here; risks throttling). (d) Move work out of the after-commit steps (~9 s), which conflicts with D-130 a's "terminal last" rule.
+
+**Fix, 2026-11-30 (owner chose a, "Close early + notify")**: client only. `InvoiceSubmissionWizard` takes `processingNote` and `processingCloseLabel`; while the status is not final the button reads the processing label and the outcome shows the note (`InvoiceResultCloseButton`, `InvoiceSubmissionOutcome`). The internal Create Invoice wizard passes "You can close this now… you'll get a notification in the app (the bell)…" and **Close**; the firm portal keeps its defaults. The bell is task 095b's `SubmissionOutcomeNotifier`, which already fires on every final status. Independent review (Sonnet): no fix-now finding. Known limits, accepted:
+- K1: a linked submission whose after-commit steps keep failing, or whose commit is refused to the last delivery, stays Processing with an admin-attention note and no bell (`InvoiceSubmissionProcessingJobHandler` `LeaveLinkedSubmissionAsync` and the final transient path). Before the fix the screen showed Processing forever in the same case; now the user who closed hears nothing. Rare; the admin note is the recovery path.
+- K2: no bell when `sprk_createdbyperson` is empty (the caller's sign-in maps to no single enabled Dataverse user) or the bell write fails (Warning log).
+- K3: whether the bell is visible in the Spaarke Console host is checked by the owner (checklist AE).
+- K5: the from-email submit (`SubmitInvoiceFromEmail.tsx`) renders the outcome directly and keeps the default caption; correct, just worded differently.
+
 ---
 
 ### DEF-074 — Invoice Review: command bar and record header like a standard record, the shared grid, one indicator column
