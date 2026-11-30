@@ -54,6 +54,10 @@ module.exports = {
     // and React-19 hooks throw "Cannot read properties of null (reading 'useState')".
     '^react$': '<rootDir>/node_modules/react',
     '^react-dom$': '<rootDir>/node_modules/react-dom',
+    // `^react$` does not cover the JSX runtime that compiled .tsx imports. Without this, a shared
+    // component's `react/jsx-runtime` resolves from the shared lib, which has no node_modules in CI.
+    '^react/jsx-runtime$': '<rootDir>/node_modules/react/jsx-runtime',
+    '^react/jsx-dev-runtime$': '<rootDir>/node_modules/react/jsx-dev-runtime',
   },
   transform: {
     '^.+\\.tsx?$': [

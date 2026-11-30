@@ -317,7 +317,15 @@ public static class FileAccessEndpoints
                     "resolve-email-identity reached its handler without a filter-resolved identity.");
             }
 
-            return TypedResults.Ok(await BuildIdentityResponseAsync(identity, dataverse, callerAccessProbe, context, logger, ct));
+            var response = await BuildIdentityResponseAsync(identity, dataverse, callerAccessProbe, context, logger, ct);
+
+            // Task 141 (the .eml's children) and task 143 (the email's standalone attachment documents): each checked for the
+            // caller before it is named (ADR-008 A1), in the filter's one implementation, which the not_saved answer shares.
+            var keys = Sprk.Bff.Api.Services.Documents.DocumentUrlIdentityResolution.ParseEmailKeys(
+                request?.InternetMessageId, request?.ExchangeItemId);
+            var savedAttachments = await DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(
+                identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct);
+            return TypedResults.Ok(response with { SavedAttachmentNames = savedAttachments?.Names, SavedAttachmentCounts = savedAttachments?.Counts });
         }
 
         /// <summary>

@@ -347,9 +347,10 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.Archive)
             .WithName("ArchiveCommunication")
-            .WithDescription("Archive an existing communication to SharePoint on demand (.eml Document + a Document per attachment). Idempotent — a communication already archived returns AlreadyArchived without duplicating. The caller must see the communication (404 otherwise), hold AppendTo on it and the Create privilege on sprk_document (403 otherwise).")
+            .WithDescription("Archive an existing communication to SharePoint on demand (.eml Document + a Document per attachment). Idempotent — a communication already archived returns AlreadyArchived without duplicating; while another archive of it is in progress (the post-send job), 409 archive_in_progress. The caller must see the communication (404 otherwise), hold AppendTo on it and the Create privilege on sprk_document (403 otherwise).")
             .Produces<ArchiveCommunicationResult>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
+            .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
             .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError);
 
         group.MapPost("/{id:guid}/suggest-associations", SuggestAssociationsAsync)
@@ -446,7 +447,7 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.ProposalCreateTaskApply)
             .WithName("ApplyCommunicationCreateTaskProposal")
-            .WithDescription("Job C apply (FR-D5): create the sprk_event (type=task) a confirmed create-task proposal describes via IActionSeam.CreateTaskAsync, PATCH the human-supplied FR-E5 fields under the confirming user's MSCRMCallerID impersonation, and write one append-only Applied audit row. The caller must see the proposal's communication (otherwise — and for a missing bearer token or an unresolved caller — the same 404 PROPOSAL_NOT_FOUND an unknown proposal gets), and hold AppendTo on its target record, the Create privilege on sprk_event and, when assignedTo names someone else, the Assign privilege on sprk_event (403 otherwise). Non-create-task/unverifiable-citation (422), already-resolved (409), or failed create/patch (422) are refused.")
+            .WithDescription("Job C apply (FR-D5): create the sprk_event (type=task) a confirmed create-task proposal describes via IActionSeam.CreateTaskAsync, PATCH the human-supplied FR-E5 fields under the confirming user's MSCRMCallerID impersonation, and write one append-only Applied audit row. The caller must see the proposal's communication (otherwise — and for a missing bearer token or an unresolved caller — the same 404 PROPOSAL_NOT_FOUND an unknown proposal gets), and hold Read and AppendTo on its target record, the Create privilege on sprk_event and, when assignedTo names someone else, the Assign privilege on sprk_event (403 otherwise). Non-create-task/unverifiable-citation (422), already-resolved (409), or failed create/patch (422) are refused.")
             .Produces<ApplyCreateTaskResult>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
@@ -467,7 +468,7 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.CreateAdHocTask)
             .WithName("CreateCommunicationAdHocTask")
-            .WithDescription("Job C ad-hoc create (FR-E5 \"+ New task\"): create a reviewer-authored sprk_event (type=task) regarding the confirmed record via IActionSeam.CreateTaskAsync, PATCH the FR-E5 fields under the confirming user's MSCRMCallerID impersonation, and write one append-only Applied audit row — the SAME create-task path as an applied proposal, minus the proposal/citation. The caller must see the communication (otherwise — and for a missing bearer token or an unresolved caller — the same 404 COMMUNICATION_NOT_FOUND an unknown id gets), and hold AppendTo on the regarding record, the Create privilege on sprk_event and, when assignedTo names someone else, the Assign privilege on sprk_event (403 otherwise, also for a regarding type outside the live-verified catalogue). Blank subject / missing regarding (422), or failed create/patch (422) are refused.")
+            .WithDescription("Job C ad-hoc create (FR-E5 \"+ New task\"): create a reviewer-authored sprk_event (type=task) regarding the confirmed record via IActionSeam.CreateTaskAsync, PATCH the FR-E5 fields under the confirming user's MSCRMCallerID impersonation, and write one append-only Applied audit row — the SAME create-task path as an applied proposal, minus the proposal/citation. The caller must see the communication (otherwise — and for a missing bearer token or an unresolved caller — the same 404 COMMUNICATION_NOT_FOUND an unknown id gets), and hold Read and AppendTo on the regarding record, the Create privilege on sprk_event and, when assignedTo names someone else, the Assign privilege on sprk_event (403 otherwise, also for a regarding type outside the live-verified catalogue). Blank subject / missing regarding (422), or failed create/patch (422) are refused.")
             .Accepts<CreateAdHocTaskRequest>("application/json")
             .Produces<CreateAdHocTaskResult>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
@@ -887,7 +888,9 @@ public static class CommunicationEndpoints
     {
         // Task 146 c1-r1 (owner round 13 item 9): the caller asked for the archive documents the application creates.
         var result = await communicationService.ArchiveExistingAsync(
-            id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User));
+            id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User),
+            // ISS-010 part E (Q3): the request holds the archive lock; another archive of the same email in flight is a 409 archive_in_progress.
+            archiveLockOwner: httpContext.TraceIdentifier);
         return TypedResults.Ok(result);
     }
 

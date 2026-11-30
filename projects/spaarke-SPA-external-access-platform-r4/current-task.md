@@ -1,31 +1,41 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-25 ~01:45Z (task 038: deploys done, E2E mostly passed, fixing grid sort defect)
+> **Last Updated**: 2026-11-29 (task 058 done; nothing committed yet)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active** | **Task 038** (P3 dev deploy + E2E), STANDARD rigor, prescriptive. Steps 0-5 done. Step 6 (E2E) mostly done. Record: `notes/task-038-deploy-record.md`. |
-| **Live on dev** | SPA `3067fb3bdc` (run 45506591396; owner go "Yes, deploy 3067fb3bdc"; rollback `9d08576e63`). BFF `3067fb3bdc` (uac-r2, live 00:09:50Z 2026-11-25, GATE PASS). |
-| **E2E results** | uac-r2's (a)-(c) all PASS; uac-r2 confirmed (b) after the 01:22Z probe; its missing App Insights rows are #2158. FR-18, FR-19 (widths, sort persisted, Clear all), FR-20 (money sort, export text), FR-22 threads, dark theme: PASS. **Not run:** View Only (the test account has no View Only grant), FR-21 "Show new messages" (needs a message posted from a second session; that sends a message, so it needs the owner's OK). |
-| **Owner go (2026-11-25)** | "Yes fix here": fix the grid sort defect before closing 038. |
-| **In progress** | Sort fix in shared DataGrid. A normal click on a column name opens the column menu (`HeaderCellContent` stops the click), and the menu's "A to Z"/"Z to A" were no-ops, so sort was reachable only from the header-cell edge. Pre-existing since `c1c428e92b` (2026-06-05). |
-| **Committed** | Sort fix `55801fbfbb` on the work branch: DataGrid holds the sort and always hands Fluent a controlled `sortState`; the menu sorts only when `enableSorting`; HeaderCellContent stops Enter (keydown) / Space (keyup) on the menu trigger (review finding: keyboard re-sorted). `__tests__/DataGrid.headerMenuSort.test.tsx` 5 tests. DataGrid folder 304/304, SPA grid tests 95/95, tsc clean in both. |
-| **Next action** | Merge origin/master, push, open the PR from the work branch (regression note); merge only on the owner's go. Then a SPA redeploy (owner go per SHA, uac-r2 told) and re-test the menu sort in Chrome (tab 1800355809 in the MCP group). Then close 038: TASK-INDEX ✅, POML completed, drift check, `task-038-notes.md`, defer View Only + FR-21 if the owner says so, portfolio sync (Tasks Completed → 31). |
-| **Other observations (tell the owner, not yet filed)** | Excel export follows the loaded order, not the on-screen sort. |
-| **ebilling-r1** | PR #3084 (SPA invoice-result links, `recordAccess.ts` export) waits on the owner's merge go; no conflict; ebilling will tell us when it merges. It ships only with a later SPA deploy. |
+| **Active** | None. Task 058 (P4 deploy + E2E) is done (2026-11-29): TASK-INDEX ✅, POML completed, drift check clean. Evidence `notes/task-058-e2e-record.md`, notes `notes/task-058-notes.md`. |
+| **Branch** | `work/spaarke-SPA-external-access-platform-r4-058`, cut from master on 2026-11-30 (the `-048` branch's PR #3333 merged 2026-11-28). It carries the 058 notes; the owner approved the commit and PR on 2026-11-30. |
+| **Next action** | Owner decision: fix D-49 #3370 and D-50 #3371 in R4 before 090. Then 080, 090. 016 stays wip. |
 
-## Owner questions open (older)
-- Track the residual export-hardening gaps privately (chat only, never in the repo)?
-- Should a docx preview be filed as an Idea?
-- Show "The client is reviewing this invoice." beyond the Information field?
-- Add a `useHostRowSource` row to `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
+## Task 058 result
+- Pass on dev: FR-24 partner and ungranted workforce, FR-30 (D-47 #3315 confirmed live, owner uac-r2), FR-31 (0 acme faults in 13+ h), FR-32 layout and real record sections at 375px.
+- Covered by tests (owner choice "Record rest as tests", no such accounts on dev): FR-24 granted (no workforce grants exist on dev), FR-25, FR-26, FR-27, FR-28 (503 and not-invited).
+- Deferred to the owner: Teams dark theme, high-contrast and the Teams mobile client.
+- Filed: D-49 #3370 (section open buttons 36–40px at phone width), D-50 #3371 (focus lost after a More actions dialog closes; `createAction.tsx` `currentFocusTarget`).
+
+## Live on dev
+- BFF `5d7286a9bb` (uac-r2 LIVE 2026-11-29; GATE PASS for the 30 minutes from 03:53Z, 0 5xx; rollback `5fb5cfb389`). Intake (another session) is applying two app settings next, with one restart. Carries every P4 squash. One transient CORS failure on `/notifications` right after LIVE; the next load was clean (uac-r2 told).
+- SPA `b5caaae5c3` (run 46281195427; rollback tag `external-spa-dev-c438119bca`). Dispatch from tag `external-spa-dev-<sha>`; check the run's headSha.
+- Teams package 1.2.0 (unchanged since R3).
+
+## Next tasks
+- D-49/D-50 fix (if the owner says go), then 080, 090. 016 stays wip.
+- Board: Tasks Completed was 40/46 before 058 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`); sync after the commit.
+
+## Owner questions open
+- Fix D-49 and D-50 in R4 before 090?
+- Track the raw filing-reference footer seen in an older PRJ-000046 system email?
+- Track the residual export-hardening gaps privately?
+- Docx preview as an Idea?
+- "The client is reviewing this invoice." beyond the Information field?
+- `useHostRowSource` row in `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
 
 ## Filed
-- D-24 #2939 … D-30 #2975; D-31 #3008; D-32 #3009; D-33 #3010 closed.
-- D-34 #3045 done (PR #3055); D-35 #3046 (unlabelled currency = USD); D-36 #3050 (MDA grids don't read OData label annotations).
+- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331; D-49 #3370; D-50 #3371.
 
-## Merge trap (seen 2026-11-22)
-When merging master after a squash of our own work, watch for a line that one task changed and a later task changed back: it looks unchanged from the merge base, so git takes master's text. For files where `origin/master` equals the pre-squash branch tip, restore `HEAD^1`'s copy.
+## Merge trap
+Master holds older squashes of this project's notes. On a master merge, keep the branch's `projects/spaarke-SPA-external-access-platform-r4/**` (`git checkout --ours`), after checking that the squash is master's only commit to those files.

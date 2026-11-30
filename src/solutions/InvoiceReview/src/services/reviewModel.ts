@@ -6,9 +6,10 @@
  * PDF, which line is next to decide, and the per-line amounts a suggestion asks the server to apply.
  */
 
-import type { MetricCardConfig, IPdfHighlight, IPdfNormalisedBox, StatusBadgeTone } from '@spaarke/ui-components';
+import type { ChipDescriptor, ChipState, MetricCardConfig, IPdfHighlight, IPdfNormalisedBox, StatusBadgeTone } from '@spaarke/ui-components';
 import type {
   AddLineRequest,
+  AssignFirmResponse,
   InvoiceReview,
   ReviewFinding,
   ReviewHeader,
@@ -26,7 +27,21 @@ import type {
  * has no firm, is held for one, or its billing rules are being checked again after the firm was set. The server refuses them (409) in that state.
  */
 export const FIRM_FIRST_WORDS =
-  'This invoice needs its firm first (or its billing rules are being checked again after the firm was set). Add the firm, then decide.';
+  'This invoice needs its firm first (or its billing rules are being checked again after the firm was set). If it has no firm, set the firm in the invoice header above, then decide.';
+
+/** Task 095d-3: what Set firm does, shown under the Billing firm field before it is pressed (the server gives the firm's next tracking number and re-runs the rules). */
+export const SET_FIRM_EFFECT_WORDS =
+  "Setting the firm gives this invoice the firm's next tracking number and checks its billing rules again.";
+
+/**
+ * Task 095d-3: the success sentence of Set firm, from the server's answer only. The tracking-number clause is left out when the server sent
+ * none; a re-run still `pending` adds that the page unlocks when it finishes (the page's own firm-gate poll does that, ISS-014).
+ */
+export function setFirmSuccessWords(r: Pick<AssignFirmResponse, 'trackingNumber' | 'rulesRerun'>): string {
+  const number = r.trackingNumber ? ` The tracking number is now ${r.trackingNumber}.` : '';
+  const rerun = r.rulesRerun === 'pending' ? ' Billing rules are being checked again; the page unlocks when that finishes.' : '';
+  return `Firm set.${number}${rerun}`;
+}
 
 export const DECIDED_STATUSES: ReadonlySet<string> = new Set(['Accepted', 'Reduced', 'Disallowed']);
 
@@ -202,6 +217,45 @@ export function lowConfidenceFields(line: ReviewLine): string[] {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// The indicator column (DEF-074, #3367): one cell that says which marks a line carries
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type LineIndicatorKind = 'lowConfidence' | 'notOnRoster' | 'aiObservation' | 'reviewerAdded';
+
+export interface LineIndicator {
+  kind: LineIndicatorKind;
+  /** The tooltip, which is also the accessible name of the one mark. */
+  text: string;
+  /** How the icon is coloured: a warning, the AI brand colour, or a plain informative mark. */
+  tone: 'warning' | 'brand' | 'informative';
+}
+
+/** The words of the roster mark (also the By rule label's sentence of the same check). */
+export const NOT_ON_ROSTER_TEXT = "Timekeeper not on the firm's roster";
+export const AI_OBSERVATION_TEXT = 'AI observation on the narrative';
+
+/**
+ * The marks a line carries, in priority order (the first is the one the cell draws when there are several): low-confidence values, a
+ * timekeeper that is not on the roster, an AI observation, a line a reviewer added. The per-value detail stays in the line pane.
+ */
+export function lineIndicators(line: ReviewLine): LineIndicator[] {
+  const marks: LineIndicator[] = [];
+  const low = lowConfidenceFields(line);
+  if (low.length > 0) {
+    marks.push({ kind: 'lowConfidence', text: `Low confidence, compare with the invoice: ${low.map(fieldLabel).join(', ')}`, tone: 'warning' });
+  }
+  if (!line.timekeeper && line.type === 'Fee') marks.push({ kind: 'notOnRoster', text: NOT_ON_ROSTER_TEXT, tone: 'warning' });
+  if (hasAiObservation(line)) marks.push({ kind: 'aiObservation', text: AI_OBSERVATION_TEXT, tone: 'brand' });
+  if (line.reviewerAdded) marks.push({ kind: 'reviewerAdded', text: REVIEWER_ADDED_MEANING, tone: 'informative' });
+  return marks;
+}
+
+/** The first low-confidence value of a line (the one a click on the indicator boxes on the PDF), or null. */
+export function firstLowConfidenceField(line: ReviewLine): string | null {
+  return lowConfidenceFields(line)[0] ?? null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // By rule (prototype answer 4): grouped by rule, most severe first, then count
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -354,6 +408,127 @@ export function lineSuggestion(line: ReviewLine): { kind: 'Reduce' | 'Disallow';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Column sort and filter (DEF-074, #3367): the lines grid's header menus (the shared HeaderCellContent) drive these
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type LineSortColumn = 'status' | 'date' | 'timekeeper' | 'narrative' | 'hours' | 'amount' | 'findings' | 'approved';
+export type LineFilterColumn = 'date' | 'timekeeper' | 'narrative' | 'indicators' | 'findings';
+export interface LineSort {
+  column: LineSortColumn;
+  direction: 'asc' | 'desc';
+}
+
+/** What the Timekeeper cell shows: the matched or billed name, or the line type for an expense or adjustment line. */
+export function timekeeperText(line: ReviewLine): string {
+  if (isAdjustment(line)) return 'Adjustment';
+  if (line.type === 'Expense') return 'Expense';
+  return line.timekeeper?.name ?? line.timekeeperAsBilled ?? '';
+}
+
+/** A comparable value per sortable column; null sorts last in both directions. */
+const SORT_KEY: Readonly<Record<LineSortColumn, (l: ReviewLine) => string | number | null>> = {
+  status: l => lineStatusView(l).label,
+  date: l => l.date,
+  timekeeper: l => timekeeperText(l).trim() || null,
+  narrative: l => l.narrative?.trim() || null,
+  hours: l => (l.type === 'Fee' ? l.quantity : null),
+  amount: l => l.amount,
+  // Severity first, then how many findings; a line with none is the lowest.
+  findings: l => {
+    const b = findingsBadge(l);
+    return severityRank(b.severity) * 1000 + b.count;
+  },
+  approved: l => l.approvedAmount,
+};
+
+/**
+ * The lines in the order a column sort asks for. Ties (and no sort at all) keep invoice order (sequence), so the order is always stable and
+ * "Next to decide" (which reads the unsorted lines) is unaffected.
+ */
+export function sortLines(lines: readonly ReviewLine[], sort: LineSort | null): ReviewLine[] {
+  const bySequence = (a: ReviewLine, b: ReviewLine) => a.sequence - b.sequence;
+  if (!sort) return [...lines].sort(bySequence);
+  const key = SORT_KEY[sort.column];
+  const sign = sort.direction === 'asc' ? 1 : -1;
+  return [...lines].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    if (ka === null || kb === null) return ka === kb ? bySequence(a, b) : ka === null ? 1 : -1;
+    const c = typeof ka === 'string' || typeof kb === 'string' ? String(ka).localeCompare(String(kb), 'en', { sensitivity: 'base', numeric: true }) : ka - kb;
+    return c !== 0 ? c * sign : bySequence(a, b);
+  });
+}
+
+/** The Indicators filter's options: the values the header menu stores, and the mark each one means. */
+export const INDICATOR_FILTER_OPTIONS: ReadonlyArray<{ value: number; label: string; kind: LineIndicatorKind }> = [
+  { value: 1, label: 'Low confidence', kind: 'lowConfidence' },
+  { value: 2, label: 'Not on roster', kind: 'notOnRoster' },
+  { value: 3, label: 'AI observation', kind: 'aiObservation' },
+  { value: 4, label: 'Added by reviewer', kind: 'reviewerAdded' },
+];
+
+/** The Findings filter's options: the highest severity the Findings cell shows, or none. */
+export const FINDINGS_FILTER_OPTIONS: ReadonlyArray<{ value: number; label: string; severity: Severity | null }> = [
+  { value: 1, label: 'Critical', severity: 'Critical' },
+  { value: 2, label: 'Warning', severity: 'Warning' },
+  { value: 3, label: 'Info', severity: 'Info' },
+  { value: 4, label: 'None', severity: null },
+];
+
+/** The header menu descriptor of each filterable column (what the shared HeaderCellContent draws its "Filter by" form from). */
+export const LINE_FILTER_DESCRIPTORS: Readonly<Record<LineFilterColumn, ChipDescriptor>> = {
+  date: { kind: 'daterange', attribute: 'date', label: 'Date' },
+  timekeeper: { kind: 'text', attribute: 'timekeeper', label: 'Timekeeper' },
+  narrative: { kind: 'text', attribute: 'narrative', label: 'Narrative' },
+  indicators: { kind: 'optionset', attribute: 'indicators', label: 'Indicators', options: INDICATOR_FILTER_OPTIONS.map(({ value, label }) => ({ value, label })) },
+  findings: { kind: 'optionset', attribute: 'findings', label: 'Findings', options: FINDINGS_FILTER_OPTIONS.map(({ value, label }) => ({ value, label })) },
+};
+
+const chosenNumbers = (values: ReadonlyArray<string | number>): Set<number> =>
+  new Set(values.map(v => (typeof v === 'number' ? v : Number.parseInt(String(v), 10))).filter(n => !Number.isNaN(n)));
+
+/** True when the line passes every column filter in `state` (a column with no filter passes everything; the filters combine with AND). */
+export function matchesColumnFilters(line: ReviewLine, state: ChipState): boolean {
+  const date = state.date;
+  if (date?.kind === 'daterange' && (date.from || date.to)) {
+    const day = line.date?.slice(0, 10);
+    if (!day) return false;
+    if (date.from && day < date.from.slice(0, 10)) return false;
+    if (date.to && day > date.to.slice(0, 10)) return false;
+  }
+  for (const column of ['timekeeper', 'narrative'] as const) {
+    const f = state[column];
+    if (f?.kind !== 'text' || f.value.trim() === '') continue;
+    const needle = f.value.trim().toLowerCase();
+    const hay = (column === 'timekeeper' ? timekeeperText(line) : (line.narrative ?? '')).toLowerCase();
+    const hit = f.op === 'equals' ? hay === needle : f.op === 'begins' ? hay.startsWith(needle) : hay.includes(needle);
+    if (!hit) return false;
+  }
+  const indicators = state.indicators;
+  if (indicators?.kind === 'optionset' && indicators.values.length > 0) {
+    const chosen = chosenNumbers(indicators.values);
+    const has = new Set(lineIndicators(line).map(i => i.kind));
+    if (!INDICATOR_FILTER_OPTIONS.some(o => chosen.has(o.value) && has.has(o.kind))) return false;
+  }
+  const findings = state.findings;
+  if (findings?.kind === 'optionset' && findings.values.length > 0) {
+    const chosen = chosenNumbers(findings.values);
+    const severity = findingsBadge(line).severity;
+    if (!FINDINGS_FILTER_OPTIONS.some(o => chosen.has(o.value) && o.severity === severity)) return false;
+  }
+  return true;
+}
+
+export function applyColumnFilters(lines: readonly ReviewLine[], state: ChipState): ReviewLine[] {
+  return lines.filter(l => matchesColumnFilters(l, state));
+}
+
+/** True when any column filter is set. */
+export function hasColumnFilters(state: ChipState): boolean {
+  return Object.values(state).some(v => v !== undefined);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Selection: next line to decide
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -478,8 +653,7 @@ export function canAddLine(review: Pick<InvoiceReview, 'flags' | 'header'>, refu
   return reviewAccess(review, refusedWith403).canWrite;
 }
 
-/** The label of the reviewer-added mark in the lines grid (C4) and what it means. */
-export const REVIEWER_ADDED_LABEL = 'Added';
+/** What the reviewer-added mark in the lines grid's indicator column means (C4; DEF-074 D3 moved it there from the Status cell). */
 export const REVIEWER_ADDED_MEANING = 'Added by a reviewer. The firm did not bill this line.';
 
 // ─────────────────────────────────────────────────────────────────────────────

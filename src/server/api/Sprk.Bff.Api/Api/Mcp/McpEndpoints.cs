@@ -17,7 +17,9 @@ namespace Sprk.Bff.Api.Api.Mcp;
 /// <para><b>Chain, outermost first.</b> <c>.RequireAuthorization()</c> on the default workforce scheme (ADR-028); then
 /// <see cref="McpConnectorTokenFilter"/>, which refuses with 401 every token that is not an ADR-028 A10 caller (CIAM, A9 home
 /// directory, Copilot audience, app-only) before the transport runs (per-tool <c>[Authorize]</c> policies are checked inside the
-/// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); the <c>mcp</c> rate-limit policy per caller (ADR-016); a 256 KiB request-body limit (ADR-001;
+/// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); then <see cref="McpOriginCheckFilter"/>
+/// (ISS-007: Host/Origin validation per the MCP transport rules; <c>Mcp:OriginCheck:Mode</c> LogOnly or Enforce; after auth, so an
+/// unauthenticated caller still gets 401); the <c>mcp</c> rate-limit policy per caller (ADR-016); a 256 KiB request-body limit (ADR-001;
 /// a Decision review is a few KB); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
 /// itself, and the route does not rely on that); then <see cref="McpEnabledFilter"/> (ADR-032 kill switch, after authorization: a
 /// switched-off server still answers an anonymous caller 401).</para>
@@ -53,11 +55,18 @@ public static class McpEndpoints
             app.Services.GetRequiredService<IOptions<McpOptions>>().Value.Enabled,
             DecisionsWidgetResource.IsEmbedded);
 
+        // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
+        McpOriginCheckFilter.WarnIfMisconfigured(
+            app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(McpEndpoints).FullName!),
+            app.Configuration,
+            app.Services.GetRequiredService<IOptions<McpOptions>>().Value.Enabled);
+
         // The policy name is a literal on purpose: the health-probe policy guard (RouteAuthorizationGuardTests) reads only string literals.
         // Keep it equal to RateLimitingModule.McpPolicyName.
         app.MapMcp(LegalOperationsRoute)
             .RequireAuthorization()
             .RequireMcpConnectorToken()
+            .RequireMcpOriginCheck()
             .RequireRateLimiting("mcp")
             .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBodyBytes))
             .WithMetadata(new McpAreaMetadata(LegalOperationsArea))

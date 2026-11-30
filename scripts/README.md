@@ -229,7 +229,7 @@ is always refused). AI seed data, chart definitions, SPE upload, AI Search index
 
 **Data Sources:**
 - `scripts/demo-data/demo-records.json` — the dataset (`datasetVersion` 2.0.0)
-- `scripts/demo-data/sample-documents/` — 8 sample files (not uploaded yet; document rows are metadata only)
+- `scripts/demo-data/documents/` — the 18 documents' content (Markdown); `-Files` uploads them as .docx through the stamp BFF
 
 ---
 

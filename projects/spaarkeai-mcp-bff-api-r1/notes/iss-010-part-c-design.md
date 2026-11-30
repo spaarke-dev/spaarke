@@ -207,6 +207,16 @@ No package or DI registration is added.
   - Every other executor is SUSPENDED during its ExecuteAsync. That covers, for example, revise-budget's caller PATCH of `sprk_budget.sprk_totalbudget` at :490 and mark-complete/reschedule's caller cores at :833/:871/:875. Their writes therefore never meet a window-served answer, and the window clears after the step.
 - **Not traced by the audit,** covered by the design instead: the DecisionRouteCores/ChildRecordEndpoints internals and CoreAncestorRestamper. These run inside step 1's own execute: after the create for a child create (A3), or while suspended for the others.
 
+## A4: ADR record: ADR-003/ADR-009 Path C (comply)
+
+**Resolution path: C (comply). No owner tension; nothing to amend.**
+
+- **The rule.** ADR-003 allows caching UAC snapshots **per request only** ("cache UAC snapshots per-request only"); ADR-009 sets the same limit on cached authorization data.
+- **What the access window is.** A per-request snapshot of Dataverse's UAC data (`RetrievePrincipalAccess` masks, privilege sets, the `sprk_recordtype_refs` catalog), open only for one decision commit on one `HttpContext`. It is not shared across requests, callers or processes, and nothing is written to Redis or any other shared store.
+- **Every allow and deny is computed fresh from the snapshot.** The window stores Dataverse's own answers, not decisions. Each caller still runs its own rule over the stored answer. A fault, an unknown (null) answer or a non-success response is never stored, so none of them can become an allow.
+- **The record-access part is cleared after every executor step** (Done, Refused, Failed or thrown), so no step reads an answer that predates an earlier step's write. The privilege and catalog part lives for the whole commit only because the commit path never edits roles, team membership or `sprk_recordtype_ref` (§4); the A2 ArchTest enforces that.
+- **Guards.** A2 (source scan: no role or team-membership edit, no `ExternalCollaboratorPlacement`, in the commit path) and A3 (the step-12 post-create services and `RecordCreationService`'s code after step 11 ask no caller-access question), each with a must-fire control.
+
 ## uac-r2 rulings after run 1 (2026-11-25)
 
 **A2 guard: option (b), tightened.** Allow-list `SecureRootInheritance.Cascade.cs` `PlatformReadableTablesAsync`, with the reason "reads: does the BFF's own user hold System Administrator / a field-security profile; no association write".

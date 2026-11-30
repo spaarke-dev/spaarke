@@ -34,7 +34,9 @@ function Get-DemoTableSpecs {
       Fields     - literal columns a dataset row may set under "fields" (anything else is a validation error).
       Dates      - columns a row may set under "dates" as a day offset ("-3d", "+14d", "-3d 14:30").
       Reference  - friendly name -> lookup column + the reference table that names the target (see Get-DemoTaxonomyTables).
-      Options    - friendly name -> picklist column (the dataset gives the LABEL; the loader reads the value from metadata).
+      Options    - friendly name -> picklist or status-reason (statuscode) column (the dataset gives the LABEL; the loader reads the
+                   value from metadata). A statuscode label resolves only to an Active-state reason: a create cannot carry an
+                   Inactive one without its statecode.
       Links      - friendly name -> lookup column + the dataset section the target row lives in.
       Required   - friendly names every row must give (Reference, Options or Links).
       Regarding  - links that file the row under a matter or project; the row then also gets the regarding stamp columns.
@@ -97,7 +99,7 @@ function Get-DemoTableSpecs {
             Fields = @('sprk_eventname', 'sprk_description', 'sprk_highpriority'); Dates = @('sprk_duedate', 'sprk_completeddate', 'sprk_plannedstart', 'sprk_plannedend')
             Reference = @{ eventTypeCode = @{ Column = 'sprk_eventtype_ref'; Table = 'sprk_eventtype_ref'; CodeColumn = 'sprk_eventtypecode' } }
             Options = @{
-                status   = @{ Column = 'sprk_eventstatus' }
+                status   = @{ Column = 'statuscode' }  # D-28 (#3246): statuscode is authoritative; only Active-state reasons resolve
                 priority = @{ Column = 'sprk_priority' }
             }
             Links = @{
@@ -235,20 +237,55 @@ function Get-DemoOptionMap {
     return $map
 }
 
+function ConvertFrom-DemoDateOffset {
+    <# The one parser of a dataset date offset ("-3d", "+14d", "14d", "-3d 14:30"): Days, HasTime, Hour, Minute. Throws on any other shape. #>
+    param([Parameter(Mandatory)][string]$Offset)
+    if ($Offset -notmatch '^(?<days>[+-]?\d{1,4})d(?: (?<h>[01]\d|2[0-3]):(?<m>[0-5]\d))?$') {
+        throw "Date offset '$Offset' is not '<n>d' or '<n>d HH:mm' (for example '-3d' or '+14d 09:30')."
+    }
+    $hasTime = [bool]$Matches['h']
+    return [pscustomobject]@{
+        Days    = [int]$Matches['days']
+        HasTime = $hasTime
+        Hour    = $(if ($hasTime) { [int]$Matches['h'] } else { 0 })
+        Minute  = $(if ($hasTime) { [int]$Matches['m'] } else { 0 })
+    }
+}
+
 function ConvertTo-DemoDateValue {
     <#
       "-3d" / "+14d" / "14d" -> 'yyyy-MM-dd'; "-3d 14:30" -> 'yyyy-MM-ddTHH:mm:00Z' (UTC). Offsets are from -Today, so a
       dataset loaded in a year still looks current. Throws on any other shape.
     #>
     param([Parameter(Mandatory)][string]$Offset, [Parameter(Mandatory)][datetime]$Today)
-    if ($Offset -notmatch '^(?<days>[+-]?\d{1,4})d(?: (?<h>[01]\d|2[0-3]):(?<m>[0-5]\d))?$') {
-        throw "Date offset '$Offset' is not '<n>d' or '<n>d HH:mm' (for example '-3d' or '+14d 09:30')."
-    }
-    $day = $Today.Date.AddDays([int]$Matches['days'])
-    if ($Matches['h']) {
-        return $day.AddHours([int]$Matches['h']).AddMinutes([int]$Matches['m']).ToString("yyyy-MM-dd'T'HH:mm:00'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    $o = ConvertFrom-DemoDateOffset -Offset $Offset
+    $day = $Today.Date.AddDays($o.Days)
+    if ($o.HasTime) {
+        return $day.AddHours($o.Hour).AddMinutes($o.Minute).ToString("yyyy-MM-dd'T'HH:mm:00'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
     }
     return $day.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function ConvertFrom-DemoDateColumnValue {
+    <#
+      A date column as Dataverse returns it: 'yyyy-MM-dd' (date-only column), 'yyyy-MM-ddTHH:mm:ssZ' (date-time column), or,
+      because Invoke-RestMethod converts ISO strings, a [datetime] / [datetimeoffset]. Returns Date (UTC day, midnight),
+      TimeOfDay (UTC) and DateOnly (true when the column came back without a time). Throws on a value it cannot read.
+    #>
+    param([Parameter(Mandatory)]$Value)
+    $ci = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($Value -is [datetimeoffset]) { $utc = $Value.UtcDateTime; return [pscustomobject]@{ Date = $utc.Date; TimeOfDay = $utc.TimeOfDay; DateOnly = $false } }
+    if ($Value -is [datetime]) {
+        # Unspecified = a date-only value some PowerShell versions convert; Local = a Z value converted to the machine's zone.
+        $utc = if ($Value.Kind -eq [System.DateTimeKind]::Local) { $Value.ToUniversalTime() } else { $Value }
+        return [pscustomobject]@{ Date = $utc.Date; TimeOfDay = $utc.TimeOfDay; DateOnly = ($Value.Kind -eq [System.DateTimeKind]::Unspecified -and $Value.TimeOfDay -eq [timespan]::Zero) }
+    }
+    $s = "$Value".Trim()
+    if ($s -match '^\d{4}-\d{2}-\d{2}$') { return [pscustomobject]@{ Date = [datetime]::ParseExact($s, 'yyyy-MM-dd', $ci); TimeOfDay = [timespan]::Zero; DateOnly = $true } }
+    $dto = [datetimeoffset]::MinValue
+    $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+    if (-not [datetimeoffset]::TryParse($s, $ci, $styles, [ref]$dto)) { throw "'$s' is not a date Dataverse would return." }
+    return [pscustomobject]@{ Date = $dto.UtcDateTime.Date; TimeOfDay = $dto.UtcDateTime.TimeOfDay; DateOnly = $false }
 }
 
 function Get-DemoRowProperty {
@@ -411,8 +448,14 @@ function Test-DemoDataset {
                 if ($et -and $et.requiresDueDate -and -not $dates.Contains('sprk_duedate')) { $errors.Add("$where : event type $($et.code) requires a due date (dates.sprk_duedate).") }
                 if ($et -and $et.requiresBaseDate) { $errors.Add("$where : event type $($et.code) requires a base date, which the loader does not write.") }
             }
+            $fileProp = $row.PSObject.Properties['file']
+            if ($fileProp) {
+                if ($spec.Section -ne 'documents') { $errors.Add("$where : 'file' belongs to documents only.") }
+                elseif ("$($fileProp.Value)" -notmatch (Get-DemoDocumentSourcePattern)) { $errors.Add("$where : file '$($fileProp.Value)' must be a Markdown file name under scripts/demo-data/documents/ (letters, digits, '.', '-', '_'; ending .md).") }
+            }
         }
     }
+    foreach ($e in @(Test-DemoPersonas -Dataset $Dataset)) { $errors.Add($e) }
     return $errors.ToArray()
 }
 
@@ -745,10 +788,14 @@ function Get-DemoTaggedFilter {
 }
 
 function Get-DemoTaggedRows {
-    <# The tagged rows of one table as @{ Id; Name } (Name = the natural key). -Get takes a Web API path and returns every row (paged). A read error throws. #>
-    param([Parameter(Mandatory)][scriptblock]$Get, [Parameter(Mandatory)][hashtable]$Spec)
-    $path = ConvertTo-DemoQuery -Set $Spec.EntitySet -Select "$($Spec.IdColumn),$($Spec.NaturalKey)" -Filter (Get-DemoTaggedFilter)
-    return @(@(& $Get $path) | ForEach-Object { [pscustomobject]@{ Id = "$($_.($Spec.IdColumn))"; Name = "$($_.($Spec.NaturalKey))" } })
+    <#
+      The tagged rows of one table as @{ Id; Name; Raw } (Name = the natural key, Raw = the row as read). -Get takes a Web API
+      path and returns every row (paged). A read error throws. -ExtraColumns are selected as well (the redate reads the date columns).
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Get, [Parameter(Mandatory)][hashtable]$Spec, [string[]]$ExtraColumns = @())
+    $select = (@($Spec.IdColumn, $Spec.NaturalKey) + @($ExtraColumns) | Select-Object -Unique) -join ','
+    $path = ConvertTo-DemoQuery -Set $Spec.EntitySet -Select $select -Filter (Get-DemoTaggedFilter)
+    return @(@(& $Get $path) | ForEach-Object { [pscustomobject]@{ Id = "$($_.($Spec.IdColumn))"; Name = "$($_.($Spec.NaturalKey))"; Raw = $_ } })
 }
 
 function Get-DemoBlockingReferences {
@@ -907,16 +954,16 @@ function Invoke-DemoResetSection {
     $keptReport = New-Object System.Collections.Generic.List[object]
     $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec)
     if ($rows.Count -eq 0) {
-        & $Say '  nothing tagged' 'Gray'
+        $null = & $Say '  nothing tagged' 'Gray'
         return [pscustomobject]@{ Counts = $counts; Kept = @() }
     }
 
     $check = Get-DemoBlockingReferences -Get $Get -Logical $Spec.Logical -Ids @($rows | ForEach-Object { $_.Id }) -Gone $Gone
     $blocking = $check.Refs
-    if (@($check.NotRetrievable).Count -gt 0) { & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
+    if (@($check.NotRetrievable).Count -gt 0) { $null = & $Say "  Not checked (the platform does not allow reading them): $(@($check.NotRetrievable) -join ', ')" 'DarkGray' }
     if ($check.Unchecked.Count -gt 0) {
-        & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
-        foreach ($u in $check.Unchecked) { & $Say "    $u" 'Yellow' }
+        $null = & $Say "  Could not check $($check.Unchecked.Count) relationship(s); keeping every row of this table (fail closed):" 'Yellow'
+        foreach ($u in $check.Unchecked) { $null = & $Say "    $u" 'Yellow' }
         $blocking = @{}
         foreach ($r in $rows) { $blocking[$r.Id.ToLowerInvariant()] = @("a relationship could not be read ($($check.Unchecked.Count) unreadable)") }
     }
@@ -924,7 +971,7 @@ function Invoke-DemoResetSection {
     foreach ($k in $plan.Kept) {
         $counts.Kept++
         $keptReport.Add([pscustomobject]@{ Section = $Spec.Section; Name = $k.Name; Reasons = @($k.Reasons) })
-        & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
+        $null = & $Say "  KEEP   '$($k.Name)': still referenced by rows this reset does not delete: $($k.Reasons -join ', ')" 'Yellow'
     }
     foreach ($row in $plan.Deletable) {
         if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Delete tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
@@ -932,9 +979,9 @@ function Invoke-DemoResetSection {
                 & $Delete $Spec $row
                 $counts.Deleted++
                 $null = $Gone.Add($row.Id.ToLowerInvariant())
-                & $Say "  DELETED '$($row.Name)'" 'Green'
+                $null = & $Say "  DELETED '$($row.Name)'" 'Green'
             }
-            catch { $counts.Errors++; & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR  '$($row.Name)': $_" 'Red' }
         }
         else {
             $counts.WouldDelete++
@@ -944,3 +991,596 @@ function Invoke-DemoResetSection {
     return [pscustomobject]@{ Counts = $counts; Kept = $keptReport.ToArray() }
 }
 
+# --- Redate (-Redate): keep the loaded dates current ---------------------------------------------------------------------
+#
+# A load writes every date as an offset from the load day ("-3d", "+14d 09:30"). A demo that sits for weeks then shows
+# deadlines in the past. -Redate moves each tagged row's loader-written date columns forward by whole days so they read
+# the way a load run today would write them.
+#
+# No stored state, on purpose. The load day of a row is recoverable from the row itself: a column the loader wrote as
+# offset N from day D now holds D+N (plus any earlier shifts), so  anchor = current date - N  is the day those dates
+# are currently "from", and  shift = today - anchor.  That makes the shift
+#   * idempotent by construction (after a shift the anchor is today, the next run finds a shift of 0 and writes nothing),
+#   * correct for data loaded before this mode existed (nothing was recorded then, and nothing needs to be),
+#   * per row (a row loaded on a later day by a re-run keeps its own anchor).
+# A row is only touched when all its date columns agree on one anchor, and the anchor is not in the future; otherwise a
+# person edited it and it is skipped and reported (a row with a single date column cannot be told apart from an unedited one).
+# Only columns the dataset row sets under "dates" (so only columns the loader wrote) are read or written, and only on
+# rows carrying the tag.
+
+function Get-DemoRedateRowPlan {
+    <#
+      Pure. Decides what -Redate does to ONE tagged row. -DatasetRow is the dataset row that created it (its "dates" give the
+      offsets), -Current the row as read from Dataverse (the date columns by logical name). Returns:
+        Status   'Shift' (Changes is not empty), 'Current' (already today's dates, nothing to write) or 'Skip' (Reason says why)
+        Days     the whole-day shift (today - anchor), Anchor the inferred day the dates are currently counted from
+        Changes  @{ Column; From; To } per column; To keeps the time of day, and stays date-only when the column came back date-only
+        Cleared  columns the dataset sets that are empty on the row (a person cleared them): never written
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Spec,
+        [Parameter(Mandatory)]$DatasetRow,
+        [Parameter(Mandatory)]$Current,
+        [Parameter(Mandatory)][datetime]$Today
+    )
+    $ci = [System.Globalization.CultureInfo]::InvariantCulture
+    $skip = { param($Reason) [pscustomobject]@{ Status = 'Skip'; Reason = $Reason; Days = 0; Anchor = $null; Changes = @(); Cleared = @() } }
+    $parsed = [ordered]@{}
+    $anchors = [ordered]@{}
+    $cleared = New-Object System.Collections.Generic.List[string]
+    foreach ($kv in (Get-DemoRowProperty $DatasetRow 'dates').GetEnumerator()) {
+        $col = "$($kv.Key)"
+        if ($col -notin $Spec.Dates) { throw "$($Spec.Section): '$col' is not a date column the loader writes on $($Spec.Logical)." }
+        $raw = $Current.$col
+        if ($null -eq $raw -or "$raw" -eq '') { $cleared.Add($col); continue }
+        try { $p = ConvertFrom-DemoDateColumnValue -Value $raw }
+        catch { return (& $skip "$col is unreadable ($_)") }
+        $parsed[$col] = $p
+        $anchors[$col] = $p.Date.AddDays(-(ConvertFrom-DemoDateOffset -Offset "$($kv.Value)").Days)
+    }
+    if ($parsed.Count -eq 0) { return (& $skip 'every date column the loader wrote is empty') }
+
+    $distinct = @($anchors.Values | ForEach-Object { $_.ToString('yyyy-MM-dd', $ci) } | Select-Object -Unique)
+    if ($distinct.Count -gt 1) { return (& $skip "its date columns do not move together ($(($anchors.GetEnumerator() | ForEach-Object { "$($_.Key) counts from $($_.Value.ToString('yyyy-MM-dd', $ci))" }) -join '; ')): edited by hand?") }
+    $anchor = @($anchors.Values)[0]
+    $days = [int]($Today.Date - $anchor.Date).TotalDays
+    if ($days -lt 0) { return (& $skip "its dates are $(-$days) day(s) later than a load today would write (edited by hand, or loaded with a clock ahead of today); a redate only moves dates forward") }
+
+    $changes = New-Object System.Collections.Generic.List[object]
+    if ($days -gt 0) {
+        foreach ($col in $parsed.Keys) {
+            $p = $parsed[$col]
+            $format = { param($Day) if ($p.DateOnly) { $Day.ToString('yyyy-MM-dd', $ci) } else { ($Day + $p.TimeOfDay).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", $ci) } }
+            $changes.Add([pscustomobject]@{ Column = $col; From = (& $format $p.Date); To = (& $format $p.Date.AddDays($days)) })
+        }
+    }
+    return [pscustomobject]@{ Status = $(if ($days -gt 0) { 'Shift' } else { 'Current' }); Reason = $null; Days = $days; Anchor = $anchor; Changes = $changes.ToArray(); Cleared = $cleared.ToArray() }
+}
+
+function Invoke-DemoRedateSection {
+    <#
+      Redates ONE table: reads its tagged rows (by the tag filter only), matches each to the dataset row that created it by
+      natural key, plans the shift (Get-DemoRedateRowPlan) and PATCHes the changed date columns of each row in one call.
+      Injectable so the tests run it without Dataverse:
+        -Get     path -> every row.              -Patch   { param($Spec, $Row, $Body) } performs one PATCH.
+        -Approve { param($Target, $Action) } returns $false when nothing may be written (dry run): counted WouldShift, no -Patch.
+        -Say     { param($Text, $Color) } progress output.
+      Returns Counts (Shifted / WouldShift / Current / Skipped / Errors) and Plans (Section, Name, Days, Columns) of the rows to shift.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Spec,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$DatasetRows,
+        [Parameter(Mandatory)][scriptblock]$Get,
+        [Parameter(Mandatory)][scriptblock]$Patch,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][datetime]$Today,
+        [scriptblock]$Say = { }
+    )
+    $counts = [ordered]@{ Shifted = 0; WouldShift = 0; Current = 0; Skipped = 0; Errors = 0 }
+    $plans = New-Object System.Collections.Generic.List[object]
+    if ($Spec.Dates.Count -eq 0) { return [pscustomobject]@{ Counts = $counts; Plans = @() } }
+
+    $withDates = @{}
+    $known = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($r in $DatasetRows) {
+        $k = (Get-DemoNaturalKeyValue -Spec $Spec -Row $r).ToLowerInvariant()
+        $null = $known.Add($k)
+        if ((Get-DemoRowProperty $r 'dates').Count -gt 0) { $withDates[$k] = $r }
+    }
+    try { $rows = @(Get-DemoTaggedRows -Get $Get -Spec $Spec -ExtraColumns $Spec.Dates) }
+    catch { $null = & $Say "  Could not read the tagged rows ($_)" 'Red'; $counts.Errors++; return [pscustomobject]@{ Counts = $counts; Plans = @() } }
+    if ($rows.Count -eq 0) { $null = & $Say '  nothing tagged' 'Gray' }
+
+    foreach ($row in $rows) {
+        $k = $row.Name.ToLowerInvariant()
+        if (-not $withDates.ContainsKey($k)) {
+            # A dataset row with no dates has nothing to shift. A tagged row no dataset row names (renamed since, or dropped from the dataset) cannot be dated.
+            if (-not $known.Contains($k)) { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': no dataset row has this key, so its date offsets are unknown" 'Yellow' }
+            continue
+        }
+        $plan = Get-DemoRedateRowPlan -Spec $Spec -DatasetRow $withDates[$k] -Current $row.Raw -Today $Today
+        if ($plan.Status -eq 'Skip') { $counts.Skipped++; $null = & $Say "  SKIPPED  '$($row.Name)': $($plan.Reason)" 'Yellow'; continue }
+        if ($plan.Status -eq 'Current') { $counts.Current++; $null = & $Say "  CURRENT  '$($row.Name)'" 'DarkGray'; continue }
+
+        $detail = (@($plan.Changes) | ForEach-Object { "$($_.Column) $($_.From) -> $($_.To)" }) -join '; '
+        $null = & $Say "  SHIFT    '$($row.Name)' +$($plan.Days)d: $detail" 'Cyan'
+        $plans.Add([pscustomobject]@{ Section = $Spec.Section; Name = $row.Name; Days = $plan.Days; Columns = @($plan.Changes).Count })
+        if ([bool](& $Approve "$($Spec.Logical) '$($row.Name)' ($($row.Id))" "Shift $(@($plan.Changes).Count) date column(s) by +$($plan.Days) day(s) on a tagged demo row (importsequencenumber = $(Get-DemoImportSequenceNumber))")) {
+            $body = [ordered]@{}
+            foreach ($c in $plan.Changes) { $body[$c.Column] = $c.To }
+            try { & $Patch $Spec $row $body; $counts.Shifted++ }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    '$($row.Name)': $_" 'Red' }
+        }
+        else { $counts.WouldShift++ }
+    }
+    return [pscustomobject]@{ Counts = $counts; Plans = $plans.ToArray() }
+}
+
+
+# ============================================================================
+# DOCUMENT FILES (-Files; demo environment plan W3)
+# ============================================================================
+# A load writes document rows as metadata only. -Files then gives each tagged document row a real file through the stamp's
+# BFF, as the operator, exactly the way the Console's upload wizard does it (scripts/demo-data/DemoBffClient.ps1 makes
+# the calls): upload under the row's parent record, attach to the row, queue its Document Profile, index it. These
+# functions decide WHAT to do; they make no call.
+#
+# Why only rows the operator created: POST /api/v1/documents/{id}/file attaches a file only for the row's creator
+# (DocumentContainerRelocator.AttachFileAsync, NotTheCreator). The loader creates the rows as the operator, so the same
+# operator attaches the files. A row someone else created is reported and left alone.
+
+function Get-DemoDocumentSourcePattern {
+    <# A dataset document's 'file': a plain Markdown file name in scripts/demo-data/documents/ (no folder, no '..'). #>
+    return '^[A-Za-z0-9][A-Za-z0-9._-]*\.md$'
+}
+
+function Get-DemoDocumentFileColumns {
+    <# The columns -Files reads on a tagged document row (besides id and name). #>
+    return @('_sprk_matter_value', '_sprk_project_value', 'sprk_graphdriveid', 'sprk_graphitemid', '_createdby_value', 'sprk_searchindexed', 'sprk_filename')
+}
+
+function ConvertTo-DemoUploadFileName {
+    <#
+      A document name -> the file name it is uploaded under: '<name>.docx'. Characters SharePoint refuses in a file name
+      (" * : < > ? / \ | # %, control characters) become '-', runs of spaces collapse, and leading/trailing dots and spaces
+      go. The BFF also refuses '..' and a leading or trailing '/', which this can no longer produce.
+    #>
+    param([Parameter(Mandatory)][string]$Name)
+    $n = [regex]::Replace($Name, '[\x00-\x1f"*:<>?/\\|#%]', '-')
+    $n = [regex]::Replace($n, '\s+', ' ').Trim().Trim('.').Trim()
+    $n = [regex]::Replace($n, '\.{2,}', '.')
+    if (-not $n) { $n = 'document' }
+    if ($n.Length -gt 120) { $n = $n.Substring(0, 120).TrimEnd() }
+    return "$n.docx"
+}
+
+function Get-DemoDocumentParent {
+    <#
+      The record a document row's file is uploaded under: the row's matter or project (the upload route resolves the
+      container from it, and the attach then checks the file sits in the container derived for the row). Exactly one of
+      the two must be set. Returns @{ Entity; Id } or @{ Problem }.
+    #>
+    param([Parameter(Mandatory)]$Raw)
+    $matter = "$($Raw._sprk_matter_value)"
+    $project = "$($Raw._sprk_project_value)"
+    if ($matter -and $project) { return @{ Problem = 'the row names both a matter and a project' } }
+    if ($matter) { return @{ Entity = 'sprk_matter'; Id = $matter } }
+    if ($project) { return @{ Entity = 'sprk_project'; Id = $project } }
+    return @{ Problem = 'the row names neither a matter nor a project' }
+}
+
+function Get-DemoDocumentFilePlan {
+    <#
+      One plan item per dataset document: @{ Key; Name; DocumentId; Action; Reason; ParentEntity; ParentId; Source; FileName;
+      SetFileName }. SetFileName is the sprk_filename to write on the row before the profile and index (both read the file
+      type from it, as the Console's create writes it), or `$null when the row already has one.
+        Action 'Attach'  - upload, attach, queue the profile, index.
+               'Finish'  - the row already has a file but is not indexed: queue the profile and index again (a run that
+                           stopped after the attach). Both calls are idempotent on the server.
+               'Done'    - the row has a file and is indexed.
+               'Skip'    - nothing is done; Reason says why.
+      -TaggedRows       Get-DemoTaggedRows output for documents, read with Get-DemoDocumentFileColumns.
+      -CreatorObjectIds systemuserid -> that user's Entra object id (azureactivedirectoryobjectid).
+      -CallerObjectId   the Entra object id of the operator who will sign in.
+      -DocumentsRoot    the folder holding the Markdown sources.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$DatasetDocuments,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$TaggedRows,
+        [Parameter(Mandatory)][hashtable]$CreatorObjectIds,
+        [Parameter(Mandatory)][string]$CallerObjectId,
+        [Parameter(Mandatory)][string]$DocumentsRoot
+    )
+    $byName = @{}
+    foreach ($r in $TaggedRows) {
+        $k = "$($r.Name)".ToLowerInvariant()
+        if ($byName.ContainsKey($k)) { $byName[$k] = $null } else { $byName[$k] = $r }   # two tagged rows, one name: refuse to guess
+    }
+    $plan = New-Object System.Collections.Generic.List[object]
+    foreach ($doc in $DatasetDocuments) {
+        $name = "$($doc.fields.sprk_documentname)"
+        $item = [ordered]@{ Key = "$($doc.key)"; Name = $name; DocumentId = $null; Action = 'Skip'; Reason = $null; ParentEntity = $null; ParentId = $null; Source = $null; FileName = $null; SetFileName = $null }
+        $plan.Add($item)
+        $file = "$($doc.file)"
+        if (-not $file) { $item.Reason = "the dataset names no file for it"; continue }
+        if ($file -notmatch (Get-DemoDocumentSourcePattern)) { $item.Reason = "file '$file' is not a Markdown file name"; continue }
+        $item.Source = Join-Path $DocumentsRoot $file
+        $item.FileName = ConvertTo-DemoUploadFileName $name
+        $k = $name.ToLowerInvariant()
+        if (-not $byName.ContainsKey($k)) { $item.Reason = 'no tagged row has this name on the target (run the load first)'; continue }
+        $row = $byName[$k]
+        if ($null -eq $row) { $item.Reason = 'two tagged rows have this name; refusing to guess'; continue }
+        $item.DocumentId = $row.Id
+        $raw = $row.Raw
+        $hasFile = [bool]("$($raw.sprk_graphitemid)" -or "$($raw.sprk_graphdriveid)")
+        if ($hasFile) {
+            $item.Action = if ($raw.sprk_searchindexed -eq $true) { 'Done' } else { 'Finish' }
+            if ($item.Action -eq 'Finish' -and -not "$($raw.sprk_filename)") { $item.SetFileName = $item.FileName }
+            continue
+        }
+        $parent = Get-DemoDocumentParent $raw
+        if ($parent.Problem) { $item.Reason = $parent.Problem; continue }
+        $item.ParentEntity = $parent.Entity
+        $item.ParentId = $parent.Id
+        $creator = "$($raw._createdby_value)"
+        $creatorOid = if ($creator -and $CreatorObjectIds.ContainsKey($creator)) { "$($CreatorObjectIds[$creator])" } else { '' }
+        if (-not $creatorOid -or $creatorOid -ne $CallerObjectId) { $item.Reason = 'created by another user: the BFF attaches a file only for the user who created the row'; continue }
+        if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) { $item.Reason = "source file not found: $($item.Source)"; continue }
+        $item.Action = 'Attach'
+        $item.SetFileName = $item.FileName
+    }
+    return @($plan | ForEach-Object { [pscustomobject]$_ })
+}
+
+function Invoke-DemoDocumentFiles {
+    <#
+      Runs the 'Attach' and 'Finish' items of a Get-DemoDocumentFilePlan, through callbacks, so the tests drive the same
+      code the loader runs (as Invoke-DemoResetSection does). Per item, in this order and only after -Approve said yes:
+        Attach: -Upload (upload + attach; returns @{ UploadedName; Size }) -> -WriteFields @{ sprk_filename; sprk_filesize }
+        Finish: -WriteFields @{ sprk_filename } when the plan says the row has none
+        both:   -Profile, then the item's id joins the one -Index call made after the loop.
+      A failing step ends that item: nothing after it runs for it, and it is not indexed. The profile and the index read
+      the file type from sprk_filename, which the attach does not write, so the write comes before either.
+      -Connect runs once, before the first approval (the sign-in). Returns @{ Attached; Reindexed; Planned; Errors }.
+      -Index returns an object with .results (documentId, success, chunksIndexed, indexName, errorMessage).
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Connect,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Upload,
+        [Parameter(Mandatory)][scriptblock]$WriteFields,
+        [Parameter(Mandatory)][scriptblock]$Profile,
+        [Parameter(Mandatory)][scriptblock]$Index,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Attached = 0; Reindexed = 0; Planned = 0; Errors = 0 }
+    $todo = @($Items | Where-Object { $_.Action -in 'Attach', 'Finish' })
+    if ($todo.Count -eq 0) { return $counts }
+    $null = & $Connect
+    $indexIds = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $todo) {
+        $what = if ($item.Action -eq 'Attach') { 'Upload, attach, queue the profile and index' } else { 'Queue the profile and index again' }
+        if (-not (& $Approve "sprk_document '$($item.Name)'" $what)) { $counts.Planned++; continue }
+        try {
+            $fields = $null
+            if ($item.Action -eq 'Attach') {
+                $up = & $Upload $item
+                $counts.Attached++
+                $null = & $Say "  ATTACHED '$($item.Name)'" 'Green'
+                $fields = @{ sprk_filename = "$($up.UploadedName)" }
+                if ($up.Size) { $fields['sprk_filesize'] = [int]$up.Size }
+            }
+            else {
+                $counts.Reindexed++
+                if ($item.SetFileName) { $fields = @{ sprk_filename = "$($item.SetFileName)" } }
+            }
+            if ($fields) { $null = & $WriteFields $item $fields }
+            $null = & $Profile $item
+            $indexIds.Add("$($item.DocumentId)")
+        }
+        catch {
+            $counts.Errors++
+            $null = & $Say "  ERROR    '$($item.Name)': $($_.Exception.Message)" 'Red'
+        }
+    }
+    if ($indexIds.Count -eq 0) { return $counts }
+    try {
+        $indexed = & $Index $indexIds.ToArray()
+        $seen = @{}
+        foreach ($r in @($indexed.results)) {
+            $seen["$($r.documentId)"] = $true
+            $n = ($todo | Where-Object { "$($_.DocumentId)" -eq "$($r.documentId)" } | Select-Object -First 1).Name
+            if ($r.success) { $null = & $Say "  INDEXED  '$n' ($($r.chunksIndexed) chunks, index $($r.indexName))" 'Green' }
+            else { $counts.Errors++; $null = & $Say "  ERROR    index '$n': $($r.errorMessage)" 'Red' }
+        }
+        # A document the index answer leaves out was not indexed: say so rather than count it as done.
+        foreach ($id in $indexIds) {
+            if (-not $seen.ContainsKey($id)) {
+                $counts.Errors++
+                $n = ($todo | Where-Object { "$($_.DocumentId)" -eq $id } | Select-Object -First 1).Name
+                $null = & $Say "  ERROR    index '$n': the index answer did not mention it" 'Red'
+            }
+        }
+    }
+    catch { $counts.Errors++; $null = & $Say "  ERROR    indexing: $($_.Exception.Message)" 'Red' }
+    $null = & $Say '  Profiles are queued: the AI summary appears on each document within a few minutes.' 'Gray'
+    return $counts
+}
+
+# --- Personas (-Personas, demo environment plan W6) --------------------------------------------------------------------
+#
+# A demo is shown AS someone. The Console decides "mine" by owner (My Work: _ownerid_value = the user) and by the user's
+# contact, which the product reads in BOTH directions: the Daily Briefing and the to-do wizard follow
+# systemuser.sprk_primarycontact; Smart To Do (useCurrentContactId) and invoice approval (EligibleApproverResolver) follow
+# contact.sprk_systemuser. A load gives every row to the customer unit's default team, so nobody has anything of their own.
+#
+# A persona is one of the dataset's internal people (a contact key) who has a real user on the stamp. -Personas:
+#   1. matches each persona to ONE enabled human user of the customer's business unit by name (Dataverse shows guests
+#      with no licence as '# Name', so a leading '#' is ignored), or by e-mail / UPN given in -PersonaUser;
+#   2. links that user to the persona's tagged contact (sprk_primarycontact), unless the user is linked to some other
+#      contact already (either direction): that is left alone and reported; then points the contact back at the user
+#      (contact.sprk_systemuser). A contact another user holds in either direction is Taken: nothing is linked;
+#   3. gives each tagged row the dataset already files under the persona to the persona's user: matters and projects by
+#      links.assignedToInternal, events and to-dos by links.assignedTo, documents by their matter or project.
+#      Communications stay with the team (Basic User reads them at Basic depth). Nothing in the dataset changes; a row of
+#      an unmatched persona stays with the team.
+# Only tagged rows are ever re-owned. A reset keeps a persona's contact while a user links to it (an untagged row points
+# at it), which is what lets a reload find the contact and the link again.
+
+function Get-DemoPersonaRules {
+    <# Which link names the person a row belongs to (Own), and which rows follow their matter or project (Inherit). #>
+    return @{
+        Own     = [ordered]@{ matters = 'assignedToInternal'; projects = 'assignedToInternal'; events = 'assignedTo'; todos = 'assignedTo' }
+        # Communications stay with the team: Basic User reads sprk_communication at Basic depth (ACME, scripts/demo-data/README.md
+        # "Who owns the rows"), so a communication owned by one persona would vanish for every other user of the unit.
+        Inherit = [ordered]@{ documents = @('matter', 'project') }
+    }
+}
+
+function ConvertTo-DemoPersonName {
+    <# Comparable form of a person's name: no leading '#' (Dataverse's unlicensed-guest prefix), single spaces, lower case. #>
+    param([AllowEmptyString()][string]$Name)
+    return (($Name -replace '^[\s#]+', '') -replace '\s+', ' ').Trim().ToLowerInvariant()
+}
+
+function Test-DemoPersonas {
+    <# Errors in the optional 'personas' section (key, contact = a contacts row key, role). Empty = valid or absent. #>
+    param([Parameter(Mandatory)]$Dataset)
+    $errors = New-Object System.Collections.Generic.List[string]
+    $prop = $Dataset.PSObject.Properties['personas']
+    if (-not $prop) { return @() }
+    $contactKeys = @{}
+    foreach ($c in @($Dataset.contacts)) { if ($c -and $c.key) { $contactKeys["$($c.key)"] = $true } }
+    $seenKeys = @{}; $seenContacts = @{}
+    foreach ($p in @($prop.Value)) {
+        if ($null -eq $p) { continue }
+        $k = "$($p.key)"
+        if (-not $k) { $errors.Add('personas: an entry has no key.'); continue }
+        if ($seenKeys.ContainsKey($k)) { $errors.Add("personas/$k : duplicate persona key."); continue }
+        $seenKeys[$k] = $true
+        if (-not "$($p.role)") { $errors.Add("personas/$k : role is missing.") }
+        $c = "$($p.contact)"
+        if (-not $contactKeys.ContainsKey($c)) { $errors.Add("personas/$k : contact '$c' is not a row key in section 'contacts'.") }
+        elseif ($seenContacts.ContainsKey($c)) { $errors.Add("personas/$k : contact '$c' is already persona '$($seenContacts[$c])'.") }
+        else { $seenContacts[$c] = $k }
+    }
+    return $errors.ToArray()
+}
+
+function Get-DemoPersonaRowOwners {
+    <# Section -> @{ row key -> persona key } for every dataset row a persona owns (Get-DemoPersonaRules). #>
+    param([Parameter(Mandatory)]$Dataset)
+    $rules = Get-DemoPersonaRules
+    $byContact = @{}
+    foreach ($p in @($Dataset.personas)) { if ($p) { $byContact["$($p.contact)"] = "$($p.key)" } }
+    $owners = [ordered]@{}
+    foreach ($section in $rules.Own.Keys) {
+        $owners[$section] = @{}
+        foreach ($row in @($Dataset.$section)) {
+            if ($null -eq $row) { continue }
+            $c = "$((Get-DemoRowProperty $row 'links')[$rules.Own[$section]])"
+            if ($c -and $byContact.ContainsKey($c)) { $owners[$section]["$($row.key)"] = $byContact[$c] }
+        }
+    }
+    $specs = @{}
+    foreach ($s in (Get-DemoTableSpecs)) { $specs[$s.Section] = $s }
+    foreach ($section in $rules.Inherit.Keys) {
+        $owners[$section] = @{}
+        foreach ($row in @($Dataset.$section)) {
+            if ($null -eq $row) { continue }
+            $links = Get-DemoRowProperty $row 'links'
+            foreach ($l in $rules.Inherit[$section]) {
+                if (-not $links.Contains($l)) { continue }
+                $parentSection = $specs[$section].Links[$l].Section
+                $pk = $owners[$parentSection]["$($links[$l])"]
+                if ($pk) { $owners[$section]["$($row.key)"] = $pk }
+                break
+            }
+        }
+    }
+    return $owners
+}
+
+function Resolve-DemoPersonaUsers {
+    <#
+      Matches each persona to one user. -Users are the candidate users (enabled, human, in the customer's business unit) as
+      read: systemuserid, fullname, internalemailaddress, domainname, _sprk_primarycontact_value. -Overrides maps a persona
+      key to an e-mail address or UPN (matched case-insensitively on internalemailaddress or domainname); otherwise the
+      user's full name must equal the persona contact's 'firstname lastname'. A persona with no match, two matches, or a
+      user another persona also matches gets a Problem and owns nothing. Returns Bindings (Key, Role, ContactKey, Name,
+      UserId, UserName, PrimaryContactId, Explicit, Problem) and Problems: override keys that name no persona, and
+      overrides that match no user or more than one (the operator named a user; a run that ignores it must not go on).
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Personas,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Contacts,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Users,
+        [hashtable]$Overrides = @{}
+    )
+    $contactByKey = @{}
+    foreach ($c in $Contacts) { if ($c) { $contactByKey["$($c.key)"] = $c } }
+    $problems = New-Object System.Collections.Generic.List[string]
+    $known = @($Personas | ForEach-Object { "$($_.key)" })
+    foreach ($k in $Overrides.Keys) { if ("$k" -notin $known) { $problems.Add("-PersonaUser names '$k', which is not a persona (personas: $($known -join ', ')).") } }
+    $bindings = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $Personas) {
+        $f = Get-DemoRowProperty $contactByKey["$($p.contact)"] 'fields'
+        $name = ("$($f['firstname']) $($f['lastname'])").Trim()
+        $b = [ordered]@{ Key = "$($p.key)"; Role = "$($p.role)"; ContactKey = "$($p.contact)"; Name = $name; UserId = $null; UserName = $null; PrimaryContactId = $null; Explicit = $Overrides.ContainsKey("$($p.key)"); Problem = $null }
+        if ($b.Explicit) {
+            $want = "$($Overrides[$b.Key])".Trim()
+            $found = @($Users | Where-Object { $want -and ("$($_.internalemailaddress)" -ieq $want -or "$($_.domainname)" -ieq $want) })
+            $how = "with e-mail or UPN '$want'"
+        }
+        else {
+            $want = ConvertTo-DemoPersonName $name
+            $found = @($Users | Where-Object { $want -and (ConvertTo-DemoPersonName "$($_.fullname)") -eq $want })
+            $how = "named '$name'"
+        }
+        if ($found.Count -eq 0) { $b.Problem = "no enabled user $how in the customer's business unit" }
+        elseif ($found.Count -gt 1) { $b.Problem = "$($found.Count) users $how; name one with -PersonaUser @{ '$($b.Key)' = '<e-mail or UPN>' }" }
+        if ($b.Explicit -and $b.Problem) { $problems.Add("-PersonaUser $($b.Key) = '$want': $($b.Problem).") }
+        if (-not $b.Problem) {
+            $b.UserId = "$($found[0].systemuserid)".ToLowerInvariant()
+            $b.UserName = ("$($found[0].fullname)" -replace '^[\s#]+', '').Trim()
+            if ($found[0]._sprk_primarycontact_value) { $b.PrimaryContactId = "$($found[0]._sprk_primarycontact_value)".ToLowerInvariant() }
+        }
+        $bindings.Add([pscustomobject]$b)
+    }
+    foreach ($g in @($bindings | Where-Object { $_.UserId } | Group-Object UserId | Where-Object { $_.Count -gt 1 })) {
+        $keys = @($g.Group | ForEach-Object { $_.Key }) -join ', '
+        foreach ($b in $g.Group) { $b.UserId = $null; $b.UserName = $null; $b.Problem = "the same user matches personas $keys" }
+    }
+    return [pscustomobject]@{ Bindings = $bindings.ToArray(); Problems = $problems.ToArray() }
+}
+
+function Get-DemoPersonaPlan {
+    <#
+      What -Personas does. -Bindings from Resolve-DemoPersonaUsers; -RowOwners from Get-DemoPersonaRowOwners; -Rows maps
+      section -> @{ row key -> @{ Id; Name; OwnerId; EntitySet; Logical } } for the TAGGED rows on the target (a dataset row
+      not loaded is absent); -ContactIds maps a contact row key -> the tagged contact's id; -ContactHolders maps a contact
+      id -> the ids of EVERY user linked to it (any unit, enabled or not); -ContactUsers maps a persona contact id -> the
+      user its sprk_systemuser names (empty when none); -UserContacts maps a bound user id -> the ids of every contact whose
+      sprk_systemuser names that user; -LoadOwnerId is the team a load gives rows to.
+      Only a row that team still owns is re-owned: one someone gave to another owner by hand is left alone.
+      A persona's rows go to its user only when the link is in place or about to be (Link, Done), or when the operator
+      named that user with -PersonaUser and the user is linked to a contact of their own (Conflict + Explicit). A user who
+      matched by name but is linked to another contact is likely a real person, and a contact another user holds means
+      the persona already is someone else: in both cases the rows stay where they are.
+      Items, links first:
+        Link    Action Link | Done | Conflict (user linked to another contact, in either direction) | Taken (another
+                user linked to this contact, in either direction) | Skip (contact not loaded) | Unbound
+        BackLink (right after its Link, only when that Link is Link or Done) Action Link | Done: points the contact's
+                sprk_systemuser at the user. Either direction counts for Taken and Conflict, so a back-link never
+                repoints a contact that names someone else and never gives a user a second contact (Smart To Do takes
+                the first of two).
+        Assign  Action Assign | Done | Changed (owned by someone else) | Missing (row not loaded) | Unbound (no user, or
+                the persona's link blocks it)
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Bindings,
+        [Parameter(Mandatory)]$RowOwners,
+        [Parameter(Mandatory)][hashtable]$Rows,
+        [Parameter(Mandatory)][hashtable]$ContactIds,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$ContactHolders,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$ContactUsers,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$UserContacts,
+        [Parameter(Mandatory)][string]$LoadOwnerId
+    )
+    $items = New-Object System.Collections.Generic.List[object]
+    $byKey = @{}
+    $linkByKey = @{}
+    foreach ($b in $Bindings) {
+        $byKey[$b.Key] = $b
+        $item = [ordered]@{ Kind = 'Link'; Action = $null; Persona = $b.Key; Name = $b.Name; UserId = $b.UserId; UserName = $b.UserName; ContactId = $null; Reason = $null }
+        $cid = $ContactIds[$b.ContactKey]
+        if ($b.Problem) { $item.Action = 'Unbound'; $item.Reason = $b.Problem }
+        elseif (-not $cid) { $item.Action = 'Skip'; $item.Reason = "the persona's contact ($($b.ContactKey)) is not loaded on the target; run a load first" }
+        else {
+            $item.ContactId = "$cid".ToLowerInvariant()
+            # Both directions count: a user the contact names in sprk_systemuser holds it as much as one whose
+            # sprk_primarycontact points at it, and a contact naming this user is this user's own contact.
+            $named = "$($ContactUsers[$item.ContactId])".ToLowerInvariant()
+            $claims = @(@($UserContacts[$b.UserId]) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $item.ContactId })
+            $others = @(@(@($ContactHolders[$item.ContactId]) + $named) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $b.UserId } | Select-Object -Unique)
+            $ownContacts = @(@($b.PrimaryContactId) + $claims | Where-Object { $_ -and $_ -ne $item.ContactId } | Select-Object -Unique)
+            if ($others.Count -gt 0) { $item.Action = 'Taken'; $item.Reason = "another user ($($others -join ', ')) is already linked to this contact (its Primary Contact, or the contact's System User); left alone, and the persona's rows stay where they are. Clear that user's Primary Contact and the contact's System User first if this user should be the persona" }
+            elseif ($ownContacts.Count -gt 0) {
+                $item.Action = 'Conflict'
+                $item.Reason = if ($b.Explicit) { "the user is already linked to another contact ($($ownContacts -join ', ')); left alone, so To Do and the Daily Briefing will not show this persona's items (the rows still go to the user -PersonaUser named)" }
+                else { "the user is already linked to another contact ($($ownContacts -join ', ')), so is likely a real person; left alone, and the persona's rows stay with the team. Name a user with -PersonaUser to give them the rows anyway" }
+            }
+            elseif ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
+            else { $item.Action = 'Link' }
+        }
+        $linkByKey[$b.Key] = [pscustomobject]$item
+        $items.Add($linkByKey[$b.Key])
+        if ($item.Action -notin 'Link', 'Done') { continue }
+        # Only Link or Done reach here, so the contact names nobody else and no other contact names this user (both
+        # would have made the link Taken or Conflict above).
+        $back = [ordered]@{ Kind = 'BackLink'; Action = $null; Persona = $b.Key; Name = $b.Name; UserId = $b.UserId; UserName = $b.UserName; ContactId = $item.ContactId; Reason = $null }
+        $back.Action = if ($named -eq $b.UserId) { 'Done' } else { 'Link' }
+        $items.Add([pscustomobject]$back)
+    }
+    foreach ($section in $RowOwners.Keys) {
+        foreach ($rowKey in @($RowOwners[$section].Keys | Sort-Object)) {
+            $b = $byKey[$RowOwners[$section][$rowKey]]
+            $row = if ($Rows.ContainsKey($section)) { $Rows[$section][$rowKey] } else { $null }
+            $item = [ordered]@{ Kind = 'Assign'; Action = $null; Persona = $b.Key; Section = $section; RowKey = $rowKey; Name = $(if ($row) { $row.Name } else { $rowKey }); RowId = $null; EntitySet = $null; Logical = $null; UserId = $b.UserId; UserName = $b.UserName; Reason = $null }
+            if (-not $row) { $item.Action = 'Missing'; $item.Reason = 'not loaded on the target' }
+            elseif (-not $b.UserId) { $item.Action = 'Unbound'; $item.Reason = "persona '$($b.Key)' has no user" }
+            elseif (-not ($linkByKey[$b.Key].Action -in 'Link', 'Done' -or ($linkByKey[$b.Key].Action -eq 'Conflict' -and $b.Explicit))) {
+                $item.Action = 'Unbound'; $item.Reason = "persona '$($b.Key)' link is $($linkByKey[$b.Key].Action); its rows stay where they are"
+            }
+            else {
+                $item.RowId = $row.Id; $item.EntitySet = $row.EntitySet; $item.Logical = $row.Logical
+                $current = "$($row.OwnerId)".ToLowerInvariant()
+                if ($current -eq $b.UserId) { $item.Action = 'Done' }
+                elseif ($current -ne $LoadOwnerId.ToLowerInvariant()) { $item.Action = 'Changed'; $item.Reason = "owned by someone other than the load's team ($current); left alone" }
+                else { $item.Action = 'Assign' }
+            }
+            $items.Add([pscustomobject]$item)
+        }
+    }
+    return $items.ToArray()
+}
+
+function Invoke-DemoPersonas {
+    <#
+      Runs a Get-DemoPersonaPlan through callbacks (as Invoke-DemoResetSection does), so the tests drive the same code:
+      -Link { param($Item) } writes the user's sprk_primarycontact, -BackLink { param($Item) } the contact's
+      sprk_systemuser, -Assign { param($Item) } the row's owner, each only after -Approve said yes for that item. A failed
+      link does not stop that persona's assigns (ownership alone already fills My Work). Callback output is discarded.
+      Returns Linked / BackLinked / Assigned / Done / Planned / Skipped / Errors.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
+        [Parameter(Mandatory)][scriptblock]$Approve,
+        [Parameter(Mandatory)][scriptblock]$Link,
+        [Parameter(Mandatory)][scriptblock]$BackLink,
+        [Parameter(Mandatory)][scriptblock]$Assign,
+        [scriptblock]$Say = { param($Text, $Color) }
+    )
+    $counts = [ordered]@{ Linked = 0; BackLinked = 0; Assigned = 0; Done = 0; Planned = 0; Skipped = 0; Errors = 0 }
+    foreach ($item in $Items) {
+        if ($item.Action -eq 'Done') { $counts.Done++; continue }
+        if ($item.Action -notin 'Link', 'Assign') { $counts.Skipped++; continue }
+        if ($item.Kind -eq 'Link') {
+            if (-not (& $Approve "systemuser '$($item.UserName)'" "Link to the demo contact '$($item.Name)' (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $Link $item; $counts.Linked++; $null = & $Say "  LINKED   $($item.UserName) -> contact '$($item.Name)'" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    link $($item.UserName): $($_.Exception.Message)" 'Red' }
+        }
+        elseif ($item.Kind -eq 'BackLink') {
+            if (-not (& $Approve "contact '$($item.Name)'" "Point at user '$($item.UserName)' (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $BackLink $item; $counts.BackLinked++; $null = & $Say "  LINKED   contact '$($item.Name)' -> $($item.UserName)" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    back-link contact '$($item.Name)': $($_.Exception.Message)" 'Red' }
+        }
+        else {
+            if (-not (& $Approve "$($item.Logical) '$($item.Name)'" "Give to $($item.UserName) (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $Assign $item; $counts.Assigned++; $null = & $Say "  ASSIGNED $($item.Section) '$($item.Name)' -> $($item.UserName)" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    assign $($item.Section) '$($item.Name)': $($_.Exception.Message)" 'Red' }
+        }
+    }
+    return $counts
+}

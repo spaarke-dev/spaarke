@@ -7,6 +7,36 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
+
+- **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
+- **Office save fixture**: `OfficeVersionSaveTestWebAppFactory`'s Service Bus stub uses the host that sends, not the outer factory's `Services` (G-27 rule added); `OfficeVersionSaveFactoryTests` enforces it.
+
+###### 2026-11-29 — Runaway-process notifications that Windows drops are reported (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py` `notify`**: reads the Windows notification switches (system-wide, and Windows PowerShell's) on every run. While either is off it holds the notification (not marked sent, so it goes out once allowed) and records why; the SessionStart banner then says notifications cannot reach the user, even with nothing flagged. Before, Windows accepted and silently dropped the notification and the tree counted as notified.
+- **Notifications now go out as their own app, "Spaarke runaway processes"** (app ID `Spaarke.RunawayProcesses`), not under Windows PowerShell's borrowed ID, which did not appear in Settings > System > Notifications on this Windows build. `Register-RunawayScan.ps1` installs the Start-menu shortcut that carries the app ID (Windows shows a desktop program's notifications only for such an ID) and `-Unregister` removes it; a missing shortcut counts as blocked and the banner says so. Opening the shortcut shows the current report.
+- **`.claude/FAILURE-MODES.md`**: G-26 "Enforced by" updated.
+
+###### 2026-11-26 — Runaway-process scanner and SessionStart banner (FAILURE-MODES G-26)
+
+- **New `scripts/quality/runaway-processes.py`**: lists processes that Claude Code sessions left running, with the owning session (from the `claude.exe --resume=<id>` ancestor, or a session path on a child's command line) or, for orphans, the session or worktree their command lines point to; verdicts safe-to-stop / likely-leaked / check / busy (protected) / idle-leftover. A live session's processes are at most `check`. `kill <pid>` rescans, stops only a still-stoppable tree by explicit PIDs (`check`/`busy` need `--force`), and never stops a Claude session; nothing is stopped automatically. Controls: `scripts/quality/tests/test_runaway_processes.py`.
+- **`.claude/settings.json`**: `SessionStart` (`startup|resume`) also runs `runaway-processes.py banner` (cached report, background refresh after 10 minutes).
+- **New `scripts/quality/Register-RunawayScan.ps1`**: registers (or `-Unregister`s) a per-user scheduled task that runs `runaway-processes.py notify` every 15 minutes under `pythonw`, from the main checkout; it shows one Windows notification per new spinning tree and never stops anything.
+- **`.claude/FAILURE-MODES.md`**: G-26.
+- **Root `CLAUDE.md` §16**: one sentence added to the existing `startup|resume` bullet. **Budget:** 219 lines (unchanged), 22,232 → 22,522 bytes (**+290 bytes**, LF), under the 30 KB ceiling.
+
+###### 2026-11-25 — ADR-004 A2: queue consumers outside the BFF
+
+The `spaarke-intake-pipeline-r1` design review found that ADR-004's "MUST implement handlers as `IJobHandler`" could not be met by any Service Bus consumer outside the BFF. A1 made every queue consumer ADR-004 work, but `IJobHandler`/`JobContract`/`JobOutcome` live only in `Sprk.Bff.Api`, which ADR-052 forbids non-BFF hosts to reference.
+
+Amendment **A2** (path B, owner decision 2026-11-25):
+- scopes `IJobHandler` to the BFF;
+- states the equivalent guarantees for a Function or Container Apps Job: the Job Contract JSON envelope, a deterministic key plus an atomic marker, `correlationId`, a `Completed`/`Failed`/`Poisoned` outcome, `MaxDeliveryCount` → monitored DLQ;
+- leaves the payload rule unchanged, adding only that staged content is stamp-private and lifecycle-deleted.
+
+Files: `docs/adr/ADR-004-async-job-contract.md` (A2 section), `.claude/adr/ADR-004-job-contract.md`, `.claude/constraints/jobs.md`, and the ADR-004 row of `.claude/adr/ADR-052-workload-placement.md`.
+
 ###### 2026-11-25 — Root CLAUDE.md §17: Copilot surfaces pointer
 
 The §17 row "Wire a new AI capability …" now also covers exposing a capability to Copilot (tool, skill, agent) and points at the new `docs/architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md` (what Spaarke builds for each AI surface, why MCP, when to create an agent). The row was extended rather than added, so the line count is unchanged. **Budget:** 219 lines (unchanged), 22,340 → 22,451 bytes (**+111 bytes**), under the 30 KB ceiling. Owner request (2026-11-25: "yes we need to do this now").

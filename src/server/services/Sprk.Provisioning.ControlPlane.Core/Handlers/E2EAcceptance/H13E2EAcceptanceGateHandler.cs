@@ -156,6 +156,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     private readonly IRegistrySetupStatusUpdater _registryUpdater;
     private readonly IDataverseEnvironmentRegistryClient _registryClient;
     private readonly ICustomerMailboxVerifier _mailboxVerifier;
+    private readonly IWorklistConfigurationVerifier _worklistVerifier;
     private readonly H13AcceptanceOptions _options;
     private readonly ILogger<H13E2EAcceptanceGateHandler> _logger;
 
@@ -172,6 +173,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         IRegistrySetupStatusUpdater registryUpdater,
         IDataverseEnvironmentRegistryClient registryClient,
         ICustomerMailboxVerifier mailboxVerifier,
+        IWorklistConfigurationVerifier worklistVerifier,
         IOptions<H13AcceptanceOptions> options,
         ILogger<H13E2EAcceptanceGateHandler> logger)
     {
@@ -184,6 +186,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(registryUpdater);
         ArgumentNullException.ThrowIfNull(registryClient);
         ArgumentNullException.ThrowIfNull(mailboxVerifier);
+        ArgumentNullException.ThrowIfNull(worklistVerifier);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -196,6 +199,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         _registryUpdater = registryUpdater;
         _registryClient = registryClient;
         _mailboxVerifier = mailboxVerifier;
+        _worklistVerifier = worklistVerifier;
         _options = options.Value;
         _logger = logger;
     }
@@ -598,6 +602,22 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             mailboxOutcome = new CustomerMailboxVerificationOutcome.Inconclusive($"The customer mailbox check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7d) Ontology worklist row (ISS-050, #3379): H12b's worklist scope created it; it must still be present, active and
+        //      in sync with config/worklist.gridconfiguration.json, or the Console Worklist answers 503 for every user.
+        //      Read-only. Failed -> QuarantineRequired; no verdict -> Resumable.
+        WorklistConfigurationOutcome worklistOutcome;
+        try
+        {
+            worklistOutcome = await _worklistVerifier.VerifyAsync(
+                new WorklistConfigurationRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 worklist row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            worklistOutcome = new WorklistConfigurationOutcome.Inconclusive($"The worklist row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -605,12 +625,14 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a1) Secure-isolation census not isolated / inert / failed → QuarantineRequired (task 260).
         //       (a2) Stamp accepts keys (ARM, task 230b) → QuarantineRequired.
         //       (a3) Customer mailbox missing / foreign / unverified (task 263) → QuarantineRequired.
+        //       (a4) Worklist row absent / inactive / drifting (ISS-050) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
         //       (d2) Live checks Inconclusive → Resumable (task 230b).
         //       (d3) Secure-isolation census Inconclusive → Resumable (task 260).
         //       (d4) Customer mailbox check Inconclusive → Resumable (task 263).
+        //       (d5) Worklist row check Inconclusive → Resumable (ISS-050).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -669,6 +691,16 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 H13Rejections.CustomerMailboxFailed,
                 "The customer's shared mailbox is not in place (task 263, #1562): " + string.Join(" | ", mailboxFailed.Problems) +
                 " Fix the cause (H14m's diagnostic, the scope group, the account row), then resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is WorklistConfigurationOutcome.Failed worklistFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.WorklistConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The Console Worklist is not configured (ISS-050): {worklistFailed.Problem}. Run " +
+                "scripts/Apply-WorklistGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
@@ -737,6 +769,21 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.CustomerMailboxFailed,
                 $"The customer mailbox check returned an unhandled outcome '{mailboxOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is WorklistConfigurationOutcome.Inconclusive worklistInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.WorklistConfigurationInconclusive,
+                $"The worklist row check reached no verdict (ISS-050): {worklistInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is not WorklistConfigurationOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.WorklistConfigurationFailed,
+                $"The worklist row check returned an unhandled outcome '{worklistOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (censusOutcome is not SecureIsolationCensusOutcome.Isolated)
@@ -1196,6 +1243,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.StampKeylessVerified] = verified;
         run.GateStates[H13Gates.SecureIsolationVerified] = verified;
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
+        run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

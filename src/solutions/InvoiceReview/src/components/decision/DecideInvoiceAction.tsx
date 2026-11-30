@@ -1,8 +1,10 @@
 /**
- * "Decide invoice…" / "View decision" (ebilling-r1 task 111; FR-35): fills 110's `invoiceActions` slot. The button shows only when the
+ * "Decide invoice…" / "View decision" (ebilling-r1 task 111; FR-35): the first command of the page's command bar (DEF-074, #3367: it was the
+ * footer's `invoiceActions` slot). `useDecideInvoiceCommand` returns the command and the wizard dialog; the command shows only when the
  * server's own signals say it can do something (`decisionAccess`): an eligible approver on a pending, not-held invoice gets "Decide invoice…";
- * a decided invoice gets "View decision" (the wizard reopens read-only); everyone else sees nothing. The server stays authoritative: a
- * refused decision is shown in the wizard with its code and nothing on the page changes.
+ * a decided invoice gets "View decision" (the wizard reopens read-only); everyone else sees nothing. It is a plain command, never a primary
+ * button (owner D2, EB-D-270). The server stays authoritative: a refused decision is shown in the wizard with its code and nothing on the page
+ * changes.
  *
  * ISS-032 (#2883): `IncompleteDecisionBanner` fills the `banners` slot when the server says the invoice's reject, return or approve stopped
  * after its status transition, before its Decision Record, and that this caller finishes it (`incompleteDecision`). It says so and offers
@@ -24,7 +26,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
-import { FormModal } from '@spaarke/ui-components';
+import { FormModal, RECORD_ACTION_ICONS, type RecordCommandBarAction } from '@spaarke/ui-components';
 import type { InvoiceReview } from '../../services/invoiceReviewApi';
 import { decisionFailureMessage, isOutcomeUnknown, type FirmNoticeKind } from '../../services/decisionApi';
 import {
@@ -53,6 +55,7 @@ import { NoteField } from '../NoteField';
 import { InvoiceDecisionWizard } from './InvoiceDecisionWizard';
 import { NotifyStep } from './NotifyStep';
 import { useNoticeDrafts } from './useNoticeDrafts';
+import { useReportDirty } from '../useDirtyCheck';
 import { EMPTY_FORM, WizardContext, type WizardCtx } from './wizardContext';
 import { useApprovalSync } from './AwaitingApprovers';
 import { useApproval } from './ApprovalProvider';
@@ -64,13 +67,13 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
 });
 
-export interface DecideInvoiceActionProps {
-  review: InvoiceReview;
-  canWrite: boolean;
-  reload: () => Promise<InvoiceReview | null>;
+/** A command-bar command and the dialog it opens (the caller renders `dialog` beside the bar). */
+export interface CommandAndDialog {
+  action: RecordCommandBarAction | null;
+  dialog: React.ReactNode;
 }
 
-export function DecideInvoiceAction({ review, canWrite, reload }: DecideInvoiceActionProps) {
+export function useDecideInvoiceCommand(review: InvoiceReview, canWrite: boolean, reload: () => Promise<InvoiceReview | null>): CommandAndDialog {
   const { state, api, invoiceId, refresh, locks } = useApproval();
   useApprovalSync(review);
   // The server's state shows the decision is done: a request kept locked from an unsure send has nothing left to repeat. ISS-032: not while
@@ -87,6 +90,9 @@ export function DecideInvoiceAction({ review, canWrite, reload }: DecideInvoiceA
   // `seq` keys each opening and changes only while closed, so the form, the steps and the read-only choice start fresh.
   const [wizard, setWizard] = React.useState<{ open: boolean; seq: number } | null>(null);
   const access = decisionAccess(review, state, canWrite);
+  // Task 195: an EDITABLE decision wizard being open is work in progress (its notes, reasons and notices are in it), so the Console modal
+  // asks before it browses away from it. The read-only view ("View decision") holds nothing to lose, so it never prompts.
+  useReportDirty(wizard?.open === true && access === 'decide');
 
   const refreshApproval = React.useCallback(() => refresh(), [refresh]);
   const openWizard = React.useCallback(() => {
@@ -96,35 +102,33 @@ export function DecideInvoiceAction({ review, canWrite, reload }: DecideInvoiceA
     setWizard(prev => (prev ? { ...prev, open: false } : prev));
   }, []);
 
-  return (
-    <>
-      {access === 'decide' && (
-        <Button appearance="primary" onClick={openWizard} data-testid="decide-invoice">
-          Decide invoice…
-        </Button>
-      )}
-      {access === 'view' && (
-        <Button onClick={openWizard} data-testid="view-decision">
-          View decision
-        </Button>
-      )}
-      {/* Keyed per opening: the form, the steps and the read-only choice start fresh each time. */}
-      {wizard && state && (
-        <InvoiceDecisionWizard
-          key={wizard.seq}
-          open={wizard.open}
-          onClose={closeWizard}
-          review={review}
-          approval={state}
-          api={api}
-          invoiceId={invoiceId}
-          reload={reload}
-          refreshApproval={refreshApproval}
-          locks={locks}
-        />
-      )}
-    </>
-  );
+  const DecideIcon = RECORD_ACTION_ICONS.decide;
+  const HistoryIcon = RECORD_ACTION_ICONS.history;
+  const action: RecordCommandBarAction | null =
+    access === 'decide'
+      ? { id: 'decide-invoice', label: 'Decide invoice…', tooltip: 'Decide invoice…', icon: <DecideIcon />, onClick: openWizard, visible: true, testId: 'decide-invoice' }
+      : access === 'view'
+        ? { id: 'view-decision', label: 'View decision', tooltip: 'View decision', icon: <HistoryIcon />, onClick: openWizard, visible: true, testId: 'view-decision' }
+        : null;
+
+  // Keyed per opening: the form, the steps and the read-only choice start fresh each time.
+  const dialog =
+    wizard && state ? (
+      <InvoiceDecisionWizard
+        key={wizard.seq}
+        open={wizard.open}
+        onClose={closeWizard}
+        review={review}
+        approval={state}
+        api={api}
+        invoiceId={invoiceId}
+        reload={reload}
+        refreshApproval={refreshApproval}
+        locks={locks}
+      />
+    ) : null;
+
+  return { action, dialog };
 }
 
 export interface IncompleteDecisionBannerProps {
@@ -192,6 +196,8 @@ export function IncompleteDecisionBanner({ review, reload }: IncompleteDecisionB
   const { loadNotice, reset: resetNoticeDrafts } = useNoticeDrafts(api, invoiceId, noticeWriter);
   const [locked, setLocked] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  // Task 195: a repeat in flight, or the open form with a reason or note typed, is unsaved work for the Console modal's browse guard.
+  useReportDirty(busy || (dialog?.open === true && (reason.trim() !== '' || note.trim() !== '')));
   const [error, setError] = React.useState<string | null>(null);
   // One repeat at a time: a second click before the busy state renders sends nothing.
   const sending = React.useRef(false);

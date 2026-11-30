@@ -117,6 +117,33 @@ public static class AnalysisServicesModule
         Sprk.Bff.Api.Services.Dataverse.Extensions.MetadataServiceExtensions.AddCoreAncestorResolver(services);
         services.TryAddScoped<Sprk.Bff.Api.Services.Dataverse.DocumentIndexParentResolver>();
 
+        // The matter type a document's chunks carry (Matter Type search filter): derived from the parent the resolver above chose.
+        // Unconditional for the same reason (FileIndexingService, a scoped consumer, is registered under the AI gate, and the
+        // bulk/app-only handlers resolve it from their scope).
+        services.TryAddScoped<Sprk.Bff.Api.Services.Dataverse.DocumentMatterTypeResolver>();
+
+        // The scheduled job that keeps those fields current (ADR-036 A1 rule 6: AddScheduledJob, no BackgroundService). UNCONDITIONAL: it
+        // resolves the AI-gated services (IKnowledgeDeploymentService, SearchIndexClient) from its own scope and skips the run when they
+        // are absent, so AI-off registers and runs it harmlessly (§10 F.1). Cron is fixed; the kill switch is MatterTypeIndexSync:Enabled
+        // (a change needs a restart) and the admin enable/disable (ADR-036 A1 §2).
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncOptions.SectionName));
+        services.TryAddSingleton(TimeProvider.System);
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncOptions.SectionName).GetValue("Enabled", true));
+
+        // GitHub #3351 — removes the chunks of documents deleted in Dataverse from the knowledge and discovery indexes (a delete made in
+        // the model-driven app reaches no BFF code). Same shape as the job above: UNCONDITIONAL, resolves the AI-gated services from its
+        // own scope and skips the run when they are absent; every six hours; the kill switch is DeletedDocumentIndexSweep:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName).GetValue("Enabled", false));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped
@@ -609,6 +636,12 @@ public static class AnalysisServicesModule
         // the submission processor) which are unconditional; this Null peer keeps their
         // DI resolution green under compound-OFF and surfaces 503 ProblemDetails to callers.
         services.AddScoped<IInvoiceAi, NullInvoiceAi>();
+
+        // L1 - IAgreementAi (P3 Fail-Fast; spaarke-intake-pipeline-r1 task 004, FR-02). Real impl registered in
+        // AddPublicContractsFacade. Consumed by the intake orchestrator's NDA harness (task 015), which is unconditional;
+        // this Null peer keeps its DI resolution green under compound-OFF and holds the run with a typed
+        // FeatureDisabledException (ai.agreement.disabled) instead of returning an empty classification or a fake plan.
+        services.AddScoped<IAgreementAi, NullAgreementAi>();
 
         // L1 — IWorkspacePrefillAi (P3 Fail-Fast). Real impl registered in AddPublicContractsFacade.
         // Consumed by MatterPreFillService (Create-Matter wizard pre-fill). Stream-pre-stream
@@ -1417,6 +1450,13 @@ public static class AnalysisServicesModule
 
         services.AddScoped<IBriefingAi, BriefingAi>();
         services.AddScoped<IInvoiceAi, InvoiceAi>();
+
+        // IAgreementAi -> AgreementAi (spaarke-intake-pipeline-r1 task 004, FR-02): the ADR-013 PublicContracts seam for the
+        // app-only agreement-classify and agreement-edit-plan Actions, on IInvoiceAi's pattern. Its dependencies are
+        // IActionResolver/IActionRunner (AddLinearConsumers, same compound gate), IAgreementTypeRegistryReader and the
+        // prompt assembler (AddAnalysisOrchestrationServices, same gate) and TimeProvider (registered unconditionally above).
+        // Null peer: NullAgreementAi in AddNullObjectsForCompoundOff. Scoped like IActionResolver.
+        services.AddScoped<IAgreementAi, AgreementAi>();
         services.AddScoped<IWorkspacePrefillAi, WorkspacePrefillAi>();
         services.AddScoped<IRecordMatchingAi, RecordMatchingAi>();
 

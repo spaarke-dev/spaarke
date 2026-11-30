@@ -31,7 +31,6 @@ import { Dismiss16Regular } from '@fluentui/react-icons';
 import type {
   SearchDomain,
   SearchFilters,
-  HybridMode,
   ViewMode,
   VisualizationColorBy,
   TimelineDateField,
@@ -62,6 +61,7 @@ import { DocumentPreviewDialog } from './components/DocumentPreviewDialog';
 import { SearchResultsGrid } from './components/SearchResultsGrid';
 import { listActiveSearchIndexes, type AiSearchIndexRow } from './services/aiSearchIndexService';
 import { buildSearchRequestFragment, type SearchRequestFragment } from './services/targetEntityNormalize';
+import { DEFAULT_FILTERS, buildInitialFilters } from './utils/initialFilters';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -93,15 +93,6 @@ export interface AppProps {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-const DEFAULT_FILTERS: SearchFilters = {
-  documentTypes: [],
-  fileTypes: [],
-  matterTypes: [],
-  dateRange: { from: null, to: null },
-  threshold: 50,
-  searchMode: 'rrf',
-};
 
 /** Maps non-document domains to their Dataverse entity logical names */
 const DOMAIN_RECORD_TYPES: Record<SearchDomain, string[]> = {
@@ -144,40 +135,31 @@ function deriveSearchDomain(fragment: SearchRequestFragment | null | undefined):
   }
 }
 
-/**
- * Map the envelope `searchMode` literal (PCF/URL) to the API `HybridMode`
- * literal used by request bodies. See `EnvelopeSearchMode` doc-comment in
- * `types/index.ts` — `hybrid` is the envelope alias for the API's `rrf`.
- */
-function envelopeSearchModeToHybridMode(mode: AppUrlParams['searchMode']): HybridMode | undefined {
-  if (mode === 'hybrid') return 'rrf';
-  if (mode === 'vectorOnly') return 'vectorOnly';
-  if (mode === 'keywordOnly') return 'keywordOnly';
-  return undefined;
+/** Names shown when a kind of record has no index in the list (#3195). */
+const DOMAIN_LABELS: Record<SearchDomain, string> = {
+  documents: 'Documents',
+  matters: 'Matters',
+  projects: 'Projects',
+  invoices: 'Invoices',
+};
+
+function domainOfRow(row: AiSearchIndexRow): SearchDomain {
+  return deriveSearchDomain(buildSearchRequestFragment(row));
 }
 
 /**
- * Seed `SearchFilters` state from URL-derived envelope params (FR-CP-03).
- * Used as the lazy `useState` initializer so values are present BEFORE the
- * first render commits and the auto-search effect fires — guaranteeing the
- * very first network POST uses URL-derived filters.
- *
- * Missing/undefined URL values fall back to `DEFAULT_FILTERS` so the page
- * still renders correctly when opened without any envelope.
+ * The index to search for a domain: the default row when it is of that domain; else a general one
+ * (tenant-wide or Document — an Events or Work Assignment index also derives to 'documents' but
+ * searches less); else the first in display order. Undefined when the list has no index of that
+ * domain. Used for a `domain` in the URL (#3171) and for a saved search (#3195).
  */
-function buildInitialFilters(urlParams: AppUrlParams | undefined): SearchFilters {
-  if (!urlParams) return DEFAULT_FILTERS;
-  const mappedSearchMode = envelopeSearchModeToHybridMode(urlParams.searchMode);
-  return {
-    ...DEFAULT_FILTERS,
-    fileTypes: urlParams.fileTypes ?? DEFAULT_FILTERS.fileTypes,
-    dateRange: {
-      from: urlParams.dateFrom ?? null,
-      to: urlParams.dateTo ?? null,
-    },
-    threshold: urlParams.threshold ?? DEFAULT_FILTERS.threshold,
-    searchMode: mappedSearchMode ?? DEFAULT_FILTERS.searchMode,
+function pickIndexForDomain(rows: AiSearchIndexRow[], domain: SearchDomain): AiSearchIndexRow | undefined {
+  const domainRows = rows.filter(r => domainOfRow(r) === domain);
+  const isGeneral = (r: AiSearchIndexRow): boolean => {
+    const fragment = buildSearchRequestFragment(r);
+    return fragment.scope === 'all' || fragment.entityType === 'document';
   };
+  return domainRows.find(r => r.sprk_isdefault === true) ?? domainRows.find(isGeneral) ?? domainRows[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -303,13 +285,28 @@ export const App: React.FC<AppProps> = ({
   // `activeDomain` derivation used for grid/view defaults.
   const [searchIndexes, setSearchIndexes] = useState<AiSearchIndexRow[]>([]);
   const [isLoadingSearchIndexes, setIsLoadingSearchIndexes] = useState<boolean>(true);
-  const [selectedSearchIndexId, setSelectedSearchIndexId] = useState<string>('');
+  const [selectedSearchIndexId, setSelectedSearchIndexIdState] = useState<string>('');
+  // Mirrors of the loaded list (null until it loads) and the selection, written synchronously, so a
+  // handler that runs before React re-renders sees them (a saved search chosen just as the list
+  // arrives, #3195).
+  const loadedIndexesRef = useRef<AiSearchIndexRow[] | null>(null);
+  const selectedSearchIndexIdRef = useRef('');
+  const setSelectedSearchIndexId = useCallback((id: string) => {
+    selectedSearchIndexIdRef.current = id;
+    setSelectedSearchIndexIdState(id);
+  }, []);
+  // The page searches a domain the list has no index of (#3195): nothing is selected, the search
+  // goes to the standard index for that kind of record, and the selector says so.
+  const [unindexedDomain, setUnindexedDomain] = useState<SearchDomain | null>(null);
+  // A saved search chosen before the list loaded: the list then selects an index of its domain.
+  const savedSearchDomainRef = useRef<SearchDomain | null>(null);
 
   // `activeDomain` is now DERIVED from the selected row's fragment. We still
   // keep it as state so existing code that branches on the domain (grid
   // columns, gridRecords adapter, visualization defaults) works unchanged.
-  // The legacy `initialDomain` URL envelope is honored only as a fallback
-  // when no rows are loaded yet (first render before the catalog fetch).
+  // `initialDomain` (the URL envelope's `domain`) holds until the catalog
+  // loads; then the selection below keeps a requested domain when an index of
+  // that domain exists (#3171), and otherwise takes the selected row's domain.
   const [activeDomain, setActiveDomain] = useState<SearchDomain>(initialDomain);
 
   // Column-picker state lifted out of SearchResultsGrid so the unified
@@ -469,14 +466,25 @@ export const App: React.FC<AppProps> = ({
   }, [searchIndexes, selectedSearchIndexId]);
 
   const executeSearch = useCallback(
-    (searchQuery: string, searchFilters: SearchFilters, domain: SearchDomain) => {
+    (
+      searchQuery: string,
+      searchFilters: SearchFilters,
+      domain: SearchDomain,
+      // The index the caller has just chosen, before `selectedSearchIndexId` state catches up (a saved
+      // search on another domain, #3195). `{ row: null }` = the list has no index of this domain: no index
+      // row is sent, so the search goes to the URL's index when the domain is the URL's own, else to the
+      // standard index for that kind of record (see `envelopeSearchIndexName` below).
+      selection?: { row: AiSearchIndexRow | null }
+    ) => {
       setSelectedIds([]);
 
       // Phase G — dropdown-derived fragment is the single source of truth for
       // scope/entityType/searchIndexName. When unavailable (catalog still
       // loading or empty), the hooks fall back to legacy URL-envelope behavior.
-      const fragment = currentFragment;
-      const envelopeSearchIndexName = urlParams?.searchIndexName ?? null;
+      const fragment = selection ? (selection.row ? buildSearchRequestFragment(selection.row) : null) : currentFragment;
+      // The URL's index belongs to the URL's domain: a search of another domain (a saved search of
+      // another kind of record, with no index of that kind selected) never sends it (#3195).
+      const envelopeSearchIndexName = domain === initialDomain ? (urlParams?.searchIndexName ?? null) : null;
 
       // Phase G hot-fix (2026-06-10): Document-target dropdown rows are *file
       // indexes* — the user's intent when switching among them is "search this
@@ -521,7 +529,16 @@ export const App: React.FC<AppProps> = ({
         );
       }
     },
-    [searchDocuments, searchRecords, hasUserInitiatedSearch, initialScope, initialEntityId, urlParams, currentFragment]
+    [
+      searchDocuments,
+      searchRecords,
+      hasUserInitiatedSearch,
+      initialScope,
+      initialEntityId,
+      initialDomain,
+      urlParams,
+      currentFragment,
+    ]
   );
 
   // =============================================
@@ -545,6 +562,7 @@ export const App: React.FC<AppProps> = ({
       const newDomain = deriveSearchDomain(fragment);
       setSelectedSearchIndexId(row.sprk_aisearchindexid);
       setActiveDomain(newDomain);
+      setUnindexedDomain(null);
       setSelectedIds([]);
 
       // Phase G hot-fix (2026-06-10): Document-target rows preserve the URL-
@@ -580,7 +598,7 @@ export const App: React.FC<AppProps> = ({
         );
       }
     },
-    [query, filters, urlParams, initialScope, initialEntityId, searchDocuments, searchRecords]
+    [query, filters, urlParams, initialScope, initialEntityId, searchDocuments, searchRecords, setSelectedSearchIndexId]
   );
 
   const handleFiltersChange = useCallback((newFilters: SearchFilters) => {
@@ -655,8 +673,9 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectSavedSearch = useCallback(
     (search: SavedSearch) => {
+      const domain = search.searchDomain;
       setCurrentSearchName(search.name);
-      setActiveDomain(search.searchDomain);
+      setActiveDomain(domain);
       setFilters(search.filters);
       setViewMode(search.viewMode);
       setQuery(search.query);
@@ -666,9 +685,27 @@ export const App: React.FC<AppProps> = ({
         setTreemapGroupBy(search.graphClusterBy);
         setTimelineColorBy(search.graphClusterBy);
       }
-      executeSearch(search.query, search.filters, search.searchDomain);
+
+      // The search runs against an index of the saved search's domain (#3195). Before, a saved Matters
+      // search chosen while a Documents index was selected ran a record search against that index.
+      // The current index is kept when it is already of that domain (the user picked it).
+      // Read the list through its synchronous mirror: React may not have re-rendered since it arrived.
+      const rows = loadedIndexesRef.current;
+      if (rows === null) {
+        // The list is not loaded yet: it selects an index of this domain when it arrives.
+        savedSearchDomainRef.current = domain;
+      }
+      if (rows === null || rows.length === 0) {
+        executeSearch(search.query, search.filters, domain);
+        return;
+      }
+      const currentRow = rows.find(r => r.sprk_aisearchindexid === selectedSearchIndexIdRef.current);
+      const row = currentRow && domainOfRow(currentRow) === domain ? currentRow : pickIndexForDomain(rows, domain);
+      setSelectedSearchIndexId(row?.sprk_aisearchindexid ?? '');
+      setUnindexedDomain(row ? null : domain);
+      executeSearch(search.query, search.filters, domain, { row: row ?? null });
     },
-    [executeSearch]
+    [executeSearch, setSelectedSearchIndexId]
   );
 
   // Cancel handler — clear AI Search query + filters + saved-search selection.
@@ -709,9 +746,11 @@ export const App: React.FC<AppProps> = ({
   //
   // Default-selection precedence (spec §6):
   //   1. URL envelope `searchIndexName` matches a row → select that row
-  //   2. Row with `sprk_isdefault === true` → select it
-  //   3. First row in `sprk_displayorder` order → select it
-  //   4. Empty list → leave `selectedSearchIndexId === ''` (UI disables)
+  //   2. URL envelope `domain` (or a saved search chosen before the list loaded) → select an
+  //      index of that domain (#3171); with none, stay on the domain and select nothing (#3195)
+  //   3. Row with `sprk_isdefault === true` → select it
+  //   4. First row in `sprk_displayorder` order → select it
+  //   Empty list → leave `selectedSearchIndexId === ''` (UI disables)
   //
   // The catalog load is fire-and-forget (errors logged in the service); the
   // effect runs ONCE on mount because all deps are stable initial values.
@@ -726,6 +765,7 @@ export const App: React.FC<AppProps> = ({
       const rows = await listActiveSearchIndexes();
       if (cancelled) return;
 
+      loadedIndexesRef.current = rows;
       setSearchIndexes(rows);
       setIsLoadingSearchIndexes(false);
 
@@ -736,11 +776,15 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      // 1. URL envelope match
+      // A saved search chosen before the list arrived (#3195) asks for its own domain.
+      const savedSearchDomain = savedSearchDomainRef.current;
+      savedSearchDomainRef.current = null;
+
+      // 1. URL envelope match (unless a saved search of another domain was chosen meanwhile)
       const envelopeName = urlParams?.searchIndexName?.trim() ?? '';
       if (envelopeName.length > 0) {
         const envelopeRow = rows.find(r => r.sprk_searchindexname === envelopeName);
-        if (envelopeRow) {
+        if (envelopeRow && (!savedSearchDomain || domainOfRow(envelopeRow) === savedSearchDomain)) {
           setSelectedSearchIndexId(envelopeRow.sprk_aisearchindexid);
           // Update activeDomain to match the row so the first auto-fire
           // search (below) routes to the correct hook.
@@ -749,7 +793,25 @@ export const App: React.FC<AppProps> = ({
         }
       }
 
-      // 2. `sprk_isdefault === true`
+      // 2. The domain the caller asked for (`domain` in the URL envelope, e.g. the Console's
+      //    search criteria with Matters chosen). Pick an index of that domain: the default row
+      //    when it is one; else a general one (tenant-wide or Document — an Events or Work
+      //    Assignment index also derives to 'documents' but searches less); else the first in
+      //    display order. Without this, step 3 replaced the requested domain with the default
+      //    index's domain once the list loaded (#3171). A saved search chosen meanwhile asks the
+      //    same way. With no index for that domain, the page stays on it and selects nothing:
+      //    the search goes to the standard index for that kind of record and the selector says
+      //    so. Before, the default index took over and the results already shown vanished (#3195).
+      const requestedDomain = savedSearchDomain ?? urlParams?.domain;
+      if (requestedDomain) {
+        const domainRow = pickIndexForDomain(rows, requestedDomain);
+        setSelectedSearchIndexId(domainRow?.sprk_aisearchindexid ?? '');
+        setActiveDomain(requestedDomain);
+        setUnindexedDomain(domainRow ? null : requestedDomain);
+        return;
+      }
+
+      // 3. `sprk_isdefault === true`
       const defaultRow = rows.find(r => r.sprk_isdefault === true);
       if (defaultRow) {
         setSelectedSearchIndexId(defaultRow.sprk_aisearchindexid);
@@ -757,7 +819,7 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      // 3. First row in displayorder/displayname order (already sorted by
+      // 4. First row in displayorder/displayname order (already sorted by
       // the OData query).
       const firstRow = rows[0];
       setSelectedSearchIndexId(firstRow.sprk_aisearchindexid);
@@ -770,7 +832,7 @@ export const App: React.FC<AppProps> = ({
     // urlParams identity is stable (memoized at App boundary by parent); the
     // effect runs once on mount regardless. Including it in deps so React's
     // exhaustive-deps lint is happy.
-  }, [urlParams]);
+  }, [urlParams, setSelectedSearchIndexId]);
 
   // =============================================
   // Auto-search on load (FR-13)
@@ -880,6 +942,7 @@ export const App: React.FC<AppProps> = ({
           selectedSearchIndexId={selectedSearchIndexId}
           isLoadingSearchIndexes={isLoadingSearchIndexes}
           onSelectSearchIndex={handleSelectSearchIndex}
+          unindexedDomainLabel={unindexedDomain ? DOMAIN_LABELS[unindexedDomain] : undefined}
           filters={filters}
           onFiltersChange={handleFiltersChange}
           onSearch={handleFilterSearch}

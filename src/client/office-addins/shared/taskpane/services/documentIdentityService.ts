@@ -2,6 +2,7 @@ import { apiClient, ApiClientError } from '@shared/services';
 import type { IHostAdapter } from '@shared/adapters/IHostAdapter';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { ACCESS_SYSTEM_FAILURE_REASON_CODE } from '../utils/errorMessages';
+import type { SavedAttachmentCounts } from './savedEmailAttachments';
 
 /**
  * documentIdentityService.ts
@@ -76,6 +77,17 @@ export type DocumentIdentityOutcome =
        * absent) and the consumers need no change.
        */
       relatedRecordKnown?: boolean;
+      /**
+       * Task 141: on the email route only, the names of the saved email's child documents (its saved attachments) the caller
+       * may read. An attachment is saved when its file name is one of these, case-insensitive. Absent when nothing can be
+       * said (the Word routes, an older server, or a failed read): the pane then shows no saved/unsaved marks.
+       */
+      savedAttachmentNames?: string[];
+      /**
+       * Task 145: on the email route, how many saved attachment documents of each name the server lists (case-insensitive
+       * keys). Sent with `savedAttachmentNames`; absent from an older server, which leaves the name marks as they were.
+       */
+      savedAttachmentCounts?: SavedAttachmentCounts;
     }
   | {
       /**
@@ -141,6 +153,10 @@ interface BffDocumentIdentityResponse {
    */
   relatedRecordWithheld?: boolean | null;
   reason?: string | null;
+  /** Task 141: email route only — the saved attachments' names the caller may read. Omitted when not determined. */
+  savedAttachmentNames?: string[] | null;
+  /** Task 145: email route only — saved attachment documents per name (a number each). Omitted with `savedAttachmentNames`. */
+  savedAttachmentCounts?: Record<string, unknown> | null;
 }
 
 /** @internal The one ProblemDetails extension this service reads off a 403 (not in the shared `ApiError` type). */
@@ -183,6 +199,14 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
         }
       : null,
     ...(recordWithheld ? { relatedRecordKnown: false } : {}),
+    // Task 141: only a list is kept; anything else is "not determined" (no marks), never "none saved".
+    ...(Array.isArray(response.savedAttachmentNames)
+      ? { savedAttachmentNames: savedAttachmentNamesOf(response) ?? [] }
+      : {}),
+    // Task 145: the counts only ever accompany the names; a malformed object is "no counts" (the name marks).
+    ...(Array.isArray(response.savedAttachmentNames) && savedAttachmentCountsOf(response)
+      ? { savedAttachmentCounts: savedAttachmentCountsOf(response) as SavedAttachmentCounts }
+      : {}),
   };
 }
 
@@ -346,11 +370,68 @@ const RESOLVE_EMAIL_IDENTITY_ENDPOINT = '/api/documents/resolve-email-identity';
  * answer never blocks Save. Never throws. Keys are sent in the body, never in a URL.
  */
 export async function resolveEmailIdentity(
-  keys: { internetMessageId: string; exchangeItemId: string | null } | null | undefined
+  keys: { internetMessageId: string; exchangeItemId: string | null } | null | undefined,
+  /**
+   * Task 143: called (before the promise settles) with the `not_saved` answer's `savedAttachmentNames` — the email's
+   * attachments saved on their own — only when the email is not saved and the server sent the field. Task 145: the second
+   * argument is their per-name counts, present only when the server sent those too.
+   */
+  onUnsavedEmailSavedAttachmentNames?: (names: string[], counts?: SavedAttachmentCounts) => void
 ): Promise<DocumentIdentityOutcome | null> {
+  const answer = await resolveEmailIdentityAnswer(keys);
+  if (!answer.identity && answer.savedAttachmentNames) {
+    if (answer.savedAttachmentCounts) {
+      onUnsavedEmailSavedAttachmentNames?.(answer.savedAttachmentNames, answer.savedAttachmentCounts);
+    } else {
+      onUnsavedEmailSavedAttachmentNames?.(answer.savedAttachmentNames);
+    }
+  }
+  return answer.identity;
+}
+
+/**
+ * Task 143: the email lookup's whole answer. `identity` is exactly {@link resolveEmailIdentity}'s result. When the email is
+ * NOT saved (`identity` null), `savedAttachmentNames` are the names of its attachments saved on their own (no `.eml`) that
+ * the caller may read — present only when the server sent the field. Absent means nothing can be said (an older server,
+ * a read fault, a failed lookup): the pane then marks no attachment saved or unsaved (task 141's rule). Never throws.
+ */
+export interface EmailIdentityAnswer {
+  identity: DocumentIdentityOutcome | null;
+  savedAttachmentNames?: string[];
+  /** Task 145: the per-name counts of those attachments, when the server sent them with the names. */
+  savedAttachmentCounts?: SavedAttachmentCounts;
+}
+
+/** The `savedAttachmentNames` list of a response, the same filter as {@link toResolvedOutcome}; undefined when absent. */
+function savedAttachmentNamesOf(response: BffDocumentIdentityResponse): string[] | undefined {
+  return Array.isArray(response.savedAttachmentNames)
+    ? response.savedAttachmentNames.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+    : undefined;
+}
+
+/**
+ * Task 145: the `savedAttachmentCounts` map of a response — its non-negative finite numbers by name; `undefined` when the
+ * field is absent, not an object, or holds no usable entry (then the pane keeps the name marks).
+ */
+function savedAttachmentCountsOf(response: BffDocumentIdentityResponse): SavedAttachmentCounts | undefined {
+  const raw = response.savedAttachmentCounts;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const counts: Record<string, number> = {};
+  for (const [name, count] of Object.entries(raw)) {
+    if (name.trim() !== '' && typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+      counts[name] = Math.floor(count);
+    }
+  }
+  return Object.keys(counts).length > 0 ? counts : undefined;
+}
+
+/** Task 143: {@link resolveEmailIdentity}, also returning the names a `not_saved` answer carries. */
+export async function resolveEmailIdentityAnswer(
+  keys: { internetMessageId: string; exchangeItemId: string | null } | null | undefined
+): Promise<EmailIdentityAnswer> {
   const internetMessageId = keys?.internetMessageId?.trim();
   if (!internetMessageId) {
-    return null;
+    return { identity: null };
   }
   try {
     const response = await apiClient.post<BffDocumentIdentityResponse>(RESOLVE_EMAIL_IDENTITY_ENDPOINT, {
@@ -358,12 +439,16 @@ export async function resolveEmailIdentity(
       ...(keys?.exchangeItemId ? { exchangeItemId: keys.exchangeItemId } : {}),
     });
     if (!response.resolved || !cleanGuid(response.documentId)) {
-      return null;
+      const names = response.resolved ? undefined : savedAttachmentNamesOf(response);
+      const counts = names ? savedAttachmentCountsOf(response) : undefined;
+      return names
+        ? { identity: null, savedAttachmentNames: names, ...(counts ? { savedAttachmentCounts: counts } : {}) }
+        : { identity: null };
     }
-    return toResolvedOutcome(response);
+    return { identity: toResolvedOutcome(response) };
   } catch (err) {
     console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
-    return null;
+    return { identity: null };
   }
 }
 

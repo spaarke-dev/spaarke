@@ -50,14 +50,6 @@
       "count": 2
     }
   },
-  "src/client/code-pages/SemanticSearch/src/services/DataverseWebApiService.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "src/client/code-pages/SemanticSearch/src/services/aiSearchIndexService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -281,7 +273,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/useEmailWorkspaceRecord.ts": {
@@ -348,7 +340,7 @@
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 12
+      "count": 11
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/useCommunicationArrivals.ts": {
@@ -820,10 +812,10 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 18
+      "count": 16
     },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/openEmailCompose.ts": {
@@ -921,7 +913,7 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/RecordNavigationModalShell/RecordNavigationModalShell.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/hooks/useDocumentStreamConsumer.ts": {
@@ -1001,7 +993,7 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeAnalysisStep.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 5
+      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummaryResultsStep.tsx": {
@@ -1123,19 +1115,6 @@
   "src/client/shared/Spaarke.UI.Components/src/services/FetchXmlService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    }
-  },
-  "src/client/shared/Spaarke.UI.Components/src/services/FieldMappingHandler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 5
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.UI.Components/src/services/FieldMappingService.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/services/FieldSecurityService.ts": {
@@ -1277,11 +1256,6 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 14
     },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.UI.Components/src/utils/adapters/bffDataServiceAdapter.ts": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1645,7 +1619,7 @@
   },
   "src/solutions/SpaarkeAi/src/components/context/SemanticSearchCriteriaTool.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
+      "count": 1
     },
     "no-restricted-syntax": {
       "count": 2

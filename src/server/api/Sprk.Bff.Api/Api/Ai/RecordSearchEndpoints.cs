@@ -115,6 +115,12 @@ public static class RecordSearchEndpoints
             });
         }
 
+        // Validate: matterTypes is bounded
+        if (request.Filters?.MatterTypes is { Count: > Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchFilters.MaxMatterTypes })
+        {
+            return SemanticSearchEndpoints.TooManyMatterTypesProblem();
+        }
+
         // The filter's decision. Absent = the filter did not run: refuse rather than serve unfiltered.
         // This is the forcing function — if someone detaches AddRecordSearchAuthorizationFilter, this
         // route stops answering instead of quietly reverting to the tenant-wide enumeration it used to be.
@@ -186,9 +192,10 @@ public static class RecordSearchEndpoints
             logger.LogError(ex, "Record search failed for recordTypes=[{RecordTypes}]",
                 string.Join(", ", request.RecordTypes));
 
+            // A fixed message: the exception's own text (an index or Dataverse error) is logged above, never returned.
             return Results.Problem(
                 title: "Record Search Failed",
-                detail: ex.Message,
+                detail: "Record search could not be completed.",
                 statusCode: 500,
                 extensions: new Dictionary<string, object?>
                 {

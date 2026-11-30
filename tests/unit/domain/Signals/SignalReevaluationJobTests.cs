@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using System.Diagnostics.Metrics;
 using System.ServiceModel;
 using System.Xml.Linq;
@@ -2661,7 +2662,8 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>Task 143: the reconciler's conditional owner write, over <see cref="Org"/>.</summary>
         public ReownWebApi ReownApi { get; }
-        public IDistributedCache Cache { get; } = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        /// <summary>The job's distributed cache (a <see cref="MemoryDistributedCache"/> unless a test passes its own, task 224).</summary>
+        public IDistributedCache Cache { get; }
         public List<LogEntry> Log { get; } = new();
         public SignalWriter Writer { get; }
         public SignalEvaluator Evaluator { get; }
@@ -2672,8 +2674,18 @@ public partial class SignalReevaluationJobTests
         /// <summary>Task 153: the real Decision Record writer, over the same two seams (its creates land in <see cref="WriterOrg.DecisionRecordRows"/>).</summary>
         public DecisionRecordWriter Records { get; }
 
-        public Harness(DateTimeOffset? runAt = null, string? writerClientId = null)
+        /// <summary>Task 232: the scopes the job and the writer resolve their scoped services from.</summary>
+        public IServiceScopeFactory Scopes { get; }
+
+        /// <summary>Task 232: ebilling-r1's <see cref="FinanceRollupService"/> at its virtual seam, recording each recalculation the job asks
+        /// for (built on first use).</summary>
+        public RollupRecorder Rollup => _rollup ??= new RollupRecorder();
+
+        private RollupRecorder? _rollup;
+
+        public Harness(DateTimeOffset? runAt = null, string? writerClientId = null, IDistributedCache? cache = null)
         {
+            Cache = cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
             Clock = new FakeTimeProvider(runAt ?? RunAt);
             Sysadmin.Org = Org;
             Org.Now = () => Clock.GetUtcNow().UtcDateTime;
@@ -2698,7 +2710,12 @@ public partial class SignalReevaluationJobTests
             services.AddScoped(sp => new Sprk.Bff.Api.Services.Access.SecureChildReconciler(
                 Sysadmin, Ownership, sp.GetRequiredService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>(), ReownApi,
                 configuration, NullLogger<Sprk.Bff.Api.Services.Access.SecureChildReconciler>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing));
+            // Task 232: the job resolves ebilling-r1's scoped FinanceRollupService per pass; here its virtual seam (Rollup).
+            services.AddScoped<FinanceRollupService>(_ => Rollup);
+            // Task 233 (D-232): the job resolves the shared privilege rule per pass for its condition-cleared records (app-only read).
+            services.AddScoped(_ => new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance));
             var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+            Scopes = scopes;
             Writer = new SignalWriter(writerClient, Sysadmin,
                 new Ownership.CoreAncestorResolver(Sysadmin, StampColumnProbe, NullLogger<Ownership.CoreAncestorResolver>.Instance),
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
@@ -2713,7 +2730,7 @@ public partial class SignalReevaluationJobTests
                 Sysadmin,
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
                 Clock, Logger<DecisionRecordWriter>(), new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
-            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, Clock, Logger<SignalReevaluationJob>());
+            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, scopes, Clock, Logger<SignalReevaluationJob>());
             Sysadmin.Stub(new Entity("sprk_matter", MatterId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
             Sysadmin.Stub(new Entity("sprk_project", ProjectId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
         }
@@ -2945,6 +2962,9 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>Task 153: the attribution reads the Decision Record writer made (the subject read with its <c>changedby</c> link).</summary>
         public int ChangedByReads { get; private set; }
+
+        /// <summary>Task 233: each app-only privilege read of <c>sprk_communication</c> (the condition-cleared record's flag).</summary>
+        public List<QueryExpression> PrivilegeReads { get; } = new();
 
         /// <summary>Task 153: an enabled, interactive person (access mode Read-Write, no application id).</summary>
         public Guid Person(Guid id)
@@ -3209,10 +3229,13 @@ public partial class SignalReevaluationJobTests
         }
 
         /// <summary>A query with <c>PageInfo.Count</c> set is answered one page at a time, ordered by id (every paged read here orders by
-        /// its primary key), with <c>MoreRecords</c> and a paging cookie as Dataverse sets them; any other query gets every row.</summary>
-        private EntityCollection Paged(QueryExpression query, IEnumerable<Entity> rows)
+        /// its primary key), with <c>MoreRecords</c> and a paging cookie as Dataverse sets them; any other query gets every row.
+        /// <paramref name="sqlOrder"/> (task 224): order by SQL Server's <c>uniqueidentifier</c> order (<see cref="SqlGuid"/>), as Dataverse
+        /// sorts ids. The .NET <see cref="Guid"/> order differs, so a cursor computed in .NET order would skip rows live yet pass here. Only the
+        /// deleted-policy cursor read uses it: the task 204/209 tests seed and assert in the .NET order.</summary>
+        private EntityCollection Paged(QueryExpression query, IEnumerable<Entity> rows, bool sqlOrder = false)
         {
-            var ordered = rows.OrderBy(r => r.Id).ToList();
+            var ordered = sqlOrder ? rows.OrderBy(r => new SqlGuid(r.Id)).ToList() : rows.OrderBy(r => r.Id).ToList();
             var result = new EntityCollection();
             if (query.PageInfo is not { Count: > 0 } paging)
             {
@@ -3292,6 +3315,8 @@ public partial class SignalReevaluationJobTests
                              {
                                  ConditionOperator.Equal => r.GetAttributeValue<EntityReference>(c.AttributeName)?.Id is { } id && Equals(id, c.Values[0]),
                                  ConditionOperator.Like => r.GetAttributeValue<string>(c.AttributeName)?.Contains(((string)c.Values[0]).Trim('%'), StringComparison.Ordinal) == true,
+                                 // Task 223 (DI-144): WriterCreatedRecord's createdonbehalfby-is-empty condition, as Dataverse evaluates it.
+                                 ConditionOperator.Null => !r.Contains(c.AttributeName) || r[c.AttributeName] is null,
                                  _ => false,
                              })))
                     {
@@ -3337,7 +3362,7 @@ public partial class SignalReevaluationJobTests
                             var copy = new Entity("sprk_signal", row.Id) { RowVersion = Org.VersionOf(row.Id) };
                             foreach (var attribute in row.Attributes) copy[attribute.Key] = attribute.Value;
                             return copy;
-                        }));
+                        }), sqlOrder: true); // task 224: the deleted-policy cursor pages these, so ids sort as Dataverse sorts them
                     break;
                 // Task 209 (#3014): the nightly close's read of the open Signals whose policy is not in force: sprk_signal inner-joined to
                 // sprk_policy on the lookup, answered as Dataverse answers it. The root conditions (the status) hold on the Signal and the
@@ -3411,6 +3436,15 @@ public partial class SignalReevaluationJobTests
                                           && Value("sprk_projectid") is Guid projectId && _rows.TryGetValue(("sprk_project", projectId), out var project):
                     result.Entities.Add(project);
                     break;
+                // Task 233 (D-232): the condition-cleared record's privilege read, app-only: the id and classification of the communications
+                // the closed Signals name, by an In list. A communication not stubbed is absent, as in Dataverse.
+                case "sprk_communication" when query.ColumnSet.Columns.Contains("sprk_privilegeclassification"):
+                    PrivilegeReads.Add(query);
+                    var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_communicationid" && c.Operator == ConditionOperator.In)
+                        .Values.OfType<Guid>().ToHashSet();
+                    foreach (var communication in _rows.Where(r => r.Key.Entity == "sprk_communication" && asked.Contains(r.Key.Id)))
+                        result.Entities.Add(Project(query, communication.Value));
+                    break;
                 case "sprk_communication" when query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_communicationid") is { } byId:
                     if (FailWitnessReads) throw new InvalidOperationException("Simulated failure reading a witness row.");
                     foreach (var witness in WitnessRows["sprk_communication"].Where(w => byId.Values.Contains(w.Id))) result.Entities.Add(witness);
@@ -3422,9 +3456,12 @@ public partial class SignalReevaluationJobTests
                         .SelectMany(c => c.Values).OfType<Guid>().ToHashSet();
                     // Adversarial pass 2: a createdby condition is evaluated (a row with no createdby was not created by that user).
                     var creator = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "createdby")?.Values.Single();
+                    // Task 223 (DI-144): and the createdonbehalfby-is-empty half of WriterCreatedRecord, as Dataverse evaluates it.
+                    var onBehalfOfEmpty = query.Criteria.Conditions.Any(c => c.AttributeName == "createdonbehalfby" && c.Operator == ConditionOperator.Null);
                     // Task 153: and the records the writer created (a condition-cleared closure's, once linked).
                     foreach (var record in DecisionRecords.Values.Concat(Org.DecisionRecordRows.Values).Where(r => wanted.Contains(r.Id)
-                                 && (creator is null || Equals(r.GetAttributeValue<EntityReference>("createdby")?.Id, creator))))
+                                 && (creator is null || Equals(r.GetAttributeValue<EntityReference>("createdby")?.Id, creator))
+                                 && (!onBehalfOfEmpty || r.GetAttributeValue<EntityReference>("createdonbehalfby") is null)))
                     {
                         var copy = new Entity("sprk_decisionrecord", record.Id);
                         // uac-r2 re-check 2 F3-2: only the selected columns come back, as in Dataverse (a column the query leaves out is absent).
@@ -3524,6 +3561,9 @@ public partial class SignalReevaluationJobTests
                     // Task 217: a LIKE as Dataverse evaluates it on a string column: % any run, _ one character, case-insensitive; a null
                     // never matches.
                     ConditionOperator.Like => value is string text && LikeHolds(text, (string)c.Values[0]),
+                    // Task 224: an id cursor (the primary key greater than the last id read), compared in the SQL Server order Paged sorts by.
+                    ConditionOperator.GreaterThan when c.AttributeName == row.LogicalName + "id" =>
+                        new SqlGuid(row.Id).CompareTo(new SqlGuid((Guid)c.Values[0])) > 0,
                     _ => throw new NotSupportedException($"Operator {c.Operator} on {c.AttributeName} is not modelled by the joined read."),
                 };
             }).Concat(filter.Filters.Select(f => Holds(row, f))).ToList();
