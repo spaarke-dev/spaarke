@@ -758,9 +758,10 @@ public class SessionDispatchOrchestrator
     /// <see cref="OutputRouter"/> stores as the <c>SessionOutput</c> payload (ADR-040 store-before-render).
     /// A result that is already a <see cref="JsonElement"/> is cloned (detached from any caller-owned
     /// <c>JsonDocument</c> lifetime); anything else is serialized with the shared web options. A null
-    /// result is a coded-contract violation — fail loud, never store null.
+    /// result is a coded-contract violation — fail loud, never store null. Internal (task 032c): the detached Binding run
+    /// (<c>DetachedPlaybookRunner.StartBindingRunAsCallerAsync</c>) serializes its coded result the same way.
     /// </summary>
-    private static JsonElement SerializeWorkflowResult(object? result, string workflowClassRef)
+    internal static JsonElement SerializeWorkflowResult(object? result, string workflowClassRef)
     {
         if (result is null)
         {

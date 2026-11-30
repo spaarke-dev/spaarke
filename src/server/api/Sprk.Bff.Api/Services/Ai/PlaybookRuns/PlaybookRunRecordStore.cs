@@ -374,6 +374,63 @@ public sealed class PlaybookRunRecordStore
         return new PlaybookRunLink(regarding, ReadDocumentIds(row.GetAttributeValue<string>(InputContextColumn)));
     }
 
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 task 032c: a stored CODED run (<see cref="PlaybookRunKind.Coded"/>, routed through a Binding) for the caller
+    /// who started it (the same owner rule as <see cref="GetOwnedRunAsync"/>), or <see langword="null"/> when there is no such row, it is
+    /// not a coded Binding run, or it is another caller's. Identifiers, state and timings only (ADR-015).
+    /// </summary>
+    /// <remarks>
+    /// A sibling of <see cref="GetOwnedRunAsync"/>, not a branch in it: that read backs the REST run status and detail routes, whose answer
+    /// for a run with no playbook (an unknown run) stays byte-identical. Read app-only, as every read of this store is.
+    /// </remarks>
+    public async Task<StoredCodedRun?> GetOwnedCodedRunAsync(Guid runId, string callerOid, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(
+                RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn,
+                RegardingEntityTypeColumn, RegardingRecordIdColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var row = rows?.Entities?.FirstOrDefault();
+        if (row is null
+            || row.GetAttributeValue<OptionSetValue>(RunKindColumn)?.Value != (int)PlaybookRunKind.Coded
+            || row.GetAttributeValue<EntityReference>(BindingColumn) is not { } binding
+            || binding.Id == Guid.Empty)
+        {
+            return null;
+        }
+
+        var startedByOid = await ReadTriggeredByOidAsync(
+            row.GetAttributeValue<EntityReference>(TriggeredByColumn), cancellationToken).ConfigureAwait(false);
+        if (!IsSameOid(startedByOid, callerOid))
+        {
+            return null;
+        }
+
+        var statusValue = row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value;
+        var state = TryFromRunOption(statusValue)
+            ?? throw new InvalidOperationException($"sprk_playbookrun {runId} has an unknown sprk_status value {statusValue}.");
+        var regardingType = row.GetAttributeValue<string>(RegardingEntityTypeColumn);
+        var regarding = !string.IsNullOrWhiteSpace(regardingType)
+                        && Guid.TryParse(row.GetAttributeValue<string>(RegardingRecordIdColumn), out var regardingId)
+                        && regardingId != Guid.Empty
+            ? new PlaybookRunRegarding(regardingType, regardingId)
+            : null;
+
+        return new StoredCodedRun(
+            runId,
+            binding.Id,
+            state,
+            ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)) ?? DateTimeOffset.MinValue,
+            ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
+            row.GetAttributeValue<string>(ErrorCodeColumn),
+            regarding);
+    }
+
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
     internal static bool IsSameOid(string? storedOid, string callerOid) =>
         Guid.TryParse(storedOid, out var stored) && Guid.TryParse(callerOid, out var caller) && stored == caller;
@@ -614,6 +671,19 @@ public sealed record PlaybookNodeRunRecord
 /// <c>sprk_regardingrecordid</c> and <c>sprk_inputcontextjson</c>.
 /// </summary>
 public sealed record PlaybookRunLink(PlaybookRunRegarding? Regarding, Guid[] DocumentIds);
+
+/// <summary>
+/// Task 032c: a stored coded Binding run read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedCodedRunAsync"/>):
+/// identifiers, state, timings and the stable error code only.
+/// </summary>
+public sealed record StoredCodedRun(
+    Guid RunId,
+    Guid BindingId,
+    PlaybookRunState State,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? CompletedAt,
+    string? ErrorCode,
+    PlaybookRunRegarding? Regarding);
 
 /// <summary>A node row read back from <c>sprk_playbooknoderun</c>.</summary>
 public sealed record StoredPlaybookNodeRun(

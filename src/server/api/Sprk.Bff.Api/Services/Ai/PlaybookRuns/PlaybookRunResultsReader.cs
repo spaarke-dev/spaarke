@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -88,6 +89,79 @@ internal static class PlaybookRunResultsReader
             pending ? [] : documents,
             runs.RunConsoleLink(http, documentIds.Length > 0 ? documentIds[0] : null),
             pending ? 0 : moreDocuments);
+    }
+
+    /// <summary>
+    /// Task 032c: the results of a Binding run (<see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/>), whose subject is a record: the
+    /// value its work product saved onto that record, read AS THE CALLER (<see cref="IInsightsAi.ReadRecordTopicAsCallerAsync"/>, the
+    /// Binding's topic). A record the caller cannot read is the uniform not-found (<c>null</c>). The value is the run's own when its
+    /// <c>generatedAt</c> is at or after the run's start (<see cref="PlaybookRunResultsState.Available"/>); a completed run with an older
+    /// value (or none) did not save (<see cref="PlaybookRunResultsState.Unsaved"/>). A Binding that no longer resolves has nothing to read
+    /// (<see cref="PlaybookRunResultsState.None"/>, or Pending while the run runs).
+    /// </summary>
+    internal static async Task<PlaybookRunResults?> ReadRecordSubjectAsync(
+        HttpContext http,
+        PlaybookRunView run,
+        Guid bindingId,
+        Guid recordId,
+        IPlaybookRunAi runs,
+        CancellationToken cancellationToken)
+    {
+        var pending = run.Phase == PlaybookRunPhase.Running;
+        var consoleLink = runs.RunConsoleLink(http, null);
+        var binding = http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
+            ? await routing.GetBindingByIdAsync(bindingId, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (binding is null)
+        {
+            return Of(pending ? PlaybookRunResultsState.Pending : PlaybookRunResultsState.None, workingDocument: null);
+        }
+
+        var insights = http.RequestServices?.GetService<IInsightsAi>()
+                       ?? throw new InvalidOperationException("The insights read is not available.");
+        var read = await insights
+            .ReadRecordTopicAsCallerAsync(http, TopicRegistryWorkProductPersister.ResolveTopicName(binding), recordId, cancellationToken)
+            .ConfigureAwait(false);
+        if (read.State == RecordTopicReadState.NotFound)
+        {
+            return null;
+        }
+
+        if (pending)
+        {
+            return Of(PlaybookRunResultsState.Pending, workingDocument: null);
+        }
+
+        if (read.GeneratedAt is { } generatedAt && generatedAt >= run.StartedAt)
+        {
+            return Of(PlaybookRunResultsState.Available, WorkingDocumentOf(read));
+        }
+
+        return Of(run.Phase == PlaybookRunPhase.Completed ? PlaybookRunResultsState.Unsaved : PlaybookRunResultsState.None, workingDocument: null);
+
+        PlaybookRunResults Of(PlaybookRunResultsState state, string? workingDocument) =>
+            new(run, state, AnalysisId: null, PlaybookName: null, workingDocument, [], consoleLink);
+    }
+
+    /// <summary>Task 032c: a record's saved summary as the run's working document (Markdown): the TL;DR points, then the summary.</summary>
+    private static string WorkingDocumentOf(RecordTopicReadResult read)
+    {
+        var text = new System.Text.StringBuilder();
+        if (read.Tldr.Length > 0)
+        {
+            text.Append("## TL;DR\n");
+            foreach (var point in read.Tldr)
+            {
+                text.Append("- ").Append(point).Append('\n');
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(read.Summary))
+        {
+            text.Append(text.Length > 0 ? "\n" : string.Empty).Append("## Summary\n").Append(read.Summary);
+        }
+
+        return text.ToString().TrimEnd();
     }
 
     /// <summary>
