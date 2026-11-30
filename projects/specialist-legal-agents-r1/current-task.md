@@ -16,10 +16,10 @@
 ## Next action (exact)
 
 1. **Accelerator findings (done 2026-11-28):** apply `phase0/accelerator-findings.md` Part A before every run; ask the owner to decide Part B (B1–B4) before the first task 022 run. New findings from acclerator-r1 (session `local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) go into that file.
-2. **Task 020 🔄** — owner load check AS DEMO: sign in per agent (G1c showed "Sign in to Spaarke MCP G1c"); per agent one new chat: `Call the Spaarke tool spaarke_show_decisions`, then `List every tool and source you can use in this conversation`; then Cowork as demo with Spaarke MCP on. Owner results all PASS (`phase0/g1-nda/packages/UPLOAD.md` "Load check results"). Then send the demo result to coordination and close 020.
+2. **Task 020 ✅ (2026-11-30)** — demo load check PASSED for G1-a, G1-c, G5, G2-Q1 and Cowork on `fe9df633b4` (session ran it in the browser pane as demo; owner clicked each OAuth card). Results: `phase0/g1-nda/packages/UPLOAD.md` "Load check results". Notes for later: G2-Q1 still does not name its marker skill (023); Cowork named only skill (a) with plugins a–c added (022 picks the skill per run). Demo result sent to coordination.
 3. **Task 025 🔄** — plugin `spaarke-legal-pat-cowork-test` (app id `55352aad-2e90-41b5-a571-1d0e783ed9fc`, v1.0.0) built under `phase0/patents/package/` (zip gitignored); R4 row recorded PLANNED by coordination (row PAT-cw, `3314d3c510`); the owner may now upload via admin center Tools > Registry (never Cowork first) and runs SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md` "Spike package").
 4. **Task 021 🔄** — owner runs the G3 run sheet (`phase0/g3/README.md` "Run sheet", rows G3-1..G3-8) and sends times + profileVersion per row; this session then queries App Insights (`traces | where message startswith 'MCP spike tool'`) and fills Headers seen / Answers / p95.
-5. **Task 022** waits on the owner removing the G8 artifacts (due 2026-11-30) and on 020.
+5. **Task 022** waits on the owner removing the G8 artifacts (due 2026-11-30) and the Part B (B1–B4) decisions; 020 is done.
 
 ## Open items outside the task list
 

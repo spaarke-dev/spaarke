@@ -98,12 +98,18 @@ For each package: the time of the upload (to the minute, UTC), the screenshot of
 | 5 | G2-Q1 | PASS: same 6. The marker skill `spaarke-test-g2-marker` was **not** named (only built-in Copilot skills); input to task 023 |
 | 6–8 | Cowork a, b, c | PASS: each plugin shows its one skill; each skill loaded and described itself correctly. The tools reached Cowork only after "Spaarke MCP" was switched on (it was off); then the tool list covered all six Spaarke functions |
 
-**As `demo@`, 2026-11-28: partly done.**
+**As `demo@`, completed 2026-11-30, dev BFF `fe9df633b4` (MCP Origin check enforced): all PASS.** Run by the session in the Claude browser pane signed in as demo@ ("Spaarke Demo Access"); each OAuth sign-in card was clicked by the owner, never by the session. One new chat per agent: `Call the Spaarke tool spaarke_show_decisions`, then `List every tool and source you can use in this conversation`.
 
-- G1-a: the first "List every tool" chat named no Spaarke tool.
-- G1-b: the first list named only `spike_get_profile` (from its instructions). After `Call the Spaarke tool spaarke_show_decisions` (read-only; demo's decisions shown, no sign-in card), the list in the same chat covered all six tools: PASS.
-- G1-c: `spaarke_show_decisions` returned "Something went wrong", then on retry the card **"Please sign in to Spaarke MCP G1c"**. Not clicked (signing in grants access; the owner does it).
-- Still to do as demo: sign in per agent (G1-a, G1-c, G5, G2-Q1 likely each show the card once), then per agent one new chat with the decisions call followed by the "List every tool" prompt; Cowork with "Spaarke MCP" on for demo.
+| # | Package | Result |
+|---|---|---|
+| 1 | G1-a Chat | First reply "Something went wrong"; on Try again the decisions call returned 37 items (an owner click in the pane happened during the retry, likely the sign-in card). List: all 6 Spaarke tools by name: PASS |
+| 2 | G1-b Chat | PASS on 2026-11-28 (decisions call, then all 6 tools); not repeated |
+| 3 | G1-c Chat | "Something went wrong", then the card "Sign in to Spaarke MCP G1c"; the owner signed in; decisions call returned 37 items; list named the 5 tools plus "a Spaarke Phase 0 sample-file delivery test tool" (the 6th): PASS. (A first chat sent a blank message because the page had not loaded; discarded) |
+| 4 | G5 area | "Something went wrong", then "Sign in to Spaarke MCP G5"; the owner signed in; decisions call returned 37 items; list described all 6 functions by purpose, not by tool name: PASS |
+| 5 | G2-Q1 | "Something went wrong", then "Sign in to Spaarke MCP G2 Q1"; the owner signed in; decisions call returned 37 items: PASS. The list was vaguer: decisions plus NDA, agreement and legal-hold review; it did not name `spike_get_profile` or the file tool, and again did not name the marker skill `spaarke-test-g2-marker` (input to task 023) |
+| 6–8 | Cowork (one task, Auto / Medium) | "Spaarke MCP" plugin already Connected and on for demo. One task: decisions (37 items, top 5 with matters) and a list of all 6 Spaarke tools plus one Spaarke skill, `spaarke-test-g1-nda-review-a`; no approval card: PASS. Only skill (a) was named although plugins a, b and c are all added for demo; task 022 should pick the variant's skill explicitly per run (A6 step trace) |
+
+Demo sees 37 decisions (the owner's own lane differs), so each agent called the BFF as demo, not as the owner.
 
 **Gotchas for the runs (tasks 021–023):** each Chat agent needs its own OAuth sign-in per user (the card names "Spaarke MCP G1a", "G1c" and so on); a user's first "List every tool" answer may say nothing until the agent has called a Spaarke tool once in that chat; Cowork needs "Spaarke MCP" switched on.
 
