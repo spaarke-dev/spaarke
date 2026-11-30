@@ -1,5 +1,7 @@
 # MDA Dark Mode Theme R3
 
+> **Portfolio**: [Project #3375](https://github.com/spaarke-dev/spaarke/issues/3375) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#1299](https://github.com/spaarke-dev/spaarke/issues/1299) — _registered 2026-11-29 by /project-pipeline_
+
 > **Last Updated**: 2026-11-29
 >
 > **Status**: In Progress
