@@ -62,6 +62,12 @@ public static class SearchErrorCodes
     public const string InvalidOffset = "INVALID_OFFSET";
 
     /// <summary>
+    /// GitHub #3422: <c>options.cursor</c> cannot continue this search: it is malformed, expired, or was issued for a
+    /// different caller or search. Start the search again from the first page.
+    /// </summary>
+    public const string InvalidCursor = "INVALID_CURSOR";
+
+    /// <summary>
     /// Invalid hybridMode value.
     /// </summary>
     public const string InvalidHybridMode = "INVALID_HYBRID_MODE";
