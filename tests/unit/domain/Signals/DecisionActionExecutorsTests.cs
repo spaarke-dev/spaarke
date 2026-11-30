@@ -1538,7 +1538,7 @@ public class DecisionActionExecutorsTests
         }
 
         var createFailed = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed));
-        createFailed.Status.Should().Be(DecisionActionStatus.Failed);
+        createFailed.Status.Should().Be(DecisionActionStatus.Refused, "DI-183: a create refused before anything was written is a check that could not be run");
         createFailed.Written.Should().BeEmpty();
 
         var sendFailed = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.SendFailed, sr));
@@ -1600,9 +1600,9 @@ public class DecisionActionExecutorsTests
     [Theory]
     [InlineData(BudgetInquiryOutcome.Refused, DecisionActionReasons.InvalidState)]
     [InlineData(BudgetInquiryOutcome.Invalid, DecisionActionReasons.InvalidParameter)]
-    [InlineData(BudgetInquiryOutcome.CreateFailed, DecisionActionReasons.WriteFailed)]
     [InlineData(BudgetInquiryOutcome.SendFailed, DecisionActionReasons.WriteFailed)]
     [InlineData(BudgetInquiryOutcome.SendOutcomeUnknown, DecisionActionReasons.WriteFailed)]
+    [InlineData(BudgetInquiryOutcome.CreateOutcomeUnknown, DecisionActionReasons.WriteFailed)]
     public void InquiryAdapter_NeverPassesTheRawErrorText_ToTheCaller_OnlyAFixedMessageAndTheCode_UacK4(BudgetInquiryOutcome outcome, string reason)
     {
         const string raw = "0x80040220 SecLib::AccessCheckEx failed. Returned hr = -2147187962, ObjectID: 1a2b..., OwnerId: 3c4d...";
@@ -1613,6 +1613,35 @@ public class DecisionActionExecutorsTests
         mapped.ReasonCode.Should().Be(reason);
         mapped.Detail.Should().NotContain("0x80040220").And.NotContain("SecLib").And.EndWith($"({reason})");
         logger.Lines.Should().ContainSingle(l => l.Contains(raw), "the raw text is logged server-side only");
+    }
+
+    [Fact]
+    public void InquiryAdapter_ACreateOutcomeUnknown_IsFailed_NonResumable_NamesTheRowAsPossiblyWritten_AndNeverClaimsItWasNotCreated_DI183()
+    {
+        var sr = Guid.NewGuid();
+
+        var outcome = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateOutcomeUnknown, sr));
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr));
+        outcome.Written.Should().BeEmpty("it is not known to have landed");
+        outcome.SendFailure.Should().BeNull("no send was attempted, and a send classification is what lets the route resume an inquiry");
+        outcome.Detail.Should().Be($"The service request may have been created; check before trying again. Nothing was sent. ({DecisionActionReasons.WriteFailed})");
+        outcome.Detail.Should().NotContain("could not be created", "it may exist");
+    }
+
+    [Fact]
+    public void InquiryAdapter_ACreateRefusedBeforeAnythingWasWritten_IsACheckFault_RefusedStepFailed_NothingWritten_DI183()
+    {
+        var outcome = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created."));
+
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Fault.Should().NotBeNull("the route logs it");
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
     }
 
     [Fact]

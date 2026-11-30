@@ -60,6 +60,13 @@ public class SemanticSearchServiceTests
             .ReturnsAsync((SemanticSearchRequest req, string tenant, CancellationToken ct) =>
                 new QueryPreprocessorResult(req, req.Query, WasModified: false));
 
+        // GitHub #3351: a search result is enriched from Dataverse, and a result whose document no longer exists there is DROPPED (the
+        // index still holds chunks of deleted documents). Until then a null from GetDocumentAsync kept the row un-enriched, and these
+        // tests relied on Moq's default null. By default every document exists; a test of a deleted document sets up a null.
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string id, CancellationToken _) => new DocumentEntity { Id = id, Name = "Existing document" });
+
         // Setup default postprocessor behavior (pass-through)
         _resultPostprocessorMock
             .Setup(x => x.ProcessAsync(It.IsAny<SemanticSearchResponse>(), It.IsAny<SemanticSearchRequest>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -501,6 +508,37 @@ public class SemanticSearchServiceTests
         // Assert
         result.Metadata.TotalResults.Should().BeGreaterThan(0);
         result.Metadata.ReturnedResults.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task SearchAsync_ADocumentDeletedInDataverse_IsDroppedFromTheResultsWithoutAWarning()
+    {
+        // Arrange: the index still holds a chunk of doc-123, but Dataverse no longer has the document.
+        var service = CreateService();
+        var request = CreateValidRequest();
+
+        SetupMockEmbedding();
+        SetupMockSearchClientWithResults();
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync("doc-123", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DocumentEntity?)null);
+
+        // Act
+        var result = await service.SearchAsync(request, TestTenantId);
+
+        // Assert
+        result.Results.Should().BeEmpty("a document that no longer exists is not a result");
+        result.Metadata.ReturnedResults.Should().Be(0);
+        result.Metadata.TotalResults.Should().Be(0, "the count follows the page");
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never,
+            "a missing document is an answer, not a fault");
     }
 
     #endregion
