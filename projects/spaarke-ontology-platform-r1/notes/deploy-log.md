@@ -28,6 +28,7 @@
 - **Owner go:** "Yes to all" (2026-11-30, ontology session).
 - **Why:** the 15:30Z budget inquiry run's clean-up deleted the inquiry service request after the communications gate's Decision Record DR-1248 named it as core. uac-r2's secure-child reconciliation then refused it on every run (fail-closed) and reported each run failed. It was the only orphan among the Decision Records whose core is a service request. Gap filed as DI-187 #3427.
 - **Done:** DELETE `sprk_decisionrecords(DR-1248)` returned 204; a GET by id returned 404. uac-r2 told.
+- **Confirmed:** uac-r2's gate on dev BFF `78c2de884c` (2026-11-30 ~22:16Z) reports secure-child reconciliation `success=True` again.
 - **Lesson for clean-ups:** never delete a core record that a Decision Record references without removing that Decision Record in the same approved step (DI-187 option 3).
 
 ## 2026-11-30 15:30Z — Task 160 (internal case) + task 214 budget inquiry run on dev BFF `fe9df633b4`: 214 PASS, 160 footer FAIL
