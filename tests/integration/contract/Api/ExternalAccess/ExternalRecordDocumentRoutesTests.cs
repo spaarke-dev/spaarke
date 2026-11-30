@@ -514,6 +514,85 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         }
     }
 
+    // R4 D-27 (#2962): the list's canDelete carries the document delete route's workforce ceiling (Delete on sprk_document),
+    // so a workforce contact whose role can create but not delete a document is offered Upload and no Delete. The route
+    // itself refuses that caller (the ceiling filter, before the handler), whatever the list said.
+    [Theory]
+    [InlineData("servicerequests", true)]
+    [InlineData("servicerequests", false)]
+    [InlineData("projects", true)]
+    [InlineData("projects", false)]
+    public async Task List_ForAWorkforceContact_CanDelete_FollowsTheDeleteRoutesCeiling(string segment, bool roleHoldsDocumentDelete)
+    {
+        _fixture.WorkforceCeiling.Reset();
+        _fixture.Principal = WorkforceContactCollaboratingOn(segment, RecordA);
+        var document = _fixture.Data.Seed(KindOf(segment), RecordA, "own.pdf", "b!c", "item-own");
+        if (!roleHoldsDocumentDelete)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+
+        try
+        {
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var list = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+
+            list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling needs Read only");
+            var body = (await list.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!;
+            body.CanCreate.Should().BeTrue("the role keeps Create: only Delete is taken away");
+            body.CanDelete.Should().Be(roleHoldsDocumentDelete);
+
+            if (!roleHoldsDocumentDelete)
+            {
+                // canDelete is a hint only: the delete route refuses the same caller on its own, before the handler.
+                using var delete = await client.DeleteAsync($"/api/v1/external/documents/{document}");
+                await CeilingRouteTestData.ShouldBeCeilingDenial(
+                    delete, Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DenyBaselinePrivilegeMissing);
+            }
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    // A caller the ceiling does not apply to (a CIAM partner) is admitted by the delete route on Read of the parent plus the
+    // creator stamp (ExternalDeleteOwnTests.Creator_WithViewOnly_StillDeletes_ReadOnTheParentIsTheRule), so the list says
+    // canDelete at every level; the SPA still offers Delete only with its write verdict and only on the caller's own rows.
+    [Theory]
+    [InlineData("projects", ExternalAccessLevel.ViewOnly)]
+    [InlineData("projects", ExternalAccessLevel.Collaborate)]
+    [InlineData("projects", ExternalAccessLevel.FullAccess)]
+    [InlineData("matters", ExternalAccessLevel.Collaborate)]
+    [InlineData("matters", ExternalAccessLevel.FullAccess)]
+    [InlineData("workassignments", ExternalAccessLevel.Collaborate)]
+    [InlineData("workassignments", ExternalAccessLevel.FullAccess)]
+    public async Task List_ForACiamCaller_ReportsCanDelete_FromTheDeleteRoutesListLevelRule(string segment, ExternalAccessLevel level)
+    {
+        _fixture.Principal = Principal(segment, RecordA, level);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var raw = await client.GetStringAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+
+        // Always written, camelCase, after canCreate (a missing member reads as "cannot" to the SPA).
+        raw.Should().Contain("\"canDelete\":true");
+        raw.IndexOf("\"canCreate\"", StringComparison.Ordinal).Should().BeLessThan(raw.IndexOf("\"canDelete\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>A workforce contact (no Dataverse licence) holding Collaborate on a project, or the requester of a service request.</summary>
+    private CallerPrincipal WorkforceContactCollaboratingOn(string segment, Guid record)
+    {
+        if (segment == "servicerequests")
+            return CollaborateOn(segment, record);
+
+        var contact = WorkforceContact();
+        return new CallerPrincipal
+        {
+            Plane = contact.Plane,
+            ContactId = contact.ContactId,
+            Email = contact.Email,
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(record, ExternalAccessLevel.Collaborate) },
+        };
+    }
+
     // =====================================================================
     // AC 3: a record outside the caller's set is 403 on list, download, versions and upload
     // =====================================================================

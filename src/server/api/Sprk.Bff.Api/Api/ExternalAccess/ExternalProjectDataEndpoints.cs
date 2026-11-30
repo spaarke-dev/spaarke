@@ -683,8 +683,28 @@ public static class ExternalProjectDataEndpoints
             // route's ceiling filter refuses (FR-06).
             CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
+            // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
+            // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
+            // (this parent's Read was just confirmed above) and declares DeleteCeiling. The per-row halves (the creator stamp
+            // and the row's other parents) stay with the client and the route; the route decides every delete.
+            CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct),
         });
     }
+
+    /// <summary>
+    /// The workforce ceiling the document delete route (<c>DELETE /documents/{id}</c>, its <c>RequireWorkforceCeiling</c>)
+    /// declares for a document under a parent of this kind: one route serves every kind, so every kind maps to its set.
+    /// </summary>
+    private static IReadOnlyList<WorkforceCeilingRequirement> DeleteCeiling(ExternalDataService.DocumentParentKind parentKind) =>
+        parentKind switch
+        {
+            ExternalDataService.DocumentParentKind.Project
+                or ExternalDataService.DocumentParentKind.Matter
+                or ExternalDataService.DocumentParentKind.WorkAssignment
+                or ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.DeleteDocument,
+            _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
+        };
 
     /// <summary>The workforce ceiling the upload route of a document parent kind declares (its <c>RequireWorkforceCeiling</c>).</summary>
     private static IReadOnlyList<WorkforceCeilingRequirement> UploadCeiling(ExternalDataService.DocumentParentKind parentKind) =>
