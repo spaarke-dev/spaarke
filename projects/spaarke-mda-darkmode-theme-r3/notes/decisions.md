@@ -40,3 +40,13 @@ The owner accepted these six defaults:
 - ThemeEnforcer is retired if FR-18 covers it;
 - the EventCommands fix is minimal;
 - deployment is to dev only.
+
+## 2026-11-29 — Header logo follows the theme {#logo}
+Owner: the header logo must be black in Light and white in Dark; use whichever option supports that.
+
+Chosen: keep `sprk_ThemeMenu.js`'s logo swap as a named part of ADR-006 revision 2.2 (spec FR-26, task 025).
+- The app theme's `logoWebResource` takes one logo and has no Light/Dark variant, so it cannot do this.
+- Removing the swap would leave one logo for both modes.
+- Limits: it changes only the `src` of the Spaarke logo image, between the two Spaarke logo web resources. This is header DOM access, which Microsoft lists as unsupported, so it fails quietly if the header changes.
+- The light logo web resource must be black; the source copy is grey today (`#9C9C9C`).
+

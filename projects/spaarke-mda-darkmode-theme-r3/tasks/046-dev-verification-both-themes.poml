@@ -138,13 +138,14 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">The note has a pass/fail with evidence for SC-1, SC-2, SC-3, SC-4, SC-5 and SC-8, for each applicable combination of Spaarke theme and OS mode.</criterion>
+    <criterion testable="true">The note has a pass/fail with evidence for SC-1, SC-2, SC-3, SC-4, SC-5, SC-8 and SC-11, for each applicable combination of Spaarke theme and OS mode.</criterion>
     <criterion testable="true">SC-1: switch on view and form of the five tables; negative: none on subgrids, none embedded, no table with two.</criterion>
     <criterion testable="true">SC-2: no "Auto" anywhere; a stored `auto` renders light on a code page, a PCF form and a wizard.</criterion>
     <criterion testable="true">SC-3: with Spaarke Dark every listed surface is dark including native scrollbars and form controls; negative: with Spaarke Light and OS dark, no listed surface renders dark.</criterion>
     <criterion testable="true">SC-4: the five fixed steps show title and subtitle on separate lines.</criterion>
     <criterion testable="true">SC-5: Dark on profile A shows on profile B after one load; negative: a stale Dataverse value does not override a newer local choice.</criterion>
     <criterion testable="true">SC-8: guard output shows no violation beyond the baseline.</criterion>
+    <criterion testable="true">SC-11: the app header logo is black in Light and white in Dark, after a switch and after a fresh load (FR-26).</criterion>
     <criterion testable="true">Every fail is fixed (with a recorded go for any redeploy) or filed in defer-issues.md AND as a GitHub issue; none is left undisposed.</criterion>
   </acceptance-criteria>
 

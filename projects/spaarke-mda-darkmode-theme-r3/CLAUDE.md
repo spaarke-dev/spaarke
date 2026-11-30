@@ -41,7 +41,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 
 ADR tensions approved for this project (root CLAUDE.md §6.5):
 - ADR-006, Path B: a form-level host mounts `InAppWizardHost`; ribbon scripts hand launches to it and fall back to `navigateTo`. Spec ADR Tensions row 1.
-- ADR-006, Path B: a named allowance for `sprk_ThemeMenu.js` to save the preference and reload the shell. Spec ADR Tensions row 2.
+- ADR-006, Path B: a named allowance for `sprk_ThemeMenu.js` to save the preference, reload the shell and swap the header logo (`src` only, FR-26). Spec ADR Tensions row 2. No other header or chrome DOM change is allowed.
 - Two revisions (owner, 2026-11-29, `notes/decisions.md#adr-006`): 2.2, the theme-menu allowance, is task 024 and merges in task 020's PR; 2.3, the form host, is task 062 and merges with task 061 after spike A. No PR that changes `sprk_ThemeMenu.js` behaviour merges before 2.2.
 
 ## 3. Owner directives and standing decisions

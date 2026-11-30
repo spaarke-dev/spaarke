@@ -15,7 +15,7 @@ R3 makes Spaarke's Light/Dark choice consistent and easy to find. It puts the sw
 | Document | Description |
 |----------|-------------|
 | Project Plan — `plan.md` | Phases, critical path, risks |
-| Specification — `spec.md` | FR-01..FR-25, NFR-01..NFR-07, ADR tensions |
+| Specification — `spec.md` | FR-01..FR-26, NFR-01..NFR-07, ADR tensions |
 | Design — `design.md` | Owner decisions D1–D5, r1/r2 alignment |
 | Tasks — `tasks/TASK-INDEX.md` | Task breakdown and status |
 | Review findings — `notes/theme-review-findings-2026-11-29.md` | F1–F15 with file:line evidence |
@@ -51,6 +51,7 @@ The project is considered **complete** when:
 - [ ] The FR-24 guards run in CI and each fires on its control (SC-7, SC-8)
 - [ ] The rule documents agree; the ADR-006 amendment and ADR-021 table are merged (SC-9)
 - [ ] r2's status files reflect the deployed state (SC-10)
+- [ ] The header logo is black in Light and white in Dark (SC-11)
 
 ## Scope
 

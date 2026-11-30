@@ -3,7 +3,7 @@
   <metadata>
     <title>Rebuild and deploy every changed or bundling code page, PCF and web resource to dev</title>
     <phase>Deploy (phases 1-4)</phase>
-    <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042</gate>
+    <gate>blocked: needs 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042, 025</gate>
     <status>not-started</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task (integration/deployment phase) with explicit constraints; creates the rebuild-list note; no code authored</rigor-reason>
@@ -13,7 +13,7 @@
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
     <parallel-reason>Main session only: every code page, PCF and web resource deploy needs the owner's go in the session; runs after 050 and 051</parallel-reason>
-    <deps>010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042</deps>
+    <deps>010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 042, 025</deps>
     <tags>deploy, pcf, frontend, dataverse</tags>
     <estimated-effort>4-6 hours</estimated-effort>
   </metadata>
@@ -93,7 +93,7 @@
     <step order="4">Present the deploy batches to the owner (code pages; PCFs; web resources). Before EACH batch or item, get the owner's go in the session.</step>
     <step order="5">After a go: deploy code pages with /code-page-deploy or `scripts/Deploy-WizardCodePages.ps1` / `scripts/Deploy-AllWebResources.ps1` as the list says; record each result.</step>
     <step order="6">After a go: deploy each PCF with /pcf-deploy (solution-ZIP import); record each result.</step>
-    <step order="7">After a go: upload each changed plain web resource (`Deploy-WizardCommandsJs.ps1`, `Deploy-ThemeMenuJs.ps1`, `Deploy-WebResourceInline.ps1`); copy each to `src/dataverse/solutions/SpaarkeMaster/WebResources/` so the copy equals the source.</step>
+    <step order="7">After a go: upload each changed plain web resource (`Deploy-WizardCommandsJs.ps1`, `Deploy-ThemeMenuJs.ps1`, `Deploy-WebResourceInline.ps1`; the black `sprk_spaarkefulllogoSVG` from task 025 with `-WebResourceType 11`, SVG); copy each to `src/dataverse/solutions/SpaarkeMaster/WebResources/` so the copy equals the source.</step>
     <step order="8">Read-only smoke: open each deployed surface once (ui-tests below); record pass or fail in the note. Full verification is task 046.</step>
     <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
     <step order="10">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>

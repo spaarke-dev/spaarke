@@ -153,6 +153,7 @@ Wrap-up: 090
 - [ ] `useTheme({ webApi, userId })` sync, wired in the Console and LegalWorkspace; ribbon persists before reload (FR-11)
 - [ ] `applyMdaTheme` as the single routine, MDA-only; `sprk_ThemeMenu.js` parity test (FR-12)
 - [ ] Guarded storage, GUID check, stray detectors folded (FR-13)
+- [ ] Header logo black in Light, white in Dark (FR-26)
 
 ### Phase 3: Surfaces that bypass the module
 **Deliverables**:

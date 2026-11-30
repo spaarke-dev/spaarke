@@ -43,7 +43,7 @@ R3 does five things:
 - **Evidence for the Event wizard palette difference (#3360):** capture it; pin one Fluent version only if it shows drift.
 
 ### Out of Scope
-- **Theming the MDA shell, header or navigation**, and the `navigateTo` dialog frame. There is no CSS or DOM injection into platform chrome (ADR-050); the frame stays a documented platform limit wherever `navigateTo` remains.
+- **Theming the MDA shell, header or navigation**, and the `navigateTo` dialog frame. There is no CSS or DOM injection into platform chrome (ADR-050), with one named exception: the header logo swap (FR-26). The frame stays a documented platform limit wherever `navigateTo` remains.
 - **Brand themes** (`spaarkeLight`/`spaarkeDark`), new high-contrast work, and the SharePoint Embedded preview iframe (D4; r1 and r2 exclusions). Existing `teamsHighContrastTheme` use is left as it is.
 - **Office add-ins**, which keep their own theme isolation (r2 exclusion).
 - **ebilling-r1 items:** #3359, and Invoice Review opening the correction wizard through `navigateTo` (F13). The invoice double header and the firm list were fixed by PR #3369, merged 2026-11-29.
@@ -288,6 +288,15 @@ R3 does five things:
     - Update r2's `README.md`, `TASK-INDEX.md` and `current-task.md` to show the ribbon deployed 2026-03-31, with the open gaps pointing to r3.
     - Acceptance: no r2 file says "pending deployment" or shows 042 as blocked.
 
+26. **FR-26: Header logo follows the theme** (owner, 2026-11-29).
+    - The app header shows the black Spaarke logo in Light and the white one in Dark.
+    - `sprk_ThemeMenu.js` keeps its logo swap (`updateLogo`/`initLogo`). It changes only the `src` of the Spaarke logo image in the app header, between the two Spaarke logo web resources, and does nothing else to header DOM.
+    - The light logo web resource is black. Today the source copy of `sprk_spaarkefulllogoSVG` is grey (`#9C9C9C`).
+    - The dark check reads the parsed theme flag (FR-12), not a substring match.
+    - If the logo image is not found, the swap stops quietly after its retries and never throws.
+    - Why not the app theme's logo setting: a modern theme takes one `logoWebResource` and has no Light/Dark variant, so it cannot switch.
+    - Acceptance: on dev, the header logo is black in Light and white in Dark after a switch and after a fresh load.
+
 ### Non-Functional Requirements
 - **NFR-01, no flash of the wrong theme:** the first render uses the synchronously read stored choice. A Dataverse result that differs causes at most one re-render.
 - **NFR-02, change latency:** Spaarke surfaces re-render within one React render cycle of a change (under 100 ms perceived). The MDA shell reload waits at most 2 s for the Dataverse write.
@@ -368,7 +377,7 @@ Everything else modifies existing surface: `applyMdaTheme`, `ThemeToggle`, `Data
 | ADR | Rule challenged | Conflict | Path | Rationale |
 |---|---|---|---|---|
 | ADR-006 | "MUST keep ribbon/command bar scripts minimal (invocation only — call `navigateTo`, nothing else)"; "MUST use Code Page for all new standalone dialogs, wizards"; "MUST NOT embed complex dialog UI inline in a PCF when it should be a standalone Code Page"; "MUST use PCF only for form-embedded controls requiring bound properties" | FR-20 has the ribbon scripts hand the launch to a form-level PCF host. That host renders the shared wizards in `SprkModal`. This is the only route to a themed, single-header record launch, because the `navigateTo` frame cannot be themed. ADR-050's launch rule already names "PCFs with the component in their bundle" as in-app callers, so the two ADRs disagree | **B — amendment** (owner chose 2026-11-29) | The conflict is general, not specific to this project: any record-launched Spaarke modal meets it. The amendment allows exactly one pattern: a form-level host that mounts the shared `InAppWizardHost`, with ribbon scripts calling it and falling back to `navigateTo`. The code pages stay for the fallback and other hosts. Drafted after spike A passes; merges with FR-20's code. Alternatives rejected: A (the tension is not specific to r3); C (keeps the light frame the owner asked to avoid) |
-| ADR-006 | "MUST NOT add business logic to ribbon scripts" | `sprk_ThemeMenu.js` already persists the theme to Dataverse and redirects the shell (r2). FR-11/FR-12 keep that behaviour, corrected, as a parity-tested copy, because a plain web resource cannot import the shared module | **B — amendment** (owner chose 2026-11-29): an explicit, named allowance for the theme menu only, as its own ADR-006 revision (2.2). It merges first, in the same PR as FR-09's `sprk_ThemeMenu.js` change, so it does not wait on spike A | Moving the logic out would need a built bundle for one ribbon script. The allowance covers the preference save and the shell reload in `sprk_ThemeMenu.js`, nothing else; other ribbon scripts stay invocation-only |
+| ADR-006 | "MUST NOT add business logic to ribbon scripts" | `sprk_ThemeMenu.js` already persists the theme to Dataverse and redirects the shell (r2). FR-11/FR-12 keep that behaviour, corrected, as a parity-tested copy, because a plain web resource cannot import the shared module. FR-26 keeps its header logo swap, the one change it makes to header DOM, which Microsoft lists as unsupported | **B — amendment** (owner chose 2026-11-29): an explicit, named allowance for the theme menu only, as its own ADR-006 revision (2.2). It merges first, in the same PR as FR-09's `sprk_ThemeMenu.js` change, so it does not wait on spike A | Moving the logic out would need a built bundle for one ribbon script. The allowance covers the preference save and the shell reload in `sprk_ThemeMenu.js`, nothing else; other ribbon scripts stay invocation-only |
 
 All other listed ADRs apply without exception.
 
@@ -383,6 +392,7 @@ All other listed ADRs apply without exception.
 8. [ ] **No `prefers-color-scheme` or `spaarke_theme` outside the allowed scope, and no local theme-detection function.** Verify by: guard output.
 9. [ ] **The rule documents agree. The ADR-006 amendment and the ADR-021 table are merged.** Verify by: review of the FR-23 file set.
 10. [ ] **r2's status files reflect the deployed state.** Verify by: reading the three files.
+11. [ ] **The header logo is black in Light and white in Dark.** Verify by: jsdom test of the swap; a check on dev after a switch and after a fresh load (FR-26).
 
 ## Dependencies
 
@@ -415,6 +425,7 @@ All other listed ADRs apply without exception.
 | Defaults | Accept the six default assumptions? | Accept all | Listed under Assumptions |
 | Reuse: theme sync | Extend `useTheme` or add `useThemeDataverseSync`? | Extend `useTheme` | FR-11; §11 row is modify-only; `notes/reuse-scan.md` capability 2 |
 | ADR-006 theme menu | Fold the `sprk_ThemeMenu.js` save-and-reload allowance into the same ADR-006 amendment? | Yes | ADR Tensions row 2 is Path B |
+| Theme-menu logo swap | Keep the header logo swap, remove it, or use the app theme's logo setting? | The logo must be black in Light and white in Dark; choose whichever option supports that | Kept as a named part of revision 2.2 (FR-26): the theme's logo setting has one logo and no Light/Dark variant |
 | ADR-006 timing | Merge the theme-menu allowance first, or keep one amendment and wait for spike A? | Split: the theme-menu part first | Revision 2.2 merges with FR-09's PR; revision 2.3 (form host) merges with FR-20 after spike A (FR-23) |
 
 ## Assumptions
@@ -434,7 +445,7 @@ All other listed ADRs apply without exception.
 - [x] ~~Reuse: theme sync hook~~: resolved 2026-11-29, extend `useTheme` (Owner Clarifications).
 - [x] ~~ADR-006 and `sprk_ThemeMenu.js`~~: resolved 2026-11-29, Path B as its own revision (2.2), merging first (Owner Clarifications).
 - [ ] **Host choice**: a dedicated wizard-host PCF, or RecordHeader/MatterHeader? Spike A decides from bundle size and form coverage. Blocks: FR-20.
-- [ ] **Theme-menu logo swap** (found 2026-11-29): `sprk_ThemeMenu.js` also swaps the app header logo by changing header DOM (`updateLogo`/`initLogo`, from r1). That is outside the revision 2.2 allowance and against this spec's no-chrome-injection scope. Keep it as a named exception, remove it, or replace it with the app theme's logo setting? Blocks: task 024's PR (with task 020).
+- [x] ~~Theme-menu logo swap~~: resolved 2026-11-29, kept as a named part of revision 2.2 (FR-26, Owner Clarifications).
 
 ---
 
