@@ -404,6 +404,24 @@ public sealed class McpAuthTests
         act.Should().NotThrow();
     }
 
+    [Fact(DisplayName = "032c NFR-06: spaarke_get_matter_summary is a declared reversible write (listed, not read-only, idempotent, not destructive, required string idempotencyKey) and passes; unlisted it would refuse")]
+    public void ValidateTool_GetMatterSummary_IsADeclaredReversibleWrite()
+    {
+        var definition = new Sprk.Bff.Api.Api.Mcp.LegalOperations.MatterSummary.GetMatterSummaryTool();
+        var tool = definition.Create(new ServiceCollection().BuildServiceProvider());
+        var annotations = tool.ProtocolTool.Annotations!;
+        var schema = tool.ProtocolTool.InputSchema;
+
+        McpToolAuthorization.ModelCallableWrites.Should().Contain("spaarke_get_matter_summary");
+        annotations.ReadOnlyHint.Should().BeFalse();
+        annotations.IdempotentHint.Should().BeTrue();
+        annotations.DestructiveHint.Should().BeFalse();
+        schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().Contain(McpToolAuthorization.IdempotencyKeyArgument);
+        schema.GetProperty("properties").GetProperty(McpToolAuthorization.IdempotencyKeyArgument).GetProperty("type").GetString().Should().Be("string");
+        var act = () => McpToolAuthorization.ValidateTool(tool, definition.GetType());
+        act.Should().NotThrow();
+    }
+
     [Theory]
     [InlineData(nameof(ToolShapes.Sanctioned))]
     [InlineData(nameof(ToolShapes.AdminTool))]

@@ -2,7 +2,10 @@
 // IDataverseUserClient), the caller's rights probe (CallerRecordAccessProbe.GetCallerRightsAsync, its documented substitution point), the
 // registry's TTL source (IDataverseService, the singleton Dataverse boundary behind TopicRegistryTtlLookup) and the clock. The REAL
 // RecordTopicReader (the production read, envelope parse and freshness rule) runs over them, and the real tool runs over it.
+// Task 032c adds the run seam the tool starts through (IPlaybookRunAi, scripted per matter: ScriptedRuns); the runner itself is proven in
+// tests/integration/auth/Ai/DetachedBindingRunTests.cs.
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -63,6 +66,60 @@ internal sealed class MatterSummaryWorld
 
     /// <summary>The facade as the tool sees it: the real read over this world; every other member is not part of the read.</summary>
     internal IInsightsAi Insights { get; }
+
+    /// <summary>032c: the run seam the tool starts the matter-summary run through (scripted per matter).</summary>
+    internal ScriptedRuns Runs { get; } = new();
+
+    /// <summary>
+    /// 032c: <see cref="IPlaybookRunAi"/> as the tool sees it. A first start of a matter is Started with a running run; a second start of
+    /// the same matter is AlreadyRunning with that run (as the runner's dedupe answers); <see cref="Script"/> sets another answer per matter.
+    /// </summary>
+    internal sealed class ScriptedRuns : IPlaybookRunAi
+    {
+        internal const string ConsoleLink = "https://console.spaarke.test/console";
+
+        private readonly ConcurrentDictionary<Guid, PlaybookRunView> _running = new();
+        private readonly ConcurrentDictionary<Guid, PlaybookRunStartResult> _scripted = new();
+
+        internal ConcurrentQueue<(string ConsumerType, string ConsumerCode, string HostEntity, Guid RecordId)> Starts { get; } = new();
+
+        internal void Script(Guid matterId, PlaybookRunStartResult answer) => _scripted[matterId] = answer;
+
+        internal int StartsOf(Guid matterId) => Starts.Count(s => s.RecordId == matterId);
+
+        internal static PlaybookRunView Running(Guid runId) =>
+            new(runId, Guid.Empty, PlaybookRunPhase.Running, null, 0, 0, 0, null, Now, null, FromDurableRecord: false);
+
+        public Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
+            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, CancellationToken cancellationToken)
+        {
+            Starts.Enqueue((bindingConsumerType, bindingConsumerCode, hostEntity, recordId));
+            if (_scripted.TryGetValue(recordId, out var scripted))
+            {
+                return Task.FromResult(scripted);
+            }
+
+            if (_running.TryGetValue(recordId, out var existing))
+            {
+                return Task.FromResult(new PlaybookRunStartResult(PlaybookRunStartOutcome.AlreadyRunning, null, existing));
+            }
+
+            var run = _running.GetOrAdd(recordId, _ => Running(Guid.NewGuid()));
+            return Task.FromResult(new PlaybookRunStartResult(PlaybookRunStartOutcome.Started, null, run));
+        }
+
+        public Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
+            Task.FromResult(_running.Values.FirstOrDefault(r => r.RunId == runId));
+
+        public string? RunConsoleLink(HttpContext http, Guid? documentId) => ConsoleLink;
+
+        public Task<PlaybookRunStartResult> StartAsCallerAsync(
+            HttpContext http, Guid playbookId, Guid[] documentIds, IReadOnlyDictionary<string, string>? parameters, string? userContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The matter-summary tool never starts an engine run.");
+
+        public Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The matter-summary tool never reads run results.");
+    }
 
     /// <summary>The work-product envelope the persister writes (the members the read uses, plus the ones it ignores), as the column holds it.</summary>
     internal static string Envelope(DateTimeOffset generatedAt, string summary, params string[] tldr) =>

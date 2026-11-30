@@ -76,6 +76,7 @@ public static class McpToolAuthorization
         "spaarke_run_playbook", // r2 task 030: starts a detached caller run (ADR-052 amendment 2026-11-26); retry key per caller
         "spaarke_create_task", // r2 task 036: one event through IEventsCapability.CreateAsync; retry key per caller
         "spaarke_complete_task", // r2 task 036: one event through IEventsCapability.CompleteAsync; a completed task is success; retry key per caller
+        "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
     };
 
     /// <summary>

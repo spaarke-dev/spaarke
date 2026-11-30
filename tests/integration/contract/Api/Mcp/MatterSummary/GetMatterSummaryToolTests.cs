@@ -5,9 +5,11 @@
 // the PRODUCTION tool and the PRODUCTION RecordTopicReader (the read, the envelope parse, the freshness rule) behind IInsightsAi, over
 // module-boundary doubles only (MatterSummaryWorld): the caller's Dataverse (IDataverseUserClient), the caller's rights probe, the registry TTL
 // source and the clock. NOT HERE: the reader's own states and rights questions (RecordTopicReaderTests), the envelope parse (RecordTopicParseTests),
-// the MCP protocol suite (the mcp-conformance CI job). 032c adds the start branch and its tests; part a starts nothing.
+// the MCP protocol suite (the mcp-conformance CI job), the detached run itself (DetachedBindingRunTests). Task 032c: the start branch over a
+// scripted IPlaybookRunAi (MatterSummaryWorld.ScriptedRuns), NFR-06 (idempotencyKey, the reversible-write hints) and the replay.
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -33,8 +35,17 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
 
     private MatterSummaryWorld World => _factory.World;
 
-    private Task<JsonElement> CallAsync(object? arguments, HttpClient client) =>
-        McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, arguments, McpProgramHostFactory.MintToken(Oid));
+    /// <summary>Calls the tool; a call that names no <c>idempotencyKey</c> gets a fresh one (NFR-06: every call carries one).</summary>
+    private Task<JsonElement> CallAsync(object? arguments, HttpClient client)
+    {
+        var withKey = JsonSerializer.SerializeToNode(arguments) as JsonObject;
+        if (withKey is not null && !withKey.ContainsKey(GetMatterSummaryTool.IdempotencyKeyArgument))
+        {
+            withKey[GetMatterSummaryTool.IdempotencyKeyArgument] = Guid.NewGuid().ToString();
+        }
+
+        return McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, withKey ?? arguments, McpProgramHostFactory.MintToken(Oid));
+    }
 
     private static string Text(JsonElement result) =>
         result.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString()!;
@@ -46,7 +57,7 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
     // ---- tools/list -------------------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task ToolsList_GetMatterSummary_IsModelVisible_WithNoWidget_AndAClosedSchemaRequiringMatterId()
+    public async Task ToolsList_GetMatterSummary_IsAModelVisibleReversibleWrite_WithNoWidget_AndAClosedSchemaRequiringMatterIdAndKey()
     {
         using var client = _factory.CreateClient();
 
@@ -60,17 +71,19 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         description.Should().Contain("spaarke_get_matter_finance", "it says where finance goes, and it is not finance or health");
         var annotations = tool.GetProperty("annotations");
 
-        // readOnlyHint is TRUE while part a starts nothing: startup refuses a non-read-only tool that is not app-only or a named reversible
-        // write (McpToolAuthorization.ValidateTool). 032c flips it with the start branch and meets NFR-06 then.
-        annotations.GetProperty("readOnlyHint").GetBoolean().Should().BeTrue();
+        // 032c (NFR-06): a call can start the run that writes the summary, so readOnlyHint is false; it is a reversible write, named in
+        // McpToolAuthorization.ModelCallableWrites, idempotent and not destructive, with a required idempotencyKey.
+        annotations.GetProperty("readOnlyHint").GetBoolean().Should().BeFalse();
         annotations.GetProperty("destructiveHint").GetBoolean().Should().BeFalse();
         annotations.GetProperty("idempotentHint").GetBoolean().Should().BeTrue();
+        Sprk.Bff.Api.Api.Mcp.McpToolAuthorization.ModelCallableWrites.Should().Contain(GetMatterSummaryTool.ToolName);
         (tool.TryGetProperty("_meta", out var meta) && meta.TryGetProperty("ui", out _)).Should().BeFalse("no widget: model-visible by default");
 
         var schema = tool.GetProperty("inputSchema");
         schema.GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
-        schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("matterId");
-        schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().Equal("matterId");
+        schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("matterId", "idempotencyKey");
+        schema.GetProperty("properties").GetProperty("idempotencyKey").GetProperty("type").GetString().Should().Be("string");
+        schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().Equal("matterId", "idempotencyKey");
     }
 
     // ---- fresh: the summary, no start -------------------------------------------------------------------------------------------------
@@ -147,10 +160,17 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
     {
         var matterId = Guid.NewGuid();
         var before = World.Dataverse.Paths.Count;
-        var args = new Dictionary<string, JsonElement> { ["matterId"] = JsonSerializer.SerializeToElement(matterId.ToString()) };
+        var args = new Dictionary<string, JsonElement>
+        {
+            ["matterId"] = JsonSerializer.SerializeToElement(matterId.ToString()),
+            ["idempotencyKey"] = JsonSerializer.SerializeToElement("key-1"),
+        };
+        var cache = new Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache();
 
-        var noContext = await GetMatterSummaryTool.RunAsync(args, null, World.Insights, NullLogger.Instance, CancellationToken.None);
-        var unauthenticated = await GetMatterSummaryTool.RunAsync(args, new DefaultHttpContext(), World.Insights, NullLogger.Instance, CancellationToken.None);
+        var noContext = await GetMatterSummaryTool.RunAsync(args, null, cache, World.Insights, World.Runs, NullLogger.Instance, CancellationToken.None);
+        var unauthenticated = await GetMatterSummaryTool.RunAsync(
+            args, new DefaultHttpContext(), cache, World.Insights, World.Runs, NullLogger.Instance, CancellationToken.None);
+        World.Runs.StartsOf(matterId).Should().Be(0, "no caller, no run");
 
         foreach (var run in new[] { noContext, unauthenticated })
         {
@@ -221,8 +241,8 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
 
     // ---- stale, missing, and Write ----------------------------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task Stale_ReturnsTheStaleSummaryFlagged_AndNotGenerated_WithThePlaceholderReasonWhenTheCallerMayWrite()
+    [Fact(DisplayName = "032c stale with Write: the stale summary flagged stale, plus a started run (runId, running, consoleLink); one start of the matter-summary Binding")]
+    public async Task Stale_WithWrite_StartsTheRun_AndReturnsTheStaleSummaryAlongside()
     {
         using var client = _factory.CreateClient();
         var matterId = Guid.NewGuid();
@@ -237,9 +257,114 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         body.GetProperty("tldr")[0].GetString().Should().Be("Old point");
         body.GetProperty("generatedOn").GetString().Should().Be("2026-11-30T10:00:00Z");
         body.GetProperty("stale").GetBoolean().Should().BeTrue();
+        body.GetProperty("status").GetString().Should().Be("running");
+        body.GetProperty("consoleLink").GetString().Should().Be(MatterSummaryWorld.ScriptedRuns.ConsoleLink);
+        Guid.TryParse(body.GetProperty("runId").GetString(), out _).Should().BeTrue();
+        body.TryGetProperty("reason", out _).Should().BeFalse("a started run is not a not-generated answer");
+        Text(result).Should().Contain("out of date").And.Contain("Older summary").And.Contain("spaarke_get_playbook_run");
+        World.Runs.Starts.Where(s => s.RecordId == matterId).Should().Equal([("chat-summarize", "matter-summary", "sprk_matter", matterId)]);
+    }
+
+    [Fact(DisplayName = "032c missing with Write: exactly one start; the answer is the started run, with no summary")]
+    public async Task Missing_WithWrite_StartsExactlyOneRun()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out _).Should().BeFalse();
+        var body = result.GetProperty("structuredContent");
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["runId", "status", "consoleLink"]);
+        body.GetProperty("status").GetString().Should().Be("running");
+        World.Runs.StartsOf(matterId).Should().Be(1);
+    }
+
+    [Fact(DisplayName = "032c in flight: a second call with a new key while the run runs answers its status with the SAME runId; nothing new is started")]
+    public async Task SecondCall_WhileRunning_IsTheSameRunId()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+
+        var first = await CallAsync(new { matterId }, client);
+        var second = await CallAsync(new { matterId }, client);
+
+        var runId = first.GetProperty("structuredContent").GetProperty("runId").GetString();
+        var body = second.GetProperty("structuredContent");
+        body.GetProperty("runId").GetString().Should().Be(runId);
+        body.GetProperty("status").GetString().Should().Be("running");
+        body.TryGetProperty("consoleLink", out _).Should().BeFalse("a run already running is answered with its status");
+        Text(second).Should().Contain("already being generated").And.Contain("Nothing new was started");
+    }
+
+    [Fact(DisplayName = "032c NFR-06: the same idempotencyKey and matter replay the run it started without starting again")]
+    public async Task SameKey_ReplaysTheRun_WithoutAnotherStart()
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+        var key = "retry-" + Guid.NewGuid();
+
+        var first = await CallAsync(new { matterId, idempotencyKey = key }, client);
+        var retry = await CallAsync(new { matterId, idempotencyKey = key }, client);
+
+        retry.GetProperty("structuredContent").GetProperty("runId").GetString()
+            .Should().Be(first.GetProperty("structuredContent").GetProperty("runId").GetString());
+        World.Runs.StartsOf(matterId).Should().Be(1, "the retry replays; the run seam is not called again");
+    }
+
+    [Fact(DisplayName = "032c NFR-06: an idempotencyKey over 200 characters is refused before anything is read")]
+    public async Task OverlongKey_IsRefused()
+    {
+        using var client = _factory.CreateClient();
+        var before = World.Dataverse.Paths.Count;
+
+        var result = await CallAsync(new { matterId = Guid.NewGuid(), idempotencyKey = new string('k', 201) }, client);
+
+        result.GetProperty("structuredContent").GetProperty("reasonCode").GetString().Should().Be("mcp.invalid_argument");
+        World.Dataverse.Paths.Count.Should().Be(before);
+    }
+
+    public static TheoryData<string, string> StartsThatDoNotStart() => new()
+    {
+        { "run-limit", PlaybookRunReasonCodes.RunLimit },
+        { "ai-off", PlaybookRunReasonCodes.Unavailable },
+        { "auth-unavailable", PlaybookRunReasonCodes.AuthUnavailable },
+        { "record-access-denied", "matter-summary.write-required" },
+        { "binding-unavailable", "matter-summary.generation-unavailable" },
+        { "not-accepted", "matter-summary.start-failed" },
+    };
+
+    [Theory(DisplayName = "032c a start that does not start: the not-generated answer with the start's own reason (not isError); no run")]
+    [MemberData(nameof(StartsThatDoNotStart))]
+    public async Task AStartThatDoesNotStart_IsNotGenerated_WithItsReason(string shape, string reason)
+    {
+        using var client = _factory.CreateClient();
+        var matterId = Guid.NewGuid();
+        World.Dataverse.Matter(matterId, null);
+        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
+        World.Runs.Script(matterId, shape switch
+        {
+            "run-limit" => new PlaybookRunStartResult(PlaybookRunStartOutcome.RunLimit, null, null),
+            "ai-off" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Unavailable, null, null),
+            "auth-unavailable" => new PlaybookRunStartResult(PlaybookRunStartOutcome.AuthUnavailable, null, null),
+            "record-access-denied" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.RecordAccessDenied, null),
+            "binding-unavailable" => new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, Sprk.Bff.Api.Api.Filters.PlaybookRunAuthorization.PlaybookUnavailable, null),
+            _ => new PlaybookRunStartResult(PlaybookRunStartOutcome.NotAccepted, null, null),
+        });
+
+        var result = await CallAsync(new { matterId }, client);
+
+        result.TryGetProperty("isError", out _).Should().BeFalse("not-generated is an answer, not a failure");
+        var body = result.GetProperty("structuredContent");
         body.GetProperty("state").GetString().Should().Be("not-generated");
-        body.GetProperty("reason").GetString().Should().Be("matter-summary.start-pending", "032c replaces this placeholder with the start");
-        Text(result).Should().Contain("out of date").And.Contain("Older summary");
+        body.GetProperty("reason").GetString().Should().Be(reason);
+        body.TryGetProperty("runId", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -268,21 +393,8 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         b.TryGetProperty("summary", out _).Should().BeFalse("nothing is generated and there is no stale text");
         b.TryGetProperty("stale", out _).Should().BeFalse();
         without.TryGetProperty("isError", out _).Should().BeFalse("not-generated is an answer, not a failure");
-    }
-
-    [Fact]
-    public async Task Missing_WithWrite_IsNotGenerated_WithThePlaceholderReason()
-    {
-        using var client = _factory.CreateClient();
-        var matterId = Guid.NewGuid();
-        World.Dataverse.Matter(matterId, null);
-        World.Probe.Grant(matterId, AccessRights.Read | AccessRights.Write);
-
-        var result = await CallAsync(new { matterId }, client);
-
-        var body = result.GetProperty("structuredContent");
-        body.GetProperty("state").GetString().Should().Be("not-generated");
-        body.GetProperty("reason").GetString().Should().Be("matter-summary.start-pending");
+        World.Runs.StartsOf(stale).Should().Be(0, "Read without Write never starts a run");
+        World.Runs.StartsOf(missing).Should().Be(0);
     }
 
     // ---- as the caller ----------------------------------------------------------------------------------------------------------------
@@ -295,7 +407,7 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         var token = McpProgramHostFactory.MintToken(Oid);
         World.Dataverse.Matter(matterId, null);
 
-        await McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, new { matterId }, token);
+        await McpCall.CallAsync(client, GetMatterSummaryTool.ToolName, new { matterId, idempotencyKey = "key-rights" }, token);
 
         var question = World.Probe.Questions.Single(q => q.RecordId == matterId);
         question.Token.Should().Be(token, "ADR-028 A10: the rights are the caller's, asked with the caller's own bearer");
@@ -328,5 +440,7 @@ public sealed class MatterSummaryProgramHostFactory : McpProgramHostFactory
     {
         services.RemoveAll<IInsightsAi>();
         services.AddSingleton(World.Insights);
+        services.RemoveAll<IPlaybookRunAi>();
+        services.AddSingleton<IPlaybookRunAi>(World.Runs);
     }
 }

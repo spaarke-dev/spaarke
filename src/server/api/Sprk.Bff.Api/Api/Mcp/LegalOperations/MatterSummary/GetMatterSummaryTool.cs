@@ -5,9 +5,12 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -27,25 +30,35 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.MatterSummary;
 //   Extension: the topic is reused unchanged; the facade gains one read member. The tool's own logic is the argument read, the mapping of
 //     the facade's states to results, the fixed text, and the logging.
 //   Cost of doing nothing: Copilot users cannot get a matter's AI summary (FR-10 fails).
+//
+// Task 032c (the start branch). Existing: IPlaybookRunAi (task 030's detached caller run, its run table, cap and run record), the
+//   matter-summary Binding (chat-summarize / matter-summary, SUM-MATTER@v1, MatterSummaryWorkflow), McpLongRunning and McpIdempotency.
+//   Extension: IPlaybookRunAi gains StartBindingRunAsCallerAsync (ADR-052 amendment row 1b); this tool calls it and maps its outcomes. No
+//   new type, registration or store. Cost of doing nothing: a missing or stale summary can never be regenerated from Copilot (FR-10).
 // =====================================================================================================================
 
 /// <summary>
 /// <c>spaarke_get_matter_summary</c> (FR-10): the AI summary of one matter, the value the matter card shows. Model-visible, no widget.
 /// </summary>
 /// <remarks>
-/// <para><b>Part a (this file's first half of the story).</b> The tool reads the persisted summary as the caller through
+/// <para><b>The read (032a).</b> The tool reads the persisted summary as the caller through
 /// <see cref="IInsightsAi.ReadRecordTopicAsCallerAsync"/> and answers by state: Fresh gives <c>{ summary, tldr, generatedOn }</c> and starts
 /// nothing; NotFound (a matter that does not exist and one the caller may not read, one answer) gives
-/// <see cref="NotFoundReasonCode"/>; no caller gives <c>UserContextRequired</c>; Stale, Missing or no Write give the stale summary if there
-/// is one, flagged <c>stale: true</c>, plus <c>state: "not-generated"</c> and a <c>reason</c>. Starting the generation run is part c (032c);
-/// until it lands the start branch answers not-generated and starts nothing.</para>
-/// <para><b>Hints.</b> <c>readOnlyHint</c> is TRUE for now: part a never writes, and startup (<see cref="McpToolAuthorization.ValidateTool"/>)
-/// refuses a tool that is not read-only, not app-only and not a named reversible write. Part c, which can start a run, flips it to false and
-/// then meets NFR-06 (the <c>idempotencyKey</c> argument and a <see cref="McpToolAuthorization.ModelCallableWrites"/> entry), or the owner
-/// settles another way.</para>
-/// <para><b>ADR-015.</b> Model-visible: the summary (at most 2,000 characters), at most three TL;DR points and the generated date. No id and
-/// no secured matter field is read or returned. Logs carry the tool, the outcome (cached, stale, not-generated, not-found), timing and the
-/// correlation id: no id, no text.</para>
+/// <see cref="NotFoundReasonCode"/>; no caller gives <c>UserContextRequired</c>; Stale or Missing without Write give the stale summary if
+/// there is one, flagged <c>stale: true</c>, plus <c>state: "not-generated"</c> and <see cref="WriteRequiredReasonCode"/>, and start
+/// nothing.</para>
+/// <para><b>The start (032c).</b> Stale or Missing with Write starts the matter-summary Binding run through
+/// <see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/> (it authorizes again: Read and Write on the matter, as the caller) and answers
+/// with the run (<see cref="McpLongRunning.Started"/>); a run of the same matter by the same caller already running answers that run
+/// (<see cref="McpLongRunning.Status"/>, the same runId). The stale summary, when there is one, rides alongside (<c>stale: true</c>). A start
+/// that does not start (AI off, the run cap, no delegated access, a Binding that is not set up) is the not-generated answer with the start's
+/// own reason code.</para>
+/// <para><b>Hints (NFR-06).</b> <c>readOnlyHint</c> is false: a call can start a run that writes the summary onto the matter. It is a
+/// reversible write named in <see cref="McpToolAuthorization.ModelCallableWrites"/>, idempotent and not destructive, with a required
+/// <c>idempotencyKey</c> (per caller, <see cref="McpIdempotency"/>): the same key and matter replay the run it started.</para>
+/// <para><b>ADR-015.</b> Model-visible: the summary (at most 2,000 characters), at most three TL;DR points, the generated date and a run's
+/// id and state. No secured matter field is read or returned. Logs carry the tool, the outcome (cached, stale, not-generated, not-found,
+/// started, in-flight), timing and the correlation id: no matter id, no text.</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
 [Authorize]
@@ -64,11 +77,36 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
     /// <summary><c>reasonCode</c> of a read that needs Write on the matter to generate a summary and the caller has Read only.</summary>
     internal const string WriteRequiredReasonCode = "matter-summary.write-required";
 
-    /// <summary>
-    /// 032c: PLACEHOLDER reason of "no current summary and the caller may generate one" until the detached start lands. 032c replaces that
-    /// branch with the started or in-flight result and deletes this code.
-    /// </summary>
-    internal const string StartPendingReasonCode = "matter-summary.start-pending";
+    /// <summary>The retry key argument (NFR-06): made up once per call by the model, sent again unchanged on a retry.</summary>
+    internal const string IdempotencyKeyArgument = McpToolAuthorization.IdempotencyKeyArgument;
+
+    internal const int IdempotencyKeyMaxLength = 200;
+
+    internal const string RetryResource = "mcp-matter-summary";
+
+    internal const string LockResource = "mcp-matter-summary-lock";
+
+    private static readonly McpIdempotencyScope Scope = new(ToolName, RetryResource, LockResource);
+
+    /// <summary>The matter-summary Binding (<c>sprk_playbookconsumer</c>): consumer type and code.</summary>
+    internal const string BindingConsumerType = "chat-summarize";
+
+    internal const string BindingConsumerCode = TopicName;
+
+    /// <summary>The matter's table, the run's record.</summary>
+    internal const string MatterEntity = "sprk_matter";
+
+    /// <summary><c>reasonCode</c> when the matter-summary Binding is not set up (missing, disabled, not a coded work product).</summary>
+    internal const string GenerationUnavailableReasonCode = "matter-summary.generation-unavailable";
+
+    /// <summary><c>reasonCode</c> when the start faulted or ended in a way that has no reason of its own.</summary>
+    internal const string StartFailedReasonCode = "matter-summary.start-failed";
+
+    /// <summary>The <c>outcome</c> logged when a generation run was started.</summary>
+    internal const string OutcomeStarted = "started";
+
+    /// <summary>The <c>outcome</c> logged when the caller's run of this matter was already running (or the key replayed it).</summary>
+    internal const string OutcomeInFlight = "in-flight";
 
     /// <summary><c>reasonCode</c> of a read that could not be answered (AI off, a registry or Dataverse fault): this host's own.</summary>
     internal const string UnavailableReasonCode = "matter-summary.unavailable";
@@ -91,10 +129,13 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
         "Use for: the AI summary of one matter in Spaarke: a short TL;DR, a longer summary and the date it was generated, the same summary "
-        + "the matter card shows. Needs the matter's id. A summary past its freshness window is returned flagged stale; when none has been "
-        + "generated, or the user may not generate one, the result says so with a reason. "
+        + "the matter card shows. Needs the matter's id and an idempotencyKey you make up once per call and send again unchanged on a "
+        + "retry. When the summary is missing or out of date and the user may edit the matter, it starts generating a new one (any "
+        + "out-of-date summary is returned flagged stale) and answers with a runId: call spaarke_get_playbook_run with it to follow the "
+        + "run, then call this tool again. When the user may not generate one, the result says so with a reason. "
         + "Not for: a matter's finance position (use spaarke_get_matter_finance); matter health or risk; summarizing a document; searching "
-        + "for matters; changing a matter. A matter that does not exist and one the user may not read return the same not-found answer.";
+        + "for matters; changing a matter's fields. A matter that does not exist and one the user may not read return the same not-found "
+        + "answer.";
 
     private static readonly McpToolError NotFound = new(
         NotFoundReasonCode, DocumentToolSupport.NotFoundMessage, StatusCodes.Status404NotFound);
@@ -112,8 +153,14 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
                 ["type"] = "string",
                 ["description"] = "The id (GUID) of the matter.",
             },
+            [IdempotencyKeyArgument] = new JsonObject
+            {
+                ["type"] = "string",
+                ["maxLength"] = IdempotencyKeyMaxLength,
+                ["description"] = "A value you make up once for this call (for example a GUID) and send again unchanged on a retry.",
+            },
         },
-        ["required"] = new JsonArray(MatterIdArgument),
+        ["required"] = new JsonArray(MatterIdArgument, IdempotencyKeyArgument),
         ["additionalProperties"] = false,
     });
 
@@ -127,8 +174,8 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
                 Name = ToolName,
                 Title = "Get a matter's AI summary",
                 Description = Description,
-                // True until 032c: this part never writes (class remarks).
-                ReadOnly = true,
+                // 032c (NFR-06): a call can start a run that writes the summary onto the matter; a named reversible write (class remarks).
+                ReadOnly = false,
                 Idempotent = true,
                 Destructive = false,
                 OpenWorld = false,
@@ -141,12 +188,15 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
 
     /// <summary>
     /// The handler the SDK binds: <see cref="RunAsync"/>, then the one telemetry line (NFR-05): tool, outcome (cached, stale, not-generated,
-    /// not-found, or an error's reason code), rows (1 when a summary was returned), timing and correlation id. Nothing else.
+    /// not-found, started, in-flight, or an error's reason code), rows (1 when a summary was returned), timing and correlation id. Nothing
+    /// else.
     /// </summary>
     internal static async Task<CallToolResult> GetAsync(
         RequestContext<CallToolRequestParams> request,
         IHttpContextAccessor accessor,
+        ITenantCache cache,
         IInsightsAi insights,
+        IPlaybookRunAi runs,
         TimeProvider time,
         ILogger<GetMatterSummaryTool> logger,
         CancellationToken cancellationToken)
@@ -157,9 +207,9 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
         var rows = 0;
         try
         {
-            var run = await RunAsync(request.Params?.Arguments, http, insights, logger, cancellationToken);
+            var run = await RunAsync(request.Params?.Arguments, http, cache, insights, runs, logger, cancellationToken);
             outcome = run.Outcome;
-            rows = run.Result.IsError == true || run.Outcome == OutcomeNotGenerated ? 0 : 1;
+            rows = run.Result.IsError != true && HasSummary(run.Result) ? 1 : 0;
             return run.Result;
         }
         finally
@@ -171,7 +221,9 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
     internal static async Task<(CallToolResult Result, string Outcome)> RunAsync(
         IDictionary<string, JsonElement>? arguments,
         HttpContext? http,
+        ITenantCache cache,
         IInsightsAi insights,
+        IPlaybookRunAi runs,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -181,7 +233,8 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
             return Error(DocumentToolSupport.UserContextRequired, http);
         }
 
-        if (!DocumentToolSupport.TryReadStringArguments(arguments, ToolName, [MatterIdArgument], http, out var values, out var argumentError))
+        if (!DocumentToolSupport.TryReadStringArguments(
+                arguments, ToolName, [MatterIdArgument, IdempotencyKeyArgument], http, out var values, out var argumentError))
         {
             return (argumentError!, DocumentToolSupport.InvalidArgumentReasonCode);
         }
@@ -192,6 +245,13 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
             return Error(
                 new McpToolError(DocumentToolSupport.InvalidIdReasonCode, $"'{MatterIdArgument}' must be the matter's id (a GUID).", StatusCodes.Status400BadRequest),
                 http);
+        }
+
+        var idempotencyKey = values[1];
+        if (idempotencyKey.Length > IdempotencyKeyMaxLength)
+        {
+            return (DocumentToolSupport.InvalidArgument($"'{IdempotencyKeyArgument}' must be at most {IdempotencyKeyMaxLength} characters.", http),
+                DocumentToolSupport.InvalidArgumentReasonCode);
         }
 
         RecordTopicReadResult read;
@@ -217,9 +277,181 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
         {
             RecordTopicReadState.NotFound => (DocumentToolSupport.Failure(NotFound, http), OutcomeNotFound),
             RecordTopicReadState.Fresh => (ResultOfFresh(read), OutcomeCached),
-            _ => ResultOfNotGenerated(read), // Stale and Missing
+            _ when !read.CanGenerate => ResultOfNotGenerated(read, WriteRequiredReasonCode), // Stale and Missing, Read only: no run, final
+            _ => await StartAsync(read, matterId, idempotencyKey, http!, cache, runs, logger, cancellationToken), // Stale and Missing
         };
     }
+
+    /// <summary>
+    /// 032c, the start branch: starts the matter-summary Binding run as the caller (once per idempotency key, per caller), or answers the
+    /// caller's run of this matter that is already running. The stale summary, when there is one, rides alongside.
+    /// </summary>
+    private static async Task<(CallToolResult Result, string Outcome)> StartAsync(
+        RecordTopicReadResult read,
+        Guid matterId,
+        string idempotencyKey,
+        HttpContext http,
+        ITenantCache cache,
+        IPlaybookRunAi runs,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var fingerprint = FingerprintOf(matterId);
+        var outcome = OutcomeStarted;
+        RetryEntry? replayed = null;
+        var result = await McpIdempotency.RunOnceAsync<RetryEntry>(
+            Scope, cache, http, idempotencyKey, fingerprint,
+            replay: earlier =>
+            {
+                replayed = earlier;
+                return ReplayMarker;
+            },
+            run: async () =>
+            {
+                PlaybookRunStartResult started;
+                try
+                {
+                    started = await runs.StartBindingRunAsCallerAsync(
+                        http, BindingConsumerType, BindingConsumerCode, MatterEntity, matterId, cancellationToken);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // ADR-015: the exception type only.
+                    logger.LogWarning("MCP tool {ToolName}: the start faulted ({ExceptionType}).", ToolName, ex.GetType().Name);
+                    var failed = ResultOfNotGenerated(read, StartFailedReasonCode);
+                    outcome = failed.Outcome;
+                    return (failed.Result, null);
+                }
+
+                switch (started)
+                {
+                    case { Outcome: PlaybookRunStartOutcome.Started or PlaybookRunStartOutcome.AlreadyRunning, Run: { } run }:
+                        // The run is live: its retry entry is always returned, so a retry with this key answers this run.
+                        var inFlight = started.Outcome == PlaybookRunStartOutcome.AlreadyRunning;
+                        outcome = inFlight ? OutcomeInFlight : OutcomeStarted;
+                        return (RunResult(read, run, runs.RunConsoleLink(http, null), inFlight), new RetryEntry(run.RunId, fingerprint));
+                    case { Outcome: PlaybookRunStartOutcome.Refused, Authorization.Outcome: PlaybookRunAuthorizationOutcome.UserContextRequired }:
+                        var refused = Error(DocumentToolSupport.UserContextRequired, http);
+                        outcome = refused.Outcome;
+                        return (refused.Result, null);
+                    default:
+                        var notStarted = ResultOfNotGenerated(read, ReasonOf(started));
+                        outcome = notStarted.Outcome;
+                        return (notStarted.Result, null);
+                }
+            },
+            logger, cancellationToken);
+
+        if (!ReferenceEquals(result, ReplayMarker) || replayed is null)
+        {
+            return (result, result.IsError == true ? DecisionToolCall.OutcomeOf(result) : outcome);
+        }
+
+        // The same key and matter again: the run it started, as it is now; nothing new is started.
+        PlaybookRunView? now = null;
+        try
+        {
+            now = await runs.ReadAsCallerAsync(http, replayed.RunId, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("MCP tool {ToolName}: the replay read faulted ({ExceptionType}).", ToolName, ex.GetType().Name);
+        }
+
+        var replay = now is null
+            ? WithStaleSummary(McpLongRunning.Status(replayed.RunId.ToString("D"), McpRunState.Running, summary: InFlightLine(replayed.RunId)), read)
+            : RunResult(read, now, consoleLink: null, inFlight: true);
+        return (replay, OutcomeInFlight);
+    }
+
+    private static readonly CallToolResult ReplayMarker = new();
+
+    /// <summary>
+    /// A run's answer: a run this call started is <see cref="McpLongRunning.Started"/> (with the Console link); a run that was already running,
+    /// or one this host has no link for, is <see cref="McpLongRunning.Status"/> with the same runId. A stale summary rides alongside.
+    /// </summary>
+    internal static CallToolResult RunResult(RecordTopicReadResult read, PlaybookRunView run, string? consoleLink, bool inFlight)
+    {
+        var runId = run.RunId.ToString("D");
+        var result = run.Phase == PlaybookRunPhase.Running && !inFlight && consoleLink is not null
+            ? McpLongRunning.Started(runId, McpRunState.Running, consoleLink, StartedLine(run.RunId))
+            : McpLongRunning.Status(
+                runId,
+                run.Phase switch
+                {
+                    PlaybookRunPhase.Running => McpRunState.Running,
+                    PlaybookRunPhase.Completed => McpRunState.Completed,
+                    _ => McpRunState.Failed,
+                },
+                run.Phase == PlaybookRunPhase.Running ? run.Progress : null,
+                summary: run.Phase == PlaybookRunPhase.Running ? InFlightLine(run.RunId) : FinishedLine(run.RunId));
+        return WithStaleSummary(result, read);
+    }
+
+    private static string StartedLine(Guid runId) =>
+        $"Started generating a new matter summary (run {runId:D}). It continues in Spaarke after this reply; call "
+        + $"{GetPlaybookRunTool.ToolName} with this runId to see its progress, then call {ToolName} again for the summary.";
+
+    private static string InFlightLine(Guid runId) =>
+        $"A new matter summary is already being generated (run {runId:D}). Nothing new was started. Call {GetPlaybookRunTool.ToolName} "
+        + $"with this runId to see its progress, then call {ToolName} again for the summary.";
+
+    private static string FinishedLine(Guid runId) =>
+        $"The matter summary run {runId:D} has finished. Call {GetPlaybookRunTool.ToolName} with this runId for its outcome.";
+
+    /// <summary>
+    /// Adds the stale summary, when there is one, to a run result: <c>summary</c>, <c>tldr</c>, <c>generatedOn</c> and <c>stale: true</c> in
+    /// <c>structuredContent</c>, and the summary's text before the run's line.
+    /// </summary>
+    private static CallToolResult WithStaleSummary(CallToolResult result, RecordTopicReadResult read)
+    {
+        if ((read.Summary is null && read.Tldr.Length == 0) || result.StructuredContent is not { } structured
+            || JsonNode.Parse(structured.GetRawText()) is not JsonObject body)
+        {
+            return result;
+        }
+
+        if (read.Summary is not null)
+        {
+            body["summary"] = read.Summary;
+        }
+
+        body["tldr"] = new JsonArray([.. read.Tldr.Select(point => (JsonNode?)JsonValue.Create(point))]);
+        if (DateOf(read.GeneratedAt) is { } generatedOn)
+        {
+            body["generatedOn"] = generatedOn;
+        }
+
+        body["stale"] = true;
+        var line = result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text;
+        result.StructuredContent = JsonSerializer.SerializeToElement(body);
+        result.Content = [new TextContentBlock { Text = BuildText(read, stale: true) + (line is null ? string.Empty : "\n" + line) }];
+        return result;
+    }
+
+    /// <summary>The reason a start that did not start gives (the not-generated answer's <c>reason</c>).</summary>
+    internal static string ReasonOf(PlaybookRunStartResult started) =>
+        started.Outcome switch
+        {
+            PlaybookRunStartOutcome.Refused => started.Authorization?.Outcome switch
+            {
+                PlaybookRunAuthorizationOutcome.RecordAccessDenied => WriteRequiredReasonCode,
+                PlaybookRunAuthorizationOutcome.PlaybookUnavailable => GenerationUnavailableReasonCode,
+                _ => StartFailedReasonCode,
+            },
+            PlaybookRunStartOutcome.Unavailable => PlaybookRunReasonCodes.Unavailable,
+            PlaybookRunStartOutcome.RunLimit => PlaybookRunReasonCodes.RunLimit,
+            PlaybookRunStartOutcome.AuthUnavailable => PlaybookRunReasonCodes.AuthUnavailable,
+            _ => StartFailedReasonCode,
+        };
+
+    internal static string FingerprintOf(Guid matterId) => McpIdempotency.FingerprintOf([matterId.ToString("D")]);
+
+    internal sealed record RetryEntry(Guid RunId, string Fingerprint) : IMcpRetryEntry;
+
+    private static bool HasSummary(CallToolResult result) =>
+        result.StructuredContent is { ValueKind: JsonValueKind.Object } body
+        && (body.TryGetProperty("summary", out _) || body.TryGetProperty("tldr", out _));
 
     /// <summary>A Fresh summary: <c>{ summary, tldr, generatedOn }</c> and the text of the same. Starts nothing.</summary>
     internal static CallToolResult ResultOfFresh(RecordTopicReadResult read)
@@ -232,18 +464,23 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
     /// A Stale or Missing summary: the stale summary if there is one, flagged <c>stale: true</c>, plus <c>state: "not-generated"</c> and why.
     /// </summary>
     /// <remarks>
-    /// 032c: THIS is the start branch. When the caller may generate (<see cref="RecordTopicReadResult.CanGenerate"/>), 032c starts the
-    /// matter-summary run (IPlaybookRunAi.StartBindingRunAsCallerAsync) and returns the started or in-flight result here instead of the
-    /// placeholder <see cref="StartPendingReasonCode"/>; the stale summary stays alongside it. A caller without Write never starts a run: that
-    /// answer, <see cref="WriteRequiredReasonCode"/>, is final.
+    /// <paramref name="reason"/> is <see cref="WriteRequiredReasonCode"/> for a caller without Write (final: no run is ever started for them),
+    /// or the reason of a start that did not start (<see cref="ReasonOf"/>).
     /// </remarks>
-    internal static (CallToolResult Result, string Outcome) ResultOfNotGenerated(RecordTopicReadResult read)
+    internal static (CallToolResult Result, string Outcome) ResultOfNotGenerated(RecordTopicReadResult read, string reason)
     {
         var hasSummary = read.Summary is not null || read.Tldr.Length > 0;
-        var reason = read.CanGenerate ? StartPendingReasonCode : WriteRequiredReasonCode;
-        var message = read.CanGenerate
-            ? "No current summary exists for this matter, and generating one is not available yet."
-            : "No current summary exists for this matter, and you need permission to edit the matter to generate one.";
+        var message = reason switch
+        {
+            WriteRequiredReasonCode => "No current summary exists for this matter, and you need permission to edit the matter to generate one.",
+            GenerationUnavailableReasonCode => "No current summary exists for this matter, and generating one is not set up in Spaarke.",
+            PlaybookRunReasonCodes.Unavailable => "No current summary exists for this matter, and generating one is not available right now. Try again later.",
+            PlaybookRunReasonCodes.RunLimit => "No current summary exists for this matter, and the user already has the most runs running at once. "
+                                               + "Nothing new was started; try again when one finishes.",
+            PlaybookRunReasonCodes.AuthUnavailable => "No current summary exists for this matter, and Spaarke could not get access on the user's "
+                                                      + "behalf to generate one. Try again shortly; if it keeps failing, sign in again.",
+            _ => "No current summary exists for this matter, and generating one could not be started. Try again shortly.",
+        };
 
         var body = new SummaryBody(
             hasSummary ? read.Summary : null,
