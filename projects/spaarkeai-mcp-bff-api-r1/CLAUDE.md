@@ -79,6 +79,7 @@ Full log: `notes/decisions.md`. Owner decisions O-1–O-26: `design.md` §0.
 - **spaarke-auth-system-of-record-r1** — its planned ADR-028 amendment must be A11 or higher (A10 is ours); tell at next contact.
 - **agent-framework-fit-assessment** — a proposed `Sprk.Insights.Mcp` becomes a new `/mcp/{area}` on this host, not a second server.
 - This project's session: **`mcp-r1`** (Claude Code desktop, since 2026-11-09).
+- **mcp-r2** (`spaarkeai-mcp-bff-api-r2`) owns, since 2026-11-25, `Api/Mcp/**`, `McpModule`, `McpToolCatalog`, the MCP ledger, the conformance host and the `spaarke-decisions` widget transport and build files. r1 does not edit them; a defect found in 042 is filed and agreed with r2 first. r1 keeps the ISS-010 BFF files and the heading change (`notes/decisions.md` "r2's Phase 1 gate").
 - Peer sessions: `ontology-r1` (ontology r1, Claude Desktop session since 2026-11-09; send all ontology reviews and the PR #2587 merge ping there), `spaarke-wt-ebilling-r1-c7`, `accelerator-claude-r2` (accelerator r2, desktop), `acclerator-r1` (accelerator r1, Claude Desktop session since 2026-11-08; name spelled as given), `uac-r2` (Claude Code desktop session since 2026-11-08; owner approves held messages there).
 - Run `/conflict-check` before each BFF PR (`AuthorizationModule.cs`, `Services/Signals/**` are shared).
 
@@ -108,6 +109,7 @@ Full log: `notes/decisions.md`. Owner decisions O-1–O-26: `design.md` §0.
 - 2026-11-08 — Under machine load, Git Bash `grep`/`az` calls hang, and a full `Sprk.Bff.Api.Tests` run shows dozens of unrelated failures, each taking 2–6 minutes (host start timeouts). Fix: use the Grep/Read tools and PowerShell for az. Re-run the failing classes in isolation before treating a failure as real (2026-11-08: all 5,162 passed).
 - 2026-11-08 — In PowerShell, `az … --query "length(@)"` breaks: az is a `.cmd`, so cmd mangles the `@`. Fix: `-o json | ConvertFrom-Json` and count in PowerShell. The console also shows the en dash as `�`; the stored name is correct (verify via Graph).
 - 2026-11-08 — `23610794-67de-4e6c-be61-ff80cc8cbe7f` is the External Access "Spaarke" Teams app (`src/client/external-spa/appPackage/manifest.json`), not the connector. The Dev Portal OAuth registration is under **Tools → OAuth client registration**, not **Apps**.
+- 2026-11-28 (from acclerator-r1's Word tests) — The M365 admin center (**Tools › Upload**) refuses a plugin app id that was ever uploaded through **Cowork › Customize › Plugins**, even after removal; the only error is "We couldn't validate this manifest file". Fix: give Cowork test uploads and the admin deployment different app ids. Also from those tests: Word for Windows loads instructions-only plugin skills and calls Spaarke MCP tools from them, but Python skill scripts do not run.
 
 ## 7. Key documents
 

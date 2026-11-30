@@ -44,8 +44,16 @@ public sealed class DryRunNoWriteGuardTests
         typeof(SignalWriter), typeof(DecisionRecordWriter), typeof(IRecordOwnershipResolver), typeof(SignalClosureService),
     ];
 
-    /// <summary>The row source, the planning service, and (084d-2a fix round 1, K-5) the 2a entry point itself: the whole read service, so DryRunAsync, PlanAsync, SyntheticRowsAsync and their state machines are scanned.</summary>
-    private static readonly Type[] DryRunTypes = [typeof(WriteRefusingEntityService), typeof(ProcedureRowOverlay), typeof(RecordProcedureReadService)];
+    /// <summary>
+    /// The row source, the planning service, (084d-2a fix round 1, K-5) the 2a entry point itself: the whole read service, so DryRunAsync,
+    /// PlanAsync, SyntheticRowsAsync and their state machines are scanned; and (field-mapping-server-write-path-r1 task 069, #3396) the
+    /// report-only dangling regarding-pair job, which reads through the planning service and must never write.
+    /// </summary>
+    private static readonly Type[] DryRunTypes =
+    [
+        typeof(WriteRefusingEntityService), typeof(ProcedureRowOverlay), typeof(RecordProcedureReadService),
+        typeof(DanglingRegardingPairReportJob),
+    ];
 
     private static IEnumerable<string> Violations(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types.SelectMany(IlCallScan.WithNested))
@@ -98,6 +106,20 @@ public sealed class DryRunNoWriteGuardTests
                                          && r.Target.DeclaringType == typeof(IGenericEntityService));
         Assert.Contains(references, r => r.Target.Name == nameof(IGenericEntityService.RetrieveAsync)
                                          && r.Target.DeclaringType == typeof(IGenericEntityService));
+
+        // #3396: the report job's own async bodies are read, and they query through the write-refusing service.
+        foreach (var body in new[] { "ScanTableAsync", "ReadTypeNamesAsync", "ReadExistingIdsAsync" })
+        {
+            Assert.Contains(references, r => IlCallScan.Outermost(r.Caller) == typeof(DanglingRegardingPairReportJob)
+                                             && IlCallScan.SourceMethodName(r.Caller, r.CallerMethod) == body
+                                             && r.Target.Name == nameof(IGenericEntityService.RetrieveMultipleAsync)
+                                             && r.Target.DeclaringType == typeof(WriteRefusingEntityService));
+        }
+
+        Assert.Contains(references, r => IlCallScan.Outermost(r.Caller) == typeof(DanglingRegardingPairReportJob)
+                                         && IlCallScan.SourceMethodName(r.Caller, r.CallerMethod) == "ExecuteAsync"
+                                         && r.Target is ConstructorInfo
+                                         && r.Target.DeclaringType == typeof(WriteRefusingEntityService));
     }
 
     [Theory(DisplayName = "084d-1 F1: the no-write guard fires on each forbidden shape (must-fire controls)")]
@@ -106,6 +128,7 @@ public sealed class DryRunNoWriteGuardTests
     [InlineData(typeof(DryRunNoWriteControls.SendsATransactionInAnAsyncLambda), "Spaarke.Dataverse.IGenericEntityService::ExecuteTransactionAsync")]
     [InlineData(typeof(DryRunNoWriteControls.AsksAnOwner), "IRecordOwnershipResolver::ResolveOwnerAsync")]
     [InlineData(typeof(DryRunNoWriteControls.ClosesSignals), "SignalClosureService::")]
+    [InlineData(typeof(DryRunNoWriteControls.DeletesThroughTheRefusingService), "Spaarke.Dataverse.IGenericEntityService::DeleteAsync")]
     public void TheGuard_FiresOnItsControl(Type control, string expected)
     {
         var violations = Violations([control]).ToList();
@@ -151,6 +174,12 @@ internal static class DryRunNoWriteControls
     {
         public async Task Close(Guid policy, CancellationToken ct) =>
             await closure.ClosePolicySignalsRetiredAsync(policy, "RULE", withBillingSubject: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>#3396: the report job holds the refusing service; a write reached through it (cast to the seam) still fires.</summary>
+    internal sealed class DeletesThroughTheRefusingService(WriteRefusingEntityService refusing)
+    {
+        public Task Delete(Guid id, CancellationToken ct) => ((IGenericEntityService)refusing).DeleteAsync("sprk_matter", id, ct);
     }
 
     internal sealed class ReadsOnly(IGenericEntityService inner)

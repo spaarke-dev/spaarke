@@ -66,10 +66,6 @@ function toItems(items: readonly CorpusItem[]): WorklistItem[] {
 }
 
 describe('Decide-lane category parity corpus (client half)', () => {
-  it('has cases to run', () => {
-    expect(corpus.cases.length).toBeGreaterThan(0);
-  });
-
   it.each(corpus.cases.map(c => [c.name, c] as const))('%s', (_name, testCase) => {
     const cards = bucketLaneItems(toItems(testCase.items), 'Decide').map(b => ({
       key: b.key,

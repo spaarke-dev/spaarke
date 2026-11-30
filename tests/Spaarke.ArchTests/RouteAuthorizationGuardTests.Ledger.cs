@@ -3672,6 +3672,17 @@ public partial class RouteAuthorizationGuardTests
         Permanent("GET /api/reporting/status", PermanentBasis.CallerScopedOnly, "167",
             "Constant module status plus the caller's OWN privilege level from their role claims "
             + "(ReportingEndpoints.cs:141-148). Reads no report, takes no id."),
+        // Worklist on-demand refresh (feat/worklist-on-demand-refresh, 2026-11-30; owner direction: any signed-in user can check for new
+        // work items). Neither route takes an id or a body, reads a Dataverse record, or returns record data. ReferenceData is the
+        // closest basis in the closed set: the answer is the tenant evaluator's run state (timestamps and a state word) from the
+        // distributed cache. POST's write is starting the tenant's own nightly job, whose Signals the worklist read filters per caller (D-15).
+        Permanent("GET /api/v1/signals/worklist/refresh", PermanentBasis.ReferenceData, "worklist-refresh",
+            "The tenant evaluator's run state from the distributed cache only (WorklistRefresh.ReadAsync, SignalReadEndpoints.cs:278-279): "
+            + "idle/running/completed/failed and the last-evaluated time. Takes no id, reads no Dataverse record, returns no record data."),
+        Permanent("POST /api/v1/signals/worklist/refresh", PermanentBasis.ReferenceData, "worklist-refresh",
+            "Starts the ONE nightly SignalReevaluationJob under its own lease via ScheduledJobHost.TriggerNowAsync (SignalReadEndpoints.cs:200), "
+            + "never as the caller (D-13: the job writes as the evaluator identity), behind a per-tenant 5-minute cooldown checked atomically under an admission lock (:131, :145-191, :299-317). Takes no "
+            + "id or body; returns only the run state. What the run raises reaches a user only through GET /api/v1/signals/worklist's per-caller read."),
         Permanent("GET /api/v1/ontology/admin/capabilities", PermanentBasis.CallerScopedOnly, "ontology-104",
             "The caller's OWN privilege set: WhoAmI() as the caller (OntologyAdminCapabilityProbe.cs:103), then "
             + "RetrieveUserPrivilegeByPrivilegeName on the systemuserid WhoAmI returned, also as the caller (:118, :137-138). Takes no id; "

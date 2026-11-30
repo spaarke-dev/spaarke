@@ -260,6 +260,12 @@ interface ODataCollectionResponse<T> {
    */
   canCreate?: boolean;
   /**
+   * Document lists only (R4 D-27, #2962): whether the document delete route would admit the caller at the list level (Read
+   * on the record and the workforce role's Delete on documents). Per-row ownership is still the client's check. A BFF that
+   * predates it omits it: absent is "not said", never "can".
+   */
+  canDelete?: boolean;
+  /**
    * The event lists only (R4 task 014b): every event type the caller may pick on create. An empty array means "none": the
    * SPA offers no Add event (014 K3). Omitted by a BFF that predates it: absent is "not said", never "any".
    */
@@ -277,6 +283,8 @@ export interface ListResult<T> {
   truncated: boolean;
   /** The BFF's `canCreate` for the record the list is scoped to, when it wrote one (task 036 fix round 1); else absent. */
   canCreate?: boolean | null;
+  /** The BFF's `canDelete` (document lists only, R4 D-27), when it wrote one; else absent. */
+  canDelete?: boolean | null;
   /**
    * The event lists' `creatableEventTypes` (task 014b), only when the BFF sent an array (an empty one included: "no type may
    * be picked"); else absent.
@@ -378,6 +386,7 @@ async function getCollection<T>(bffPath: string, _options: ODataQueryOptions = {
     truncated: response.truncated === true,
     // Only when the BFF said (task 036 fix round 1): a missing member stays absent, never read as "cannot".
     ...(typeof response.canCreate === 'boolean' ? { canCreate: response.canCreate } : {}),
+    ...(typeof response.canDelete === 'boolean' ? { canDelete: response.canDelete } : {}),
     ...(Array.isArray(response.creatableEventTypes)
       ? { creatableEventTypes: creatableEventTypesOf(response.creatableEventTypes) }
       : {}),
@@ -504,9 +513,10 @@ export function documentVersionsPath(root: DocumentRoot, recordId: string, docum
   return `${documentsPath(root, recordId)}/${encodeURIComponent(documentId)}/versions`;
 }
 
-/** A record's document list plus whether the caller may upload to it (`null` = the BFF did not say). */
+/** A record's document list plus whether the caller may upload to it and delete from it (`null` = the BFF did not say). */
 export interface DocumentListResult extends ListResult<ODataDocument> {
   canCreate: boolean | null;
+  canDelete: boolean | null;
 }
 
 /**
@@ -519,6 +529,7 @@ export async function getRecordDocuments(root: DocumentRoot, recordId: string): 
     items: response.value ?? [],
     truncated: response.truncated === true,
     canCreate: typeof response.canCreate === 'boolean' ? response.canCreate : null,
+    canDelete: typeof response.canDelete === 'boolean' ? response.canDelete : null,
   };
 }
 
