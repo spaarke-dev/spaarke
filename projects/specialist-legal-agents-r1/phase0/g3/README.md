@@ -117,7 +117,14 @@ az monitor app-insights query --apps $id --offset 6h --analytics-query "traces |
 | Row | Date, times sent (UTC) | Account | Dev BFF | Reply `profileVersion` | Telemetry (`spike_get_profile completed`) | Result |
 |---|---|---|---|---|---|---|
 | G3-5 | 2026-11-30, 15:46:54 / ~15:47:45 / ~15:48:05 (one chat, agent `spaarke-legal-g1a-nda-test`) | demo | `fe9df633b4` | `g1-b-v1` x3 | 15:47:02, 15:47:57, 15:48:13: outcome ok, `g1-b-v1`, 9 / 2 / 1 ms; correlation `0HNQETT3HHP6C:00000073`, `…76`, `…78` (3 of 3 sampled) | **PASS**: demo got its own profile through the g1a agent, never `g1-a-v1`. Run by the session in the browser pane as demo (owner: "you can run tests there"); A5: prompt has no "Spaarke" |
-| G3-1 to G3-4, G3-6 | | owner | | | | owner runs these |
+| G3-1 | 2026-11-30, from 16:01:18 (3 sends, one new chat, no agent) | owner | `fe9df633b4` | `g1-a-v1` x3 | 16:01:26, 16:01:51: ok, `g1-a-v1`, 1 / 1 ms; corr `0HNQETT3HHP6J:00000001`, `0HNQETT3HHP6C:000000A8` (2 of 3 logged) | **PASS** |
+| G3-2 | 2026-11-30, from 16:02:28 (3 sends, a second new chat, no agent) | owner | `fe9df633b4` | `g1-a-v1` x3 | 16:02:36, 16:02:54, 16:03:11: ok, `g1-a-v1`, 1 / 1 / 4 ms (3 of 3) | **PASS** |
+| G3-3 | 2026-11-30, from 16:03:29 (3 sends, agent `spaarke-legal-g1a-nda-test`) | owner | `fe9df633b4` | `g1-a-v1` x3 | 16:03:46, 16:04:22: ok, `g1-a-v1`, 2 / 1 ms (2 of 3 logged) | **PASS** |
+| G3-4 | 2026-11-30, 16:04:39 (once, agent `spaarke-legal-g1b-nda-test`) | owner | `fe9df633b4` | `g1-a-v1` | 16:04:54: ok, `g1-a-v1`, 1 ms | **PASS** (owner gets `g1-a-v1` through the g1b agent too: the profile follows the caller, not the agent) |
+| G3-6 | 2026-11-30, from 16:05:20 (3 sends, one Cowork task, Auto / Medium) | owner | `fe9df633b4` | `g1-a-v1` x3 | 16:05:29, 16:06:20: ok, `g1-a-v1`, 3 / 1 ms (2 of 3 logged) | **PASS** |
+| G3-7, G3-8 | | owner | | | | optional; not run |
+
+Where a row shows 2 of 3 logged, the missing call was either sampled out or never made (the model answered from the earlier result in the same chat); the logs cannot tell which (A7). Every logged call returned the caller's own profile. G3-1 to G3-4 and G3-6 were run by the session in the browser pane signed in as the owner, at the owner's request ("Yes, pane as owner"). No call carried an `Origin` header, so the enforced Origin check passed all of them.
 
 ## Headers seen (fill in after the DEV run)
 
@@ -126,8 +133,9 @@ Per surface and caller kind. Query App Insights `traces` for `MCP spike tool` on
 | Surface | Caller kind (tenant connector / agent action) | Time (UTC) | Header names seen | Candidate run key? | Candidate agent identifier? |
 |---|---|---|---|---|---|
 | Copilot Chat | agent action (G3-5, demo, agent g1a) | 2026-11-30 15:47:02 | 35 names: Accept, Accept-Encoding, Authorization, CLIENT-IP, Content-Length, Content-Type, DISGUISED-HOST, Host, HostId, Max-Forwards, Mcp-Method, Mcp-Name, MCP-Protocol-Version, User-Agent, WAS-DEFAULT-HOSTNAME, X-AppService-Proto, X-ARR-LOG-ID, X-ARR-SSL, X-Client-IP, X-Client-Port, X-ClientApplication, X-Forwarded-For, X-Forwarded-TlsVersion, **X-Microsoft-AI-AgentId**, **X-Microsoft-AI-ConversationId**, X-Microsoft-AI-UserLocale, X-Microsoft-AI-UserTimeZone, X-Microsoft-AnonymizedUserId, X-Microsoft-TenantID, X-Original-For, X-Original-Proto, X-Original-URL, X-RequestId, X-SITE-DEPLOYMENT-ID, X-WAWS-Unencoded-URL | `X-Microsoft-AI-ConversationId` (to confirm: same across one chat, differs between chats; G3-1/G3-2) | `X-Microsoft-AI-AgentId` (to confirm: differs between agents g1a and g1b and is absent or different on the connector path; G3-3/G3-4/G3-1). Names only; values are never logged |
-| Copilot Chat | tenant connector | | | | |
-| Cowork | | | | | |
+| Copilot Chat | tenant connector (G3-1, G3-2, owner, no agent) | 16:01:26–16:03:11 | the same 35 names as the agent path **minus `X-Microsoft-AI-AgentId`** (34) | `X-Microsoft-AI-ConversationId` present | none: no `X-Microsoft-AI-AgentId` on the connector path |
+| Copilot Chat | agent action (G3-3 g1a, G3-4 g1b, owner) | 16:03:46–16:04:54 | the same 35 names as G3-5, on both agents | `X-Microsoft-AI-ConversationId` present | `X-Microsoft-AI-AgentId` present on both agents; same names, so whether its **value** differs per agent is not yet shown (values are never logged) |
+| Cowork | tenant connector (G3-6, owner) | 16:05:29, 16:06:20 | 27: as the Chat connector set **minus** HostId, Mcp-Method, Mcp-Name, X-ClientApplication, X-Forwarded-For, X-Microsoft-AI-UserTimeZone, X-Microsoft-AnonymizedUserId, X-Microsoft-TenantID (and no AgentId), **plus** Accept-Language | `X-Microsoft-AI-ConversationId` present | none |
 | Word | | | | | |
 | Teams | | | | | |
 
@@ -135,9 +143,9 @@ Per surface and caller kind. Query App Insights `traces` for `MCP spike tool` on
 
 | Question | Answer (yes / no) | Evidence |
 |---|---|---|
-| Can we key a run? | | |
-| Can we identify the agent? (header, per-agent route, or nothing) | | |
-| Every call in one run returns the same `profileVersion`, within the latency budget (NFR-04) | | |
+| Can we key a run? | **Likely yes; value check pending** | `X-Microsoft-AI-ConversationId` is on every call on every surface tested (Chat connector, Chat agents, Cowork). That it is constant within a chat and changes between chats (G3-1 vs G3-2) needs its value, which the spike does not log; a salted hash of the value in the spike log would settle it |
+| Can we identify the agent? (header, per-agent route, or nothing) | **Partly** | `X-Microsoft-AI-AgentId` appears only on agent-action calls (g1a and g1b, owner and demo) and never on the connector or Cowork path, so agent vs no-agent is known. Telling g1a from g1b needs its value (same hash approach). Per-agent OAuth connections exist ("Spaarke MCP G1a", "G1c", …) but reach one URL |
+| Every call in one run returns the same `profileVersion`, within the latency budget (NFR-04) | **Yes** | 16 logged calls 2026-11-30: each returned the caller's own profile (owner `g1-a-v1` on every path including agent g1b; demo `g1-b-v1` through agent g1a); server time 1–9 ms |
 
 ## Recommendation for Phase 1
 
