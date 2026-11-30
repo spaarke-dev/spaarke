@@ -728,13 +728,28 @@ elseif ($Billing) {
     if (-not $billingProp -or @($billingProp.Value.invoices).Count -eq 0) { throw 'The dataset names no invoices (section "billing").' }
     $billingProblems = New-Object System.Collections.Generic.List[string]
 
+    # "Already submitted" is a read of the submissions, and Dataverse hides the rows the caller cannot read; the intake has no
+    # delete. An operator who cannot see every submission would send the same invoices again, so -Billing refuses, as -Reset does.
+    if (-not $access.IsSystemAdministrator) { $billingProblems.Add('The operator is not a System Administrator on the target, so the invoices already submitted may be invisible and would be sent again (the intake cannot delete them). Run -Billing as a System Administrator.') }
+
     # The system policy turns what the submission job finds into signals; without it the invoices land with no findings to show.
     try {
         $policyRows = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_policies' -Select 'sprk_policyid,sprk_enabled,statecode' -Filter "sprk_policycode eq 'BILL-SYSTEM-SUBMISSION'"))
         if ($policyRows.Count -eq 0) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is missing. Seed it: scripts/ebilling/Seed-BillingSystemPolicy.ps1 -CustomerBusinessUnit <unit>.') }
         elseif ($policyRows.Count -gt 1) { $billingProblems.Add('More than one sprk_policy has the code BILL-SYSTEM-SUBMISSION.') }
         elseif ($policyRows[0].statecode -ne 0 -or -not $policyRows[0].sprk_enabled) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is turned off or inactive; an administrator turns it on.') }
-        else { Write-Host '  OK       system policy BILL-SYSTEM-SUBMISSION (enabled)' }
+        else {
+            # The job uses the policy only with a version in force on the day the invoice is received (today).
+            $today = (Get-Date).ToUniversalTime().Date
+            $versions = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_policyversions' -Select 'sprk_policyversionid,sprk_inforcefrom,sprk_inforceto' -Filter "_sprk_policy_value eq $($policyRows[0].sprk_policyid)"))
+            $inForce = @($versions | Where-Object {
+                    $from = if ($_.sprk_inforcefrom) { (ConvertFrom-DemoDateColumnValue $_.sprk_inforcefrom).Date } else { [datetime]::MinValue }
+                    $to = if ($_.sprk_inforceto) { (ConvertFrom-DemoDateColumnValue $_.sprk_inforceto).Date } else { [datetime]::MaxValue }
+                    $from -le $today -and $to -ge $today
+                })
+            if ($inForce.Count -eq 0) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION has no version in force today; re-run scripts/ebilling/Seed-BillingSystemPolicy.ps1.') }
+            else { Write-Host '  OK       system policy BILL-SYSTEM-SUBMISSION (enabled, a version in force)' }
+        }
     }
     catch { $billingProblems.Add("The policies could not be read ($_).") }
 
@@ -811,18 +826,12 @@ elseif ($Billing) {
     elseif ($billingProblems.Count -gt 0) { Write-Host 'Nothing was sent.' -ForegroundColor Red }
     elseif ($todo.Count -gt 0) {
         $billingToday = (Get-Date).ToUniversalTime().Date
-        $invoiceByKey = @{}
-        foreach ($inv in @($dataset.billing.invoices)) { $invoiceByKey["$($inv.key)"] = $inv }
         # Every BFF call happens inside a callback Invoke-DemoInvoiceSubmissions (DemoDataLib.ps1) calls only after -Approve
         # (ShouldProcess) said yes for that invoice. The PDF is made in memory and never written to disk.
         $run = Invoke-DemoInvoiceSubmissions -Items $todo -WaitSeconds $BillingWaitSeconds `
             -Connect { Connect-DemoBffSession } `
             -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
-            -Submit {
-                param($Item)
-                $doc = Get-DemoInvoiceDocument -Invoice $invoiceByKey[$Item.Key] -Dataset $dataset -Today $billingToday
-                Send-DemoInvoiceSubmission -Item $Item -PdfBytes (ConvertTo-DemoInvoicePdf -Invoice $doc)
-            } `
+            -Submit { param($Item) Submit-DemoInvoice -Item $Item -Dataset $dataset -Today $billingToday } `
             -Status { param($Id) Get-DemoInvoiceSubmissionStatus -SubmissionId $Id } `
             -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
         foreach ($k in 'Submitted', 'Accepted', 'Rejected', 'Pending', 'Planned', 'NotRun', 'Errors') { $counts[$k] += $run[$k] }

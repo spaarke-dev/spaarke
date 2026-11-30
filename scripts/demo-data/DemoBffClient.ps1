@@ -68,7 +68,7 @@ function Invoke-DemoBff {
         [byte[]]$Bytes,
         [string]$ContentType = 'application/json; charset=utf-8',
         # A call that a gateway timeout may have carried out anyway (an invoice submission creates a row and enqueues a job),
-        # or whose 503 is a definitive answer (ebilling.disabled, storage_not_configured), is not retried on 503/504.
+        # or whose 503 is a definitive answer (ebilling.disabled), is not retried on 503/504.
         [switch]$NoGatewayRetry
     )
     if ($Method -ne 'GET' -and $WhatIfPreference) { throw 'Internal error: a BFF write was attempted under -WhatIf.' }
@@ -192,6 +192,19 @@ function Send-DemoInvoiceSubmission {
     $set = switch ($Item.ParentEntity) { 'sprk_matter' { 'matters' } 'sprk_project' { 'projects' } default { throw "An invoice is filed under a matter or a project, not '$($Item.ParentEntity)'." } }
     $body = ConvertTo-DemoMultipartBody -Fields ([ordered]@{ firmInvoiceNumber = $Item.FirmInvoiceNumber }) -FileField 'file' -FileName $Item.FileName -FileContentType 'application/pdf' -FileBytes $PdfBytes
     return Invoke-DemoBff -Method POST -Path "/api/finance/$set/$($Item.ParentId)/invoice-submissions?firmId=$($Item.FirmId)" -Bytes $body.Bytes -ContentType $body.ContentType -NoGatewayRetry
+}
+
+function Submit-DemoInvoice {
+    <#
+      The -Billing step for one plan item, end to end: the dataset invoice (the item's Key) as a document, as a PDF, sent through
+      Send-DemoInvoiceSubmission. Everything it needs is a parameter (the loader's callback is one call to this function), so
+      nothing depends on which variables the runner happens to define.
+    #>
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Dataset, [Parameter(Mandatory)][datetime]$Today)
+    $invoice = @($Dataset.billing.invoices | Where-Object { "$($_.key)" -eq "$($Item.Key)" })
+    if ($invoice.Count -ne 1) { throw "The dataset has $($invoice.Count) invoices with key '$($Item.Key)'." }
+    $doc = Get-DemoInvoiceDocument -Invoice $invoice[0] -Dataset $Dataset -Today $Today
+    return Send-DemoInvoiceSubmission -Item $Item -PdfBytes (ConvertTo-DemoInvoicePdf -Invoice $doc)
 }
 
 function Get-DemoInvoiceSubmissionStatus {

@@ -328,12 +328,18 @@ the one a user takes, needs the same sign-in as `-Files`, and runs the whole pip
 *What the invoices show.* Most are clean. Three carry what a reviewer looks for: one prints an invoice number that
 differs from the one the form gives (the intake holds it with a number-mismatch finding), one uses a task code that is
 not in the stamp's UTBMS set (`unknownCode` in the dataset; the preflight checks the target does not have it), and one
-has an expense with no code. One Pinnacle invoice has block billing, vague narratives and an 11.5-hour paralegal day:
+has an expense with no code. How many lines of the invoice with the unknown code are flagged depends on the stamp: with
+a code the firm's own set does not cover, the product codes the whole invoice against the code sets mapped to the matter's
+type and practice area (or its default), so a stamp with no set mapped for that matter type flags more than that one line.
+One Pinnacle invoice has block billing, vague narratives and an 11.5-hour paralegal day:
 those become findings once a billing Procedure (outside-counsel guidelines) is published on the stamp. Publishing one
 goes through the product's AI drafting flow and is not part of this loader (follow-up).
 
 *Before anything is sent* (reads only; a real run stops, a `-WhatIf` reports):
-- the system policy `BILL-SYSTEM-SUBMISSION` exists and is on (seed it with
+- the operator is a System Administrator on the target. "Already submitted" is a read, and Dataverse hides the rows the
+  caller cannot read: an operator who cannot see every submission would send the same invoices again, and the intake cannot
+  delete them;
+- the system policy `BILL-SYSTEM-SUBMISSION` exists, is on and has a version in force today (seed it with
   `scripts/ebilling/Seed-BillingSystemPolicy.ps1 -CustomerBusinessUnit <unit>`);
 - every billing code the invoices print is an active `sprk_billingcode` (the UTBMS set), and the planted unknown code is not;
 - the invoice tables exist, the tagged matters and firms are there, and each invoice's firm is still an assigned law firm of
@@ -345,7 +351,9 @@ only known when the first submission is answered: a refusal that means no invoic
 
 *Re-running.* An invoice already submitted for the same matter, firm and number is never sent again, whoever sent it:
 Accepted is DONE, Received or Processing is PENDING, Rejected or Failed is SKIP with the tracking number (look at it in the
-Console; to send it again, change its number in the dataset).
+Console; to send it again, change its number in the dataset). One exception: a submission that failed so early that the
+intake rolled it back keeps no invoice number, so it does not match and the next run sends that invoice again (no invoice
+was made by the failed attempt, so nothing is doubled).
 
 *Known limits.*
 - **Reset does not remove invoices.** The product has no route that deletes an invoice or a submission, and the loader

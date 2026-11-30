@@ -1728,7 +1728,10 @@ function Test-DemoBilling {
         if ($inv.PSObject.Properties['printedInvoiceNumber']) {
             $printed = "$($inv.printedInvoiceNumber)"
             if ($printed -notmatch $pat.InvoiceNumber) { $errors.Add("$where : printedInvoiceNumber '$printed' must be 1-40 letters, digits, '.', '/', '_' or '-'.") }
-            elseif ($printed -eq "$($inv.firmInvoiceNumber)") { $errors.Add("$where : printedInvoiceNumber equals firmInvoiceNumber; leave it out (it exists to plant a mismatch).") }
+            # The intake compares the two numbers on letters and digits only, upper-cased: 'BA/260433' matches 'ba-260433'.
+            elseif (($printed -replace '[^A-Za-z0-9]').ToUpperInvariant() -eq ("$($inv.firmInvoiceNumber)" -replace '[^A-Za-z0-9]').ToUpperInvariant()) {
+                $errors.Add("$where : printedInvoiceNumber is the same number as firmInvoiceNumber once punctuation and case are ignored (the intake would see no mismatch); leave it out or make it differ.")
+            }
         }
         if ($hasNumber) {
             $nk = "$firm|$("$($inv.firmInvoiceNumber)".ToLowerInvariant())"
@@ -1980,6 +1983,7 @@ function Test-DemoSubmissionStop {
     if ($Message -match 'storage_not_configured') { return 'the invoice file store is not configured on this BFF' }
     if ($Message -match 'reader_not_configured') { return 'the invoice reader (Content Understanding analyzer) is not configured on this BFF' }
     if ("$Status" -eq '401') { return 'the BFF does not accept the sign-in' }
+    if ($Message -match 'sign-in has expired') { return 'the BFF sign-in has expired' }
     if ("$Status" -eq '404' -and $Message -notmatch '\[[A-Za-z0-9._/-]+\]$') { return 'the BFF has no invoice submission route (it is older than the eBilling intake)' }
     return $null
 }
