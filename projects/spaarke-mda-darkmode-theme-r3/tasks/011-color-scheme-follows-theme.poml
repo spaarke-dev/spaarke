@@ -4,7 +4,7 @@
     <title>CSS color-scheme follows the resolved theme</title>
     <phase>1 Shared-library visual fixes</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx code in four shared-library files and adds a test</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -4,7 +4,7 @@
     <title>Replace hard-coded colours with tokens</title>
     <phase>1 Shared-library visual fixes</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include pcf; modifies .ts/.tsx/.css in the shared library, three PCFs and two code pages</rigor-reason>
     <model-tier>sonnet</model-tier>

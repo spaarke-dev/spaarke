@@ -4,7 +4,7 @@
     <title>WizardStepHeader + migrate 5 broken step headers</title>
     <phase>1 Shared-library visual fixes</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates a new .tsx component and test and modifies 6+ existing .tsx/.ts files</rigor-reason>
     <model-tier>sonnet</model-tier>

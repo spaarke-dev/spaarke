@@ -7,3 +7,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: the regression inventory, row C21.
 - **What**: `sprk_todo_hide_tabnav.js` `isAppDark` recolours the platform form-dialog frame. ADR-050 forbids changing platform dialog chrome.
 - **r3 handling**: owner decided 2026-11-29: retired for consistency in task 031 (`decisions.md#todo-chrome`). Close #3378 when 031 merges.
+
+## DI-002 — Global SprkChat ribbon button targets an absent location (2026-11-29)
+- **GitHub**: #3393
+- **Found by**: task 002 (read-only `RetrieveApplicationRibbon()` on dev).
+- **What**: `sprk.Global.SprkChat.OpenButton.CustomAction` sits at `Mscrm.GlobalTab.MainTab.Actions.Controls._children`, which the merged application ribbon does not have, so the button probably renders nowhere.
+- **r3 handling**: out of scope (SprkChat owns it). Tasks 004 and 040 keep the action unchanged when they edit the application ribbon (criteria added 2026-11-29).

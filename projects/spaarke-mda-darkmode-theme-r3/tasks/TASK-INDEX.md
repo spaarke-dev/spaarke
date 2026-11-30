@@ -9,13 +9,13 @@
 | ID | Title | Phase | Status | Dependencies | Parallel | Tier / effort |
 |----|-------|-------|--------|--------------|----------|---------------|
 | 001 | Capture Event wizard palette in both hosts (FR-01) | 0 Evidence and spikes | 🔄 [wip] | none | Group A | sonnet / high |
-| 002 | Export the dev ApplicationRibbon into source (FR-02) | 0 Evidence and spikes | 🔄 [wip] | none | Group A | sonnet / high |
+| 002 | Export the dev ApplicationRibbon into source (FR-02) | 0 Evidence and spikes | ✅ [done] | none | Group A | sonnet / high |
 | 003 | Spike A: form-level wizard host on Matter (FR-03) | 0 Evidence and spikes | 🔲 [open] | none | main (owner go) | opus / high |
 | 004 | Spike B: template-location ribbon on one table (FR-04) | 0 Evidence and spikes | 🔲 [open] | 002 | main (owner go) | sonnet / high |
-| 010 | WizardStepHeader + migrate 5 broken headers (FR-05) | 1 Shared-library fixes | 🔄 [wip] | none | Group A | sonnet / high |
-| 011 | CSS color-scheme follows the theme (FR-06) | 1 Shared-library fixes | 🔄 [wip] | none | Group A | sonnet / high |
-| 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | 🔄 [wip] | none | Group A | sonnet / high |
-| 013 | Tokens instead of hard-coded colours (FR-08) | 1 Shared-library fixes | 🔄 [wip] | none | Group A | sonnet / high |
+| 010 | WizardStepHeader + migrate 5 broken headers (FR-05) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
+| 011 | CSS color-scheme follows the theme (FR-06) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
+| 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
+| 013 | Tokens instead of hard-coded colours (FR-08) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 020 | Remove Auto; one resolution rule (FR-09, FR-10) | 2 Theme module | 🔲 [open] | 011 | Group B | opus / high |
 | 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | 🔲 [open] | 020, 011 | Group C | opus / high |
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | 🔲 [open] | 021 | serial | sonnet / xhigh |

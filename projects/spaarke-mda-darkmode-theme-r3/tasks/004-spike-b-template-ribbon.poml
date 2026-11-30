@@ -129,6 +129,7 @@
     <criterion testable="true">The note lists the import and the revert with the owner's go for each, and the final state of dev (sprk.SpikeB.* present or removed per owner).</criterion>
     <criterion testable="true">The note ends with "template locations usable for FR-18: yes" only when the view and main form render it and the subgrid does not; otherwise "no", with what failed.</criterion>
     <criterion testable="true">Negative: no entity ribbon solution was imported and no file under infrastructure/ or src/ changed in this task.</criterion>
+    <criterion testable="true">Negative: the imported ApplicationRibbon still holds `sprk.Global.SidePaneManager.CustomAction` and `sprk.Global.SprkChat.OpenButton.CustomAction`, unchanged (task 002 export); the step-4 diff shows it.</criterion>
   </acceptance-criteria>
 
   <notes>Spec FR-04, D3; plan Risk Register row 2 (per-entity fallback through the merge script if template locations fail). Tables with a per-entity sprk.ThemeMenu copy today: sprk_Communication, sprk_Document, sprk_Event, sprk_EventToDo, sprk_EventType_Ref, sprk_Invoice, sprk_Matter, sprk_Project, sprk_WorkAssignment, sprk_analysisoutput, sprk_analysisplaybook (src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml). Clicking the spike command calls the existing setTheme, which changes the tester's own stored theme and reloads; that is expected. Task 040 builds the real definition and script.</notes>

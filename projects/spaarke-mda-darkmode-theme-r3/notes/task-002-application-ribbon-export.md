@@ -56,6 +56,6 @@ No ImportSolution, PublishXml, PublishAllXml or Delete call was made. Local only
 - PSScriptAnalyzer: 15 `PSAvoidUsingWriteHost` warnings, all pre-existing lines (the script already used Write-Host throughout); none added.
 - `Get-Help -Parameter` finds no help for the new parameters because the script has no comment-based help block (it had none before); `Get-Command` confirms `DataverseUrl, SolutionName, OutputDir` parse. Adding a help block was outside scope.
 - Script line endings preserved as CRLF so the diff is 11 insertions, 5 deletions.
-- Defer / report to operator (out of scope here): the `sprk.Global.SprkChat.OpenButton` action sits at `Mscrm.GlobalTab.MainTab.Actions.Controls._children`, which is absent from the merged application ribbon, so that button is probably not rendering either. Owner of SprkChat should confirm; not filed as an issue by this task (parallel wave, no tracker writes).
+- Filed as #3393 (DI-002). Original note: the `sprk.Global.SprkChat.OpenButton` action sits at `Mscrm.GlobalTab.MainTab.Actions.Controls._children`, which is absent from the merged application ribbon, so that button is probably not rendering either. Owner of SprkChat should confirm; not filed as an issue by this task (parallel wave, no tracker writes).
 
 rework: none task 002

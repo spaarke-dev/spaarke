@@ -4,7 +4,7 @@
     <title>Export the dev ApplicationRibbon into source</title>
     <phase>0 Evidence and spikes</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new source files (the unpacked ApplicationRibbon export) and parameterises an existing script; read-only on dev</rigor-reason>
     <model-tier>sonnet</model-tier>
