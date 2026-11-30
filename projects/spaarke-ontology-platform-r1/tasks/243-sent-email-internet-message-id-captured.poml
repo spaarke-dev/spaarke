@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="243" project="spaarke-ontology-platform-r1">
+  <metadata>
+    <title>A sent email's Internet-Message-Id is stored, not lost to a Sent Items lookup that runs before the message lands (DI-184)</title>
+    <phase>Decision commit route hardening (found in the 2026-11-30 task 214 dev check)</phase>
+    <gate>startable. Owner go 2026-11-30 ("Yes, fix both").</gate>
+    <status>pending</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>BFF .cs change to the shared email send path (EmailChannelSender).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One located capture in one class; two named options with a decision rule; Graph behaviour to confirm on Microsoft Learn.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>inquiry-email-fixes-2026-11-30</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>EmailChannelSender.cs and its tests only; task 242 does not touch it.</parallel-reason>
+    <deps>214 (merged #3116)</deps>
+    <tags>bff-api, api, testing</tags>
+    <estimated-effort>0.5 day</estimated-effort>
+  </metadata>
+  <prompt>DI-184, GitHub issue #3414 (read it in full; it is the spec). Owner go given 2026-11-30.</prompt>
+  <role>Implementer agent, fresh short-path worktree off origin/master, PR to master.</role>
+  <goal>After a successful sendMail (user mode /me and shared-mailbox mode), the sent message's Internet-Message-Id is returned as ChannelSendResult.ProviderMessageId in the normal case, so CommunicationService stamps sprk_internetmessageid. Today the one Sent Items query runs about 0.2 s after Graph's 202 and finds nothing.</goal>
+  <context><background>
+EmailChannelSender.cs on master: SendAsync captures at ~:176 via TryCaptureInternetMessageIdAsync (~:619-664): one GET sentitems/messages, $filter "sentDateTime ge {start minus 2 min} and subject eq '...'", $orderby sentDateTime desc, $top 3 (task 214's fix for the 400). A miss logs "Internet-Message-Id not found in Sent Items (subject match)" and returns null. CommunicationService.cs ~:2766 stamps the id when present. Dev 2026-11-30: sendMail 202 at 15:30:33.573Z, sentitems GET 200 at :33.793Z, miss.
+Option A (preferred if Graph supports it): the BFF sets the message's internetMessageId itself on the sendMail payload (an RFC 2822 id under a domain the sender owns), so no lookup or wait is needed. Confirm on Microsoft Learn (microsoft_docs_search "message resource internetMessageId writable sendMail") that Graph accepts and keeps a client-set internetMessageId on sendMail; if it is ignored or rejected, Option A is out.
+Option B: a bounded retry of the existing lookup only when it misses (for example delays of about 1 s and 2 s, three attempts), with the total added wait capped and stated in the PR. This adds time to the request on a miss, and the decision commit route's latency is tracked (ISS-010, #3184), so keep the cap small and measure it.
+The send-draft (reply) path at ~:252-349 captures the same way: apply the same fix there.
+  </background></context>
+  <constraints>
+    <constraint source="NFR-06">The capture is best-effort: it never fails the send and never changes the send outcome classification (task 191, NoTransientRetryOption).</constraint>
+    <constraint source="escalation rule">No new Graph permission, no new package, no change to who sends or from which mailbox.</constraint>
+    <constraint source="CLAUDE.md 11">Modify existing surface only. No new service, interface or DI registration.</constraint>
+    <constraint source="CLAUDE.md §6 gotcha 2026-11-24">Run --filter "FullyQualifiedName~Communication" and --filter "FullyQualifiedName~EmailChannelSender" (and Signals if any Signals file changes); full ArchTests; update any baseline the change moves in the same PR.</constraint>
+    <constraint source="root CLAUDE.md §10">BFF hygiene: publish-size delta vs a fresh master build in the PR; no new HIGH CVE.</constraint>
+    <constraint source="process">Do not edit current-task.md, TASK-INDEX.md, POMLs or defer-issues.md. No git stash. No sub-agents. No --no-verify. Never run the unfiltered Sprk.Bff.Api.Tests.</constraint>
+    <constraint source="public repo">No environment ids, user names, tenant names or mailbox addresses in code, tests, notes or the PR.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step order="1">Confirm Graph's behaviour for Option A on Microsoft Learn and record the finding with its URL in notes/task-243-notes.md; choose A or B and say why.</step>
+    <step order="2">Failing tests first, on both paths (sendMail and send-draft): with A, the payload carries a well-formed id and it is returned; with B, a fake Graph that returns empty then the message yields the id, and one that stays empty yields null with ONE warning and a bounded total wait.</step>
+    <step order="3">Must-not-fire: a system-mail send (not saved to Sent Items) still skips the lookup; a Graph error during capture still returns the send result; subject escaping and the filter shape from task 214 unchanged.</step>
+    <step order="4">Filtered tests, full ArchTests, BFF build, publish-size delta.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">A test fails on origin/master and passes after: the normal case returns a non-null Internet-Message-Id on both send paths.</criterion>
+    <criterion testable="true">Negative: the send result and outcome are unchanged when capture fails; system mail does no lookup; (B) the added wait never exceeds the stated cap.</criterion>
+    <criterion testable="true">Communication and EmailChannelSender filters, ArchTests and the BFF build pass; publish-size delta reported.</criterion>
+    <criterion testable="false">(Main session) After the dev deploy, a sent inquiry's sprk_communication carries sprk_internetmessageid and no "not found in Sent Items" warning is logged for it.</criterion>
+  </acceptance-criteria>
+  <escalation>
+    <trigger>Neither option works without a new Graph permission, a change to the send itself, or more than 3 s added to the request: STOP and report.</trigger>
+  </escalation>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/spaarke-ontology-platform-r1/tasks/214-sent-items-lookup-no-400.poml</file>
+    </files>
+  </knowledge>
+  <outputs><output type="code">PR to master; dev BFF deploy goes through uac-r2</output></outputs>
+</task>

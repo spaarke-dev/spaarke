@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="242" project="spaarke-ontology-platform-r1">
+  <metadata>
+    <title>Budget inquiry footer names the record "{name} ({number})" for an all-internal recipient on a Standard record (DI-185)</title>
+    <phase>Decision commit route hardening (found in the 2026-11-30 task 160 dev check)</phase>
+    <gate>startable. Owner go 2026-11-30 ("Yes, fix both").</gate>
+    <status>pending</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>BFF .cs change to the budget inquiry send path (InquiryRecordFacts / BudgetInquiryExecutor).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scoped root cause in one class with a known symptom, a stated expected output and the fail-closed rules to keep.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>inquiry-email-fixes-2026-11-30</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Touches InquiryRecordFacts.cs (and, only if the cause is there, SystemUserIdentityResolver.cs or ContactBindingDecision.cs) plus tests; task 243 touches EmailChannelSender.cs only.</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, api, testing</tags>
+    <estimated-effort>0.5 day</estimated-effort>
+  </metadata>
+  <prompt>DI-185, GitHub issue #3415 (read it in full; it is the spec). Owner go given 2026-11-30.</prompt>
+  <role>Implementer agent, fresh short-path worktree off origin/master, PR to master.</role>
+  <goal>For a budget inquiry whose recipients are all enabled internal systemusers (not flagged sprk_isexternal) about a matter whose sprk_accesspermission is Standard, the service-request association's EntityName, and so the email footer and sprk_communication.sprk_regardingrecordname, is "{matter name} ({matter number})". Today on dev it is the inquiry subject. The fail-closed rules stay: an external, unknown or unconfirmed recipient, a non-Standard record or a failed read still leaves the name out.</goal>
+  <context><background>
+Dev evidence 2026-11-30 15:30Z (dev BFF fe9df633b4): one To recipient, an enabled systemuser with sprk_isexternal blank (null); the matter's sprk_accesspermission = 100000000 (Standard), name and number set. The body carried the APP link only, so ResolveAsync classified the recipient LicensedUser. The label was nevertheless null: BudgetInquiryExecutor.cs:176 fell back to InquiryRecordFacts.RecordLabel(request.Subject, null). The matter GET by id returned 200 during the request. No "could not be read", "externality could not be checked" or deadline warning was seen, but telemetry is sampled (about 25%) and the Information line "the record's name is left out of the footer" could not be confirmed either way. So the null comes from one of: ReadLabelAsync returning null (IsStandard on the value RetrieveRecordFieldsAsync returns; DataverseWebApiService.ConvertJsonElementToObject gives long for a choice), AllInternalAsync false (MatchingEnabledSystemUserIds / ISystemUserIdentityResolver.IsExternalAsync, which reads systemuser.sprk_isexternal through IDataverseService.RetrieveMultipleAsync and caches the answer in IDistributedCache under identity:sysuser-isexternal:{id}), or a label/outcome ordering issue in ReadAsync (the label and the classifications run concurrently under one deadline). Line refs: InquiryRecordFacts.cs ResolveAsync (~:100-160), ReadAsync (~:205-280), ReadLabelAsync (~:282-312), IsStandard (~:314), ClassifyAsync (~:322), AllInternalAsync (~:347). Re-verify on master.
+  </background></context>
+  <constraints>
+    <constraint source="D-181">The record's name reaches the email only when EVERY recipient (To, Cc, Bcc: the label audience) is positively internal and the record is positively Standard. Never widen that.</constraint>
+    <constraint source="CLAUDE.md 11">Modify existing surface only. No new service, endpoint, DI registration or reason code.</constraint>
+    <constraint source="observability">Whichever branch leaves the name out must say which reason at Warning (label read null / not Standard / recipient not confirmed internal / deadline), once per send, with no address, name or id beyond the core record's type and id, so the next dev check can tell.</constraint>
+    <constraint source="project gotcha 2026-11-24">Run dotnet test with --filter "FullyQualifiedName~Signals" and update contract baselines in the same PR if any change; also --filter "FullyQualifiedName~Inquiry", and tests/Spaarke.ArchTests in full.</constraint>
+    <constraint source="process">Do not edit current-task.md, TASK-INDEX.md, POMLs or defer-issues.md. No git stash. No sub-agents. No --no-verify. Never run the unfiltered Sprk.Bff.Api.Tests.</constraint>
+    <constraint source="public repo">No environment ids, user names or mailbox addresses in code, tests, commits or the PR.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step order="1">Find the branch that returns no label for the dev case. Build the test from the REAL value shapes (a choice as long from the Web API reader; sprk_isexternal null; a systemuser row whose internalemailaddress differs in case from the typed address; the distributed cache both empty and holding an earlier answer) rather than from mocks that return the expected type. Record the cause in notes/task-242-notes.md.</step>
+    <step order="2">Failing tests first: the dev case gives "{name} ({number})"; must-not-fire: an external, unknown or Bcc-external recipient, a Limited or Restricted record, and a failed or timed-out read all still give the subject fallback.</step>
+    <step order="3">Fix at the cause; add the Warning reason line.</step>
+    <step order="4">Filtered tests, full ArchTests, BFF build, publish-size delta against a fresh master build (short paths, same zip tool, file counts).</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">A test reproducing the dev case fails on origin/master and passes after the fix.</criterion>
+    <criterion testable="true">Negative: every fail-closed case in step 2 still leaves the name out; link lines unchanged in every case.</criterion>
+    <criterion testable="true">Each left-out case logs exactly one Warning naming its reason.</criterion>
+    <criterion testable="true">Signals and Inquiry filters, ArchTests and the BFF build pass; publish-size delta reported.</criterion>
+    <criterion testable="false">(Main session) After the dev deploy, a budget inquiry to an internal recipient shows "{name} ({number})" in the footer.</criterion>
+  </acceptance-criteria>
+  <escalation>
+    <trigger>The cause is in shared identity code (SystemUserIdentityResolver, ContactBindingDecision) used by access control: STOP and report the cause and the proposed change before editing it; uac-r2 reviews.</trigger>
+  </escalation>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/spaarke-ontology-platform-r1/tasks/160-budget-inquiry-email-composer-and-record-link.poml</file>
+    </files>
+  </knowledge>
+  <outputs><output type="code">PR to master; dev BFF deploy goes through uac-r2</output></outputs>
+</task>
