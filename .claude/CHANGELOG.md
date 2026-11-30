@@ -7,6 +7,11 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py`**: each scan totals the memory every open session holds (its `claude.exe` and every process whose nearest session it is; a nested session counts for itself). The report shows the total and lists sessions idle 4 h or longer by the app's session title (the last `custom-title` record in the transcript's tail, else the folder) with idle time and memory. The SessionStart banner lists them too, even with nothing flagged, leaving out the session it is shown in (from the hook's `session_id` on stdin). Listing only: sessions are never flagged or stopped.
+- **`.claude/FAILURE-MODES.md`**: G-26 rule bullet for idle sessions.
+
 ###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
 
 - **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
