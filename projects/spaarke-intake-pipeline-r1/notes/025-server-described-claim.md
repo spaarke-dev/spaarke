@@ -54,7 +54,7 @@ Two opus adversarial passes, then a scoped re-check of the fix diff (no F-class)
 ## Known limits (K-class)
 
 - A reader without Write, or outside the owning team, sees "unclaimed" and a Claim button; the click gets the neutral 404/403 sentence (the read cannot reveal Write or membership: uac-r2 pin 1).
-- `sprk_intakestage` and the claimer column are column-secured: a caller outside the Readers profile reads no stage, so gets no claim and no prerequisite; the commit route still refuses (`InvalidState`). A secured claimer reads as unclaimed. Not reachable while the Readers profile is on every BU default team; confirm on dev.
+- Only `sprk_intakestage` is column-secured (`scripts/Add-ServiceRequestIntakeColumns.ps1`; the Readers profile is on every BU default team). A caller outside that profile reads no stage, so gets no claim state and no prerequisite; the commit route still refuses (`InvalidState`). The claimer `sprk_assignedtointernal` is NOT secured, so its id is always in the caller's read: a set claimer always shows as claimed ("mine" or "other"); when the caller's read carries no display name (masked or unreadable contact) it is "other" with no name ("Claimed by someone else", `claimedByOther`), never unclaimed (corrected 2026-11-30 after uac-r2's question; the earlier "a secured claimer reads as unclaimed" described a column state that does not exist).
 - "Needs a claim" is keyed on the core table + intake stage, not the Signal's policy: a future, unrelated Decide policy on `sprk_servicerequest` would also show Claim. Only the intake policy targets the table today.
 - The claim route authorizes with SignalCoreRecordAccess's default Do-lane "mine" rule (its documented contract: only the commit route opts out); a fault in that read on a Do-lane Signal answers 503 rather than the 404. Reveals nothing beyond the plan route.
 - The formatted value of a lookup may be returned even when the caller cannot read the target contact (Dataverse behaviour; the mechanism uac-r2 pinned). Listed in the access diff.
@@ -104,6 +104,6 @@ Tests for your must-fire / must-not-fire list: `SignalClaimContractTests` (unifo
 Points for you:
 - A reader without Write sees "unclaimed" and a Claim button (the read cannot reveal Write); the click gets the neutral 404 sentence "This item isn't available for you to claim."
 - Dataverse may return a lookup's formatted value even when the caller cannot read the target contact; this is the mechanism you pinned, so the name can be visible to a reader of the request who cannot read the contact.
-- `sprk_intakestage` and the claimer column are column-secured: a caller without the Readers profile gets no claim state (and a secured claimer reads as unclaimed); the commit route still refuses.
+- Only `sprk_intakestage` is column-secured: a caller without the Readers profile gets no claim state; the commit route still refuses. The claimer column is not secured, so a set claimer never reads as unclaimed (a hidden name gives "Claimed by someone else").
 - A fault in the Do-lane "mine" read on a Do-lane Signal answers 503 rather than 404 on this route (same as the plan route).
 Please confirm or object before merge.
