@@ -73,7 +73,7 @@ Proven by tests on the spike branch against the production MCP host (real Kestre
 | Header line | names only; never a value, the bearer token or a cookie | pass | `HeaderLogging_RecordsHeaderNamesOnly_NeverAValue_TheBearerToken_OrACookie` |
 | Tests catch a lookup bug | a lookup that falls back to the first profile, or ignores the user | caught by 4 and 6 tests respectively (mutation check, reverted) | |
 
-**On dev (task 021):** not observed. NO_PROFILE needs a resolved caller with no test profile and CALLER_UNRESOLVED a caller with no active systemuser; the only accounts in Phase 0 scope (R7: owner and demo) both have profiles, so neither code can occur on dev without a third test account. The production-host tests above are the evidence; closing 021 on them needs the owner's OK.
+**On dev (task 021):** not observed. NO_PROFILE needs a resolved caller with no test profile and CALLER_UNRESOLVED a caller with no active systemuser; the only accounts in Phase 0 scope (R7: owner and demo) both have profiles, so neither code can occur on dev without a third test account. The production-host tests above are the evidence; the owner accepted them and closed 021 on 2026-11-30 ("Yes, close 021").
 
 ## Run sheet (task 021, prepared 2026-11-28)
 
