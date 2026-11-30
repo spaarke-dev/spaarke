@@ -76,5 +76,5 @@ Cell: right after the tick column, ~44px; empty with none; one icon; top-priorit
 ## Owner decisions
 
 - **D1 — DECIDED 2026-11-30 (EB-D-269, owner: "Grey them out"):** `disabled` is allowed on command-bar actions for passing states (save in flight, firm not set); access still hides. Reverses the 2026-11-08 "hide, don't disable" note for this purpose only. Task 1 is no longer blocked.
-- **D2:** "Decide invoice…" as a blue primary button, or plain like the MDA form bar?
+- **D2 — DECIDED 2026-11-30 (EB-D-270, owner: "Plain"):** "Decide invoice…" is a plain button, like the MDA form bar; no primary variant on the bar.
 - **D3:** move "Added by reviewer" from the Status cell into the indicator column?
