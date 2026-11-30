@@ -123,6 +123,15 @@ describe('itemsOfRecord', () => {
     expect(itemsOfRecord(worklistData(), braced).map(l => l.item.signalId)).toEqual([ALPHA, BETA]);
   });
 
+  it('does not match another table that happens to share the record id', () => {
+    const data = worklistData();
+    data.Decide.push({
+      core: core('sprk_other', RECORD_ID, 'Other table'),
+      items: [row(ELSEWHERE, 'Same id, other table')],
+    });
+    expect(itemsOfRecord(data, RECORD).map(l => l.item.signalId)).toEqual([ALPHA, BETA]);
+  });
+
   it('is empty for a record with no id or table (never matches a "Not filed" group)', () => {
     expect(itemsOfRecord(worklistData(), { recordType: 'sprk_widget', recordId: '' })).toEqual([]);
     expect(itemsOfRecord(worklistData(), { recordType: '', recordId: RECORD_ID })).toEqual([]);
@@ -141,6 +150,19 @@ describe('the list', () => {
     }
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith('lanes');
+  });
+
+  it('does not read again when the host re-renders with new (equal) record and reader objects', async () => {
+    const { read, rerender, service } = setup();
+    await screen.findByText('Alpha item');
+    rerender(
+      <FluentProvider theme={webLightTheme}>
+        <RecordDecisionsPanel record={{ ...RECORD }} worklist={{ read }} service={service} today={TODAY} />
+      </FluentProvider>
+    );
+    expect(screen.getByText('Alpha item')).toBeInTheDocument();
+    expect(screen.queryByText('Loading decisions')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('says there are no open decisions when the record has none, even though other records do', async () => {
@@ -257,6 +279,45 @@ describe('the wizard', () => {
     expect(screen.getByTestId('open-decisions-count')).toHaveTextContent('1 open decision');
   });
 
+  it('keeps the list it has when the re-read after a decision fails, minus what the route closed', async () => {
+    const read = jest.fn().mockResolvedValueOnce(worklistData()).mockRejectedValue(new Error('network'));
+    const service = makeService({ plans: { [ALPHA]: planFor(ALPHA), [BETA]: planFor(BETA) } });
+    service.commit.mockResolvedValue(commitResult({ signals: [{ signalId: ALPHA, state: 'Acted' }] }));
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <RecordDecisionsPanel record={RECORD} worklist={{ read }} service={service} today={TODAY} />
+      </FluentProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /alpha item/i }));
+    await screen.findByTestId('step-found');
+    fireEvent.click(button('Next'));
+    await screen.findByTestId('step-action-confirm-action');
+    fireEvent.click(button('Next'));
+    await screen.findByTestId('step-confirm');
+    fireEvent.click(button('Record decision'));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await screen.findByTestId('status-bar');
+
+    fireEvent.click(screen.getAllByRole('button', { name: exact('Close') })[0]);
+    expect(await screen.findByText('Beta item')).toBeInTheDocument();
+    expect(screen.queryByText('Alpha item')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('moves focus into the wizard on open and back to the opened row on close', async () => {
+    setup();
+    const alphaRow = await screen.findByRole('button', { name: /alpha item/i });
+    alphaRow.focus();
+    fireEvent.click(alphaRow);
+    await screen.findByTestId('step-found');
+    expect(screen.getByTestId('record-decisions-wizard').contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(screen.getAllByRole('button', { name: exact('Close') })[0]);
+    const back = await screen.findByRole('button', { name: /alpha item/i });
+    await waitFor(() => expect(document.activeElement).toBe(back));
+  });
+
   it('writes nothing until the wizard records: opening an item sends no commit', async () => {
     const { service } = setup();
     fireEvent.click(await screen.findByRole('button', { name: /alpha item/i }));
@@ -273,7 +334,7 @@ describe('the panel names no table and detects no kind of item (source scan)', (
     ['a fetch', /\bfetch\s*\(/],
     ['a route', /\/api\//],
     ['the claim client', /claimSignal/],
-    ['a modal envelope', /\b(SprkModal|WizardShell|DialogSurface|<Dialog)\b/],
+    ['a modal envelope', /\b(SprkModal|WizardShell|DialogSurface)\b|<Dialog\b/],
   ];
   const scan = (source: string) => FORBIDDEN.filter(([, pattern]) => pattern.test(source)).map(([name]) => name);
   const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'RecordDecisionsPanel.tsx'), 'utf8');
@@ -284,7 +345,7 @@ describe('the panel names no table and detects no kind of item (source scan)', (
   });
 
   it('control: the scan does fire on code that has each of them', () => {
-    const bad = `const t = 'sprk_servicerequest'; const w = 'reviewIntake'; Xrm.WebApi.x(); fetch('/api/v1/x'); claimSignal(); <SprkModal/>;`;
+    const bad = `const t = 'sprk_servicerequest'; const w = 'reviewIntake'; Xrm.WebApi.x(); fetch('/api/v1/x'); claimSignal(); <SprkModal/>; <Dialog open/>;`;
     expect(scan(bad)).toHaveLength(FORBIDDEN.length);
   });
 });

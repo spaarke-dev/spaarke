@@ -25,7 +25,8 @@ export type IRecordDecisionsPageBootstrap = Pick<
 
 export function RecordDecisionsPage({ b }: { b: IRecordDecisionsPageBootstrap }): React.JSX.Element {
   // Validated: a malformed table name or id never reaches a read.
-  const record = readRecordDecisionsParams(b.params);
+  const params = b.params;
+  const record = React.useMemo(() => readRecordDecisionsParams(params), [params]);
 
   const { authenticatedFetch, bffBaseUrl } = b;
   // The services exist only with a BFF base: with none (auth init failed) the page says so and sends nothing.

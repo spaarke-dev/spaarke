@@ -35,7 +35,9 @@ import {
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { cleanGuid } from '../../utils/guid';
 import { DecisionWizard } from '../DecisionWizard/DecisionWizard';
+import { closesSignal } from '../DecisionWizard/decisionRecording';
 import type {
+  DecisionCommitResult,
   DecisionLookupSearch,
   DecisionOpenLookup,
   DecisionOpenRecord,
@@ -191,28 +193,57 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
     };
   }, []);
 
+  // The reader is held in a ref and the record by its two strings, so a host that rebuilds either object on each render never
+  // re-reads the list (and never resets it to the spinner) behind the person.
+  const worklistRef = React.useRef(worklist);
+  worklistRef.current = worklist;
+  const { recordType, recordId } = record;
+
   const load = React.useCallback(
     (showLoading: boolean): void => {
       readSeq.current += 1;
       const mine = readSeq.current;
       if (showLoading) setState({ status: 'loading' });
-      worklist.read('lanes').then(
+      worklistRef.current.read('lanes').then(
         data => {
           if (mounted.current && mine === readSeq.current)
-            setState({ status: 'ready', items: itemsOfRecord(data, record) });
+            setState({ status: 'ready', items: itemsOfRecord(data, { recordType, recordId }) });
         },
         () => {
-          // A fixed sentence: the read's own message is never shown.
-          if (mounted.current && mine === readSeq.current) setState({ status: 'error' });
+          // A fixed sentence: the read's own message is never shown. A quiet re-read (after a decision) that fails keeps the list
+          // the person already has rather than replacing it with an error.
+          if (mounted.current && mine === readSeq.current)
+            setState(prev => (!showLoading && prev.status === 'ready' ? prev : { status: 'error' }));
         }
       );
     },
-    [worklist, record]
+    [recordType, recordId]
   );
 
   React.useEffect(() => {
     load(true);
   }, [load]);
+
+  // Focus: the keyboard user stays oriented across list -> wizard -> list. Opening moves focus into the wizard host (unless it is
+  // already inside); closing returns it to the row that was opened, else the list heading, else the list view.
+  const wizardHostRef = React.useRef<HTMLDivElement | null>(null);
+  const listViewRef = React.useRef<HTMLDivElement | null>(null);
+  const headingRef = React.useRef<HTMLDivElement | null>(null);
+  const rowRefs = React.useRef(new Map<string, HTMLElement>());
+  const returnFocusTo = React.useRef<string | null>(null);
+  const isOpen = opened !== null;
+  React.useEffect(() => {
+    if (isOpen) {
+      const host = wizardHostRef.current;
+      if (host && !host.contains(document.activeElement)) host.focus();
+      return;
+    }
+    if (returnFocusTo.current === null) return;
+    const target = rowRefs.current.get(returnFocusTo.current) ?? headingRef.current ?? listViewRef.current;
+    if (!target) return; // the list is still loading: try again when it has rendered
+    returnFocusTo.current = null;
+    target.focus();
+  }, [isOpen, state]);
 
   const open = React.useCallback(
     (startItemId: string): void => {
@@ -220,6 +251,7 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
       const items = new Map<string, DecisionWizardItem>();
       for (const { item, group } of state.items)
         items.set(item.signalId, buildWizardItem({ item, group, set: 'lanes', today }));
+      returnFocusTo.current = startItemId;
       setOpened({ startItemId, itemIds: state.items.map(l => l.item.signalId), items });
     },
     [state, today]
@@ -235,13 +267,26 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
   );
 
   const close = React.useCallback(() => setOpened(null), []);
-  // A recorded decision: read the list again behind the wizard (no spinner; the wizard keeps its own snapshot).
-  const onRecorded = React.useCallback(() => load(false), [load]);
-
+  // A recorded decision: drop what the route says it closed from the list at once (so a failed or slow re-read never leaves a decided
+  // item listed), then read the list again behind the wizard (no spinner; the wizard keeps its snapshot).
+  const onRecorded = React.useCallback(
+    (event: { signalId: string; alsoResolved: readonly string[]; result: DecisionCommitResult }) => {
+      const closed = new Set<string>(event.alsoResolved);
+      if (closesSignal(event.result, event.signalId)) closed.add(event.signalId);
+      if (closed.size > 0)
+        setState(prev =>
+          prev.status === 'ready'
+            ? { status: 'ready', items: prev.items.filter(l => !closed.has(l.item.signalId)) }
+            : prev
+        );
+      load(false);
+    },
+    [load]
+  );
   if (opened) {
     return (
       <div className={styles.root}>
-        <div className={styles.wizardHost}>
+        <div className={styles.wizardHost} ref={wizardHostRef} tabIndex={-1} data-testid="record-decisions-wizard">
           <DecisionWizard
             itemIds={opened.itemIds}
             startItemId={opened.startItemId}
@@ -263,7 +308,7 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
 
   return (
     <div className={styles.root}>
-      <div className={styles.listView}>
+      <div className={styles.listView} ref={listViewRef} tabIndex={-1}>
         {state.status === 'loading' && (
           <div className={styles.centered}>
             <Spinner label="Loading decisions" />
@@ -284,16 +329,26 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
         )}
         {state.status === 'ready' && state.items.length > 0 && (
           <>
-            <Subtitle2 data-testid="open-decisions-count">
-              {state.items.length === 1 ? '1 open decision' : `${state.items.length} open decisions`}
-            </Subtitle2>
+            <div ref={headingRef} tabIndex={-1}>
+              <Subtitle2 data-testid="open-decisions-count">
+                {state.items.length === 1 ? '1 open decision' : `${state.items.length} open decisions`}
+              </Subtitle2>
+            </div>
             <ul className={styles.list} aria-label="Open decisions">
               {state.items.map(({ item }) => {
                 const line = composeIssueLine(item, today);
                 const detail = [line.ruleShortName, line.timing.text].filter(Boolean).join(' · ');
                 return (
                   <li key={item.signalId}>
-                    <Button appearance="subtle" className={styles.row} onClick={() => open(item.signalId)}>
+                    <Button
+                      appearance="subtle"
+                      className={styles.row}
+                      ref={(el: HTMLElement | null) => {
+                        if (el) rowRefs.current.set(item.signalId, el);
+                        else rowRefs.current.delete(item.signalId);
+                      }}
+                      onClick={() => open(item.signalId)}
+                    >
                       <Body1>{line.headline}</Body1>
                       {detail && <Caption1 className={styles.rowDetail}>{detail}</Caption1>}
                     </Button>

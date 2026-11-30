@@ -34,7 +34,7 @@
     <DisplayRules />
     <EnableRules>
       <EnableRule Id="sprk.RecordDecisions.Form.Saved.EnableRule">
-        <FormStateRule State="Existing" />
+        <FormStateRule State="Create" InvertResult="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
