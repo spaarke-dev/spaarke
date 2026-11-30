@@ -248,9 +248,7 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 $"{mapping.HostEntity}({recordId:D}).{mapping.TargetField} returned {response.StatusCode} " +
                 $"({response.ErrorCode}): {response.ErrorMessage}. The entry WAS stored to the session ledger " +
                 "(ADR-040); only the record persistence failed.",
-                DataverseCallerTokenException.IsExchangeFailure(response)
-                    ? new DataverseCallerTokenException("The caller's token exchange for the work-product save failed.", response)
-                    : null);
+                CallerTokenFailureOf(response));
         }
 
         // NFR-07: identifiers + size only.
@@ -301,7 +299,8 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
         {
             throw new InvalidOperationException(
                 $"Work-product persistence for output '{ledgerKey}': the topic-registry read for topic " +
-                $"'{topic}' failed ({response.StatusCode} {response.ErrorCode}): {response.ErrorMessage}.");
+                $"'{topic}' failed ({response.StatusCode} {response.ErrorCode}): {response.ErrorMessage}.",
+                CallerTokenFailureOf(response));
         }
 
         var rows = RegistryRows(response.Body);
@@ -428,13 +427,25 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
         {
             throw new InvalidOperationException(
                 $"Work-product persistence for output '{ledgerKey}': entity-set resolution for " +
-                $"'{logicalName}' failed ({response.StatusCode} {response.ErrorCode}): {response.ErrorMessage}.");
+                $"'{logicalName}' failed ({response.StatusCode} {response.ErrorCode}): {response.ErrorMessage}.",
+                CallerTokenFailureOf(response));
         }
 
         return GetString(response.Body.Value, "EntitySetName")
             ?? throw new InvalidOperationException(
                 $"Work-product persistence for output '{ledgerKey}': table '{logicalName}' has no entity-set name.");
     }
+
+    /// <summary>
+    /// Task 032 review: a failed caller token exchange on ANY of the save's user-token calls (the registry and
+    /// entity-set reads as well as the PATCH) rides as the inner exception, so a detached run reports auth_expired
+    /// rather than a failed save (ADR-052 condition 5). Every other caller still sees the same
+    /// <see cref="InvalidOperationException"/> type and message.
+    /// </summary>
+    private static DataverseCallerTokenException? CallerTokenFailureOf(DataverseUserResponse response) =>
+        DataverseCallerTokenException.IsExchangeFailure(response)
+            ? new DataverseCallerTokenException("The caller's token exchange for the work-product save failed.", response)
+            : null;
 
     private static string? GetString(JsonElement element, string propertyName) =>
         element.ValueKind == JsonValueKind.Object

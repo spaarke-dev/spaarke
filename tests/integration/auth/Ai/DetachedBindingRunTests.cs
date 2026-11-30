@@ -330,21 +330,37 @@ public sealed class DetachedBindingRunTests
         world.Logs.Entries.Should().NotContain(e => e.Contains("invalid_grant"), "the exception type only (NFR-05)");
     }
 
-    [Fact(DisplayName = "032 review fail closed: the caller's token expiring at the work-product save ends the run Failed (playbook.run-auth-expired), not run-save-failed")]
-    public async Task AuthExpired_AtTheSave_IsAuthExpired_NotSaveFailed()
+    // The save makes three caller-token reads before its PATCH (registry entity set, registry rows, host entity set);
+    // after a long narration the first of them is where an expired grant usually shows (re-check of the 032 fixes).
+    [Theory(DisplayName = "032 review fail closed: the caller's token expiring at any of the work-product save's calls ends the run Failed (playbook.run-auth-expired), not run-save-failed")]
+    [InlineData("patch")]
+    [InlineData("EntityDefinitions(LogicalName='sprk_aitopicregistry')")]
+    [InlineData("sprk_aitopicregistries?")]
+    [InlineData("EntityDefinitions(LogicalName='sprk_matter')")]
+    public async Task AuthExpired_AtTheSave_IsAuthExpired_NotSaveFailed(string failingCall)
     {
         await using var world = new BindingRunWorld();
         var matterId = world.WritableMatter();
-        world.UserClient.PatchTokenExchangeFails = true;
 
         var started = await StartAsync(world, world.CallerContext(), matterId);
+
+        // The grant expires while the workflow runs: only the save's calls see it.
+        if (failingCall == "patch")
+        {
+            world.UserClient.PatchTokenExchangeFails = true;
+        }
+        else
+        {
+            world.UserClient.TokenExchangeFailsFor = failingCall;
+        }
+
         world.Workflow.Gate.SetResult();
         await world.RunFinished();
 
         var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), started.Run!.RunId, CancellationToken.None);
         view!.Phase.Should().Be(PlaybookRunPhase.Failed);
         view.ReasonCode.Should().Be(PlaybookRunReasonCodes.AuthExpired);
-        world.UserClient.Patches.Should().HaveCount(1, "nothing is retried");
+        world.UserClient.Patches.Should().HaveCount(failingCall == "patch" ? 1 : 0, "nothing is retried, and a failed read stops the save before any write");
         world.VerifyNoAppOnlyAccess();
     }
 
