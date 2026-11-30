@@ -1,14 +1,18 @@
 # Task 045 rebuild list (client changes, phases 1-4)
 
 Project: spaarke-mda-darkmode-theme-r3. Task: 045, steps 1 to 3 (list, build, versions). Date: 2026-11-30.
-Status: the build phase is complete. **Nothing was deployed and nothing was written to any Dataverse environment.** The "Deploy result" column is empty on purpose: the owner approves each deploy batch separately (task 045 steps 4 to 7).
+Status: the build phase is complete and has been **redone from the merged tree** (HEAD `276df22730`: this branch plus `origin/master` `227a632987`). **Nothing was deployed and nothing was written to any Dataverse environment.** The "Deploy result" column is empty on purpose: the owner approves each deploy batch separately (task 045 steps 4 to 7).
+
+**Provenance:** every artefact named in Batches A, B and C was produced by a build run on the merged tree (HEAD `276df22730`, clean working tree before the builds). Shared libraries were rebuilt first from a cleared `dist/`, every code page from a cleared `dist/` or `out/` plus Vite cache, and every PCF with `build:prod`. Builds made before the merge are not used anywhere in this note.
 
 ## 1. Diff base (step 1)
 
-- Base: `git merge-base HEAD origin/master` = `37f1c49c71` (2026-11-29). `origin/master` was fetched and is current (`bfc8347957`). 42 commits on the branch since the base.
-- `git diff --name-only 37f1c49c71...HEAD`: 265 files in total; 166 under `src/client/shared`, `src/client/webresources`, `src/client/pcf`, `src/client/code-pages`, `src/solutions` and `src/dataverse`.
-- The changed shared libraries are `Spaarke.UI.Components` (the bulk), `Spaarke.Communication.Components` (014), `Spaarke.SmartTodo.Components` (021) and `Spaarke.DailyBriefing.Components` (021).
+- Base: `git merge-base HEAD origin/master` = `227a632987` (`origin/master` re-fetched on 2026-11-30 and still `227a632987`). 44 commits on the branch past the base (42 non-merge, the build-phase commit `ef977c01ab` is one of them, plus the merge `276df22730`). The previous base was `37f1c49c71`; master moved 177 commits past it.
+- `git diff --name-only 227a632987...HEAD`: 289 files in total; 189 under `src/client/shared`, `src/client/webresources`, `src/client/pcf`, `src/client/code-pages`, `src/solutions` and `src/dataverse`.
+- The changed shared libraries on this branch are `Spaarke.UI.Components` (the bulk), `Spaarke.Communication.Components` (014), `Spaarke.SmartTodo.Components` (021) and `Spaarke.DailyBriefing.Components` (021).
 - UIC `src/utils/themeStorage.ts` changed in tasks 020, 021, 022 and 023, and `themeDetection.ts` was removed (023), so by the NFR-07 rule every bundle that imports `@spaarke/ui-components` is on the list, not only the importers of the other changed modules.
+- **Master's own changes (`37f1c49c71..227a632987`, 177 commits, 76 files under `src/client` and `src/solutions`):** UIC 28 files (`CreateInvoiceWizard`, `InvoiceSubmission`, `RecordCommandBar`, `RecordFamilyModal/RecordFamilyActionPanel`, `RecordHeader/RecordFormHeader`, the `Worklist` files, and `package.json` 3.2.0 -> 3.3.0 with no dependency change); `InvoiceReview` 15; `code-pages/SemanticSearch` 9; `external-spa` 13 (6 src, 6 tests, 1 vitest config); one file each in `SpaarkeAi`, `RuleReview`, `Reporting`, `RecordProcedures`, `LegalWorkspace`, `InvoiceFiles`, `FindSimilarCodePage`; and a lock-file-only change in `Spaarke.DailyBriefing.Components`, `Spaarke.Compose.Components`, `Spaarke.Communication.Components` and `Spaarke.AI.Widgets`.
+- **Result of re-running step 1 with master's changes in:** no web resource, no PCF source or manifest and no `src/dataverse` file changed on master, so **no PCF version moved on master** and no new component enters the list. Every master-changed component was already on this list (each imports `@spaarke/ui-components`, or is a UIC consumer). Consumers of the master-changed UIC modules, by grep: `external-spa`, `InvoiceReview`, the `CommunicationActions` PCF, `Spaarke.Communication.Components`, the office-addins shared code, the `TrackingFieldTrio` PCF and `RecordFamily` (via `RecordFamilyModal`), `CreateInvoiceWizard`, `SpaarkeAi` and `Spaarke.AI.Widgets`; all are listed. The excluded `spaarke-decisions` widget reaches one master-changed UIC file, `Worklist/worklistService`, by a type-only import (erased at build), so its bundle does not change and it stays excluded.
 
 ## 2. How the list was derived (step 2)
 
@@ -41,8 +45,8 @@ Deploy-route prefixes: A1 = dedicated deploy script; A2 = `Deploy-WebResourceInl
 
 | Component | Type | Reason (import path) | Build command | Web resource | Deploy route | Build result | Deploy result |
 |---|---|---|---|---|---|---|---|
-| SpaarkeAi | code page (Vite) | UIC barrel: `useTheme`, `ThemeToggle`, `WizardShell`, `SprkModal`, `EmailComposer`; carries LegalWorkspace, AI.Widgets, Communication widgets | `cd src/solutions/SpaarkeAi; npm run build` | sprk_spaarkeai | A1: `scripts/Deploy-SpaarkeAi.ps1` (uploads `dist/spaarkeai.html`, no rebuild) | PASS; dist/spaarkeai.html 6.22 MB; applyColorScheme (011) in bundle: yes | |
-| LegalWorkspace | code page (Vite) | UIC barrel: `useTheme`, `ThemeToggle`, `DataGrid`, `EmailWorkspace`, `SprkModal`; changed 021/042 launchers | `cd src/solutions/LegalWorkspace; npm run build` | none (`sprk_corporateworkspace` retired 2026-05-26) | none: ships inside `sprk_spaarkeai`; no standalone upload | PASS; dist/corporateworkspace.html 5.73 MB; applyColorScheme (011) in bundle: yes | |
+| SpaarkeAi | code page (Vite) | UIC barrel: `useTheme`, `ThemeToggle`, `WizardShell`, `SprkModal`, `EmailComposer`; carries LegalWorkspace, AI.Widgets, Communication widgets | `cd src/solutions/SpaarkeAi; npm run build` | sprk_spaarkeai | A1: `scripts/Deploy-SpaarkeAi.ps1` (uploads `dist/spaarkeai.html`, no rebuild) | PASS; dist/spaarkeai.html 6.23 MB; applyColorScheme (011) in bundle: yes | |
+| LegalWorkspace | code page (Vite) | UIC barrel: `useTheme`, `ThemeToggle`, `DataGrid`, `EmailWorkspace`, `SprkModal`; changed 021/042 launchers | `cd src/solutions/LegalWorkspace; npm run build` | none (`sprk_corporateworkspace` retired 2026-05-26) | none: ships inside `sprk_spaarkeai`; no standalone upload | PASS; dist/corporateworkspace.html 5.74 MB; applyColorScheme (011) in bundle: yes | |
 | SmartTodo | code page (Vite) | UIC barrel: `ThemeToggle`, `SprkModal`, `resolveCodePageTheme`; SmartTodo.Components (021) | `cd src/solutions/SmartTodo; npm run build` | sprk_smarttodo | A1: `scripts/Deploy-SmartTodo.ps1` (rebuilds, then uploads `dist/smarttodo.html`) | PASS; dist/smarttodo.html 1.62 MB; applyColorScheme (011) in bundle: yes | |
 | DailyBriefing | code page (Vite) | UIC `resolveCodePageTheme`, `ThemeToggle`; DailyBriefing.Components (021); own `main.tsx` (042) | `cd src/solutions/DailyBriefing; npm run build` | sprk_dailyupdate | A1: `scripts/Deploy-DailyBriefing.ps1` (uploads `dist/sprk_dailyupdate.html`) | PASS; dist/sprk_dailyupdate.html 1.51 MB; applyColorScheme (011) in bundle: yes | |
 | EmailPage | code page (Vite) | UIC/Communication: `EmailWorkspace` -> `EmailBodyView` (014), `EmailComposer` -> `RecipientField` (012), `ThemeToggle` (042) | `cd src/solutions/EmailPage; npm run build` | sprk_emailpage | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/sprk_emailpage.html`) | PASS; dist/sprk_emailpage.html 1.67 MB; applyColorScheme (011) in bundle: yes | |
@@ -69,11 +73,11 @@ Deploy-route prefixes: A1 = dedicated deploy script; A2 = `Deploy-WebResourceInl
 | AllDocuments | code page (Vite) | UIC `SprkModal`, `resolveCodePageTheme` | `cd src/solutions/AllDocuments; npm run build` | sprk_alldocuments | A3: wizard batch (`dist/alldocuments.html`) | PASS; dist/alldocuments.html 0.88 MB; applyColorScheme (011) in bundle: yes | |
 | NavigatorPane | code page (Vite) | UIC `resolveCodePageTheme`, `EmailWorkspace` (014 via barrel) | `cd src/solutions/NavigatorPane; npm run build` | sprk_NavigatorPane.html | A2: `src/solutions/NavigatorPane/Deploy-NavigatorPane.ps1` (`dist/index.html`) | PASS; dist/index.html 0.52 MB; applyColorScheme (011) in bundle: yes | |
 | Notepad | code page (Vite) | UIC `themeStorage`, `resolveCodePageTheme` | `cd src/solutions/Notepad; npm run build` | sprk_notepad | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/notepad.html`) | PASS; dist/notepad.html 0.76 MB; applyColorScheme (011) in bundle: yes | |
-| InvoiceFiles | code page (Vite) | `_ebilling-shared/codePageBootstrap` -> `resolveCodePageTheme` (011/020) | `cd src/solutions/InvoiceFiles; npm run build` | sprk_invoicefiles | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/sprk_invoicefiles.html`) | PASS; dist/sprk_invoicefiles.html 0.93 MB; applyColorScheme (011) in bundle: yes | |
+| InvoiceFiles | code page (Vite) | `_ebilling-shared/codePageBootstrap` -> `resolveCodePageTheme` (011/020) | `cd src/solutions/InvoiceFiles; npm run build` | sprk_invoicefiles (in SpaarkeMaster; not present on dev) | HELD: not present on dev; uploading would create a new web resource | PASS; dist/sprk_invoicefiles.html 0.93 MB; applyColorScheme (011) in bundle: yes | |
 | RuleReview | code page (Vite) | UIC `DataGrid`, `ThemeToggle`; changed `main.tsx` (042); `_ebilling-shared/codePageBootstrap` | `cd src/solutions/RuleReview; npm run build` | sprk_rulereviewpage | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/sprk_rulereviewpage.html`) | PASS; dist/sprk_rulereviewpage.html 1.27 MB; applyColorScheme (011) in bundle: yes | |
-| InvoiceReview | code page (Vite) | `_ebilling-shared/codePageBootstrap`, `WizardShell`, `SprkModal`, `DataGrid` | `cd src/solutions/InvoiceReview; npm run build` | sprk_invoicereviewpage (NOT in SpaarkeMaster; live state unknown) | HOLD: no deploy script and no mirror; owner decides (see Escalations) | PASS; dist/sprk_invoicereviewpage.html 1.92 MB; applyColorScheme (011) in bundle: yes | |
-| ApExport | code page (Vite) | `_ebilling-shared/codePageBootstrap` (011/020) | `cd src/solutions/ApExport; npm run build` | sprk_apexport (NOT in SpaarkeMaster; live state unknown) | HOLD: no deploy script and no mirror; owner decides | PASS; dist/sprk_apexport.html 0.98 MB; applyColorScheme (011) in bundle: yes | |
-| RecordProcedures | code page (Vite) | `_ebilling-shared/codePageBootstrap`, `WizardShell` | `cd src/solutions/RecordProcedures; npm run build` | sprk_recordprocedures (NOT in SpaarkeMaster; live state unknown) | HOLD: no deploy script and no mirror; owner decides | PASS; dist/sprk_recordprocedures.html 1.29 MB; applyColorScheme (011) in bundle: yes | |
+| InvoiceReview | code page (Vite) | `_ebilling-shared/codePageBootstrap`, `WizardShell`, `SprkModal`, `DataGrid` | `cd src/solutions/InvoiceReview; npm run build` | sprk_invoicereviewpage (present on dev; not in SpaarkeMaster) | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/sprk_invoicereviewpage.html`) | PASS; dist/sprk_invoicereviewpage.html 2.01 MB; applyColorScheme (011) in bundle: yes | |
+| ApExport | code page (Vite) | `_ebilling-shared/codePageBootstrap` (011/020) | `cd src/solutions/ApExport; npm run build` | sprk_apexport (present on dev; not in SpaarkeMaster) | A2: `scripts/Deploy-WebResourceInline.ps1` (`dist/sprk_apexport.html`) | PASS; dist/sprk_apexport.html 0.98 MB; applyColorScheme (011) in bundle: yes | |
+| RecordProcedures | code page (Vite) | `_ebilling-shared/codePageBootstrap`, `WizardShell` | `cd src/solutions/RecordProcedures; npm run build` | sprk_recordprocedures (not present on dev, not in SpaarkeMaster) | HELD: not present on dev; uploading would create a new web resource | PASS; dist/sprk_recordprocedures.html 1.29 MB; applyColorScheme (011) in bundle: yes | |
 | sprk_communicationspage | code page (Vite) | UIC `DataGridPageShell` (011/042) | `cd src/solutions/sprk_communicationspage; npm run build` | sprk_communicationspage.html | A1: `scripts/Deploy-AllDataGridConsumers.ps1 -SkipBuild -Only sprk_communicationspage` | PASS; dist/index.html 0.73 MB; applyColorScheme (011) in bundle: yes | |
 | sprk_invoicespage | code page (Vite) | UIC `DataGridPageShell` (011/042) | `cd src/solutions/sprk_invoicespage; npm run build` | sprk_invoicespage.html | A1: `scripts/Deploy-AllDataGridConsumers.ps1 -SkipBuild -Only sprk_invoicespage` | PASS; dist/index.html 0.72 MB; applyColorScheme (011) in bundle: yes | |
 | sprk_kpiassessmentspage | code page (Vite) | UIC `DataGridPageShell` (011/042) | `cd src/solutions/sprk_kpiassessmentspage; npm run build` | sprk_kpiassessmentspage.html | A1: `scripts/Deploy-AllDataGridConsumers.ps1 -SkipBuild -Only sprk_kpiassessmentspage` | PASS; dist/index.html 0.72 MB; applyColorScheme (011) in bundle: yes | |
@@ -135,9 +139,9 @@ Mirror check: `src/dataverse/solutions/SpaarkeMaster/WebResources/` copy compare
 | `sprk_todo_hide_tabnav` (v1.8.0) | `src/client/webresources/js/sprk_todo_hide_tabnav.js` (031) | JScript | `scripts/Deploy-WebResourceInline.ps1 -WebResourceType 3` (no dedicated script) | yes, equal (11,685 bytes) | |
 | `sprk_wizard_commands` | `src/client/webresources/js/sprk_wizard_commands.js` (030) | JScript | uploaded by the A3 wizard batch (`Deploy-WizardCodePages.ps1` includes it); standalone alternative `scripts/Deploy-WizardCommandsJs.ps1` | yes, equal (18,861 bytes) | |
 | `sprk_subgrid_commands` | `src/solutions/DocumentUploadWizard/sprk_subgrid_commands.js` (030) | JScript | `scripts/Deploy-SubgridCommands.ps1` | yes, equal (23,054 bytes) | |
-| `sprk_event_complete_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_complete_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` (no dedicated script) | **no copy exists** in SpaarkeMaster | |
-| `sprk_event_reassign_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reassign_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` | **no copy exists**; nothing in the repo references this name (see section 10) | |
-| `sprk_event_reschedule_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reschedule_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` | **no copy exists**; nothing in the repo references this name (see section 10) | |
+| `sprk_event_complete_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_complete_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` (no dedicated script) | **no copy exists** in SpaarkeMaster; **HELD: not present on dev; uploading would create a new web resource** | |
+| `sprk_event_reassign_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reassign_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` | **no copy exists**; nothing in the repo references this name (see section 10); **HELD: not present on dev; uploading would create a new web resource** | |
+| `sprk_event_reschedule_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reschedule_dialog.html` (031) | HTML | `scripts/Deploy-WebResourceInline.ps1` | **no copy exists**; nothing in the repo references this name (see section 10); **HELD: not present on dev; uploading would create a new web resource** | |
 
 The four JScript sources already equal their SpaarkeMaster copies, so the "copy to SpaarkeMaster after upload" step 7 needs no file change for them; it should be re-checked after the owner-approved upload only if a source changes again. The ThemeMenu application-ribbon export added by task 002 (`infrastructure/dataverse/ribbon/ApplicationRibbon/`) is a read-only snapshot, not a deploy item here.
 
@@ -201,8 +205,9 @@ pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_communicationconversationpage.html -FilePath src/solutions/sprk_communicationconversationpage/dist/index.html
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_NavigatorPane.html -FilePath src/solutions/NavigatorPane/dist/index.html
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_notepad -FilePath src/solutions/Notepad/dist/notepad.html
-pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_invoicefiles -FilePath src/solutions/InvoiceFiles/dist/sprk_invoicefiles.html
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_rulereviewpage -FilePath src/solutions/RuleReview/dist/sprk_rulereviewpage.html
+pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_invoicereviewpage -FilePath src/solutions/InvoiceReview/dist/sprk_invoicereviewpage.html
+pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_apexport -FilePath src/solutions/ApExport/dist/sprk_apexport.html
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_semanticsearch -FilePath src/client/code-pages/SemanticSearch/out/sprk_semanticsearch.html
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_documentrelationshipviewer -FilePath src/client/code-pages/DocumentRelationshipViewer/out/sprk_documentrelationshipviewer.html
 pwsh -File scripts/Deploy-PlaybookBuilder.ps1 -DataverseUrl U
@@ -216,7 +221,9 @@ pwsh -File scripts/Deploy-WizardCodePages.ps1 -DataverseUrl U
 
 It covers: `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_createeventwizard`, `sprk_createinvoicewizard`, `sprk_createreportcardwizard`, `sprk_createtodowizard`, `sprk_createworkassignmentwizard`, `sprk_summarizefileswizard`, `sprk_findsimilar`, `sprk_playbooklibrary`, `sprk_recordfamily`, `sprk_wizard_commands`, `sprk_documentuploadwizard`, `sprk_alldocuments`, `sprk_workspacelayoutwizard`.
 
-On hold (no deploy route, owner decides; see section 10): `InvoiceReview` (`sprk_invoicereviewpage`), `ApExport` (`sprk_apexport`), `RecordProcedures` (`sprk_recordprocedures`).
+Held (not present on dev; uploading would create a new web resource): `InvoiceFiles` (`sprk_invoicefiles`) and `RecordProcedures` (`sprk_recordprocedures`). See "Held items" below.
+
+Note on `Deploy-AllDataGridConsumers.ps1` (checked): its table targets the `.html` web resource names (`sprk_eventspage.html`, `sprk_invoicespage.html`, `sprk_kpiassessmentspage.html`, `sprk_communicationspage.html`), which match the names confirmed on dev. `-Only` filters on the consumer `Name` (`EventsPage`, `sprk_invoicespage`, `sprk_kpiassessmentspage`, `sprk_communicationspage`), not on the web resource name, so the A1 command above is correct as written.
 
 ### Batch B: PCF solution ZIPs (one PCF per go)
 
@@ -352,11 +359,25 @@ pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://spaarkedev1.crm.d
 pwsh -File scripts/Deploy-ThemeMenuJs.ps1 -DataverseUrl U
 pwsh -File scripts/Deploy-SubgridCommands.ps1 -DataverseUrl U
 pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_todo_hide_tabnav -FilePath src/client/webresources/js/sprk_todo_hide_tabnav.js -WebResourceType 3
-pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl U -WebResourceName sprk_event_complete_dialog.html -FilePath src/solutions/EventCommands/dialogs/sprk_event_complete_dialog.html
 # sprk_wizard_commands: uploaded by A3; standalone alternative: pwsh -File scripts/Deploy-WizardCommandsJs.ps1 -DataverseUrl U
 ```
 
-Held: `sprk_event_reassign_dialog.html` and `sprk_event_reschedule_dialog.html` (see section 10).
+Held (not present on dev; uploading would create a new web resource): `sprk_event_complete_dialog.html`, `sprk_event_reassign_dialog.html` and `sprk_event_reschedule_dialog.html`. See "Held items" below.
+
+### Held items (not present on dev)
+
+Source: a read-only lookup of web resource names on `spaarkedev1`. None of these is in any batch. Uploading any of them would create a new web resource, which is a different decision from updating an existing one.
+
+| Item | Source | Reason held |
+|---|---|---|
+| `sprk_recordprocedures` | `src/solutions/RecordProcedures/dist/sprk_recordprocedures.html` | not present on dev; uploading would create a new web resource |
+| `sprk_invoicefiles` | `src/solutions/InvoiceFiles/dist/sprk_invoicefiles.html` (was A2) | not present on dev; uploading would create a new web resource |
+| `sprk_event_complete_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_complete_dialog.html` (was C) | not present on dev; uploading would create a new web resource |
+| `sprk_event_reassign_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reassign_dialog.html` | not present on dev; uploading would create a new web resource |
+| `sprk_event_reschedule_dialog.html` | `src/solutions/EventCommands/dialogs/sprk_event_reschedule_dialog.html` | not present on dev; uploading would create a new web resource |
+| `UpdateRelatedButton` PCF | `src/client/pcf/UpdateRelatedButton` | no `pack.ps1` (section 10, item 4) |
+
+Confirmed present on dev (names as the batches use them): `sprk_emailpage`, `sprk_communicationreconciliation`, `sprk_communicationconversationpage.html`, `sprk_NavigatorPane.html`, `sprk_notepad`, `sprk_rulereviewpage`, `sprk_invoicereviewpage`, `sprk_apexport`, `sprk_semanticsearch`, `sprk_documentrelationshipviewer`, `sprk_todo_hide_tabnav`, `sprk_ThemeMenu.js`, `sprk_subgrid_commands`, `sprk_wizard_commands`, `sprk_reporting`, `sprk_spaarkeai`, `sprk_dailyupdate`, `sprk_smarttodo`, `sprk_speadmin`, `sprk_playbookbuilder`, `sprk_eventspage.html`, `sprk_invoicespage.html`, `sprk_kpiassessmentspage.html`, `sprk_communicationspage.html`. The A3 wizard names (`Deploy-WizardCodePages.ps1`) were not in that lookup; the script updates by name and the main session should confirm each exists before the go.
 
 Suggested order (owner's call): C (small, low risk) -> A3 -> A1 -> A2 -> B. The PCF imports can be taken in any order; each is independent.
 
@@ -372,24 +393,24 @@ No hard escalation trigger fired: no PCF is over 5 MB, no bundled React, no `bui
 
 1. **office-addins not built** (section 7): the build needs `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL`, supplied by the pipeline. The Outlook add-in bundles the changed `RecipientField` through `send-email-pane`. Decide whether to build and deploy it (Azure SWA, `/office-addins-deploy`) in this release.
 2. **external-spa** bundles changed modules and builds, but deploys through a GitHub workflow to Azure Static Web Apps, not to dev Dataverse. Owner decides.
-3. **Three eBilling code pages with no deploy route**: `InvoiceReview`, `ApExport` and `RecordProcedures` build, but no deploy script names them and `SpaarkeMaster` has no `sprk_invoicereviewpage`, `sprk_apexport` or `sprk_recordprocedures` web resource (it does have `sprk_invoicefiles`, `sprk_rulereviewpage`, `sprk_emailpage`). Whether they exist on dev is unknown from the repo. A read-only check on dev would settle it; if they exist, use A2 with the dist path from section 4.
+3. **eBilling code pages without a dedicated deploy script** (`InvoiceReview`, `ApExport`, `RecordProcedures`, and `InvoiceFiles`, which has an inline route): a read-only lookup on dev shows `sprk_invoicereviewpage` and `sprk_apexport` exist, so they are in A2 (inline helper, dist paths in section 4). `sprk_recordprocedures` and `sprk_invoicefiles` are not present on dev, so both are held (uploading would create a new web resource).
 4. **UpdateRelatedButton has no `pack.ps1`** (its `Solution/` holds only `solution.xml`, `customizations.xml`, `Content_Types.xml` and `Controls/`; `create-solution.ps1` does not generate one). It builds and the sources are bumped to 1.0.2, but the standard pack step cannot run. Options: pack with the same `ZipFile` logic as another control's `pack.ps1`, or skip this control (its committed `bundle.js` is a 1.1 MB dev-mode build; the production build is 18 KB). Held in Batch B.
-5. **EventCommands dialogs**: only `sprk_event_complete_dialog.html` is referenced (by `sprk_event_ribbon_commands.js`). `sprk_event_reassign_dialog.html` and `sprk_event_reschedule_dialog.html` are referenced nowhere in the repo, and none of the three has a SpaarkeMaster copy. Step 7's "copy to SpaarkeMaster" cannot apply to them as written (the folder is an export from dev). Confirm on dev whether the two unreferenced names exist before uploading them.
+5. **EventCommands dialogs**: none of the three (`sprk_event_complete_dialog.html`, `sprk_event_reassign_dialog.html`, `sprk_event_reschedule_dialog.html`) is present on dev, so all three are held (uploading would create a new web resource). Only the complete dialog is referenced in the repo (by `sprk_event_ribbon_commands.js`); the other two are referenced nowhere, and none has a SpaarkeMaster copy. If the owner wants the complete dialog created, that is a separate decision.
 6. **Stale committed build outputs**: `Solution/Controls/*/bundle.js` and `ControlManifest.xml` in each PCF still hold the previous build (and `SpaarkeMaster/Controls/...` mirrors the same). `VisualHost`'s `pack.ps1` guard refuses to pack until the fresh `out/` files are copied in (expected).
-7. **Stale file in UIC `dist/`**: `dist/utils/themeDetection.js` still exists although its source was deleted in task 023 (incremental `tsc` does not remove it). Nothing imports it; `dist/` is not committed. Harmless, but a clean `rm -rf dist` before the final rebuild would remove it.
+7. **Stale file in UIC `dist/`** (resolved by the merged-tree rebuild): `dist/` of every shared library that has one was deleted before the rebuild, so the leftover `dist/utils/themeDetection.js` is gone (checked). `dist/` is not committed.
 8. **SpeDocumentViewer `package.json`** still says 1.0.28 (manifest 1.0.31); the deployment guide does not list it as a version location. Left unchanged, as 013 also noted.
 9. **SemanticSearchControl** bundle is 1.09 MB (the committed one is 1.09 MB too). The pcf-deploy skill's size table still says about 770 KB. Under the limit; the table is out of date.
-10. `package-lock.json` files rewritten by the installs (21 of them across the PCFs, solutions, code pages and `Spaarke.Notifications`) were restored with `git restore`; no lock file is changed.
-11. Folders that had no `node_modules` were installed with `npm install --legacy-peer-deps --no-audit --no-fund` (logs next to the build logs in the session scratch folder); no installed files are tracked.
+10. `package-lock.json`: the merged-tree rebuild installed `Spaarke.UI.Components` again (its `package.json` is newer than `node_modules` because master bumped it to 3.3.0) and any PCF or solution folder without `node_modules`. `git status` after the builds shows no lock file changed (the only modified file is this note). Master's UIC lock-file change is the version line only.
+11. Folders without `node_modules` were installed with `npm install --legacy-peer-deps --no-audit --no-fund`; no installed files are tracked.
 
-## 11. Build record
+## 11. Build record (merged tree, HEAD `276df22730`, 2026-11-30)
 
 | Group | Result |
 |---|---|
-| Shared libraries | 10 of 10 PASS |
-| Code pages (Vite 36, webpack 3) | 39 of 39 PASS |
-| PCFs (`build:prod`) | 18 of 18 PASS |
-| external-spa | PASS |
-| office-addins | NOT BUILT (environment variables) |
-| Web resources | 4 JScript mirrors verified equal; 3 dialogs have no mirror |
+| Shared libraries | 10 of 10 PASS (fresh `dist/`) |
+| Code pages (Vite 36, webpack 3) | 39 of 39 PASS; all 39 carry the `applyColorScheme` code (011) |
+| PCFs (`build:prod`, one at a time) | 18 of 18 PASS; all under 5 MB (largest 1,115 KB); React markers equal the committed bundle's in all 18 (no bundled React); version string present in each out bundle and out `ControlManifest.xml` |
+| external-spa | PASS (`dist/` 1.59 MB) |
+| office-addins | NOT BUILT (environment variables), unchanged from the pre-merge build |
+| Web resources | 4 JScript mirrors verified equal; 3 dialogs have no mirror and none of the three is on dev (held) |
 | Dev writes | none |
