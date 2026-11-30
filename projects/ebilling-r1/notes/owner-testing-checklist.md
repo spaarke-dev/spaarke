@@ -321,7 +321,7 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
 
-## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ON THE BRANCH, not yet on dev
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): PR #3454 open, not yet on dev
 
 Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (owner go there). The Console's Invoice Review modal shows this page, so it changes there too.
 
