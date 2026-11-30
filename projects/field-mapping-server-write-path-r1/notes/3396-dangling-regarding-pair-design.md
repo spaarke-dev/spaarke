@@ -26,12 +26,12 @@ Matters and projects are deleted with the platform form's Delete button. The BFF
 
 ## 3. Which rows
 
-The resolver reads the pair on 11 tables (`ChildAncestorLinks.ByEntity`, `HasPolymorphicRegarding`, `:1827-1975`):
-- with a type column: todo, event, memo, invoice, workassignment, project, communication, analysis, reportcard, servicerequest;
+The resolver reads the pair on 12 tables (`ChildAncestorLinks.ByEntity`, `HasPolymorphicRegarding`; corrected 2026-11-30 from 11: `sprk_billingevent` joined the walk in ebilling-r1 task 026):
+- with a type column: todo, event, memo, invoice, workassignment, project, communication, analysis, reportcard, servicerequest, billingevent;
 - pair id only, no type column: document (`pairType: false`, `:1917`).
 
-A dangling pair on these tables strands records. The other 11 pair-carrying tables are not walked, so a stale pair there strands nothing:
-billingevent, communicationthread, decisionrecord, externalidentifier, invoiceapproval, invoicecorrection, invoicesubmission, kpiassessment, navitem, notificationoutbox, signal.
+A dangling pair on these tables strands records. The other 10 pair-carrying tables are not walked, so a stale pair there strands nothing:
+communicationthread, decisionrecord, externalidentifier, invoiceapproval, invoicecorrection, invoicesubmission, kpiassessment, navitem, notificationoutbox, signal.
 
 **Proposal (Q2):** scan the 11 walked tables. Take the list from the resolver itself, not from a copy (§5).
 

@@ -60,7 +60,7 @@
     <criterion>The per-run cap stops finding lines at the cap and the summary counts still include every finding.</criterion>
     <criterion>Enabled=false: ExecuteAsync makes no Dataverse call.</criterion>
     <criterion>No write member of IGenericEntityService is ever called (mock throws).</criterion>
-    <criterion>Accessor test: its walked-table set equals exactly the resolver's ByEntity entries with HasPolymorphicRegarding (11 tables today), and its typed columns per table equal what ResolvePolymorphicRegardingAsync compares; the accessor exposes no method other than data reads.</criterion>
+    <criterion>Accessor test: its walked-table set equals exactly the resolver's ByEntity entries with HasPolymorphicRegarding (12 tables today: sprk_billingevent joined the walk in ebilling-r1 task 026; the job takes the list from the resolver), and its typed columns per table equal what ResolvePolymorphicRegardingAsync compares; the accessor exposes no method other than data reads.</criterion>
     <criterion>The job's registration passes the existing scheduling / workload placement guards.</criterion>
   </acceptance-criteria>
 
