@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sprk.Bff.Api.Services.Signals;
@@ -45,6 +46,18 @@ internal sealed class ConformanceBffFactory : McpProgramHostFactory
         // WebApplicationFactory finds the content root from the test assembly's manifest; this Exe is not a test assembly, so name it.
         builder.UseContentRoot(FindBffContentRoot());
         base.ConfigureWebHost(builder);
+        // ISS-007 (#2835): the dev environment runs the Host/Origin check in Enforce. A host entry matches any port, so the two Kestrel ports
+        // here (direct and injected) both pass; the suite sends Host and Origin evil.example.com and must get 403 origin_not_allowed.
+        // Origin is matched exactly (scheme, host and port), and the suite also sends its own URL as Origin (check
+        // localhost-host-valid-accepted expects 2xx), so the two loopback origins on the injected port are allowed as well.
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Mcp:OriginCheck:Mode"] = "Enforce",
+            ["Mcp:OriginCheck:AllowedHosts:0"] = "127.0.0.1",
+            ["Mcp:OriginCheck:AllowedHosts:1"] = "localhost",
+            ["Mcp:OriginCheck:AllowedOrigins:0"] = $"http://127.0.0.1:{_injectedPort}",
+            ["Mcp:OriginCheck:AllowedOrigins:1"] = $"http://localhost:{_injectedPort}",
+        }));
         builder.ConfigureTestServices(services =>
             services.AddSingleton<AspNetStartupFilter>(new TokenInjector(_injectedPort))); // first in the pipeline: the token is there when UseAuthentication runs
     }

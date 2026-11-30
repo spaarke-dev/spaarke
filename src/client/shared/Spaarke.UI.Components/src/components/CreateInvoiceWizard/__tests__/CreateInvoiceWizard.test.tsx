@@ -9,7 +9,7 @@ import * as React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { CreateInvoiceWizard } from '../CreateInvoiceWizard';
+import { CreateInvoiceWizard, INTERNAL_PROCESSING_NOTE } from '../CreateInvoiceWizard';
 
 // The status poll of the held screen runs on its 2 s default.
 jest.setTimeout(30000);
@@ -174,6 +174,32 @@ describe('CreateInvoiceWizard — the internal submission', () => {
     expect(t.data.retrieveMultipleRecords).not.toHaveBeenCalled();
     // An accepted invoice shows no Override, no Return and no held panel.
     expect(screen.queryByTestId('blocked-submission-panel')).not.toBeInTheDocument();
+  });
+
+  it('ISS-062: while it processes the button reads "Close" and the caption names the notification; Close closes at once', async () => {
+    const server = makeServer({
+      statuses: [
+        { submissionId: SUBMISSION_ID, status: 'Processing', trackingNumber: 'INV-9.1', firmInvoiceNumber: 'INV-9' },
+      ],
+    });
+    const t = mount(server);
+    await fillAndSubmit(t.container);
+
+    const note = await screen.findByTestId('invoice-submission-processing-note');
+    expect(note).toHaveTextContent(INTERNAL_PROCESSING_NOTE);
+    expect(note).toHaveTextContent(/notification/i);
+    const close = screen.getByTestId('invoice-result-close');
+    expect(close).toHaveTextContent(/^Close$/);
+    fireEvent.click(close);
+    expect(t.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ISS-062: with a final status the button reads "Done" and there is no processing caption', async () => {
+    const t = mount(makeServer());
+    await fillAndSubmit(t.container);
+    await screen.findByText(/The invoice was accepted/i);
+    expect(screen.getByTestId('invoice-result-close')).toHaveTextContent(/^Done$/);
+    expect(screen.queryByTestId('invoice-submission-processing-note')).not.toBeInTheDocument();
   });
 
   it('the firm invoice number is required before the submit button works (D-91)', async () => {

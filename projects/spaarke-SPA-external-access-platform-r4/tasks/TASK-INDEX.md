@@ -52,7 +52,7 @@
 | 048 | Teams mobile layout (FR-32) | 4 | ✅ [done] | 040 | Group F | sonnet / high |
 | 046 | acme fault: owner-approved checks + data fix (FR-31a/b) | 4 | ✅ [done] | none (owner-gated) | — (live) | sonnet / high |
 | 058 | P4 deploy (BFF via uac-r2, SPA dev, Teams package) + E2E | 4 | ✅ [done] | 040, 041, 042, 043, 044, 045, 046, 047, 048 | — (live) | sonnet / high |
-| 080 | Standards proposals (FR-34) — main session | Closing | 🔲 [open] | 018 | — (`.claude/`) | sonnet / high |
+| 080 | Standards proposals (FR-34) — main session | Closing | ✅ [done] | 018 | — (`.claude/`) | sonnet / high |
 | 090 | Project wrap-up (`090-wrapup-project.poml`) | Closing | 🔲 [open] | all | — | sonnet / high |
 
 **Total:** 34 tasks — P1: 8 · P2: 6 · P3: 8 · P4: 10 · Closing: 2.

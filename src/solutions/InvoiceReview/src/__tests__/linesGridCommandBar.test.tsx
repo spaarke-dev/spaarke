@@ -214,6 +214,18 @@ describe('lines grid: sort (DEF-074 task 5)', () => {
     expect(await screen.findByTestId(`pane-line-${lineId(2)}`)).toBeInTheDocument();
   });
 
+  it('columns take their own widths (Fluent applies columnSizingOptions only with resizableColumns): the tick column is narrow, Narrative is wide', async () => {
+    renderPage(mockApi(review(lines())));
+    await screen.findByTestId('review-title');
+    const width = (name: RegExp) => parseFloat(screen.getByRole('columnheader', { name }).style.width);
+    const headers = screen.getAllByRole('columnheader');
+    const tick = parseFloat(headers[0].style.width);
+    // Before the fix every header had no width of its own and the columns shared the grid equally (76 px each on dev).
+    expect(tick).toBeGreaterThan(0);
+    expect(width(/Narrative/)).toBeGreaterThan(tick * 2);
+    expect(width(/Narrative/)).toBeGreaterThan(width(/Hours/));
+  });
+
   it('the Indicators column has no sort (filter only)', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');

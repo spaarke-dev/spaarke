@@ -89,6 +89,8 @@ The shell's `dismiss` prop (default `light`) gates both the Fluent `Dialog`'s `m
 
 `ConfirmModal` and `ChoiceModal` both use `xs` + non-`light` dismiss (`alert` and `explicit` respectively) so a Confirm/Cancel or a deliberate choice is always required — see each preset's own doc comment for the reasoning.
 
+**Child dialogs.** A dialog opened from inside a `SprkModal` (an upload, a new message, a confirm, a version list) is a `SprkModal` preset rendered as a React descendant of the parent modal, not beside it. That keeps one chrome family, so the nested-modal warning in `MODAL-DECISION-CRITERIA.md` (different families) does not apply. Focus is trapped in the child while it is open. Esc follows the child's own `dismiss`: a `light` child (browse, preview) closes on Esc and leaves the parent open; an `explicit` or `alert` child (`FormModal`, `ConfirmModal`) ignores Esc, so neither the child nor the parent closes and a draft is kept. When the child closes, focus returns to the control that opened it, or to the parent dialog when that control is gone or sat in a portalled menu. Cancel stays in `footerStart`. Reference: the external SPA's `useChildDialog` (`src/client/external-spa/src/components/createAction.tsx`), guarded by `src/client/external-spa/tests/RecordTemplateChildDialogs.test.tsx`.
+
 ---
 
 ## 6. Theming
@@ -201,6 +203,7 @@ The pattern is always the same: **the consumer supplies content + intent (title,
 | Use semantic tokens (`tokens.*`) exclusively | Use hex colors, `'1px'` string literals, or inline color styles |
 | Pass the *same* `uiScale` value to the shell and to `scaleTheme` | Scale layout with CSS `zoom`, or scale the shell without also scaling the host's Fluent theme |
 | Forward `nav`/`onBeforeNavigate` for browse UX | Nest `RecordNavigationModalShell`'s own header chrome inside `SprkModal` (double header) |
+| Give record-level actions their icon from `RECORD_ACTION_ICONS` (20Regular, keyed by action id; `@spaarke/ui-components/components/RecordCommandBar`) and render them with `RecordCommandBar` | Pick a Fluent icon per surface for Refresh, Upload, Delete, History and the other record actions, or add a map entry without a reviewed change |
 
 ---
 

@@ -68,7 +68,12 @@ import {
   RECORD_FIRMS_READ_FAILED_MESSAGE as RECORD_FIRMS_READ_FAILED,
   RecordFirmAddPanel,
 } from './RecordFirmAddPanel';
-import { createStatusStore, InvoiceResultIcon, InvoiceResultTitle } from './InvoiceSubmissionResultHeading';
+import {
+  createStatusStore,
+  InvoiceResultCloseButton,
+  InvoiceResultIcon,
+  InvoiceResultTitle,
+} from './InvoiceSubmissionResultHeading';
 import { invoiceSubmissionErrorMessage } from './messages';
 import { correctionNoteCounterText, correctionNoteProblem, correctionNoteToSend } from './correctionNote';
 import { FIRM_REQUIRED_ERROR_CODE, InvoiceSubmissionError } from './types';
@@ -200,6 +205,13 @@ export interface InvoiceSubmissionWizardProps extends InvoiceSubmissionCallbacks
   /** Label of the button on the result screen. Default "Done". */
   doneLabel?: string;
   /**
+   * ISS-062: the label of that same button while the submission is still processing. Default `doneLabel`. The internal host says
+   * "Close": the user need not wait, processing continues and the submitter is notified when it ends.
+   */
+  processingCloseLabel?: string;
+  /** ISS-062: the caption under "Processing" on the result screen; passed to `InvoiceSubmissionOutcome.processingNote`. */
+  processingNote?: string;
+  /**
    * Optional (task 052): a record to start the Record step with already chosen (the internal wizard, launched from a
    * record). It stays chosen while the host's `loadRecords` still offers it; otherwise it is dropped like any other choice.
    */
@@ -318,6 +330,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   maxFileSizeBytes = DEFAULT_MAX_INVOICE_FILE_BYTES,
   pollIntervalMs,
   doneLabel = 'Done',
+  processingCloseLabel,
+  processingNote,
   initialRecord,
   lockedRecord: lockedRecordProp,
   lookupRecord,
@@ -782,6 +796,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
           submittedWarning={accepted.warning}
           getStatus={getStatus}
           pollIntervalMs={pollIntervalMs}
+          processingNote={processingNote}
           renderReport={renderReport}
           keepPolling={keepPolling}
           renderAccepted={renderAccepted}
@@ -791,9 +806,12 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
         />
       ),
       actions: (
-        <Button appearance="primary" onClick={onClose}>
-          {doneLabel}
-        </Button>
+        <InvoiceResultCloseButton
+          store={statusStore}
+          label={doneLabel}
+          processingLabel={processingCloseLabel ?? doneLabel}
+          onClick={onClose}
+        />
       ),
     };
   }, [
@@ -819,6 +837,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     showReasonCode,
     onClose,
     doneLabel,
+    processingCloseLabel,
+    processingNote,
   ]);
 
   // A correction sends one request at a time: a second Submit while one is in flight (a double click, a key repeat that lands before

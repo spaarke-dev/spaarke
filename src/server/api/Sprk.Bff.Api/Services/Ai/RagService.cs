@@ -315,7 +315,7 @@ public partial class RagService : IRagService
                     Score = effectiveScore,
                     SemanticScore = semanticScore,
                     ChunkIndex = result.Document.ChunkIndex ?? 0,
-                    ChunkCount = result.Document.ChunkCount,
+                    ChunkCount = result.Document.ChunkCount ?? 0,
                     Highlights = GetHighlights(result),
                     Metadata = result.Document.Metadata,
                     Tags = result.Document.Tags

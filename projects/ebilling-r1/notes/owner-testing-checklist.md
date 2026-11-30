@@ -285,7 +285,19 @@ Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (th
 - [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
 - [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.
 
-## AD. Invoice Review layout (DEF-074, #3367): NOT READY. Built on work (5c7acdcb9b, 061447e28a, 617cf2a29f); waits for the master PR, then the page deploy through uac-r2 (the Console's modal updates itself on the master push)
+## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
+
+Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice INV-12345, no command pressed):
+- The command bar is on top, in the stated order. "Decide invoice…" is first and plain. With nothing ticked, the five commands fit on one row.
+- The record header, count cards and PDF pane are in place.
+- The indicator column shows one mark per line with a count, and its hover text names every mark.
+- The column menus are there.
+
+**Found and fixed on the work branch (faacce4231, not yet on dev):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). The fix gives each column its own width. Until it reaches dev you will still see equal columns. The sign-in problem from earlier is gone.
+
+Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
+
+Still yours: dark mode, the Console modal, ticking lines, sort and filter in use, and the keyboard check (it saves, so Claude did not do it).
 
 Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
 
@@ -295,3 +307,13 @@ Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal a
 - [ ] **One indicator column:** right after the tick box, one small icon per line: low confidence, timekeeper not on the roster, AI observation, or added by you (no more "Added" text in Status). Several marks show the top one with a count. Hover names all of them. Clicking it selects the line (for low confidence, the PDF boxes the value).
 - [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
 - [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
+
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): NOT READY. On the work branch, not merged; needs the master PR, then the Console updates itself and uac-r2 redeploys `sprk_createinvoicewizard`
+
+Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
+
+- [ ] **Close while processing:** submit an invoice. While it says Processing, the caption reads "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes." and the button reads **Close**. Press Close: the wizard closes at once.
+- [ ] **The notification:** within about a minute or two, the bell at the top of the app shows "Invoice <number> accepted" (or refused, held for review, or could not be processed). Its link opens the invoice (or the submission, when there is no invoice).
+- [ ] **From the Console too:** start Create Invoice from the Spaarke Console, submit, press Close while it processes. Is the bell visible there, and does the notification arrive? (If the Console has no bell, say so: the wording then promises something the Console cannot show.)
+- [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
+- [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
