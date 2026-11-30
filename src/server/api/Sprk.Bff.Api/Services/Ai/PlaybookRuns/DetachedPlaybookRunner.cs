@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.Identity.Client;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
+using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -36,10 +41,12 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// <remarks>
 /// <para><b>The seven conditions, where each is met.</b></para>
 /// <list type="number">
-/// <item><b>Which work:</b> only <see cref="StartAsCallerAsync"/>, a JPS playbook run the caller started (no timer, webhook or system
-/// entry).</item>
+/// <item><b>Which work:</b> row 1a, <see cref="StartAsCallerAsync"/>, a JPS playbook run the caller started; row 1b (task 032c),
+/// <see cref="StartBindingRunAsCallerAsync"/>, a Binding's composite capability (a coded workflow) the caller started on ONE record they
+/// may read and write. No timer, webhook or system entry.</item>
 /// <item><b>One helper:</b> this class is the only production code that builds a detached <see cref="HttpContext"/> (ArchTest
-/// <c>DetachedHttpContextGuardTests</c>, with the Compose and Decision baseline).</item>
+/// <c>DetachedHttpContextGuardTests</c>, with the Compose and Decision baseline), and it builds it in one method
+/// (<see cref="Detach"/>) for both rows.</item>
 /// <item><b>Memory only:</b> the caller's bearer header lives on the detached context and the captured launch only. It is never logged,
 /// cached, stored or put in an exception; log lines carry the outcome, reason code, latency and correlation id (NFR-05).</item>
 /// <item><b>No leak into the original request:</b> <see cref="ExecutionContext.SuppressFlow"/> wraps the launch, so setting
@@ -54,9 +61,13 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// (<see cref="AuthExpiredReasonCode"/>); nothing is retried, and nothing here calls the app-only entry. A caller may have at most
 /// <see cref="PlaybookRunLimits.MaxConcurrentRunsPerCaller"/> runs running in this process (<see cref="RunLimitReasonCode"/>).</item>
 /// <item><b>Authorized first:</b> task 007's method decides inside the request; the exact <c>documentIds</c> and <c>parameters</c>
-/// instances it decided on are the run's, with <c>RunUserId</c> = its <c>RunUserId</c> and <c>StartedBy = Person</c>.</item>
+/// instances it decided on are the run's, with <c>RunUserId</c> = its <c>RunUserId</c> and <c>StartedBy = Person</c>. Row 1b: the Binding
+/// resolves (enabled, coded, work-product) and the caller holds Read and Write on the record (<c>CallerRecordAccessProbe</c>), inside the
+/// request; the run acts on exactly that Binding row and record.</item>
 /// <item><b>Visible:</b> this process's run table, then the engine's status read (task 005's durable record); a record left Running by a
-/// lost run is mapped to interrupted by the status tool.</item>
+/// lost run is mapped to interrupted by the status tool. Row 1b writes its own run record (Kind = Coded, the Binding and its Action,
+/// regarding the record) on the run's own path, at the start and at the end; a run ended by the cap or a shutdown is recorded
+/// cancelled.</item>
 /// </list>
 /// </remarks>
 internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
@@ -94,8 +105,21 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
     /// <summary>How long a finished run stays in the run table (the durable record answers after that).</summary>
     internal static readonly TimeSpan Retention = TimeSpan.FromHours(1);
 
+    /// <summary>Task 032c: a Binding run's own record write failed; logged, and the run carries on (FR-13).</summary>
+    internal const string RunRecordWriteFailedOutcome = "playbook_run_persist_failed";
+
+    /// <summary>Task 032c: the bound on one run-record write of a Binding run (its own token: the run's may be the cancelled one).</summary>
+    internal static readonly TimeSpan RunRecordWriteBudget = TimeSpan.FromSeconds(15);
+
     private readonly ConcurrentDictionary<Guid, DetachedRun> _runs = new();
     private readonly Dictionary<string, int> _pendingStarts = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Task 032c: Binding starts in flight, per caller and subject (guarded by <see cref="_pendingGate"/>). A second start of the same
+    /// subject by the same caller waits for the first one's run id instead of starting its own.
+    /// </summary>
+    private readonly Dictionary<(Guid Caller, SubjectKey Subject), TaskCompletionSource<Guid?>> _pendingSubjects = new();
+
     private readonly Lock _pendingGate = new();
     private readonly IServiceScopeFactory _scopes;
     private readonly IHostApplicationLifetime _lifetime;
@@ -350,6 +374,369 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
     }
 
     /// <inheritdoc />
+    public async Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
+        HttpContext http,
+        string bindingConsumerType,
+        string bindingConsumerCode,
+        string hostEntity,
+        Guid recordId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentException.ThrowIfNullOrWhiteSpace(bindingConsumerType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(bindingConsumerCode);
+        Prune();
+
+        var callerOid = CallerResolution.ResolveObjectId(http.User);
+        if (callerOid is null || CallerResolution.ResolveObjectIdGuid(http.User) is not { } callerKey)
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.UserContextRequired);
+        }
+
+        // AI off: the null engine stands for the whole AI surface; no Binding run can start (as StartReservedAsync answers it).
+        var services = http.RequestServices;
+        if (services?.GetService<IPlaybookOrchestrationService>() is null or NullPlaybookOrchestrationService
+            || services.GetService<IConsumerRoutingService>() is not { } routing
+            || services.GetService<ICodedWorkflowRegistry>() is not { } workflows
+            || services.GetService<IOutputRouter>() is null)
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Unavailable, null);
+        }
+
+        // Condition 6 (row 1b): authorized first, inside the request. The Binding must be an enabled coded composite whose output is saved
+        // onto the record (work product), with a registered workflow; the caller must hold Read AND Write on that record.
+        var binding = await routing
+            .ResolveBindingAsync(bindingConsumerType, bindingConsumerCode, context: null, environment: null, cancellationToken)
+            .ConfigureAwait(false);
+        if (binding is not { ActionKind: ActionKind.Coded, Disposition: BindingDisposition.WorkProduct, ActionId: not null }
+            || string.IsNullOrWhiteSpace(binding.WorkflowClass)
+            || workflows.GetWorkflow(binding.WorkflowClass) is null)
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.PlaybookUnavailable);
+        }
+
+        if (!await CallerCanReadAndWriteAsync(http, hostEntity, recordId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.RecordAccessDenied);
+        }
+
+        // In-flight dedupe and condition 5's per-caller cap, both under the one gate: a running run of this subject answers AlreadyRunning;
+        // a start of it still in flight is waited for (its run is in the table before its reservation is released); otherwise this start
+        // reserves the subject and a cap slot. Per caller and per instance, like the cap.
+        var subject = new SubjectKey(binding.BindingId, recordId);
+        var reservation = (callerKey, subject);
+        while (true)
+        {
+            Task<Guid?>? inFlight = null;
+            TaskCompletionSource<Guid?>? mine = null;
+            lock (_pendingGate)
+            {
+                if (FindRunning(callerOid, subject) is { } running)
+                {
+                    _logger.LogInformation("Detached playbook run not started - Outcome: {Outcome}, RunId: {RunId}, CorrelationId: {CorrelationId}",
+                        nameof(PlaybookRunStartOutcome.AlreadyRunning), running.RunId, http.TraceIdentifier);
+                    return new PlaybookRunStartResult(PlaybookRunStartOutcome.AlreadyRunning, null, running.Snapshot());
+                }
+
+                if (_pendingSubjects.TryGetValue(reservation, out var pending))
+                {
+                    inFlight = pending.Task;
+                }
+                else
+                {
+                    _pendingStarts.TryGetValue(callerOid, out var reserved);
+                    if (RunningCount(callerOid) + reserved >= PlaybookRunLimits.MaxConcurrentRunsPerCaller)
+                    {
+                        _logger.LogInformation("Detached playbook run not started - Outcome: {Outcome}, CorrelationId: {CorrelationId}", RunLimitReasonCode, http.TraceIdentifier);
+                        return new PlaybookRunStartResult(PlaybookRunStartOutcome.RunLimit, null, null);
+                    }
+
+                    _pendingStarts[callerOid] = reserved + 1;
+                    mine = new TaskCompletionSource<Guid?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _pendingSubjects[reservation] = mine;
+                }
+            }
+
+            if (mine is null)
+            {
+                // Never faults: the owner only ever sets a result. Then look again: its run (when it started) is in the table now.
+                await inFlight!.WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            Guid? startedRunId = null;
+            try
+            {
+                var result = await StartBindingReservedAsync(http, binding, hostEntity, recordId, subject, callerOid, cancellationToken)
+                    .ConfigureAwait(false);
+                startedRunId = result.Outcome == PlaybookRunStartOutcome.Started ? result.Run?.RunId : null;
+                return result;
+            }
+            finally
+            {
+                // Released before the waiters wake, so a waiter never finds this reservation again.
+                lock (_pendingGate)
+                {
+                    _pendingSubjects.Remove(reservation);
+                }
+
+                ReleaseStart(callerOid);
+                mine.TrySetResult(startedRunId);
+            }
+        }
+    }
+
+    private PlaybookRunStartResult NotStarted(HttpContext http, PlaybookRunStartOutcome outcome, PlaybookRunAuthorization? authorization)
+    {
+        _logger.LogInformation("Detached playbook run not started - Outcome: {Outcome}, ReasonCode: {ReasonCode}, CorrelationId: {CorrelationId}",
+            outcome, authorization?.ReasonCode, http.TraceIdentifier);
+        return new PlaybookRunStartResult(outcome, authorization, null);
+    }
+
+    /// <summary>
+    /// Task 032c: the caller's Read AND Write on the record, as Dataverse reports them for the caller (<see cref="CallerRecordAccessProbe"/>,
+    /// called, not edited). The record's table must be one the BFF authorizes records of (the one map,
+    /// <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/>); anything else is refused. An unanswered probe is
+    /// <see cref="AccessRights.None"/>: refused (fail closed).
+    /// </summary>
+    private static async Task<bool> CallerCanReadAndWriteAsync(HttpContext http, string hostEntity, Guid recordId, CancellationToken cancellationToken)
+    {
+        if (recordId == Guid.Empty
+            || !SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(hostEntity, out var entitySet)
+            || http.RequestServices?.GetService<CallerRecordAccessProbe>() is not { } probe)
+        {
+            return false;
+        }
+
+        const AccessRights required = AccessRights.Read | AccessRights.Write;
+        var rights = await probe
+            .GetCallerRightsAsync(TokenHelper.ExtractBearerTokenOrNull(http), entitySet, recordId, cancellationToken)
+            .ConfigureAwait(false);
+        return (rights & required) == required;
+    }
+
+    /// <summary>The caller's Binding run of <paramref name="subject"/> still running in this process's run table (call under the gate).</summary>
+    private DetachedRun? FindRunning(string callerOid, SubjectKey subject) =>
+        _runs.Values.FirstOrDefault(r => r.Phase == PlaybookRunPhase.Running
+                                         && r.Subject?.Key == subject
+                                         && PlaybookRunRecordStore.IsSameOid(r.StartedByOid, callerOid));
+
+    private async Task<PlaybookRunStartResult> StartBindingReservedAsync(
+        HttpContext http,
+        Binding binding,
+        string hostEntity,
+        Guid recordId,
+        SubjectKey subject,
+        string callerOid,
+        CancellationToken cancellationToken)
+    {
+        // Condition 1: capture what the run acts with while the request is alive (principal, bearer header, trace id, tenant).
+        var bearer = http.Request.Headers.Authorization.ToString();
+        var tenantId = TenantResolution.ResolveTenantId(http.User);
+        if (!bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(tenantId))
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.UserContextRequired);
+        }
+
+        // Condition 5: the delegated downstream tokens, obtained while the request is still authenticated.
+        if (!await PrewarmAsync(http, cancellationToken).ConfigureAwait(false))
+        {
+            return new PlaybookRunStartResult(PlaybookRunStartOutcome.AuthUnavailable, null, null);
+        }
+
+        // The caller's Dataverse user, for the run record's sprk_triggeredby (never a caller argument).
+        var probe = http.RequestServices?.GetService<CallerRecordAccessProbe>();
+        var systemUserId = probe is null
+            ? null
+            : await probe.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken).ConfigureAwait(false);
+        if (systemUserId is not { } runUserId || runUserId == Guid.Empty)
+        {
+            return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.RunUserUnresolved);
+        }
+
+        // The run is in the table before this start's reservation is released (the dedupe and the cap both rely on it).
+        var run = new DetachedRun(
+            Guid.NewGuid(), Guid.Empty, callerOid, _time.GetUtcNow(), analysisId: null, documentIds: [], new RunSubject(subject, hostEntity));
+        _runs[run.RunId] = run;
+
+        var launch = new Launch(null, http.User, bearer, http.TraceIdentifier, callerOid, _time, _lifetime.ApplicationStopping);
+        var target = new BindingTarget(binding, hostEntity, recordId, runUserId, tenantId);
+
+        // Condition 4: no ExecutionContext flow, so the detached flow's accessor write never touches this request's holder.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(() => RunBindingDetachedAsync(launch, run, target));
+        }
+
+        _logger.LogInformation("Detached playbook run started - Outcome: {Outcome}, RunId: {RunId}, BindingId: {BindingId}, CorrelationId: {CorrelationId}",
+            nameof(PlaybookRunStartOutcome.Started), run.RunId, binding.BindingId, http.TraceIdentifier);
+        return new PlaybookRunStartResult(PlaybookRunStartOutcome.Started, null, run.Snapshot());
+    }
+
+    /// <summary>
+    /// Task 032c, the detached body of a Binding run (row 1b): a new scope, THE detached context (<see cref="Detach"/>), the Binding's coded
+    /// workflow with the record as its server-set host record, then the output router into an in-memory run session whose host is the
+    /// record, so the work-product persister saves the envelope onto the record as the caller. The run record is written at the start and
+    /// at the end (coded, the Binding and its Action, regarding the record). Never throws.
+    /// </summary>
+    private async Task RunBindingDetachedAsync(Launch launch, DetachedRun run, BindingTarget target)
+    {
+        var token = launch.Token;
+        var started = _time.GetTimestamp();
+        await using var scope = _scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        try
+        {
+            await WriteBindingRunRecordAsync(services, run, target, launch, PlaybookRunState.Running, completedAt: null, errorCode: null)
+                .ConfigureAwait(false);
+
+            var detached = Detach(services, launch);
+
+            // Inside the suppressed flow: this sets a holder that belongs to the detached flow alone (condition 4).
+            var accessor = services.GetService<IHttpContextAccessor>();
+            if (accessor is not null)
+            {
+                accessor.HttpContext = detached;
+            }
+
+            try
+            {
+                var workflowClass = target.Binding.WorkflowClass!;
+                var workflow = services.GetRequiredService<ICodedWorkflowRegistry>().GetWorkflow(workflowClass)
+                    ?? throw new InvalidOperationException("The Binding's coded workflow is not registered.");
+                var router = services.GetRequiredService<IOutputRouter>();
+
+                // The run session: in memory, the caller's tenant, the record as its host; it exists only so the router's ledger and the
+                // work-product leg have the host record. No owner oid: the router's ledger copy is never listed or resumable (#863).
+                var host = new ChatHostContext(target.HostEntity, target.RecordId.ToString("D"));
+                var opened = _time.GetUtcNow();
+                var session = new ChatSession(Guid.NewGuid().ToString("N"), target.TenantId, null, null, opened, opened, [], HostContext: host);
+
+                // The Console's coded leg (SessionDispatchOrchestrator): the same context shape, the host record from the server-held host.
+                var result = await workflow
+                    .ExecuteAsync(
+                        new CodedWorkflowContext
+                        {
+                            ArgumentsJson = "{}",
+                            UserId = null,
+                            HostRecord = SessionDispatchOrchestrator.ToCodedHostRecord(host),
+                        },
+                        token)
+                    .ConfigureAwait(false);
+                var output = SessionDispatchOrchestrator.SerializeWorkflowResult(result, workflowClass);
+
+                string? saveFailure = null;
+                try
+                {
+                    await router.RouteAsync(session, target.Binding, output, sourceRefs: null, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && !IsAuthenticationFailure(ex))
+                {
+                    // The output was produced but not saved onto the record: the run completed, and says so (Unsaved on read).
+                    saveFailure = PlaybookRunReasonCodes.SaveFailed;
+                    _logger.LogWarning("Detached playbook run did not save its output - Outcome: {Outcome}, RunId: {RunId}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
+                        PlaybookRunReasonCodes.SaveFailed, run.RunId, ex.GetType().Name, launch.CorrelationId);
+                }
+
+                services.GetService<Sprk.Bff.Api.Telemetry.AiTelemetry>()?.RecordCapabilityInvocation(
+                    target.TenantId,
+                    userId: null,
+                    entryPath: Sprk.Bff.Api.Telemetry.AiMeteringContext.EntryPathCoded,
+                    capability: target.Binding.Ucid ?? target.Binding.ConsumerType,
+                    outcome: saveFailure is null ? "success" : "failed");
+
+                run.EndBinding(PlaybookRunPhase.Completed, saveFailure, _time.GetUtcNow());
+            }
+            finally
+            {
+                if (accessor is not null)
+                {
+                    accessor.HttpContext = null;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            var (phase, reason) = launch.CancellationReason();
+            run.EndBinding(phase, reason, _time.GetUtcNow());
+        }
+        catch (Exception ex) when (IsAuthenticationFailure(ex))
+        {
+            // Fail closed: the run ends here. Nothing is retried, and never as the app.
+            run.EndBinding(PlaybookRunPhase.Failed, AuthExpiredReasonCode, _time.GetUtcNow());
+            _logger.LogWarning("Detached playbook run ended - Outcome: {Outcome}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
+                AuthExpiredReasonCode, ex.GetType().Name, launch.CorrelationId);
+        }
+        catch (Exception ex)
+        {
+            run.EndBinding(PlaybookRunPhase.Failed, FailedReasonCode, _time.GetUtcNow());
+            _logger.LogWarning("Detached playbook run ended - Outcome: {Outcome}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
+                FailedReasonCode, ex.GetType().Name, launch.CorrelationId);
+        }
+        finally
+        {
+            // Condition 7: the run's end is on its record; the cap and a shutdown are recorded cancelled.
+            var view = run.Snapshot();
+            var recorded = view.Phase switch
+            {
+                PlaybookRunPhase.Completed => PlaybookRunState.Completed,
+                PlaybookRunPhase.Failed when view.ReasonCode is TimeLimitReasonCode => PlaybookRunState.Cancelled,
+                PlaybookRunPhase.Failed => PlaybookRunState.Failed,
+                _ => PlaybookRunState.Cancelled,
+            };
+            await WriteBindingRunRecordAsync(services, run, target, launch, recorded, view.CompletedAt ?? _time.GetUtcNow(), view.ReasonCode)
+                .ConfigureAwait(false);
+
+            _logger.LogInformation("Detached playbook run finished - Outcome: {Outcome}, ReasonCode: {ReasonCode}, ElapsedMs: {ElapsedMs}, CorrelationId: {CorrelationId}",
+                view.Phase.ToString(), view.ReasonCode, (long)_time.GetElapsedTime(started).TotalMilliseconds, launch.CorrelationId);
+            launch.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Task 032c: writes a Binding run's record (<see cref="PlaybookRunKind.Coded"/>, the Binding and its Action, regarding the record, the
+    /// caller's Dataverse user). Bounded by its own token (the run's may be the cancelled one); never throws: a failed write is logged with
+    /// the error type only and the run carries on.
+    /// </summary>
+    private async Task WriteBindingRunRecordAsync(
+        IServiceProvider services,
+        DetachedRun run,
+        BindingTarget target,
+        Launch launch,
+        PlaybookRunState state,
+        DateTimeOffset? completedAt,
+        string? errorCode)
+    {
+        try
+        {
+            var store = services.GetService<PlaybookRunRecordStore>()
+                ?? throw new InvalidOperationException("The run record store is not registered.");
+            using var bound = new CancellationTokenSource(RunRecordWriteBudget, _time);
+            await store.WriteRunAsync(
+                new PlaybookRunRecord
+                {
+                    RunId = run.RunId,
+                    Kind = PlaybookRunKind.Coded,
+                    State = state,
+                    StartedAt = run.StartedAt,
+                    CompletedAt = completedAt,
+                    ErrorCode = errorCode,
+                    TriggeredBy = target.SystemUserId,
+                    CorrelationId = launch.CorrelationId,
+                    Regarding = new PlaybookRunRegarding(target.HostEntity, target.RecordId),
+                    ActionId = target.Binding.ActionId,
+                    BindingId = target.Binding.BindingId,
+                },
+                bound.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Detached playbook run record not written - Outcome: {Outcome}, RunId: {RunId}, ErrorType: {ErrorType}, CorrelationId: {CorrelationId}",
+                RunRecordWriteFailedOutcome, run.RunId, ex.GetType().Name, launch.CorrelationId);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -374,7 +761,15 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         }
 
         var status = await engine.GetRunStatusAsync(runId, cancellationToken).ConfigureAwait(false);
-        if (status is null || !PlaybookRunRecordStore.IsSameOid(status.StartedByOid, callerOid))
+        if (status is null)
+        {
+            // Task 032c: not an engine run the engine knows; a coded Binding run that left the run table answers from its own record.
+            return await ReadStoredCodedRunAsync(http, runId, callerOid, cancellationToken).ConfigureAwait(false) is { } coded
+                ? ViewOf(coded)
+                : null;
+        }
+
+        if (!PlaybookRunRecordStore.IsSameOid(status.StartedByOid, callerOid))
         {
             return null;
         }
@@ -416,6 +811,14 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         PlaybookRunLink? link;
         if (_runs.TryGetValue(runId, out var live) && PlaybookRunRecordStore.IsSameOid(live.StartedByOid, callerOid))
         {
+            // Task 032c: a Binding run's results are its record's saved value.
+            if (live.Subject is { } subject)
+            {
+                return await PlaybookRunResultsReader
+                    .ReadRecordSubjectAsync(http, run, subject.Key.BindingId, subject.Key.RecordId, this, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             link = new PlaybookRunLink(
                 live.AnalysisId is { } analysisId ? new PlaybookRunRegarding(PlaybookRunRecordStore.AnalysisEntity, analysisId) : null,
                 live.DocumentIds);
@@ -424,12 +827,40 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         {
             var store = http.RequestServices?.GetService<PlaybookRunRecordStore>();
             link = store is null ? null : await store.GetOwnedRunLinkAsync(runId, callerOid, cancellationToken).ConfigureAwait(false);
+            if (link is null
+                && await ReadStoredCodedRunAsync(http, runId, callerOid, cancellationToken).ConfigureAwait(false) is { Regarding: { } regarding } coded)
+            {
+                return await PlaybookRunResultsReader
+                    .ReadRecordSubjectAsync(http, run, coded.BindingId, regarding.RecordId, this, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
 
         return link is null
             ? null
             : await PlaybookRunResultsReader.ReadAsync(http, run, link, this, _logger, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Task 032c: the caller's own coded Binding run from its durable record (owner-checked by the store), or <c>null</c>.</summary>
+    private static async Task<StoredCodedRun?> ReadStoredCodedRunAsync(HttpContext http, Guid runId, string callerOid, CancellationToken cancellationToken) =>
+        http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
+            ? await store.GetOwnedCodedRunAsync(runId, callerOid, cancellationToken).ConfigureAwait(false)
+            : null;
+
+    /// <summary>Task 032c: a stored coded Binding run as a view: one step (its coded Action), no playbook.</summary>
+    private static PlaybookRunView ViewOf(StoredCodedRun coded) =>
+        new(
+            coded.RunId,
+            Guid.Empty,
+            PhaseOf(coded.State),
+            coded.State == PlaybookRunState.Completed ? 100 : null,
+            coded.State == PlaybookRunState.Completed ? 1 : 0,
+            coded.State == PlaybookRunState.Failed ? 1 : 0,
+            SkippedNodes: 0,
+            coded.ErrorCode,
+            coded.StartedAt,
+            coded.CompletedAt,
+            FromDurableRecord: true);
 
     /// <inheritdoc />
     public string? RunConsoleLink(HttpContext http, Guid? documentId) =>
@@ -491,16 +922,8 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
-
-            // The only detached HttpContext in production code besides the ratchet baseline (condition 2).
-            var detached = new DefaultHttpContext
-            {
-                RequestServices = scope.ServiceProvider,
-                User = launch.User,
-                TraceIdentifier = launch.CorrelationId,
-                RequestAborted = token,
-            };
-            detached.Request.Headers.Authorization = launch.Bearer;
+            var request = launch.Request!;
+            var detached = Detach(scope.ServiceProvider, launch);
 
             // Inside the suppressed flow: this sets a holder that belongs to the detached flow alone (condition 4).
             var accessor = scope.ServiceProvider.GetService<IHttpContextAccessor>();
@@ -513,13 +936,13 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             {
                 // Task 037a: this scope's run records are regarding the analysis the start created (037-decisions §4: the analysis wins
                 // over a record parameter). The store is scoped, so the link stays with this run.
-                if (launch.Request.AnalysisId is { } analysisId)
+                if (request.AnalysisId is { } analysisId)
                 {
                     scope.ServiceProvider.GetService<PlaybookRunRecordStore>()?.LinkRunsToAnalysis(analysisId);
                 }
 
                 var engine = scope.ServiceProvider.GetRequiredService<IPlaybookOrchestrationService>();
-                await foreach (var evt in engine.ExecuteAsync(launch.Request, detached, token).ConfigureAwait(false))
+                await foreach (var evt in engine.ExecuteAsync(request, detached, token).ConfigureAwait(false))
                 {
                     run ??= Register(evt, launch);
                     run.Apply(evt, _time.GetUtcNow());
@@ -581,9 +1004,27 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
     private DetachedRun Register(PlaybookStreamEvent first, Launch launch)
     {
         var run = new DetachedRun(
-            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request.AnalysisId, launch.Request.DocumentIds);
+            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request!.AnalysisId, launch.Request.DocumentIds);
         _runs[run.RunId] = run;
         return run;
+    }
+
+    /// <summary>
+    /// THE detached <see cref="HttpContext"/> (condition 2): the only one production code builds outside the ratchet baseline, for both
+    /// rows. A new scope's services, the caller's principal, the caller's bearer header (memory only, condition 3), the start's trace id,
+    /// and the run's own token (never the request's).
+    /// </summary>
+    private static DefaultHttpContext Detach(IServiceProvider services, Launch launch)
+    {
+        var detached = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = launch.User,
+            TraceIdentifier = launch.CorrelationId,
+            RequestAborted = launch.Token,
+        };
+        detached.Request.Headers.Authorization = launch.Bearer;
+        return detached;
     }
 
     /// <summary>Drops finished runs older than <see cref="Retention"/> (and any entry older than the cap plus that), lazily, on use.</summary>
@@ -621,6 +1062,18 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         return false;
     }
 
+    /// <summary>Task 032c: the in-flight dedupe key of a Binding run: the Binding row and the record (per caller, per instance).</summary>
+    internal readonly record struct SubjectKey(Guid BindingId, Guid RecordId);
+
+    /// <summary>Task 032c: a Binding run's subject: its key and the record's table (logical name).</summary>
+    internal sealed record RunSubject(SubjectKey Key, string HostEntity);
+
+    /// <summary>
+    /// Task 032c: what a Binding run acts with, fixed inside the request at its start: the exact Binding row authorized, the record, the
+    /// caller's Dataverse user (the run record's <c>sprk_triggeredby</c>) and the caller's tenant (the run session's).
+    /// </summary>
+    private sealed record BindingTarget(Binding Binding, string HostEntity, Guid RecordId, Guid SystemUserId, string TenantId);
+
     /// <summary>What one start hands its detached flow, and the three ways the run can be stopped.</summary>
     private sealed class Launch : IDisposable
     {
@@ -630,7 +1083,7 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         private readonly CancellationTokenSource _linked;
 
         public Launch(
-            PlaybookRunRequest request,
+            PlaybookRunRequest? request,
             ClaimsPrincipal user,
             string bearer,
             string correlationId,
@@ -648,7 +1101,8 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             _linked = CancellationTokenSource.CreateLinkedTokenSource(_abandon.Token, _cap.Token, stopping);
         }
 
-        public PlaybookRunRequest Request { get; }
+        /// <summary>The engine run's request (row 1a); <c>null</c> for a Binding run (row 1b), whose target travels with the run itself.</summary>
+        public PlaybookRunRequest? Request { get; }
 
         public ClaimsPrincipal User { get; }
 
@@ -702,7 +1156,8 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
         private int _skipped;
         private DateTimeOffset? _completedAt;
 
-        public DetachedRun(Guid runId, Guid playbookId, string startedByOid, DateTimeOffset startedAt, Guid? analysisId, Guid[] documentIds)
+        public DetachedRun(
+            Guid runId, Guid playbookId, string startedByOid, DateTimeOffset startedAt, Guid? analysisId, Guid[] documentIds, RunSubject? subject = null)
         {
             RunId = runId;
             PlaybookId = playbookId;
@@ -710,7 +1165,11 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
             StartedAt = startedAt;
             AnalysisId = analysisId;
             DocumentIds = documentIds;
+            Subject = subject;
         }
+
+        /// <summary>Task 032c: a Binding run's subject (its Binding and record), the in-flight dedupe key; <c>null</c> for an engine run.</summary>
+        public RunSubject? Subject { get; }
 
         /// <summary>Task 037b: the analysis the start created for this run (server-set, never a caller argument).</summary>
         public Guid? AnalysisId { get; }
@@ -775,6 +1234,26 @@ internal sealed class DetachedPlaybookRunner : IPlaybookRunAi
                 {
                     Finish(phase, reason, now);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Task 032c: ends a Binding run that is still running, counted as its one step (the coded Action): completed or failed. A cancelled
+        /// run counts neither.
+        /// </summary>
+        public void EndBinding(PlaybookRunPhase phase, string? reason, DateTimeOffset now)
+        {
+            lock (_gate)
+            {
+                if (Phase != PlaybookRunPhase.Running)
+                {
+                    return;
+                }
+
+                _nodeCount = 1;
+                _completed = phase == PlaybookRunPhase.Completed ? 1 : 0;
+                _failed = phase == PlaybookRunPhase.Failed ? 1 : 0;
+                Finish(phase, reason, now);
             }
         }
 

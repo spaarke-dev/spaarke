@@ -463,6 +463,10 @@ public sealed class PlaybookRunToolsContractTests
             HttpContext http, Guid playbookId, Guid[] documentIds, IReadOnlyDictionary<string, string>? parameters, string? userContext, CancellationToken cancellationToken) =>
             inner.StartAsCallerAsync(http, playbookId, documentIds, parameters, userContext, cancellationToken);
 
+        public Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
+            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, CancellationToken cancellationToken) =>
+            inner.StartBindingRunAsCallerAsync(http, bindingConsumerType, bindingConsumerCode, hostEntity, recordId, cancellationToken);
+
         public Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
             inner.ReadAsCallerAsync(http, runId, cancellationToken);
 

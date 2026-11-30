@@ -82,6 +82,13 @@ public static class PlaybookRunReasonCodes
 
     /// <summary>A durable record still Running long after the cap: the run was lost to a restart or a scale-in.</summary>
     public const string Interrupted = "playbook.run-interrupted";
+
+    /// <summary>
+    /// Task 032c: a Binding run (<see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/>) produced its output, but saving it onto its record
+    /// failed (the work-product write was refused or faulted). The run is Completed with this code; its results read
+    /// <see cref="PlaybookRunResultsState.Unsaved"/>.
+    /// </summary>
+    public const string SaveFailed = "playbook.run-save-failed";
 }
 
 /// <summary>Where a playbook run is.</summary>
@@ -153,6 +160,13 @@ public enum PlaybookRunStartOutcome
     /// <see cref="PlaybookRunStartResult.Analysis"/> carries the create's outcome, status and <c>reasonCode</c>. Nothing ran.
     /// </summary>
     AnalysisRefused,
+
+    /// <summary>
+    /// Task 032c: <see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/> found a run of the same Binding on the same record, started by
+    /// the same caller, still running in this process (or a start of it in flight that then started); <see cref="PlaybookRunStartResult.Run"/>
+    /// is that run, and nothing new was started. Per caller and per BFF instance, like the run cap.
+    /// </summary>
+    AlreadyRunning,
 }
 
 /// <summary>The answer to a start.</summary>
@@ -266,7 +280,47 @@ public interface IPlaybookRunAi
         string? userContext,
         CancellationToken cancellationToken);
 
-    /// <summary>The caller's run <paramref name="runId"/>, or <c>null</c> when it is unknown or another caller's.</summary>
+    /// <summary>
+    /// Task 032c (ADR-052 amendment row 1b): authorizes and starts a detached caller run of a Binding's composite capability (a coded
+    /// workflow, the ADR-039 2026-11-25 shape) on ONE record, for the caller of <paramref name="http"/>. Today: the matter-summary Binding,
+    /// started by <c>spaarke_get_matter_summary</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Authorized first, inside the request.</b> The Binding (<paramref name="bindingConsumerType"/> +
+    /// <paramref name="bindingConsumerCode"/>) must resolve, enabled, to a coded Action with a registered workflow and the work-product
+    /// disposition (its output is saved onto the record); otherwise <see cref="PlaybookRunStartOutcome.Refused"/> with
+    /// <see cref="PlaybookRunAuthorization.PlaybookUnavailable"/>. The caller must hold Read AND Write on the record, as Dataverse reports
+    /// it for the caller (<c>CallerRecordAccessProbe.GetCallerRightsAsync</c>); otherwise Refused with
+    /// <see cref="PlaybookRunAuthorization.RecordAccessDenied"/>. A caller whose Dataverse user cannot be resolved is Refused with
+    /// <see cref="PlaybookRunAuthorization.RunUserUnresolved"/>. The same pre-warm, per-caller cap, 50-minute cap, run table and logging as
+    /// <see cref="StartAsCallerAsync"/>; AI off is <see cref="PlaybookRunStartOutcome.Unavailable"/>.</para>
+    /// <para><b>The run.</b> It runs the Binding's coded Action through the coded-workflow registry with the record as the server-set host
+    /// record, then routes the output through the output router into an in-memory run session whose host is the record, so the
+    /// work-product persister saves the envelope onto the record AS THE CALLER. It is recorded on the run record as a coded run (the Binding
+    /// and its Action) regarding the record.</para>
+    /// <para><b>In-flight dedupe.</b> A second start for the same caller, Binding and record while a run of it is running in this process,
+    /// or while a start of it is still in flight, answers <see cref="PlaybookRunStartOutcome.AlreadyRunning"/> with that run: two
+    /// concurrent starts give one run. The key is per caller (Entra object id) and per BFF instance, like the run cap: another caller gets
+    /// its own run, and a start on another instance is not seen.</para>
+    /// </remarks>
+    /// <param name="http">The caller's own request context (its principal and bearer token are what the run acts with).</param>
+    /// <param name="bindingConsumerType">The Binding's consumer type (<c>sprk_consumertype</c>).</param>
+    /// <param name="bindingConsumerCode">The Binding's consumer code (<c>sprk_consumercode</c>).</param>
+    /// <param name="hostEntity">The record's table logical name (for example <c>sprk_matter</c>).</param>
+    /// <param name="recordId">The record the run acts on and saves to.</param>
+    /// <param name="cancellationToken">The caller's token (the start, not the run).</param>
+    Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
+        HttpContext http,
+        string bindingConsumerType,
+        string bindingConsumerCode,
+        string hostEntity,
+        Guid recordId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The caller's run <paramref name="runId"/>, or <c>null</c> when it is unknown or another caller's. Task 032c: a coded Binding run no
+    /// longer in this process's table is read from its durable run record (the same owner rule).
+    /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -276,9 +330,15 @@ public interface IPlaybookRunAi
     /// the analysis row is refused, or, for a run with no analysis, when the caller cannot read the run's first document.
     /// </summary>
     /// <remarks>
-    /// The analysis id comes only from the run record's regarding columns (<c>sprk_regardingentitytype = sprk_analysis</c>), which the
+    /// <para>The analysis id comes only from the run record's regarding columns (<c>sprk_regardingentitytype = sprk_analysis</c>), which the
     /// server wrote at the Copilot start (task 037a); no caller argument names it. A fault that is not a refusal throws: the host answers
-    /// "could not read", never the not-found.
+    /// "could not read", never the not-found.</para>
+    /// <para>Task 032c, a Binding run (<see cref="StartBindingRunAsCallerAsync"/>): its subject is its record (the run table, else the run
+    /// record's Binding and regarding columns). The record's work-product value is read AS THE CALLER
+    /// (<see cref="IInsightsAi.ReadRecordTopicAsCallerAsync"/>, the Binding's topic); a record the caller cannot read is the uniform
+    /// not-found. The results are <see cref="PlaybookRunResultsState.Available"/> when the value's <c>generatedAt</c> is at or after the
+    /// run's start, and <see cref="PlaybookRunResultsState.Unsaved"/> when the run completed and the value is older (its save failed).
+    /// <see cref="PlaybookRunResults.WorkingDocument"/> is then the value's TL;DR and summary as Markdown.</para>
     /// </remarks>
     Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
