@@ -143,7 +143,7 @@ Owner's words verbatim, then what each one means here.
 | 7 | Consumer tsc via a draft PR | "ok" | Go: open a draft PR that runs consumer tsc for DailyBriefing and LegalWorkspace. |
 | 8 | REST changes (#3205, #3208, #3215, D-027-2, 024 499) | "ok" | Accepted as made or proposed. |
 | 9 | D-023-preview | "what is advantage to allowing preview link to be shown? if low risk and it is a user advantage then include it--but if minimal feature value then omit" | The owner set the rule. The main session's assessment: little user value in Copilot (the browser link already opens the document in the web viewer), and a real risk (an app-only link that works without sign-in until it expires, written into the chat transcript). So **omit** (D-023-preview stands, owner-confirmed by rule). |
-| 10 | NFR-05: does an oid in a log count as a "claim"? | "not sure exactly what this means or the implications--what does this impact?" | Explanation sent. Open until the owner answers. |
+| 10 | NFR-05: does an oid in a log count as a "claim"? | "not sure exactly what this means or the implications--what does this impact?" | Answered 2026-11-30: "Allow oid/tid" (D-NFR05-oid). |
 | 11 | uac-r2: the document list checks Read on the matter only (023 D1) | "yes that's sufficient" | Accepted. |
 | 12 | Stray python.exe processes | "yes stop--AND IMPORTANT we need some way to check this and not allow this to happen; it uses up a lot of resources and slows up other work processing--what is the fix?" | Stop them. Propose a mechanised prevention (root CLAUDE.md enforcement ladder). |
 | 13 | Cowork review skill pairing (for accelerator-r1) | "ok BUT ensure it is happening or has been communicated so not lost" | Send it to acclerator-r1 and file a tracked issue. |
@@ -221,3 +221,10 @@ Owner's words verbatim, then what each one means here.
 - **Question:** decisions table row 10 above: does an `oid` in a log count as a "claim" under NFR-05?
 - **Owner answer:** "Allow oid/tid (Recommended)".
 - **Decision:** NFR-05 is narrowed. No tokens, names, emails, UPNs, roles or other claim values in logs; the caller's `oid` and `tid` are allowed as opaque audit ids (`AuditEnrichmentMiddleware` already stamps them). spec.md NFR-05 and the project CLAUDE.md §2 now say so.
+
+## D-032-adr052 (2026-11-30): matter summary generates itself as a detached caller run (ADR-052 row 1b)
+- **Owner answers:** on 032: "build this so it aligns with the best product solution". On the ADR-052 question, after a plain-language explanation of A (background run) and B (in-call, 25 s): "Yes option A". This is the owner's security sign-off for the row.
+- **Decision:** the design is notes/032-design.md. The matter-summary Binding becomes the single producer, a coded composite capability (`SUM-MATTER@v1` / `MatterSummaryWorkflow`). Copilot starts it as a detached caller run through the 030 helper, and the card renders the persisted envelope.
+- **ADR-052:** a Path B amendment. Condition 1 gets a rows table: 1a, a JPS engine run (2026-11-26); 1b, a Binding's composite capability on one record the caller may read and write (2026-11-30). Same helper, conditions, caps and ArchTests. Edited in `docs/adr/ADR-052-workload-placement.md` (condition 1, §3 B1, §5 MUST NOT, compliance) and `.claude/adr/ADR-052-workload-placement.md`. It merges with the 032 code.
+- **spec.md:** FR-10 rewritten; decision rows and assumption updated; ADR Tensions gains a second Path B.
+- **Still needs the owner's go at deploy:** the Dataverse rows (two new Actions, the Binding retarget), via `scripts/dataverse/Set-MatterSummaryCapability.ps1`; and the MatterHeader/RecordHeader PCF deploy.

@@ -1,37 +1,43 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="032" project="spaarkeai-mcp-bff-api-r2">
   <metadata>
-    <title>Tool: spaarke_get_matter_summary (cached, else start a run)</title>
+    <title>Tool: spaarke_get_matter_summary (cached, else generate as a detached caller run of the matter-summary Binding)</title>
     <phase>2 Long-running work, AI, widgets, task writes</phase>
     <gate>r1 gate RELEASED 2026-11-25 (joint mcp-r1/mcp-r2 determination under the owner's delegation; see notes/decisions.md D-r1-gate). Before starting, merge origin/master into this branch (merge, never rebase). Do not edit r1's ISS-010 files (DecisionCommitService, Actions/DecisionActionExecutors, RecordCreationService, CallerWriteAuthorization, CallerRecordAccessProbe, CallerMetadataReadMemo, AssignTaskNotifier, the email-bell job handler) or the Decision wizard heading files (DecisionWizard/steps/FoundStep.tsx, Worklist/IssueLine.tsx, composeIssueLine.ts) without messaging mcp-r1 first.</gate>
     <status>not-started</status>
+    <redesign>2026-11-30: rewritten from the escalation (notes/032-decisions.md) to the owner-chosen design notes/032-design.md (owner: "build this so it aligns with the best product solution"; ADR-052 row 1b approved "Yes option A", D-032-adr052). Four parts a-d.</redesign>
     <rigor>FULL</rigor>
-    <rigor-reason>New BFF surface that may start an AI run; second user of the long-running pattern</rigor-reason>
-    <model-tier>sonnet</model-tier>
-    <model-tier-reason>Composes existing pieces (012's topic and column, TopicRegistryTtlLookup, 030's run start/status) with an explicit escalation if they do not fit</model-tier-reason>
+    <rigor-reason>New BFF surface; extends the detached caller-run helper (ADR-052 row 1b, token handling): two opus adversarial passes</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Extends the security-sensitive detached-run helper and adds a coded workflow plus a cross-surface producer change</model-tier-reason>
     <effort>high</effort>
     <parallel-group>I</parallel-group>
     <parallel-safe>true</parallel-safe>
     <parallel-reason>Owns Api/Mcp/LegalOperations/MatterSummary/** and its ledger partial; runs after 030 (reuses its run path)</parallel-reason>
     <deps>012, 020, 030</deps>
-    <tags>bff-api, api, ai, integration-test</tags>
-    <estimated-effort>4-5 hours</estimated-effort>
+    <tags>bff-api, api, ai, integration-test, security, pcf</tags>
+    <estimated-effort>2-3 days (four parts)</estimated-effort>
   </metadata>
 
-  <prompt>Add the read-only-first MCP tool spaarke_get_matter_summary: read the matter-summary topic result for a matter as the caller (the sprk_matter column task 012 added, with its date) and, if it is fresh under the sprk_aitopicregistry TTL (TopicRegistryTtlLookup), return it; if missing or expired, start a matter-summary run through the same run path task 030 uses and return McpLongRunning.Started, so spaarke_get_playbook_run returns the fresh summary. No new summary store.</prompt>
+  <prompt>Build notes/032-design.md in four parts. 032a: the read half (IInsightsAi.ReadRecordTopicAsCallerAsync + GetMatterSummaryTool; the start branch answers not-generated until 032c). 032b: the coded capability MatterSummaryWorkflow (ICodedWorkflow) + CodedWorkflowContext.HostRecord set by SessionDispatchOrchestrator's coded leg. 032c: IPlaybookRunAi.StartBindingRunAsCallerAsync through the existing detached-run helper (ADR-052 row 1b), per-caller (binding, record) in-flight dedupe with AlreadyRunning, PlaybookRunRecordStore Kind=Coded regarding the matter, the record-subject branch in the results reader, and the tool's start branch. 032d: the envelope-parse helper in Spaarke.UI.Components used by MatterHeader and RecordHeader, plus the Dataverse rows script (SUM-MATTER, SUM-MATTER-NARRATE, Binding retarget; written, run only on the owner's go) and the seed JSON edit.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Insights topic registry, work-product persistence and MCP tool handlers.</role>
-  <goal>A cached summary returns in ≤ 3 s and matches the matter form's insight card; an expired one starts exactly one run and the status tool returns the fresh summary; a caller who cannot read the matter gets a uniform not-found.</goal>
+  <goal>In Copilot a fresh matter summary returns in 3 s or less and is the value the matter card shows (the card renders the envelope's text); a missing or expired one starts exactly one detached caller run of the matter-summary Binding and the status tool returns the fresh summary; a second ask attaches; one producer for Console chat and Copilot; unreadable and missing matters get the same not-found.</goal>
 
   <context>
-    <background>Spec FR-10, FR-14; owner: complete the matter-summary topic (task 012: new sprk_matter column + registry row; WorkProductRecordPersister writes it). Services/Ai/Insights/TopicRegistryTtlLookup.cs (TryGetTtlForPlaybookIdAsync :124, ...ByName :170); InsightsPlaybookExecutionCache.GetOrExecuteAsync (:130) runs synchronously, so it cannot be the start path under the 30 s rule. Run start/status: task 030 (PlaybookOrchestrationService + durable record).</background>
+    <background>Spec FR-10 (amended 2026-11-30), FR-14; ADR-052 amendment row 1b; ADR-039 2026-11-25 (no new node graphs: the summary is a coded composite capability). The full design, file:line evidence and per-part acceptance are in notes/032-design.md; read it first. Precedents: DailyBriefingCompositeService (in-memory run session + OutputRouter.RouteAsync), WorkProductRecordPersister (envelope into sprk_recordsummary as the caller), DetachedPlaybookRunner (030/037 helper, run table, caps), GetMatterFinanceTool (uniform not-found).</background>
     <relevant-files>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r2/notes/032-design.md (the design; per-part files and acceptance)</file>
       <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/MatterSummary/GetMatterSummaryTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/Workflows/MatterSummaryWorkflow.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IInsightsAi.cs (+ InsightsAi, NullInsightsAi)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/SessionDispatchOrchestrator.cs (coded leg passes HostRecord)</file>
       <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.MatterSummary.cs</file>
-      <file role="new">tests/integration/contract/Api/Mcp/MatterSummary/GetMatterSummaryToolTests.cs (fresh → cached result; expired/missing → Started; matter unreadable → not-found)</file>
-      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Insights/TopicRegistryTtlLookup.cs</file>
-      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/WorkProductRecordPersister.cs</file>
-      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Playbooks/RunPlaybookTool.cs (task 030)</file>
-      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r2/notes/012-matter-summary-topic.md (column name, playbook id, TTL)</file>
+      <file role="new">tests/integration/contract/Api/Mcp/MatterSummary/GetMatterSummaryToolTests.cs</file>
+      <file role="modify">src/client/pcf/MatterHeader/control/MatterHeaderView.tsx; the RecordHeader equivalent; a parse helper in src/client/shared/Spaarke.UI.Components</file>
+      <file role="new">scripts/dataverse/Set-MatterSummaryCapability.ps1 (rows; -WhatIf; run only on the owner's go)</file>
+      <file role="modify">infra/dataverse/sprk_playbookconsumer-rows.json</file>
     </relevant-files>
     <dependencies>
       <dependency task="012" status="pending">matter-summary column and registry row on dev</dependency>
@@ -43,7 +49,10 @@
   <constraints>
     <constraint source="project">r1 gate RELEASED 2026-11-25 (joint mcp-r1/mcp-r2 determination under the owner's delegation; see notes/decisions.md D-r1-gate). Before starting, merge origin/master into this branch (merge, never rebase). Do not edit r1's ISS-010 files (DecisionCommitService, Actions/DecisionActionExecutors, RecordCreationService, CallerWriteAuthorization, CallerRecordAccessProbe, CallerMetadataReadMemo, AssignTaskNotifier, the email-bell job handler) or the Decision wizard heading files (DecisionWizard/steps/FoundStep.tsx, Worklist/IssueLine.tsx, composeIssueLine.ts) without messaging mcp-r1 first.</constraint>
     <constraint source="ADR-028">Read the matter column as the caller (IDataverseUserClient, user OBO) so Dataverse enforces read access; unreadable and missing matters return the same not-found. No app-only read.</constraint>
-    <constraint source="project">No new store, table, cache or background worker (FR-10, ADR-052): freshness = column timestamp vs the registry TTL; the start path is 030's run start (with the matter as subject), so the persister writes the column on completion. If 030's path cannot target the matter-summary Binding, STOP and escalate.</constraint>
+    <constraint source="project">No new store, table, cache or background worker (FR-10, ADR-052). The detached run goes ONLY through the existing helper in DetachedPlaybookRunner under all seven ADR-052 conditions (row 1b); DetachedHttpContextGuardTests and the Authorization-header guard pass with NO new baseline entry. In-flight dedupe lives in the runner's existing in-memory table. Do not change StartAsCallerAsync or the REST execute route (frozen bytes).</constraint>
+    <constraint source="ADR-039">No engine edit and no new sprk_playbooknode graph. The capability is a coded workflow (ICodedWorkflow) plus a prompted Action, per the 2026-11-25 amendment.</constraint>
+    <constraint source="ADR-028 A10">The workflow and the start read and write only as the caller; the start requires Read and Write on the matter (CallerRecordAccessProbe.GetCallerRightsAsync is called, not edited: it is r1's file). Never app-only.</constraint>
+    <constraint source="project">Dataverse rows on dev change only on the owner's go: write the script with -WhatIf, do not run it.</constraint>
     <constraint source="project">readOnlyHint false (it can start a run), destructiveHint false, idempotentHint true; a second call while a run for the same matter is in flight returns that run's id, not a new run. Description says "AI summary of one matter"; not finance, not health.</constraint>
     <constraint source="ADR-015">Model-visible: summary text ≤ 2,000 chars and its generated date; no secured matter fields. Logs: tool name, latency, outcome (cached|started|not-found), correlation id.</constraint>
     <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification that cites .claude/constraints/bff-extensions.md (source: spec.md 'Placement &amp; New Components'), and the PR records the publish-size delta against a fresh master build per .claude/constraints/azure-deployment.md 'BFF Publish-Size Per-Task Verification Rule': +5 MB or more needs explicit justification, 55 MB total triggers architecture review, 60 MB is a hard stop. No new HIGH CVE (dotnet list package --vulnerable --include-transitive).</constraint>
@@ -75,21 +84,21 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Confirm the r1 gate and 012, 020, 030; read notes/012 and how the insight card reads the column.</step>
-    <step order="2">Write the tool (fresh → return; else start via 030's path; in-flight → same run id) and ledger row.</step>
+    <step order="1">Read notes/032-design.md. Split into parts a-d (a and b parallel; c after a and b; d parallel to all), each in its own isolated agent worktree.</step>
+    <step order="2">Implement each part with tests; the main session merges, runs two opus adversarial passes (security tag), and fixes F-class findings.</step>
     <step order="3">Write the tests; run MCP suites, ArchTests and conformance; measure the publish-size delta.</step>
     <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory, the emoji alone is not greppable: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
     <step order="5">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r2/notes/ (decisions go to notes/decisions.md)</step>
   </steps>
 
   <escalation>
-    <trigger>If the insight card reads the summary from somewhere other than the persisted column (so "matches the card" cannot hold), STOP and escalate.</trigger>
+    <trigger>If any part needs an engine edit, a new node graph, a new store, or a new detached-context baseline entry, STOP and escalate.</trigger>
     <trigger>If detecting an in-flight run for the matter needs a new store, STOP and escalate with the §11 answers.</trigger>
   </escalation>
 
   <justification>
-    <existing>notes/reuse-scan.md row "Matter AI summary" (Insights cache + TopicRegistryTtlLookup); task 012's column/registry row; task 030's run tools.</existing>
-    <extension>Everything is reused; the tool composes them.</extension>
+    <existing>notes/032-design.md: WorkProductRecordPersister + OutputRouter (persist), DailyBriefingCompositeService (run session), DetachedPlaybookRunner (detached helper, run table), PlaybookRunRecordStore, playbook-run widget, TopicRegistryTtlLookup, sum-chat-v1 schema.</existing>
+    <extension>Extends IPlaybookRunAi, IInsightsAi, the runner and CodedWorkflowContext; the only new types are the tool and MatterSummaryWorkflow (a coded workflow is the ADR-039 shape for a multi-step capability).</extension>
     <cost-of-doing-nothing>Copilot users cannot get a matter's AI summary (FR-10 fails).</cost-of-doing-nothing>
   </justification>
 
@@ -103,11 +112,14 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">A column value newer than the TTL returns { summary, generatedOn } without starting a run.</criterion>
-    <criterion testable="true">A missing or expired value returns { runId, status, consoleLink } and starts exactly one run; a second call while it runs returns the same runId.</criterion>
-    <criterion testable="true">Negative: an unreadable and a non-existent matter return byte-identical not-found results; no caller context returns UserContextRequired.</criterion>
-    <criterion testable="true">ArchTests and conformance pass; publish-size delta recorded; no new HIGH CVE.</criterion>
-    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+    <criterion testable="true">A fresh column value (generatedAt within the registry TTL) returns { summary, tldr, generatedOn } without starting a run.</criterion>
+    <criterion testable="true">Missing value: exactly one run starts; a second call while it runs returns the same runId; two concurrent first calls start one run; another caller's call starts its own run.</criterion>
+    <criterion testable="true">Expired value: returns the stale summary flagged stale plus Started.</criterion>
+    <criterion testable="true">Read without Write: the summary if present, else not-generated (matter-summary.write-required) and no run.</criterion>
+    <criterion testable="true">Negative: unreadable and non-existent matters return byte-identical not-found; no caller returns UserContextRequired; plain-text or malformed column values return as text; summary capped at 2,000 chars.</criterion>
+    <criterion testable="true">The run persists the WorkProductEnvelope into sprk_recordsummary as the caller and is recorded as a coded run regarding the matter; results read Available after the save and Unsaved when it fails; run cap, AI-off and auth_expired paths behave as 030's.</criterion>
+    <criterion testable="true">MatterHeader and RecordHeader render envelope text (tldr/summary + date); raw text unchanged; malformed JSON as text.</criterion>
+    <criterion testable="true">ArchTests (incl. DetachedHttpContextGuardTests with no new baseline) and conformance pass; publish-size delta recorded; no new HIGH CVE.</criterion>
   </acceptance-criteria>
 
   <notes>Spec FR-10, FR-14. Live ≤ 3 s check runs in 042.</notes>

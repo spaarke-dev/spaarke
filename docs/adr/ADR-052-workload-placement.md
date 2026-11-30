@@ -41,8 +41,16 @@ amendment left three routes, and each fails:
 **MAY** continue in the same BFF process after that request has answered. It carries that user's own access token,
 so every read is still limited to what the user may see. Every one of these conditions must hold:
 
-1. **Which work.** Only a JPS playbook run the user started. Today the only such work is MCP `spaarke_run_playbook`.
-   Any other kind of work needs a new row in this amendment, with the owner's approval.
+1. **Which work.** Only a playbook run the user started. Any other kind of work needs a new row in this amendment,
+   with the owner's approval. The rows:
+
+   | Row | Work | Today | Added |
+   |---|---|---|---|
+   | 1a | A JPS engine run the user started | MCP `spaarke_run_playbook` | 2026-11-26 (D-030-run-model) |
+   | 1b | A Binding's composite capability the user started: a coded workflow, the ADR-039 2026-11-25 shape, acting on one record the caller may read and write | MCP `spaarke_get_matter_summary`, which generates a missing or expired matter summary | 2026-11-30 (owner, D-032-adr052; security sign-off "Yes option A") |
+
+   Both rows go through the same helper under the same seven conditions, caps and ArchTests. Row 1b is recorded on
+   the run record as a coded run that regards its record.
 2. **One helper.** The run goes through the BFF's one shared detached-run helper, added by task 030.
    - No other production code may build a detached `HttpContext` or copy the caller's `Authorization` header out
      of a request.
@@ -218,7 +226,7 @@ recorded in the Placement Justification (`.claude/constraints/bff-extensions.md`
 
 | # | Signal | Why |
 |---|---|---|
-| B1 | Needs the calling user's identity — OBO tokens, files the user wrote to SharePoint Embedded | Must run inside the user's request (`bff-extensions.md` Pattern 4). The one exception is a user-started JPS playbook run, which may finish in the same BFF process under the 2026-11-26 amendment's conditions |
+| B1 | Needs the calling user's identity — OBO tokens, files the user wrote to SharePoint Embedded | Must run inside the user's request (`bff-extensions.md` Pattern 4). The one exception is a user-started playbook run (a JPS engine run or a Binding's composite capability), which may finish in the same BFF process under the 2026-11-26 amendment's conditions |
 | B2 | Uses a large share of BFF domain code | A Function cannot reference `Sprk.Bff.Api`; the code must first move to shared libraries |
 | B3 | Low volume, with the BFF's scale signal, identity and release cadence | Colocation is cheaper; Microsoft's partitioning guidance allows it |
 | B4 | Tied to a live request — streaming, chat, sub-500 ms responses | Latency coupling |
@@ -269,9 +277,10 @@ A workload moves out of the BFF when at least one F-signal is material **and** o
   that user outside the request is permitted only as §6's conditional impersonation (ADR-028 A5), which uses the
   host's own app-only identity and never the user's token. (Until 2026-09-15 this line read "run work that needs the
   calling user's identity outside the BFF request" — which, taken literally, forbade even a BFF job handler from
-  impersonating the user who started the work.) **Exception (2026-11-26 amendment):** a JPS playbook run that the
-  user started may carry that user's token, in the same process and through the shared detached-run helper only,
-  under all seven of the amendment's conditions.
+  impersonating the user who started the work.) **Exception (2026-11-26 amendment, row 1b added 2026-11-30):** a
+  playbook run that the user started (a JPS engine run, or a Binding's composite capability) may carry that user's
+  token, in the same process and through the shared detached-run helper only, under all seven of the amendment's
+  conditions.
 - **MUST NOT** add new Azure WebJobs.
 - **MUST NOT** add a new hand-rolled timer `BackgroundService` (§1).
 
@@ -376,7 +385,7 @@ does not go stale as the inventory changes.
 
 **Review checklist**
 - [ ] Host chosen with §3 signals and §4 costs recorded; tie-breaker applied where close
-- [ ] The caller's token never leaves the BFF request, except a user-started JPS playbook run through the shared detached-run helper under the 2026-11-26 amendment (same process, memory only, 50-minute cap); any impersonation meets §6's conditions (BFF-initiated work, BFF-written requester field, shared helper)
+- [ ] The caller's token never leaves the BFF request, except a user-started playbook run (amendment rows 1a and 1b) through the shared detached-run helper under the 2026-11-26 amendment (same process, memory only, 50-minute cap); any impersonation meets §6's conditions (BFF-initiated work, BFF-written requester field, shared helper)
 - [ ] Scheduled work that must not run concurrently gets one dispatch per schedule (timer trigger or lease)
 - [ ] Handlers idempotent with an atomic per-unit claim; dead-letter queue monitored
 - [ ] For a Function: §6 guardrails met (Flex, tenancy row, managed identity app-only, impersonation only per §6's conditions, no secrets, sender validation, Bicep, Key Vault, telemetry, shared code only) and §10 approval obtained where required

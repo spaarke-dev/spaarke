@@ -141,11 +141,18 @@ Microsoft Copilot users can reach Spaarke today only through r1's five decision 
    - **Acceptance:** the briefing equals the one the Console shows the same user that day **with the Console's default preferences** (5 days, 168 hours; owner, 2026-11-26: a user's saved Daily Digest preferences are out of scope, #3232); the widget renders it in Chat and Cowork.
 
 10. **FR-10: Matter AI summary.**
-    - `spaarke_get_matter_summary` reads the matter-summary topic from the Insights cache (`InsightsPlaybookExecutionCache` with the `sprk_aitopicregistry` TTL) and returns it with its date. If it is missing or expired, the tool starts an Insights run and returns FR-14's start result; the status tool then returns the summary.
+    - *Amended 2026-11-30 (owner, D-032-adr052; design notes/032-design.md).*
+    - `spaarke_get_matter_summary` reads `sprk_matter.sprk_recordsummary` as the caller. That column holds the WorkProductEnvelope the `matter-summary` Binding persists, and its `generatedAt` is the summary's date. Freshness is judged by the `sprk_aitopicregistry` matter-summary TTL.
+    - If the summary is missing, the tool starts the Binding's composite capability as a detached caller run (FR-14; ADR-052 amendment row 1b).
+    - If it has expired, the tool returns the stale summary flagged stale, plus the start.
+    - If a run is already going for the same caller and matter, the tool returns that run's id.
+    - The Binding is the only producer: Console chat and Copilot use it, and the matter card reads its output.
     - No new summary store.
     - **Acceptance:**
-      - a cached summary returns in ≤ 3 s and matches the matter form's insight card;
-      - an expired one starts a run, and the status tool returns the fresh summary.
+      - a fresh summary returns in ≤ 3 s and is the value the matter form's insight card shows (the card renders the envelope's text, not raw JSON);
+      - a missing or expired one starts exactly one run, a second ask while it runs returns the same runId, and the status tool then returns the fresh summary;
+      - a caller who can read the matter but not edit it gets the summary when there is one, or "not generated" with no run;
+      - an unreadable matter and a missing matter get the same not-found answer.
 
 11. **FR-11: Matter finance.**
     - `spaarke_get_matter_finance` over `IFinanceSummaryService`. The authorization now held in route filters (`RequireInternalFinanceCaller` and others) moves into the service or a shared policy, so REST and MCP enforce the same rule.
@@ -337,6 +344,9 @@ Two items were checked and found compliant (Path C):
 One tension resolved by the owner (Path B, 2026-11-26, notes/decisions.md D-030-run-model):
 - **A playbook run continues after `spaarke_run_playbook` replies, acting as the user** (FR-05, FR-14). ADR-052 §5 keeps the caller's token inside its request; the amendment adds one narrow exception (shared helper, memory only, capped run length). The amendment is ACCEPTED (owner security sign-off 2026-11-26) and lands with task 030.
 
+A second Path B (owner, 2026-11-30, notes/decisions.md D-032-adr052; security sign-off "Yes option A"):
+- **The matter summary is generated as a detached caller run** (FR-10). ADR-052 amendment condition 1 named only a JPS engine run, and ADR-039 (2026-11-25) blocks a new node-graph playbook, so the summary is a Binding's coded composite capability. Row 1b adds it to the same helper under the same seven conditions, caps and ArchTests. Cite this in the PR.
+
 One compliance check (Path C, owner-approved, 2026-11-26, notes/decisions.md D-3268-user-focus):
 - **ADR-039 vs #3268, run instructions in the prompt.** A non-empty `UserContext` goes into the prompt as a delimited "User focus" block. This repairs an input the REST contract and the chat already promise. It adds no node type, executor, graph or control flow (not "new capability on the frozen engine"), and the text stays inside the capability's own prompt. Cite this in the PR.
 
@@ -388,9 +398,9 @@ One project exception (Path A, owner, 2026-11-26, notes/decisions.md D-owner-ans
 | Write tools | Model-callable or widget-only? | Split by risk: reversible writes model-callable with server validation and idempotency; send email widget-only (2026-11-25) | FR-05/06/07/12, NFR-06; supersedes design §4.1's app-only default for reversible creates |
 | Run status | Durable? | Write `sprk_playbookrun` / `sprk_playbooknoderun` (2026-11-25) | FR-13; specialist-legal-agents D-A18 (7) reuses it |
 | Email scope | v1 scope | To/Cc, subject, rich body, regarding a matter (required), the matter's documents as attachments, archived to the matter; the model may pre-fill, only the user sends (2026-11-25) | FR-12 |
-| Matter summary | Over 30 s | Cached, else start (2026-11-25) | FR-10 |
+| Matter summary | Over 30 s | Cached, else start (2026-11-25); the start is a detached caller run of the Binding's coded capability (2026-11-30, D-032-adr052) | FR-10 |
 | Reuse: briefing | Workspace briefing or AI Daily Briefing? | AI Daily Briefing, with a data seam in its component (2026-11-25) | FR-09, FR-16 |
-| Reuse: matter summary cache | Insights cache or new store? | Insights cache; one summary everywhere (2026-11-25) | FR-10 |
+| Reuse: matter summary cache | Insights cache or new store? | One summary everywhere (2026-11-25): the persisted `sprk_recordsummary` column + registry TTL, one Binding producer (2026-11-30; the Insights cache cannot key a Binding with no playbook) | FR-10 |
 
 ## Assumptions
 
@@ -399,7 +409,7 @@ One project exception (Path A, owner, 2026-11-26, notes/decisions.md D-owner-ans
 - **Daily Briefing timing:** the summary is ready (or cached) within 30 s for a typical user. If not, FR-09 uses FR-14 - affects FR-09.
 - **Email size:** if `/project-pipeline` sizes FR-12 plus its widget above about 5 tasks, the owner re-decides inclusion - affects Phase 3.
 - **Events:** if the must-not-leak proof fails, r2 changes the read to run as the caller rather than dropping the task tools - affects FR-07 and FR-15.
-- **Insights topic:** a matter-summary topic exists in `sprk_aitopicregistry` (the matter form uses one). If the cache holds no plain-text summary field, the tool reads the topic's target field - affects FR-10.
+- **Insights topic:** confirmed on dev (notes/012): the `matter-summary` row targets `sprk_matter.sprk_recordsummary`, TTL 60 min. The tool reads that column, not the Insights cache - affects FR-10.
 - **Tenant order:** the owner does runbook E1 before the removal deploys to dev. Until then the agent's gateway functions would fail, which is acceptable for a brief window - affects FR-01 deploy.
 
 ## Unresolved Questions

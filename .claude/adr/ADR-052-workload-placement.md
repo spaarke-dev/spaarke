@@ -54,7 +54,7 @@ provisioning + CI/CD); Flex cost and limits.
 
 - **MUST NOT** host user-facing BFF API endpoints in Azure Functions
 - **MUST NOT** let the caller's **token** (OBO, user tokens) leave the BFF request that holds it. Acting for a user outside that request is only the conditional impersonation in the Identity row below (ADR-028 A5). **One exception, the detached caller run (2026-11-26 amendment, full ADR):**
-  - **Which work:** a JPS playbook run the user started (today `spaarke_run_playbook`) may finish in the **same BFF process** after its request answers, carrying that user's token.
+  - **Which work:** a playbook run the user started may finish in the **same BFF process** after its request answers, carrying that user's token. Only the amendment's rows: 1a a JPS engine run (`spaarke_run_playbook`); 1b a Binding's composite capability on one record the caller may read and write (`spaarke_get_matter_summary`, 2026-11-30). Any other work needs a new row and the owner's approval.
   - **One helper:** only through the shared detached-run helper. A detached `HttpContext` is built nowhere else (ArchTest; ratchet baseline `ComposeProfileDispatcher`, `DecisionRouteCores`, `AssignTaskNotifier`).
   - **Memory only:** never stored, logged, queued or handed to another host.
   - **No leak back:** `ExecutionContext` flow is suppressed, so the original request's accessor is untouched.
