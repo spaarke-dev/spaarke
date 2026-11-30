@@ -56,72 +56,82 @@ export function useWorklistRefresh(service: WorklistService, onFinished: () => v
   const [checking, setChecking] = React.useState(false);
   const [notice, setNotice] = React.useState<RefreshNotice | null>(null);
 
-  // `following` is true while a start or a poll loop is in flight (a second click is ignored); `timer` is the pending poll.
+  // `gen` is the mount generation: every async answer checks it, so an answer from before a remount (the host rebuilt its service)
+  // or after unmount changes nothing, and two poll loops never run at once. `following` is true while a start or a poll loop of
+  // this generation is in flight (a second click is ignored); `timer` is the pending poll.
   const run = React.useRef({
-    alive: true,
+    gen: 0,
     following: false,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   });
   const finished = React.useRef(onFinished);
   finished.current = onFinished;
 
-  const stop = React.useCallback((next: RefreshNotice | null, reload: boolean) => {
+  const stop = React.useCallback((gen: number, next: RefreshNotice | null, reload: boolean) => {
     const r = run.current;
+    if (r.gen !== gen) return;
     r.following = false;
     if (r.timer !== undefined) clearTimeout(r.timer);
     r.timer = undefined;
-    if (!r.alive) return;
     setChecking(false);
     setNotice(next);
     if (reload) finished.current();
   }, []);
 
-  const follow = React.useCallback(() => {
-    const r = run.current;
-    const since = Date.now();
-    let failures = 0;
-    const tick = () => {
-      r.timer = setTimeout(() => {
-        r.timer = undefined;
-        if (!r.alive || !service.refreshStatus) return;
-        service.refreshStatus().then(
-          next => {
-            if (!r.alive || !r.following) return;
-            failures = 0;
-            setStatus(next);
-            if (next.state === 'running') {
-              if (Date.now() - since >= REFRESH_POLL_LIMIT_MS) stop({ text: REFRESH_LOST, intent: 'warning' }, false);
+  const follow = React.useCallback(
+    (gen: number) => {
+      const r = run.current;
+      const since = Date.now();
+      let failures = 0;
+      const tick = () => {
+        r.timer = setTimeout(() => {
+          r.timer = undefined;
+          if (r.gen !== gen || !service.refreshStatus) return;
+          service.refreshStatus().then(
+            next => {
+              if (r.gen !== gen || !r.following) return;
+              failures = 0;
+              setStatus(next);
+              if (next.state === 'running') {
+                if (Date.now() - since >= REFRESH_POLL_LIMIT_MS)
+                  stop(gen, { text: REFRESH_LOST, intent: 'warning' }, false);
+                else tick();
+              } else {
+                // Completed, failed, or idle (the run's window ended with no finish recorded): the lists may have changed either way.
+                stop(gen, next.state === 'failed' ? { text: REFRESH_FAILED, intent: 'warning' } : null, true);
+              }
+            },
+            () => {
+              if (r.gen !== gen || !r.following) return;
+              failures += 1;
+              if (failures >= POLL_FAILURE_LIMIT) stop(gen, { text: REFRESH_LOST, intent: 'warning' }, false);
               else tick();
-            } else {
-              // Completed, failed, or idle (the run's window ended with no finish recorded): the lists may have changed either way.
-              stop(next.state === 'failed' ? { text: REFRESH_FAILED, intent: 'warning' } : null, true);
             }
-          },
-          () => {
-            if (!r.alive || !r.following) return;
-            failures += 1;
-            if (failures >= POLL_FAILURE_LIMIT) stop({ text: REFRESH_LOST, intent: 'warning' }, false);
-            else tick();
-          }
-        );
-      }, REFRESH_POLL_MS);
-    };
-    tick();
-  }, [service, stop]);
+          );
+        }, REFRESH_POLL_MS);
+      };
+      tick();
+    },
+    [service, stop]
+  );
 
   // Mount: the "Last checked" time, and a run already in progress (nightly, an admin's or another user's) is followed.
   React.useEffect(() => {
     const r = run.current;
-    r.alive = true;
+    r.gen += 1;
+    const gen = r.gen;
+    // A remount starts clean: whatever the previous generation was following is read again below.
+    r.following = false;
+    setChecking(false);
     if (available && service.refreshStatus) {
       service.refreshStatus().then(
         next => {
-          if (!r.alive) return;
+          if (r.gen !== gen) return;
           setStatus(next);
           if (next.state === 'running' && !r.following) {
             r.following = true;
             setChecking(true);
-            follow();
+            follow(gen);
           }
         },
         () => {
@@ -130,7 +140,8 @@ export function useWorklistRefresh(service: WorklistService, onFinished: () => v
       );
     }
     return () => {
-      r.alive = false;
+      r.gen += 1;
+      r.following = false;
       if (r.timer !== undefined) clearTimeout(r.timer);
       r.timer = undefined;
     };
@@ -139,18 +150,20 @@ export function useWorklistRefresh(service: WorklistService, onFinished: () => v
   const start = React.useCallback(() => {
     const r = run.current;
     if (!available || !service.startRefresh || r.following) return;
+    const gen = r.gen;
     r.following = true;
     setChecking(true);
     setNotice(null);
     service.startRefresh().then(
       next => {
-        if (!r.alive) return;
+        if (r.gen !== gen) return;
         setStatus(next);
         if (next.state === 'running') {
-          follow();
+          follow(gen);
         } else {
           // The cooldown answered: nothing new ran, but the lists are read again so the click still shows the latest.
           stop(
+            gen,
             next.state === 'failed'
               ? { text: REFRESH_FAILED, intent: 'warning' }
               : { text: refreshCooldownText(next.nextRefreshAvailableOn), intent: 'info' },
@@ -159,9 +172,10 @@ export function useWorklistRefresh(service: WorklistService, onFinished: () => v
         }
       },
       err => {
-        if (!r.alive) return;
+        if (r.gen !== gen) return;
         const unavailable = err instanceof WorklistRefreshError && err.httpStatus === 409;
         stop(
+          gen,
           { text: unavailable ? REFRESH_UNAVAILABLE : REFRESH_START_FAILED, intent: unavailable ? 'info' : 'warning' },
           false
         );
