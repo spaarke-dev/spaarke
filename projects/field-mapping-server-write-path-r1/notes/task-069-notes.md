@@ -23,4 +23,5 @@ Branch `task/fm-069` (worktree `C:\wt069`), cut from master `ad2b0401ba`. Design
 - Scoped re-check (Sonnet) of the fix diff: all 7 closed, no new F. K2 kept: the parity theory enumerates the accessor's own columns, so an accessor omission would not fail it (no divergence path today: both read the same ChildAncestorLinks members).
 - code-review / adr-check: covered by the two adversarial passes (ADR-036/052/002/024/038, §10, §11, do-not-edit list).
 - UAC-r2 access review of PR #3424 (6116774b66), 2026-11-30: PASS, no F; conditions 1-4 hold; 12 tables accepted. Merge needs the owner's go in this session; dev enablement needs the owner's deploy-SHA go and a separate app-setting go in UAC-r2's session.
-- MERGED: #3424 = ad8da9160e (2026-11-30 19:03Z). Dev enablement pending: owner deploy-SHA go + app-setting go in UAC-r2's session, then read the first [REGARDING-PAIR] report.
+- MERGED: #3424 = ad8da9160e (2026-11-30 19:03Z). Code on dev (BFF 78c2de884c, 21:46Z, off). Dev enablement pending: app-setting go in UAC-r2's session, then read the first [REGARDING-PAIR] report.
+- DEPLOYED (disabled): dev BFF 78c2de884c live 2026-11-30 21:46Z (uac-r2), includes ad8da9160e; `DanglingRegardingPairReport:Enabled` unset, so the job does not run. Enabling needs the owner's setting go in UAC-r2's session.
