@@ -34,7 +34,8 @@
 //             ↓
 //             H6 (solution import)
 //               ├── H7b (Secure Record setup — T256) → H7c (customer owner teams — #2429); H9 waits for both,
-//               │        H13 for H7b
+//               │        H13 for both (named directly, not only through H9: a run in flight across the deploy that
+//               │        added H7c has H9..H14 done already, and H13's 7e must still wait for H7c)
 //               ↓
 //               H7 (env-var values — also waits for H8: it writes H8's BOUND root container)
 //                 ↓
@@ -185,7 +186,7 @@ public sealed class DagAdvancer : IDagAdvancer
             [HandlerH12b] = new[] { HandlerH11 },                             // Parallel with H12a.
             [HandlerH12c] = new[] { HandlerH12a, HandlerH12b, HandlerH2a },   // Join per task 072 + H14 handler code.
             [HandlerH14] = new[] { HandlerH12c },                             // ISS-019: H14b/H14c (the webhook wiring) were removed; their H9 edge (BffApiUrl) went with them. H9 still precedes H14 transitively (H12c <- H12a <- H11 <- H7 <- H9), so H13 still sees BffApiUrl.
-            [HandlerH13] = new[] { HandlerH14, HandlerH7b },                  // T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9).
+            [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c },      // T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.
         };
 
     /// <summary>

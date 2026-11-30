@@ -648,8 +648,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         }
 
         // (7f) Ontology policies (#2300): the policies and versions H12b seeded (do-lane, know-promotion, intake-approval) are
-        //      still present, active and in sync with their definitions (sprk_enabled and the owner are not judged), or the
-        //      nightly evaluator has no rules and the Decide and Do lanes stay empty. Read-only.
+        //      still present and in sync with their definitions (sprk_enabled and the owner are not judged; a policy an
+        //      administrator retired or published a version of through the product is left alone), or the nightly evaluator has no
+        //      rules and the Decide and Do lanes stay empty. Read-only.
         //      Failed -> QuarantineRequired; no verdict -> Resumable.
         PolicyConfigurationOutcome policyOutcome;
         try
@@ -766,12 +767,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         {
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.PolicyConfigurationFailed,
-                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
-                $"The ontology policies are not in sync with their definitions (#2300): {policyFailed.Problem}. Run " +
-                "scripts/Apply-DoLanePolicies.ps1 -CustomerBusinessUnit <customer top unit> against the stamp (and, for the other two " +
-                "definitions, -DefinitionPath config/know-promotion.policies.json, and scripts/intake/Apply-IntakeApprovalPolicy.ps1 " +
-                "-CustomerBusinessUnit <customer top unit>), confirm with -Verify -RequireRows, then clear the quarantine and resume. " +
-                "A published version is immutable: a changed version needs a new version entry in the definition, not an edit.",
+                // H12b completed in this run, so a resume does not run it again: the remedy depends on the kind of finding.
+                $"The ontology policies are not in sync with their definitions (#2300): {policyFailed.Problem}. " +
+                PolicyRemedy(policyFailed.Kinds) + " Then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
@@ -1108,6 +1106,51 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(buildId);
         return $"validate-{customerId}-{buildId}";
+    }
+
+    /// <summary>The scripts that apply the three policy definitions to a stamp (H12b's manual equivalent).</summary>
+    private const string PolicyScripts =
+        "scripts/Apply-DoLanePolicies.ps1 -CustomerBusinessUnit <customer top unit>, the same with -DefinitionPath config/know-promotion.policies.json, " +
+        "and scripts/intake/Apply-IntakeApprovalPolicy.ps1 -CustomerBusinessUnit <customer top unit>";
+
+    /// <summary>
+    /// #2300: the remedy of a failed policy check, one sentence per kind of finding it holds. A rule-domain collision comes first: the
+    /// scripts must not run until an administrator has resolved it. Internal so unit tests can assert each kind's text.
+    /// </summary>
+    internal static string PolicyRemedy(PolicyFindingKinds kinds)
+    {
+        var remedies = new List<string>();
+        if (kinds.HasFlag(PolicyFindingKinds.DomainCollision))
+        {
+            remedies.Add("A policy row of another rule domain holds one of the definitions' ids: an administrator must resolve the collision; " +
+                         "do NOT run the policy scripts until it is resolved.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.MissingOptionLabel))
+        {
+            remedies.Add("An option label of the definitions is not on the stamp's columns: bring the stamp's solution up to the definitions " +
+                         "(or correct the definition) before any script runs.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Absent))
+        {
+            remedies.Add($"For ABSENT rows run {PolicyScripts}, then confirm with -Verify -RequireRows. The scripts create policies DISABLED; " +
+                         "a stamp's policies are on by default, so enable each policy the scripts created.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Drift) || kinds == PolicyFindingKinds.None)
+        {
+            remedies.Add($"For a differing column, version or pointer run the same scripts with -Verify first ({PolicyScripts}) to see each " +
+                         "difference, then apply. A published version is immutable: a changed version needs a new version entry in the definition, not an edit.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Absent) || kinds.HasFlag(PolicyFindingKinds.Drift) || kinds == PolicyFindingKinds.None)
+        {
+            remedies.Add("The scripts, like H12b, leave a policy an administrator retired or published through the product as is, and refuse a " +
+                         "current-version pointer to a version outside the definition that is not such a publish: an administrator settles that one.");
+        }
+
+        return string.Join(" ", remedies);
     }
 
     /// <summary>

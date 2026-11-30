@@ -313,7 +313,7 @@
     <!-- #2429 (H7c): the declared customer owner roles, config/restricted-content-owner-role.json and
          config/customer-configuration-owner-role.json — the files scripts/Set-CustomerOwnerTeams.ps1 reads. Linked from the
          repository root (never copied), so H7c and the script grant exactly the same Read-at-Basic sets
-         (CustomerOwnerRoleSetParityTests). -->
+         (CustomerOwnerRoleSetTests.EachEmbeddedDefinition_IsTheRepositoryFile and EmbeddedFiles_AreExactlyTheFilesTheScriptReads_InItsOrder). -->
     <EmbeddedResource Include="..\..\..\..\config\restricted-content-owner-role.json"
                        Link="Handlers\CustomerOwnerTeams\restricted-content-owner-role.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.RestrictedContentOwnerRole.json</LogicalName>

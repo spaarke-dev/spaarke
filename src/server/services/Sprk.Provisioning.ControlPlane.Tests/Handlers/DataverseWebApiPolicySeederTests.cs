@@ -6,8 +6,11 @@
 //
 //   - Gates before any write: lint failure (no credential, no Dataverse call), missing / malformed owner team id, option label the live
 //     column lacks, owner team re-check (absent, wrong type, default, member, unreadable -> Failed with zero writes; valid -> proceeds).
-//   - Create path: request bodies (fixed ids, owner bind, enabled false, authored-by from WhoAmI), order (policy, versions, end old
-//     versions, move the pointer), read-back.
+//   - Create path: request bodies (fixed ids, owner bind, sprk_enabled = PoliciesEnabledOnCreate, authored-by from WhoAmI), order (policy,
+//     versions, end old versions, move the pointer), read-back (a created row must carry the owner and sprk_enabled = PoliciesEnabledOnCreate).
+//   - Judge before write: every row of a policy is judged before its first write; every PATCH carries If-Match: * (never an upsert).
+//   - An administrator's change wins: a retired policy, or one running a version an administrator published, gets no write and is
+//     named in the result; a pointer to an absent, foreign or inactive version is Failed, never re-pointed.
 //   - Re-run: in sync -> zero writes; descriptive drift -> PATCH of the differing fields only, never sprk_enabled; an existing row
 //     with a foreign owner is not re-owned and is named in the result; a superseded version still open is ended.
 //   - Immutable versions: every drift is Failed, and nothing is written after it.
@@ -82,7 +85,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
     }
 
     [Fact]
-    public async Task CreateBodies_CarryTheFixedIds_TheOwnerBind_EnabledFalse_AndTheAuthor()
+    public async Task CreateBodies_CarryTheFixedIds_TheOwnerBind_EnabledOnCreate_AndTheAuthor()
     {
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
@@ -98,7 +101,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         policy.GetProperty("sprk_priority").GetInt32().Should().Be(500);
         policy.GetProperty("sprk_countstowardsuppression").GetBoolean().Should().BeTrue();
         policy.GetProperty("sprk_enabled").GetBoolean().Should().BeTrue("a new stamp's policies are created enabled so the Worklist works without a manual step");
-        DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate.Should().BeTrue("the single constant carries the default (pending the owner's decision)");
+        DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate.Should().BeTrue("the single constant carries the default (owner decision 2026-11-30: on by default)");
         policy.GetProperty("ownerid@odata.bind").GetString().Should().Be($"/teams({TeamId:D})");
         policy.GetProperty("sprk_lane").GetInt32().Should().Be(fake.Options["sprk_policy.sprk_lane"]["Do"]);
         policy.GetProperty("sprk_worktype").GetInt32().Should().Be(fake.Options["sprk_policy.sprk_worktype"]["Finish or reschedule"]);
@@ -661,7 +664,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
     }
 
     [Fact]
-    public async Task WhoAmIWithoutAUserId_FailsBeforeTheFirstVersionIsWritten()
+    public async Task WhoAmIWithoutAUserId_FailsBeforeAnyWrite()
     {
         var fake = new FakeDataverse();
         fake.RawGets["/WhoAmI"] = "{}";
@@ -670,7 +673,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Failed);
         result.Diagnostic.Should().Contain("WhoAmI");
-        fake.Writes.Should().OnlyContain(w => w.Path.EndsWith("sprk_policies", StringComparison.Ordinal), "only the first policy row, never a version");
+        fake.Writes.Should().BeEmpty("the versions' author is read before the policy's first write, so not even the policy row is written");
     }
 
     [Fact]
@@ -700,6 +703,245 @@ public sealed partial class DataverseWebApiPolicySeederTests
         fake.Writes.Should().HaveCount(7, "one pointer per policy, no creates");
     }
 
+    // ======================= judge before write; If-Match; created rows =======================
+
+    [Fact]
+    public async Task CurrentVersionEnded_PointerEmpty_PriorityDrifted_FailsWithZeroWrites()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var version = PolicyDefinition.Embedded[0].Policies[0].Versions[0];
+        fake.Versions[version.VersionId]["sprk_inforceto"] = "2026-12-01T00:00:00Z";   // the current version ended
+        fake.Policies[TaskOverdue]["_sprk_currentversion_value"] = null;
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("POL-TASK-OVERDUE v1").And.Contain("sprk_inforceto").And.Contain("Nothing was written for this policy");
+        fake.Writes.Should().BeEmpty("every row of the policy is judged before its first write, so the priority PATCH never goes out");
+        fake.Policies[TaskOverdue]["sprk_priority"]!.GetValue<int>().Should().Be(100);
+    }
+
+    [Fact]
+    public async Task EveryPatch_CarriesIfMatchStar_AndNoPostDoes()
+    {
+        var fake = new FakeDataverse();
+
+        (await BuildSeeder(fake, out _).SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
+
+        fake.Writes.Where(w => w.Method == "PATCH").Should().NotBeEmpty().And.OnlyContain(w => w.IfMatch == "*", "a PATCH is an update only, never an upsert");
+        fake.Writes.Where(w => w.Method == "POST").Should().NotBeEmpty().And.OnlyContain(w => w.IfMatch == null);
+    }
+
+    [Fact]
+    public async Task ARowDeletedAfterTheRead_IsNotRecreatedByThePatch_AndTheSeedFails()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.DeleteBeforePatch = TaskOverdue;
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("PATCH").And.Contain("412");
+        fake.Policies.Should().NotContainKey(TaskOverdue, "If-Match: * makes the PATCH an update only, so the deleted row is not re-created");
+    }
+
+    [Fact]
+    public async Task ACreatedPolicyThatDoesNotReadBackEnabled_FailsTheReadBack()
+    {
+        var fake = new FakeDataverse { EnabledOnCreateOverride = !DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate };
+
+        var result = await BuildSeeder(fake, out _).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("read-back does not match").And.Contain("sprk_enabled").And.Contain("a row this run created");
+    }
+
+    [Fact]
+    public async Task AnExistingDisabledPolicy_IsNotHeldToTheCreateDefault_OnReadBack()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        fake.Policies[TaskOverdue]["sprk_enabled"] = false;
+        fake.Versions.Remove(PolicyDefinition.Embedded[0].Policies[0].Versions[0].VersionId);   // a write happens for this policy, so it is read back
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Policies[TaskOverdue]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    // ======================= an administrator's change wins over the seed =======================
+
+    [Fact]
+    public async Task AdministratorPublishedVersion_SeedWritesNothing_NamesIt_AndAResumeIsOk()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var adminVersion = PublishAsAdministrator(fake, PolicyDefinition.Embedded[0].Policies[0], "2026-12-01T00:00:00Z");
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Writes.Should().BeEmpty("no pointer move, no end, no column patch for a policy an administrator published");
+        result.Diagnostic.Should().Contain($"policy POL-TASK-OVERDUE runs version {adminVersion:D}, published by an administrator; left as is")
+            .And.Contain("1 left as an administrator changed them");
+        fake.Policies[TaskOverdue]["_sprk_currentversion_value"]!.GetValue<string>().Should().Be(adminVersion.ToString("D"));
+
+        fake.Requests.Clear();
+        var resume = await seeder.SeedAsync(Input(), CancellationToken.None);
+        resume.Status.Should().Be(AppConfigSeederStatus.Ok, resume.Diagnostic);
+        fake.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AdministratorPublishedVersion_ManagedColumnsAreNotPatchedBack()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        PublishAsAdministrator(fake, PolicyDefinition.Embedded[0].Policies[0], "2026-12-01T00:00:00Z");
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("immutable")]
+    [InlineData("earlierEnd")]
+    [InlineData("absentVersion")]
+    public async Task AdministratorPublishedVersion_StillJudgesTheDefinitionsVersions_WithZeroWrites(string broken)
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        PublishAsAdministrator(fake, know, "2026-12-01T00:00:00Z");
+        switch (broken)
+        {
+            case "immutable": fake.Versions[know.Versions[1].VersionId]["sprk_messagetemplate"] = "edited"; break;
+            case "earlierEnd": fake.Versions[know.Versions[0].VersionId]["sprk_inforceto"] = null; break;
+            default: fake.Versions.Remove(know.Versions[0].VersionId); break;
+        }
+
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("POL-MATTER-NOBUDGET").And.Contain("Nothing was written for this policy");
+        fake.Writes.Should().BeEmpty("a policy an administrator published is never written, so a broken definition version is a failure, not a repair");
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("anotherPolicy")]
+    [InlineData("inactive")]
+    [InlineData("ended")]
+    public async Task APointerToAVersionThatIsNotAnAdministratorsPublish_FailsWithZeroWrites(string kind)
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var adminVersion = PublishAsAdministrator(fake, PolicyDefinition.Embedded[0].Policies[0], "2026-12-01T00:00:00Z");
+        switch (kind)
+        {
+            case "absent": fake.Versions.Remove(adminVersion); break;
+            case "anotherPolicy": fake.Versions[adminVersion]["_sprk_policy_value"] = MatterNoBudget.ToString("D"); break;
+            case "ended": fake.Versions[adminVersion]["sprk_inforceto"] = "2026-12-15T00:00:00Z"; break;   // the nightly job refuses an ended current version
+            default: fake.Versions[adminVersion]["statecode"] = 1; break;
+        }
+
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("POL-TASK-OVERDUE").And.Contain(adminVersion.ToString("D")).And.Contain("not a version of the definition");
+        fake.Writes.Should().BeEmpty("a broken pointer is never re-pointed over");
+    }
+
+    [Fact]
+    public async Task RetiredPolicy_SeedWritesNothing_NamesIt_AndAResumeIsOk()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        fake.Policies[TaskOverdue]["statecode"] = 1;
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.Policies[TaskOverdue]["_sprk_currentversion_value"] = null;
+        fake.Versions.Remove(PolicyDefinition.Embedded[0].Policies[0].Versions[0].VersionId);
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("policy POL-TASK-OVERDUE was retired by an administrator; left as is")
+            .And.Contain("policies 0 created, 0 updated, 6 unchanged, 1 left as an administrator changed them");
+        fake.Writes.Should().BeEmpty("a retired policy gets no write: no PATCH, no version, no end, no pointer");
+        fake.Requests.Should().NotContain(r => r.Path.EndsWith("/sprk_policyversions", StringComparison.Ordinal)
+            && r.Query.Contains(PolicyDefinition.Embedded[0].Policies[0].Versions[0].VersionId.ToString("D")), "a retired policy's versions are not judged");
+
+        fake.Requests.Clear();
+        (await seeder.SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
+        fake.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PolicyRowWithoutItsStatecode_FailsWithZeroWrites()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        fake.Policies[TaskOverdue].Remove("statecode");
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("statecode");
+        fake.Writes.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// What the product's publish route does to a policy (OntologyAdminAuthoringService.PublishVersionAsync): a new active version bound to
+    /// the policy, the current version ended at its inForceFrom, the pointer moved. Returns the new version's id.
+    /// </summary>
+    private static Guid PublishAsAdministrator(FakeDataverse fake, PolicyEntry policy, string inForceFrom)
+    {
+        var id = Guid.NewGuid();
+        fake.Versions[id] = new JsonObject
+        {
+            ["sprk_policyversionid"] = id.ToString("D"),
+            ["sprk_name"] = $"{policy.Code} v{policy.Current.VersionNumber + 1}",
+            ["_sprk_policy_value"] = policy.PolicyId.ToString("D"),
+            ["sprk_versionnumber"] = policy.Current.VersionNumber + 1,
+            ["sprk_rulebody"] = "{\"type\":\"Existence\"}",
+            ["sprk_inforcefrom"] = inForceFrom,
+            ["sprk_inforceto"] = null,
+            ["statecode"] = 0,
+            ["_ownerid_value"] = UserId.ToString("D"),
+        };
+        fake.Versions[policy.Current.VersionId]["sprk_inforceto"] = inForceFrom;
+        fake.Policies[policy.PolicyId]["_sprk_currentversion_value"] = id.ToString("D");
+        return id;
+    }
+
     // ======================= DI =======================
 
     [Fact]
@@ -727,7 +969,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
     private static AppConfigSeedInput Input(string? teamId = "11111111-aaaa-4aaa-8aaa-111111111111")
         => new("acme", TenantId, EnvUrl, RestrictedContentOwnerTeamId: teamId);
 
-    private static JsonElement JsonOf((string Method, string Path, string Query, string? Body, string? Authorization) request)
+    private static JsonElement JsonOf((string Method, string Path, string Query, string? Body, string? Authorization, string? IfMatch) request)
     {
         using var document = JsonDocument.Parse(request.Body!);
         return document.RootElement.Clone();
@@ -788,6 +1030,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         public bool DropOwnerBind { get; set; }
 
+        /// <summary>When set, a created sprk_policy row stores this sprk_enabled whatever the POST said (a service default overriding it).</summary>
+        public bool? EnabledOnCreateOverride { get; set; }
+
+        /// <summary>A row with this id is deleted just before a PATCH to it is applied (a concurrent delete after the seeder's read).</summary>
+        public Guid? DeleteBeforePatch { get; set; }
+
         public HttpStatusCode? FailWriteStatus { get; set; }
 
         public string? SwallowPatchesContaining { get; set; }
@@ -798,9 +1046,9 @@ public sealed partial class DataverseWebApiPolicySeederTests
         /// <summary>A GET whose path contains the key answers this raw JSON (200).</summary>
         public Dictionary<string, string> RawGets { get; } = new();
 
-        public List<(string Method, string Path, string Query, string? Body, string? Authorization)> Requests { get; } = new();
+        public List<(string Method, string Path, string Query, string? Body, string? Authorization, string? IfMatch)> Requests { get; } = new();
 
-        public List<(string Method, string Path, string Query, string? Body, string? Authorization)> Writes
+        public List<(string Method, string Path, string Query, string? Body, string? Authorization, string? IfMatch)> Writes
             => Requests.Where(r => r.Method != "GET").ToList();
 
         private static Dictionary<string, Dictionary<string, int>> BuildOptions()
@@ -843,13 +1091,14 @@ public sealed partial class DataverseWebApiPolicySeederTests
             var path = request.RequestUri!.AbsolutePath;
             var query = Uri.UnescapeDataString(request.RequestUri.Query);
             var method = request.Method.Method;
-            Requests.Add((method, path, query, body, request.Headers.Authorization?.ToString()));
+            Requests.Add((method, path, query, body, request.Headers.Authorization?.ToString(),
+                request.Headers.TryGetValues("If-Match", out var ifMatch) ? string.Join(",", ifMatch) : null));
 
             return method switch
             {
                 "GET" => Get(path, query),
                 "POST" => Post(path, body!),
-                "PATCH" => Patch(path, body!),
+                "PATCH" => Patch(path, body!, Requests[^1].IfMatch),
                 _ => throw new InvalidOperationException($"unexpected {method} {path}"),
             };
         }
@@ -929,6 +1178,11 @@ public sealed partial class DataverseWebApiPolicySeederTests
             ApplyBinds(source, row);
             if (path.EndsWith("/sprk_policies", StringComparison.Ordinal))
             {
+                if (EnabledOnCreateOverride is { } enabled)
+                {
+                    row["sprk_enabled"] = enabled;
+                }
+
                 Policies[Guid.Parse(source["sprk_policyid"]!.GetValue<string>())] = row;
             }
             else if (path.EndsWith("/sprk_policyversions", StringComparison.Ordinal))
@@ -944,7 +1198,11 @@ public sealed partial class DataverseWebApiPolicySeederTests
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
 
-        private HttpResponseMessage Patch(string path, string body)
+        /// <summary>
+        /// A PATCH as the Web API applies it: with If-Match: * an absent row answers 412; without it the PATCH is an upsert and creates the
+        /// row from the body (what the seeder must never cause).
+        /// </summary>
+        private HttpResponseMessage Patch(string path, string body, string? ifMatch)
         {
             if (FailWriteStatus is { } status)
             {
@@ -958,7 +1216,22 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
             var match = PatchTarget().Match(path);
             var id = Guid.Parse(match.Groups["id"].Value);
-            var row = (match.Groups["table"].Value == "sprk_policies" ? Policies : Versions)[id];
+            var table = match.Groups["table"].Value == "sprk_policies" ? Policies : Versions;
+            if (DeleteBeforePatch == id)
+            {
+                table.Remove(id);
+            }
+
+            if (!table.TryGetValue(id, out var row))
+            {
+                if (ifMatch == "*")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.PreconditionFailed) { Content = new StringContent("{\"error\":\"precondition failed\"}") };
+                }
+
+                table[id] = row = new JsonObject { ["statecode"] = 0 };   // an upsert: the PATCH created the row
+            }
+
             var source = JsonNode.Parse(body)!.AsObject();
             foreach (var property in source)
             {

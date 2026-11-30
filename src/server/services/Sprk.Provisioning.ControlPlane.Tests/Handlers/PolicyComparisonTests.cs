@@ -4,7 +4,8 @@
 // #2300: PolicyComparison is the public, HTTP-free comparison of a live policy / version row against its definition entry (the port of the
 // script's Get-PolicyDiffs, Get-VersionDiffs, Get-VersionEndAction). Shared by the H12b seeder and any read-only check; these tests
 // use it with no Dataverse at all. The seeder's own tests (DataverseWebApiPolicySeederTests) cover it through the HTTP flow.
-// Also the rule-domain allowlist both callers apply first (RuleDomains, the Web API port of the BFF's) and the refusal text they report.
+// Also the rule-domain allowlist both callers apply first (RuleDomains, the Web API port of the BFF's) and the refusal text they report,
+// and the administrator's-change rule (AdministratorChangeOf, JudgesEnd) both callers apply next.
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
@@ -144,5 +145,42 @@ public sealed class PolicyComparisonTests
         PolicyComparison.EndAction(p, v3, InSyncVersion(p, v3)).Should().Be(PolicyVersionEnd.None);
         PolicyComparison.EndAction(p, v3, InSyncVersion(p, v3) with { InForceTo = "2026-12-31T00:00:00Z" }).Should().Be(PolicyVersionEnd.Drift, "the current version has no end");
         PolicyComparison.EndDiff(p, v1, v1Row with { InForceTo = null }).Should().Contain("expected='2026-10-22T00:00:00Z'");
+    }
+
+    [Fact]
+    public void AdministratorChangeOf_RetiredPublishedOrNone()
+    {
+        var p = Know;
+        var adminVersion = Guid.NewGuid();
+        var pointed = InSyncVersion(p, p.Current) with { InForceTo = null };
+
+        PolicyComparison.AdministratorChangeOf(p, 1, p.Current.VersionId, null).Should().Be(PolicyAdministratorChange.Retired, "statecode not 0 is a retire");
+        PolicyComparison.AdministratorChangeOf(p, 0, adminVersion, pointed).Should().Be(PolicyAdministratorChange.Published);
+
+        // must not fire: a pointer inside the definition, or one naming an absent, foreign, inactive or ended version
+        PolicyComparison.AdministratorChangeOf(p, 0, adminVersion, pointed with { InForceTo = "2026-12-15T00:00:00Z" })
+            .Should().Be(PolicyAdministratorChange.None, "an ended current version is refused by the nightly job, so it is not an administrator's publish");
+        PolicyComparison.AdministratorChangeOf(p, 0, p.Versions[0].VersionId, InSyncVersion(p, p.Versions[0])).Should().Be(PolicyAdministratorChange.None);
+        PolicyComparison.AdministratorChangeOf(p, 0, null, null).Should().Be(PolicyAdministratorChange.None);
+        PolicyComparison.AdministratorChangeOf(p, 0, adminVersion, null).Should().Be(PolicyAdministratorChange.None);
+        PolicyComparison.AdministratorChangeOf(p, 0, adminVersion, pointed with { PolicyId = Owner }).Should().Be(PolicyAdministratorChange.None);
+        PolicyComparison.AdministratorChangeOf(p, 0, adminVersion, pointed with { StateCode = 1 }).Should().Be(PolicyAdministratorChange.None);
+    }
+
+    [Fact]
+    public void JudgesEnd_AfterAPublish_SkipsOnlyTheDefinitionsCurrentVersion()
+    {
+        var p = Know;
+
+        p.Versions.Should().OnlyContain(v => PolicyComparison.JudgesEnd(PolicyAdministratorChange.None, p, v));
+        p.Versions.Should().OnlyContain(v => !PolicyComparison.JudgesEnd(PolicyAdministratorChange.Retired, p, v));
+        p.Versions.Where(v => PolicyComparison.JudgesEnd(PolicyAdministratorChange.Published, p, v))
+            .Should().BeEquivalentTo(p.Versions.Where(v => v.VersionId != p.Current.VersionId));
+
+        var endedByThePublish = InSyncVersion(p, p.Current) with { InForceTo = "2026-12-01T00:00:00Z" };
+        PolicyComparison.VersionDiffs(p, p.Current, endedByThePublish, Option, PolicyAdministratorChange.Published).Should().BeEmpty();
+        PolicyComparison.VersionDiffs(p, p.Current, endedByThePublish, Option, PolicyAdministratorChange.None).Should().ContainSingle(d => d.StartsWith("sprk_inforceto", StringComparison.Ordinal));
+        PolicyComparison.JudgesPolicyColumns(PolicyAdministratorChange.Published).Should().BeFalse();
+        PolicyComparison.JudgesVersions(PolicyAdministratorChange.Published).Should().BeTrue();
     }
 }

@@ -5,8 +5,12 @@
 //
 //   - PolicyConfigurationVerifier: every policy and version row equal to its embedded definition -> Passed; a row ABSENT, a managed
 //     column or the current-version pointer differing, an immutable version column differing, a wrong sprk_inforceto, an inactive
-//     policy or version, a policy row of another rule domain, or an option label the live column lacks -> Failed. sprk_enabled = false
-//     and a foreign owner are NOT drift; a null or Ontology sprk_domain is ours (a row without the sprk_domain column is Inconclusive).
+//     version, a policy row of another rule domain, or an option label the live column lacks -> Failed, carrying the kinds of its
+//     findings. sprk_enabled = false and a foreign owner are NOT drift; a null or Ontology sprk_domain is ours (a row without the
+//     sprk_domain column is Inconclusive).
+//   - An administrator's change wins: a RETIRED policy is judged for presence and domain only; a policy running a version an
+//     administrator PUBLISHED is not judged for its columns, pointer or the end of the definition's current version, but its
+//     definition versions still are. Both pass and are listed. A pointer to an absent, foreign or inactive version still fails.
 //     A missing input, a token or read failure, an unreadable option set or definition, or a row without a column the compare needs
 //     -> Inconclusive (never a pass). Never writes.
 //   - PolicyLiveRead: the two $select lists equal the seeder's (reflection), so the read cannot drift from H12b's.
@@ -97,7 +101,7 @@ public sealed partial class PolicyConfigurationVerifierTests
             f => f.Policy(Know)["_sprk_currentversion_value"] = Know.Versions[0].VersionId.ToString("D"), "sprk_currentversion");
         yield return Case("the current-version pointer is empty", f => f.Policy(Know)["_sprk_currentversion_value"] = null, "sprk_currentversion");
         yield return Case("an option column holds another option", f => f.Policy(Know)["sprk_lane"] = 7, "sprk_lane");
-        yield return Case("a policy is inactive", f => f.Policy(Know)["statecode"] = 1, "INACTIVE (statecode 1)");
+        yield return Case("a definition version is inactive under an active policy", f => f.Version(Know, 1)["statecode"] = 1, "v1", "INACTIVE (statecode 1)");
         yield return Case("a version rule body differs", f => f.Version(Know, 3)["sprk_rulebody"] = "{\"type\":\"other\"}", "sprk_rulebody");
         yield return Case("a version rule body is not JSON", f => f.Version(Know, 3)["sprk_rulebody"] = "not json", "sprk_rulebody");
         yield return Case("a version decision plan differs", f => f.Version(Know, 3)["sprk_decisionplan"] = "{}", "sprk_decisionplan");
@@ -200,6 +204,147 @@ public sealed partial class PolicyConfigurationVerifierTests
         var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
 
         outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>("a confirmed defect is never downgraded to no-verdict");
+    }
+
+    [Theory]
+    [InlineData("absent", PolicyFindingKinds.Absent)]
+    [InlineData("drift", PolicyFindingKinds.Drift)]
+    [InlineData("inactiveVersion", PolicyFindingKinds.Drift)]
+    [InlineData("domain", PolicyFindingKinds.DomainCollision)]
+    [InlineData("label", PolicyFindingKinds.MissingOptionLabel)]
+    [InlineData("absentAndDomain", PolicyFindingKinds.Absent | PolicyFindingKinds.DomainCollision)]
+    public async Task AFailedCheck_CarriesTheKindsOfItsFindings(string scenario, PolicyFindingKinds expected)
+    {
+        var fake = new FakeDataverse();
+        switch (scenario)
+        {
+            case "absent": fake.Versions.Remove(Know.Versions[0].VersionId); break;
+            case "drift": fake.Policy(Know)["sprk_priority"] = Know.Priority + 1; break;
+            case "inactiveVersion": fake.Version(Know, 3)["statecode"] = 1; break;
+            case "domain": fake.Policy(Know)[RuleDomains.PolicyDomainColumn] = RuleDomains.PolicyDomainBilling; break;
+            case "label": fake.Options["sprk_policy.sprk_lane"].Remove(Know.Lane); break;
+            default:
+                fake.Policies.Remove(Intake.PolicyId);
+                fake.Policy(Know)[RuleDomains.PolicyDomainColumn] = RuleDomains.PolicyDomainBilling;
+                break;
+        }
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>().Which.Kinds.Should().Be(expected);
+    }
+
+    // ======================= an administrator's change wins over the seed =======================
+
+    [Fact]
+    public async Task ARetiredPolicy_IsJudgedForPresenceAndDomainOnly_AndListedInThePass()
+    {
+        var fake = new FakeDataverse();
+        fake.Policy(Know)["statecode"] = 1;
+        fake.Policy(Know)["sprk_priority"] = Know.Priority + 1;
+        fake.Policy(Know)["_sprk_currentversion_value"] = null;
+        fake.Versions.Remove(Know.Versions[0].VersionId);
+        fake.Version(Know, 3)["statecode"] = 1;
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        var passed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Passed>("an administrator's retire through the product wins over the seed").Subject;
+        passed.Summary.Should().Contain("policy POL-MATTER-NOBUDGET was retired by an administrator; left as is").And.Contain("6 versions");
+        fake.Requests.Should().NotContain(r => r.Path.EndsWith("/sprk_policyversions", StringComparison.Ordinal) && r.Query.Contains(Know.Versions[1].VersionId.ToString("D")),
+            "a retired policy's versions are not read");
+    }
+
+    [Fact]
+    public async Task ARetiredPolicyOfAnotherRuleDomain_IsStillACollision()
+    {
+        var fake = new FakeDataverse();
+        fake.Policy(Know)["statecode"] = 1;
+        fake.Policy(Know)[RuleDomains.PolicyDomainColumn] = RuleDomains.PolicyDomainBilling;
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>().Which.Kinds.Should().Be(PolicyFindingKinds.DomainCollision);
+    }
+
+    [Fact]
+    public async Task APolicyOfAnotherRuleDomain_HasItsVersionsLeftUnjudged_AsTheSeederDoes()
+    {
+        var fake = new FakeDataverse();
+        fake.Policy(Know)[RuleDomains.PolicyDomainColumn] = RuleDomains.PolicyDomainBilling;
+        foreach (var version in Know.Versions)
+        {
+            fake.Versions.Remove(version.VersionId);
+        }
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        var failed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>().Subject;
+        failed.Kinds.Should().Be(PolicyFindingKinds.DomainCollision, "a colliding policy's versions are not judged, so they are not reported ABSENT");
+        failed.Problem.Should().NotContain("ABSENT");
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(failed.Kinds);
+        remedy.Should().Contain("do NOT run the policy scripts");
+        remedy.Should().NotContain("Apply-DoLanePolicies.ps1", "the remedy must not tell the operator both not to run the scripts and to run them");
+    }
+
+    [Fact]
+    public async Task AnAdministratorsPublishedVersion_IsNotJudged_AndListedInThePass()
+    {
+        var fake = new FakeDataverse();
+        var adminVersion = fake.PublishAsAdministrator(Know, "2026-12-01T00:00:00Z");
+        fake.Policy(Know)["sprk_priority"] = Know.Priority + 1;   // managed columns of a published policy are not judged either
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        var passed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Passed>("an administrator's publish through the product wins over the seed").Subject;
+        passed.Summary.Should().Contain($"policy POL-MATTER-NOBUDGET runs version {adminVersion:D}, published by an administrator; left as is")
+            .And.Contain("9 versions");
+        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
+    }
+
+    [Theory]
+    [InlineData("immutable", "sprk_messagetemplate")]
+    [InlineData("earlierEnd", "sprk_inforceto")]
+    [InlineData("absentVersion", "ABSENT")]
+    [InlineData("inactiveVersion", "INACTIVE")]
+    public async Task AnAdministratorsPublishedVersion_StillJudgesTheDefinitionsVersions(string broken, string expected)
+    {
+        var fake = new FakeDataverse();
+        fake.PublishAsAdministrator(Know, "2026-12-01T00:00:00Z");
+        switch (broken)
+        {
+            case "immutable": fake.Version(Know, 2)["sprk_messagetemplate"] = "edited"; break;
+            case "earlierEnd": fake.Version(Know, 1)["sprk_inforceto"] = null; break;
+            case "absentVersion": fake.Versions.Remove(Know.Versions[0].VersionId); break;
+            default: fake.Version(Know, 2)["statecode"] = 1; break;
+        }
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>().Which.Problem.Should().Contain("POL-MATTER-NOBUDGET").And.Contain(expected);
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("anotherPolicy")]
+    [InlineData("inactive")]
+    [InlineData("ended")]
+    public async Task APointerToAVersionThatIsNotAnAdministratorsPublish_StillFails(string kind)
+    {
+        var fake = new FakeDataverse();
+        var adminVersion = fake.PublishAsAdministrator(Know, "2026-12-01T00:00:00Z");
+        switch (kind)
+        {
+            case "absent": fake.Versions.Remove(adminVersion); break;
+            case "anotherPolicy": fake.Versions[adminVersion]["_sprk_policy_value"] = Intake.PolicyId.ToString("D"); break;
+            case "ended": fake.Versions[adminVersion]["sprk_inforceto"] = "2026-12-15T00:00:00Z"; break;   // the nightly job refuses an ended current version
+            default: fake.Versions[adminVersion]["statecode"] = 1; break;
+        }
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        var failed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Failed>().Subject;
+        failed.Problem.Should().Contain("sprk_currentversion").And.Contain(adminVersion.ToString("D"));
+        failed.Kinds.Should().HaveFlag(PolicyFindingKinds.Drift);
     }
 
     // ======================= Inconclusive =======================
@@ -446,6 +591,25 @@ public sealed partial class PolicyConfigurationVerifierTests
         public JsonObject Policy(PolicyEntry policy) => Policies[policy.PolicyId];
 
         public JsonObject Version(PolicyEntry policy, int number) => Versions[policy.Versions.Single(v => v.VersionNumber == number).VersionId];
+
+        /// <summary>
+        /// What the product's publish route does (OntologyAdminAuthoringService.PublishVersionAsync): a new active version bound to the
+        /// policy, the current version ended at its inForceFrom, the pointer moved. Returns the new version's id.
+        /// </summary>
+        public Guid PublishAsAdministrator(PolicyEntry policy, string inForceFrom)
+        {
+            var id = Guid.NewGuid();
+            var row = VersionRow(policy, policy.Current);
+            row["sprk_policyversionid"] = id.ToString("D");
+            row["sprk_versionnumber"] = policy.Current.VersionNumber + 1;
+            row["sprk_messagetemplate"] = "authored by an administrator";
+            row["sprk_inforcefrom"] = inForceFrom;
+            row["sprk_inforceto"] = null;
+            Versions[id] = row;
+            Versions[policy.Current.VersionId]["sprk_inforceto"] = inForceFrom;
+            Policies[policy.PolicyId]["_sprk_currentversion_value"] = id.ToString("D");
+            return id;
+        }
 
         private void AddOption(string key, string? label)
         {

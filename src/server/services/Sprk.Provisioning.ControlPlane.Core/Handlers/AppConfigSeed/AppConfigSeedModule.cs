@@ -153,7 +153,7 @@ public static class AppConfigSeedModule
             logger: sp.GetRequiredService<ILogger<DataverseWebApiWorklistConfigSeeder>>()));
 
         // (1c) Ontology policies — #2300. The policies (and their versions) the stamp's nightly signal evaluator runs; created
-        // enabled (pending the owner's decision) and owned by the restricted-content owner team H7c recorded (H12b runs after H7c through H9 <- H7c). Independent of
+        // enabled (owner decision 2026-11-30: on by default, DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate) and owned by the restricted-content owner team H7c recorded (H12b runs after H7c through H9 <- H7c). Independent of
         // the other scopes.
         services.AddHttpClient(DataverseWebApiPolicySeeder.HttpClientName);
         services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiPolicySeeder(

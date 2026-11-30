@@ -1265,9 +1265,12 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     }
 
     [Fact]
-    public async Task AC49_PoliciesFailed_Quarantines_NamesTheScript_AndNeverReachesReady()
+    public async Task AC49_PoliciesFailed_Quarantines_NamesTheFindingAndItsRemedy_AndNeverReachesReady()
     {
-        var policies = new FakePolicyVerifier { Outcome = new PolicyConfigurationOutcome.Failed("1 finding(s): policy DO-TASK-OVERDUE is ABSENT") };
+        var policies = new FakePolicyVerifier
+        {
+            Outcome = new PolicyConfigurationOutcome.Failed("1 finding(s): policy DO-TASK-OVERDUE is ABSENT", PolicyFindingKinds.Absent),
+        };
         var repo = new FakeRepository(BuildRun(), etag: "etag-49");
         var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = policies);
 
@@ -1276,15 +1279,59 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationFailed);
-        failure.Diagnostic.Should().Contain("ABSENT")
-            .And.Contain("Apply-DoLanePolicies.ps1 -CustomerBusinessUnit")
-            .And.Contain("config/know-promotion.policies.json")
-            .And.Contain("Apply-IntakeApprovalPolicy.ps1")
-            .And.Contain("-Verify -RequireRows")
-            .And.Contain("new version entry");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain(H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Absent))
+            .And.Contain("clear the quarantine and resume");
         failure.Diagnostic.Should().NotContain("resume H12b", "a resume never runs a completed H12b again")
             .And.NotContain("Resume H12b");
         seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void AC49a_PolicyRemedy_AbsentRows_NamesAllThreeScripts_AndThatTheyCreateDisabledPolicies()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Absent);
+
+        remedy.Should().Contain("Apply-DoLanePolicies.ps1 -CustomerBusinessUnit").And.Contain("-DefinitionPath config/know-promotion.policies.json")
+            .And.Contain("Apply-IntakeApprovalPolicy.ps1 -CustomerBusinessUnit").And.Contain("-Verify -RequireRows")
+            .And.Contain("create policies DISABLED").And.Contain("enable each policy the scripts created");
+        remedy.Should().NotContain("rule domain", "an absent row is not a collision").And.NotContain("-Verify first");
+    }
+
+    [Fact]
+    public void AC49b_PolicyRemedy_Drift_RunsTheScriptsWithVerifyFirst()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Drift);
+
+        remedy.Should().Contain("-Verify first").And.Contain("Apply-DoLanePolicies.ps1").And.Contain("new version entry");
+        remedy.Should().Contain("administrator settles", "the scripts refuse a pointer that is neither the definition's nor an administrator's publish");
+        remedy.Should().NotContain("DISABLED", "nothing is created for a drift").And.NotContain("rule domain");
+    }
+
+    [Fact]
+    public void AC49c_PolicyRemedy_DomainCollision_IsAnAdministratorsCall_AndSaysNotToRunTheScripts()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.DomainCollision);
+
+        remedy.Should().Contain("another rule domain").And.Contain("administrator must resolve").And.Contain("do NOT run the policy scripts");
+        remedy.Should().NotContain("Apply-DoLanePolicies.ps1", "the scripts are not the remedy for a collision");
+    }
+
+    [Fact]
+    public void AC49d_PolicyRemedy_MixedKinds_PutsTheCollisionFirst_AndKeepsEachRemedy()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.DomainCollision | PolicyFindingKinds.Absent | PolicyFindingKinds.Drift);
+
+        remedy.IndexOf("do NOT run the policy scripts", StringComparison.Ordinal).Should().BeLessThan(remedy.IndexOf("ABSENT", StringComparison.Ordinal));
+        remedy.Should().Contain("create policies DISABLED").And.Contain("-Verify first");
+    }
+
+    [Fact]
+    public void AC49e_PolicyRemedy_MissingOptionLabel_PointsAtTheSolution_NotTheScripts()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.MissingOptionLabel);
+
+        remedy.Should().Contain("option label").And.Contain("solution");
+        remedy.Should().NotContain("Apply-DoLanePolicies.ps1");
     }
 
     [Fact]

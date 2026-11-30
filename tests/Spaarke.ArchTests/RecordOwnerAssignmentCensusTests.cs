@@ -984,13 +984,18 @@ public class RecordOwnerAssignmentCensusTests
     // #2300 / D-197: a RestrictedContentConfiguration owner write is not a resolver answer (the control plane cannot call the resolver),
     // so it is allowed only in its narrow shape: the owner value is the team id the file parsed from RestrictedContentOwnerTeamId (H7c's
     // team, handed over in InterStepState), never a literal or a team found another way, and the file's creates are literal POSTs to the
-    // two policy tables only. Widening either fails here; the controls below prove both checks fire.
+    // two policy tables only. A PATCH in that file never carries an owner (an existing row is never re-owned): no owner key, no "ownerid"
+    // text, no call of the censused owner member and no local assigned from it in a PATCH statement. Widening any of these fails here; the
+    // controls below prove each check fires.
     private static readonly Regex RestrictedContentTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bRestrictedContentOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
     private static readonly Regex PostEntitySet = new(@"\bHttpMethod\.Post\s*,\s*(?<set>""[^""]*""|[^,)]+)", RegexOptions.Compiled);
 
     private static readonly string[] RestrictedContentConfigurationSets = { "\"sprk_policies\"", "\"sprk_policyversions\"" };
+
+    /// <summary>A PATCH statement: from <c>HttpMethod.Patch</c> to the end of its statement.</summary>
+    private static readonly Regex PatchStatement = new(@"\bHttpMethod\.Patch\b[^;]*;", RegexOptions.Compiled);
 
     [Fact(DisplayName = "#2300 (D-197): a RestrictedContentConfiguration owner write takes the H7c team id and its file creates only policy rows")]
     public void EveryRestrictedContentConfigurationWriteIsNarrow()
@@ -1003,6 +1008,7 @@ public class RecordOwnerAssignmentCensusTests
             .SelectMany(e => CodeOf(files, e.FileName) is { } code
                 ? RestrictedContentConfigurationProblems(code, e.FileName, e.Member, globalKeys)
                 : new[] { $"{e.FileName}: not found" })
+            .Distinct()
             .ToList();
         Assert.True(problems.Count == 0,
             "RestrictedContentConfiguration owner writes outside their narrow shape (#2300, D-197):" + Environment.NewLine +
@@ -1010,7 +1016,8 @@ public class RecordOwnerAssignmentCensusTests
 
         // Must-not-fire control: the sanctioned shape.
         const string parse = "if (!Guid.TryParse(input.RestrictedContentOwnerTeamId, out var teamId)) return; ";
-        const string post = "await dv.SendAsync(HttpMethod.Post, \"sprk_policies\", Body(p)); ";
+        const string post = "await dv.SendAsync(HttpMethod.Post, \"sprk_policies\", Body(p)); " +
+            "await dv.SendAsync(HttpMethod.Patch, $\"sprk_policies({p.Id:D})\", new Dictionary<string, object?> { [\"sprk_inforceto\"] = end }); ";
         const string member = "private Dictionary<string, object?> Body(PolicyEntry p) => new() { [\"sprk_name\"] = p.Name, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
         var sanctioned = "class S { async Task Run() { " + parse + post + "} " + member + " }";
         var none = new HashSet<string>();
@@ -1024,6 +1031,15 @@ public class RecordOwnerAssignmentCensusTests
         Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("RestrictedContentOwnerTeamId", "OtherTeamId"), "Seeded.cs", "Body", none));
         Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("\"sprk_policies\"", "\"sprk_documents\""), "Seeded.cs", "Body", none));
         Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("\"sprk_policies\"", "entitySet"), "Seeded.cs", "Body", none));
+
+        // Must-fire controls for a PATCH: an inline owner key, the owner member as its body, a local assigned from the owner member.
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace("[\"sprk_inforceto\"] = end", "[\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\""), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace("new Dictionary<string, object?> { [\"sprk_inforceto\"] = end }", "Body(p)"), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace("await dv.SendAsync(HttpMethod.Patch", "var b = Body(p); await dv.SendAsync(HttpMethod.Patch")
+                .Replace("new Dictionary<string, object?> { [\"sprk_inforceto\"] = end }", "b"), "Seeded.cs", "Body", none));
     }
 
     /// <summary>The problems of one <see cref="OwnerWriteKind.RestrictedContentConfiguration"/> member (see the section comment).</summary>
@@ -1062,6 +1078,18 @@ public class RecordOwnerAssignmentCensusTests
 
         foreach (var set in sets.Where(s => !RestrictedContentConfigurationSets.Contains(s, StringComparer.Ordinal)))
             yield return $"{fileName}: creates through a POST to {set}, not only sprk_policies / sprk_policyversions";
+
+        // A PATCH never carries an owner: an existing row is never re-owned.
+        var memberCall = new Regex(@"\b" + Regex.Escape(member) + @"\s*\(");
+        var ownerLocals = new Regex(@"\bvar\s+(?<name>\w+)\s*=\s*" + Regex.Escape(member) + @"\s*\(").Matches(code)
+            .Select(m => new Regex(@"\b" + Regex.Escape(m.Groups["name"].Value) + @"\b")).ToList();
+        foreach (Match patch in PatchStatement.Matches(code))
+        {
+            var statement = patch.Value;
+            if (OwnerWritesIn(statement, globalKeys).Any() || statement.Contains("ownerid", StringComparison.OrdinalIgnoreCase)
+                || memberCall.IsMatch(statement) || ownerLocals.Any(local => local.IsMatch(statement)))
+                yield return $"{fileName}: a PATCH carries an owner (`{statement.Trim()}`); an existing row is never re-owned";
+        }
     }
 
     /// <summary>

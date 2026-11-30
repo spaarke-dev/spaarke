@@ -56,6 +56,8 @@ BeforeAll {
         $global:SetCustomerOwnerTeamsTest_DirectUsers = 0
         $global:SetCustomerOwnerTeamsTest_DirectRoleSetUp = $false
         $global:SetCustomerOwnerTeamsTest_DirectUnitName = 'Spaarke Direct Messages'
+        $global:SetCustomerOwnerTeamsTest_OnWrite = $null   # null = every write fails the test
+        $global:SetCustomerOwnerTeamsTest_CallerId = '00000000-0000-4000-9000-0000000000f1'
     }
 
     # The Direct team, set up exactly as the config declares (team, role, the Direct unit's copy assigned, Read at Basic).
@@ -90,8 +92,13 @@ Describe 'Set-CustomerOwnerTeams.ps1 (mocked Dataverse, no writes)' {
         $global:LASTEXITCODE = 0
         Mock az { 'test-token' }
         Mock Invoke-RestMethod {
-            if ($Method -ne 'Get') { throw "Test: the script wrote ($Method $Uri)." }
+            if ($Method -ne 'Get') {
+                # Only the 'created team' context answers writes (it sets the handler); everywhere else a write fails the test.
+                if ($global:SetCustomerOwnerTeamsTest_OnWrite) { return & $global:SetCustomerOwnerTeamsTest_OnWrite $Method ([string]$Uri) }
+                throw "Test: the script wrote ($Method $Uri)."
+            }
             $u = [string]$Uri
+            if ($u -match '/WhoAmI$') { return [pscustomobject]@{ UserId = $global:SetCustomerOwnerTeamsTest_CallerId } }
             $w = 'SetCustomerOwnerTeamsTest_'
             $root = (Get-Variable -Scope Global -Name "${w}RootId").Value
             $directId = (Get-Variable -Scope Global -Name "${w}DirectId").Value
@@ -227,6 +234,46 @@ Describe 'Set-CustomerOwnerTeams.ps1 (mocked Dataverse, no writes)' {
         $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; ConfigPaths = @(Join-Path $script:RepoRoot 'config' 'direct-message-owner-role.json') }
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match "names business unit 'direct'"
+    }
+
+    # #2429 H7c review F1: a member the team create added must be gone before anything later in the step can fail or stop,
+    # or the re-run sees TEAM MEMBERS (an owner decision) on a team the run made. The writes here change the world: the
+    # create makes the team (with the caller as its member when the test says so), RemoveMembersTeam empties it, and the
+    # role create then fails as a transient fault would (429).
+    Context '-Apply removes the member the team create added straight after the create (H7c review F1)' {
+        BeforeEach {
+            $global:SetCustomerOwnerTeamsTest_CreateAddsMember = $true
+            $global:SetCustomerOwnerTeamsTest_Writes = [System.Collections.Generic.List[string]]::new()
+            $global:SetCustomerOwnerTeamsTest_OnWrite = {
+                param($Method, $Uri)
+                $global:SetCustomerOwnerTeamsTest_Writes.Add("$Method $Uri")
+                if ($Uri -match '/teams$') {
+                    $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+                    if ($global:SetCustomerOwnerTeamsTest_CreateAddsMember) { $global:SetCustomerOwnerTeamsTest_Members = 1 }
+                    return $null
+                }
+                if ($Uri -match '/Microsoft\.Dynamics\.CRM\.RemoveMembersTeam$') { $global:SetCustomerOwnerTeamsTest_Members = 0; return $null }
+                if ($Uri -match '/roles$') { throw 'Test: 429 Too Many Requests on the role create.' }
+                throw "Test: unexpected write ($Method $Uri)."
+            }
+            $script:Restricted = @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; Apply = $true; ConfigPaths = @(Join-Path $script:RepoRoot 'config' 'restricted-content-owner-role.json') }
+        }
+
+        It 'must fire: the member is removed before the role create, so a fault there leaves the new team memberless' {
+            $r = Invoke-Script $script:Restricted
+            $r.ExitCode | Should -Be 1 -Because $r.Output
+            $r.Output | Should -Match '429 Too Many Requests'
+            @($global:SetCustomerOwnerTeamsTest_Writes | ForEach-Object { ($_ -split '/api/data/v9\.2/')[-1] }) |
+                Should -Be @('teams', "teams($($global:SetCustomerOwnerTeamsTest_TeamId))/Microsoft.Dynamics.CRM.RemoveMembersTeam", 'roles')
+            $global:SetCustomerOwnerTeamsTest_Members | Should -Be 0 -Because 'a re-run must not find the create''s member and quarantine'
+        }
+
+        It 'must not fire: a create that adds no member is followed by no RemoveMembersTeam' {
+            $global:SetCustomerOwnerTeamsTest_CreateAddsMember = $false
+            $r = Invoke-Script $script:Restricted
+            $r.ExitCode | Should -Be 1 -Because $r.Output
+            @($global:SetCustomerOwnerTeamsTest_Writes | ForEach-Object { ($_ -split '/api/data/v9\.2/')[-1] }) | Should -Be @('teams', 'roles')
+        }
     }
 
     Context 'No mode accepts the ontology writer''s unit as a customer unit (task 269)' {

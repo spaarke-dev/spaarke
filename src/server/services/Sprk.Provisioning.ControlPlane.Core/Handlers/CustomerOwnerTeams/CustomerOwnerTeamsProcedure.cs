@@ -28,8 +28,9 @@
 //   2. Apply: the org setting (re-read immediately before the write and stop, writing nothing, if it changed since the
 //      first read; one element changed, every other element written back as read; read back: the value is true and no
 //      other element changed, except the two companion elements Dataverse adds with it, ISS-053); then each owner team with
-//      drift (create the team and the role if missing; re-read; take off any member the CREATE itself added; set each
-//      declared privilege to Basic and strip every privilege outside the file — always after the add, because the platform
+//      drift (create the team if missing and, straight after the create and before anything else, take off any member
+//      the CREATE itself added — so no fault or refusal later in the step can leave the run's own member behind for the
+//      resumed run to quarantine; create the role if missing; re-read; set each declared privilege to Basic and strip every privilege outside the file — always after the add, because the platform
 //      re-injects privileges on every AddPrivilegesRole, setup guide §5.4; assign the customer unit's copy to the team);
 //      then each directly assigned role with drift (create it with isinherited 0, or set the root role's isinherited to 0;
 //      set each declared privilege to Deep; strip; re-read and require the customer unit's copy).
@@ -363,12 +364,21 @@ public sealed class CustomerOwnerTeamsProcedure
         foreach (var (d, before, _) in teamStates.Where(s => s.Drift.Count > 0))
         {
             var def = d.Definition;
-            var createdTeam = false;
             if (before.Team is null)
             {
-                await Write($"create the Owner team '{def.TeamName}' in '{topology.Customer.Name}' ({topology.Customer.Id}), with no members",
+                var createdId = await Write($"create the Owner team '{def.TeamName}' in '{topology.Customer.Name}' ({topology.Customer.Id}), with no members",
                     () => dv.CreateOwnerTeamAsync(t, topology.Customer.Id, def.TeamName!, TeamDescription(def), ct)).ConfigureAwait(false);
-                createdTeam = true;
+
+                // IMMEDIATELY, before any other write, read or early return: a member the new team has now was added by the
+                // create itself (Dataverse adds the caller), never by a person. Removing it later would leave it behind on a
+                // fault or refusal in between, and the resumed run would then see TEAM MEMBERS (an owner decision) and
+                // quarantine a team this run made.
+                var added = await dv.ListTeamMembersAsync(t, createdId, CreatedTeamMemberPage, ct).ConfigureAwait(false);
+                if (added.Count > 0)
+                {
+                    await Do($"remove the {added.Count} member(s) the create added to '{def.TeamName}'",
+                        () => dv.RemoveTeamMembersAsync(t, createdId, added, ct)).ConfigureAwait(false);
+                }
             }
             if (before.Role is null)
             {
@@ -399,17 +409,6 @@ public sealed class CustomerOwnerTeamsProcedure
             }
             var team = s.Team;
             var copy = s.Copy;
-
-            if (createdTeam)
-            {
-                // Only a team THIS run created: a member it has now was added by the create itself, never by a person.
-                var added = await dv.ListTeamMembersAsync(t, team.Id, CreatedTeamMemberPage, ct).ConfigureAwait(false);
-                if (added.Count > 0)
-                {
-                    await Do($"remove the {added.Count} member(s) the create added to '{def.TeamName}'",
-                        () => dv.RemoveTeamMembersAsync(t, team.Id, added, ct)).ConfigureAwait(false);
-                }
-            }
 
             await SetRolePrivilegesAsync(t, d, s.Role.Id, s.Held, topology, Do, ct).ConfigureAwait(false);
 

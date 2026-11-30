@@ -773,7 +773,6 @@ try {
 
     function Invoke-ApplyTeam($d, $s) {
         $config = $d.Config
-        $createdTeam = $false
         if ($null -eq $s.Team) {
             $me = (Invoke-DvGet 'WhoAmI').UserId
             Invoke-DvPost 'teams' @{
@@ -783,8 +782,20 @@ try {
                 'administratorid@odata.bind' = "/systemusers($me)"
                 description                  = "Memberless owner team for the tables of config/$($d.File) in this customer business unit. MUST NEVER have a member or any other role."
             } | Out-Null
-            $createdTeam = $true
             Write-Host "CREATED team '$($config.teamName)' in $($customer.name)." -ForegroundColor Green
+
+            # IMMEDIATELY, before any other write, read or stop: a member the new team has now was added by the create itself
+            # (Dataverse adds the caller), never by a person. Removing it later would leave it behind on a failure or refusal
+            # in between, and the re-run would then see TEAM MEMBERS (an owner decision) on a team this run made.
+            $created = @(Get-DvAll "teams?`$select=teamid&`$filter=name eq '$(Q $config.teamName)' and _businessunitid_value eq $customerId and teamtype eq 0")
+            if ($created.Count -ne 1) { throw "'$($config.teamName)' could not be read back after it was created (found $($created.Count))." }
+            $added = @(Get-DvAll "teams($($created[0].teamid))/teammembership_association?`$select=systemuserid,fullname")
+            if ($added.Count -gt 0) {
+                Invoke-DvPost "teams($($created[0].teamid))/Microsoft.Dynamics.CRM.RemoveMembersTeam" @{
+                    Members = @($added | ForEach-Object { @{ '@odata.type' = 'Microsoft.Dynamics.CRM.systemuser'; systemuserid = $_.systemuserid } })
+                } | Out-Null
+                Write-Host "REMOVED the $($added.Count) member(s) the create added to '$($config.teamName)'." -ForegroundColor Green
+            }
         }
         if ($null -eq $s.Role) {
             Invoke-DvPost 'roles' @{
@@ -798,14 +809,6 @@ try {
         $s = Get-State $d
         if ($null -eq $s.Team -or $null -eq $s.Role) { throw "'$($config.teamName)' or '$($config.roleName)' could not be read back after it was created." }
         if ($null -eq $s.Copy) { throw "'$($config.roleName)' has no copy in $($customer.name) to assign. Nothing further was written for it." }
-
-        if ($createdTeam -and $s.Members.Count -gt 0) {
-            # Only a team THIS run created: a member it has now was added by the create itself, never by a person.
-            Invoke-DvPost "teams($($s.Team.teamid))/Microsoft.Dynamics.CRM.RemoveMembersTeam" @{
-                Members = @($s.Members | ForEach-Object { @{ '@odata.type' = 'Microsoft.Dynamics.CRM.systemuser'; systemuserid = $_.systemuserid } })
-            } | Out-Null
-            Write-Host "REMOVED the $($s.Members.Count) member(s) the create added to '$($config.teamName)'." -ForegroundColor Green
-        }
 
         Set-RolePrivileges $d $s.Role.roleid $s.Held
 

@@ -17,9 +17,17 @@
 //      sprk_severity; sprk_policyversion: sprk_ruletype). A label the column lacks -> Failed before any write.
 //   4. The owner team is re-checked by id: it exists, teamtype 0 (Owner), isdefault false, and has NO member of any kind.
 //      Anything else, or an unreadable answer -> Failed before any write.
-//   5. Per definition, per policy (the script's order): policy row (absent -> POST; present -> PATCH what differs), each
-//      version row (absent -> POST; present -> immutable), end the superseded versions, THEN move sprk_currentversion.
-//   6. Read every policy and version back and compare; any difference -> Failed.
+//   5. Per definition, per policy (the script's order), JUDGE BEFORE WRITE: every row of the policy is read and judged first (rule
+//      domain, code, an administrator's change, each version's immutable columns, the ends, the pointer); any refusal -> Failed with
+//      nothing of that policy written. Then: policy row (absent -> POST; present -> PATCH what differs), each version row (absent ->
+//      POST), end the superseded versions, THEN move sprk_currentversion. Every PATCH carries If-Match: * (never an upsert).
+//   6. Read every policy and version back and compare; any difference -> Failed (for a row this run created, also the owner and
+//      sprk_enabled = PoliciesEnabledOnCreate).
+//
+// AN ADMINISTRATOR'S CHANGE WINS (PolicyComparison.AdministratorChangeOf, the rule H13's check uses too): a policy an administrator
+// RETIRED, or one whose pointer names an active, open version of it that an administrator PUBLISHED through the product, gets no write at
+// all; it is named in the result text. A pointer to an absent, foreign, inactive or ended version is not a publish: it is Failed, never
+// re-pointed.
 //
 // SEMANTICS (kept from the script)
 //   - A policy is created with sprk_enabled = PoliciesEnabledOnCreate (true). sprk_enabled is NEVER written on an existing row: an
@@ -178,10 +186,10 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             return AppConfigSeederResult.Failed($"policies seed FAILED: token acquisition error: {ex.GetType().Name}: {ex.Message}");
         }
 
-        var dataverse = new Session(_httpClient, envUri, token, cancellationToken);
+        var dataverse = new Session(_httpClient, envUri, cancellationToken);
         try
         {
-            var maps = await OptionMaps.ReadAsync(dataverse).ConfigureAwait(false);
+            var maps = await OptionMaps.ReadAsync(dataverse, token).ConfigureAwait(false);
             var labelProblems = maps.Check(definitions);
             if (labelProblems.Count > 0)
             {
@@ -190,17 +198,17 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                     ". Nothing was written: fix the definition or the environment's option sets.");
             }
 
-            await CheckOwnerTeamAsync(dataverse, teamId).ConfigureAwait(false);
+            await CheckOwnerTeamAsync(dataverse, teamId, token).ConfigureAwait(false);
 
             var run = new ApplyRun(dataverse, maps, teamId);
             foreach (var definition in definitions)
             {
-                await run.ApplyAsync(definition).ConfigureAwait(false);
+                await run.ApplyAsync(definition, token).ConfigureAwait(false);
             }
 
             foreach (var definition in definitions)
             {
-                await run.ReadBackAsync(definition).ConfigureAwait(false);
+                await run.ReadBackAsync(definition, token).ConfigureAwait(false);
             }
 
             return AppConfigSeederResult.Ok(run.Summary(definitions));
@@ -223,9 +231,9 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     /// The owner team, re-read by id: it exists, is an Owner team (teamtype 0), is not the business unit's default team, and has no member
     /// of any kind (the rule of RestrictedContentOwnerTeam, which H7c verified; re-checked because the rows are owned by it from here on).
     /// </summary>
-    private static async Task CheckOwnerTeamAsync(Session dataverse, Guid teamId)
+    private static async Task CheckOwnerTeamAsync(Session dataverse, Guid teamId, string bearerToken)
     {
-        var teams = await dataverse.RowsAsync($"teams?$select=teamid,teamtype,isdefault&$filter=teamid eq {teamId:D}").ConfigureAwait(false);
+        var teams = await dataverse.RowsAsync($"teams?$select=teamid,teamtype,isdefault&$filter=teamid eq {teamId:D}", bearerToken).ConfigureAwait(false);
         if (teams.Count == 0)
         {
             throw new SeedFailure($"the {OwnerTeamLabel} {teamId:D} does not exist on this environment. Nothing was written.");
@@ -242,18 +250,22 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             throw new SeedFailure($"the {OwnerTeamLabel} {teamId:D} is a business unit's default team or its isdefault could not be read. Nothing was written.");
         }
 
-        var members = await dataverse.RowsAsync($"teammemberships?$select=systemuserid&$filter=teamid eq {teamId:D}&$top={MemberReadLimit}").ConfigureAwait(false);
+        var members = await dataverse.RowsAsync($"teammemberships?$select=systemuserid&$filter=teamid eq {teamId:D}&$top={MemberReadLimit}", bearerToken).ConfigureAwait(false);
         if (members.Count > 0)
         {
             throw new SeedFailure($"the {OwnerTeamLabel} {teamId:D} has a member; a restricted-content owner team must have none. Nothing was written.");
         }
     }
 
-    /// <summary>The policy and version work of one seed run: counts, the rows this run created and the rows owned by someone else.</summary>
+    /// <summary>
+    /// The policy and version work of one seed run: counts, the rows this run created, the rows owned by someone else and the policies an
+    /// administrator changed. Every method takes the caller's token as a parameter; nothing here holds it.
+    /// </summary>
     private sealed class ApplyRun(Session dv, OptionMaps maps, Guid teamId)
     {
         private readonly HashSet<Guid> _created = [];
         private readonly List<string> _foreignOwned = [];
+        private readonly List<string> _administratorChanges = [];
         private Guid? _authoredBy;
         private int _policiesCreated;
         private int _policiesUpdated;
@@ -266,11 +278,17 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
         {
             var text =
                 $"policies seed OK: {string.Join(", ", definitions.Select(d => d.Kind))}; " +
-                $"policies {_policiesCreated} created, {_policiesUpdated} updated, {_policiesUnchanged} unchanged; " +
+                $"policies {_policiesCreated} created, {_policiesUpdated} updated, {_policiesUnchanged} unchanged" +
+                (_administratorChanges.Count > 0 ? $", {_administratorChanges.Count} left as an administrator changed them" : string.Empty) + "; " +
                 $"versions {_versionsCreated} created, {_versionsUpdated} updated, {_versionsUnchanged} unchanged; " +
                 "read-back equals the definitions. " + (PoliciesEnabledOnCreate
                     ? "Created policies are ENABLED (sprk_enabled = Yes); an existing row's sprk_enabled is never written."
                     : "Created policies are DISABLED (sprk_enabled = No): the owner enables each after review; an existing row's sprk_enabled is never written.");
+            if (_administratorChanges.Count > 0)
+            {
+                text += $" An administrator's change through the product wins over the seed, so nothing was written for: {string.Join("; ", _administratorChanges)}.";
+            }
+
             if (_foreignOwned.Count > 0)
             {
                 text += $" {_foreignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were not re-owned: {string.Join(", ", _foreignOwned)}.";
@@ -279,111 +297,179 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             return text;
         }
 
-        internal async Task ApplyAsync(PolicyDefinition definition)
+        /// <summary>
+        /// Per policy: reads and judges EVERY row first (domain, code, the administrator's change, version immutables, ends, pointer), and only
+        /// when the policy passes writes it: policy (POST or PATCH of what differs), versions (POST), ends (PATCH), pointer (PATCH), in the
+        /// product's publish order. A refusal therefore leaves nothing of that policy half-written.
+        /// </summary>
+        internal async Task ApplyAsync(PolicyDefinition definition, string bearerToken)
         {
             foreach (var policy in definition.Policies)
             {
-                var createdPolicy = false;
-                var changed = false;
-                var row = await ReadPolicyAsync(policy.PolicyId).ConfigureAwait(false);
-                if (row is null)
-                {
-                    await dv.SendAsync(HttpMethod.Post, "sprk_policies", PolicyCreateBody(policy)).ConfigureAwait(false);
-                    _created.Add(policy.PolicyId);
-                    createdPolicy = true;
-                }
-                else
+                // ---- read and judge: no write until every row of this policy is judged ----
+                var row = await ReadPolicyAsync(policy.PolicyId, bearerToken).ConfigureAwait(false);
+                var change = PolicyAdministratorChange.None;
+                var columnDiffs = new List<PolicyColumnDiff>();
+                Guid? pointer = null;
+                if (row is not null)
                 {
                     if (!RuleDomains.IsOntologyPolicy(row.Element))
                     {
                         throw new SeedFailure($"{PolicyComparison.DomainRefusal(policy, row.Element)} Nothing was written for this policy.");
                     }
 
-                    var diffs = PolicyDiffs(policy, row).Where(d => d.Column != "sprk_currentversion").ToList();
-                    if (diffs.Any(d => d.Column == "sprk_policycode"))
+                    pointer = LiveGuid(row, "_sprk_currentversion_value");
+                    change = await AdministratorChangeAsync(policy, row, bearerToken).ConfigureAwait(false);
+                    if (change == PolicyAdministratorChange.Retired)
                     {
-                        throw new SeedFailure(
-                            $"{policy.Code}: the policy row {policy.PolicyId:D} has {diffs.First(d => d.Column == "sprk_policycode").Text}. The code is the policy's identity and is never rewritten.");
+                        _administratorChanges.Add(PolicyComparison.AdministratorChangeNote(policy, change, pointer)!);
+                        continue;
                     }
 
-                    if (diffs.Count > 0)
+                    if (PolicyComparison.JudgesPolicyColumns(change))
                     {
-                        var patch = diffs.ToDictionary(d => d.Column, d => d.Expected, StringComparer.Ordinal);
-                        await dv.SendAsync(HttpMethod.Patch, $"sprk_policies({policy.PolicyId:D})", patch).ConfigureAwait(false);
+                        columnDiffs = PolicyDiffs(policy, row).Where(d => d.Column != "sprk_currentversion").ToList();
+                        if (columnDiffs.Find(d => d.Column == "sprk_policycode") is { } codeDiff)
+                        {
+                            throw new SeedFailure(
+                                $"{policy.Code}: the policy row {policy.PolicyId:D} has {codeDiff.Text}. The code is the policy's identity and is never rewritten. Nothing was written for this policy.");
+                        }
+
+                        if (PolicyComparison.PointsOutsideTheDefinition(policy, pointer))
+                        {
+                            // Not an administrator's publish (AdministratorChangeAsync said None): the version is absent, another policy's, inactive or ended.
+                            throw new SeedFailure(
+                                $"{policy.Code}: sprk_currentversion names version {pointer:D}, which is not a version of the definition and not an active, " +
+                                "open version of this policy. It is never re-pointed over: an administrator must settle it. Nothing was written for this policy.");
+                        }
+                    }
+                }
+
+                var versionRows = new List<(PolicyVersionEntry Version, Row? Row)>();
+                foreach (var version in policy.Versions)
+                {
+                    var versionRow = await ReadVersionAsync(version.VersionId, bearerToken).ConfigureAwait(false);
+                    if (versionRow is not null)
+                    {
+                        // sprk_inforceto is judged below (stamped when it is the allowed write, drift otherwise).
+                        var diffs = VersionDiffs(policy, version, versionRow, includeEnd: false);
+                        if (diffs.Count > 0)
+                        {
+                            throw new SeedFailure(
+                                $"{policy.Code} v{version.VersionNumber}: the live version differs from the definition ({string.Join(", ", diffs)}). " +
+                                "A published version is immutable (FR-49): add a NEW version entry instead of editing this one. Nothing was written for this policy.");
+                        }
+                    }
+
+                    versionRows.Add((version, versionRow));
+                }
+
+                if (change == PolicyAdministratorChange.Published)
+                {
+                    // Nothing is written for a policy an administrator published; what is still judged is what the check judges.
+                    foreach (var (version, versionRow) in versionRows)
+                    {
+                        if (versionRow is null)
+                        {
+                            throw new SeedFailure(
+                                $"{policy.Code} v{version.VersionNumber}: the version row is absent, and the policy runs a version an administrator published, " +
+                                "so the seed writes nothing for it. Nothing was written for this policy.");
+                        }
+
+                        if (PolicyComparison.JudgesEnd(change, policy, version) && EndAction(policy, version, versionRow) != PolicyVersionEnd.None)
+                        {
+                            throw new SeedFailure(
+                                $"{policy.Code} v{version.VersionNumber}: its sprk_inforceto differs from the expected end ({EndDiff(policy, version, versionRow)}), " +
+                                "and the policy runs a version an administrator published, so the seed writes nothing for it. Nothing was written for this policy.");
+                        }
+
+                        NoteForeignOwner(versionRow, $"{policy.Code} v{version.VersionNumber}");
+                    }
+
+                    NoteForeignOwner(row!, $"policy {policy.Code}");
+                    _administratorChanges.Add(PolicyComparison.AdministratorChangeNote(policy, change, pointer)!);
+                    continue;
+                }
+
+                // The ends: a superseded version still open (or created by this run) is stamped; any other end, or an end on the current
+                // version, is drift and is never rewritten.
+                var stamps = new List<(PolicyVersionEntry Version, string End)>();
+                foreach (var (version, versionRow) in versionRows)
+                {
+                    var end = policy.ExpectedInForceTo(version);
+                    var action = versionRow is null
+                        ? (end is null ? PolicyVersionEnd.None : PolicyVersionEnd.Stamp)
+                        : EndAction(policy, version, versionRow);
+                    switch (action)
+                    {
+                        case PolicyVersionEnd.Stamp:
+                            stamps.Add((version, end!));
+                            break;
+                        case PolicyVersionEnd.Drift:
+                            throw new SeedFailure(
+                                $"{policy.Code} v{version.VersionNumber}: its sprk_inforceto differs from the expected end ({EndDiff(policy, version, versionRow!)}). " +
+                                "A version row is never rewritten: fix it by hand in Dataverse or with the product's publish route. Nothing was written for this policy.");
+                    }
+                }
+
+                if (versionRows.Any(v => v.Row is null))
+                {
+                    // A read, before the first write: the versions' author.
+                    await AuthoredByAsync(bearerToken).ConfigureAwait(false);
+                }
+
+                // ---- write: policy, versions, ends, then the pointer (the product's publish order, OntologyAdminAuthoringService) ----
+                var changed = false;
+                if (row is null)
+                {
+                    await dv.SendAsync(HttpMethod.Post, "sprk_policies", PolicyCreateBody(policy), bearerToken).ConfigureAwait(false);
+                    _created.Add(policy.PolicyId);
+                }
+                else
+                {
+                    if (columnDiffs.Count > 0)
+                    {
+                        var patch = columnDiffs.ToDictionary(d => d.Column, d => d.Expected, StringComparer.Ordinal);
+                        await dv.SendAsync(HttpMethod.Patch, $"sprk_policies({policy.PolicyId:D})", patch, bearerToken).ConfigureAwait(false);
                         changed = true;
                     }
 
                     NoteForeignOwner(row, $"policy {policy.Code}");
                 }
 
-                foreach (var version in policy.Versions)
+                foreach (var (version, versionRow) in versionRows)
                 {
-                    var versionRow = await ReadVersionAsync(version.VersionId).ConfigureAwait(false);
                     if (versionRow is null)
                     {
                         var body = VersionCreateBody(policy, version);
-                        body["sprk_AuthoredBy@odata.bind"] = $"/systemusers({(await AuthoredByAsync().ConfigureAwait(false)):D})";
-                        await dv.SendAsync(HttpMethod.Post, "sprk_policyversions", body).ConfigureAwait(false);
+                        body["sprk_AuthoredBy@odata.bind"] = $"/systemusers({(await AuthoredByAsync(bearerToken).ConfigureAwait(false)):D})";
+                        await dv.SendAsync(HttpMethod.Post, "sprk_policyversions", body, bearerToken).ConfigureAwait(false);
                         _created.Add(version.VersionId);
                     }
                     else
                     {
-                        // sprk_inforceto is judged in the end pass below (stamped when it is the allowed write, drift otherwise).
-                        var diffs = VersionDiffs(policy, version, versionRow, includeEnd: false);
-                        if (diffs.Count > 0)
-                        {
-                            throw new SeedFailure(
-                                $"{policy.Code} v{version.VersionNumber}: the live version differs from the definition ({string.Join(", ", diffs)}). " +
-                                "A published version is immutable (FR-49): add a NEW version entry instead of editing this one.");
-                        }
-
                         NoteForeignOwner(versionRow, $"{policy.Code} v{version.VersionNumber}");
                     }
                 }
 
-                // End the superseded versions after the new version exists and before the pointer moves (the product's publish order,
-                // OntologyAdminAuthoringService): sprk_inforceto = the next version's inForceFrom, only where it is still empty.
                 var ended = new HashSet<Guid>();
-                foreach (var version in policy.Versions)
+                foreach (var (version, end) in stamps)
                 {
-                    var next = policy.NextAfter(version);
-                    if (next is null)
-                    {
-                        continue;
-                    }
-
-                    var versionRow = await ReadVersionAsync(version.VersionId).ConfigureAwait(false)
-                        ?? throw new SeedFailure($"{policy.Code} v{version.VersionNumber}: the version row is absent after it was created.");
-                    if (await ReadVersionAsync(next.VersionId).ConfigureAwait(false) is null)
-                    {
-                        throw new SeedFailure($"{policy.Code} v{next.VersionNumber}: the version row is absent after it was created.");
-                    }
-
-                    switch (EndAction(policy, version, versionRow))
-                    {
-                        case PolicyVersionEnd.Stamp:
-                            await dv.SendAsync(HttpMethod.Patch, $"sprk_policyversions({version.VersionId:D})",
-                                new Dictionary<string, object?> { ["sprk_inforceto"] = next.InForceFrom }).ConfigureAwait(false);
-                            ended.Add(version.VersionId);
-                            break;
-                        case PolicyVersionEnd.Drift:
-                            throw new SeedFailure(
-                                $"{policy.Code} v{version.VersionNumber}: its sprk_inforceto differs from the expected end ({EndDiff(policy, version, versionRow)}). " +
-                                "A version row is never rewritten: fix it by hand in Dataverse or with the product's publish route.");
-                    }
+                    await dv.SendAsync(HttpMethod.Patch, $"sprk_policyversions({version.VersionId:D})",
+                        new Dictionary<string, object?> { ["sprk_inforceto"] = end }, bearerToken).ConfigureAwait(false);
+                    ended.Add(version.VersionId);
                 }
 
-                // The pointer moves only once the version exists.
-                var live = await ReadPolicyAsync(policy.PolicyId).ConfigureAwait(false)
-                    ?? throw new SeedFailure($"{policy.Code}: the policy row is absent after it was created.");
-                if (LiveGuid(live, "_sprk_currentversion_value") != policy.Current.VersionId)
+                // The pointer moves last, once the version exists and the old ones are ended.
+                if (pointer != policy.Current.VersionId)
                 {
                     await dv.SendAsync(HttpMethod.Patch, $"sprk_policies({policy.PolicyId:D})",
-                        new Dictionary<string, object?> { ["sprk_CurrentVersion@odata.bind"] = $"/sprk_policyversions({policy.Current.VersionId:D})" }).ConfigureAwait(false);
+                        new Dictionary<string, object?> { ["sprk_CurrentVersion@odata.bind"] = $"/sprk_policyversions({policy.Current.VersionId:D})" }, bearerToken)
+                        .ConfigureAwait(false);
                     changed = true;
                 }
 
-                if (createdPolicy)
+                if (row is null)
                 {
                     _policiesCreated++;
                 }
@@ -414,23 +500,46 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             }
         }
 
-        /// <summary>Reads every policy and version back and compares it with the definition (the owner only for rows this run created).</summary>
-        internal async Task ReadBackAsync(PolicyDefinition definition)
+        /// <summary>
+        /// Reads every policy and version back and compares it with the definition, under the same administrator's-change rule as the apply.
+        /// The owner, and sprk_enabled = <see cref="PoliciesEnabledOnCreate"/>, only for rows this run created.
+        /// </summary>
+        internal async Task ReadBackAsync(PolicyDefinition definition, string bearerToken)
         {
             var problems = new List<string>();
             foreach (var policy in definition.Policies)
             {
-                var row = await ReadPolicyAsync(policy.PolicyId).ConfigureAwait(false);
+                var row = await ReadPolicyAsync(policy.PolicyId, bearerToken).ConfigureAwait(false);
                 if (row is null)
                 {
                     problems.Add($"policy {policy.Code} is absent");
                     continue;
                 }
 
-                var diffs = PolicyDiffs(policy, row).Select(d => d.Text).ToList();
-                if (_created.Contains(policy.PolicyId) && OwnerDiff(row) is { } ownerDiff)
+                if (!RuleDomains.IsOntologyPolicy(row.Element))
                 {
-                    diffs.Add(ownerDiff);
+                    problems.Add(PolicyComparison.DomainRefusal(policy, row.Element));
+                    continue;
+                }
+
+                var change = await AdministratorChangeAsync(policy, row, bearerToken).ConfigureAwait(false);
+                if (!PolicyComparison.JudgesVersions(change))
+                {
+                    continue;
+                }
+
+                var diffs = PolicyComparison.JudgesPolicyColumns(change) ? PolicyDiffs(policy, row).Select(d => d.Text).ToList() : [];
+                if (_created.Contains(policy.PolicyId))
+                {
+                    if (OwnerDiff(row) is { } ownerDiff)
+                    {
+                        diffs.Add(ownerDiff);
+                    }
+
+                    if (row.Bool("sprk_enabled") != PoliciesEnabledOnCreate)
+                    {
+                        diffs.Add($"sprk_enabled live='{row.Bool("sprk_enabled")}' expected='{PoliciesEnabledOnCreate}' (a row this run created)");
+                    }
                 }
 
                 if (diffs.Count > 0)
@@ -440,14 +549,14 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
 
                 foreach (var version in policy.Versions)
                 {
-                    var versionRow = await ReadVersionAsync(version.VersionId).ConfigureAwait(false);
+                    var versionRow = await ReadVersionAsync(version.VersionId, bearerToken).ConfigureAwait(false);
                     if (versionRow is null)
                     {
                         problems.Add($"version {policy.Code} v{version.VersionNumber} is absent");
                         continue;
                     }
 
-                    var versionDiffs = VersionDiffs(policy, version, versionRow, includeEnd: true);
+                    var versionDiffs = PolicyComparison.VersionDiffs(policy, version, VersionSnapshot(versionRow), maps.TryValue, change).ToList();
                     if (_created.Contains(version.VersionId) && OwnerDiff(versionRow) is { } versionOwnerDiff)
                     {
                         versionDiffs.Add(versionOwnerDiff);
@@ -467,23 +576,45 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             }
         }
 
-        private async Task<Row?> ReadPolicyAsync(Guid id)
-            => (await dv.RowsAsync($"sprk_policies?$select={PolicySelect}&$filter=sprk_policyid eq {id:D}").ConfigureAwait(false)).FirstOrDefault();
+        /// <summary>
+        /// The administrator's change on an Ontology policy row (PolicyComparison.AdministratorChangeOf): its statecode, and, when the pointer
+        /// names a version outside the definition, that version row as read. A row returned without its statecode is a failure, never "active".
+        /// </summary>
+        private async Task<PolicyAdministratorChange> AdministratorChangeAsync(PolicyEntry policy, Row row, string bearerToken)
+        {
+            if (row.Int("statecode") is not { } stateCode)
+            {
+                throw new SeedFailure($"{policy.Code}: the policy row {policy.PolicyId:D} was read without its statecode, so whether it is retired is unknown. Nothing was written for this policy.");
+            }
 
-        private async Task<Row?> ReadVersionAsync(Guid id)
-            => (await dv.RowsAsync($"sprk_policyversions?$select={VersionSelect}&$filter=sprk_policyversionid eq {id:D}").ConfigureAwait(false)).FirstOrDefault();
+            var pointer = LiveGuid(row, "_sprk_currentversion_value");
+            PolicyVersionRowSnapshot? pointed = null;
+            if (stateCode == 0 && PolicyComparison.PointsOutsideTheDefinition(policy, pointer)
+                && await ReadVersionAsync(pointer!.Value, bearerToken).ConfigureAwait(false) is { } pointedRow)
+            {
+                pointed = VersionSnapshot(pointedRow);
+            }
 
-        private async Task<Guid> AuthoredByAsync()
+            return PolicyComparison.AdministratorChangeOf(policy, stateCode, pointer, pointed);
+        }
+
+        private async Task<Row?> ReadPolicyAsync(Guid id, string bearerToken)
+            => (await dv.RowsAsync($"sprk_policies?$select={PolicySelect}&$filter=sprk_policyid eq {id:D}", bearerToken).ConfigureAwait(false)).FirstOrDefault();
+
+        private async Task<Row?> ReadVersionAsync(Guid id, string bearerToken)
+            => (await dv.RowsAsync($"sprk_policyversions?$select={VersionSelect}&$filter=sprk_policyversionid eq {id:D}", bearerToken).ConfigureAwait(false)).FirstOrDefault();
+
+        private async Task<Guid> AuthoredByAsync(string bearerToken)
         {
             if (_authoredBy is { } known)
             {
                 return known;
             }
 
-            var who = await dv.GetAsync("WhoAmI").ConfigureAwait(false);
+            var who = await dv.GetAsync("WhoAmI", bearerToken).ConfigureAwait(false);
             if (!who.TryGetProperty("UserId", out var userId) || !Guid.TryParse(userId.GetString(), out var parsed) || parsed == Guid.Empty)
             {
-                throw new SeedFailure("GET WhoAmI did not return a UserId; the versions' author cannot be set. Nothing further was written.");
+                throw new SeedFailure("GET WhoAmI did not return a UserId; the versions' author cannot be set. Nothing was written for this policy.");
             }
 
             _authoredBy = parsed;
@@ -560,12 +691,12 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     {
         private readonly Dictionary<string, Dictionary<string, int>> _maps = new(StringComparer.Ordinal);
 
-        internal static async Task<OptionMaps> ReadAsync(Session dv)
+        internal static async Task<OptionMaps> ReadAsync(Session dv, string bearerToken)
         {
             var maps = new OptionMaps();
             foreach (var (entity, column) in PolicyLiveRead.OptionColumns)
             {
-                var metadata = await dv.GetAsync(PolicyLiveRead.OptionMetadataPath(entity, column)).ConfigureAwait(false);
+                var metadata = await dv.GetAsync(PolicyLiveRead.OptionMetadataPath(entity, column), bearerToken).ConfigureAwait(false);
                 // An empty or absent option set leaves an empty map: every definition label is then reported missing (a failure).
                 maps._maps[Key(entity, column)] = PolicyLiveRead.ParseOptions(metadata)
                     ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -620,10 +751,13 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
         private static string Key(string entity, string column) => entity + "." + column;
     }
 
-    /// <summary>One Dataverse environment and the caller's token for the run. Failures are <see cref="SeedFailure"/>s with the request named.</summary>
-    private sealed class Session(HttpClient httpClient, Uri envUri, string bearerToken, CancellationToken cancellationToken)
+    /// <summary>
+    /// One Dataverse environment. The caller's token is a parameter of every request, never held here. Failures are
+    /// <see cref="SeedFailure"/>s with the request named.
+    /// </summary>
+    private sealed class Session(HttpClient httpClient, Uri envUri, CancellationToken cancellationToken)
     {
-        internal async Task<JsonElement> GetAsync(string relative)
+        internal async Task<JsonElement> GetAsync(string relative, string bearerToken)
         {
             var uri = new Uri(envUri, Api + relative);
             try
@@ -650,9 +784,9 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
         }
 
         /// <summary>The rows of a collection query. A response without a value array is unreadable, never "no rows".</summary>
-        internal async Task<List<Row>> RowsAsync(string relative)
+        internal async Task<List<Row>> RowsAsync(string relative, string bearerToken)
         {
-            var root = await GetAsync(relative).ConfigureAwait(false);
+            var root = await GetAsync(relative, bearerToken).ConfigureAwait(false);
             if (!root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
             {
                 throw new SeedFailure($"GET {Api}{relative.Split('?')[0]} returned no value array.");
@@ -661,12 +795,21 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             return value.EnumerateArray().Select(e => new Row(e)).ToList();
         }
 
-        internal async Task SendAsync(HttpMethod method, string relative, IDictionary<string, object?> body)
+        /// <summary>
+        /// A POST, or a PATCH of an existing row. Every PATCH carries <c>If-Match: *</c>: an update only, so a row deleted since it was
+        /// read is answered 412 and is never re-created by an upsert.
+        /// </summary>
+        internal async Task SendAsync(HttpMethod method, string relative, IDictionary<string, object?> body, string bearerToken)
         {
             var uri = new Uri(envUri, Api + relative);
             try
             {
                 using var request = WorklistGridConfiguration.BuildRequest(method, uri, bearerToken);
+                if (method == HttpMethod.Patch)
+                {
+                    request.Headers.TryAddWithoutValidation("If-Match", "*");
+                }
+
                 request.Content = JsonContent.Create(body);
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)

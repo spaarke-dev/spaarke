@@ -14,7 +14,7 @@
 //   in the kind's code list and every next step in the next-step list; at least one action.
 //
 // KIND RULES are hard-coded here exactly as the script hard-codes $KindRules / $NextStepCodes. Both copies are guarded:
-// PolicyScriptListParityTests parses the script and fails when the two lists differ, so they cannot drift.
+// PolicyDefinitionTests.KindLists_EqualTheListsTheScriptHardCodes parses the script and fails when the two lists differ, so they cannot drift.
 //
 // PUBLIC AND STATIC ON PURPOSE: with PolicyComparison this is the HTTP-free reader of the definitions, shared by the H12b seeder and
 // any read-only check built on it (a presence / in-sync probe reads the rows itself and judges them with PolicyComparison).

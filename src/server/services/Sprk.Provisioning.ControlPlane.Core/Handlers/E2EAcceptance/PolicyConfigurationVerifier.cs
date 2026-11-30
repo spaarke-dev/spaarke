@@ -11,16 +11,23 @@
 // and its columns are not judged. A row returned without the selected sprk_domain is unreadable like any other missing column; a JSON
 // null is empty, which reads as Ontology.
 //
-// WHAT IS JUDGED, by the same rules as the seeder (PolicyComparison): every policy row exists and is active, its managed columns
-// and its current-version pointer equal the definition; every version row exists and is active, its immutable columns equal the
-// definition, and its sprk_inforceto is the expected end (open for the current version, the next version's inForceFrom for a
-// superseded one).
+// WHAT IS JUDGED, by the same rules as the seeder (PolicyComparison): every policy row exists, its managed columns and its
+// current-version pointer equal the definition; every version row exists and is active, its immutable columns equal the definition,
+// and its sprk_inforceto is the expected end (open for the current version, the next version's inForceFrom for a superseded one).
+//
+// AN ADMINISTRATOR'S CHANGE WINS (PolicyComparison.AdministratorChangeOf, the rule the seeder writes by): a RETIRED policy (statecode
+// not 0) is judged for presence and domain only; a policy whose pointer names an active, open version of it that an administrator
+// PUBLISHED is not judged for its managed columns, its pointer or the end of the definition's current version, while the definition's
+// versions must still exist with their immutable columns unchanged. Neither is a finding: both are listed in the Passed summary. A pointer
+// to an absent, foreign, inactive or ended version is still a finding. A row of another rule domain is a DomainCollision and nothing
+// further of that policy (its versions included) is judged, as the seeder writes and judges nothing further.
 //
 // WHAT IS NOT JUDGED, on purpose: sprk_enabled (an administrator may turn a policy off; that is the owner's switch, not drift) and
 // the owner (H12b never re-owns an existing row, so a foreign owner is not a defect of the seed).
 //
-// VERDICTS: Passed (every row IN SYNC) | Failed (a row ABSENT, INACTIVE, DRIFTING or of another rule domain, or an option label of a definition missing on the
-// live column: H13 quarantines; H12b already completed in this run, so the operator applies the policies by script) | Inconclusive
+// VERDICTS: Passed (every row IN SYNC, or left as an administrator changed it) | Failed (a row ABSENT, a version INACTIVE, a row
+// DRIFTING or of another rule domain, or an option label of a definition missing on the live column, each tagged with its
+// PolicyFindingKinds so H13 names the remedy for that kind; H13 quarantines) | Inconclusive
 // (no Dataverse URL or tenant, a token or read failure, an unreadable option set or definition, or a row returned without a column the
 // compare needs: H13 fails Resumable, never a pass). Never writes.
 //
@@ -57,14 +64,34 @@ public abstract record PolicyConfigurationOutcome
     {
     }
 
-    /// <summary>Every policy and version row exists, is active and equals its definition.</summary>
+    /// <summary>Every policy and version row exists and equals its definition, or was left as an administrator changed it.</summary>
     public sealed record Passed(string Summary) : PolicyConfigurationOutcome;
 
-    /// <summary>A row is absent, inactive or differs from its definition (the problems, joined).</summary>
-    public sealed record Failed(string Problem) : PolicyConfigurationOutcome;
+    /// <summary>A row is absent, inactive or differs from its definition (the problems, joined), with the kinds of finding among them.</summary>
+    public sealed record Failed(string Problem, PolicyFindingKinds Kinds) : PolicyConfigurationOutcome;
 
     /// <summary>No verdict: a missing input, a token or read failure, or a row the compare cannot read.</summary>
     public sealed record Inconclusive(string Diagnostic) : PolicyConfigurationOutcome;
+}
+
+/// <summary>The kinds of finding a Failed policy check holds; each has its own remedy (H13E2EAcceptanceGateHandler).</summary>
+[Flags]
+public enum PolicyFindingKinds
+{
+    /// <summary>No finding.</summary>
+    None = 0,
+
+    /// <summary>A policy or version row of the definitions is ABSENT.</summary>
+    Absent = 1,
+
+    /// <summary>A managed policy column, the current-version pointer, an immutable version column, a version end or a version's state differs.</summary>
+    Drift = 2,
+
+    /// <summary>A policy row with one of the definitions' ids belongs to another rule domain.</summary>
+    DomainCollision = 4,
+
+    /// <summary>An option label of a definition is not on the live column.</summary>
+    MissingOptionLabel = 8,
 }
 
 /// <summary>Production <see cref="IPolicyConfigurationVerifier"/> (Dataverse Web API, read-only).</summary>
@@ -140,10 +167,10 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
             return new PolicyConfigurationOutcome.Inconclusive($"Token acquisition for the policy check failed: {ex.GetType().Name}: {ex.Message}");
         }
 
-        var reader = new Reader(_httpClient, envUri, token, cancellationToken);
+        var reader = new Reader(_httpClient, envUri, cancellationToken);
         try
         {
-            return await JudgeAsync(reader, definitions).ConfigureAwait(false);
+            return await JudgeAsync(reader, token, definitions).ConfigureAwait(false);
         }
         catch (ReadFailure failure)
         {
@@ -159,21 +186,23 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
         }
     }
 
-    private static async Task<PolicyConfigurationOutcome> JudgeAsync(Reader reader, IReadOnlyList<PolicyDefinition> definitions)
+    private static async Task<PolicyConfigurationOutcome> JudgeAsync(Reader reader, string bearerToken, IReadOnlyList<PolicyDefinition> definitions)
     {
-        var maps = await ReadOptionMapsAsync(reader).ConfigureAwait(false);
+        var maps = await ReadOptionMapsAsync(reader, bearerToken).ConfigureAwait(false);
         var labelProblems = MissingLabels(maps, definitions);
         if (labelProblems.Count > 0)
         {
             return new PolicyConfigurationOutcome.Failed(
-                $"{labelProblems.Count} option label(s) of the definitions are not on the live columns, so no row can match them: " + string.Join("; ", labelProblems));
+                $"{labelProblems.Count} option label(s) of the definitions are not on the live columns, so no row can match them: " + string.Join("; ", labelProblems),
+                PolicyFindingKinds.MissingOptionLabel);
         }
 
         PolicyOptionValue option = (entity, column, label)
             => label is not null && maps[entity + "." + column].TryGetValue(label, out var value) ? value : null;
 
-        var problems = new List<string>();
+        var findings = new Findings();
         var unreadable = new List<string>();
+        var administratorChanges = new List<string>();
         var policyCount = 0;
         var versionCount = 0;
 
@@ -182,37 +211,54 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
             foreach (var policy in definition.Policies)
             {
                 policyCount++;
+                var change = PolicyAdministratorChange.None;
                 var policyRow = await reader.FirstRowAsync(
-                    $"sprk_policies?$select={PolicyLiveRead.PolicySelect}&$filter=sprk_policyid eq {policy.PolicyId:D}").ConfigureAwait(false);
+                    $"sprk_policies?$select={PolicyLiveRead.PolicySelect}&$filter=sprk_policyid eq {policy.PolicyId:D}", bearerToken).ConfigureAwait(false);
                 if (policyRow is null)
                 {
-                    problems.Add($"policy {policy.Code} ({policy.PolicyId:D}) is ABSENT");
+                    findings.Add(PolicyFindingKinds.Absent, $"policy {policy.Code} ({policy.PolicyId:D}) is ABSENT");
                 }
                 else
                 {
-                    JudgePolicy(policy, new LiveRow(policyRow.Value), option, problems, unreadable);
+                    var live = new LiveRow(policyRow.Value);
+                    if (await JudgePolicyAsync(reader, bearerToken, policy, live, option, findings, unreadable).ConfigureAwait(false) is not { } judged)
+                    {
+                        // Another rule domain's row (DomainCollision): nothing further is judged, as the seeder writes and judges nothing further.
+                        continue;
+                    }
+
+                    change = judged;
+                    if (change != PolicyAdministratorChange.None)
+                    {
+                        administratorChanges.Add(PolicyComparison.AdministratorChangeNote(policy, change, live.GuidValue("_sprk_currentversion_value"))!);
+                    }
+                }
+
+                if (!PolicyComparison.JudgesVersions(change))
+                {
+                    continue;
                 }
 
                 foreach (var version in policy.Versions)
                 {
                     versionCount++;
                     var versionRow = await reader.FirstRowAsync(
-                        $"sprk_policyversions?$select={PolicyLiveRead.VersionSelect}&$filter=sprk_policyversionid eq {version.VersionId:D}").ConfigureAwait(false);
+                        $"sprk_policyversions?$select={PolicyLiveRead.VersionSelect}&$filter=sprk_policyversionid eq {version.VersionId:D}", bearerToken).ConfigureAwait(false);
                     if (versionRow is null)
                     {
-                        problems.Add($"version {policy.Code} v{version.VersionNumber} ({version.VersionId:D}) is ABSENT");
+                        findings.Add(PolicyFindingKinds.Absent, $"version {policy.Code} v{version.VersionNumber} ({version.VersionId:D}) is ABSENT");
                     }
                     else
                     {
-                        JudgeVersion(policy, version, new LiveRow(versionRow.Value), option, problems, unreadable);
+                        JudgeVersion(policy, version, new LiveRow(versionRow.Value), option, change, findings, unreadable);
                     }
                 }
             }
         }
 
-        if (problems.Count > 0)
+        if (findings.Problems.Count > 0)
         {
-            return new PolicyConfigurationOutcome.Failed($"{problems.Count} finding(s): " + string.Join("; ", problems));
+            return new PolicyConfigurationOutcome.Failed($"{findings.Problems.Count} finding(s): " + string.Join("; ", findings.Problems), findings.Kinds);
         }
 
         if (unreadable.Count > 0)
@@ -221,23 +267,46 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
                 "A policy row came back without a column the comparison needs, so it cannot be judged: " + string.Join("; ", unreadable));
         }
 
-        return new PolicyConfigurationOutcome.Passed(
-            $"{policyCount} policies and {versionCount} versions IN SYNC ({string.Join(", ", definitions.Select(d => d.Kind))})");
+        var summary = $"{policyCount} policies and {versionCount} versions IN SYNC ({string.Join(", ", definitions.Select(d => d.Kind))})";
+        if (administratorChanges.Count > 0)
+        {
+            summary += $"; an administrator's change through the product wins over the seed and is not judged: {string.Join("; ", administratorChanges)}";
+        }
+
+        return new PolicyConfigurationOutcome.Passed(summary);
     }
 
-    private static void JudgePolicy(PolicyEntry policy, LiveRow row, PolicyOptionValue option, List<string> problems, List<string> unreadable)
+    /// <summary>
+    /// Judges a policy row and returns the administrator's change on it (PolicyComparison.AdministratorChangeOf); null when the row is
+    /// another domain's (a DomainCollision: its versions are not judged either); None when it cannot be read or carries no change (then its
+    /// managed columns and pointer are judged here).
+    /// </summary>
+    private static async Task<PolicyAdministratorChange?> JudgePolicyAsync(
+        Reader reader, string bearerToken, PolicyEntry policy, LiveRow row, PolicyOptionValue option, Findings findings, List<string> unreadable)
     {
         // The rule domain first: another domain's row is never judged as ours (see the file header).
         if (!row.Has(RuleDomains.PolicyDomainColumn))
         {
             unreadable.Add($"policy {policy.Code}: {RuleDomains.PolicyDomainColumn}");
-            return;
+            return PolicyAdministratorChange.None;
         }
 
         if (!RuleDomains.IsOntologyPolicy(row.Element))
         {
-            problems.Add(PolicyComparison.DomainRefusal(policy, row.Element));
-            return;
+            findings.Add(PolicyFindingKinds.DomainCollision, PolicyComparison.DomainRefusal(policy, row.Element));
+            return null;
+        }
+
+        // A retired policy is judged for presence and domain only, so its state is read before any other column.
+        if (row.RequiredInt("statecode") is not { } stateCode)
+        {
+            unreadable.Add($"policy {policy.Code}: statecode");
+            return PolicyAdministratorChange.None;
+        }
+
+        if (stateCode != 0)
+        {
+            return PolicyComparison.AdministratorChangeOf(policy, stateCode, currentVersionId: null, pointedVersion: null);
         }
 
         var snapshot = new PolicyRowSnapshot(
@@ -245,27 +314,53 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
             row.Int("sprk_worktype"), row.Int("sprk_severity"), row.Int("sprk_priority"), row.Bool("sprk_countstowardsuppression"),
             Enabled: null,   // never judged: the owner's switch
             row.GuidValue("_sprk_currentversion_value"), OwnerId: null);   // never judged: H12b does not re-own an existing row
-        var stateCode = row.RequiredInt("statecode");
         if (row.Unreadable.Count > 0)
         {
             unreadable.Add($"policy {policy.Code}: {string.Join(", ", row.Unreadable)}");
-            return;
+            return PolicyAdministratorChange.None;
         }
 
-        var findings = PolicyComparison.PolicyDiffs(policy, snapshot, option).Select(d => d.Text).ToList();
-        if (stateCode != 0)
+        PolicyVersionRowSnapshot? pointed = null;
+        if (PolicyComparison.PointsOutsideTheDefinition(policy, snapshot.CurrentVersionId))
         {
-            findings.Insert(0, $"INACTIVE (statecode {stateCode?.ToString(CultureInfo.InvariantCulture)})");
+            // The pointer names a version the definition does not have: read it to tell an administrator's publish from a broken pointer.
+            var pointedRow = await reader.FirstRowAsync(
+                $"sprk_policyversions?$select={PolicyLiveRead.VersionSelect}&$filter=sprk_policyversionid eq {snapshot.CurrentVersionId:D}", bearerToken)
+                .ConfigureAwait(false);
+            if (pointedRow is not null)
+            {
+                var live = new LiveRow(pointedRow.Value);
+                var pointedState = live.RequiredInt("statecode");
+                var pointedPolicy = live.GuidValue("_sprk_policy_value");
+                var pointedEnd = live.Text("sprk_inforceto");
+                if (live.Unreadable.Count > 0)
+                {
+                    unreadable.Add($"version {snapshot.CurrentVersionId:D} named by policy {policy.Code}: {string.Join(", ", live.Unreadable)}");
+                    return PolicyAdministratorChange.None;
+                }
+
+                pointed = new PolicyVersionRowSnapshot(pointedPolicy, null, null, null, null, null, null, null, pointedEnd, pointedState, null);
+            }
         }
 
-        if (findings.Count > 0)
+        var change = PolicyComparison.AdministratorChangeOf(policy, stateCode, snapshot.CurrentVersionId, pointed);
+        if (!PolicyComparison.JudgesPolicyColumns(change))
         {
-            problems.Add($"policy {policy.Code} ({policy.PolicyId:D}): {string.Join("; ", findings)}");
+            return change;
         }
+
+        var diffs = PolicyComparison.PolicyDiffs(policy, snapshot, option).Select(d => d.Text).ToList();
+        if (diffs.Count > 0)
+        {
+            findings.Add(PolicyFindingKinds.Drift, $"policy {policy.Code} ({policy.PolicyId:D}): {string.Join("; ", diffs)}");
+        }
+
+        return change;
     }
 
     private static void JudgeVersion(
-        PolicyEntry policy, PolicyVersionEntry version, LiveRow row, PolicyOptionValue option, List<string> problems, List<string> unreadable)
+        PolicyEntry policy, PolicyVersionEntry version, LiveRow row, PolicyOptionValue option, PolicyAdministratorChange change,
+        Findings findings, List<string> unreadable)
     {
         var stateCode = row.RequiredInt("statecode");
         var snapshot = new PolicyVersionRowSnapshot(
@@ -278,21 +373,36 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
             return;
         }
 
-        var diffs = PolicyComparison.VersionDiffs(policy, version, snapshot, option, includeEnd: true)
+        var diffs = PolicyComparison.VersionDiffs(policy, version, snapshot, option, change)
             .Select(d => d == "statecode" ? $"INACTIVE (statecode {stateCode?.ToString(CultureInfo.InvariantCulture)})" : d)
             .ToList();
         if (diffs.Count > 0)
         {
-            problems.Add($"version {policy.Code} v{version.VersionNumber} ({version.VersionId:D}) differs from the definition: {string.Join(", ", diffs)}");
+            findings.Add(PolicyFindingKinds.Drift,
+                $"version {policy.Code} v{version.VersionNumber} ({version.VersionId:D}) differs from the definition: {string.Join(", ", diffs)}");
         }
     }
 
-    private static async Task<Dictionary<string, Dictionary<string, int>>> ReadOptionMapsAsync(Reader reader)
+    /// <summary>The findings of one check and the kinds among them.</summary>
+    private sealed class Findings
+    {
+        internal List<string> Problems { get; } = [];
+
+        internal PolicyFindingKinds Kinds { get; private set; }
+
+        internal void Add(PolicyFindingKinds kind, string problem)
+        {
+            Problems.Add(problem);
+            Kinds |= kind;
+        }
+    }
+
+    private static async Task<Dictionary<string, Dictionary<string, int>>> ReadOptionMapsAsync(Reader reader, string bearerToken)
     {
         var maps = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
         foreach (var (entity, column) in PolicyLiveRead.OptionColumns)
         {
-            var metadata = await reader.GetAsync(PolicyLiveRead.OptionMetadataPath(entity, column)).ConfigureAwait(false);
+            var metadata = await reader.GetAsync(PolicyLiveRead.OptionMetadataPath(entity, column), bearerToken).ConfigureAwait(false);
             maps[entity + "." + column] = PolicyLiveRead.ParseOptions(metadata)
                 ?? throw new ReadFailure($"The option set of {entity}.{column} could not be read (no options in the metadata response).");
         }
@@ -334,10 +444,10 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
     /// <summary>A read the check cannot complete; reported as Inconclusive.</summary>
     private sealed class ReadFailure(string message) : Exception(message);
 
-    /// <summary>One Dataverse environment and the caller's token for the check; GET only.</summary>
-    private sealed class Reader(HttpClient httpClient, Uri envUri, string bearerToken, CancellationToken cancellationToken)
+    /// <summary>One Dataverse environment for the check; GET only. The caller's token is a parameter of every read, never held here.</summary>
+    private sealed class Reader(HttpClient httpClient, Uri envUri, CancellationToken cancellationToken)
     {
-        internal async Task<JsonElement> GetAsync(string relative)
+        internal async Task<JsonElement> GetAsync(string relative, string bearerToken)
         {
             var uri = new Uri(envUri, PolicyLiveRead.Api + relative);
             using var request = WorklistGridConfiguration.BuildRequest(HttpMethod.Get, uri, bearerToken);
@@ -353,9 +463,9 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
         }
 
         /// <summary>The first row of a collection query, or null when there is none. A response without a value array is unreadable, never "no rows".</summary>
-        internal async Task<JsonElement?> FirstRowAsync(string relative)
+        internal async Task<JsonElement?> FirstRowAsync(string relative, string bearerToken)
         {
-            var root = await GetAsync(relative).ConfigureAwait(false);
+            var root = await GetAsync(relative, bearerToken).ConfigureAwait(false);
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
             {
                 throw new ReadFailure($"GET {PolicyLiveRead.Api}{relative.Split('?')[0]} returned no value array.");

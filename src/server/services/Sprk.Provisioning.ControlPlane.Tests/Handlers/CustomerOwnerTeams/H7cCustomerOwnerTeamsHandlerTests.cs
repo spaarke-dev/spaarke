@@ -521,6 +521,67 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         AssertNoIdsRecorded(repo, FailureClass.Resumable);
     }
 
+    [Fact]
+    public async Task AMemberTheCreateAdded_IsRemovedBeforeTheRoleCopyMissingStop_SoTheResumeSucceeds_AndDoesNotQuarantine()
+    {
+        var (dv, _) = NewEnvironment();
+        dv.CreateOwnerTeamAddsMember = dv.BffAppUser;   // the platform adds the caller
+        dv.RoleCopiesOnCreate = false;
+        var first = new FakeRepository(BuildRun(dv));
+
+        var stopped = await BuildHandler(first, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        stopped.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.RoleCopyMissing);
+        DeclaredTeamsThatExist(dv).Should().NotBeEmpty("the first run created a team before it stopped");
+        DeclaredTeamsThatExist(dv).Should().OnlyContain(team => dv.TeamMembers[team].Count == 0,
+            "the member the create added is removed straight after the create, before the stop");
+
+        CopyRootRolesIntoEveryUnit(dv);   // Dataverse makes the copies later
+        dv.RoleCopiesOnCreate = true;
+        var resumed = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(resumed, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>("the resumed run finds no member it must refuse as TEAM MEMBERS");
+        resumed.LastWrittenRun!.Status.Should().NotBe(RunStatus.Quarantined);
+        foreach (var def in Set.TeamDefinitions)
+        {
+            dv.TeamMembers[dv.Teams.Single(t => t.Name == def.TeamName).Id].Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData("CreateRole")]                                       // the role create after the team create
+    [InlineData(nameof(ISecureRecordSetupDataverse.FindTeamsByNameAsync))]   // the re-read after the creates
+    public async Task ATransientFaultAfterTheTeamCreate_LeavesNoMemberBehind_AndTheResumeSucceeds(string faulted)
+    {
+        var (dv, _) = NewEnvironment();
+        dv.CreateOwnerTeamAddsMember = dv.BffAppUser;
+        var armed = false;
+        dv.OnWrite = w => armed |= w.StartsWith("CreateOwnerTeam", StringComparison.Ordinal);
+        dv.Fault = m => armed && m == faulted
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.RateLimited, $"{m} returned 429.")
+            : null;
+        var first = new FakeRepository(BuildRun(dv));
+
+        var failed = await BuildHandler(first, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = failed.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        DeclaredTeamsThatExist(dv).Should().ContainSingle("the fault hit straight after the first team create");
+        DeclaredTeamsThatExist(dv).Should().OnlyContain(team => dv.TeamMembers[team].Count == 0,
+            "the member the create added is removed before the faulting call");
+
+        dv.Fault = null;
+        dv.OnWrite = null;
+        var resumed = new FakeRepository(BuildRun(dv));
+
+        var result = await BuildHandler(resumed, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        resumed.LastWrittenRun!.Status.Should().NotBe(RunStatus.Quarantined);
+    }
+
     // ------------------------------------------------------------ upstream guards
 
     [Theory]
@@ -1168,6 +1229,33 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
             }
         }
         return unit;
+    }
+
+    /// <summary>The ids of the declared owner teams that exist in the fake.</summary>
+    private static Guid[] DeclaredTeamsThatExist(FakeSecureRecordSetupDataverse dv)
+        => dv.Teams.Where(t => Set.TeamDefinitions.Any(d => d.TeamName == t.Name)).Select(t => t.Id).ToArray();
+
+    /// <summary>
+    /// What Dataverse does after a root role create when the copies lag: a copy of every declared root role in every unit
+    /// below the root that has none yet, carrying the root role's isinherited.
+    /// </summary>
+    private static void CopyRootRolesIntoEveryUnit(FakeSecureRecordSetupDataverse dv)
+    {
+        foreach (var def in Set.Definitions)
+        {
+            if (dv.Role(dv.RootUnitId, def.RoleName) is not { } root)
+            {
+                continue;
+            }
+            foreach (var unit in dv.Units.Where(u => u.Id != dv.RootUnitId && dv.Role(u.Id, def.RoleName) is null).Select(u => u.Id).ToArray())
+            {
+                var copy = dv.AddRole(unit, def.RoleName, parentRootRoleId: root.Id);
+                if (dv.RoleIsInherited.TryGetValue(root.Id, out var value))
+                {
+                    dv.RoleIsInherited[copy] = value;
+                }
+            }
+        }
     }
 
     private static void Rename(FakeSecureRecordSetupDataverse dv, Guid unitId, string name)
