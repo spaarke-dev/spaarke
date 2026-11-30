@@ -293,7 +293,7 @@ Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice 
 - The indicator column shows one mark per line with a count, and its hover text names every mark.
 - The column menus are there.
 
-**Found and fixed on the work branch (faacce4231, not yet on dev):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). The fix gives each column its own width. Until it reaches dev you will still see equal columns. The sign-in problem from earlier is gone.
+**Found and fixed, now LIVE (PR #3413, 9bf61cb93d; page deployed by uac-r2 at 17:17Z):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). Each column now has its own width: checked by Claude on dev at 17:2xZ (tick 32 px, Indicators 52, Status 96, Date 88, Timekeeper 100, Narrative 120, Hours 64, Amount 88, Findings 72, Approved 88). At 1440 wide the lines panel is narrower than the ideal widths, so Timekeeper and Amount headers still shorten and Approved needs a sideways scroll; drag the splitter to widen the lines panel. **Caching:** a normal reload kept showing the old equal columns, because the app cached the old page. If you still see equal columns, clear the browser cache for the site (or use a private window). The sign-in problem from earlier is gone.
 
 Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
 
@@ -308,12 +308,15 @@ Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal a
 - [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
 - [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
 
-## AE. Close the invoice wizard while it processes (ISS-062, #3366): READY IN THE CONSOLE. Merged 2026-11-30 (PR #3408, 65c8f8c2bd); the Console deployed from it (deploy run succeeded). The form launch (`sprk_createinvoicewizard`) waits for uac-r2's redeploy from 9bf61cb93d (with the Invoice Review page, #3413). Already confirmed by Claude: the Console header has the bell.
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): ALL LIVE. Merged 2026-11-30 (PR #3408, 65c8f8c2bd); the Console deployed from it; the form launch (`sprk_createinvoicewizard`) deployed by uac-r2 from 9bf61cb93d at 17:17Z.
 
 Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
 
-- [ ] **Close while processing:** submit an invoice. While it says Processing, the caption reads "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes." and the button reads **Close**. Press Close: the wizard closes at once.
-- [ ] **The notification:** within about a minute or two, the bell at the top of the app shows "Invoice <number> accepted" (or refused, held for review, or could not be processed). Its link opens the invoice (or the submission, when there is no invoice).
-- [ ] **From the Console too:** start Create Invoice from the Spaarke Console, submit, press Close while it processes. Is the bell visible there, and does the notification arrive? (If the Console has no bell, say so: the wording then promises something the Console cannot show.)
+**Tested by Claude 2026-11-30 in the Console (your Chrome, dark mode), with your OK:** synthetic invoice B-0033 on LITG-153116, firm invoice number INV-2025-79967. Submitted at 17:16:29Z. The result screen showed Processing, the new note and **Close**, and Close shut the wizard at once. The invoice (INV-2025-79967.1, Morrison Foerster LLP) was accepted and In Review at 17:17:01Z, 32 s after submit. The bell pane then listed "Invoice INV-2025-79967 accepted" (Open invoice) and "Invoice ready for your review" (Open). The bell's badge still said "1 new" until the pane was opened. The test invoice stays on dev; reject or return it in Invoice Review if you want it out of the worklist.
+
+- [x] **Close while processing:** Processing, the caption "You can close this now…" and **Close**; Close shuts the wizard at once (Claude, Console).
+- [x] **The notification:** "Invoice INV-2025-79967 accepted" in the bell 32 s after submit (Claude). Not checked: where its "Open invoice" link goes.
+- [x] **From the Console too:** the Console has the bell and the notification arrived (Claude).
+- [ ] **From the record form:** the same from a matter's Create Invoice (the form launch page, live since 17:17Z). Not tested by Claude.
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
