@@ -24,8 +24,13 @@
  * (lighter-on-dark) thumb in dark theme automatically via the active Fluent
  * theme; no hardcoded hex, no light/dark branching needed here.
  *
- * `scrollbarWidth`/`scrollbarColor` cover Firefox; the `::-webkit-scrollbar*`
- * pseudo-elements cover Chromium/Edge/Safari. Track is transparent in both.
+ * `scrollbarWidth`/`scrollbarColor` (the standard properties) cover Firefox and
+ * Chromium/Edge 121+ — once either is set, Chromium ignores the
+ * `::-webkit-scrollbar*` rules on that element. The `::-webkit-scrollbar*`
+ * pseudo-elements cover Safari and older Chromium. Track is transparent in both.
+ *
+ * Variant: {@link autoHideScrollbarStyle} — same look, thumb hidden until the
+ * scroller is hovered or holds focus (ADR-051 approved alternative).
  */
 import { tokens, type GriffelStyle } from '@fluentui/react-components';
 
@@ -39,6 +44,51 @@ export const thinScrollbarStyle: GriffelStyle = {
     borderRadius: tokens.borderRadiusMedium,
   },
   '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+};
+
+/**
+ * "Hidden until hover" variant of {@link thinScrollbarStyle} — the ADR-051
+ * approved alternative for calm, content-first panes.
+ *
+ * Same thin, token-based scrollbar (8px, transparent track,
+ * `colorNeutralStroke1` thumb, `Stroke1Hover` on thumb hover), but the thumb is
+ * transparent until the scroller is hovered (`:hover`) or holds keyboard focus
+ * (`:focus-within`). The scrollbar keeps its width while hidden — only its
+ * colour changes — so content never shifts when the thumb appears.
+ *
+ * Use on ONE known scroller, like `thinScrollbarStyle` (`::-webkit-scrollbar`
+ * does not cascade; there is no descendant variant of this style). Do not use
+ * it where the scrollbar is the only sign that more content exists (a list
+ * whose last visible row looks complete) — use `thinScrollbarStyle` there.
+ *
+ * Semantic tokens only (ADR-021): the revealed thumb resolves per theme, so
+ * dark mode needs no branching.
+ *
+ * Usage:
+ * ```ts
+ * const useStyles = makeStyles({
+ *   pane: { overflowY: 'auto', ...autoHideScrollbarStyle },
+ * });
+ * ```
+ */
+export const autoHideScrollbarStyle: GriffelStyle = {
+  scrollbarWidth: 'thin',
+  scrollbarColor: 'transparent transparent',
+  '::-webkit-scrollbar': { width: '8px', height: '8px' },
+  '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+  '::-webkit-scrollbar-thumb': {
+    backgroundColor: 'transparent',
+    borderRadius: tokens.borderRadiusMedium,
+  },
+  ':hover': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  },
+  ':focus-within': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+  },
 };
 
 /**

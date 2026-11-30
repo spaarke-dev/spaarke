@@ -7,6 +7,11 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-30 — Auto-hide scrollbar variant (ADR-051 Amendment A1)
+
+- **`.claude/adr/ADR-051-infinite-scroll-lists.md`** + **`INDEX.md`**: A1 sanctions `autoHideScrollbarStyle` (`@spaarke/ui-components` `theme/scrollbar.ts`) as an approved alternative to `thinScrollbarStyle` for one reading / review pane; record lists and grids keep the always-visible thin scrollbar; hand-rolled hiding stays forbidden.
+- **`.claude/patterns/ui/thin-scrollbar.md`**: auto-hide section (when to use, keyboard via `:focus-within`, single scroller only); browser note corrected — Chromium 121+ uses the standard `scrollbar-*` properties. Same rule in `src/client/shared/CLAUDE.md` "Scrollable Lists".
+
 ###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
 
 - **`scripts/quality/runaway-processes.py`**: each scan totals the memory every open session holds (its `claude.exe` and every process whose nearest session it is; a nested session counts for itself). The report shows the total and lists sessions idle 4 h or longer by the app's session title (the last `custom-title` record in the transcript's tail, else the folder) with idle time and memory. The SessionStart banner lists them too, even with nothing flagged, leaving out the session it is shown in (from the hook's `session_id` on stdin). Listing only: sessions are never flagged or stopped.
