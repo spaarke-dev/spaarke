@@ -3,7 +3,7 @@
   <metadata>
     <title>Two different attachments with the same name in one email: store both, select either, mark each correctly</title>
     <phase>Phase 7: fixes before close (owner 2026-11-28, task 144 Q7)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Two data-loss fixes in BFF upload paths, an additive change to the save and identity contracts, pane marks; many tests.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -75,4 +75,6 @@ Read `notes/145-attachment-identity-assessment.md` first: it holds the code map 
   <escalation>
     <trigger>The fix needs a new Dataverse column, service, package or route; or field-mapping-r1 objects to the worker change; or a byte comparison cannot be made for an existing child.</trigger>
   </escalation>
+
+  <notes>Done 2026-11-30. PR #3349 merged 1bf1be58c7 (2026-11-29). Server: shared `SpeUploadPath.UniqueFileName` (outbound, inbound, Office worker); selection by attachment id within a save and by content hash for an add; a repeated name is saved only when no child holds the same bytes; a read fault or an unconfirmed stored-file pointer leaves that name undecided (retryable 502 OFFICE_014, worker "not created"), never a second copy; identity answer adds `savedAttachmentCounts`; verifies the stored-file pointer before the app-only reads (round 72 rule). Pane: ticks by attachment id, marks by count, "{K} of {N} files named … is already saved". One adversarial pass (opus) + scoped re-checks; uac-r2 access review PASS. Publish +31,044 bytes vs fresh master. Live on dev from BFF 5d7286a9bb (uac-r2 gate PASS; still in every later dev build). Owner Outlook check 2026-11-30 PASS on the mailbox path: an email with two different exhibit1.pdf gave two documents, each on its own stored file (read back from dev). The pane's own save path for that case was not exercised live. Rework (owner, same check): both documents carry the same name, and the saved card's icons → task 146; changing the filed record from Outlook → task 144. Known limit: a child whose stored file cannot be confirmed blocks that name's add until repaired.</notes>
 </task>

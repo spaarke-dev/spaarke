@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="146" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Same-name attachments get distinct document names; the "Saved to Spaarke" card's icons</title>
+    <phase>Phase 7: fixes before close (owner 2026-11-30, task 145 Outlook check)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes what three server create paths write to sprk_documentname and what every saved-name match reads; pane UI change; tests.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The name change must not move any saved mark, count or skip decision that task 145 just made correct; the matches are spread over the identity filter, the add planner and the worker.</model-tier-reason>
+    <effort>high</effort>
+    <deps>145</deps>
+    <tags>office-addins, react, fluent-ui, bff-api, testing</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-11-30, checking task 145 in Outlook (an email with two different `exhibit1.pdf`, captured through the mailbox): "for the attachments they have the same document name" → asked whether the second should be named `exhibit1 (2).pdf`: "Yes, add (2)". And on the pane's green "Saved to Spaarke" card: "the 'View Document' icon and the 'Copy link' and the 'Open record' Should be to the top right; also not duplicate icons; we have a standard matter icon and the 'copy link' should be the link icon not the copy icon".
+
+Read task 145's POML notes and `notes/145-wire-contract.md` first. Task 145 kept `sprk_documentname` = the attachment's own name on purpose, because the saved-name answers (`savedAttachmentNames`, `savedAttachmentCounts`) and the skip rule match on it. This task changes the name and moves every such match to `sprk_filename`, so nothing the pane or the planner decides changes.</prompt>
+
+  <goal>Two different attachments of one email that share a name become documents named `exhibit1.pdf` and `exhibit1 (2).pdf` (a third `exhibit1 (3).pdf`), on every path that creates them, while the pane still marks, counts and skips them exactly as task 145 does. The "Saved to Spaarke" card shows its actions as distinct icons at the top right.</goal>
+
+  <constraints>
+    <constraint source="owner 2026-11-30">The second and later documents of a repeated name carry the same " (n)" suffix their stored file got from `SpeUploadPath.UniqueFileName`, applied to the attachment's own name (the stored name is sanitized and prefixed with the owner id; the document name is neither). A name that occurs once keeps exactly its current document name. `sprk_filename` stays the attachment's own name. Paths: inbound capture (`IncomingCommunicationProcessor`), the Office save and add (`UploadFinalizationWorker`, and the planner if it names documents), the outbound archive (`CommunicationService`, the `UniqueArchivePath` caller). Name the `sprk_communicationattachment.sprk_name` the same as its document. A retry writes the same names.</constraint>
+    <constraint source="task 145 contract">Every match of a saved attachment by name keys on `sprk_filename` first, then `sprk_documentname` when the file name is empty (rows written before this task have both equal, so no backfill). This covers at least `DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync` (names and counts), `EmailAttachmentAddPlanner.SavedNamesOf` and the repeated-name / `IsAlreadySaved` skip rule, `DocumentUrlIdentityResolution.FindStandaloneEmailAttachmentsAsync`, and anything else found by grep that compares an attachment name with a saved document. `savedAttachmentNames` and `savedAttachmentCounts` keep their meaning: keys are the attachment's own name, so the pane needs no change for marks. The wire contract does not change.</constraint>
+    <constraint source="coordination">`UploadFinalizationWorker` is field-mapping-r1-coordinated (fm W3): the main session tells field-mapping-r1 before the worker change; change only the document and attachment-record naming there. Inbound capture is communications code (the owner's go for task 145's inbound fix covers this follow-up, and the owner chose the name). Do not edit UAC-r2's tests.</constraint>
+    <constraint source="owner 2026-11-30">Pane, the "Saved to Spaarke" card (`SaveFlow.tsx` `renderSavedBar`): the action icons sit at the top right of the card, on the title row, not in the bottom `MessageBarActions` row. Three distinct icons with tooltips: View Document (a document icon, not `OpenRegular`), Open record (the filed record's entity icon), Copy Link (`LinkRegular`, not `CopyRegular`). The open-record button moves from beside the "Filed to" text to that group; the "Filed to {name} ({number})." line stays. Keep every existing gate (`openRecordAvailable`, `copyUrl !== null`, NFR-10 never-disabled), the "Opened" / "Copied" feedback, the error lines and the aria-labels' meaning.</constraint>
+    <constraint source="ADR-025">Entity icons follow the ADR-025 library: Fluent 20 Regular, the icon the web resource `sprk_/icons/entity/{entity}.svg` draws (`src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/icons/entity/`; `matter.svg` is `Briefcase20Regular`). Identify each type's icon from its svg (matter, project, invoice, workassignment, account, contact) and use ONE map in the add-in: `EntityPicker.tsx`'s `ENTITY_ICONS` (today Matter = Gavel, WorkAssignment = Briefcase), corrected and reused by the saved card. No second map.</constraint>
+    <constraint source="CLAUDE.md §11">No new service, Dataverse column, package, route or build step. If the work seems to need one, STOP and report.</constraint>
+    <constraint source="project">Do not edit TASK-INDEX.md, current-task.md, any CLAUDE.md, `.claude/` or ci-gated-suites.txt; list new suites for the main session. New tests in new files. Run server tests by exact class name with the IDENTITY env vars; never a broad filter; never `--no-build`.</constraint>
+    <constraint source="BFF hygiene (§10)">Publish-size delta against a fresh master build; `dotnet list package --vulnerable`; no new package.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/tasks/145-same-name-attachments.poml</file>
+      <file>projects/spaarkeai-word-add-in-r1/notes/145-wire-contract.md</file>
+      <file>src/server/api/Sprk.Bff.Api/Infrastructure/Graph/SpeUploadPath.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/IncomingCommunicationProcessor.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Workers/Office/UploadFinalizationWorker.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Office/EmailAttachmentAddPlanner.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Api/Filters/DocumentEmailIdentityFilter.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Documents/DocumentUrlIdentityResolution.cs</file>
+      <file>src/client/office-addins/shared/taskpane/components/SaveFlow.tsx</file>
+      <file>src/client/office-addins/shared/taskpane/components/EntityPicker.tsx</file>
+      <file>.claude/adr/ADR-025-icon-library-and-deployment.md</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Inventory every place that writes a document name for an email attachment and every place that matches an attachment name against saved documents (grep `sprk_documentname`, `DocumentName`, `.Name`, `SavedNamesOf`, `IsAlreadySaved`, `IsRepeatedName`). Write the list in the task notes.</step>
+    <step>Must-fail-before tests: two same-name attachments → today both documents are named `exhibit1.pdf`; once those name `exhibit1 (2).pdf`, the identity answer and the add planner still treat both as `exhibit1.pdf`.</step>
+    <step>Change the matches to `sprk_filename` first, then the names on the three paths.</step>
+    <step>Pane: one ADR-025 icon map in `EntityPicker.tsx`; the saved card's icon group at the top right.</step>
+    <step>Gates: affected server classes by exact name, ArchTests, BFF build 0 warnings, publish delta, CVE check; pane jest (touched suites + SaveFlow saved-state suites), tsc baseline (68), prod webpack, eslint on touched files.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Inbound capture, the Office save and the outbound archive of an email with two different `exhibit1.pdf` create documents named `exhibit1.pdf` and `exhibit1 (2).pdf`, both with `sprk_filename` `exhibit1.pdf`, each on its own stored file; three give `(2)` and `(3)`; the attachment records carry the same names.</criterion>
+    <criterion>The identity answer for that email lists `savedAttachmentNames` = [`exhibit1.pdf`] and `savedAttachmentCounts` = {`exhibit1.pdf`: 2}.</criterion>
+    <criterion>An add of the second file after the first was saved creates exactly one document, named `exhibit1 (2).pdf`; adding a file whose bytes are already saved creates nothing (task 145's skip rule unchanged).</criterion>
+    <criterion>Negative: an attachment whose name occurs once is named exactly as before; rows written before this task (document name = file name) are matched as before; a retry of the same save writes the same names, no third document.</criterion>
+    <criterion>The saved card shows View Document, Open record and Copy Link as three different icons at the top right; Open record uses the record type's ADR-025 icon (Briefcase for a matter); Copy Link uses the link icon; no icon appears twice; each still hides (never disables) when its gate is off.</criterion>
+    <criterion>The record picker's Matter icon is the ADR-025 one; one icon map serves the picker and the card.</criterion>
+    <criterion>No new service, column, package or route; publish delta reported.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>A match cannot move to `sprk_filename` because some writer stores a different value there; or field-mapping-r1 objects to the worker change; or a name change would alter what an existing pane shows as saved.</trigger>
+  </escalation>
+</task>
