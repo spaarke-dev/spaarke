@@ -4,7 +4,7 @@
     <title>Report regarding pairs that name a deleted record (report-only scheduled job; #3396)</title>
     <phase>6 W6 Standard, guards, docs, retirement</phase>
     <gate>UAC-r2 access review of the PR before merge (touches RecordContainerResolver.cs); owner go for any dev enablement</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF scheduled job and a new accessor on RecordContainerResolver (access semantics file); bff-api.</rigor-reason>
     <model-tier>opus</model-tier>
