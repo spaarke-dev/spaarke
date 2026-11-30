@@ -371,7 +371,7 @@ Describe 'New-DemoPayload' {
         $ctx = New-FakeContext -Dataset $dataset
         $spec = Get-DemoTableSpecs | Where-Object { $_.Section -eq 'events' }
         $p = New-DemoPayload -Spec $spec -Row $dataset.events[0] -Context $ctx
-        $p['sprk_eventstatus'] | Should Be $ctx.OptionValues['sprk_event.sprk_eventstatus']['Open']
+        $p['statuscode'] | Should Be $ctx.OptionValues['sprk_event.statuscode']['Open']
     }
     It 'refuses to build a row whose parent has no id (a failed parent never leaves a dangling child)' {
         $ctx = New-FakeContext -Dataset $dataset

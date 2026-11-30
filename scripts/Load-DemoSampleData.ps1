@@ -369,12 +369,19 @@ function Resolve-TargetReferences {
 
     foreach ($group in ($Requirements | Where-Object { $_.Kind -eq 'option' } | Group-Object { "$($_.Entity).$($_.Column)" })) {
         $first = $group.Group[0]
+        # statuscode (D-28, #3246: an event's status lives there, not in the deprecated custom status column) is a status-reason
+        # column, read through its own metadata type. Only its Active-state reasons are offered: the row is created in the
+        # Active state, and an Inactive reason would need its statecode too.
+        $isStatus = $first.Column -eq 'statuscode'
+        $metadataType = if ($isStatus) { 'StatusAttributeMetadata' } else { 'PicklistAttributeMetadata' }
         try {
-            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
+            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.$($metadataType)?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
         }
         catch { $missing.Add("$($group.Name): not a readable choice column on the target ($_)"); continue }
+        $options = @($o.OptionSet.Options)
+        if ($isStatus) { $options = @($options | Where-Object { [int]$_.State -eq 0 }) }
         # English (1033) labels, not the label in the signed-in operator's own language.
-        $map = Get-DemoOptionMap -Options @($o.OptionSet.Options)
+        $map = Get-DemoOptionMap -Options $options
         $optionValues[$group.Name] = $map
         foreach ($req in $group.Group) {
             if (-not $map.ContainsKey($req.Name)) { $missing.Add("$($group.Name) (choice): label '$($req.Name)' not found") }

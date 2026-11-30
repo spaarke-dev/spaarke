@@ -34,7 +34,9 @@ function Get-DemoTableSpecs {
       Fields     - literal columns a dataset row may set under "fields" (anything else is a validation error).
       Dates      - columns a row may set under "dates" as a day offset ("-3d", "+14d", "-3d 14:30").
       Reference  - friendly name -> lookup column + the reference table that names the target (see Get-DemoTaxonomyTables).
-      Options    - friendly name -> picklist column (the dataset gives the LABEL; the loader reads the value from metadata).
+      Options    - friendly name -> picklist or status-reason (statuscode) column (the dataset gives the LABEL; the loader reads the
+                   value from metadata). A statuscode label resolves only to an Active-state reason: a create cannot carry an
+                   Inactive one without its statecode.
       Links      - friendly name -> lookup column + the dataset section the target row lives in.
       Required   - friendly names every row must give (Reference, Options or Links).
       Regarding  - links that file the row under a matter or project; the row then also gets the regarding stamp columns.
@@ -97,7 +99,7 @@ function Get-DemoTableSpecs {
             Fields = @('sprk_eventname', 'sprk_description', 'sprk_highpriority'); Dates = @('sprk_duedate', 'sprk_completeddate', 'sprk_plannedstart', 'sprk_plannedend')
             Reference = @{ eventTypeCode = @{ Column = 'sprk_eventtype_ref'; Table = 'sprk_eventtype_ref'; CodeColumn = 'sprk_eventtypecode' } }
             Options = @{
-                status   = @{ Column = 'sprk_eventstatus' }
+                status   = @{ Column = 'statuscode' }  # D-28 (#3246): statuscode is authoritative; only Active-state reasons resolve
                 priority = @{ Column = 'sprk_priority' }
             }
             Links = @{
