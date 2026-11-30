@@ -832,6 +832,13 @@ public static class AnalysisServicesModule
             new Sprk.Bff.Api.Services.Ai.Narrators.NullDailyBriefingCollector(
                 sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCollector>>()));
 
+        // MatterSummaryWorkflow Null peer (task 032b): the coded-workflow assembly scan binds every workflow into the
+        // registry, and the real workflow's AnalysisActionService is compound-ON only; this keeps the DI graph valid and
+        // throws FeatureDisabledException (ai.matter-summary.disabled) if ever invoked.
+        services.AddTransient<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>(sp =>
+            new Sprk.Bff.Api.Services.Ai.Workflows.NullMatterSummaryWorkflow(
+                sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>>()));
+
         // DailyBriefingCompositeService Null peer (FR-P3-04, task 043) — the /render,
         // /narrate, /email endpoints map unconditionally and inject the concrete composite;
         // this mirror keeps minimal-API parameter inference valid on the compound-OFF path
@@ -945,6 +952,13 @@ public static class AnalysisServicesModule
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.IEntityNameScrubber,
                               Sprk.Bff.Api.Services.Ai.Narrators.EntityNameScrubber>();
         services.AddTransient<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingNarrator>();
+
+        // MatterSummaryWorkflow (spaarkeai-mcp-bff-api-r2 task 032b) — the coded capability behind Action SUM-MATTER@v1
+        // (sprk_workflowclass = MatterSummaryWorkflow), resolved by class reference through ICodedWorkflowRegistry. Registered
+        // here like DailyBriefingNarrator: it depends on AnalysisActionService (typed HttpClient, compound-ON only), so the
+        // compound-OFF branch registers NullMatterSummaryWorkflow under the same concrete type (AddNullObjectsForCompoundOff).
+        // Transient for the same typed-HttpClient reason as the narrator.
+        services.AddTransient<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>();
 
         // R7 Wave 11 T118 (2026-06-30) — DailyBriefingCollector: live-query collector that
         // backs the new POST /api/ai/daily-briefing/render endpoint. Bypasses appnotification
