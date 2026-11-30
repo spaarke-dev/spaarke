@@ -4,7 +4,7 @@
     <title>Budget inquiry: a create fault names the service request as possibly written; a check fault is a clean step_failed refusal (DI-183)</title>
     <phase>Decision commit route hardening (found in the task 240 reviews)</phase>
     <gate>Unblocked 2026-11-29: mcp-r1 PR #3362 (RecordCreationService step 3½) merged to master as 3a072be4ed. Owner go 2026-11-29 ("Yes, start DI-183").</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF .cs change to the decision commit route's budget inquiry action and to the shared RecordCreationService request contract.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -17,6 +17,14 @@
     <tags>bff-api, api, testing</tags>
     <estimated-effort>0.5 day</estimated-effort>
   </metadata>
+  <completion date="2026-11-29">
+    <pr>#3372, squash-merged to master as 134627f542 (owner go "Yes merge", 2026-11-29). Not yet on dev: dev BFF deploys go through uac-r2.</pr>
+    <summary>The budget inquiry create step now ends in one of three truthful outcomes. (1) A RecordCreationService check fault or Unavailable refusal before the create (or no HttpContext/service) is CreateFailed, answered as Refused(step_failed) through DecisionExec.CheckFault, so task 240's early return frees the review id. (2) A create fault after it may have landed, including a timeout while the caller's token is not cancelled, is the new BudgetInquiryOutcome.CreateOutcomeUnknown carrying the pre-chosen id: Failed(write_failed), non-resumable, sprk_servicerequest and the id in PossiblyWritten, text "The service request may have been created; check before trying again. Nothing was sent." (3) Known refusals unchanged. Shared surface: optional RecordCreationRequest.PreChosenId of type FreshRecordId (sealed class, private constructor, only factory Create() calls Guid.NewGuid()), because step 11's app-only PATCH by id is an upsert and a reused id would overwrite a row while reporting Created. Other call sites unchanged.</summary>
+    <reviews>Opus adversarial review PASS (K-only; K4 wording fixed). mcp-r1 (last editor of RecordCreationService) review: (a) and (b) PASS, F3 the PATCH-upsert risk of a caller-chosen Guid, fixed in round 1 (1fe4fdf79c) by the FreshRecordId type plus a reflection test; mcp-r1 re-check PASS, no findings.</reviews>
+    <tests>Signals|RecordCreation 6844 passed / 6 skipped / 0 failed; ArchTests 2915 / 0; build 0 warnings; 9 new or edited tests fail with the fix reverted; contract baselines unchanged. Publish size 42,876,756 B (master) to 42,877,428 B (+672 B), 194 files both. CI: all required checks passed; three non-blocking jobs (api-insights-integration, office-scope rest and api-office) were cancelled at their time limits, as they are on master's own commits.</tests>
+    <deviations>Known limits (in the PR): a pre-I/O ArgumentException inside the create reports "may have been created" (fails closed); a missing HttpContext or service gives the 503 check-fault text; a caller cancellation after Dataverse commits is unreachable because the create runs on CancellationToken.None; three must-not-fire tests also pass on the base commit (K3). FreshRecordId guarantees a fresh id, not single use.</deviations>
+    <rework>fix-round-1 task 241</rework>
+  </completion>
   <prompt>DI-183, GitHub issue #3356 (read it and its comment in full; it is the spec). Owner go given 2026-11-29.</prompt>
   <role>Implementer agent, worktree off origin/master, PR to master.</role>
   <goal>The budget inquiry action's create step ends in one of three truthful outcomes. (1) A RecordCreationService check fault or Unavailable refusal before the create (nothing written by the service's contract) answers Refused(step_failed) through DecisionExec.CheckFault, so the review is freed (task 240 early return). (2) A create that faulted after it may have landed, including an HttpClient timeout (TaskCanceledException while the caller's token is not cancelled), answers Failed, non-resumable, with sprk_servicerequest and the pre-chosen id in PossiblyLanded, and text that does not claim the row was not created. (3) A known refusal keeps today's mapping.</goal>
