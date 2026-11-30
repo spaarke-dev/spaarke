@@ -23,7 +23,7 @@
 | 024 | ADR-006 revision 2.2: theme-menu allowance (ADR Tensions row 2, FR-23) | 2 Theme module | ✅ [done] | none (same PR as 020) | main (.claude/) | opus / high |
 | 025 | Header logo follows the theme (FR-26) | 2 Theme module | 🔲 [open] | 022 | serial | sonnet / high |
 | 030 | DocumentUploadWizard on the shared bootstrap (FR-14) | 3 Bypassing surfaces | 🔄 [wip] | 012, 020 | Group C | sonnet / high |
-| 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | 🔄 [wip] | 013, 020 | Group C | sonnet / high |
+| 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | ✅ [done] | 013, 020 | Group C | sonnet / high |
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | 🔄 [wip] | 011, 013, 020 | Group C | opus / high |
 | 033 | VisualHost "+" dialog titles (FR-17) | 3 Bypassing surfaces | ✅ [done] | none | Group B | sonnet / high |
 | 040 | Single Theme switch ribbon definition + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004 | serial | sonnet / xhigh |

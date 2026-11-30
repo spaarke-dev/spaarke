@@ -13,3 +13,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 002 (read-only `RetrieveApplicationRibbon()` on dev).
 - **What**: `sprk.Global.SprkChat.OpenButton.CustomAction` sits at `Mscrm.GlobalTab.MainTab.Actions.Controls._children`, which the merged application ribbon does not have, so the button probably renders nowhere.
 - **r3 handling**: out of scope (SprkChat owns it). Tasks 004 and 040 keep the action unchanged when they edit the application ribbon (criteria added 2026-11-29).
+
+## DI-003 — Spike side-pane page still follows the OS colour scheme (2026-11-30)
+- **GitHub**: #3401
+- **Found by**: task 031 (executable `prefers-color-scheme` sweep).
+- **What**: `sprk_sidepanespike.html` exists only in the SpaarkeMaster mirror (no source) and keeps an executable `@media (prefers-color-scheme: dark)` block.
+- **r3 handling**: out of scope (no source to fix). Task 050's guard lists it as a known remainder until #3401 is resolved.
