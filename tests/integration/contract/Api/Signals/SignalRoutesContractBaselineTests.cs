@@ -88,14 +88,14 @@ public sealed partial class DecisionCommitServiceTests
             private WebApplication? _app;
             private HttpClient? _client;
 
-            public static async Task<SignalsHost> StartAsync(Rig rig)
+            public static async Task<SignalsHost> StartAsync(Rig rig, IWorkItemClaimHandler? claims = null)
             {
                 var host = new SignalsHost();
-                await host.InitializeAsync(rig);
+                await host.InitializeAsync(rig, claims);
                 return host;
             }
 
-            private async Task InitializeAsync(Rig rig)
+            private async Task InitializeAsync(Rig rig, IWorkItemClaimHandler? claims)
             {
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
                 builder.Logging.ClearProviders();
@@ -128,6 +128,11 @@ public sealed partial class DecisionCommitServiceTests
                 // Task 018: the capability takes the FR-04 privilege derivation (registered by SignalsModule in the real host).
                 builder.Services.AddScoped<WorkItemPrivilege>();
                 builder.Services.AddScoped<IDecisionCapability, DecisionCapability>();
+                // spaarke-intake-pipeline-r1 task 025: the claim fact's reader, registered as SignalsModule registers the handlers (none: no claim).
+                if (claims is not null)
+                {
+                    builder.Services.AddSingleton(claims);
+                }
 
                 builder.WebHost.UseTestServer();
                 _app = builder.Build();
@@ -174,9 +179,10 @@ public sealed partial class DecisionCommitServiceTests
 
         // ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────
 
-        private static async Task<GoldenContract.Observed> GetAsync(Rig rig, string route, Guid? signal = null, bool authenticated = true)
+        private static async Task<GoldenContract.Observed> GetAsync(
+            Rig rig, string route, Guid? signal = null, bool authenticated = true, IWorkItemClaimHandler? claims = null)
         {
-            await using var host = await SignalsHost.StartAsync(rig);
+            await using var host = await SignalsHost.StartAsync(rig, claims);
             return await host.SendAsync(HttpMethod.Get, string.Format(System.Globalization.CultureInfo.InvariantCulture, route, signal ?? Primary), authenticated: authenticated);
         }
 
@@ -286,6 +292,83 @@ public sealed partial class DecisionCommitServiceTests
             root.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("code").GetString()).Should().Equal("complete-triage");
             root.GetProperty("dismissalReasons").GetArrayLength().Should().Be(0);
             Verify("plan.200.intake-triage", observed, 200);
+        }
+
+        // ── spaarke-intake-pipeline-r1 task 025: the plan's claim prerequisite (the same fact as the worklist row's claim) ─────────────
+
+        private static readonly Guid TypeServiceRequest = Guid.Parse("c0430011-0000-4000-8000-0000000000c1");
+
+        /// <summary>An intake approval Work Item as the evaluation writes it: Decide lane, the service request is its own core record.</summary>
+        private static Rig IntakeOnItsOwnRequestRig()
+        {
+            var rig = IntakeRig(primaryIsIntake: false);
+            rig.AddSignal(Primary, DecisionLane.Decide, IntakeRequest, IntakeVersion, subjectEntity: "sprk_servicerequest", subjectId: IntakeRequest);
+            rig.Signals[Primary]["sprk_corerecordtype"] = new EntityReference("sprk_recordtype_ref", TypeServiceRequest);
+            rig.Signals[Primary].Attributes.Remove("sprk_matter");
+            rig.Entities.Setup(e => e.RetrieveAsync("sprk_recordtype_ref", TypeServiceRequest, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Entity("sprk_recordtype_ref", TypeServiceRequest) { ["sprk_recordlogicalname"] = "sprk_servicerequest" });
+            // The caller reads the request: SignalCoreRecordAccess's core read is answered from the rig's service-request rows.
+            rig.Inquiries[IntakeRequest] = (Matter, 0, 0);
+            return rig;
+        }
+
+        private static ScriptedWorkItemClaimHandler RequestClaims(WorklistClaim? claim) =>
+            new("sprk_servicerequest") { Claims = claim is null ? new() : new() { [IntakeRequest] = claim } };
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_ClaimedBySomeoneElse_ListsAnUnsatisfiedClaimPrerequisite_WithTheClaimersName()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Other, "Team Member B"));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var prerequisite = JsonDocument.Parse(observed.Body).RootElement.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Subject;
+            prerequisite.GetProperty("kind").GetString().Should().Be(DecisionPlanPrerequisite.ClaimKind);
+            prerequisite.GetProperty("satisfied").GetBoolean().Should().BeFalse();
+            prerequisite.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
+            claims.Asked.Should().ContainSingle().Which.Should().Equal(IntakeRequest);
+            Verify("plan.200.intake-approval.claim-other", observed, 200);
+        }
+
+        [Theory]
+        [InlineData(WorkItemClaimStates.Mine, true)]
+        [InlineData(WorkItemClaimStates.Unclaimed, false)]
+        public async Task Plan_200_IntakeApproval_TheClaimPrerequisite_IsSatisfiedOnlyWhenTheCallerHoldsTheClaim_AndNamesNobody(string state, bool satisfied)
+        {
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: RequestClaims(new WorklistClaim(state, "Ignored Name")));
+
+            observed.Status.Should().Be(200, observed.Body);
+            var prerequisite = JsonDocument.Parse(observed.Body).RootElement.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Subject;
+            prerequisite.GetProperty("satisfied").GetBoolean().Should().Be(satisfied);
+            prerequisite.TryGetProperty("claimedByName", out _).Should().BeFalse("only another person's claim is named");
+        }
+
+        [Fact]
+        public async Task Plan_503_TheClaimFactCannotBeRead_IsTheAccessUnavailableAnswer_NeverAPlanWithoutTheClaim()
+        {
+            var claims = new ScriptedWorkItemClaimHandler("sprk_servicerequest") { Claims = null };
+
+            Verify("plan.503.access-unavailable", await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims), 503, "ontology.signal.access_unavailable");
+        }
+
+        [Fact]
+        public async Task Plan_200_AWorkItemTheHandlerDoesNotDescribe_HasNoPrerequisitesMember()
+        {
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: RequestClaims(null));
+
+            observed.Status.Should().Be(200, observed.Body);
+            JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("prerequisites", out _).Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task Plan_200_ASignalOnACoreTableWithNoHandler_IsByteIdentical_AndTheHandlerIsNotAsked()
+        {
+            // Must-not-fire: the intake approval baseline (core: a matter) is unchanged with a request handler registered.
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+
+            Verify("plan.200.intake-approval", await GetAsync(IntakeRig(), PlanRoute, claims: claims), 200);
+            claims.Asked.Should().BeEmpty();
         }
 
         [Fact]

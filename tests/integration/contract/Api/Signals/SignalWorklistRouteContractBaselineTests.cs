@@ -171,4 +171,93 @@ public sealed partial class SignalReadRouteTests
 
         VerifyWorklist("worklist.503.too-many-signals", await ObserveAsync(await GetAsync(world, Alice)), 503, "ontology.signal.worklist_unavailable");
     }
+
+    // ── spaarke-intake-pipeline-r1 task 025: the row's claim (the same fact as the decision plan's prerequisite) ─────────────────────
+
+    /// <summary>Three intake Work Items, each its request's own core record: unclaimed, the caller's, someone else's (named only by the
+    /// display text the caller's read returned), and a matter item beside them that needs no claim.</summary>
+    private static (World World, Guid Unclaimed, Guid Mine, Guid Other, Guid Matter) ClaimWorld()
+    {
+        var world = new World();
+        var unclaimed = world.Record("sprk_servicerequest", readers: [Alice]);
+        var mine = world.Record("sprk_servicerequest", readers: [Alice]);
+        var other = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, unclaimed), shortName: "Intake approval", title: "Unclaimed request", firstDetected: "2026-11-01T09:00:00Z");
+        world.Signal(Decide, core: (ServiceRequestType, mine), shortName: "Intake approval", title: "My request", firstDetected: "2026-11-02T09:00:00Z");
+        world.Signal(Decide, core: (ServiceRequestType, other), shortName: "Intake approval", title: "Their request", firstDetected: "2026-11-03T09:00:00Z");
+        var matter = world.Matter(readers: [Alice], name: "Acme v Widget", number: "MAT-0042");
+        world.Signal(Decide, core: (MatterType, matter), shortName: "Budget gap", title: "Fee change without a budget revision", firstDetected: "2026-11-04T09:00:00Z");
+        world.Claims.Claims = new()
+        {
+            [unclaimed] = new WorklistClaim(WorkItemClaimStates.Unclaimed),
+            [mine] = new WorklistClaim(WorkItemClaimStates.Mine),
+            [other] = new WorklistClaim(WorkItemClaimStates.Other, "Team Member B"),
+        };
+        return (world, unclaimed, mine, other, matter);
+    }
+
+    private static Dictionary<string, JsonElement?> ClaimsByTitle(string body) =>
+        JsonDocument.Parse(body).RootElement.GetProperty("lanes").EnumerateArray()
+            .SelectMany(l => l.GetProperty("groups").EnumerateArray())
+            .SelectMany(g => g.GetProperty("items").EnumerateArray())
+            .ToDictionary(i => i.GetProperty("title").GetString()!, i => i.TryGetProperty("claim", out var c) ? c : (JsonElement?)null);
+
+    [Fact]
+    public async Task ContractBaseline_Worklist_200_Lanes_IntakeItemsCarryTheirClaimState()
+    {
+        var (world, unclaimed, mine, other, _) = ClaimWorld();
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice));
+
+        var claims = ClaimsByTitle(observed.Body);
+        claims["Unclaimed request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Unclaimed);
+        claims["My request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Mine);
+        claims["My request"]!.Value.TryGetProperty("claimedByName", out _).Should().BeFalse();
+        claims["Their request"]!.Value.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
+        claims["Fee change without a budget revision"].Should().BeNull("a matter item needs no claim, so it carries no member");
+        world.Claims.Asked.Should().ContainSingle("ONE describe for all of the handler's items").Which.Should().BeEquivalentTo(new[] { unclaimed, mine, other });
+        VerifyWorklist("worklist.200.lanes.claims", observed, 200);
+    }
+
+    [Fact]
+    public async Task Worklist_TheClaimFactCannotBeRead_ListsTheItemsWithoutClaim_NeverFailsTheList()
+    {
+        var (world, _, _, _, _) = ClaimWorld();
+        world.Claims.Claims = null;
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice));
+
+        observed.Status.Should().Be(200, observed.Body);
+        var claims = ClaimsByTitle(observed.Body);
+        claims.Should().HaveCount(4, "every item is still listed");
+        claims.Values.Should().OnlyContain(c => c == null, "a state that could not be read is omitted, never guessed");
+    }
+
+    [Fact]
+    public async Task Worklist_ACallerWhoCannotReadTheRequest_GetsNoRow_AndTheClaimFactIsNotAskedForIt()
+    {
+        var (world, _, _, _, _) = ClaimWorld();
+
+        var observed = await ObserveAsync(await GetAsync(world, Bob));
+
+        observed.Status.Should().Be(200, observed.Body);
+        ClaimsByTitle(observed.Body).Should().BeEmpty();
+        world.Claims.Asked.Should().BeEmpty("the claim fact is read only for rows the caller already reads");
+    }
+
+    [Fact]
+    public async Task Worklist_AClosedIntakeItem_CarriesNoClaim_AndTheFactIsNotRead()
+    {
+        var world = new World();
+        var request = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, request), shortName: "Intake approval", title: "Approved request",
+            sets: ["closedToday", "closedEarlier"], resolvedOn: world.Now.AddSeconds(-1));
+        world.Claims.Claims = new() { [request] = new WorklistClaim(WorkItemClaimStates.Mine) };
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice, "?set=closedToday"));
+
+        observed.Status.Should().Be(200, observed.Body);
+        ClaimsByTitle(observed.Body)["Approved request"].Should().BeNull();
+        world.Claims.Asked.Should().BeEmpty("only the open lanes carry a claim");
+    }
 }

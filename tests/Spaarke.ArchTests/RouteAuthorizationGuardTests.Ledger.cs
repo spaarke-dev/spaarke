@@ -346,14 +346,16 @@ public partial class RouteAuthorizationGuardTests
             + "caller and must be Incoming and filed against the inquiry named. GET /api/v1/inquiries/for-todo/{todoId} (task 154) "
             + "carries RecordRouteAccessAuthorizationFilter(\"read\", sprk_todos, todoId) and reads the To Do, the inquiry and its "
             + "replies AS THE CALLER: a refused read is the uniform 404, a fault 503."),
-        new GovernedFile("Api/Intake/IntakeApprovalEndpoints.cs", Scope.RouteLevelGate,
-            "POST /api/v1/intake/requests/{requestId}/claim (spaarke-intake-pipeline-r1 task 017, FR-11) -- a member of the request's "
-            + "owning team claims an intake request waiting for approval. RequireAuthorization on the group, then "
-            + "IntakeApprovalAuthorizationFilter runs IntakeApprovalService.AuthorizeAsync AS THE CALLER before the handler: Read AND Write "
-            + "on the request through the probe's gate question (any failure, fault or unknown id: the uniform 404), then owning-team "
-            + "membership and the caller's own single linked contact (403). The handler runs the same chain again before its one write, "
-            + "which is conditional on the row version (never a create). Approve and reject are not here: they are decision plan actions "
-            + "on the commit route, whose executors run the same chain plus the claimer check."),
+        new GovernedFile("Api/Signals/SignalClaimEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/v1/signals/{signalId}/claim (spaarke-intake-pipeline-r1 task 025, FR-11; replaced task 017's "
+            + "POST /api/v1/intake/requests/{requestId}/claim, retired) -- the caller claims a Decide-lane Work Item whose core record needs a "
+            + "claim (today an intake request). The client names only the Signal. The gate is in the handler path (HandlerDecisions), the "
+            + "Signals routes' self-authorizing capability idiom: DecisionCapability.ClaimAsync authorizes the Signal through "
+            + "SignalCoreRecordAccess.AuthorizeAsync AS THE CALLER (the Signal, then its core record; the uniform 404 / single 403 / 503), and "
+            + "only then hands the Signal's own core record to the core table's IWorkItemClaimHandler; the intake handler runs "
+            + "IntakeApprovalService's chain AS THE CALLER (Read AND Write on the request: the uniform 404; owning team and single contact: "
+            + "403; then the kill switch, the state and the row-version-conditional write, never a create). A Signal outside the Decide lane "
+            + "or on a core table with no handler is the uniform 404."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -1319,6 +1321,10 @@ public partial class RouteAuthorizationGuardTests
     // 158 -> 159 (2026-11-28, spaarke-intake-pipeline-r1 task 023, FR-15). Net +1: Api/Admin/IntakeRunsAdminEndpoints.cs ADDED --
     // the /api/admin/intake group (runs list and detail, DLQ list and re-drive). Classified by GovernedFiles (RouteLevelGate: the group
     // carries RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    // 159 -> 159 (2026-11-30, spaarke-intake-pipeline-r1 task 025, FR-11). Net 0: Api/Intake/IntakeApprovalEndpoints.cs DELETED (with
+    // its IntakeApprovalAuthorizationFilter and that filter's credited form; retirement pinned by IntakeClaimRouteRetirementTests) and
+    // Api/Signals/SignalClaimEndpoints.cs ADDED -- POST /api/v1/signals/{signalId:guid}/claim. Classified by GovernedFiles
+    // (RouteLevelGate) and HandlerDecisions below (DecisionCapability.ClaimAsync -> SignalCoreRecordAccess.AuthorizeAsync).
     private const int ExpectedEndpointFileCount = 159;
 
     // =============================================================================================
@@ -1409,12 +1415,6 @@ public partial class RouteAuthorizationGuardTests
         new CreditedForm("AddRecordRouteAccessAuthorizationFilter", "Api/Filters/RecordRouteAccessAuthorizationFilter.cs",
             "RetrievePrincipalAccess on the route record over OBO via CallerRecordAccessProbe "
             + "(RecordRouteAccessAuthorizationFilter.cs:110), 403 on deny (:155); the probe throwing is a denial (task 076)."),
-        new CreditedForm("AddEndpointFilter<IntakeApprovalAuthorizationFilter>", "Api/Intake/IntakeApprovalAuthorizationFilter.cs",
-            "spaarke-intake-pipeline-r1 task 017: the filter (IntakeApprovalAuthorizationFilter.cs:24) runs IntakeApprovalService.AuthorizeAsync "
-            + "and returns its refusal without calling next (:25), whose first I/O is RetrievePrincipalAccess on the route request over OBO via "
-            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeApprovalService.cs:195), requiring Read AND Write (:196); "
-            + "no right, a fault, an unknown id or a row that is not an intake request is the uniform 404 (:198, :206, :212); then owning-team "
-            + "membership and the caller's own single linked contact, 403 otherwise (:226). IntakeApprovalService is in DecisionServices."),
         new CreditedForm("AddEntityAccessFilter", "Api/Filters/EntityAccessFilter.cs",
             "OBO RetrievePrincipalAccess (AppendTo) on SaveRequest.TargetEntity via CallerRecordAccessProbe.GetCallerRightsAsync "
             + "(EntityAccessFilter.cs:276), 403 on deny (:291). Its pass-through on a null target is in the task-167 note."),
@@ -2523,6 +2523,20 @@ public partial class RouteAuthorizationGuardTests
             + "(:342-343; D-141): not the caller's own work is NotFound, a fault Unavailable. "
             + "Anything but Allowed returns before the plan is read (DecisionCapability.cs:101-104; mapped by DecisionResultMapper to the uniform 404, "
             + "the caller_unresolved 403 or the subject-read or \"mine\" fault 503)."),
+        new HandlerDecision("POST /api/v1/signals/{signalId:guid}/claim", "ClaimAsync", "IDataverseUserClient",
+            new[] { "DecisionCapability.ClaimAsync", "SignalCoreRecordAccess.AuthorizeAsync" },
+            "spaarke-intake-pipeline-r1 task 025 (FR-11; uac-r2 pin 1): the handler calls DecisionCapability.ClaimAsync "
+            + "(SignalClaimEndpoints.cs:54), which after a no-caller guard (UserContextRequired, nothing read, DecisionCapability.Claim.cs:17) "
+            + "runs SignalCoreRecordAccess.AuthorizeAsync (:20): the Signal (SignalCoreRecordAccess.cs:198) and then its core record (:268) "
+            + "read AS THE CALLER through IDataverseUserClient. Anything but Allowed returns before any claim work (:21-23; mapped by "
+            + "DecisionResultMapper to the uniform 404, the caller_unresolved 403 or the 503); a Signal outside the Decide lane, a core table "
+            + "with no IWorkItemClaimHandler or no core id is the uniform 404 (:27-31). Only then is the Signal's OWN core record (never a "
+            + "client value) handed to the handler (:34). The intake handler (IntakeWorkItemClaimHandler.cs:151) runs "
+            + "IntakeApprovalService.ClaimAsync, whose first I/O is RetrievePrincipalAccess on the request over OBO via "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeApprovalService.cs:240), requiring Read AND Write (any "
+            + "failure, fault or a row that is not an intake request: NotFound, the same uniform 404); then owning-team membership and the "
+            + "caller's own single linked contact (403), then the kill switch, the state and the row-version-conditional write. "
+            + "IntakeApprovalService is in DecisionServices."),
         new HandlerDecision("POST /api/v1/signals/{signalId:guid}/decision", "CommitDecisionAsync", "IDataverseUserClient",
             new[] { "DecisionCapability.CommitAsync", "DecisionCommitService.CommitAsync", "SignalCoreRecordAccess.AuthorizeAsync" },
             "Ontology task 043; spaarkeai-mcp-bff-api-r1 task 014 (B-1): the handler calls DecisionCapability.CommitAsync "

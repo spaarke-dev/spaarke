@@ -49,12 +49,15 @@ public sealed partial class DecisionCapability : IDecisionCapability
     private readonly WorkItemPrivilege _privilege;
     private readonly DecisionPlanReadStamp? _planReadStamp;
     private readonly DecisionParameterSources? _parameterSources;
+    private readonly IReadOnlyList<IWorkItemClaimHandler> _claimHandlers;
 
     /// <param name="suppressionLogger">The suppression route's logger, kept so its log category is unchanged by the move.</param>
     /// <param name="commits">The single owner of completion (task 014); <see cref="CommitAsync"/> delegates to it unchanged.</param>
     /// <param name="privilege">FR-04's derivation (task 018): the Decide-lane page's privilege flags, read as the caller.</param>
     /// <param name="planReadStamp">Optional exactly as it was on the plan route: without it no stamp is written.</param>
     /// <param name="parameterSources">Optional exactly as it was on the plan route: without it no option list is resolved.</param>
+    /// <param name="claimHandlers">spaarke-intake-pipeline-r1 task 025: the per-core-table claim handlers (DI's set; SignalsModule
+    /// registers the intake one). None: no plan has a prerequisite and every claim is the uniform 404.</param>
     public DecisionCapability(
         SignalReadService signalRead,
         SignalCoreRecordAccess signalAccess,
@@ -66,7 +69,8 @@ public sealed partial class DecisionCapability : IDecisionCapability
         DecisionCommitService commits,
         WorkItemPrivilege privilege,
         DecisionPlanReadStamp? planReadStamp = null,
-        DecisionParameterSources? parameterSources = null)
+        DecisionParameterSources? parameterSources = null,
+        IEnumerable<IWorkItemClaimHandler>? claimHandlers = null)
     {
         _signalRead = signalRead ?? throw new ArgumentNullException(nameof(signalRead));
         _signalAccess = signalAccess ?? throw new ArgumentNullException(nameof(signalAccess));
@@ -79,6 +83,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
         _privilege = privilege ?? throw new ArgumentNullException(nameof(privilege));
         _planReadStamp = planReadStamp;
         _parameterSources = parameterSources;
+        _claimHandlers = claimHandlers?.ToList() ?? [];
     }
 
     /// <summary>True when the principal carries an authenticated identity: the test <c>RequireAuthorization</c>'s default policy
@@ -207,6 +212,24 @@ public sealed partial class DecisionCapability : IDecisionCapability
             }
         }
 
+        // spaarke-intake-pipeline-r1 task 025: the claim prerequisite, from the SAME fact as the worklist row's claim (the core table's
+        // claim handler describing the Signal's own core record, read as the caller). A read that cannot be answered offers nothing (503):
+        // a plan that needs a claim is never shown without it.
+        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null;
+        if (WorkItemClaims.HandlerFor(_claimHandlers, lane, decision.CoreTable) is { } claims && decision.CoreId is { } claimedCore)
+        {
+            var claimFacts = await claims.DescribeAsync(_caller, [claimedCore], ct);
+            if (claimFacts is null)
+            {
+                return DecisionPlanReadResult.AccessUnavailable;
+            }
+
+            if (claimFacts.TryGetValue(claimedCore, out var claimFact))
+            {
+                prerequisites = [DecisionPlanPrerequisite.ForClaim(claimFact)];
+            }
+        }
+
         // Task 161 (D-180): a matter with no active budget has nothing to revise, so Create budget takes Revise budget's place in the
         // plan. Read as the caller; the commit route applies the same substitution (SignalCoreRecordAccess), so the two always agree.
         // A count that cannot be read leaves Revise budget offered and never fails this read.
@@ -239,7 +262,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
         var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, ct);
 
         return DecisionPlanReadResult.Ok(
-            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished));
+            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished, prerequisites));
     }
 
     /// <inheritdoc />

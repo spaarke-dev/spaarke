@@ -184,6 +184,11 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
         return response;
     }
 
+    /// <summary>spaarke-intake-pipeline-r1 task 025: a data read with display text (never metadata), passed through unremembered. Declared
+    /// here, not inherited, so the formatted-value request reaches the real client (the interface default is a plain GET).</summary>
+    public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        inner.GetWithFormattedValuesAsync(relativePath, cancellationToken);
+
     public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken)
     {
         Forget();
