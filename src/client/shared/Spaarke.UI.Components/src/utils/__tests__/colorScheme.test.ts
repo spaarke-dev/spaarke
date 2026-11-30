@@ -36,7 +36,7 @@ jest.mock('../../components/DataGrid/DataGrid', () => ({
 import { useTheme } from '../../hooks/useTheme';
 import { useWizardPageBootstrap } from '../useWizardPageBootstrap';
 import { DataGridPageShell } from '../../components/DataGrid/DataGridPageShell';
-import { webDarkTheme } from '@fluentui/react-components';
+import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
 
 const scheme = (): string => document.documentElement.style.colorScheme;
 
@@ -120,12 +120,12 @@ describe('useTheme', () => {
     expect(scheme()).toBe('light');
   });
 
-  it('matches the resolved theme when nothing is stored and the URL flag is dark', () => {
+  it('matches the resolved theme when nothing is stored and the URL flag is dark (light: FR-10 ignores the flag)', () => {
     window.history.replaceState({}, '', '/?flags=themeOption%3Ddarkmode');
     try {
       const { result } = renderHook(() => useTheme());
-      expect(result.current.theme).toBe(webDarkTheme);
-      expect(scheme()).toBe('dark');
+      expect(result.current.theme).toBe(webLightTheme);
+      expect(scheme()).toBe('light');
     } finally {
       window.history.replaceState({}, '', '/');
     }

@@ -1,23 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Theme } from '@fluentui/react-components';
+import { Theme, webDarkTheme } from '@fluentui/react-components';
 import {
-  getUserThemePreference,
   setUserThemePreference,
   resolveCodePageTheme,
   setupCodePageThemeListener,
   applyMdaTheme,
-  ThemePreference,
 } from '../utils/themeStorage';
 
 /**
- * DarkLightMode exposed to consumers.
- * Maps to ThemePreference ('auto' treated as 'light' for display).
+ * DarkLightMode exposed to consumers: Light or Dark only (spec FR-09).
  */
 export type DarkLightMode = 'light' | 'dark';
-
-function preferenceToMode(pref: ThemePreference): DarkLightMode {
-  return pref === 'dark' ? 'dark' : 'light';
-}
 
 export interface IUseThemeResult {
   theme: Theme;
@@ -29,15 +22,20 @@ export interface IUseThemeResult {
  * React hook for theme management in Code Pages and workspace SPAs.
  *
  * Delegates to shared theme utilities:
- * - getUserThemePreference() / setUserThemePreference() for localStorage
+ * - setUserThemePreference() for localStorage
  * - resolveCodePageTheme() for Fluent UI v9 theme resolution
  * - setupCodePageThemeListener() for cross-tab and same-tab change events
+ *
+ * The theme comes from the stored `spaarke-theme` value only (spec FR-10):
+ * `'dark'` is dark, anything else or nothing is light. `themeMode` is derived
+ * from the same resolved `theme`, so the two cannot disagree (a toggle always
+ * shows the mode actually rendered).
  *
  * OS `prefers-color-scheme` is intentionally NOT consulted (ADR-021).
  */
 export function useTheme(): IUseThemeResult {
   const [theme, setTheme] = useState<Theme>(resolveCodePageTheme);
-  const [themeMode, setDarkLightModeState] = useState<DarkLightMode>(() => preferenceToMode(getUserThemePreference()));
+  const themeMode: DarkLightMode = theme === webDarkTheme ? 'dark' : 'light';
 
   const setDarkLightMode = useCallback((mode: DarkLightMode) => {
     setUserThemePreference(mode);
@@ -45,14 +43,12 @@ export function useTheme(): IUseThemeResult {
     // After reload, all surfaces re-initialize from localStorage.
     applyMdaTheme(mode);
     // If applyMdaTheme didn't reload (flag already matched), update React state
-    setDarkLightModeState(mode);
     setTheme(resolveCodePageTheme());
   }, []);
 
   useEffect(() => {
     const cleanup = setupCodePageThemeListener((newTheme: Theme) => {
       setTheme(newTheme);
-      setDarkLightModeState(preferenceToMode(getUserThemePreference()));
     });
     return cleanup;
   }, []);

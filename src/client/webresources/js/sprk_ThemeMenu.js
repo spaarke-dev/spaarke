@@ -15,7 +15,8 @@ Spaarke.Theme = Spaarke.Theme || {};
     'use strict';
 
     var STORAGE_KEY = 'spaarke-theme';
-    var VALID_THEMES = ['auto', 'light', 'dark'];
+    // Light or Dark only (spec FR-09). Any other value, including a legacy 'auto', means light.
+    var VALID_THEMES = ['light', 'dark'];
 
     var DARK_MODE_FLAG = 'flags=themeOption%3Ddarkmode';
 
@@ -26,13 +27,14 @@ Spaarke.Theme = Spaarke.Theme || {};
     /**
      * Set theme - called by ribbon menu items
      * Uses Power Platform URL flag to toggle MDA dark mode
-     * @param {string} theme - Theme to set ('auto', 'light', or 'dark')
+     * @param {string} theme - Theme to set ('light' or 'dark'; any other value, such as 'auto'
+     *   from a ribbon button not yet removed, is stored as 'light')
      */
     Spaarke.Theme.setTheme = function(theme) {
         if (VALID_THEMES.indexOf(theme) === -1) {
-            console.warn('[Spaarke.Theme] Invalid theme:', theme);
-            return;
+            console.warn('[Spaarke.Theme] Unknown theme, using light:', theme);
         }
+        theme = theme === 'dark' ? 'dark' : 'light';
 
         localStorage.setItem(STORAGE_KEY, theme);
         console.log('[Spaarke.Theme] Theme set to:', theme);
@@ -60,7 +62,7 @@ Spaarke.Theme = Spaarke.Theme || {};
             var newUrl = currentUrl + separator + DARK_MODE_FLAG;
             console.log('[Spaarke.Theme] Navigating to:', newUrl);
             topWindow.location.href = newUrl;
-        } else if ((theme === 'light' || theme === 'auto') && hasDarkFlag) {
+        } else if (theme === 'light' && hasDarkFlag) {
             // Remove dark mode flag and reload
             var newUrl = currentUrl
                 .replace('&' + DARK_MODE_FLAG, '')
@@ -79,7 +81,7 @@ Spaarke.Theme = Spaarke.Theme || {};
      * @returns {boolean} True if this theme is selected
      */
     Spaarke.Theme.isSelected = function(theme) {
-        var stored = localStorage.getItem(STORAGE_KEY) || 'auto';
+        var stored = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
         return stored === theme;
     };
 
@@ -102,7 +104,7 @@ Spaarke.Theme = Spaarke.Theme || {};
     Spaarke.Theme.init = function() {
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
-        var storedTheme = localStorage.getItem(STORAGE_KEY) || 'auto';
+        var storedTheme = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
         var hasDarkFlag = currentUrl.indexOf(DARK_MODE_FLAG) !== -1;
 
         console.log('[Spaarke.Theme] Init - stored theme:', storedTheme, 'hasDarkFlag:', hasDarkFlag);
@@ -116,8 +118,8 @@ Spaarke.Theme = Spaarke.Theme || {};
             return;
         }
 
-        // If user wants light/auto but URL has dark flag, remove it
-        if ((storedTheme === 'light' || storedTheme === 'auto') && hasDarkFlag) {
+        // If user wants light (anything but dark) but URL has dark flag, remove it
+        if (storedTheme === 'light' && hasDarkFlag) {
             var newUrl = currentUrl
                 .replace('&' + DARK_MODE_FLAG, '')
                 .replace('?' + DARK_MODE_FLAG + '&', '?')

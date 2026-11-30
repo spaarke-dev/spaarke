@@ -13,8 +13,13 @@
  *
  * Both share:
  *   getUserThemePreference(), setUserThemePreference(),
- *   detectDarkModeFromUrl(), detectDarkModeFromNavbar(),
  *   getDisplaySizePreference(), setDisplaySizePreference()
+ *
+ * One resolution rule (spec FR-09, FR-10): the theme comes from the stored
+ * `spaarke-theme` value only. `'dark'` is dark; `'light'`, a legacy `'auto'`,
+ * an unknown value or nothing is light. The URL flag, the navbar colour, the
+ * PCF context and OS `prefers-color-scheme` are not inputs. The URL flag
+ * remains only as the MDA shell switch (`applyMdaTheme`).
  *
  * @see ADR-021 - Fluent UI v9 Design System (dark mode, no OS fallback)
  * @see ADR-012 - Shared component library
@@ -43,22 +48,24 @@ export const THEME_CHANGE_EVENT = 'spaarke-theme-change';
  */
 export const PREFERENCE_TYPE_THEME = 100000003;
 
-export type ThemePreference = 'light' | 'dark' | 'auto';
+/** Light or Dark only (spec FR-09). There is no "Auto". */
+export type ThemePreference = 'light' | 'dark';
 
 // ============================================================================
 // Storage Functions
 // ============================================================================
 
 /**
- * Get user's theme preference from localStorage
- * @returns ThemePreference ('auto' if not set)
+ * Get user's theme preference from localStorage.
+ *
+ * Stored `'dark'` gives `'dark'`; anything else (`'light'`, a legacy `'auto'`,
+ * an unknown value, or nothing) gives `'light'` (spec FR-09). The stored value
+ * is not rewritten on read (no migration).
+ *
+ * @returns ThemePreference ('light' unless 'dark' is stored)
  */
 export function getUserThemePreference(): ThemePreference {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  if (stored === 'light' || stored === 'dark' || stored === 'auto') {
-    return stored;
-  }
-  return 'auto';
+  return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
 }
 
 /**
@@ -123,141 +130,34 @@ export function setDisplaySizePreference(size: DisplaySizePreference): void {
 }
 
 // ============================================================================
-// Detection Utilities
-// ============================================================================
-
-/**
- * Detect dark mode from URL `flags` parameter.
- *
- * Code Pages opened via `Xrm.Navigation.navigateTo` can receive a `flags`
- * query parameter containing `themeOption=dark` or `themeOption=light`.
- *
- * @returns `true` if dark, `false` if light, `null` if not specified
- */
-export function detectDarkModeFromUrl(): boolean | null {
-  try {
-    const params = new URLSearchParams(window.location.search);
-
-    // Check `flags` param (URL-encoded key=value pairs separated by &)
-    const flags = params.get('flags');
-    if (flags) {
-      const decoded = decodeURIComponent(flags);
-      const flagPairs = new URLSearchParams(decoded);
-      const themeOption = flagPairs.get('themeOption');
-      // Accept both `dark` and the legacy `darkmode` token — the MDA writer
-      // (MDA_DARK_MODE_FLAG) emits `themeOption=darkmode` while callers like the
-      // wizard-page navigate flow emit `themeOption=dark`. Tolerate both so
-      // writer/reader always agree (VHVU-020 token normalization).
-      if (themeOption === 'dark' || themeOption === 'darkmode') return true;
-      if (themeOption === 'light') return false;
-    }
-
-    // Also check a direct `theme` param as a convenience fallback
-    const directTheme = params.get('theme');
-    if (directTheme === 'dark') return true;
-    if (directTheme === 'light') return false;
-  } catch {
-    // URL parsing failed
-  }
-  return null;
-}
-
-/**
- * Detect dark mode from the Dataverse navbar background color.
- *
- * When a UI surface is embedded in a model-driven app, the parent frame
- * contains a navbar element whose computed background color indicates the
- * current Dataverse theme. Checks current document first, then parent frame.
- *
- * @returns `true` if dark, `false` if light, `null` if navbar not found or color unrecognized
- */
-export function detectDarkModeFromNavbar(): boolean | null {
-  try {
-    // Check current document first
-    let navbar = document.querySelector('[data-id="navbar-container"]');
-
-    // Try parent frame if in an iframe (Code Pages often run in iframes)
-    if (!navbar && window.parent && window.parent !== window) {
-      try {
-        navbar = window.parent.document.querySelector('[data-id="navbar-container"]');
-      } catch {
-        // Cross-origin access denied — expected in some environments
-      }
-    }
-
-    if (navbar) {
-      const bgColor = window.getComputedStyle(navbar).backgroundColor;
-      // Known Dataverse navbar colors
-      if (bgColor === 'rgb(10, 10, 10)') return true; // Dark mode
-      if (bgColor === 'rgb(240, 240, 240)') return false; // Light mode
-
-      // Luminance-based fallback for custom navbar colors
-      const match = bgColor.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-      if (match) {
-        const r = parseInt(match[1], 10);
-        const g = parseInt(match[2], 10);
-        const b = parseInt(match[3], 10);
-        // Relative luminance approximation (ITU-R BT.601)
-        const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-        return luminance < 128;
-      }
-    }
-  } catch {
-    // DOM access failed
-  }
-  return null;
-}
-
-// ============================================================================
 // PCF Theme Resolution
 // ============================================================================
 
 /**
- * Get effective dark mode considering all sources (PCF controls).
+ * Get effective dark mode (PCF controls).
  *
- * Priority:
- * 1. localStorage (user's explicit preference)
- * 2. URL flags (`themeOption=dark|darkmode|light`) — the switch the Spaarke Dark Mode command sets
- *    (`applyMdaTheme`). Before the context because a STANDARD control's `fluentDesignLanguage.isDarkTheme` reads
- *    false in that dark mode, so the context alone kept TrackingFieldTrio light (owner test 2026-10-07); code pages
- *    already used this order (`resolveCodePageTheme`).
- * 3. Power Platform context (fluentDesignLanguage.isDarkTheme)
- * 4. DOM navbar detection
+ * The stored `spaarke-theme` value is the only input (spec FR-10): `'dark'`
+ * gives true; anything else or nothing gives false (light). The URL flag, the
+ * navbar colour and `context.fluentDesignLanguage` are not consulted, so a PCF
+ * and a code page give the same answer for the same stored value. OS
+ * `prefers-color-scheme` is not consulted either (ADR-021).
  *
- * Defaults to false (light mode) when no preference is found.
- * OS `prefers-color-scheme` is intentionally NOT consulted — ADR-021 requires
- * the Spaarke theme system (not the OS) to control all UI surfaces.
- *
- * @param context - PCF context (optional)
+ * @param context - PCF context. Unused; kept so PCF callers compile unchanged (ADR-012).
  * @returns true if dark mode should be active
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function getEffectiveDarkMode(context?: unknown): boolean {
-  const preference = getUserThemePreference();
-
-  // Explicit user choice
-  if (preference === 'dark') return true;
-  if (preference === 'light') return false;
-
-  // Auto mode: the URL flag the Spaarke Dark Mode command sets, then the Power Platform context.
-  const urlDark = detectDarkModeFromUrl();
-  if (urlDark !== null) return urlDark;
-
-  const ctx = context as { fluentDesignLanguage?: { isDarkTheme?: boolean } } | undefined;
-  if (ctx?.fluentDesignLanguage?.isDarkTheme !== undefined) {
-    return ctx.fluentDesignLanguage.isDarkTheme;
+  try {
+    return getUserThemePreference() === 'dark';
+  } catch {
+    // Storage blocked or unavailable: light (NFR-03)
+    return false;
   }
-
-  // Navbar DOM detection
-  const navbarDark = detectDarkModeFromNavbar();
-  if (navbarDark !== null) return navbarDark;
-
-  // Default: light mode (OS prefers-color-scheme is intentionally NOT consulted)
-  return false;
 }
 
 /**
  * Resolve Fluent UI theme based on effective dark mode (PCF controls)
- * @param context - PCF context (optional)
+ * @param context - PCF context. Unused; kept so PCF callers compile unchanged (ADR-012).
  * @returns Fluent UI v9 Theme (webDarkTheme or webLightTheme)
  */
 export function resolveThemeWithUserPreference(context?: unknown): Theme {
@@ -291,7 +191,7 @@ export function applyMdaTheme(theme: ThemePreference): void {
     if (theme === 'dark' && !hasDarkFlag) {
       const separator = currentUrl.indexOf('?') !== -1 ? '&' : '?';
       topWindow.location.href = currentUrl + separator + MDA_DARK_MODE_FLAG;
-    } else if ((theme === 'light' || theme === 'auto') && hasDarkFlag) {
+    } else if (theme !== 'dark' && hasDarkFlag) {
       topWindow.location.href = currentUrl
         .replace('&' + MDA_DARK_MODE_FLAG, '')
         .replace('?' + MDA_DARK_MODE_FLAG + '&', '?')
@@ -308,16 +208,12 @@ export function applyMdaTheme(theme: ThemePreference): void {
 // ============================================================================
 
 /**
- * Resolve the Fluent UI v9 theme for a Code Page using the 3-level cascade.
+ * Resolve the Fluent UI v9 theme for a Code Page.
  *
- * Priority:
- * 1. **localStorage** (`spaarke-theme` key) - user's explicit dark/light choice
- * 2. **URL flags** (`flags` param with `themeOption=dark|light`)
- * 3. **Navbar DOM** - reads Dataverse navbar background-color luminance
- *
- * Falls back to **light theme** when no preference is found.
- * OS `prefers-color-scheme` is NOT consulted — ADR-021 requires the Spaarke
- * theme system to control all UI surfaces, not the operating system.
+ * The stored `spaarke-theme` value is the only input (spec FR-10): `'dark'`
+ * gives `webDarkTheme`; `'light'`, a legacy `'auto'`, an unknown value or
+ * nothing gives `webLightTheme`. The URL flag and the navbar colour are not
+ * consulted, and neither is OS `prefers-color-scheme` (ADR-021).
  *
  * This function does NOT require a PCF `ComponentFramework.Context` and is
  * designed exclusively for Code Page wrappers.
@@ -348,21 +244,7 @@ export function resolveCodePageTheme(): Theme {
 
 function resolveCodePageThemeFromSources(): Theme {
   try {
-    // 1. localStorage user preference
-    const preference = getUserThemePreference();
-    if (preference === 'dark') return webDarkTheme;
-    if (preference === 'light') return webLightTheme;
-
-    // 2. URL flags parameter
-    const urlDark = detectDarkModeFromUrl();
-    if (urlDark !== null) return urlDark ? webDarkTheme : webLightTheme;
-
-    // 3. Navbar DOM color detection
-    const navbarDark = detectDarkModeFromNavbar();
-    if (navbarDark !== null) return navbarDark ? webDarkTheme : webLightTheme;
-
-    // Default: light theme (OS prefers-color-scheme is intentionally NOT consulted)
-    return webLightTheme;
+    return getUserThemePreference() === 'dark' ? webDarkTheme : webLightTheme;
   } catch {
     // Fallback to light theme on any error
     return webLightTheme;
@@ -410,7 +292,7 @@ export interface ThemeChangeHandler {
  * requires the Spaarke theme system (not the OS) to control all UI surfaces.
  *
  * @param onChange - Callback when theme changes
- * @param context - PCF context (optional, for re-evaluating effective theme)
+ * @param context - PCF context. Unused for resolution; kept so PCF callers compile unchanged (ADR-012).
  * @returns Cleanup function to remove listeners
  */
 export function setupThemeListener(onChange: ThemeChangeHandler, context?: unknown): () => void {
@@ -532,7 +414,8 @@ export interface IThemeWebApi {
  *
  * Reads the user's ThemePreference from sprk_userpreference. If it differs
  * from the current localStorage value, updates localStorage and dispatches
- * a theme change event so all listening surfaces re-render.
+ * a theme change event so all listening surfaces re-render. A Dataverse
+ * `'auto'` (written before Auto was removed) reads as `'light'` (spec FR-09).
  *
  * Designed to run async on page load — never blocks rendering.
  * Silently no-ops if Dataverse is unavailable.
@@ -549,8 +432,9 @@ export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: strin
     const result = await webApi.retrieveMultipleRecords('sprk_userpreference', query, 1);
 
     if (result.entities.length > 0) {
-      const dvTheme = result.entities[0].sprk_preferencevalue as string;
-      if (dvTheme === 'dark' || dvTheme === 'light' || dvTheme === 'auto') {
+      const dvValue = result.entities[0].sprk_preferencevalue as string;
+      if (dvValue === 'dark' || dvValue === 'light' || dvValue === 'auto') {
+        const dvTheme: ThemePreference = dvValue === 'dark' ? 'dark' : 'light';
         const current = getUserThemePreference();
         if (dvTheme !== current) {
           // Dataverse wins — update localStorage and notify listeners

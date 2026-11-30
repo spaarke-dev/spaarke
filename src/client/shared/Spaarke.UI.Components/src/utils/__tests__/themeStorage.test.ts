@@ -3,6 +3,10 @@
  *
  * Covers all PCF and Code Page theme functions from the unified module.
  *
+ * One resolution rule (spec FR-09, FR-10): the stored `spaarke-theme` value is
+ * the only input. 'dark' is dark; 'light', a legacy 'auto', an unknown value
+ * or nothing is light, whatever the URL flag, navbar colour or PCF context say.
+ *
  * @see ADR-021 - No OS prefers-color-scheme fallback
  */
 
@@ -15,11 +19,12 @@ import {
   getEffectiveDarkMode,
   resolveThemeWithUserPreference,
   setupThemeListener,
-  detectDarkModeFromUrl,
-  detectDarkModeFromNavbar,
   resolveCodePageTheme,
   setupCodePageThemeListener,
+  syncThemeFromDataverse,
+  IThemeWebApi,
 } from '../themeStorage';
+import * as themeStorageModule from '../themeStorage';
 import { webLightTheme, webDarkTheme } from '@fluentui/react-components';
 
 // Mock localStorage
@@ -86,9 +91,9 @@ describe('themeStorage', () => {
   });
 
   describe('getUserThemePreference', () => {
-    it('should return "auto" when localStorage is empty', () => {
+    it('should return "light" when localStorage is empty', () => {
       const result = getUserThemePreference();
-      expect(result).toBe('auto');
+      expect(result).toBe('light');
     });
 
     it('should return "light" when stored', () => {
@@ -103,16 +108,17 @@ describe('themeStorage', () => {
       expect(result).toBe('dark');
     });
 
-    it('should return "auto" when stored', () => {
+    it('negative: a stored legacy "auto" reads as "light" and is not rewritten', () => {
       localStorageMock.getItem.mockReturnValueOnce('auto');
       const result = getUserThemePreference();
-      expect(result).toBe('auto');
+      expect(result).toBe('light');
+      expect(localStorageMock.setItem).not.toHaveBeenCalled();
     });
 
-    it('should return "auto" for invalid stored value', () => {
-      localStorageMock.getItem.mockReturnValueOnce('invalid');
+    it('should return "light" for an unknown stored value', () => {
+      localStorageMock.getItem.mockReturnValueOnce('garbage');
       const result = getUserThemePreference();
-      expect(result).toBe('auto');
+      expect(result).toBe('light');
     });
   });
 
@@ -144,7 +150,7 @@ describe('themeStorage', () => {
     });
 
     it('should handle all valid themes', () => {
-      const themes: ThemePreference[] = ['auto', 'light', 'dark'];
+      const themes: ThemePreference[] = ['light', 'dark'];
 
       themes.forEach(theme => {
         setUserThemePreference(theme);
@@ -153,99 +159,9 @@ describe('themeStorage', () => {
     });
   });
 
-  describe('detectDarkModeFromUrl', () => {
-    beforeEach(() => {
-      installLocationMock();
-    });
-
-    afterEach(() => {
-      restoreLocation();
-    });
-
-    it('should return true for flags=themeOption=dark', () => {
-      setMockLocation({ search: '?flags=themeOption%3Ddark' });
-      expect(detectDarkModeFromUrl()).toBe(true);
-    });
-
-    it('should return false for flags=themeOption=light', () => {
-      setMockLocation({ search: '?flags=themeOption%3Dlight' });
-      expect(detectDarkModeFromUrl()).toBe(false);
-    });
-
-    it('should return true for direct theme=dark param', () => {
-      setMockLocation({ search: '?theme=dark' });
-      expect(detectDarkModeFromUrl()).toBe(true);
-    });
-
-    it('should return false for direct theme=light param', () => {
-      setMockLocation({ search: '?theme=light' });
-      expect(detectDarkModeFromUrl()).toBe(false);
-    });
-
-    it('should return null when no theme param', () => {
-      setMockLocation({ search: '?other=value' });
-      expect(detectDarkModeFromUrl()).toBeNull();
-    });
-
-    it('should return null for empty search', () => {
-      setMockLocation({ search: '' });
-      expect(detectDarkModeFromUrl()).toBeNull();
-    });
-  });
-
-  describe('detectDarkModeFromNavbar', () => {
-    let querySelectorSpy: jest.SpyInstance;
-    let getComputedStyleSpy: jest.SpyInstance;
-
-    beforeEach(() => {
-      querySelectorSpy = jest.spyOn(document, 'querySelector');
-      getComputedStyleSpy = jest.spyOn(window, 'getComputedStyle');
-    });
-
-    afterEach(() => {
-      querySelectorSpy.mockRestore();
-      getComputedStyleSpy.mockRestore();
-    });
-
-    it('should return true for dark navbar color', () => {
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(10, 10, 10)' });
-
-      expect(detectDarkModeFromNavbar()).toBe(true);
-    });
-
-    it('should return false for light navbar color', () => {
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(240, 240, 240)' });
-
-      expect(detectDarkModeFromNavbar()).toBe(false);
-    });
-
-    it('should use luminance fallback for custom navbar colors', () => {
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      // Low luminance (dark): 0.299*30 + 0.587*30 + 0.114*30 = 30 < 128
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(30, 30, 30)' });
-
-      expect(detectDarkModeFromNavbar()).toBe(true);
-    });
-
-    it('should detect light from high luminance custom color', () => {
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      // High luminance (light): 0.299*200 + 0.587*200 + 0.114*200 = 200 > 128
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(200, 200, 200)' });
-
-      expect(detectDarkModeFromNavbar()).toBe(false);
-    });
-
-    it('should return null when navbar not found', () => {
-      querySelectorSpy.mockReturnValue(null);
-
-      expect(detectDarkModeFromNavbar()).toBeNull();
-    });
+  it('no longer exports the URL or navbar detectors (FR-10)', () => {
+    expect(themeStorageModule).not.toHaveProperty('detectDarkModeFromUrl');
+    expect(themeStorageModule).not.toHaveProperty('detectDarkModeFromNavbar');
   });
 
   describe('getEffectiveDarkMode', () => {
@@ -261,71 +177,9 @@ describe('themeStorage', () => {
       expect(result).toBe(false);
     });
 
-    it('should use context isDarkTheme in auto mode', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      const mockContext = {
-        fluentDesignLanguage: {
-          isDarkTheme: true,
-        },
-      };
-
-      const result = getEffectiveDarkMode(mockContext);
-      expect(result).toBe(true);
-    });
-
-    it('should use context isDarkTheme=false in auto mode', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      const mockContext = {
-        fluentDesignLanguage: {
-          isDarkTheme: false,
-        },
-      };
-
-      const result = getEffectiveDarkMode(mockContext);
-      expect(result).toBe(false);
-    });
-
-    it('should default to light (false) when no preference and no context', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      // No context, no navbar → should default to false (light)
-      jest.spyOn(document, 'querySelector').mockReturnValue(null);
-
-      const result = getEffectiveDarkMode();
-      expect(result).toBe(false);
-
-      (document.querySelector as jest.Mock).mockRestore();
-    });
-
-    it('should NOT consult OS prefers-color-scheme (ADR-021)', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      // Even with no context and no navbar, should NOT check OS preference
-      jest.spyOn(document, 'querySelector').mockReturnValue(null);
-
-      const result = getEffectiveDarkMode();
-      // Must return false (light default), NOT follow OS dark preference
-      expect(result).toBe(false);
-
-      (document.querySelector as jest.Mock).mockRestore();
-    });
-
-    it('auto mode follows the dark-mode URL flag even when the context says light (standard controls, 2026-10-07)', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      setMockLocation({ search: '?appid=x&flags=themeOption%3Ddarkmode' });
-      try {
-        expect(getEffectiveDarkMode({ fluentDesignLanguage: { isDarkTheme: false } })).toBe(true);
-      } finally {
-        restoreLocation();
-      }
-    });
-
-    it('an explicit light preference still wins over the dark-mode URL flag', () => {
-      localStorageMock.getItem.mockReturnValue('light');
-      setMockLocation({ search: '?flags=themeOption%3Ddarkmode' });
-      try {
-        expect(getEffectiveDarkMode()).toBe(false);
-      } finally {
-        restoreLocation();
-      }
+    it('should default to light (false) when nothing is stored and there is no context', () => {
+      localStorageMock.getItem.mockReturnValue(null);
+      expect(getEffectiveDarkMode()).toBe(false);
     });
 
     it('should prioritize localStorage over context', () => {
@@ -338,66 +192,6 @@ describe('themeStorage', () => {
 
       const result = getEffectiveDarkMode(mockContext);
       expect(result).toBe(false); // localStorage 'light' wins
-    });
-
-    describe('DOM navbar fallback', () => {
-      let querySelectorSpy: jest.SpyInstance;
-      let getComputedStyleSpy: jest.SpyInstance;
-
-      beforeEach(() => {
-        querySelectorSpy = jest.spyOn(document, 'querySelector');
-        getComputedStyleSpy = jest.spyOn(window, 'getComputedStyle');
-      });
-
-      afterEach(() => {
-        querySelectorSpy.mockRestore();
-        getComputedStyleSpy.mockRestore();
-      });
-
-      it('should detect dark mode from navbar background color', () => {
-        localStorageMock.getItem.mockReturnValue('auto');
-        const mockNavbar = document.createElement('div');
-        querySelectorSpy.mockReturnValue(mockNavbar);
-        getComputedStyleSpy.mockReturnValue({
-          backgroundColor: 'rgb(10, 10, 10)',
-        });
-
-        const result = getEffectiveDarkMode();
-        expect(result).toBe(true);
-      });
-
-      it('should detect light mode from navbar background color', () => {
-        localStorageMock.getItem.mockReturnValue('auto');
-        const mockNavbar = document.createElement('div');
-        querySelectorSpy.mockReturnValue(mockNavbar);
-        getComputedStyleSpy.mockReturnValue({
-          backgroundColor: 'rgb(240, 240, 240)',
-        });
-
-        const result = getEffectiveDarkMode();
-        expect(result).toBe(false);
-      });
-
-      it('should use luminance for custom navbar colors', () => {
-        localStorageMock.getItem.mockReturnValue('auto');
-        const mockNavbar = document.createElement('div');
-        querySelectorSpy.mockReturnValue(mockNavbar);
-        // Low luminance → dark
-        getComputedStyleSpy.mockReturnValue({
-          backgroundColor: 'rgb(30, 30, 30)',
-        });
-
-        const result = getEffectiveDarkMode();
-        expect(result).toBe(true);
-      });
-
-      it('should default to light when navbar not found', () => {
-        localStorageMock.getItem.mockReturnValue('auto');
-        querySelectorSpy.mockReturnValue(null);
-
-        const result = getEffectiveDarkMode();
-        expect(result).toBe(false); // Default light, NOT OS preference
-      });
     });
   });
 
@@ -412,18 +206,6 @@ describe('themeStorage', () => {
       localStorageMock.getItem.mockReturnValue('light');
       const result = resolveThemeWithUserPreference();
       expect(result).toBe(webLightTheme);
-    });
-
-    it('should use context in auto mode', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      const mockContext = {
-        fluentDesignLanguage: {
-          isDarkTheme: true,
-        },
-      };
-
-      const result = resolveThemeWithUserPreference(mockContext);
-      expect(result).toBe(webDarkTheme);
     });
   });
 
@@ -456,52 +238,12 @@ describe('themeStorage', () => {
       expect(resolveCodePageTheme()).toBe(webLightTheme);
     });
 
-    it('should use URL flags when preference is "auto"', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      setMockLocation({ search: '?flags=themeOption%3Ddark' });
-
-      expect(resolveCodePageTheme()).toBe(webDarkTheme);
-    });
-
-    // Task 195 fix round 1 (F2): the Console passes its own resolved theme to the Invoice Review frame as `theme=` BESIDE `data`. That
-    // frame is two frames below the model-driven app, out of reach of the navbar check (one parent frame), so this parameter is how
-    // a user with no stored theme (or "auto") and a dark app gets a dark page.
-    it('uses a direct theme=dark parameter when nothing is stored, beside the data envelope (the Invoice Review frame URL)', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      setMockLocation({ search: '?data=invoiceId%3D11111111-1111-1111-1111-111111111111&theme=dark' });
-      expect(resolveCodePageTheme()).toBe(webDarkTheme);
-    });
-
-    it('uses theme=dark when nothing is stored at all (null) and the navbar is not reachable', () => {
-      localStorageMock.getItem.mockReturnValue(null);
-      setMockLocation({ search: '?data=x&theme=dark' });
-      expect(resolveCodePageTheme()).toBe(webDarkTheme);
-    });
-
-    it('theme=light is honoured too, and the parameter comes before the navbar check', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      setMockLocation({ search: '?data=x&theme=light' });
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(10, 10, 10)' }); // a dark navbar
-      expect(resolveCodePageTheme()).toBe(webLightTheme);
-    });
-
     it('negative: an explicit stored preference still wins over theme=', () => {
       setMockLocation({ search: '?data=x&theme=dark' });
       localStorageMock.getItem.mockReturnValue('light');
       expect(resolveCodePageTheme()).toBe(webLightTheme);
       localStorageMock.getItem.mockReturnValue('dark');
       setMockLocation({ search: '?data=x&theme=light' });
-      expect(resolveCodePageTheme()).toBe(webDarkTheme);
-    });
-
-    it('should use navbar detection when no preference and no URL', () => {
-      localStorageMock.getItem.mockReturnValue('auto');
-      const mockNavbar = document.createElement('div');
-      querySelectorSpy.mockReturnValue(mockNavbar);
-      getComputedStyleSpy.mockReturnValue({ backgroundColor: 'rgb(10, 10, 10)' });
-
       expect(resolveCodePageTheme()).toBe(webDarkTheme);
     });
 
@@ -522,6 +264,99 @@ describe('themeStorage', () => {
       setMockLocation({ search: '?flags=themeOption%3Ddark' });
 
       expect(resolveCodePageTheme()).toBe(webLightTheme);
+    });
+  });
+
+  describe('one resolution rule (FR-09, FR-10)', () => {
+    const DARK_CONTEXT = { fluentDesignLanguage: { isDarkTheme: true } };
+    const LIGHT_CONTEXT = { fluentDesignLanguage: { isDarkTheme: false } };
+    let querySelectorSpy: jest.SpyInstance;
+    let getComputedStyleSpy: jest.SpyInstance;
+
+    /** Every former input points at `dark` (or `light`): the URL flag, `theme=`, the navbar colour. */
+    function signalEverything(dark: boolean, which: 'flags' | 'theme' | 'navbar' | 'all'): void {
+      const flags = dark ? 'flags=themeOption%3Ddarkmode' : 'flags=themeOption%3Dlight';
+      const theme = dark ? 'theme=dark' : 'theme=light';
+      const search =
+        which === 'flags' ? `?${flags}` : which === 'theme' ? `?${theme}` : which === 'all' ? `?${flags}&${theme}` : '';
+      setMockLocation({ search });
+      if (which === 'navbar' || which === 'all') {
+        querySelectorSpy.mockReturnValue(document.createElement('div'));
+        getComputedStyleSpy.mockReturnValue({
+          backgroundColor: dark ? 'rgb(10, 10, 10)' : 'rgb(240, 240, 240)',
+        } as CSSStyleDeclaration);
+      }
+    }
+
+    beforeEach(() => {
+      installLocationMock();
+      querySelectorSpy = jest.spyOn(document, 'querySelector');
+      getComputedStyleSpy = jest.spyOn(window, 'getComputedStyle');
+    });
+
+    afterEach(() => {
+      restoreLocation();
+      querySelectorSpy.mockRestore();
+      getComputedStyleSpy.mockRestore();
+    });
+
+    const SIGNALS = ['flags', 'theme', 'navbar', 'all'] as const;
+    const NOT_DARK: (string | null)[] = ['light', 'auto', 'garbage', null];
+
+    describe.each(NOT_DARK)('stored %p', stored => {
+      it.each(SIGNALS)(
+        'gives light in all three resolvers when the %s signal says dark and the context says dark',
+        which => {
+          localStorageMock.getItem.mockReturnValue(stored);
+          signalEverything(true, which);
+
+          expect(getEffectiveDarkMode(DARK_CONTEXT)).toBe(false);
+          expect(resolveThemeWithUserPreference(DARK_CONTEXT)).toBe(webLightTheme);
+          expect(resolveCodePageTheme()).toBe(webLightTheme);
+        }
+      );
+    });
+
+    it.each(SIGNALS)(
+      'stored "dark" gives dark in all three resolvers when the %s signal says light and the context says light',
+      which => {
+        localStorageMock.getItem.mockReturnValue('dark');
+        signalEverything(false, which);
+
+        expect(getEffectiveDarkMode(LIGHT_CONTEXT)).toBe(true);
+        expect(resolveThemeWithUserPreference(LIGHT_CONTEXT)).toBe(webDarkTheme);
+        expect(resolveCodePageTheme()).toBe(webDarkTheme);
+      }
+    );
+
+    it('negative: a stored "auto" does not throw in any resolver', () => {
+      localStorageMock.getItem.mockReturnValue('auto');
+      signalEverything(true, 'all');
+
+      expect(() => getEffectiveDarkMode(DARK_CONTEXT)).not.toThrow();
+      expect(() => resolveThemeWithUserPreference(DARK_CONTEXT)).not.toThrow();
+      expect(() => resolveCodePageTheme()).not.toThrow();
+    });
+  });
+
+  describe('syncThemeFromDataverse', () => {
+    function webApiReturning(value: string): IThemeWebApi {
+      return {
+        retrieveMultipleRecords: jest.fn().mockResolvedValue({
+          entities: [{ sprk_userpreferenceid: 'p1', sprk_preferencevalue: value }],
+        }),
+        createRecord: jest.fn(),
+        updateRecord: jest.fn(),
+      };
+    }
+
+    it('a Dataverse "auto" reads as light: it replaces a local dark with light, never with "auto"', async () => {
+      localStorageMock.getItem.mockReturnValue('dark');
+
+      await syncThemeFromDataverse(webApiReturning('auto'), '11111111-1111-1111-1111-111111111111');
+
+      expect(localStorageMock.setItem).toHaveBeenCalledWith(THEME_STORAGE_KEY, 'light');
+      expect(localStorageMock.setItem).not.toHaveBeenCalledWith(THEME_STORAGE_KEY, 'auto');
     });
   });
 
