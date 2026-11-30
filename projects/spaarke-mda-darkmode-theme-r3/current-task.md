@@ -1,7 +1,7 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
 ## Status: initialized by `/project-pipeline`; tasks not started
-## Active step: pipeline Steps 0–4.2 done; waiting for the owner before Step 5 (execution)
+## Active step: Step 5, Wave 1 running (owner go 2026-11-29)
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (pushed; no PR yet)
 
 ## State
@@ -25,3 +25,9 @@
 
 ## Next action
 Ask the owner questions 1 and 2; on a go, start Wave 1.
+
+## Parallel Execution (Wave 1, started 2026-11-29)
+- Sub-agents (implementer, sonnet): 002, 010, 011, 012, 013. They do not commit, and do not edit TASK-INDEX.md or this file.
+- Main session: 001 (needs the owner signed in to dev in the browser).
+- After the wave: review each diff, build UIC, run the tests, then commit per task.
+
