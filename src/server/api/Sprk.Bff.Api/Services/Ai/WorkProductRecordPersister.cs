@@ -240,12 +240,17 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
         if (!response.IsSuccess)
         {
             // The user's OWN access error surfaces (user-OBO — never escalates); the ledger
-            // entry stays addressable (storage already happened in OutputRouter).
+            // entry stays addressable (storage already happened in OutputRouter). Task 032 review: a failed token
+            // exchange rides as the inner exception, so a detached run tells it from a refused write (ADR-052
+            // condition 5) while every other caller still sees this type and message.
             throw new InvalidOperationException(
                 $"Work-product persistence for output '{entry.Key}' failed: PATCH " +
                 $"{mapping.HostEntity}({recordId:D}).{mapping.TargetField} returned {response.StatusCode} " +
                 $"({response.ErrorCode}): {response.ErrorMessage}. The entry WAS stored to the session ledger " +
-                "(ADR-040); only the record persistence failed.");
+                "(ADR-040); only the record persistence failed.",
+                DataverseCallerTokenException.IsExchangeFailure(response)
+                    ? new DataverseCallerTokenException("The caller's token exchange for the work-product save failed.", response)
+                    : null);
         }
 
         // NFR-07: identifiers + size only.
@@ -291,12 +296,7 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
         var registrySet = await GetEntitySetNameAsync(RegistryLogicalName, ledgerKey, cancellationToken)
             .ConfigureAwait(false);
 
-        // OData string literals escape single quotes by doubling them.
-        var escapedTopic = topic.Replace("'", "''", StringComparison.Ordinal);
-        var response = await _dataverse.GetAsync(
-            $"{registrySet}?$select=sprk_topicname,sprk_mode,sprk_hostentity,sprk_targetfield" +
-            $"&$filter=sprk_topicname eq '{escapedTopic}' and sprk_enabled eq true and statecode eq 0",
-            cancellationToken).ConfigureAwait(false);
+        var response = await _dataverse.GetAsync(RegistryTargetQuery(registrySet, topic), cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccess || response.Body is null)
         {
             throw new InvalidOperationException(
@@ -304,23 +304,89 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 $"'{topic}' failed ({response.StatusCode} {response.ErrorCode}): {response.ErrorMessage}.");
         }
 
-        var rows = response.Body.Value.TryGetProperty("value", out var value)
-                   && value.ValueKind == JsonValueKind.Array
+        var rows = RegistryRows(response.Body);
+        var selection = SelectRegistryTarget(rows, hostContext.EntityType);
+        switch (selection.Outcome)
+        {
+            case RegistryTargetOutcome.Found:
+                return (selection.HostEntity!, selection.TargetField!);
+
+            case RegistryTargetOutcome.NoRows:
+                throw new InvalidOperationException(
+                    $"Work-product persistence for output '{ledgerKey}': no enabled sprk_aitopicregistry row " +
+                    $"declares topic '{topic}'. The Binding declares disposition work_product, so a registry row " +
+                    "(sprk_topicname = the Binding's capability code, sprk_hostentity + sprk_targetfield = the " +
+                    "persistence target) MUST exist — author it in the topic-registry model-driven app (widgets-r1 " +
+                    "FR-09 SME form); no code change is required.");
+
+            case RegistryTargetOutcome.Malformed:
+                throw new InvalidOperationException(
+                    $"Work-product persistence for output '{ledgerKey}': registry row for topic '{topic}' " +
+                    $"carries a malformed sprk_hostentity/sprk_targetfield ('{selection.HostEntity}'/'{selection.TargetField}') — " +
+                    "logical names must match ^[a-z][a-z0-9_]*$. Fix the registry row.");
+
+            default:
+                throw new InvalidOperationException(
+                    $"Work-product persistence for output '{ledgerKey}': topic '{topic}' is registered, but no " +
+                    $"registry row targets the session's host entity '{hostContext.EntityType}' " +
+                    $"(registered host entities: {string.Join(", ", rows.Select(r => GetString(r, "sprk_hostentity") ?? "?"))}). " +
+                    "Either the capability was invoked outside its declared host context, or the registry row's " +
+                    "sprk_hostentity needs correcting.");
+        }
+    }
+
+    /// <summary>How <see cref="SelectRegistryTarget"/> answered.</summary>
+    internal enum RegistryTargetOutcome
+    {
+        /// <summary>A row for the host entity names a well-formed table and column.</summary>
+        Found,
+
+        /// <summary>The topic has no enabled, active row.</summary>
+        NoRows,
+
+        /// <summary>The topic has rows, and none of them targets the host entity.</summary>
+        NoRowForHost,
+
+        /// <summary>The first row for the host entity names a table or column that is not a plain logical name.</summary>
+        Malformed,
+    }
+
+    /// <summary>The registry row <see cref="SelectRegistryTarget"/> chose (the raw values on <see cref="RegistryTargetOutcome.Malformed"/>).</summary>
+    internal readonly record struct RegistryTargetSelection(RegistryTargetOutcome Outcome, string? HostEntity, string? TargetField);
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 task 032 review: THE topic-registry read, shared by this writer and <c>RecordTopicReader</c> (the read of the
+    /// value written), so both ask for the same rows in the same order. Ordered by the row id so the order is stated, not the server's choice.
+    /// </summary>
+    internal static string RegistryTargetQuery(string registrySet, string topic)
+    {
+        // OData string literals escape single quotes by doubling them.
+        var escapedTopic = topic.Replace("'", "''", StringComparison.Ordinal);
+        return $"{registrySet}?$select=sprk_topicname,sprk_mode,sprk_hostentity,sprk_targetfield" +
+               $"&$filter=sprk_topicname eq '{escapedTopic}' and sprk_enabled eq true and statecode eq 0" +
+               "&$orderby=sprk_aitopicregistryid asc";
+    }
+
+    /// <summary>The rows of a registry read's body (none when it has no <c>value</c> array).</summary>
+    internal static List<JsonElement> RegistryRows(JsonElement? body) =>
+        body is { ValueKind: JsonValueKind.Object } b && b.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray().ToList()
             : new List<JsonElement>();
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 task 032 review: THE row selection, shared by this writer and <c>RecordTopicReader</c>, so the reader reads
+    /// the column this writer wrote. The host entity selects the row when a topic targets several host entities (one registry row per
+    /// topic+mode; distinct modes may target different entities); both sides normalize through the vocabulary the host context uses
+    /// (<see cref="EntityTypeNormalizer"/>). The first row (in <see cref="RegistryTargetQuery"/> order) for the host wins.
+    /// </summary>
+    internal static RegistryTargetSelection SelectRegistryTarget(IReadOnlyList<JsonElement> rows, string hostEntityType)
+    {
         if (rows.Count == 0)
         {
-            throw new InvalidOperationException(
-                $"Work-product persistence for output '{ledgerKey}': no enabled sprk_aitopicregistry row " +
-                $"declares topic '{topic}'. The Binding declares disposition work_product, so a registry row " +
-                "(sprk_topicname = the Binding's capability code, sprk_hostentity + sprk_targetfield = the " +
-                "persistence target) MUST exist — author it in the topic-registry model-driven app (widgets-r1 " +
-                "FR-09 SME form); no code change is required.");
+            return new RegistryTargetSelection(RegistryTargetOutcome.NoRows, null, null);
         }
 
-        // The session's host context selects the row when a topic targets multiple host
-        // entities (one registry row per topic+mode; distinct modes may target different
-        // entities). Both sides normalize through the same vocabulary the host context uses.
+        var host = EntityTypeNormalizer.Normalize(hostEntityType);
         foreach (var row in rows)
         {
             var hostEntity = GetString(row, "sprk_hostentity");
@@ -330,8 +396,7 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 continue;
             }
 
-            var normalizedRegistryEntity = EntityTypeNormalizer.Normalize(hostEntity);
-            if (!string.Equals(normalizedRegistryEntity, hostContext.EntityType, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(EntityTypeNormalizer.Normalize(hostEntity), host, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -339,23 +404,12 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
             // Defense-in-depth: the registry is maker-editable NVARCHAR data. Reject values
             // that are not plain Dataverse logical names before they reach an OData path or
             // a PATCH body (same posture as the dataverse.* write handlers).
-            if (!LogicalNameRegex().IsMatch(hostEntity) || !LogicalNameRegex().IsMatch(targetField))
-            {
-                throw new InvalidOperationException(
-                    $"Work-product persistence for output '{ledgerKey}': registry row for topic '{topic}' " +
-                    $"carries a malformed sprk_hostentity/sprk_targetfield ('{hostEntity}'/'{targetField}') — " +
-                    "logical names must match ^[a-z][a-z0-9_]*$. Fix the registry row.");
-            }
-
-            return (hostEntity, targetField);
+            return LogicalNameRegex().IsMatch(hostEntity) && LogicalNameRegex().IsMatch(targetField)
+                ? new RegistryTargetSelection(RegistryTargetOutcome.Found, hostEntity, targetField)
+                : new RegistryTargetSelection(RegistryTargetOutcome.Malformed, hostEntity, targetField);
         }
 
-        throw new InvalidOperationException(
-            $"Work-product persistence for output '{ledgerKey}': topic '{topic}' is registered, but no " +
-            $"registry row targets the session's host entity '{hostContext.EntityType}' " +
-            $"(registered host entities: {string.Join(", ", rows.Select(r => GetString(r, "sprk_hostentity") ?? "?"))}). " +
-            "Either the capability was invoked outside its declared host context, or the registry row's " +
-            "sprk_hostentity needs correcting.");
+        return new RegistryTargetSelection(RegistryTargetOutcome.NoRowForHost, null, null);
     }
 
     /// <summary>

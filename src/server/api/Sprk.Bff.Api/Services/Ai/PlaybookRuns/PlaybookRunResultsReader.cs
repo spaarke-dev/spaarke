@@ -103,6 +103,7 @@ internal static class PlaybookRunResultsReader
         HttpContext http,
         PlaybookRunView run,
         Guid bindingId,
+        string hostEntity,
         Guid recordId,
         IPlaybookRunAi runs,
         CancellationToken cancellationToken)
@@ -120,7 +121,7 @@ internal static class PlaybookRunResultsReader
         var insights = http.RequestServices?.GetService<IInsightsAi>()
                        ?? throw new InvalidOperationException("The insights read is not available.");
         var read = await insights
-            .ReadRecordTopicAsCallerAsync(http, TopicRegistryWorkProductPersister.ResolveTopicName(binding), recordId, cancellationToken)
+            .ReadRecordTopicAsCallerAsync(http, TopicRegistryWorkProductPersister.ResolveTopicName(binding), hostEntity, recordId, cancellationToken)
             .ConfigureAwait(false);
         if (read.State == RecordTopicReadState.NotFound)
         {

@@ -339,12 +339,15 @@ public interface IInsightsAi
     /// </remarks>
     /// <param name="http">The request's <see cref="HttpContext"/> (the caller's identity and token).</param>
     /// <param name="topicName">The registry topic, e.g. <c>matter-summary</c>.</param>
+    /// <param name="hostEntity">The record's table (logical name, e.g. <c>sprk_matter</c>): it selects the topic's registry row, as the
+    /// work-product writer selects it by the session's host, so the read and the write resolve the same row.</param>
     /// <param name="recordId">The record (matter) id.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="Configuration.FeatureDisabledException">When the AI kill-switch is OFF (<c>NullInsightsAi</c>, ADR-032).</exception>
     Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
         HttpContext http,
         string topicName,
+        string hostEntity,
         Guid recordId,
         CancellationToken cancellationToken = default);
 }

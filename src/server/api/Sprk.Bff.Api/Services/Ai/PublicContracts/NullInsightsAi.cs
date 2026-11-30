@@ -101,6 +101,7 @@ public sealed class NullInsightsAi : IInsightsAi
     public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
         HttpContext http,
         string topicName,
+        string hostEntity,
         Guid recordId,
         CancellationToken cancellationToken = default)
     {

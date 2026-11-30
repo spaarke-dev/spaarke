@@ -717,6 +717,30 @@ public sealed class DetachedPlaybookRunnerTests
         DetachedPlaybookRunner.IsAuthenticationFailure(new HttpRequestException("500")).Should().BeFalse();
     }
 
+    [Fact(DisplayName = "032 review IsAuthenticationFailure: the caller client's failed exchange (DataverseCallerTokenException) when only the caller can clear it, anywhere in the chain; not the server's own fault")]
+    public void IsAuthenticationFailure_RecognisesTheCallerClientsFailedExchange()
+    {
+        var expired = DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed, "x") with { IsCallerFixable = true };
+        var policy = DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed, "x") with { IsRefusedByPolicy = true };
+        var server = DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed, "x");
+
+        DetachedPlaybookRunner.IsAuthenticationFailure(new DataverseCallerTokenException("a.b: x", expired)).Should().BeTrue();
+        DetachedPlaybookRunner.IsAuthenticationFailure(new DataverseCallerTokenException("a.b: x", policy)).Should().BeTrue();
+        DetachedPlaybookRunner.IsAuthenticationFailure(
+            new InvalidOperationException("save failed", new DataverseCallerTokenException("a.b: x", expired))).Should().BeTrue();
+        DetachedPlaybookRunner.IsAuthenticationFailure(new DataverseCallerTokenException("a.b: x", server)).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "032 review SafeFailureCodeOf: only a leading 'area.code:' token, never the text after it")]
+    public void SafeFailureCodeOf_ReturnsTheLeadingCodeOnly()
+    {
+        DetachedPlaybookRunner.SafeFailureCodeOf(new InvalidOperationException("matter-summary.narrate-action-missing: the Action X is not in the catalog."))
+            .Should().Be("matter-summary.narrate-action-missing");
+        DetachedPlaybookRunner.SafeFailureCodeOf(new InvalidOperationException("Jane Smith: matter-summary.output-invalid")).Should().BeNull();
+        DetachedPlaybookRunner.SafeFailureCodeOf(new InvalidOperationException("Matter.Summary: upper case is not a code")).Should().BeNull();
+        DetachedPlaybookRunner.SafeFailureCodeOf(new InvalidOperationException("no code here")).Should().BeNull();
+    }
+
     private static string Serialize(ModelContextProtocol.Protocol.CallToolResult result) =>
         System.Text.Json.JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
 }

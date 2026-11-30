@@ -141,11 +141,12 @@ public sealed class InsightsOrchestrator : IInsightsAi
     public Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
         Microsoft.AspNetCore.Http.HttpContext http,
         string topicName,
+        string hostEntity,
         Guid recordId,
         CancellationToken cancellationToken = default) =>
         // Task 032a (FR-10): the read, the envelope parse and the freshness rule live in RecordTopicReader; as the caller (ADR-028 A10).
         (_recordTopicReader ?? throw new InvalidOperationException("RecordTopicReader is not registered."))
-            .ReadAsync(http, topicName, recordId, cancellationToken);
+            .ReadAsync(http, topicName, hostEntity, recordId, cancellationToken);
 
     /// <inheritdoc />
     public Task<AssistantQueryFacadeResult> AssistantQueryAsync(
