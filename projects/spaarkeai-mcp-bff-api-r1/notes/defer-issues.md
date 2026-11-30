@@ -168,7 +168,7 @@ Owner decision first (validate on `/mcp/*`, against which allow-list). Copilot a
 6. **Handed to mcp-r2 2026-11-30** (they own the conformance host and the MCP route ledger):
    - (a) the conformance host runs Enforce with `127.0.0.1`/`localhost` allowed, and the baseline entry `dns-rebinding-protection:localhost-host-rebinding-rejected` is removed;
    - (b) `RouteAuthorizationGuardTests.Mcp.cs` requires `.RequireMcpOriginCheck()` on every `MapMcp`, with must-fire and must-not-fire controls.
-   - **mcp-r1 closes #2835 when that PR merges.**
+   - mcp-r2 accepted both 2026-11-30: one PR to master from branch `fix/iss-2835-enforce-guards`. **mcp-r1 closes #2835 when that PR merges.**
 7. **Customer environments.** No infrastructure code sets any `Mcp__*` setting today; customer stamps are out of v1 scope. The rule, Enforce plus the host list wherever `Mcp__Enabled` is true, is recorded as a MUST in the architecture doc and as a prerequisite in the runbook, so a stamp that turns MCP on picks it up there.
 
 ---
