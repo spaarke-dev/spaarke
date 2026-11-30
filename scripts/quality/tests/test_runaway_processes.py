@@ -428,7 +428,7 @@ class Banner(Base):
 class Notify(Base):
     """cmd_notify (the scheduled task) scans (take_snapshot replaced) and toasts once per new spinning tree."""
 
-    def notify(self, snap, toast_fails=False):
+    def notify(self, snap, toast_fails=False, blocked=None):
         args = argparse.Namespace(cache=self.cache, projects_dir=self.projects, tasks_dir=self.tasks, snapshot=None)
         toasts = []
 
@@ -438,9 +438,108 @@ class Notify(Base):
             toasts.append((title, body))
 
         with mock.patch.object(rp, "take_snapshot", return_value=snap.build()), \
-                mock.patch.object(rp, "show_toast", side_effect=fake_toast):
+                mock.patch.object(rp, "show_toast", side_effect=fake_toast), \
+                mock.patch.object(rp, "notifications_blocked", return_value=blocked):
             rc = rp.cmd_notify(args)
         return rc, toasts
+
+    def banner(self):
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8")            # cmd_banner reconfigures stdout to UTF-8
+        with mock.patch.object(rp.sys, "stdout", out):
+            rp.cmd_banner(argparse.Namespace(cache=self.cache, no_refresh=True))
+        out.flush()
+        text = raw.getvalue().decode("utf-8").strip()
+        return json.loads(text) if text else None
+
+    def test_blocked_notifications_are_held_and_shown_in_the_banner(self):
+        s = self.leak()
+        rc, toasts = self.notify(s, blocked="Windows notifications are turned off")
+        self.assertEqual((rc, toasts), (0, []))
+        report = rp.read_cache(self.cache)
+        self.assertEqual(report["notified"], [])                         # held, not lost
+        self.assertIn("turned off", report["notify_blocked"]["reason"])
+        msg = self.banner()["systemMessage"]
+        self.assertIn("notifications cannot reach you: Windows notifications are turned off", msg)
+        self.assertIn("this banner is the only warning", msg)
+        rc, toasts = self.notify(s)                                       # switched back on
+        self.assertEqual(len(toasts), 1)
+        self.assertNotIn("notify_blocked", rp.read_cache(self.cache))
+        self.assertNotIn("cannot reach you", self.banner()["systemMessage"])
+
+    def test_blocked_is_shown_with_nothing_flagged(self):
+        self.notify(Snap(), blocked="Windows notifications are turned off")
+        payload = self.banner()
+        self.assertIn("cannot reach you", payload["systemMessage"])
+        self.assertNotIn("kill <pid>", payload["hookSpecificOutput"]["additionalContext"])
+
+    def test_nothing_flagged_and_notifications_on_prints_nothing(self):
+        self.notify(Snap())
+        self.assertIsNone(self.banner())
+
+    def test_banner_scan_keeps_the_blocked_record(self):
+        s = self.leak()
+        self.notify(s, blocked="Windows notifications are turned off")
+        before = rp.read_cache(self.cache)["notify_blocked"]
+        with mock.patch.object(rp, "take_snapshot", return_value=s.build()):
+            rp.scan_and_cache(argparse.Namespace(cache=self.cache, projects_dir=self.projects,
+                                                 tasks_dir=self.tasks, snapshot=None))
+        self.assertEqual(rp.read_cache(self.cache)["notify_blocked"], before)
+
+    def test_a_toast_failure_clears_on_the_next_clean_run(self):
+        s = self.leak()
+        self.notify(s, toast_fails=True)
+        self.assertIn("notification failed", self.banner()["systemMessage"])
+        self.notify(Snap())                                               # tree gone, nothing to send
+        self.assertNotIn("notify_error", rp.read_cache(self.cache))
+        self.assertIsNone(self.banner())
+
+    def test_malformed_blocked_record_keeps_the_rest_of_the_banner(self):
+        self.notify(self.leak(), blocked="off")
+        report = rp.read_cache(self.cache)
+        report["notify_blocked"]["at"] = "not a time"
+        rp.write_cache(self.cache, report)
+        msg = self.banner()["systemMessage"]
+        self.assertIn("safe to stop", msg)
+        self.assertNotIn("cannot reach you", msg)
+
+    def test_old_blocked_record_is_not_shown(self):
+        self.notify(Snap(), blocked="Windows notifications are turned off")
+        report = rp.read_cache(self.cache)
+        report["notify_blocked"]["at"] = iso(time.time() - 3 * HOUR)    # the task stopped running
+        rp.write_cache(self.cache, report)
+        self.assertIsNone(self.banner())
+
+    def test_notifications_blocked_reads_both_switches(self):
+        values = {}
+
+        class Key:
+            def __init__(self, path):
+                self.path = path
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        fake = mock.Mock(HKEY_CURRENT_USER=1)
+        fake.OpenKey.side_effect = lambda hive, path: Key(path)
+
+        def query(key, name):
+            if (key.path, name) not in values:
+                raise OSError("missing")
+            return values[(key.path, name)], 4
+        fake.QueryValueEx.side_effect = query
+        with mock.patch.dict(sys.modules, {"winreg": fake}), mock.patch.object(rp.os, "name", "nt"):
+            self.assertIsNone(rp.notifications_blocked())                    # no settings: allowed
+            values[(rp.NOTIFICATIONS_KEY, "ToastEnabled")] = 1
+            values[(rp.APP_NOTIFICATIONS_KEY, "Enabled")] = 1
+            self.assertIsNone(rp.notifications_blocked())
+            values[(rp.APP_NOTIFICATIONS_KEY, "Enabled")] = 0
+            self.assertIn("Windows PowerShell", rp.notifications_blocked())
+            values[(rp.NOTIFICATIONS_KEY, "ToastEnabled")] = 0
+            self.assertIn("top switch", rp.notifications_blocked())
 
     def leak(self, pid=100):
         s = Snap()

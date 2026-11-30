@@ -76,6 +76,7 @@ SESSION_IDLE = 30 * 60         # no session file written for this long: the sess
 LEFTOVER_AGE = 6 * 3600
 REFRESH_AFTER = 10 * 60
 STALE_REPORT = 30 * 60
+NOTIFY_STATE_FRESH = 2 * 3600  # a notify-run record older than this means the scheduled task is not running
 LOCK_STALE = 5 * 60
 SNAPSHOT_TIMEOUT = SAMPLE_SECONDS + 150
 
@@ -587,6 +588,18 @@ def entry_key(e):
     return "%d@%s" % (e["root_pid"], e["root_created"])
 
 
+NOTIFY_STATE = ("notify_blocked", "notify_error")
+
+
+def carry_notify_state(previous, report):
+    """Keep what the scheduled notify run recorded (keys notified, why notifications cannot reach the user) when a
+    banner scan or kill rewrites the report; only a notify run changes it."""
+    report["notified"] = list(previous.get("notified") or [])
+    for k in NOTIFY_STATE:
+        if previous.get(k):
+            report[k] = previous[k]
+
+
 def scan_and_cache(args):
     """Scan, write the report (keeping the keys already notified that are still listed) and return it. A failure is
     recorded in the cache, keeping the last good report, and re-raised."""
@@ -595,8 +608,9 @@ def scan_and_cache(args):
         previous = read_cache(args.cache) or {}
         report = classify(snap, args.projects_dir, previous.get("hot") or {},
                           exclude_root=None if args.snapshot else os.getpid(), tasks_dir=args.tasks_dir)
+        carry_notify_state(previous, report)
         listed = {entry_key(e) for e in report["entries"]}
-        report["notified"] = [k for k in previous.get("notified") or [] if k in listed]
+        report["notified"] = [k for k in report["notified"] if k in listed]
         write_cache(args.cache, report)
         return report
     except Exception as e:
@@ -671,7 +685,7 @@ def cmd_kill(args):
         if r.returncode != 0:
             rc = 1
         report["entries"] = [x for x in report["entries"] if x["root_pid"] != pid]
-    report["notified"] = previous.get("notified") or []     # the next scan drops keys no longer listed
+    carry_notify_state(previous, report)                     # the next scan drops keys no longer listed
     if not args.snapshot:
         write_cache(args.cache, report)
     return rc
@@ -734,10 +748,28 @@ def banner_message(report):
                     e["root_pid"], e["root_name"], core, age, owner_text(e["owner"]), LABEL[e["verdict"]].lower()))
             if stale:
                 lines.append("  (stale: PIDs may have changed; rescan before acting)")
+    lines += notify_problem_lines(report)
     if not lines:
         return None
     lines.append("Details: python scripts/quality/runaway-processes.py")
     return "\n".join(lines)
+
+
+def notify_problem_lines(report):
+    """Why the scheduled notifications cannot reach the user, from a recent notify run (the banner is then the only
+    alert). A record older than NOTIFY_STATE_FRESH means the task stopped running, so it is not shown."""
+    lines = []
+    blocked = report.get("notify_blocked")
+    try:
+        fresh = isinstance(blocked, dict) and time.time() - parse_time(blocked["at"]) <= NOTIFY_STATE_FRESH
+    except (KeyError, TypeError, ValueError, AttributeError):
+        fresh = False                                   # a malformed record must not drop the rest of the banner
+    if fresh:
+        lines.append("⚠️ Runaway-process notifications cannot reach you: %s. Until then this banner is the only "
+                     "warning." % blocked.get("reason"))
+    if report.get("notify_error"):
+        lines.append("⚠️ Runaway-process notification failed: %s" % report["notify_error"])
+    return lines
 
 
 def cmd_banner(args):
@@ -751,16 +783,16 @@ def cmd_banner(args):
         msg = banner_message(report)
         if not msg:
             return 0
+        guidance = ("\nMention this to the user at a natural point.")
+        if report.get("entries"):
+            guidance = ("\nThese processes were started by Claude Code sessions and are not this "
+                        "session's work. Mention them to the user at a natural point. Stop one only after the user says "
+                        "yes, with `python scripts/quality/runaway-processes.py kill <pid>` (it rescans and refuses "
+                        "anything no longer stoppable). A 'check with session' entry belongs to a live session: ask the "
+                        "user, and stop it only with `kill --force <pid>` after their yes.")
         out = {
             "systemMessage": msg,
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": msg + "\nThese processes were started by Claude Code sessions and are not this "
-                "session's work. Mention them to the user at a natural point. Stop one only after the user says "
-                "yes, with `python scripts/quality/runaway-processes.py kill <pid>` (it rescans and refuses anything "
-                "no longer stoppable). A 'check with session' entry belongs to a live session: ask the user, and "
-                "stop it only with `kill --force <pid>` after their yes.",
-            },
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg + guidance},
         }
         sys.stdout.reconfigure(encoding="utf-8")
         print(json.dumps(out, ensure_ascii=False))
@@ -775,10 +807,38 @@ $ErrorActionPreference = 'Stop'
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:RUNAWAY_TOAST_XML)
-$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show(
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:RUNAWAY_TOAST_APP).Show(
   [Windows.UI.Notifications.ToastNotification]::new($xml))
 """
+
+
+TOAST_APP = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
+APP_NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" + "\\" + TOAST_APP
+
+
+def notifications_blocked():
+    """Why Windows would drop this script's notifications, or None. Windows accepts a notification it then drops
+    without telling the sender, so the settings are read directly: the system-wide switch (Settings > System >
+    Notifications) and the per-app switch for Windows PowerShell. Do Not Disturb is not readable here (a known limit:
+    those notifications still land in the notification centre)."""
+    if os.name != "nt":
+        return None
+    import winreg
+
+    def value(path, name):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                return winreg.QueryValueEx(k, name)[0]
+        except OSError:
+            return None
+
+    if value(NOTIFICATIONS_KEY, "ToastEnabled") == 0:
+        return "Windows notifications are turned off (Settings > System > Notifications, the top switch)"
+    if value(APP_NOTIFICATIONS_KEY, "Enabled") == 0:
+        return ("notifications from Windows PowerShell are turned off (Settings > System > Notifications, "
+                "Windows PowerShell)")
+    return None
 
 
 def show_toast(title, body):
@@ -789,7 +849,7 @@ def show_toast(title, body):
     encoded = base64.b64encode(PS_TOAST.encode("utf-16-le")).decode("ascii")
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                        capture_output=True, text=True, errors="replace", timeout=60, stdin=subprocess.DEVNULL,
-                       env=dict(os.environ, RUNAWAY_TOAST_XML=xml),
+                       env=dict(os.environ, RUNAWAY_TOAST_XML=xml, RUNAWAY_TOAST_APP=TOAST_APP),
                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     if r.returncode != 0:
         raise RuntimeError("toast failed: " + r.stderr.strip()[:300])
@@ -821,11 +881,19 @@ def cmd_notify(args):
             report = scan_and_cache(args)
         except Exception:
             return 1                                    # recorded in the cache; the banner shows it
+        # Checked every run, so the banner says so while notifications are off, flagged trees or not.
+        report.pop("notify_error", None)                # describes the last attempt only; set again below if it fails
+        blocked = notifications_blocked()
+        if blocked:
+            report["notify_blocked"] = {"reason": blocked, "at": iso_now()}
+        else:
+            report.pop("notify_blocked", None)
+        write_cache(args.cache, report)
         act = [e for e in report["entries"] if e["verdict"] in ACT_ON]
         seen = set(report.get("notified") or [])
         new = [e for e in act if entry_key(e) not in seen]
-        if not new:
-            return 0
+        if not new or blocked:
+            return 0                                    # blocked: not marked notified, so it is sent once allowed
         try:
             show_toast(*toast_text(new, act))
         except Exception as e:
