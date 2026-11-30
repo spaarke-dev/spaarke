@@ -17,14 +17,14 @@
 | 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 013 | Tokens instead of hard-coded colours (FR-08) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 020 | Remove Auto; one resolution rule (FR-09, FR-10) | 2 Theme module | ✅ [done] | 011 | Group B | opus / high |
-| 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | 🔲 [open] | 020, 011 | Group C | opus / high |
+| 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | 🔄 [wip] | 020, 011 | Group C | opus / high |
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | 🔲 [open] | 021 | serial | sonnet / xhigh |
 | 023 | Theme module robustness (FR-13) | 2 Theme module | 🔲 [open] | 022 | serial | sonnet / high |
 | 024 | ADR-006 revision 2.2: theme-menu allowance (ADR Tensions row 2, FR-23) | 2 Theme module | ✅ [done] | none (same PR as 020) | main (.claude/) | opus / high |
 | 025 | Header logo follows the theme (FR-26) | 2 Theme module | 🔲 [open] | 022 | serial | sonnet / high |
-| 030 | DocumentUploadWizard on the shared bootstrap (FR-14) | 3 Bypassing surfaces | 🔲 [open] | 012, 020 | Group C | sonnet / high |
-| 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | 🔲 [open] | 013, 020 | Group C | sonnet / high |
-| 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | 🔲 [open] | 011, 013, 020 | Group C | opus / high |
+| 030 | DocumentUploadWizard on the shared bootstrap (FR-14) | 3 Bypassing surfaces | 🔄 [wip] | 012, 020 | Group C | sonnet / high |
+| 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | 🔄 [wip] | 013, 020 | Group C | sonnet / high |
+| 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | 🔄 [wip] | 011, 013, 020 | Group C | opus / high |
 | 033 | VisualHost "+" dialog titles (FR-17) | 3 Bypassing surfaces | ✅ [done] | none | Group B | sonnet / high |
 | 040 | Single Theme switch ribbon definition + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004 | serial | sonnet / xhigh |
 | 041 | Import Theme switch ribbon on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 022 | main (owner go) | sonnet / high |

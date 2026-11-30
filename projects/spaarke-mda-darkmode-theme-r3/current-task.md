@@ -1,6 +1,12 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: Step 5, Waves 1 and 2 done (2026-11-30)
+## Status: Step 5, Wave 3 running (2026-11-30)
+
+## Wave 3 in flight (main session coordinates)
+- Four implementer agents run in this worktree at once, uncommitted: 021 (opus; useTheme sync, SpaarkeAi App.tsx, LegalWorkspace, sprk_ThemeMenu.js), 030 (sonnet; DocumentUploadWizard + wizard/subgrid command scripts), 031 (sonnet; SpeDocumentViewer, EventCommands dialogs, sprk_todo_hide_tabnav.js), 032 (opus; new usePcfTheme hook, pcf-safe.ts, 10 PCF hosts). TASK-INDEX shows them `[wip]`.
+- Agents don't commit or edit TASK-INDEX/POML status; each writes `notes/task-0NN-notes.md`.
+- Next action when each reports: review its diff; then the main session runs the UIC build + full jest once, rebuilds the changed pages/PCFs that the agents could not, commits one commit per task (stage only that task's files), marks it `[done]`, syncs the board (Tasks Completed field), pushes.
+- After 031 merges: close #3378. Tell ebilling-r1 about the Worklist test change (020) in the PR.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
@@ -14,7 +20,7 @@
 - Task 001: Event wizard palette EQUAL in both hosts; cause is the light platform frame title bar (D1) and Next-button state. Task 064 cancelled.
 
 ## Next
-- Wave 3 = 021, 030, 031, 032 (prerequisites 020, 011, 012, 013 all done). 021 is opus and a SpaarkeAi hot path; 032 is opus and spans 8 PCFs.
+- Finish Wave 3 (above).
 - Then the serial chain 022 → 023 → 042, with 025 after 022.
 
 ## Open owner questions

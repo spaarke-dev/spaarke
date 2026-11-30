@@ -4,7 +4,7 @@
     <title>Remove the OS theme from SpeDocumentViewer and the EventCommands dialogs; retire the To Do frame recolour</title>
     <phase>3 Surfaces that bypass the module</phase>
     <gate>blocked: needs 013, 020</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies PCF .tsx code (tag pcf), three HTML dialogs and a form script</rigor-reason>
     <model-tier>sonnet</model-tier>
