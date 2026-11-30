@@ -4,7 +4,7 @@
     <title>Correct r2 status files</title>
     <phase>5 Guards, rules and records</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation-only status correction in three markdown files; no code, no new files</rigor-reason>
     <model-tier>sonnet</model-tier>
