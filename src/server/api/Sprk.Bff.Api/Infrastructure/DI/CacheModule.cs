@@ -87,7 +87,10 @@ public static class CacheModule
 
         // Bootstrap logger for startup branch-selection diagnostics.
         // The host's structured logger is not yet built at DI-registration time.
-        var logger = LoggerFactory.Create(config => config.AddConsole()).CreateLogger("CacheModule");
+        // Disposed when this method returns: a console logger factory runs a queue thread until it
+        // is disposed (disposing flushes what was queued first).
+        using var bootstrapLoggers = LoggerFactory.Create(config => config.AddConsole());
+        var logger = bootstrapLoggers.CreateLogger("CacheModule");
 
         var isDevelopment = environment.IsDevelopment();
         // CI safety carve-out (2026-06-29, follow-on to AzureMonitorGuard Testing
