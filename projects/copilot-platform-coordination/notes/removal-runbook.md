@@ -103,5 +103,5 @@ Note on step 5: per Microsoft's governance page, uninstalling or deleting a plug
 |---|---|---|---|
 | 5 | 2026-11-24 ~03:15Z | owner | mcp-r1 report (C2 deleted) |
 | E1 | 2026-11-30 | owner | "i removed Spaarke AI" (relayed by the retire-agent-gateway session); inventory X5 |
-| E2 (part) | 2026-11-30 | owner | Entra app and bot OAuth connection removed ("auth/app reg"). **Azure Bot resource `spaarke-bot-dev` not yet confirmed** |
+| E2 | 2026-11-30 | owner | Entra app and bot OAuth connection removed ("auth/app reg"), then "I deleted spaarke-bot-dev on Azure"; inventory X6 |
 | A1–A5 (reported) | 2026-11-30 | owner | "removed … g8 tests (although not all of them showed in agents/tools and could not locate the two skills)". **Not verified**: Registry check for "g8" pending. The two A5 skills were not in the skills list, so most likely went with the agent |
