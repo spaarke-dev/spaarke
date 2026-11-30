@@ -1,7 +1,7 @@
 # Task Index — spaarke-mda-darkmode-theme-r3
 
 > **Created**: 2026-11-29 by `task-create` (via `/project-pipeline`)
-> **Total**: 33 tasks · Rigor: FULL 20 · STANDARD 12 · MINIMAL 1
+> **Total**: 34 tasks · Rigor: FULL 21 · STANDARD 12 · MINIMAL 1
 > Status tokens: `[open]` `[wip]` `[done]` `[escalated]` `[blocked]` `[cancelled]` `[deferred]` (task-create Step 5). After any status write run `pwsh scripts/check-task-status-drift.ps1`.
 
 ## Tasks
@@ -16,6 +16,7 @@
 | 011 | CSS color-scheme follows the theme (FR-06) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 013 | Tokens instead of hard-coded colours (FR-08) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
+| 014 | Email bodies readable in dark mode (owner, 2026-11-30) | 1 Shared-library fixes | 🔄 [wip] | 011, 013 | serial | sonnet / xhigh |
 | 020 | Remove Auto; one resolution rule (FR-09, FR-10) | 2 Theme module | ✅ [done] | 011 | Group B | opus / high |
 | 021 | Dataverse sync in useTheme; Console + LegalWorkspace (FR-11) | 2 Theme module | ✅ [done] | 020, 011 | Group C | opus / high |
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | ✅ [done] | 021 | serial | sonnet / xhigh |
