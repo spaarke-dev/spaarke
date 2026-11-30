@@ -90,7 +90,7 @@ Sub-agents cannot write to `.claude/`, so the main session does these:
 
 ## Header logo (owner, 2026-11-29)
 
-The logo must be black in Light and white in Dark. The swap stays as item (d) of revision 2.2 (task 024), and task 025 makes it correct: `src` only, parsed flag, black light logo. The app theme's logo setting has one logo, so it cannot switch.
+The logo must be black in Light and white in Dark. The swap stays as item (d) of revision 2.2 (task 024), and task 025 makes it correct: `src` only, parsed flag, and the existing black logo `sprk_SpaarkeBlackFullLogoSVG` for Light. The app theme's logo setting has one logo, so it cannot switch.
 
 ## High-Risk Items
 

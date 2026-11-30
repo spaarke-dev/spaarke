@@ -46,6 +46,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 
 ## 3. Owner directives and standing decisions
 
+- 2026-11-29: **No silent regressions; no keeping code for its own sake.** Existing dark-mode behaviour is replaced when r3's approach is better and reused when it fits r3's design. Every capability in `notes/regression-inventory.md` has a verdict (keep, reuse, replace, or remove with owner approval); a task that changes one cites its row, and task 046 checks every row on dev. See `notes/decisions.md#regression`.
 - 2026-11-29: D1, the platform frame is a known limit; record launches move to `SprkModal` if spike A passes. See `notes/decisions.md#d1`.
 - 2026-11-29: D2, Auto is removed. See `notes/decisions.md#d2`.
 - 2026-11-29: D3, the switch goes on views, main forms and full-page custom pages only. See `notes/decisions.md#d3`.

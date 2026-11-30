@@ -31,6 +31,7 @@
       <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md (task 041: -Verify output)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts (task 050: guard output for SC-8)</file>
       <file role="modify">projects/spaarke-mda-darkmode-theme-r3/notes/defer-issues.md (only for failures that are filed, not fixed)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/regression-inventory.md (regression checklist: every row marked ✔)</file>
     </relevant-files>
     <dependencies>
       <dependency task="045" status="pending">Client components deployed to dev</dependency>
@@ -147,6 +148,7 @@
     <criterion testable="true">SC-8: guard output shows no violation beyond the baseline.</criterion>
     <criterion testable="true">SC-11: the app header logo is black in Light and white in Dark, after a switch and after a fresh load (FR-26).</criterion>
     <criterion testable="true">Every fail is fixed (with a recorded go for any redeploy) or filed in defer-issues.md AND as a GitHub issue; none is left undisposed.</criterion>
+    <criterion testable="true">Regression: the note records pass/fail for every ✔ row of `notes/regression-inventory.md`. A row whose capability is lost without its verdict saying so is a fail.</criterion>
   </acceptance-criteria>
 
   <notes>Success Criteria 6 (phase 6), 7 (CI), 9 (docs, task 051/062) and 10 (task 052) are checked elsewhere. Known limits to record, not fail: navigateTo frame, MDA shell chrome, SPE preview iframe, Office add-ins.</notes>

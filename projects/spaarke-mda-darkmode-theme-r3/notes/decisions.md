@@ -48,5 +48,10 @@ Chosen: keep `sprk_ThemeMenu.js`'s logo swap as a named part of ADR-006 revision
 - The app theme's `logoWebResource` takes one logo and has no Light/Dark variant, so it cannot do this.
 - Removing the swap would leave one logo for both modes.
 - Limits: it changes only the `src` of the Spaarke logo image, between the two Spaarke logo web resources. This is header DOM access, which Microsoft lists as unsupported, so it fails quietly if the header changes.
-- The light logo web resource must be black; the source copy is grey today (`#9C9C9C`).
+- Light reuses the existing black logo `sprk_SpaarkeBlackFullLogoSVG`, found by the regression inventory, instead of recolouring the grey one.
+
+## 2026-11-29 — Regression rule {#regression}
+Owner: removing or replacing existing functionality is fine when we are building a better approach. We do not keep code just because it is built. We do leverage what we have when it is consistent with the improved theming.
+
+Applied as: a regression inventory of today's capabilities (`notes/regression-inventory.md`), built from the live code and the r1/r2 records rather than from the r3 review. Each row gets a verdict: keep, reuse (r3 builds on it), replace (named better mechanism and task), or remove (owner-approved). A capability lost with no verdict is a defect.
 

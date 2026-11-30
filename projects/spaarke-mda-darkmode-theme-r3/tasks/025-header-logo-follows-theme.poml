@@ -8,7 +8,7 @@
     <rigor>FULL</rigor>
     <rigor-reason>Modifies a code file (sprk_ThemeMenu.js) and its tests</rigor-reason>
     <model-tier>sonnet</model-tier>
-    <model-tier-reason>Single script plus one asset, with a complete spec and an explicit test reference</model-tier-reason>
+    <model-tier-reason>Single script, with a complete spec and an explicit test reference</model-tier-reason>
     <effort>high</effort>
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
@@ -18,16 +18,17 @@
     <estimated-effort>2-3 hours</estimated-effort>
   </metadata>
 
-  <prompt>Make the model-driven app header show the black Spaarke logo in Light and the white one in Dark (spec FR-26). Keep `sprk_ThemeMenu.js`'s logo swap, limited to the logo image's `src`, and make the light logo web resource black.</prompt>
+  <prompt>Make the model-driven app header show the black Spaarke logo in Light and the white one in Dark (spec FR-26). Keep `sprk_ThemeMenu.js`'s logo swap, limited to the logo image's `src`, and reuse the existing black logo web resource `sprk_SpaarkeBlackFullLogoSVG` for Light.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in plain ES5 web resources and Jest with jsdom.</role>
-  <goal>After a theme switch and after a fresh load, the header logo is `sprk_spaarkefulllogoSVG` (black) in Light and `sprk_spaarkelogoallwhite` (white) in Dark. The swap changes only that image's `src`, decides dark from the parsed theme flag, and never throws.</goal>
+  <goal>After a theme switch and after a fresh load, the header logo is `sprk_SpaarkeBlackFullLogoSVG` (black) in Light and `sprk_spaarkelogoallwhite` (white) in Dark. The swap changes only that image's `src`, decides dark from the parsed theme flag, and never throws.</goal>
 
   <context>
-    <background>Owner, 2026-11-29 (`notes/decisions.md#logo`): the logo must be black in Light and white in Dark. A modern app theme takes one `logoWebResource` with no Light/Dark variant, so the existing swap stays, as item (d) of ADR-006 revision 2.2 (task 024). The source copy of `sprk_spaarkefulllogoSVG` fills every path with grey `#9C9C9C`; `sprk_spaarkelogoallwhite` fills with `white`. Task 022 already changes `updateLogo`'s dark check to read the parsed `themeOption` entry; this task builds on that.</background>
+    <background>Owner, 2026-11-29 (`notes/decisions.md#logo`): the logo must be black in Light and white in Dark. A modern app theme takes one `logoWebResource` with no Light/Dark variant, so the existing swap stays, as item (d) of ADR-006 revision 2.2 (task 024). The script's light logo today is `sprk_spaarkefulllogoSVG`, whose source copy is grey (`#9C9C9C`). The repo already ships `sprk_SpaarkeBlackFullLogoSVG` (all `black`), and `sprk_spaarkelogoallwhite` is white (regression inventory C05). The specific selectors (`img[src*="spaarkelogo"]`, `img[src*="sprk_spaarke"]`) are case-sensitive and miss `sprk_SpaarkeBlackFullLogoSVG`, so with the black logo in the header today the code would fall to the generic path. Task 022 already changes `updateLogo`'s dark check to read the parsed `themeOption` entry; this task builds on that.</background>
     <relevant-files>
       <file role="modify">src/client/webresources/js/sprk_ThemeMenu.js (LOGO constants :22-24, updateLogo :134-218, initLogo :223-240)</file>
       <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js (mirror)</file>
-      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_spaarkefulllogoSVG (fill #9C9C9C → #000000)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_SpaarkeBlackFullLogoSVG (existing black logo; not changed)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/regression-inventory.md (C05)</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/__tests__/themeMenuUrlParity.test.ts (created by task 022; add the logo cases here)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts (inject a web resource into jsdom)</file>
     </relevant-files>
@@ -41,8 +42,8 @@
     <constraint source="ADR-006">In `sprk_ThemeMenu.js` change only `updateLogo`, `initLogo` and the logo constants. The swap sets only the `src` attribute of the Spaarke logo image in the top-level app header: no styles, no class or attribute changes, no new elements, no other selector targets (revision 2.2 item d).</constraint>
     <constraint source="ADR-006">Plain ES5 (no `async`, arrows or `let`/`const`), framework-free; the SpaarkeMaster mirror equals the source (`WebResourceMirrorParityGuardTests`).</constraint>
     <constraint source="project">Dark means the parsed `flags` value contains `themeOption=darkmode`; anything else is light (FR-10, FR-12). The swap never throws: every DOM read is guarded, and after its retries a missing image ends with one `console.log`, not an error.</constraint>
-    <constraint source="project">The logo SVG change is a colour change only: every `fill="#9C9C9C"` becomes `fill="#000000"`; paths, `viewBox` and size are unchanged. `sprk_spaarkelogoallwhite` is not changed.</constraint>
-    <constraint source="project">No Dataverse write in this task. Upload of the script and the SVG is task 045's, on the owner's go.</constraint>
+    <constraint source="project">No logo asset is created or edited: Light uses `sprk_SpaarkeBlackFullLogoSVG`, Dark uses `sprk_spaarkelogoallwhite`. The swap recognises all three Spaarke logo names (including the old grey one, so a header configured with it still swaps), case-insensitively.</constraint>
+    <constraint source="project">No Dataverse write in this task. Upload of the script is task 045's, on the owner's go.</constraint>
   </constraints>
 
   <knowledge>
@@ -69,18 +70,18 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Read-only: GET the dev copy of `sprk_spaarkefulllogoSVG` (webresourceset, `content`) and compare its fills with the source. Record the result in the task notes. If dev differs from source, follow the escalation.</step>
-    <step order="2">Recolour the source SVG: every `fill="#9C9C9C"` to `fill="#000000"`.</step>
+    <step order="1">Read-only on dev: find which logo the app header is configured with (app module and any app theme `logoWebResource`), and confirm `sprk_SpaarkeBlackFullLogoSVG` and `sprk_spaarkelogoallwhite` exist with the source content. Record the result in the task notes; if either logo is missing on dev, follow the escalation.</step>
+    <step order="2">Set `LOGO_LIGHT` to `sprk_SpaarkeBlackFullLogoSVG`; make the logo matching case-insensitive (attribute selectors with the `i` flag and a case-insensitive name match) for all three Spaarke logo names.</step>
     <step order="3">In `updateLogo`, keep the two specific selectors and the generic fallbacks, but set only `src`; remove any code path that changes anything else. Keep the retry loop in `initLogo`; make every DOM read guarded so nothing throws.</step>
     <step order="4">Copy the script to the SpaarkeMaster mirror.</step>
-    <step order="5">Tests in `themeMenuUrlParity.test.ts`: header with the light logo + dark flag → `src` becomes the white logo; header with the white logo + no flag → light logo; a URL whose `flags` holds `themeOption=darkmode` alongside another entry → white; no logo image → no throw and one log after the retries; the image's other attributes and `style` are unchanged after a swap.</step>
+    <step order="5">Tests in `themeMenuUrlParity.test.ts`: header with the black logo + dark flag → `src` becomes the white logo; header with the white logo + no flag → black logo; header with the old grey logo + no flag → black logo; a URL whose `flags` holds `themeOption=darkmode` alongside another entry → white; no logo image → no throw and one log after the retries; the image's other attributes and `style` are unchanged after a swap.</step>
     <step order="6">Run the UIC tests and the mirror ArchTest.</step>
     <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
     <step order="8">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
   </steps>
 
   <escalation>
-    <trigger>If the dev copy of `sprk_spaarkefulllogoSVG` differs from the source in anything but the fill colour, STOP and ask the owner which is current before editing.</trigger>
+    <trigger>If `sprk_SpaarkeBlackFullLogoSVG` or `sprk_spaarkelogoallwhite` is missing on dev, or the header uses a logo that is not one of the three Spaarke names, STOP and ask the owner before editing.</trigger>
     <trigger>If making the logo correct needs anything beyond setting the image's `src` (styles, other elements, a header colour), STOP and escalate (root CLAUDE.md §6.5): revision 2.2 item (d) allows only the `src`.</trigger>
   </escalation>
 
@@ -106,21 +107,20 @@
   <outputs>
     <output type="code">src/client/webresources/js/sprk_ThemeMenu.js</output>
     <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js</output>
-    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_spaarkefulllogoSVG</output>
     <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/themeMenuUrlParity.test.ts</output>
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">With the dark flag in the URL, `updateLogo()` sets the header logo `src` to `sprk_spaarkelogoallwhite`; without it, to `sprk_spaarkefulllogoSVG`.</criterion>
+    <criterion testable="true">With the dark flag in the URL, `updateLogo()` sets the header logo `src` to `sprk_spaarkelogoallwhite`; without it, to `sprk_SpaarkeBlackFullLogoSVG`, starting from any of the three Spaarke logo names.</criterion>
     <criterion testable="true">A `flags` value holding `themeOption=darkmode` together with another entry is read as dark.</criterion>
     <criterion testable="true">Negative: with no logo image, `initLogo()` never throws and logs once after its retries.</criterion>
     <criterion testable="true">Negative: after a swap, the image's attributes other than `src`, and its `style`, are unchanged, and no element is added to the header.</criterion>
-    <criterion testable="true">Every fill in the source `sprk_spaarkefulllogoSVG` is `#000000`; its paths and `viewBox` are unchanged; `sprk_spaarkelogoallwhite` is unchanged.</criterion>
+    <criterion testable="true">Negative: no logo web resource is added or modified in the diff.</criterion>
     <criterion testable="true">The SpaarkeMaster mirror of `sprk_ThemeMenu.js` equals the source; `WebResourceMirrorParityGuardTests` and the UIC tests pass.</criterion>
     <criterion testable="true">Test scope: the cases in step 5 only; anything beyond them needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Upload of `sprk_ThemeMenu.js` and `sprk_spaarkefulllogoSVG` is task 045 (owner go); the dev check is task 046 (SC-11). The PR carrying this task merges after task 020's PR, which carries ADR-006 revision 2.2.</notes>
+  <notes>Upload of `sprk_ThemeMenu.js` is task 045 (owner go); the dev check is task 046 (SC-11). The PR carrying this task merges after task 020's PR, which carries ADR-006 revision 2.2.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

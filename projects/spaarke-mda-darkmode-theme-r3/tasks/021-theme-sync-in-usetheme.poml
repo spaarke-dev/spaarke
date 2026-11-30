@@ -50,6 +50,7 @@
     <constraint source="ADR-006">`sprk_ThemeMenu.js`: only the stamp write and reload-after-persist (settled or 2000 ms) change; plain ES5 (no `async`/arrows; `Promise` is available); mirror updated. The ADR-006 allowance is revision 2.2 (task 024), merged with task 020.</constraint>
     <constraint source="NFR-01">First render uses the synchronously read stored choice; a differing Dataverse result causes at most one re-render.</constraint>
     <constraint source="NFR-03">Sync and persist never throw or reject to the caller; failure keeps the local value (one-`warn` logging and the GUID check are task 023's).</constraint>
+    <constraint source="project">Before relying on `sprk_preferencetype` value 100000003, confirm read-only on dev that the option exists (it is not in the exported SpaarkeMaster solution; regression inventory C06). Record the result in the task notes.</constraint>
   </constraints>
 
   <knowledge>
@@ -96,6 +97,7 @@
     <trigger>If `/conflict-check` reports an open PR touching the `App` component lines of `SpaarkeAi/src/App.tsx`, STOP and report it before editing that file.</trigger>
     <trigger>If `getXrm('webApi')` gives the Console no `IThemeWebApi`-compatible object, STOP and escalate rather than adding a data-access path.</trigger>
     <trigger>If the `sprk_userpreference` row lacks `modifiedon` or differs from the existing query shape, STOP and escalate (schema questions go to the owner).</trigger>
+    <trigger>If `sprk_preferencetype` has no value 100000003 on dev, STOP and escalate: today's saves would be failing, and a schema task is needed before sync can work.</trigger>
   </escalation>
 
   <ui-tests>

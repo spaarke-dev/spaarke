@@ -38,6 +38,9 @@
       <file role="modify">Version locations of each of the 8 controls (current manifest versions: CommunicationActions 1.3.28, CommunicationAttachments 1.3.6, CommunicationConnections 1.7.5, CommunicationConversationPanel 1.18.8, CommunicationMessageActions 1.0.7, CommunicationTimeline 1.0.6, CommunicationTimelineRegarding 1.0.4, RegardingResolver 1.6.6)</file>
       <file role="canonical-reference">src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx (:73-102 — the source of the hook body)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (`resolveThemeWithUserPreference`, `getEffectiveDarkMode`, `setupThemeListener`)</file>
+      <file role="modify">src/client/pcf/DocumentRelationshipViewer/DocumentRelationshipViewer/DocumentRelationshipViewer.tsx (:145-155; adopt only if the theme is read inside a React function component)</file>
+      <file role="modify">src/client/pcf/UpdateRelatedButton/index.ts (:47; adopt only if its app component can take the hook; otherwise keep the per-updateView resolve)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/regression-inventory.md (C16-C18)</file>
     </relevant-files>
     <dependencies>
       <dependency task="011" status="pending">`color-scheme` convention for shared hosts.</dependency>
@@ -53,6 +56,7 @@
     <constraint source="ADR-022">Every changed PCF builds with `npm run build:prod` (FAILURE-MODES AP-1), keeps its platform React/Fluent manifest declarations, and its bundle stays under 5 MB; record before/after bundle size per control in task notes.</constraint>
     <constraint source="project">Patch-bump each of the 8 controls in every location of `docs/guides/PCF-DEPLOYMENT-GUIDE.md` Step 4 that the control has (manifest, UI version footer or `CONTROL_VERSION`, `Solution/solution.xml`, `pack.ps1` if hard-coded).</constraint>
     <constraint source="project">MatterHeader, RelatedDocumentCount, SemanticSearchControl, VisualHost and ScopeConfigEditor are not changed in this task.</constraint>
+    <constraint source="project">Regression inventory C16: DocumentRelationshipViewer and UpdateRelatedButton also resolve once. Adopt `usePcfTheme` in each when its theme is read inside a React function component (bump its version per PCF-DEPLOYMENT-GUIDE); otherwise leave it, since it re-resolves on every `updateView`, and record which in the task notes. The PCFs that already listen live (C17), including their high-contrast handling (C18), are not changed.</constraint>
   </constraints>
 
   <knowledge>
@@ -146,6 +150,7 @@
     <criterion testable="true">Each of the 8 hosts imports `usePcfTheme` from `@spaarke/ui-components/dist/pcf-safe`, contains no `resolveThemeWithUserPreference` call, and sets `colorScheme` on its FluentProvider.</criterion>
     <criterion testable="true">Each of the 8 controls: `npm run build:prod` succeeds, bundle under 5 MB, manifest platform libraries unchanged, existing jest suite passes, and every version location shows the bumped version.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">The task notes record, for DocumentRelationshipViewer and UpdateRelatedButton, either the adoption (with the bumped version) or the reason it was left; no file of a C17 control is in the diff.</criterion>
   </acceptance-criteria>
 
   <notes>

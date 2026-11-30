@@ -291,7 +291,7 @@ R3 does five things:
 26. **FR-26: Header logo follows the theme** (owner, 2026-11-29).
     - The app header shows the black Spaarke logo in Light and the white one in Dark.
     - `sprk_ThemeMenu.js` keeps its logo swap (`updateLogo`/`initLogo`). It changes only the `src` of the Spaarke logo image in the app header, between the two Spaarke logo web resources, and does nothing else to header DOM.
-    - The light logo web resource is black. Today the source copy of `sprk_spaarkefulllogoSVG` is grey (`#9C9C9C`).
+    - Light uses the existing black logo `sprk_SpaarkeBlackFullLogoSVG`. The script's current light logo, `sprk_spaarkefulllogoSVG`, is grey (`#9C9C9C`) in source. No logo asset is created or edited.
     - The dark check reads the parsed theme flag (FR-12), not a substring match.
     - If the logo image is not found, the swap stops quietly after its retries and never throws.
     - Why not the app theme's logo setting: a modern theme takes one `logoWebResource` and has no Light/Dark variant, so it cannot switch.

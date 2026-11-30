@@ -53,6 +53,7 @@
     <constraint source="ADR-038">Applies to the test: cover the stated contract plus the edge cases named here; anything beyond needs a one-line justification in task notes. One seeding proof per rule (insert a violation into a real non-test file, confirm the named rule fails, restore), not per branch.</constraint>
     <constraint source="project">Applies to CI: no edit under `.github/workflows/` (hot-path declaration ci-workflows N); the guard runs in the existing UIC jest job.</constraint>
     <constraint source="project">Applies to shared test setup: do not edit `jest.setup.js` (PR #1293 coordination, project CLAUDE.md §4).</constraint>
+    <constraint source="project">The guards do not flag intentional high-contrast code (regression inventory C18): `forced-colors` / `-ms-high-contrast` media queries and `teamsHighContrastTheme` selection in the C17 controls. Add one must-not-fire control for each of these shapes.</constraint>
   </constraints>
 
   <knowledge>
