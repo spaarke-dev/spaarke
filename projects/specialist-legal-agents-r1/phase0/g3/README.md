@@ -73,6 +73,8 @@ Proven by tests on the spike branch against the production MCP host (real Kestre
 | Header line | names only; never a value, the bearer token or a cookie | pass | `HeaderLogging_RecordsHeaderNamesOnly_NeverAValue_TheBearerToken_OrACookie` |
 | Tests catch a lookup bug | a lookup that falls back to the first profile, or ignores the user | caught by 4 and 6 tests respectively (mutation check, reverted) | |
 
+**On dev (task 021):** not observed. NO_PROFILE needs a resolved caller with no test profile and CALLER_UNRESOLVED a caller with no active systemuser; the only accounts in Phase 0 scope (R7: owner and demo) both have profiles, so neither code can occur on dev without a third test account. The production-host tests above are the evidence; closing 021 on them needs the owner's OK.
+
 ## Run sheet (task 021, prepared 2026-11-28)
 
 **What G3 needs from the owner:** a handful of `spike_get_profile` calls from each surface and caller kind, at known times. That call is read-only, runs no model on our side and costs nothing; it is what writes the header-name line. The session then reads App Insights and fills the tables below. No NDA, no document and no review is involved, so these runs do not touch G1.
@@ -124,9 +126,24 @@ az monitor app-insights query --apps $id --offset 6h --analytics-query "traces |
 | G3-6 | 2026-11-30, from 16:05:20 (3 sends, one Cowork task, Auto / Medium) | owner | `fe9df633b4` | `g1-a-v1` x3 | 16:05:29, 16:06:20: ok, `g1-a-v1`, 3 / 1 ms (2 of 3 logged) | **PASS** |
 | G3-7, G3-8 | | owner | | | | optional; not run |
 
-Where a row shows 2 of 3 logged, the missing call was either sampled out or never made (the model answered from the earlier result in the same chat); the logs cannot tell which (A7). Every logged call returned the caller's own profile. G3-1 to G3-4 and G3-6 were run by the session in the browser pane signed in as the owner, at the owner's request ("Yes, pane as owner"). No call carried an `Origin` header, so the enforced Origin check passed all of them.
+Where a row shows 2 of 3 logged, the missing call was never made: the model answered from the earlier result (the 19:xx re-run below shows the `requests` table is not sampled) (A7). Every logged call returned the caller's own profile. G3-1 to G3-4 and G3-6 were run by the session in the browser pane signed in as the owner, at the owner's request ("Yes, pane as owner"). No call carried an `Origin` header, so the enforced Origin check passed all of them.
 
-## Headers seen (fill in after the DEV run)
+### Value-hash re-run on `ab23e2aaec` (2026-11-30, 19:03–19:32Z, one BFF process `…238a74`, no restart)
+
+Run by the session in the browser pane as the owner. Every reply said `g1-a-v1`, but **only 4 of 16 sends reached the BFF**: the `requests` table shows no sampling (`itemCount` 1), so a send without a `tools/call` line was never made. Copilot answered the rest from earlier results with "Sources" shown, including in new chats and when told to "make a fresh call" (A7).
+
+| Send | Surface, chat | Reached BFF? | `ConversationId` hash | `AgentId` hash |
+|---|---|---|---|---|
+| G3-1 x3, G3-2 x3 (kit prompt), A1 ("fresh call") | Copilot Chat, no agent, three new chats | **no** (0 of 7; one `initialize`-type POST at 19:03:47, no `tools/call`) | — | — |
+| G3-3 x3, plus 1 in a 2nd chat | agent g1a | **1 of 4**, at 19:05:47 (35 names) | `d21f1e29d6e5` | `9cf1f80c5811` |
+| G3-4 x1 | agent g1b | no | — | — |
+| B1, B2 ("fresh call", same chat `843fe364`) | agent g1b | **yes**, 19:20:40 and 19:21:20 | `1bbcb12a5d27`, `1bbcb12a5d27` | `c774ec535076`, `c774ec535076` |
+| C1, C2 (two new chats) | agent g1a | no | — | — |
+| D1 (a second new chat `2f5e8d01`) | agent g1b | **yes**, 19:27:17 | `96ae322a8881` | `c774ec535076` |
+
+The 19:05:47 call came while the g1a sends of G3-3 were going out and carries an `AgentId` (agent path) that differs from g1b's in the same process, so it is g1a by elimination; no g1a call was paired with a g1b call directly. Every call returned the caller's own profile (`g1-a-v1`) in 1–2 ms.
+
+## Headers seen
 
 Per surface and caller kind. Query App Insights `traces` for `MCP spike tool` on the correlation of each call.
 
@@ -139,17 +156,21 @@ Per surface and caller kind. Query App Insights `traces` for `MCP spike tool` on
 | Word | | | | | |
 | Teams | | | | | |
 
-## Answers (fill in after the DEV run)
+## Answers
 
 | Question | Answer (yes / no) | Evidence |
 |---|---|---|
-| Can we key a run? | **Likely yes; value check pending** | `X-Microsoft-AI-ConversationId` is on every call on every surface tested (Chat connector, Chat agents, Cowork). That it is constant within a chat and changes between chats (G3-1 vs G3-2) needs its value, which the spike does not log; a salted hash of the value in the spike log would settle it |
-| Can we identify the agent? (header, per-agent route, or nothing) | **Partly** | `X-Microsoft-AI-AgentId` appears only on agent-action calls (g1a and g1b, owner and demo) and never on the connector or Cowork path, so agent vs no-agent is known. Telling g1a from g1b needs its value (same hash approach). Per-agent OAuth connections exist ("Spaarke MCP G1a", "G1c", …) but reach one URL |
-| Every call in one run returns the same `profileVersion`, within the latency budget (NFR-04) | **Yes** | 16 logged calls 2026-11-30: each returned the caller's own profile (owner `g1-a-v1` on every path including agent g1b; demo `g1-b-v1` through agent g1a); server time 1–9 ms |
+| Can we key a run? | **Yes** (by `X-Microsoft-AI-ConversationId`) | The header is on every call on every surface (Chat connector, Chat agents, Cowork). Value hashes on `ab23e2aaec`: the same in two calls of one chat (`1bbcb12a5d27` x2), different in each new chat (`1bbcb12a5d27`, `96ae322a8881`, `d21f1e29d6e5`). Seen on the agent path; on the plain-chat connector path no call landed in the re-run, so per-chat behaviour there is assumed, not observed. K1: hashes compare only within one process |
+| Can we identify the agent? (header, per-agent route, or nothing) | **Yes** (by `X-Microsoft-AI-AgentId`) | The header is on agent-action calls only (absent on the Chat connector and Cowork paths, so no-agent is known too). Its value is per agent, not per chat: g1b gave `c774ec535076` in two different chats; the g1a call gave `9cf1f80c5811` in the same process (g1a by elimination, see the re-run). Per-agent OAuth connections reach one URL, so the header is the only signal |
+| Every call in one run returns the same `profileVersion`, within the latency budget (NFR-04) | **Yes** | 20 logged calls 2026-11-30 on `fe9df633b4` and `ab23e2aaec`: each returned the caller's own profile (owner `g1-a-v1` on every path including agent g1b; demo `g1-b-v1` through agent g1a); server time 1–9 ms |
 
 ## Recommendation for Phase 1
 
-To be written after the DEV run.
+1. **Key a run by `X-Microsoft-AI-ConversationId`, and record the agent by `X-Microsoft-AI-AgentId`.** Both are Microsoft-set request headers, present on every call of their path, constant within a chat (or agent) and different between chats (or agents). Store a keyed hash, not the raw value, unless a design decision says otherwise. For cross-restart comparison Phase 1 needs a **stable** key (Key Vault secret or a per-environment derived key), not the spike's per-process key (K1).
+2. **Never take the profile from the agent.** The profile followed the caller on every path: the owner got `g1-a-v1` through agent g1b and demo got `g1-b-v1` through agent g1a. Agent identity is for attribution and routing, not for authorisation.
+3. **Do not trust that a tool was called (A7, now measured).** In the re-run only 4 of 16 sends reached the BFF; Copilot answered the rest from earlier results with "Sources" shown, even in new chats and when told to call afresh. Phase 1 run records must come from server telemetry (one `tools/call` line per scored step), and any scored step with no server line is a **no-call**, not a pass. Task 022 must check this per case.
+4. **Fail closed stays as built:** `CALLER_UNRESOLVED` / `NO_PROFILE` (FR-02); latency is not a concern (1–9 ms server time).
+5. Open, not blocking: whether the ConversationId value is per chat on the plain-chat connector path (header present; no call landed in the re-run) and in Cowork tasks. Check opportunistically in task 022/024 logs.
 
 ## Review (2026-11-26)
 
