@@ -9,7 +9,8 @@
 |-------|-------|
 | **Active** | None. Task 058 (P4 deploy + E2E) is done (2026-11-29): TASK-INDEX ✅, POML completed, drift check clean. Evidence `notes/task-058-e2e-record.md`, notes `notes/task-058-notes.md`. |
 | **Branch** | `work/spaarke-SPA-external-access-platform-r4-058`, cut from master on 2026-11-30 (the `-048` branch's PR #3333 merged 2026-11-28). It carries the 058 notes; the owner approved the commit and PR on 2026-11-30. |
-| **Next action** | Owner decision: fix D-49 #3370 and D-50 #3371 in R4 before 090. Then 080, 090. 016 stays wip. |
+| **D-49/D-50 fix** | The owner said "Yes fix here" on 2026-11-30. Branch `work/spaarke-SPA-external-access-platform-r4-050` (cut from `-058`, PR #3395). D-49: `phoneLayout.ts` gains `CUSTOM_BUTTON_SELECTOR`, plus phone alignment in `RecordDetailFields.tsx` and `InvoicesSection.tsx`. D-50: `createAction.tsx` `currentFocusTarget`. Tests are in `MobileLayout.test.tsx` and `RecordTemplateChildDialogs.test.tsx`; all fail on the old code. One adversarial review is done: findings 1, 3 and 5 are fixed; finding 2 (an invoice row centres instead of baseline-aligning) is accepted as cosmetic. |
+| **Next action** | Open the D-49/D-50 PR. An SPA dev deploy of the fix needs the owner's approval and a stated rollback. Then 080, 090. 016 stays wip. |
 
 ## Task 058 result
 - Pass on dev: FR-24 partner and ungranted workforce, FR-30 (D-47 #3315 confirmed live, owner uac-r2), FR-31 (0 acme faults in 13+ h), FR-32 layout and real record sections at 375px.
