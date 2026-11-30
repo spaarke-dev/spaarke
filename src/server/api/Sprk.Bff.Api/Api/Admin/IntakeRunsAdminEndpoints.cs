@@ -109,6 +109,9 @@ public sealed record IntakeRedriveItemDto(long SequenceNumber, string Outcome, s
 /// <summary>The 200 body of the re-drive.</summary>
 public sealed record IntakeRedriveResultDto(string Queue, int Redriven, int Refused, int Failed, IReadOnlyList<IntakeRedriveItemDto> Items);
 
+/// <summary>The 202 body of a held run's re-drive (#3353): the run, its re-drive count after the marker, and the hold that was re-driven.</summary>
+public sealed record IntakeRunRedriveResultDto(Guid RunId, int RedriveCount, string HeldStage, string HeldCode);
+
 /// <summary>
 /// Admin endpoints for intake runs and their dead-lettered messages (spaarke-intake-pipeline-r1 task 023, FR-15, design §10.1 item 3):
 /// the run list and one run with its admin-attention text, the dead-lettered intake messages of the three intake queues, and the
@@ -125,6 +128,14 @@ public sealed record IntakeRedriveResultDto(string Queue, int Redriven, int Refu
 /// (<see cref="IntakeRunStore.RecordRedriveAsync"/>) BEFORE <see cref="DeadLetterQueueService.RedriveMessagesAsync"/> is called for the
 /// accepted set. The re-driven <c>IntakeRun</c> message resumes the run from its stored state (task 013): a stage whose result is stored
 /// never runs again.</para>
+/// <para><b>Run re-drive (#3353).</b> An engine hold (the hard timeout, a failed output check, a plan that does not fit, a contract error) is
+/// written by the timeout or completion handler, which then completes its own message: such a run has nothing in a DLQ.
+/// <c>POST /runs/{runId}/redrive</c> resumes any held run without one. The run must exist, not be terminal and be held (re-checked when the
+/// marker is written, <see cref="IntakeRunStore.RecordRedriveAsync"/> with <c>requireHeld</c>); the marker is written BEFORE a new
+/// <see cref="IntakeRunJobHandler.CreateJob"/> job is sent. The delivery's claim clears the hold; an external step whose wait was cleared
+/// is dispatched again under the next attempt (<see cref="IntakeRunState.BeginExternalStep"/>), so a late completion of the old attempt
+/// still changes nothing. Two re-drives of the same hold at once can both send a job: the claim lets one delivery work, and the other
+/// finds the run running or waiting and does nothing.</para>
 /// <para><b>Data (ADR-015).</b> Responses and logs carry ids, stage and status names, closed codes, admin-attention text, times and counts. Never
 /// <see cref="DlqMessage.RawBody"/>, a message's properties or error description, or document text.</para>
 /// <para><b>ProblemDetails (ADR-019).</b> Every non-2xx carries a stable <c>errorCode</c> and the request's <c>correlationId</c>.</para>
@@ -150,6 +161,12 @@ public static class IntakeRunsAdminEndpoints
     public const string DlqRedriveFailedCode = "INTAKE_DLQ_REDRIVE_FAILED";
 
     public const string InvalidRequestCode = "INTAKE_INVALID_REQUEST";
+
+    /// <summary>The run is not held for an administrator (it is running, waiting or was resumed): nothing was marked or sent.</summary>
+    public const string RunNotHeldCode = "INTAKE_RUN_NOT_HELD";
+
+    /// <summary>The run's re-drive marker was written but its job could not be sent: nothing resumes the run yet, try again.</summary>
+    public const string RunRedriveUnavailableCode = "INTAKE_RUN_REDRIVE_UNAVAILABLE";
 
     internal const string Redriven = "redriven";
     internal const string Refused = "refused";
@@ -188,6 +205,17 @@ public static class IntakeRunsAdminEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/runs/{runId:guid}/redrive", RedriveRunAsync)
+            .WithName("AdminIntakeRunRedrive")
+            .WithSummary("Resume a held intake run that has no dead-lettered message")
+            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
+            .Produces<IntakeRunRedriveResultDto>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("/dlq", ListDeadLettersAsync)
             .WithName("AdminIntakeDlqList")
@@ -300,6 +328,70 @@ public static class IntakeRunsAdminEndpoints
             state?.ContentDocumentIds ?? [],
             state?.Outputs?.OutputDocumentId,
             state?.Steps.Keys.Order(StringComparer.Ordinal).ToList() ?? []);
+    }
+
+    // ── Runs: re-drive a held run (#3353) ───────────────────────────────────────────────────────────────────────
+
+    private static async Task<IResult> RedriveRunAsync(
+        Guid runId,
+        HttpContext http,
+        System.Security.Claims.ClaimsPrincipal user,
+        IntakeRunStore store,
+        JobSubmissionService jobs,
+        ILogger<Program> logger,
+        CancellationToken cancellationToken)
+    {
+        var run = await store.ReadRunAdminAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (run is null)
+        {
+            return Problem(http, StatusCodes.Status404NotFound, "Not Found", RunNotFoundCode, "No intake run with that id exists.");
+        }
+
+        if (IntakeRunStore.IsTerminalStatus(run.Status))
+        {
+            return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunTerminalCode, "The run is already finished, so it was not re-driven.");
+        }
+
+        if (run.StateUnreadable || run.State?.Held is not { } held || run.RequestId is not { } requestId)
+        {
+            return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
+                "The run is not held for an administrator, so nothing was re-driven.");
+        }
+
+        var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true).ConfigureAwait(false);
+        switch (mark.Outcome)
+        {
+            case IntakeRedriveMarkOutcome.Marked:
+                break;
+            case IntakeRedriveMarkOutcome.NotFound:
+                return Problem(http, StatusCodes.Status404NotFound, "Not Found", RunNotFoundCode, "No intake run with that id exists.");
+            case IntakeRedriveMarkOutcome.Terminal:
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunTerminalCode, "The run is already finished, so it was not re-driven.");
+            case IntakeRedriveMarkOutcome.NotHeld:
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
+                    "The run is not held for an administrator, so nothing was re-driven.");
+            default:
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunChangedCode,
+                    "The run kept changing, so nothing was re-driven. Try again.");
+        }
+
+        var job = IntakeRunJobHandler.CreateJob(requestId, runId, string.IsNullOrWhiteSpace(run.CorrelationId) ? runId.ToString("D") : run.CorrelationId);
+        try
+        {
+            await jobs.SubmitJobAsync(job, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ServiceBusFault(ex, cancellationToken))
+        {
+            logger.LogError("Intake run {RunId} re-drive: the job could not be sent ({ExceptionType}); the marker stays", runId, ex.GetType().Name);
+            return Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", RunRedriveUnavailableCode,
+                "The run was marked for re-drive but its job could not be sent, so it has not resumed. Try again.",
+                new Dictionary<string, object?> { ["redriveCount"] = mark.RedriveCount });
+        }
+
+        logger.LogInformation(
+            "Intake run {RunId} re-driven by oid={Oid}: held at {Stage} ({Code}), re-drive {RedriveCount}, job {JobId}",
+            runId, CallerResolution.ResolveObjectId(user) ?? "(unknown)", held.Stage, held.Code, mark.RedriveCount, job.JobId);
+        return Results.Accepted(value: new IntakeRunRedriveResultDto(runId, mark.RedriveCount, held.Stage, held.Code));
     }
 
     private static string StatusName(int? status) =>
