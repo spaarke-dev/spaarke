@@ -1,18 +1,19 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: tasks 025 and 042 in progress, in parallel (2026-11-30)
+## Status: no task active; 025 and 042 committed (2026-11-30)
 
 ## Active
-- 025 (header logo follows the theme; sprk_ThemeMenu.js + mirror + themeMenuUrlParity test) and 042 (ThemeToggle on full-page code pages; DataGridPageShell, SpaarkeAi App.tsx, page entries) run as two implementer agents, no commits, disjoint files. TASK-INDEX shows both `[wip]`.
-- Next action when each reports: review the diff, run code-review + adr-check, commit one commit per task (stage only its files), mark done, sync the board, push.
+- None. Next candidates: 046 prep, 050, 051, 060/061, 062, 063; 040/041 (ribbon) and 045 (deploy) need the owner's go.
+- 042 is `[escalated]`: eight pages wired; `sprk_dailyupdate` and `sprk_smarttodo` wait for the owner to choose (a) a `mode=dialog` launch parameter in their two dialog launchers or (b) a top-window URL check. See `notes/custom-page-list.md`.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
-- 33 POMLs. Project #3375 (Epic #1299). 16 done, 1 cancelled (064). Board Tasks Completed kept in step.
+- 33 POMLs. Project #3375 (Epic #1299). 18 done (042 escalated), 1 cancelled (064). Board Tasks Completed kept in step.
 - Wave 1: 001 `c46d3d635e`, 002 `c4dd93ee5b`, 010 `81aecc3926`, 011 `3f87af404c`, 012 `0a3a538fdf`, 013 `7703b966cc`.
 - Wave 2: 052 `9465ceeb8b`, 024 `a59fcaf32b`, 020 `a3ae4c8a43`, 033 `0ba54cb54f`.
 - Wave 3: 031 `57dbfe9135`, 030 `0ca86f25fb`, 032 `c46599aa5d`, 021 `d170bb802b`.
-- Serial: 022 `0b7a1fd14a`, 023 (see git log; detectors deleted, storage guarded, ribbon storage guarded). ThemeEnforcer retirement filed as DI-004 / #3418 (after 041 + 046). Task 046 must confirm live: comma `flags` separator, `/main.aspx` top path.
+- Serial: 022 `0b7a1fd14a`, 023 `64decb0ef9`, 025 `0cf90990c5`, 042 `a56769d10a` (023: detectors deleted, storage guarded, ribbon storage guarded). ThemeEnforcer retirement filed as DI-004 / #3418 (after 041 + 046). Task 046 must confirm live: comma `flags` separator, `/main.aspx` top path.
+- 042 also rebuilds `sprk_communicationspage`, `sprk_invoicespage`, `sprk_kpiassessmentspage` at deploy (shared `DataGridPageShell`). Task 046 must diff the live sitemap against `notes/custom-page-list.md`.
 - Nothing deployed. Deploy lists for task 045 are in each `notes/task-0NN-notes.md` (PCF versions, web resources, code pages).
 - 020 and 024 must merge in the same PR (ADR-006 revision 2.2 carries the theme-menu allowance).
 - 020 changed one ebilling-r1 test (Worklist invoice review: dark URL flag with nothing stored now expects light). Tell ebilling-r1 in the PR.
