@@ -3,7 +3,7 @@
   <metadata>
     <title>FR-11: "Record Decisions" dialog over any model-driven form (thin ribbon navigateTo → code page → shared RecordDecisionsPanel with the embedded DecisionWizard); first used on sprk_servicerequest</title>
     <phase>1 Pipeline core and first doors</phase>
-    <gate>after:019</gate>
+    <gate>after:025</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>New shared @spaarke/ui-components component, a new React 19 code page (new deployable), a ribbon customization and a web resource; it records Judgement-class decisions through an auth-protected route.</rigor-reason>
@@ -12,14 +12,14 @@
     <effort>high</effort>
     <parallel-group>P1-D</parallel-group>
     <parallel-safe>false</parallel-safe>
-    <deps>017, 019</deps>
+    <deps>017, 019, 025</deps>
     <tags>frontend, fluent-ui, react, typescript, ribbon, dataverse, solution</tags>
     <estimated-effort>6-8 hours</estimated-effort>
   </metadata>
 
-  <prompt>Build a reusable "Record Decisions" dialog so a user decides a record's open Decide-lane items without leaving the model-driven form (owner, 2026-11-30). A thin ribbon command calls `Xrm.Navigation.navigateTo` on a new code page with the record's table and id; the code page is a thin shell around ONE new shared component, `RecordDecisionsPanel`, which lists that record's open Decide items and opens the shared DecisionWizard (`embedded`) on them, with the Claim step from task 019 where the item has one. Decisions record through the existing commit route; the form refreshes when the dialog closes. Add the command to the `sprk_servicerequest` form first; any other form can add the same command later.</prompt>
+  <prompt>Build a reusable "Record Decisions" dialog so a user decides a record's open Decide-lane items without leaving the model-driven form (owner, 2026-11-30). A thin ribbon command calls `Xrm.Navigation.navigateTo` on a new code page with the record's table and id; the code page is a thin shell around ONE new shared component, `RecordDecisionsPanel`, which lists that record's open Decide items and opens the shared DecisionWizard (`embedded`) on them, with Claim offered from the server-described plan prerequisite (task 025) where the item has one. Decisions record through the existing commit route; the form refreshes when the dialog closes. Add the command to the `sprk_servicerequest` form first; any other form can add the same command later.</prompt>
   <role>SPAARKE platform developer. Expert in React 19 code pages, Fluent UI v9, @spaarke/ui-components and Dataverse ribbon customizations. Follows ADRs strictly; treats the DecisionWizard and Worklist as ontology-r1's components and the modal standard as the theme/record-modal session's.</role>
-  <goal>On a service request form, "Decisions" opens a centered dialog titled "Record Decisions" listing the request's open decision items; for an intake approval item the user can Claim, then Approve (optional note) or Reject (required reason) in the same wizard the Console uses, and the form refreshes on close. Nothing in the dialog is specific to service requests except the Claim seam wiring; the same command on another table works unchanged.</goal>
+  <goal>On a service request form, "Decisions" opens a centered dialog titled "Record Decisions" listing the request's open decision items; for an intake approval item the user can Claim, then Approve (optional note) or Reject (required reason) in the same wizard the Console uses, and the form refreshes on close. Nothing in the dialog or its code page is specific to service requests: Claim comes from server data (task 025); the same command on another table works unchanged.</goal>
 
   <context>
     <background>Owner decisions 2026-11-30 (`notes/decisions.md`): decide on the record, not in the Console; a dialog over the form, not a side pane; reusable for record-level decisions on any record; we build, ontology-r1 reviews. The first 018 build put the decision flow in the ribbon script (ADR-006 conflict) and is reverted. Modal guidance from the "Theme and record-modal review" session (spaarke-mda-darkmode-theme-r3), 2026-11-30, binding here: (1) thin ribbon `navigateTo({pageType:"webresource", ...}, {target:2, position:1, ...})` hosting a code page is the right family; inside the page NO SprkModal / WizardShell envelope and no full-page navigateTo with a SprkModal: the platform frame is the modal, so render content directly, one header, one close; the light platform title bar in dark mode is an accepted known limit (their D1), the body follows the theme. (2) Size from the shared preset `OOB_MODAL_SIZES.wizard` (60% × 70%), centered; if list + wizard is cramped step up to `OOB_MODAL_SIZES.createForm` (70% × 80%), never the 85% record size; pass `title: "Record Decisions"` so the frame title is the only header. (3) DecisionWizard `embedded`, no `defaultMaximized`. (4) Bootstrap with `useWizardPageBootstrap` (theme from the stored choice only; do not pass `theme=` in `data`, do not read the OS or navbar); `thinScrollbarStyle` on scroll areas; `WizardStepHeader` for step titles ONLY if it is on master when this runs (it is on their branch today); keep the page a thin shell around one shared component so their later in-app host (`InAppWizardHost`, phase 6) can mount the same component without a rewrite. A browser cannot read `sprk_signal` (D-15): the record's items come from `GET /api/v1/signals/worklist` filtered to Decide rows whose `core.recordType`/`core.recordId` are this record; the item is built with the Worklist's `buildWizardItem` and the plan / commit go through the wizard's existing service.</background>
@@ -33,28 +33,29 @@
       <file role="canonical-reference">src/client/webresources/js/sprk_OpenDocumentQuickCreate.js (a thin navigateTo + refresh ribbon script)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/adapters/oobModalSizes.ts (OOB_MODAL_SIZES.wizard / createForm)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/useWizardPageBootstrap.ts and an existing code page that uses it (e.g. src/solutions/CreateTodoWizard/) for the page shell, auth and build</file>
-      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx (`embedded`, `onRecorded`, `onClose`) and the pre-decision seam task 019 added (read notes/019-console-intake-decide.md)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx (`embedded`, `onRecorded`, `onClose`) and the FOUND-step Claim rendered from the plan's `prerequisites` (task 025; read notes/025-server-described-claim.md)</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/Worklist/worklistService.ts and worklistWizardItem.ts (`buildWizardItem`): the one worklist read and the item builder</file>
-      <file role="canonical-reference">src/solutions/SpaarkeAi/src/services/intakeClaimService.ts (task 019's claim function; move it to the shared lib only if both hosts need it, as a host-supplied callback, never a route call inside a shared component)</file>
+      <file role="canonical-reference">The Worklist / DecisionWizard services' `claim(signalId)` (task 025): the only claim client; the code page builds the services, the panel never calls a route</file>
       <file role="canonical-reference">docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md (new code page build step: register the Navigator side pane per root CLAUDE.md §17)</file>
     </relevant-files>
     <dependencies>
       <dependency task="017" status="complete">Claim route, approve-intake / reject-intake.</dependency>
-      <dependency task="019" status="pending">The pre-decision Claim seam, the no-dismissal path and the claim client.</dependency>
+      <dependency task="019" status="complete">The no-dismissal path and the triage note (its client Claim seams are removed by 025).</dependency>
+      <dependency task="025" status="pending">Server-described Claim: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim`, services' `claim(signalId)`.</dependency>
     </dependencies>
   </context>
 
   <constraints>
     <constraint source="ADR-006">SCOPE = the ribbon script. Invocation only: navigateTo with `{ pageType: "webresource", webResourceName: "sprk_recorddecisions", data: "entity=&lt;logical name&gt;&amp;id=&lt;guid&gt;" }` and `{ target: 2, position: 1, width/height from OOB_MODAL_SIZES.wizard, title: "Record Decisions" }`, then refresh the form. No BFF call, no Xrm.WebApi, no business logic.</constraint>
     <constraint source="ADR-050 + modal session 2026-11-30">SCOPE = the code page. No SprkModal / WizardShell / Dialog envelope around the panel and no full-page navigateTo; the platform frame is the only modal and its title the only header. DecisionWizard is rendered `embedded`, never `defaultMaximized`. Size is a shared preset (wizard; createForm only if cramped, recorded in notes).</constraint>
-    <constraint source="ADR-012 + modal session">SCOPE = the panel. `RecordDecisionsPanel` is context-agnostic: it takes the record reference, the worklist reader, the item loader, the wizard service and an optional per-item pre-decision (Claim) provider through props; no Xrm, no route URL, no `fetch` inside it. The code page supplies them. The panel is exported from the main barrel only (not pcf-safe).</constraint>
-    <constraint source="owner 2026-11-30">SCOPE = reuse. Nothing in the panel or code page names `sprk_servicerequest` except the host's Claim wiring (applied when the item is an intake item, the same detection 019 uses). Another table's form needs only the ribbon button.</constraint>
-    <constraint source="ADR-002">SCOPE = the client. No Xrm.WebApi write to any record, Signal or Decision Record; claims go only through the claim route, decisions only through the commit route.</constraint>
+    <constraint source="ADR-012 + modal session">SCOPE = the panel. `RecordDecisionsPanel` is context-agnostic: it takes the record reference, the worklist reader, the item loader, and the wizard service through props (Claim comes from the plan data and the wizard service, no provider prop); no Xrm, no route URL, no `fetch` inside it. The code page supplies them. The panel is exported from the main barrel only (not pcf-safe).</constraint>
+    <constraint source="owner 2026-11-30">SCOPE = reuse. Nothing in the panel or code page names `sprk_servicerequest` or detects intake items; Claim is server-described (task 025). Another table's form needs only the ribbon button.</constraint>
+    <constraint source="ADR-002">SCOPE = the client. No Xrm.WebApi write to any record, Signal or Decision Record; claims go only through `POST /api/v1/signals/{signalId}/claim` (via the services), decisions only through the commit route.</constraint>
     <constraint source="ADR-021 + modal session">SCOPE = UI. Fluent v9, tokens only, `thinScrollbarStyle` on scroll areas, dark mode via `useWizardPageBootstrap` (no `theme=` in data, no OS/navbar read). States: loading, error (MessageBar + retry), "No open decisions on this record", list, wizard.</constraint>
     <constraint source="ADR-028">SCOPE = BFF calls. `@spaarke/auth` `authenticatedFetch` through the code page's bootstrap; HOST-ONLY BFF base URL (strip a trailing `/api`; never `/api/api`).</constraint>
     <constraint source="ADR-015">SCOPE = logging. Ids, status and reason codes only; never a reason, note or evidence text.</constraint>
     <constraint source="project CLAUDE.md §5">SCOPE = dev. Importing the ribbon, the web resources or the code page to dev needs the owner's OK first.</constraint>
-    <constraint source="tests/CLAUDE.md">SCOPE = tests. RTL tests beside the panel (KEEP path): filters to this record's open Decide items; empty state; opens the wizard on an item; Claim seam shown only when the provider returns one; onRecorded reloads the list; a read failure shows the error with retry. Must-not-fire: an item of another record never appears.</constraint>
+    <constraint source="tests/CLAUDE.md">SCOPE = tests. RTL tests beside the panel (KEEP path): filters to this record's open Decide items; empty state; opens the wizard on an item; Claim shown only when the plan carries a claim prerequisite; onRecorded reloads the list; a read failure shows the error with retry. Must-not-fire: an item of another record never appears.</constraint>
   </constraints>
 
   <knowledge>
@@ -92,9 +93,9 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Load the knowledge files, task 019's notes and seam, and the reference code page; check whether `WizardStepHeader` is on master; run `/conflict-check`; declare RIGOR FULL, tier sonnet, effort high.</step>
+    <step order="1">Load the knowledge files, task 019's and 025's notes, and the reference code page; check whether `WizardStepHeader` is on master; run `/conflict-check`; declare RIGOR FULL, tier sonnet, effort high.</step>
     <step order="2">Write `RecordDecisionsPanel` and its tests (context-agnostic props; list → embedded wizard → back to list; onRecorded reloads).</step>
-    <step order="3">Write the `RecordDecisions` code page: parse `entity`/`id` from `data`, bootstrap, supply the worklist reader, item loader, wizard service and the intake Claim provider (019's detection and claim client), render the panel directly.</step>
+    <step order="3">Write the `RecordDecisions` code page: parse `entity`/`id` from `data`, bootstrap, supply the worklist reader, item loader and wizard service (with 025's `claim`), render the panel directly.</step>
     <step order="4">Write `sprk_recorddecisions_launcher.js` (invocation only) and add the "Decisions" button to the `sprk_ServiceRequest` RibbonDiff with the ribbon-edit skill; add both web resources to the SpaarkeMaster solution; follow the new-code-page build steps (Navigator side pane registration per §17, deploy script entry for task 029).</step>
     <step order="5">Build and test: shared lib tests, the code page build, client-lint.</step>
     <step order="6">Send the review requests through the main session (do not message other sessions yourself): ontology-r1 (the panel and its use of the wizard) and the theme/record-modal session (the modal family, size, envelope, theming).</step>
@@ -105,7 +106,7 @@
 
   <escalation>
     <trigger>If the record's items cannot be found from the worklist route (core record type and id missing, or the route cannot return a record's items in reasonable time), STOP and escalate rather than adding a BFF route or reading `sprk_signal` in the browser.</trigger>
-    <trigger>If the embedded DecisionWizard or 019's seam cannot be used without changing an existing shared default or test, STOP and escalate (ontology-r1's component).</trigger>
+    <trigger>If the embedded DecisionWizard or 025's server-described Claim cannot be used without changing an existing shared default or test, STOP and escalate (ontology-r1's component).</trigger>
     <trigger>If the dialog needs an envelope, a size outside the shared presets, or anything the modal guidance above rules out, STOP and escalate to the owner and the theme/record-modal session.</trigger>
     <trigger>Before importing anything to dev, STOP and get the owner's explicit OK.</trigger>
   </escalation>
@@ -121,7 +122,7 @@
       <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_servicerequest&amp;id={awaiting-request-id}</url>
       <steps>
         <step>Click Decisions: a centered dialog "Record Decisions" at the wizard preset opens, with one header and one close.</step>
-        <step>Open the intake approval item; Claim; Approve with a note. Verify the calls go to the claim route and `/api/v1/signals/{id}/decision` (no `/api/api`), one decision POST.</step>
+        <step>Open the intake approval item; Claim; Approve with a note. Verify the calls go to `/api/v1/signals/{id}/claim` and `/api/v1/signals/{id}/decision` (no `/api/api`), one decision POST.</step>
         <step>Close the dialog; the form refreshes and the stage has moved on. Check the browser console for errors.</step>
       </steps>
       <expected>Decided in place; no console errors.</expected>
@@ -158,13 +159,13 @@
     <criterion testable="true">The ribbon script only calls navigateTo (webresource `sprk_recorddecisions`, data with entity and id, target 2, position 1, the wizard preset size, title "Record Decisions") and refreshes the form; it makes no BFF or Xrm.WebApi call.</criterion>
     <criterion testable="true">The code page renders the panel with no modal envelope; the DecisionWizard is `embedded`; the theme comes from `useWizardPageBootstrap`.</criterion>
     <criterion testable="true">The panel lists only this record's open Decide items; negative: an item whose core record is another record never appears; empty state when there are none.</criterion>
-    <criterion testable="true">For an intake approval item the wizard offers Claim (019's seam), then Approve / Reject, recorded once through the commit route; the list reloads after a recorded decision.</criterion>
-    <criterion testable="true">Negative: nothing in the panel or code page is specific to `sprk_servicerequest` except the host's Claim provider; with no provider, no Claim renders.</criterion>
+    <criterion testable="true">For an intake approval item the wizard offers Claim (from the plan's claim prerequisite, task 025), then Approve / Reject, recorded once through the commit route; the list reloads after a recorded decision.</criterion>
+    <criterion testable="true">Negative: nothing in the panel or code page is specific to `sprk_servicerequest` or to intake; with no claim prerequisite in the plan, no Claim renders.</criterion>
     <criterion testable="true">Negative: no client code writes through Xrm.WebApi, and nothing logs a reason, note or evidence text.</criterion>
     <criterion testable="true">Shared-lib tests, the code page build and client-lint pass; ontology-r1 and the theme/record-modal session have reviewed; the ui-tests pass on dev after the owner's OK.</criterion>
   </acceptance-criteria>
 
-  <notes>Rewritten 2026-11-30 (third version). History: the first plan called `/api/intake/runs/{runId}/decision` (superseded by 017); the second ran the decision flow inside the ribbon script (built as `11616b7725`, reverted: ADR-006, plus an unthemed `window.prompt`). Owner: "if it is on a record where it is more efficient to decide in the same context without navigating to Console then better to have a focused decision; this should also be designed to be used as way for users to work on record-level decisions so they do not have to navigate away"; surface: "use the Dialog over the form BUT coordinate with 'theme and record-modal review' session"; build: "We build, ontology reviews". Runs after 019 (shares the shared-lib folder and uses 019's seam). Deploy is bundled in task 029 (code-page-deploy, ribbon import).</notes>
+  <notes>Rewritten 2026-11-30 (third version). History: the first plan called `/api/intake/runs/{runId}/decision` (superseded by 017); the second ran the decision flow inside the ribbon script (built as `11616b7725`, reverted: ADR-006, plus an unthemed `window.prompt`). Owner: "if it is on a record where it is more efficient to decide in the same context without navigating to Console then better to have a focused decision; this should also be designed to be used as way for users to work on record-level decisions so they do not have to navigate away"; surface: "use the Dialog over the form BUT coordinate with 'theme and record-modal review' session"; build: "We build, ontology reviews". Runs after 025 (2026-11-30: Claim became server-described, so this task wires no claim of its own). Deploy is bundled in task 029 (code-page-deploy, ribbon import).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
