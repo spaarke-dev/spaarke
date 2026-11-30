@@ -2353,6 +2353,18 @@ public sealed partial class RecordContainerResolver
 
         /// <summary>The entities with known links — for the pin test.</summary>
         internal static IEnumerable<string> KnownChildEntities => ByEntity.Keys;
+
+        /// <summary>
+        /// #3396 (report-only; UAC-r2 conditions 1-3): every table whose row the walk reads WITH the polymorphic pair, as
+        /// read-only data projected from the <see cref="ByEntity"/> entries themselves on each read (no second table).
+        /// </summary>
+        internal static System.Collections.Immutable.ImmutableArray<RegardingPairTable> WalkedRegardingPairTables =>
+        [
+            .. ByEntity
+                .Where(e => e.Value.HasPolymorphicRegarding)
+                .OrderBy(e => e.Key, StringComparer.Ordinal)
+                .Select(e => new RegardingPairTable(e.Key, e.Value)),
+        ];
     }
 
     /// <summary>
