@@ -225,7 +225,8 @@ public static class VisualizationEndpoints
     };
 
     /// <summary>
-    /// Upload a file and index it as temporary content for similarity comparison.
+    /// Upload a file to compare it with the tenant's documents. Its embedding is held for the caller for one hour (GitHub #3405);
+    /// nothing is written to the search index. The route and method names are kept for compatibility.
     /// </summary>
     /// <remarks>
     /// <c>internal</c> rather than <c>private</c> so the task-059 tenant boundary is asserted against
@@ -242,8 +243,8 @@ public static class VisualizationEndpoints
         // The same forcing function as GetRelatedDocuments, on a route that returns no rows of its own.
         //
         // That is deliberate, and it is the reason the check is here rather than only where rows are
-        // served. This route is the ENTRY to the similarity surface: it indexes the caller's file into
-        // the tenant's search partition and hands back a documentId whose only purpose is to be passed to
+        // served. This route is the ENTRY to the similarity surface: it holds an embedding of the caller's
+        // file and hands back an upload id whose only purpose is to be passed to
         // GET /related/{documentId}. If its filter is ever detached, the route that leaks is the other
         // one — and it would still look gated. Refusing here keeps the pair's obligation single: both
         // routes assert the same signal, so neither can be un-gated in isolation without going silent.
@@ -365,8 +366,8 @@ public static class VisualizationEndpoints
         }
 
         logger.LogInformation(
-            "[VISUALIZATION] Processing file upload for similarity: FileName={FileName}, Size={SizeBytes}, TenantId={TenantId}",
-            fileName, file.Length, effectiveTenantId);
+            "[VISUALIZATION] Processing file upload for similarity: Extension={Extension}, Size={SizeBytes}, TenantId={TenantId}",
+            extension, file.Length, effectiveTenantId);
 
         try
         {
@@ -391,7 +392,8 @@ public static class VisualizationEndpoints
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "[VISUALIZATION] Failed to process file upload: FileName={FileName}", fileName);
+            logger.LogError(ex, "[VISUALIZATION] Failed to process file upload: Extension={Extension}, TraceId={TraceId}",
+                extension, httpContext.TraceIdentifier);
 
             return Results.Problem(
                 title: "Processing Failed",

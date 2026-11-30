@@ -122,7 +122,10 @@ public sealed class Issue3405_FindSimilarUploadTests
     public async Task Related_ForTheUploadersOwnUpload_ReturnsSimilarDocumentsTheyMayRead()
     {
         var service = CreateService();
-        var uploadId = await UploadAsync(service);
+
+        // Upload through the real route as the signed-in user, so the identity the upload is held under is the one the route
+        // resolves, and the lookup below is the one the related-documents route makes for the same user.
+        var uploadId = await UploadThroughRouteAsync(service, Uploader);
         _deployment.Setup(d => d.GetSearchClientAsync(Tenant, It.IsAny<CancellationToken>())).ReturnsAsync(CreateSearchClient());
 
         var httpContext = CallerContext(Uploader);
@@ -138,8 +141,10 @@ public sealed class Issue3405_FindSimilarUploadTests
             [uploadId.ToString(), ReadableDocument.ToString()],
             "the upload is the source, and the one similar document the caller may read is served; the other is withheld");
         graph.Metadata.TotalResults.Should().Be(1);
-        graph.Nodes.Single(n => n.Id == uploadId.ToString()).Data.IsOrphanFile.Should().BeTrue(
+        var uploadNode = graph.Nodes.Single(n => n.Id == uploadId.ToString());
+        uploadNode.Data.IsOrphanFile.Should().BeTrue(
             "the upload has no Dataverse record, so the viewer must not offer to preview or open one");
+        uploadNode.Data.ModifiedOn.Year.Should().Be(2026, "the upload's own row shows when it was uploaded, not a blank date");
 
         _access.Verify(
             a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.Is<IReadOnlyList<Guid>>(ids => ids.Contains(UnreadableDocument)),
@@ -182,7 +187,49 @@ public sealed class Issue3405_FindSimilarUploadTests
             Times.Exactly(4));
     }
 
+    // ── a cache fault does not take stored documents down ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Related_WhenTheUploadLookupFaults_StillTakesTheStoredDocumentCheck()
+    {
+        var service = new Mock<IVisualizationService>();
+        service
+            .Setup(s => s.IsUploadHeldForAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("cache unavailable"));
+        _access
+            .Setup(a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ClaimsPrincipal _, IReadOnlyList<Guid> ids, HttpContext _, CancellationToken _) => AuthorizationResult.Authorized(ids));
+
+        var httpContext = CallerContext(Uploader);
+        var gate = await RunFilterAsync(service.Object, httpContext, ReadableDocument);
+
+        gate.NextCalled.Should().BeTrue("a stored document the caller may read is still served when the upload lookup fails");
+        (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)!.UploadId.Should().BeNull();
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private static async Task<Guid> UploadThroughRouteAsync(IVisualizationService service, string objectId)
+    {
+        var httpContext = CallerContext(objectId);
+        httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] = new VisualizationAuthorization
+        {
+            RequiresPerRowDocumentAuthorization = true,
+            Subject = VisualizationAuthorizationSubject.UploadedContent,
+        };
+        httpContext.Request.ContentType = "multipart/form-data; boundary=----test";
+        httpContext.Request.Form = new FormCollection(
+            new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(),
+            new FormFileCollection
+            {
+                new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("text")), 0, 4, "file", "agreement.pdf") { Headers = new HeaderDictionary() },
+            });
+
+        var result = await VisualizationEndpoints.IndexTemporaryContent(httpContext, service, NullLogger<Program>.Instance, CancellationToken.None);
+        var upload = result.Should().BeOfType<Ok<ContentUploadResult>>().Subject.Value!;
+        upload.Success.Should().BeTrue(upload.ErrorMessage);
+        return Guid.Parse(upload.DocumentId);
+    }
 
     private static DefaultHttpContext CallerContext(string objectId)
     {

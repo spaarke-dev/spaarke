@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Services.Ai.Visualization;
 /// An uploaded file's embedding, held for comparison (GitHub #3405). It is stored in the tenant cache under a key made of the
 /// uploader's Entra object id and the upload id, so only the uploader can reach it.
 /// </summary>
-internal sealed record UploadedContentEntry(string FileName, string? FileType, float[] Vector);
+internal sealed record UploadedContentEntry(string FileName, string? FileType, float[] Vector, DateTimeOffset UploadedAt);
 
 /// <summary>
 /// Provides document relationship visualization using Azure AI Search vector similarity.
@@ -263,9 +263,10 @@ public class VisualizationService : IVisualizationService
 
             if (!extractionResult.Success || string.IsNullOrWhiteSpace(extractionResult.Text))
             {
+                // The file name and the extractor's message can carry the upload's content, so neither is logged.
                 _logger.LogWarning(
-                    "[VISUALIZATION] Text extraction failed: FileName={FileName}, Error={Error}",
-                    fileName, extractionResult.ErrorMessage);
+                    "[VISUALIZATION] Text extraction failed: UploadId={UploadId}, Extension={Extension}",
+                    uploadId, Path.GetExtension(fileName)?.ToLowerInvariant());
 
                 return new ContentUploadResult
                 {
@@ -290,7 +291,8 @@ public class VisualizationService : IVisualizationService
             // Step 3: Hold the embedding for the comparison, tied to the tenant and the uploader. Nothing is written to the search
             // index: an index entry here was never readable by GET /related and was never removed (GitHub #3405).
             var extension = Path.GetExtension(fileName)?.TrimStart('.').ToLowerInvariant();
-            var entry = new UploadedContentEntry(fileName, string.IsNullOrEmpty(extension) ? null : extension, embedding.ToArray());
+            var entry = new UploadedContentEntry(
+                fileName, string.IsNullOrEmpty(extension) ? null : extension, embedding.ToArray(), DateTimeOffset.UtcNow);
 
             await _cache.SetAsync(
                 tenantId, UploadedContentResource, UploadKey(ownerUserId, uploadId), UploadedContentCacheVersion, entry,
@@ -356,6 +358,8 @@ public class VisualizationService : IVisualizationService
             FileType = entry.FileType,
             DocumentType = entry.FileType is null ? "Uploaded file" : $"Uploaded {entry.FileType.ToUpperInvariant()}",
             TenantId = options.TenantId,
+            CreatedAt = entry.UploadedAt,
+            UpdatedAt = entry.UploadedAt,
         };
 
         // An upload has no Dataverse record, so it has no matter, project, invoice or email to relate by: similarity is the only

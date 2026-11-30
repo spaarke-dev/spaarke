@@ -41,8 +41,8 @@ public static class VisualizationAuthorizationFilterExtensions
     /// <para>
     /// <b>Why this route needed one at all (word-add-in-r1 task 032, finding F-b).</b>
     /// <c>POST /api/ai/visualization/related-from-content</c> carried NO authorization filter — only the
-    /// group's <c>RequireAuthorization()</c>, which answers "are you anyone?". It writes an embedding of
-    /// the caller's file into the tenant's AI Search partition and mints a temporary documentId intended
+    /// group's <c>RequireAuthorization()</c>, which answers "are you anyone?". It holds an embedding of
+    /// the caller's file (in the tenant cache, for the caller only, since GitHub #3405) and mints an upload id
     /// to be fed to <c>GET /related/{documentId}</c>, so it is the ENTRY to the similarity surface whose
     /// exit leaked rows. Its absence also kept the whole file out of the
     /// <c>RouteAuthorizationGuardTests</c> census: a file cannot be classified <c>RouteLevelGate</c>
@@ -248,10 +248,7 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
             // uploads. Every other id (another user's upload, an expired one, one never issued, or a stored document) takes the
             // same document check below and gets the same answer. The rows the comparison returns are still authorized one by one
             // by the handler.
-            var tenantId = TenantResolution.ResolveTenantId(user);
-            if (_visualizationService is not null
-                && !string.IsNullOrWhiteSpace(tenantId)
-                && await _visualizationService.IsUploadHeldForAsync(documentId, tenantId, userId, httpContext.RequestAborted))
+            if (await IsCallersHeldUploadAsync(user, documentId, userId, httpContext.RequestAborted))
             {
                 PublishRowObligation(httpContext, uploadId: documentId);
                 return await next(context);
@@ -301,6 +298,35 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
                 title: "Internal Server Error",
                 detail: "Authorization check failed",
                 type: "https://tools.ietf.org/html/rfc7231#section-6.6.1");
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="id"/> is an upload the caller made and it is still held (GitHub #3405).
+    /// </summary>
+    /// <remarks>
+    /// A cache fault answers false: the id then takes the stored-document check, so a stored document is still served (as it was
+    /// before uploads were recognised here) and an upload is refused like any id the caller cannot read. Failing the whole
+    /// request instead would take every stored-document lookup down with the cache.
+    /// </remarks>
+    private async Task<bool> IsCallersHeldUploadAsync(ClaimsPrincipal user, Guid id, string userId, CancellationToken cancellationToken)
+    {
+        var tenantId = TenantResolution.ResolveTenantId(user);
+        if (_visualizationService is null || string.IsNullOrWhiteSpace(tenantId))
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _visualizationService.IsUploadHeldForAsync(id, tenantId, userId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(
+                "[VISUALIZATION-AUTH] Upload lookup failed ({ExceptionType}); treating the id as a stored document.",
+                ex.GetType().Name);
+            return false;
         }
     }
 
