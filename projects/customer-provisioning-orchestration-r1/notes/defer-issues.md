@@ -998,6 +998,47 @@ and Read on `sprk_workoffice` at Global (reference data), in the role XML; confi
 
 ---
 
+### ISS-053 — Set-CustomerOwnerTeams stops after turning on cross-unit ownership, because Dataverse adds its own companion settings
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-30 |
+| **Source** | ACME owner-team setup, 2026-11-30: the first `-Apply` turned on `EnableOwnershipAcrossBusinessUnits` and then failed closed |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3399 |
+
+**Description**
+
+Step 1 of `scripts/Set-CustomerOwnerTeams.ps1 -Apply` writes `EnableOwnershipAcrossBusinessUnits = true` into
+`organization.orgdborgsettings` and then checks that nothing else changed. On ACME, Dataverse itself added two settings
+in the same write: `OwnershipAcrossBusinessUnitNotInitialized = true` and `RecomputeOwnershipAcrossBusinessUnits = false`.
+The guard treated them as an unexpected change and stopped with "an owner must look at it", so every new stamp stops
+at this step on its first run. A second run skips the already-set setting and completes (ACME: VERIFY PASS).
+
+dev (spaarkedev1) has `RecomputeOwnershipAcrossBusinessUnits = false` and no `OwnershipAcrossBusinessUnitNotInitialized`,
+so ACME's "not initialized" flag is still true after the run. Microsoft does not document that flag. What it affects
+(likely the first cross-unit role assignment, such as Billing Rule Reader for a billing admin in a child unit) is not
+yet known.
+
+**Entry-points**
+
+- `scripts/Set-CustomerOwnerTeams.ps1:1105` (the "changed beyond" guard)
+- Read the flags: `organizations?$select=orgdborgsettings` on the stamp; compare with spaarkedev1
+
+**Suggested fix**
+
+Let the guard accept exactly these two companion keys with these values (and report them), keeping the fail-closed check
+for anything else; add must-fire and must-not-fire cases to the script's Pester tests. Separately, find out whether
+`OwnershipAcrossBusinessUnitNotInitialized = true` needs the admin-center feature toggle (Settings > Product > Features >
+Record ownership across business units > Save) before the first cross-unit role assignment.
+
+**Estimated effort**: a few hours
+**Blockers**: none
+**Related**: unified-access-control-r2 (owner of the script); ISS-050 #3379; #2300 (policies reach customer environments only by hand)
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
