@@ -8,7 +8,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Tier / effort |
 |----|-------|-------|--------|--------------|----------|---------------|
-| 001 | Capture Event wizard palette in both hosts (FR-01) | 0 Evidence and spikes | 🔄 [wip] | none | Group A | sonnet / high |
+| 001 | Capture Event wizard palette in both hosts (FR-01) | 0 Evidence and spikes | ✅ [done] | none | Group A | sonnet / high |
 | 002 | Export the dev ApplicationRibbon into source (FR-02) | 0 Evidence and spikes | ✅ [done] | none | Group A | sonnet / high |
 | 003 | Spike A: form-level wizard host on Matter (FR-03) | 0 Evidence and spikes | 🔲 [open] | none | main (owner go) | opus / high |
 | 004 | Spike B: template-location ribbon on one table (FR-04) | 0 Evidence and spikes | 🔲 [open] | 002 | main (owner go) | sonnet / high |
@@ -38,7 +38,7 @@
 | 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | 🔲 [open] | 060, 030, 033 | serial | opus / high |
 | 062 | ADR-006 revision 2.3: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | 🔲 [open] | 003 | main (owner decision) | sonnet / high |
-| 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🔲 [open] | 001 | Group D | sonnet / high |
+| 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🚫 [cancelled] | 001 | Group D | sonnet / high |
 | 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | 🔲 [open] | 060–064 | main (owner go) | sonnet / high |
 | 090 | Project wrap-up | Wrap-up | 🔲 [open] | all | serial | sonnet / high |
 
@@ -56,7 +56,7 @@ Concurrency cap: 6 agents per wave.
 - **After 004**: 040, then 041 (main, owner go).
 - **After 023**: 050, then 051 (main, `.claude/`).
 - **Deploy**: 045 (main, owner go), then 046.
-- **Phase 6, only if spike A passes**: Group D (060, 064); then 061 with 062 (main, same PR); 063 (owner decision); then 065 (owner go). Goal-eligible: NO (deploy, ADR amendment, owner decisions).
+- **Phase 6, only if spike A passes**: Group D (060; 064 cancelled by 001); then 061 with 062 (main, same PR); 063 (owner decision); then 065 (owner go). Goal-eligible: NO (deploy, ADR amendment, owner decisions).
 - **Last**: 090.
 
 ## Parallel Execution Groups
@@ -68,7 +68,7 @@ Tasks in the same group can run simultaneously once prerequisites are met.
 | A | 001, 002, 010, 011, 012, 013 | none | Notes / ribbon export / step headers / bootstrap + DataGridPageShell + useTheme / scroller styles / colour sites. No overlap | ✅ Yes |
 | B | 020, 033, 052 | 011 (020 only) | themeStorage + ThemeToggle + ThemeMenu.js / VisualHost / r2 docs | ✅ Yes |
 | C | 021, 030, 031, 032 | 020, 011, 012, 013 | useTheme + App.tsx + LegalWorkspace / DocumentUploadWizard + wizard_commands.js / SpeDocumentViewer + EventCommands + todo_hide_tabnav / usePcfTheme + pcf-safe + 8 PCFs | ✅ Yes |
-| D | 060, 064 | 003 pass, 001 | Host PCF / wizard code-page package.json | ✅ Yes |
+| D | 060 (064 cancelled) | 003 pass | Host PCF / wizard code-page package.json | ✅ Yes |
 
 **How to execute a group:** confirm every prerequisite is complete. Invoke the Agent tool with one task-execute sub-agent per task, all in ONE message, using model = the task's `<model-tier>`. Wait for all of them to finish before starting the next group. Verify the build between waves (project-pipeline Step 5).
 

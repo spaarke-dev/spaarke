@@ -4,7 +4,7 @@
     <title>Pin one Fluent v9 version for wizard pages (only if 001 shows drift)</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md); runs only if notes/spikes/event-wizard-palette.md (001) records version drift</gate>
-    <status>not-started</status>
+    <status>cancelled</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes the bundled Fluent version of up to 10 wizard code pages (dependency change with cross-consumer build impact)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -113,7 +113,7 @@
     <criterion testable="true">After task 065 deploys, the Event wizard's two computed values are equal in both hosts (verified in task 065's note).</criterion>
   </acceptance-criteria>
 
-  <notes>Group D with task 060: no common files (060 touches the shared library and a PCF, this task only wizard code-page package files).</notes>
+  <notes>Cancelled 2026-11-30: task 001 (notes/spikes/event-wizard-palette.md) found the Event wizard palette EQUAL in both hosts; the version drift (9.73.4 vs 9.73.8, same tokens package) changes no value. "FR-22 in scope: no". Group D with task 060: no common files (060 touches the shared library and a PCF, this task only wizard code-page package files).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

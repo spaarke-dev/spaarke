@@ -4,7 +4,7 @@
     <title>Capture Event wizard palette in both hosts</title>
     <phase>0 Evidence and spikes</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new evidence file (notes/spikes/event-wizard-palette.md); no code change; read-only dev access</rigor-reason>
     <model-tier>sonnet</model-tier>
