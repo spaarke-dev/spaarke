@@ -11,7 +11,12 @@
       Per-environment loop (sequential):
         Phase 2: BFF API deployment (calls Deploy-BffApi.ps1)
         Phase 2b: Ontology configuration — applies, then verifies, the worklist grid configuration
-                 (calls Apply-WorklistGridConfiguration.ps1; ontology task 164, D-185). It must land
+                 (calls Apply-WorklistGridConfiguration.ps1; ontology task 164, D-185) and then the
+                 external record Documents grid configuration (calls
+                 Apply-ExternalRecordDocumentsGridConfiguration.ps1; D-28 / #2963: without its row every
+                 external record's Documents section shows a load error and no Upload). Each is applied,
+                 then verified with -Verify -RequireRow; the Documents step runs only after the worklist
+                 step succeeded. The worklist step must land
                  after the BFF and BEFORE Phase 3: the SpaarkeMaster import carries the role change
                  that removes policy Read. It does not run if Phase 2 failed (the old BFF cannot read the
                  new configuration); a skipped Phase 2 (-SkipPhase BffApi) is an explicit operator
@@ -66,7 +71,7 @@
 
 .PARAMETER SkipPhase
     Array of phase names to skip. Valid values: Build, BffApi, OntologyConfig, Solutions, WebResources, Validation.
-    OntologyConfig is Phase 2b (the worklist grid configuration); skipping it does NOT block Phase 3, so it may run
+    OntologyConfig is Phase 2b (the worklist and external record Documents grid configurations); skipping it does NOT block Phase 3, so it may run
     without the configuration in place (D-185). A FAILED BFF or a failed Phase 2b blocks Phase 3 regardless.
 
 .PARAMETER SkipBuild
@@ -189,42 +194,63 @@ function Test-PhaseSkipped {
     return ($SkipPhase -contains $PhaseName)
 }
 
-# Phase 2b (ontology task 164, D-185): apply, then verify, the worklist grid configuration row for one environment.
-# Returns $true when both succeed, $false otherwise (a non-zero exit or an exception from either call). Under -WhatIf only the
-# apply runs, in -WhatIf mode, and the verify is skipped (nothing was written to verify). The sign-in is the operator's own
-# `az` session, as in Phase 3 (NFR-11); no service principal and no client secret.
-function Invoke-OntologyConfigPhase {
+# Phase 2b: apply, then verify, ONE grid configuration row for one environment (the worklist row, ontology task 164, D-185;
+# and the external record Documents row, D-28 / #2963). Both scripts take the same parameters (-DataverseUrl, -WhatIf, -Verify,
+# -RequireRow) and the same exit-code contract. Returns $true when both calls succeed, $false otherwise (a non-zero exit or an
+# exception from either call). Under -WhatIf only the apply runs, in -WhatIf mode, and the verify is skipped (nothing was
+# written to verify). The sign-in is the operator's own `az` session, as in Phase 3 (NFR-11); no service principal and no client
+# secret. $Label names the row in the log ("Worklist", "External record documents").
+function Invoke-GridConfigApplyVerify {
     param(
         [Parameter(Mandatory)][string]$ApplyScript,
         [Parameter(Mandatory)][string]$DataverseUrl,
+        [Parameter(Mandatory)][string]$Label,
         [bool]$WhatIfMode
     )
+    $scriptName = Split-Path -Leaf $ApplyScript
     if (-not (Test-Path -LiteralPath $ApplyScript)) {
-        Write-Fail "Worklist configuration script not found: $ApplyScript"
+        Write-Fail "$Label configuration script not found: $ApplyScript"
         return $false
     }
     try {
         $global:LASTEXITCODE = 0   # a stale code from an earlier native call must not decide this phase
-        Write-Step "Apply the worklist grid configuration$(if ($WhatIfMode) { ' (-WhatIf)' })"
+        Write-Step "Apply the $Label grid configuration$(if ($WhatIfMode) { ' (-WhatIf)' })"
         & $ApplyScript -DataverseUrl $DataverseUrl -WhatIf:$WhatIfMode | Out-Host
         if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-            throw "Apply-WorklistGridConfiguration.ps1 exited with code $LASTEXITCODE"
+            throw "$scriptName exited with code $LASTEXITCODE"
         }
         if (-not $WhatIfMode) {
-            Write-Step "Verify the worklist grid configuration row (-Verify -RequireRow)"
+            Write-Step "Verify the $Label grid configuration row (-Verify -RequireRow)"
             $global:LASTEXITCODE = 0
             & $ApplyScript -DataverseUrl $DataverseUrl -Verify -RequireRow | Out-Host
             if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-                throw "Apply-WorklistGridConfiguration.ps1 -Verify -RequireRow exited with code $LASTEXITCODE"
+                throw "$scriptName -Verify -RequireRow exited with code $LASTEXITCODE"
             }
         }
         return $true
     } catch {
-        Write-Fail "Worklist grid configuration failed: $_"
+        Write-Fail "$Label grid configuration failed: $_"
         return $false
     }
 }
 
+# Phase 2b for one environment: the worklist row (ontology task 164, D-185), then, when -DocumentsApplyScript is given, the
+# external record Documents row (D-28 / #2963: the external SPA's record Documents list reads it; absent, every record's
+# Documents section shows a load error and no Upload). The Documents step runs only after the worklist step succeeded, and
+# the phase is $true only when both succeeded; any failure blocks Phase 3 through the gate.
+function Invoke-OntologyConfigPhase {
+    param(
+        [Parameter(Mandatory)][string]$ApplyScript,
+        [Parameter(Mandatory)][string]$DataverseUrl,
+        [bool]$WhatIfMode,
+        [string]$DocumentsApplyScript
+    )
+    $ok = [bool](Invoke-GridConfigApplyVerify -ApplyScript $ApplyScript -DataverseUrl $DataverseUrl -Label 'Worklist' -WhatIfMode $WhatIfMode)
+    if ($ok -and $DocumentsApplyScript) {
+        $ok = [bool](Invoke-GridConfigApplyVerify -ApplyScript $DocumentsApplyScript -DataverseUrl $DataverseUrl -Label 'External record documents' -WhatIfMode $WhatIfMode)
+    }
+    return $ok
+}
 # Pure gate for Phase 2b / Phase 3 of ONE environment (ontology task 164, D-185). The loop decides from this result alone.
 #   RunConfig     - Phase 2b runs: the BFF did not fail and the operator did not skip the phase.
 #   Phase3Allowed - the SpaarkeMaster import may run: never after a failed BFF (the old BFF cannot read the new configuration),
@@ -690,8 +716,9 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
         Write-Phase "Phase 2b" "Ontology configuration → $($env.DataverseUrl)"
         $phaseStart = Get-Date
         $applyScript = Join-Path $ScriptDir 'Apply-WorklistGridConfiguration.ps1'
+        $documentsApplyScript = Join-Path $ScriptDir 'Apply-ExternalRecordDocumentsGridConfiguration.ps1'
         $configRan = $true
-        $configOk = [bool](Invoke-OntologyConfigPhase -ApplyScript $applyScript -DataverseUrl $env.DataverseUrl -WhatIfMode $WhatIfPreference)
+        $configOk = [bool](Invoke-OntologyConfigPhase -ApplyScript $applyScript -DocumentsApplyScript $documentsApplyScript -DataverseUrl $env.DataverseUrl -WhatIfMode $WhatIfPreference)
         if ($configOk) {
             Write-Ok "Ontology configuration phase done in $(Get-ElapsedString $phaseStart)"
         } else {
