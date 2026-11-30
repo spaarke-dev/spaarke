@@ -82,13 +82,33 @@ public class WorkItemOrderAndMembershipTests
     {
         var offenders = Directory
             .EnumerateFiles(Path.Combine(RepoRoot(), "src", "server"), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") &&
-                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => IsProductSource(Path.GetRelativePath(RepoRoot(), f)))
             .Where(f => CodeOnly(File.ReadAllText(f)).Contains("sprk_rankscore", StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetRelativePath(RepoRoot(), f))
             .ToArray();
 
         offenders.Should().BeEmpty("D-42 as amended: nothing writes sprk_rankscore; the order is computed in SignalReadService on every read");
+    }
+
+    /// <summary>
+    /// Product code under <c>src/server</c>: not build output, and not a test project. A test project under <c>src/server</c> may name
+    /// the column to prove it is REJECTED, as the provisioning control plane's worklist drift test does (ISS-050); that is not a
+    /// stored rank score.
+    /// </summary>
+    internal static bool IsProductSource(string relativePath) =>
+        !relativePath.Split('/', '\\').Any(segment =>
+            segment is "obj" or "bin" or "Tests" || segment.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase));
+
+    [Theory]
+    [InlineData("src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/WorklistGridConfigurationTests.cs", false)]
+    [InlineData("src/server/api/Sprk.Bff.Api/obj/Debug/Generated.cs", false)]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs", true)]
+    [InlineData("src/server/services/Sprk.Provisioning.ControlPlane/Handlers/WorklistGridConfiguration.cs", true)]
+    public void TheRankScoreGuard_ScansProductCode_AndSkipsTestProjectsAndBuildOutput(string relativePath, bool scanned)
+    {
+        // Must-fire / must-not-fire controls for the file selection: product code stays in scope, a test project that names the
+        // column to prove it is rejected does not.
+        IsProductSource(relativePath).Should().Be(scanned);
     }
 
     [Fact]
