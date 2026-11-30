@@ -23,6 +23,7 @@
   - (a) Extend `useTheme` with optional `{ webApi, userId }`, so sync runs wherever the toggle hook runs. No new hook.
   - (b) A thin `useThemeDataverseSync` hook over the two existing functions.
   - Main-session recommendation: **(a)**. It adds no new surface. The Console and LegalWorkspace already use `useTheme` or `resolveCodePageTheme`.
+  - **Owner decision (2026-11-29): (a), extend `useTheme`.** No `useThemeDataverseSync` hook.
 
 ### 3. `usePcfTheme(context)` (PCF theme state with listener and cleanup)
 - **Searched**: `usePcfTheme`, `useThemeListener`, `ThemeService.ts`/`ThemeProvider.ts`, `setupThemeListener`, `resolveThemeWithUserPreference`, and CAPABILITY-INDEX row 26.
@@ -88,7 +89,7 @@
 
 ## Plan-level duplication check
 - The design adds no new package, service, endpoint or Dataverse column.
-- It does add three shared items: one component (`WizardStepHeader`), one PCF hook (`usePcfTheme`) and possibly one sync hook (capability 2, an owner question).
+- It does add two shared items: one component (`WizardStepHeader`) and one PCF hook (`usePcfTheme`). Theme sync extends `useTheme` (owner, 2026-11-29).
 - Everything else extends an existing seam: `applyMdaTheme`, `InAppWizardHost`/`wizardLaunchers`, `ThemeToggle`, `DataGridPageShell`, the ribbon script family and the guard tests.
 - The phase 6 host is the item most likely to sprawl. The spec restricts it to mounting the existing `InAppWizardHost` (FR-19).
 

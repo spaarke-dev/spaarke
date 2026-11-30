@@ -160,6 +160,7 @@ R3 does five things:
       - with `light` or none, every surface renders light, whatever the navbar colour or URL.
 
 11. **FR-11: Dataverse sync where users are** (F6, r2 FR-12–14).
+    - **Where it lives** (owner, 2026-11-29): `useTheme` gains optional `{ webApi, userId }`. With them it runs the sync below; without them it behaves exactly as today. No new hook.
     - **On load:**
       - the Console and standalone LegalWorkspace read the user's `sprk_userpreference` theme row;
       - the newer of the Dataverse value and the local value wins, compared by `modifiedon` against a local change stamp;
@@ -262,7 +263,7 @@ R3 does five things:
     - `.claude/constraints/theme-consistency.md` is the single rule statement: Light/Dark only, the FR-10 resolution rule, the D3 placement rule.
     - The two pattern files point to it, with their contradictions removed.
     - ADR-021's theme table shows the stock Fluent themes.
-    - The ADR-006 amendment merges with FR-20's code (Path B).
+    - The ADR-006 amendment merges with FR-20's code (Path B). It covers both ADR Tensions rows: the form-level wizard host, and the named theme-menu allowance for `sprk_ThemeMenu.js`.
     - `docs/architecture/ui-dialog-shell-architecture.md` gets two changes:
       - it marks the URL flag as undocumented and unsupported;
       - it replaces its "every main entity needs the Theme menu ribbon" prose with the FR-18 procedure.
@@ -354,7 +355,7 @@ There is no BFF work and no background work, so no placement justification is ne
 |---|---|---|---|
 | `WizardStepHeader` (UIC `components/Wizard/`) | None found (searched `WizardStepHeader`, `StepHeader`, `stepTitle/subtitle` in `components/Wizard`); 24 hand-copied header pairs | No: `WizardShell` step config would change every `renderContent` signature | Five wizards show "TitleSubtitle" on one line (#3358), and the next step file copies the broken variant |
 | `usePcfTheme(context)` (UIC `pcf-safe`) | `themeStorage.ts:263,383` primitives; per-PCF `ThemeService` wrappers; inline in `MatterHeaderHost.tsx:79-99` | Yes: composed of the existing primitives, no new logic | 8 PCFs keep a stale theme after a change in another tab |
-| Theme sync hook (`useThemeDataverseSync`, or an extension of `useTheme`) | `themeStorage.ts:510,544`; `hooks/useTheme.ts:38` | **Owner question** (Unresolved 2): extend `useTheme` (recommended) or a thin new hook | Cross-device sync stays dead in the Console (r2 FR-13/14 unmet) |
+| Theme sync (extension of `useTheme`, not a new hook) | `themeStorage.ts:510,544`; `hooks/useTheme.ts:38` | **Yes** (owner, 2026-11-29): `useTheme` gains optional `{ webApi, userId }` and calls the existing `syncThemeFromDataverse`/`persistThemeToDataverse`. Modify-only; no new export | Cross-device sync stays dead in the Console (r2 FR-13/14 unmet) |
 | Single theme ribbon definition + script | `Set-CreatePrivilegeRibbon.ps1`, `Merge-AccessRibbon.ps1`, `Export-ThemeRibbon.ps1`; replaces 11 per-entity copies and one unsourced global action | Yes: copies the existing script shape. It is a new definition, but it removes 12 | Every table added since March, and every future table, lacks the Theme switch |
 | Form-level wizard host (phase 6) | `InAppWizardHost.tsx:177`, `wizardLaunchers.ts` (Console only); `SprkModal` in PCFs via `pcf-safe` | Yes: mounts the existing host. If RecordHeader/MatterHeader can carry it, there is no new control | Record-launched wizards keep a light platform frame and stay inconsistent with the Console (D1) |
 
@@ -365,7 +366,7 @@ Everything else modifies existing surface: `applyMdaTheme`, `ThemeToggle`, `Data
 | ADR | Rule challenged | Conflict | Path | Rationale |
 |---|---|---|---|---|
 | ADR-006 | "MUST keep ribbon/command bar scripts minimal (invocation only — call `navigateTo`, nothing else)"; "MUST use Code Page for all new standalone dialogs, wizards"; "MUST NOT embed complex dialog UI inline in a PCF when it should be a standalone Code Page"; "MUST use PCF only for form-embedded controls requiring bound properties" | FR-20 has the ribbon scripts hand the launch to a form-level PCF host. That host renders the shared wizards in `SprkModal`. This is the only route to a themed, single-header record launch, because the `navigateTo` frame cannot be themed. ADR-050's launch rule already names "PCFs with the component in their bundle" as in-app callers, so the two ADRs disagree | **B — amendment** (owner chose 2026-11-29) | The conflict is general, not specific to this project: any record-launched Spaarke modal meets it. The amendment allows exactly one pattern: a form-level host that mounts the shared `InAppWizardHost`, with ribbon scripts calling it and falling back to `navigateTo`. The code pages stay for the fallback and other hosts. Drafted after spike A passes; merges with FR-20's code. Alternatives rejected: A (the tension is not specific to r3); C (keeps the light frame the owner asked to avoid) |
-| ADR-006 | "MUST NOT add business logic to ribbon scripts" | `sprk_ThemeMenu.js` already persists the theme to Dataverse and redirects the shell (r2). FR-11/FR-12 keep that behaviour, corrected, as a parity-tested copy, because a plain web resource cannot import the shared module | **B — proposed**: fold into the same ADR-006 amendment as an explicit allowance for the theme menu (Unresolved 3) | Moving the logic out would need a built bundle for one ribbon script. The owner confirms at amendment review |
+| ADR-006 | "MUST NOT add business logic to ribbon scripts" | `sprk_ThemeMenu.js` already persists the theme to Dataverse and redirects the shell (r2). FR-11/FR-12 keep that behaviour, corrected, as a parity-tested copy, because a plain web resource cannot import the shared module | **B — amendment** (owner chose 2026-11-29): folded into the same ADR-006 amendment as an explicit, named allowance for the theme menu only | Moving the logic out would need a built bundle for one ribbon script. The allowance covers the preference save and the shell reload in `sprk_ThemeMenu.js`, nothing else; other ribbon scripts stay invocation-only |
 
 All other listed ADRs apply without exception.
 
@@ -410,6 +411,8 @@ All other listed ADRs apply without exception.
 | Phase 6 scope | Spike only, or spike and rollout? | Spike and rollout in r3 | FR-20 covers the listed create wizards if spike A passes |
 | Home-grid "New" | Behaviour with no form host? | Decide after the spike | FR-21; Unresolved 1 |
 | Defaults | Accept the six default assumptions? | Accept all | Listed under Assumptions |
+| Reuse: theme sync | Extend `useTheme` or add `useThemeDataverseSync`? | Extend `useTheme` | FR-11; §11 row is modify-only; `notes/reuse-scan.md` capability 2 |
+| ADR-006 theme menu | Fold the `sprk_ThemeMenu.js` save-and-reload allowance into the same ADR-006 amendment? | Yes | ADR Tensions row 2 is Path B; FR-23 amendment text covers both rows |
 
 ## Assumptions
 
@@ -425,8 +428,8 @@ All other listed ADRs apply without exception.
 ## Unresolved Questions
 
 - [ ] **Home-grid "New" launches (no form host)**: keep `navigateTo`, open full page (`target: 1`), or a grid-level host? Owner decides after spike A. Blocks: FR-21.
-- [ ] **Reuse: theme sync hook**: extend `useTheme` with optional `{ webApi, userId }` (recommended), or add a thin `useThemeDataverseSync` hook? Blocks: FR-11 design (task-create).
-- [ ] **ADR-006 and `sprk_ThemeMenu.js`**: fold the theme-menu allowance into the same ADR-006 amendment (proposed)? Blocks: FR-23 amendment text, not the code.
+- [x] ~~Reuse: theme sync hook~~: resolved 2026-11-29, extend `useTheme` (Owner Clarifications).
+- [x] ~~ADR-006 and `sprk_ThemeMenu.js`~~: resolved 2026-11-29, folded into the same amendment (Owner Clarifications).
 - [ ] **Host choice**: a dedicated wizard-host PCF, or RecordHeader/MatterHeader? Spike A decides from bundle size and form coverage. Blocks: FR-20.
 
 ---
