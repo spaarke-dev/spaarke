@@ -3084,7 +3084,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | In progress: only the dev rows are left. Seed set fixed and merged (dacfce0d3b, in master via #3369 at 673a698312). ACME: playbook deleted by provisioning-r1 with the owner's OK (2026-11-29; read-back 404 for the playbook and its node, shared actions and skill kept). Future stamps: the dev L2 (API + worker) was redeployed from d9df7b56e6 (contains 673a698312), all checks passed, so new stamps no longer get PB-013. Dev rows (playbook 1e657651…, 1 node, 2 action links) wait for the owner's typed choice: delete or deactivate |
+| **Status** | Done 2026-11-30 (#3368 closed). Seed set fixed and merged (dacfce0d3b, in master via #3369 at 673a698312). ACME: playbook deleted by provisioning-r1 with the owner's OK (2026-11-29; read-back 404 for the playbook and its node). New stamps: the dev L2 (API + worker) was redeployed from d9df7b56e6 (contains 673a698312), all checks passed. Dev: owner "delete if not needed"; a reference check found nothing else using it (no analysis, binding or other 1:N row), so playbook 1e657651… was deleted 2026-11-30 01:06:33Z (HTTP 204), node bb62553e removed by cascade (read-back 404 for both), uac-r2 notified before and after. Shared actions Extract Entities and Calculate Values and skill Invoice Processing kept |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |

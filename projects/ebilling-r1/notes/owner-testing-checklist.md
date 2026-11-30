@@ -170,7 +170,7 @@ Merged into the work branch 2026-11-22 (18b02cbdcf). Nothing visible changes; th
 - [ ] Submit an invoice from the Create Invoice wizard: it is read and coded as before (In Review, lines filled).
 - [ ] In Invoice Review, **Confirm** an invoice document from the review queue: it still creates the invoice through the submission (as 050a).
 - [ ] The BFF starts with no warnings about `Finance:InvoiceExtractionPlaybookId` or `Finance:ExtractionDeploymentName` (both keys are gone).
-- Owner choice, no test: the old **FinanceExtraction** (PB-013) playbook rows in dev Dataverse are now unused. Leave them, or tell me to deactivate them (a live change).
+- DONE 2026-11-30 (no test needed): the old **FinanceExtraction** (PB-013) playbook was removed from dev, ACME and the package new customer environments get (DEF-075 #3368).
 
 ## Q. A firm submits through the external portal (task 053): PASSED 2026-11-24 (053 closed)
 This closes task 053. After it, task 079 has no open dependency. The dev BFF and the external portal both run master (the portal was deployed 2026-11-23).
