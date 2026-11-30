@@ -24,15 +24,16 @@
                        ribbondiffs, unmanaged: infrastructure/dataverse/ribbon/Test-RibbonExportCurrent.ps1). REFUSE when
                        the table carries any customization that is not in the checked-in diff with the same content (ids
                        and kinds only are printed). Merge it into the checked-in RibbonDiff.xml first.
-                   (c) reports whether the Decisions button is in the EFFECTIVE form ribbon now (RetrieveEntityRibbon,
-                       read-only).
+                   (c) reports whether the EFFECTIVE form ribbon (RetrieveEntityRibbon, read-only) holds the button, its
+                       command AND its enable rule on every one of several calls. Servers can disagree after an import, and a
+                       button without its command does not render.
                    (d) packs the solution into a temp file to prove it packs, then deletes it.
       -Apply     The same checks, then pac solution pack + pac solution import --environment <url> (not published
                  tenant-wide), then a scoped PublishXml of exactly this solution's components
                  (scripts/lib/Publish-SolutionComponents.ps1), then the -Verify check with a bounded retry (the effective
                  ribbon lags the publish; Set-AccessRibbon.ps1 measured up to about 75 s on spaarkedev1).
-      -Verify    Read-only. Exit 0 when the Decisions button IS in the effective form ribbon of sprk_servicerequest, exit 1
-                 otherwise.
+      -Verify    Read-only. Exit 0 when the button, its command and its enable rule are in the effective form ribbon of
+                 sprk_servicerequest on every sampled call, exit 1 otherwise.
     Exit codes: 0 ok / nothing to do, 1 verify failed, 2 refused (checks (a) or (b)).
 
     ORDER. OPERATOR-RUN ONLY (the main session). Run it AFTER the sprk_recorddecisions page and the
@@ -75,14 +76,33 @@ function Get-EffectiveRibbon {
     try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose(); $zip.Dispose() }
 }
 
-function Test-ButtonPresent([xml]$Ribbon) { [bool]$Ribbon.SelectSingleNode("//Button[@Id='$ButtonId']") }
+# The button renders only with its command (a button whose command is not defined is dropped, not even listed as hidden in the
+# Command Checker) and the command's enable rule. So "present" means all three ids.
+$CommandId = 'sprk.RecordDecisions.Form.Command'
+$EnableRuleId = 'sprk.RecordDecisions.Form.Saved.EnableRule'
+function Test-RibbonComplete([xml]$Ribbon) {
+    [bool]$Ribbon.SelectSingleNode("//Button[@Id='$ButtonId']") -and
+    [bool]$Ribbon.SelectSingleNode("//CommandDefinition[@Id='$CommandId']") -and
+    [bool]$Ribbon.SelectSingleNode("//EnableRule[@Id='$EnableRuleId']")
+}
+
+# Dataverse answers from several servers, and after an import their ribbon caches can disagree: on spaarkedev1 (2026-11-30) four
+# calls in six returned the button WITHOUT its command and rule, the app's form showed no button, and a single-call check passed.
+# So one call proves nothing: the ribbon counts as complete only when every one of $Samples calls is complete.
+$Samples = 8
+function Test-RibbonCompleteEverywhere {
+    $complete = 0
+    for ($i = 0; $i -lt $Samples; $i++) { if (Test-RibbonComplete (Get-EffectiveRibbon)) { $complete++ } }
+    Write-Host "    effective ribbon complete (button + command + enable rule) on $complete of $Samples calls"
+    $complete -eq $Samples
+}
 
 $mode = if ($Verify) { 'VERIFY (read-only)' } elseif ($Apply) { 'APPLY' } else { 'DRY RUN (no writes)' }
 Write-Host "Deploy-RecordDecisionsRibbon (task 018)  env: $BaseUrl  mode: $mode"
 
 if ($Verify) {
-    if (Test-ButtonPresent (Get-EffectiveRibbon)) { Write-Host 'VERIFY PASS: the Decisions button is in the effective form ribbon of sprk_servicerequest.' -ForegroundColor Green; exit 0 }
-    Write-Host 'VERIFY FAIL: the Decisions button is not in the effective ribbon. Run again in a few minutes if an import just ran.' -ForegroundColor Red
+    if (Test-RibbonCompleteEverywhere) { Write-Host 'VERIFY PASS: the Decisions button, its command and its enable rule are in the effective form ribbon of sprk_servicerequest on every call.' -ForegroundColor Green; exit 0 }
+    Write-Host 'VERIFY FAIL: the effective ribbon is missing the button, its command or its rule on at least one call. Run again in a few minutes if an import just ran; if it persists, re-run -Apply.' -ForegroundColor Red
     exit 1
 }
 
@@ -115,9 +135,9 @@ if ($stale.Count -gt 0) {
 Write-Host '(b) every stored unmanaged customization is in the checked-in diff with the same content.' -ForegroundColor Green
 
 # (c) Effective ribbon now (read-only).
-$present = Test-ButtonPresent (Get-EffectiveRibbon)
-if ($present) { Write-Host '(c) the Decisions button is already in the effective form ribbon.' -ForegroundColor Green }
-else { Write-Host '(c) the Decisions button is NOT in the effective form ribbon yet.' -ForegroundColor Yellow }
+$present = Test-RibbonCompleteEverywhere
+if ($present) { Write-Host '(c) the Decisions button, its command and its rule are already in the effective form ribbon on every call.' -ForegroundColor Green }
+else { Write-Host '(c) the effective form ribbon is NOT complete on every call (button, command or rule missing); -Apply imports again.' -ForegroundColor Yellow }
 
 # Information only (read-only): an entity publish also publishes pending views, forms and charts of the table. Invoke-ScopedSolutionImport
 # stops on them under -Apply (D-103); naming them here lets the operator clear them first.
@@ -155,7 +175,7 @@ finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
 
 foreach ($delay in @(0, 15, 30, 45, 60, 30)) {
     if ($delay -gt 0) { Write-Host "The effective ribbon can lag the publish; re-checking in $delay s."; Start-Sleep -Seconds $delay }
-    if (Test-ButtonPresent (Get-EffectiveRibbon)) { Write-Host 'APPLIED and VERIFIED: the Decisions button is in the effective form ribbon. Add the live-gate check (open a service request, click Decisions).' -ForegroundColor Green; exit 0 }
+    if (Test-RibbonCompleteEverywhere) { Write-Host 'APPLIED and VERIFIED: the Decisions button, its command and its rule are in the effective form ribbon on every call. Add the live-gate check (open a service request, click Decisions).' -ForegroundColor Green; exit 0 }
 }
-Write-Host 'APPLIED, but the Decisions button is still not in the effective ribbon after about 3 minutes. Run -Verify later; if it still fails, inspect the import.' -ForegroundColor Red
+Write-Host 'APPLIED, but the effective ribbon is still incomplete on at least one call after about 3 minutes. Run -Verify later; if it still fails, inspect the import.' -ForegroundColor Red
 exit 1

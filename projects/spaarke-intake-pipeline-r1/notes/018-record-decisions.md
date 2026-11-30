@@ -137,10 +137,19 @@ These did not fix it:
 
 The server metadata version stayed at the same value through all of the above. The earlier theory, that the client was stuck on an older metadata version, was wrong.
 
-Not yet tried:
-- a different browser or user session;
-- waiting longer (the server-side ribbon cache);
-- a fresh `-Apply` of the ribbon solution.
+The owner checked in their own browser: no button, so it is not this pane's cache.
+
+**Cause found: the server's ribbon caches disagree.** `RetrieveEntityRibbon`, called repeatedly, returns two ribbons:
+- on 2 of 6 calls (3 of 8 on a later run): the button, its command and its enable rule;
+- on the rest: the button **without** its command and its rule.
+
+A button whose command is not defined is dropped, and is not even listed as hidden, which matches the Command Checker.
+
+The stored rows are clean: one ribbondiff, one ribboncommand and one ribbonrule, all unmanaged and active. So some Dataverse servers still hold a command and rule cache from before the import, and Publish All did not refresh it.
+
+**Script defect, fixed:** `-Verify`, check (c) and `-Apply`'s post-import check tested only that the button exists, on one call. They passed on a lucky call, and `-Apply` would even have refused a re-import as "already present". They now require the button, the command AND the rule on every one of 8 calls. Must-fire on dev: `-Verify` FAIL at 3/8, exit 1. Dry run clean. Must-not-fire on dev is owed after the cache settles.
+
+**Next (owner's choice):** re-run `-Apply`, which rewrites the command and rule rows so every server reloads them; or wait for the caches to expire.
 
 The launcher itself works when called directly (table below).
 
