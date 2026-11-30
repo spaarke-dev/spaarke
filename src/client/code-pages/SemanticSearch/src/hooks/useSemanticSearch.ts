@@ -142,6 +142,64 @@ function buildSearchIndexNameFragment(searchIndexName: string | null | undefined
 }
 
 /**
+ * How many pages in a row may come back with nothing new before the hook stops and waits for the user. A page can
+ * be empty while more results exist (every document on it was one the user cannot open, or one already shown), and
+ * an empty page shows no list end to scroll to, so the hook fetches on by itself, but not without limit (#3422).
+ */
+const MAX_EMPTY_PAGES_IN_A_ROW = 3;
+
+/** One or more pages fetched from a starting offset until something new arrives. */
+interface FetchedPages {
+  added: DocumentSearchResult[];
+  totalResults: number;
+  nextOffset: number | null;
+  searchDurationMs: number;
+}
+
+/**
+ * Fetch from `offset`, following the server's `nextOffset`, until at least one result not already in `loadedIds`
+ * arrives, there is nothing more, or {@link MAX_EMPTY_PAGES_IN_A_ROW} pages in a row added nothing. A document seen
+ * again (a query-text search returns one row per matching passage) is shown once.
+ */
+async function fetchNewResults(
+  requestBody: DocumentSearchRequest,
+  offset: number,
+  loadedIds: ReadonlySet<string>,
+  signal: AbortSignal
+): Promise<FetchedPages> {
+  const seen = new Set(loadedIds);
+  let next: number | null = offset;
+  let totalResults = 0;
+  let searchDurationMs = 0;
+
+  for (let page = 0; page < MAX_EMPTY_PAGES_IN_A_ROW && next !== null && !signal.aborted; page++) {
+    const response: DocumentSearchResponse = await searchDocuments({
+      ...requestBody,
+      options: { ...requestBody.options, offset: next },
+    } as DocumentSearchRequest);
+
+    const added: DocumentSearchResult[] = [];
+    for (const r of response.results) {
+      if (r.documentId) {
+        if (seen.has(r.documentId)) continue;
+        seen.add(r.documentId);
+      }
+      added.push(r);
+    }
+
+    totalResults = response.metadata.totalResults;
+    searchDurationMs += response.metadata.searchDurationMs;
+    next = response.metadata.nextOffset ?? null;
+
+    if (added.length > 0) {
+      return { added, totalResults, nextOffset: next, searchDurationMs };
+    }
+  }
+
+  return { added: [], totalResults, nextOffset: next, searchDurationMs };
+}
+
+/**
  * Extract a user-friendly error message from an API error or generic Error.
  */
 function extractErrorMessage(err: unknown): string {
@@ -199,6 +257,8 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
   const [searchState, setSearchState] = useState<SearchState>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchTime, setSearchTime] = useState<number | null>(null);
+  // #3318 / #3422: where the next page starts, as the server reported it. Null means nothing more to load.
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
 
   // --- Refs (stable across renders, used by loadMore) ---
   const currentQueryRef = useRef('');
@@ -219,7 +279,9 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // --- Derived ---
-  const hasMore = totalCount > results.length && results.length < MAX_RESULTS;
+  // #3318: the server says whether more results exist. The old test (total > loaded) never held, because the total
+  // is the count on the returned page.
+  const hasMore = nextOffset !== null && results.length < MAX_RESULTS;
 
   /**
    * Execute a new document search, clearing previous results.
@@ -253,6 +315,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       // Reset state for new search
       setResults([]);
       setTotalCount(0);
+      setNextOffset(null);
       setErrorMessage(null);
       setSearchTime(null);
       setSearchState('loading');
@@ -361,14 +424,15 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         ...buildSearchIndexNameFragment(effectiveSearchIndexName),
       } as DocumentSearchRequest;
 
-      searchDocuments(requestBody)
-        .then((response: DocumentSearchResponse) => {
+      fetchNewResults(requestBody, 0, new Set(), controller.signal)
+        .then((fetched: FetchedPages) => {
           // If this request was cancelled, discard the result
           if (controller.signal.aborted) return;
 
-          setResults(response.results);
-          setTotalCount(response.metadata.totalResults);
-          setSearchTime(response.metadata.searchDurationMs);
+          setResults(fetched.added);
+          setTotalCount(Math.max(fetched.added.length, fetched.totalResults));
+          setNextOffset(fetched.nextOffset);
+          setSearchTime(fetched.searchDurationMs);
           setSearchState('success');
         })
         .catch((err: unknown) => {
@@ -389,6 +453,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
    * results to fetch.
    */
   const loadMore = useCallback((): void => {
+    // hasMore implies a next offset (TypeScript narrows nextOffset to a number through it).
     if (searchState !== 'success' || !hasMore) return;
 
     const filters = currentFiltersRef.current;
@@ -401,8 +466,10 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
     setSearchState('loadingMore');
 
-    // Capture current length for offset (stable at call time)
-    const currentLength = results.length;
+    // #3422: continue where the server said the last page stopped. A page can be filled from further down the index
+    // than its own size, so the number of results already shown is not the next offset.
+    const offset = nextOffset;
+    const loadedIds = new Set(results.map(r => r.documentId).filter((id): id is string => !!id));
 
     // FR-CP-04 — Reuse the same `searchIndexName` captured at search() time
     // so pagination stays bound to the same index. Phase G (2026-06-10) —
@@ -455,19 +522,24 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       filters: buildDocumentFilters(filters),
       options: {
         limit: PAGE_SIZE,
-        offset: currentLength,
+        offset,
         includeHighlights: true,
         hybridMode: filters.searchMode,
       },
       ...buildSearchIndexNameFragment(lmEffectiveSearchIndexName),
     } as DocumentSearchRequest;
 
-    searchDocuments(requestBody)
-      .then((response: DocumentSearchResponse) => {
+    fetchNewResults(requestBody, offset, loadedIds, controller.signal)
+      .then((fetched: FetchedPages) => {
         if (controller.signal.aborted) return;
 
-        setResults(prev => [...prev, ...response.results]);
-        setTotalCount(response.metadata.totalResults);
+        const loaded = results.length + fetched.added.length;
+
+        setResults(prev => [...prev, ...fetched.added]);
+        // The server's total is a count for the returned page on most paths; the count shown is what is loaded,
+        // unless the server reports a larger total for the whole result set.
+        setTotalCount(Math.max(loaded, fetched.totalResults));
+        setNextOffset(fetched.nextOffset);
         setSearchState('success');
       })
       .catch((err: unknown) => {
@@ -476,7 +548,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         setErrorMessage(extractErrorMessage(err));
         setSearchState('error');
       });
-  }, [searchState, hasMore, results.length]);
+  }, [searchState, hasMore, nextOffset, results]);
 
   /**
    * Reset all state back to idle defaults and cancel any in-flight request.
@@ -493,6 +565,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
     setResults([]);
     setTotalCount(0);
+    setNextOffset(null);
     setSearchState('idle');
     setErrorMessage(null);
     setSearchTime(null);

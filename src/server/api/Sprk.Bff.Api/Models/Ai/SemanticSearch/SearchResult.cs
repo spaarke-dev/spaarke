@@ -149,4 +149,12 @@ public sealed record SearchResult
     /// </summary>
     [JsonPropertyName("tldr")]
     public string? Tldr { get; init; }
+
+    /// <summary>
+    /// The index row (counted from the start of the result set, so it already includes the request's offset) where this
+    /// document first appeared. Server-only: the cross-record path uses it to say where the next page starts when it
+    /// stops part-way through a fetch (GitHub #3422). Never serialized.
+    /// </summary>
+    [JsonIgnore]
+    internal int? IndexPosition { get; init; }
 }

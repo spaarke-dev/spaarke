@@ -180,7 +180,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 limit,
                 offset,
                 includeHighlights,
-                matchAll);
+                matchAll,
+                hasQueryText);
 
             // Step 6: Execute search
             var searchText = !matchAll && hybridMode != HybridSearchMode.VectorOnly && !string.IsNullOrWhiteSpace(processedRequest.Query)
@@ -193,10 +194,15 @@ public sealed class SemanticSearchService : ISemanticSearchService
             searchStopwatch.Stop();
 
             // Step 7: Process results
-            var results = await ProcessSearchResultsAsync(
+            var (results, rowsRead) = await ProcessSearchResultsAsync(
                 searchResults,
                 includeHighlights,
+                offset,
                 cancellationToken);
+
+            // GitHub #3422: where the next page starts. The index returned every row asked for, so more may follow
+            // right after the last one read. A short read is the end of the results.
+            int? nextOffset = rowsRead >= limit ? NextOffsetWithinLimit(offset + rowsRead) : null;
 
             // The raw count from Azure AI Search is the number of CHUNKS matching the
             // filter (RAG-indexed docs are split into multiple chunks). After
@@ -237,6 +243,12 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 var beforeCount = results.Count;
                 results = results.Where(r => r.CombinedScore >= minScore).ToList();
                 totalResults = results.Count;
+
+                // Rows come back best score first, so once one falls below the threshold every later row does too.
+                if (results.Count < beforeCount)
+                {
+                    nextOffset = null;
+                }
                 _logger.LogDebug(
                     "Applied MinScore={MinScore} filter: {Before} → {After} results",
                     minScore, beforeCount, results.Count);
@@ -263,7 +275,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
                     EmbeddingDurationMs = embeddingStopwatch.ElapsedMilliseconds,
                     ExecutedMode = embeddingFailed ? HybridSearchMode.KeywordOnly : hybridMode,
                     AppliedFilters = appliedFilters,
-                    Warnings = warnings.Count > 0 ? warnings : null
+                    Warnings = warnings.Count > 0 ? warnings : null,
+                    NextOffset = nextOffset
                 }
             };
 
@@ -387,7 +400,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
         int limit,
         int offset,
         bool includeHighlights,
-        bool matchAll)
+        bool matchAll,
+        bool hasQueryText)
     {
         var searchOptions = new Azure.Search.Documents.SearchOptions
         {
@@ -396,6 +410,14 @@ public sealed class SemanticSearchService : ISemanticSearchService
             Skip = offset,
             IncludeTotalCount = true
         };
+
+        // GitHub #3422: with no query text every row scores the same, and the index does not promise to return equal
+        // scores in the same order every time. Paging needs the same order on every request, so sort by document id
+        // (one row per document on this path, #3306, so the order is total).
+        if (!hasQueryText)
+        {
+            searchOptions.OrderBy.Add("documentId asc");
+        }
 
         // Configure based on mode
         var useVector = hybridMode != HybridSearchMode.KeywordOnly && queryEmbedding.Length > 0;
@@ -452,17 +474,24 @@ public sealed class SemanticSearchService : ISemanticSearchService
     /// Processes search results into response format.
     /// Deduplicates by documentId, keeping only the highest-scoring chunk per document.
     /// Normalizes semantic reranker scores from 0-4 range to 0-1 range.
+    /// Also returns how many index rows were read, and records on each result the index row where its document first
+    /// appeared (<paramref name="offset"/> + row number), so a caller can say where the next page starts (GitHub #3422).
     /// </summary>
-    private async Task<IReadOnlyList<SearchResult>> ProcessSearchResultsAsync(
+    private async Task<(IReadOnlyList<SearchResult> Results, int RowsRead)> ProcessSearchResultsAsync(
         SearchResults<KnowledgeDocument> searchResults,
         bool includeHighlights,
+        int offset,
         CancellationToken cancellationToken)
     {
         // Dictionary to track best result per document (by documentId)
         var documentResults = new Dictionary<string, SearchResult>(StringComparer.OrdinalIgnoreCase);
+        var rowsRead = 0;
 
         await foreach (var result in searchResults.GetResultsAsync().WithCancellation(cancellationToken))
         {
+            var indexPosition = offset + rowsRead;
+            rowsRead++;
+
             if (result.Document == null) continue;
 
             var doc = result.Document;
@@ -487,7 +516,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 // Keep the higher scoring result
                 if (normalizedScore > existingResult.CombinedScore)
                 {
-                    documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null);
+                    documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null)
+                        with
+                    { IndexPosition = existingResult.IndexPosition };
                 }
                 // Optionally merge highlights from multiple chunks
                 else if (includeHighlights && existingResult.Highlights != null)
@@ -508,15 +539,26 @@ public sealed class SemanticSearchService : ISemanticSearchService
             else
             {
                 // First result for this document
-                documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null);
+                documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null)
+                    with
+                { IndexPosition = indexPosition };
             }
         }
 
-        // Return results sorted by score descending
-        return documentResults.Values
+        // Return results sorted by score descending; equal scores keep the index's order.
+        var ordered = documentResults.Values
             .OrderByDescending(r => r.CombinedScore)
+            .ThenBy(r => r.IndexPosition)
             .ToList();
+
+        return (ordered, rowsRead);
     }
+
+    /// <summary>
+    /// A next-page offset, or null when it is past the largest offset a request may send (GitHub #3422).
+    /// </summary>
+    internal static int? NextOffsetWithinLimit(int nextOffset) =>
+        nextOffset <= Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchOptions.MaxOffset ? nextOffset : null;
 
     /// <summary>
     /// Creates a SearchResult from a KnowledgeDocument.
@@ -763,6 +805,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
             {
                 TotalResults = sortedAll.Count,
                 ReturnedResults = pageResults.Count,
+                NextOffset = offset + pageResults.Count < sortedAll.Count
+                    ? NextOffsetWithinLimit(offset + pageResults.Count)
+                    : null,
                 SearchDurationMs = queryStopwatch.ElapsedMilliseconds,
                 EmbeddingDurationMs = 0,
                 ExecutedMode = "associatedOnly",

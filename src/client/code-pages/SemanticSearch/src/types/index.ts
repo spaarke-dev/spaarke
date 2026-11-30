@@ -215,6 +215,11 @@ export interface DocumentSearchMetadata {
   appliedFilters?: AppliedFilters;
   /** Any warnings generated during search execution. */
   warnings?: SearchWarning[];
+  /**
+   * Where the next page starts: send it as `options.offset`. Null or absent when there is nothing more.
+   * Not always offset + limit, so never page by counting results (#3422).
+   */
+  nextOffset?: number | null;
 }
 
 /**

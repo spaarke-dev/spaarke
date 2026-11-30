@@ -8,6 +8,9 @@ namespace Sprk.Bff.Api.Models.Ai.SemanticSearch;
 /// </summary>
 public sealed record SearchOptions
 {
+    /// <summary>Largest accepted <see cref="Offset"/>. A next page that would start beyond it is not offered.</summary>
+    public const int MaxOffset = 1000;
+
     /// <summary>
     /// Maximum number of results to return. Range: 1-50, default: 20.
     /// </summary>
@@ -16,9 +19,10 @@ public sealed record SearchOptions
     public int Limit { get; init; } = 20;
 
     /// <summary>
-    /// Number of results to skip for pagination. Range: 0-1000, default: 0.
+    /// Where to start in the index, for pagination. Range: 0-1000, default: 0. To continue a search, send the previous
+    /// response's <c>metadata.nextOffset</c>, not the number of results already shown.
     /// </summary>
-    [Range(0, 1000, ErrorMessage = "Offset must be between 0 and 1000")]
+    [Range(0, MaxOffset, ErrorMessage = "Offset must be between 0 and 1000")]
     [JsonPropertyName("offset")]
     public int Offset { get; init; } = 0;
 

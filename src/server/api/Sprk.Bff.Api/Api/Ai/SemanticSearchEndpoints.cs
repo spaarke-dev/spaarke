@@ -272,6 +272,9 @@ public static class SemanticSearchEndpoints
             {
                 TotalResults = Math.Max(0, response.Metadata.TotalResults - removed),
                 ReturnedResults = trim.Rows.Count,
+                // GitHub #3422: when the check could not run, no next page is offered, so a client never pages past
+                // rows it was not shown.
+                NextOffset = trim.Withheld ? null : response.Metadata.NextOffset,
             }
         };
     }
@@ -580,10 +583,16 @@ public static class SemanticSearchEndpoints
         var unresolvableParents = 0;
         var budgetExhausted = false;
 
-        foreach (var row in response.Results)
+        // GitHub #3422: the first row this page did not get to, if it stopped early. The next page starts there.
+        int? firstUnexamined = null;
+
+        for (var i = 0; i < response.Results.Count; i++)
         {
+            var row = response.Results[i];
+
             if (permitted.Count >= callerLimit)
             {
+                firstUnexamined = i;
                 break;
             }
 
@@ -603,9 +612,10 @@ public static class SemanticSearchEndpoints
             {
                 if (checksSpent >= MaxParentAuthorizationChecks)
                 {
-                    // Stop spending. Everything not yet evaluated stays unserved.
+                    // Stop spending. Everything not yet evaluated stays unserved on this page.
                     budgetExhausted = true;
                     examined--;
+                    firstUnexamined = i;
                     break;
                 }
 
@@ -686,9 +696,41 @@ public static class SemanticSearchEndpoints
                 // never sees. What the caller can actually reach is exactly what is returned.
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
-                Warnings = warnings.Count > 0 ? warnings : null
+                Warnings = warnings.Count > 0 ? warnings : null,
+                NextOffset = CrossRecordNextOffset(response, firstUnexamined)
             }
         };
+    }
+
+    /// <summary>
+    /// Where the next cross-record page starts in the index (GitHub #3422).
+    /// </summary>
+    /// <remarks>
+    /// This page was filled from a window of up to <see cref="CrossRecordOverFetchFactor"/> pages of index rows, so the
+    /// caller's <c>offset + limit</c> would land inside the window and repeat documents. If every fetched row was
+    /// examined, the next page starts after the window: the service's own next offset, which is null when the index had
+    /// no more. If the page stopped early, it starts at the earliest index row among the rows not examined, so no row is
+    /// skipped. A row with no recorded position stops paging rather than guessing.
+    /// </remarks>
+    private static int? CrossRecordNextOffset(SemanticSearchResponse response, int? firstUnexamined)
+    {
+        if (firstUnexamined is not { } first)
+        {
+            return response.Metadata.NextOffset;
+        }
+
+        int? earliest = null;
+        for (var i = first; i < response.Results.Count; i++)
+        {
+            if (response.Results[i].IndexPosition is not { } position)
+            {
+                return null;
+            }
+
+            earliest = earliest is { } e ? Math.Min(e, position) : position;
+        }
+
+        return earliest is { } next ? SemanticSearchService.NextOffsetWithinLimit(next) : null;
     }
 
     /// <summary>

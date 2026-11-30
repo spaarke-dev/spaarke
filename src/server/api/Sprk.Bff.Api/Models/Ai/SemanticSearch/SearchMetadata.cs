@@ -48,6 +48,14 @@ public sealed record SearchMetadata
     /// </summary>
     [JsonPropertyName("warnings")]
     public IReadOnlyList<SearchWarning>? Warnings { get; init; }
+
+    /// <summary>
+    /// Where the next page starts: send this value as <c>options.offset</c> to continue. Null when there is nothing more
+    /// to load. Not always <c>offset + limit</c>: a page can be filled from further down the index than its size, and
+    /// only this value says how far it went (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("nextOffset")]
+    public int? NextOffset { get; init; }
 }
 
 /// <summary>
