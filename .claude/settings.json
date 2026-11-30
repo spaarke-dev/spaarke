@@ -32,6 +32,16 @@
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-python3-stub.py\""
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*(navigate|preview_start)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-tenant-admin-browse.py\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [

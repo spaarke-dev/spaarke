@@ -1,7 +1,7 @@
 # Copilot registration rules
 
-> **Status: DRAFT, awaiting owner approval** (2026-11-23). Once approved, every project that puts a Spaarke artifact into a Microsoft 365 Copilot tenant follows these rules. Changes go through this project.
-> **Applies to:** connectors, plugin/app packages, declarative agents, Copilot Studio agents, Cowork skills, Teams Developer Portal OAuth registrations, and Entra apps made only for Copilot — in the dev tenant and in every customer tenant.
+> **Status: APPROVED by the owner 2026-11-30** ("yes for these registration rules … these are part of our dev process — don't go into customer environment"). R1–R8 including R1′; R7 kept. Every project that puts a Spaarke artifact into the **dev** Microsoft 365 Copilot tenant follows them. Changes go through this project.
+> **Applies to:** connectors, plugin/app packages, declarative agents, Copilot Studio agents, Cowork skills, Teams Developer Portal OAuth registrations, and Entra apps made only for Copilot — in the **dev tenant only**. They are a development-process rule, not a customer-provisioning rule (owner, 2026-11-30): `/provision-environment` and customer tenants are out of scope.
 
 ## R1. One tenant registration of the BFF MCP server
 
@@ -11,13 +11,13 @@ Each MCP URL (`/mcp/{area}`) is registered **once** per tenant: either as a fede
 - **Status: holds as written.** S-1 (2026-11-24) found no visible duplicate on the current build in Chat or Cowork, but T2 (2026-11-23) did see a double call. Duplicates can bite and add nothing, so the rule stays.
 - **Today in the dev tenant:** the single registration is the federated connector **"Spaarke MCP"** (inventory C1). The spike package (C2) breaks this rule until it is removed.
 - **Not an off switch:** the Chat Sources toggle does not stop tool calls (T6b). Turning a duplicate "off" there does not fix a double registration; removing it does.
-- **Proposed amendment R1′ (specialist-legal-agents-r1, 2026-11-23; NOT decided — owner):** "**One tenant-wide registration per URL** (federated connector or package connector). **Agent-private MCP actions on the same URL are allowed**, using the same OAuth registration (A1)." Reason: G8 (S-3) showed an Agent Builder agent cannot see the tenant connector C1 at all, so persona agents can only reach our tools through their own action. An agent's action is documented as private to that agent [D], and inside the agent C1 is not visible [O], so the model should see one copy inside the agent and none outside. The T2 double call came from two **tenant-wide** registrations both visible in plain Chat. **Evidence (G8-P2, 2026-11-24): passes in Chat.** An org-catalog agent with its own action on `/mcp/legal-operations` (A1 OAuth) made exactly one `tools/call` per turn and rendered the widget (App Insights). **Word and the leak check, 2026-11-24:**
+- **R1′ (proposed by specialist-legal-agents-r1 2026-11-23; APPROVED by the owner 2026-11-30):** "**One tenant-wide registration per URL** (federated connector or package connector). **Agent-private MCP actions on the same URL are allowed**, using the same OAuth registration (A1)." Reason: G8 (S-3) showed an Agent Builder agent cannot see the tenant connector C1 at all, so persona agents can only reach our tools through their own action. An agent's action is documented as private to that agent [D], and inside the agent C1 is not visible [O], so the model should see one copy inside the agent and none outside. The T2 double call came from two **tenant-wide** registrations both visible in plain Chat. **Evidence (G8-P2, 2026-11-24): passes in Chat.** An org-catalog agent with its own action on `/mcp/legal-operations` (A1 OAuth) made exactly one `tools/call` per turn and rendered the widget (App Insights). **Word and the leak check, 2026-11-24:**
 - Word passed: one call, and the widget rendered.
 - The leak check passed: plain Copilot made one call through the tenant connector "Spaarke MCP" (C1), via the `/spaarke-decisions` skill. The agent's action was not pulled in.
 - Teams counts as passed because it runs the same Copilot app as Chat; it was not opened separately.
 - Calls were matched to prompts by order, because the owner did not record times.
 
-**Ready for the owner's decision.**
+**Approved 2026-11-30 with R1–R8.**
 - **Packaging note (V1, 2026-11-24):** catalog updates of an existing app id do work, but an update that changes the action takes it offline for a while (missing at ~25 min, back at ~40 min). Test about 45 min after upload. The five failed `802fd9cc` versions were uploaded in quick succession and each tested within minutes, so most likely each upload restarted the delay (not proven; no evidence it stayed broken past ~40 min after the last update, specialist G8 README Run 4). Agreed with the specialist (2026-11-25, BR-3): production app ids stay stable and changes ship as version bumps, tested after the delay; a fresh id is only a way to speed up test turnaround. Whether a `?pkg=` query string on the action URL is acceptable is still open. Build rules: specialist `notes/agent-package-identity-and-distribution.md`.
 
 ## R2. Packages carry skills (and agents where needed), not a second connector
@@ -62,7 +62,7 @@ Every admin-center, Cowork-sharing, Copilot Studio, Teams Developer Portal and E
 
 Test artifacts are installed for **the owner and the test user only** ("Only you" or specific users), not "All users", unless the test needs it; the row says which. (C2 was installed for All users.)
 
-## R8 (proposed). Write tools are safe to repeat
+## R8. Write tools are safe to repeat
 
 A model can call a tool twice (a duplicate registration, a retry, or a skill that says "try again"). Every Spaarke MCP write tool checks before it creates, or takes a caller key, so a repeat cannot create a second record. The Spaarke MCP server already meets it: its only real write tool, `spaarke_complete_decision`, is app-only and replay-safe through `DecisionCommitService` (idempotency key, stored outcome returned on repeat; mcp-r1 FR-08 / NFR-06; deliberate "send again" = new intent, new key). R8 therefore binds **other** projects' write tools (for example the specialist agents' T2/T3 tools). Spike tools are exempt as throwaways.
 
@@ -80,6 +80,6 @@ Tests S-1 to S-4 are in `copilot-structure.md` §4.
 
 ## Open questions for the owner
 
-- **Q1.** Approve the rules? **Owner 2026-11-24: wait for G8-P2** (agents part of R2 and R1′), then decide all rules together. T10 (skills part of R2) passed 2026-11-24.
-- **Q2.** R7 is new (not in the original brief). Keep or drop?
-- **Q3.** Do these rules also bind customer tenants (provisioning, `/provision-environment`), or only the dev tenant for now?
+- **Q1. Resolved 2026-11-30:** approved, all rules together, after G8-P2, Word, the leak check and V1/V2 had passed.
+- **Q2. Resolved 2026-11-30:** R7 kept.
+- **Q3. Resolved 2026-11-30:** dev tenant only; they do not go into customer environments.
