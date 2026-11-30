@@ -735,6 +735,7 @@ Full evidence: [`iss-018-fetchxml-list-rendering-investigation.md`](iss-018-fetc
 | DI-189 | [#3432](https://github.com/spaarke-dev/spaarke/issues/3432) | Shared Dataverse reader (`DataverseWebApiService.cs:2419`) returns every JSON number as double; callers matching long/int read nothing (root of DI-185; invoice-family person check denies all). Owner: shared reader; invoice caller uac-r2 |
 | DI-190 | [#3446](https://github.com/spaarke-dev/spaarke/issues/3446) | Sent Items tag lookup (`EmailChannelSender.cs:782/792/797`) uses `$top=1` + `FirstOrDefault()`, so a second tagged row would be taken arbitrarily; guard `$top=2`, one id or none. Task 243 K1. Owner: ontology |
 | DI-191 | [#3447](https://github.com/spaarke-dev/spaarke/issues/3447) | Post-send tail on `CancellationToken.None` (`CommunicationService.cs:2738/3142`) has no overall cap; add an unlinked CTS with `CancelAfter` ~60-120 s. Task 243 K2. Owner: ontology |
+| DI-192 | [#3452](https://github.com/spaarke-dev/spaarke/issues/3452) | Dormant `DecisionCoreRecord.Name` (`DecisionActionExecutors.cs:74/1299/1502`) would write a record name into email with no Standard/secure test; no production code sets it. Guard: ArchTest that nothing in `src` assigns it. Owner: ontology |
 | 034 test gaps | [#1729](https://github.com/spaarke-dev/spaarke/issues/1729) | Dismissal-count tests do not pin the window cutoff or a walled-but-known caller (uac-r2 NIT-b/NIT-c on #1654) |
 
 **Closed as fixed (verified 2026-10-12):** DI-50 (none (fixed; PR-only)), DI-52 ([#1575](https://github.com/spaarke-dev/spaarke/issues/1575)), DI-56 (none (fixed; PR-only)), DI-53 ([#1584](https://github.com/spaarke-dev/spaarke/issues/1584)), ISS-011 ([#1420](https://github.com/spaarke-dev/spaarke/issues/1420)), ISS-012 ([#1421](https://github.com/spaarke-dev/spaarke/issues/1421)), ISS-003 ([#1050](https://github.com/spaarke-dev/spaarke/issues/1050)), ISS-005 ([#1112](https://github.com/spaarke-dev/spaarke/issues/1112)), ISS-006 ([#1113](https://github.com/spaarke-dev/spaarke/issues/1113)), ISS-013 ([#1402](https://github.com/spaarke-dev/spaarke/issues/1402)), ISS-017 ([#1447](https://github.com/spaarke-dev/spaarke/issues/1447)). ISS-010 (#1387) is fixed only on this branch and closes when #1111 reaches master.
@@ -945,6 +946,7 @@ Full evidence: [`iss-018-fetchxml-list-rendering-investigation.md`](iss-018-fetc
 | DI-189 | **Found 2026-11-30 by task 242's implementer.** Owner decision: fix the reader (true fix, needs a caller inventory) or a shared tolerant accessor; a guard either way. uac-r2 told about InvoiceFamilyLockedWrite the same day. |
 | DI-190 | **Found 2026-11-30 by uac-r2's access review of #3430 (PASS; K1).** No live case: the tag is a GUID per send. Fix and tests in the issue. |
 | DI-191 | **Found 2026-11-30 by uac-r2's access review of #3430 (PASS; K2).** Each step has only its own client timeout. Fix and tests in the issue. |
+| DI-192 | **Found 2026-11-30 by task 242's implementer; uac-r2 asked for a guard.** Known limit, not a fix now. Detail in the issue. |
 
 ### Closed by the owner, 2026-10-11 (no work needed)
 
