@@ -12,7 +12,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
-| **Active work** | (2026-11-30 ~21:55Z) **Dev BFF 78c2de884c LIVE 21:46Z (owner go HERE "Go BFF deploy 78c2de884c"); GATE running in background (sleep 1860, then gate41.log in scratchpad). On completion: read gate41.log, send GATE to the notice list + the Worklist-refresh session (pipe dbcf3a50…), then checkpoint.**
+| **Active work** | (2026-11-30 ~21:55Z) **Dev BFF 78c2de884c GATE PASS (22:26Z, notices sent: 287 req, 0 5xx, 0 exceptions; secure-child success=True; assigned-access flagsUnreadable=5 = #3391). Worklist refresh verified on DEV by its session. NEXT: #3441 candidate f4b5cfdc04 (master 227a632987 + spike 599f34d8cb [merge-tree=tip, pid 6a4d371e5f4a] + probe [1=1, 570cc08044cb]) in C:/wtdep42, then sprk_semanticsearch page from C:/wtpg42 (build sha256 6599d46d... = doc-twins build; contains INVALID_CURSOR/nextCursor). Waiting on owner exact-SHA go + page confirm HERE. PCF and old page: no 400 (page 2 never requested on scope=all; no dev form uses all/custom).**
 
 **Peer reviews:**
 - Intake 025: F4 fix 2f2190c5fb PASS; K1 guard present; clear for their PR.
