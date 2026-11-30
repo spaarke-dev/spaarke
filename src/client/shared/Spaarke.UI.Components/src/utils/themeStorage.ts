@@ -322,6 +322,11 @@ export function applyMdaTheme(theme: ThemePreference): void {
  * This function does NOT require a PCF `ComponentFramework.Context` and is
  * designed exclusively for Code Page wrappers.
  *
+ * It also sets CSS `color-scheme` on this page's own root to match the result
+ * (`applyColorScheme`, spec FR-06), so every code page that resolves its theme
+ * here, on load and in `setupCodePageThemeListener`, gets native scrollbars and
+ * controls in the same theme with no per-page code.
+ *
  * @returns Fluent UI v9 Theme (`webDarkTheme` or `webLightTheme`)
  *
  * @example
@@ -336,6 +341,12 @@ export function applyMdaTheme(theme: ThemePreference): void {
  * ```
  */
 export function resolveCodePageTheme(): Theme {
+  const theme = resolveCodePageThemeFromSources();
+  applyColorScheme(theme === webDarkTheme);
+  return theme;
+}
+
+function resolveCodePageThemeFromSources(): Theme {
   try {
     // 1. localStorage user preference
     const preference = getUserThemePreference();
@@ -355,6 +366,28 @@ export function resolveCodePageTheme(): Theme {
   } catch {
     // Fallback to light theme on any error
     return webLightTheme;
+  }
+}
+
+/**
+ * Set CSS `color-scheme` on a root element to match the resolved Spaarke theme
+ * so native scrollbars, checkboxes and selects render dark or light with it
+ * (spec FR-06, finding F5).
+ *
+ * Writes only to the supplied `root` (default: this page's own
+ * `document.documentElement`); it never reaches into a parent or top window
+ * (ADR-050). A no-op when `document` is undefined; never throws.
+ *
+ * @param isDark - true for the dark theme, false for light
+ * @param root - element to write to; defaults to `document.documentElement`
+ */
+export function applyColorScheme(isDark: boolean, root?: HTMLElement): void {
+  try {
+    const target = root ?? (typeof document !== 'undefined' ? document.documentElement : undefined);
+    if (!target) return;
+    target.style.colorScheme = isDark ? 'dark' : 'light';
+  } catch {
+    // Never throw from theme plumbing (NFR-03)
   }
 }
 
