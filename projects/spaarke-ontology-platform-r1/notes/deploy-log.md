@@ -23,6 +23,18 @@
   - Summarize Files: not clicked through.
 - **Cleanup:** `C:\wtdepwiz` was removed with `Remove-WorktreeSafe.ps1 -Force`.
 
+## 2026-11-30 04:21Z — Task 240/241 no-regression decision + mcp-r1 ISS-010 timing on dev BFF `5d7286a9bb`: PASS
+
+- **Owner go:** "Yes, run it" (2026-11-29 local, ontology session), for one zz- test decision. Dev BFF `5d7286a9bb` (carries #3354 task 240 `3c3f710624`, #3372 task 241 `134627f542`, #3362 `3a072be4ed`) was deployed by uac-r2 on the owner's go, live 03:53Z.
+- **Run:** same shape as 2026-11-29 14:02Z. Console Decide lane, POL-MATTER-NOBUDGET Work Item on the non-secure test matter "Test New Matter via Workspace" (CMRCL-482295). One commit with Create budget (1,000 USD) + Assign Task (email notification off) + Add To Do (`zz-241 To Do`) + Assign Work (`zz-241 …`), recorded as a judgement.
+- **Result:** `POST /api/v1/signals/{signalId}/decision` returned 200 in **13,990 ms** server-side (request in 04:21:33.338Z; the client saw 14.18 s). For comparison: 14,285 ms at 14:02Z on `5fb5cfb389`, 15.4 s on 11-27, 26.9 s before Part C. Operation id `13c064bde969258d8ba7e4664eb79b16`.
+  - Dependencies: HTTP 74 (RetrievePrincipalAccess 25, of which 5 were the known 400s, DI-131 #2405; EntityDefinitions 26; WhoAmI 1; other 22). WCF 55. AAD GetToken 57 (in-process). Redis 46.
+  - No exceptions. The only Warning was the per-request token line.
+  - All 4 steps Done, nothing in PossiblyWritten. All 4 children were owned by the matter's team. The Decision Record was written (04:21:46Z), and the Signal was resolved (04:21:47Z).
+  - Tasks 240 and 241: the normal path is unchanged on dev. Their refusal and fault paths cannot be triggered deliberately on dev; route and executor tests cover them.
+- **Cleanup:** the budget, Task event, `zz-241` To Do and `zz-241` work assignment were deleted (204) and confirmed gone (404). The Decision Record stays (append-only). The fetch timing hook went with the closed tab.
+- **Before the run (read-only):** no decision commits on the new build between 03:53Z and 04:02Z.
+
 ## 2026-11-29 14:02Z — mcp-r1 ISS-010 Part C timing rerun on the live dev BFF (last known `5fb5cfb389`): PASS
 
 - **Owner go:** "Yes run it" (2026-11-29, ontology session), for the zz- test data.
