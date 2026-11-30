@@ -134,6 +134,16 @@ public static class AnalysisServicesModule
             Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncOptions.SectionName).GetValue("Enabled", true));
 
+        // GitHub #3351 — removes the chunks of documents deleted in Dataverse from the knowledge and discovery indexes (a delete made in
+        // the model-driven app reaches no BFF code). Same shape as the job above: UNCONDITIONAL, resolves the AI-gated services from its
+        // own scope and skips the run when they are absent; every six hours; the kill switch is DeletedDocumentIndexSweep:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName).GetValue("Enabled", false));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped
