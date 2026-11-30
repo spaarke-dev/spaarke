@@ -437,6 +437,75 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         _fixture.Probe.AppOnlyPrivilegeCalls.Should().BeEmpty();
     }
 
+    // R4 D-27 review F4: the delete route also asks a Dataverse-decided caller for Dataverse's Delete on the row (delete-own step
+    // 2b), so the list's canDelete asks that caller's sprk_document Delete privilege, through the reader canCreate uses.
+    private const string DocumentDeletePrivilege = "prvDeletesprk_Document";
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ARoleWithCreateButNoDeletePrivilege_CanCreate_ButNotCanDelete(string segment)
+    {
+        _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var list = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/{segment}/{RecordA}/documents");
+
+        list!.CanCreate.Should().BeTrue();
+        list.CanDelete.Should().BeFalse("the delete route refuses a caller Dataverse does not grant Delete on the row");
+        _fixture.Probe.AppOnlyPrivilegeCalls.Should().Contain((CallerUser, DocumentDeletePrivilege));
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ARoleWithTheDeletePrivilege_CanDelete(string segment)
+    {
+        _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege, DocumentDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var list = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/{segment}/{RecordA}/documents");
+
+        list!.CanCreate.Should().BeTrue();
+        list.CanDelete.Should().BeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_TheDeletePrivilegeUnanswered_CanDeleteIsFalse_AndStillLists(string segment)
+    {
+        _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege)
+            .PrivilegeUnansweredAppOnly(CallerUser, DocumentDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var list = await response.Content.ReadFromJsonAsync<ExternalDocumentListResponse>();
+        list!.CanCreate.Should().BeTrue("only the Delete question went unanswered");
+        list.CanDelete.Should().BeFalse("an unanswered question offers no Delete");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_APrivilegeReadThatFaults_CanDeleteIsFalse_AndStillLists(string segment)
+    {
+        _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege, DocumentDeletePrivilege);
+        _fixture.Probe.AppOnlyPrivilegeFault = new HttpRequestException("RetrieveUserSetOfPrivilegesByNames failed");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!.CanDelete.Should().BeFalse();
+    }
+
     // =====================================================================
     // Task 054 review: the list says whether the caller can upload (so the SPA offers Upload only to one who can)
     // =====================================================================
