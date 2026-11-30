@@ -15,6 +15,10 @@
 export { RecordHeaderShell } from './RecordHeaderShell';
 export type { IRecordHeaderShellProps } from './types';
 
+// Page-top form header (title left, value-over-label fields right) — ebilling-r1 DEF-074 (#3367).
+export { RecordFormHeader } from './RecordFormHeader';
+export type { IRecordFormHeaderProps, IRecordFormHeaderField } from './RecordFormHeader';
+
 export { FieldGrid } from './FieldGrid';
 export type { IFieldGridProps } from './FieldGrid';
 
