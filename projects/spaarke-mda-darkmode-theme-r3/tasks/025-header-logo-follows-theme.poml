@@ -4,7 +4,7 @@
     <title>Header logo follows the theme (FR-26)</title>
     <phase>2 Theme module</phase>
     <gate>blocked: needs 022 (shares sprk_ThemeMenu.js)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies a code file (sprk_ThemeMenu.js) and its tests</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -1,9 +1,10 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: task 023 done; next 042 or 025 (2026-11-30)
+## Status: tasks 025 and 042 in progress, in parallel (2026-11-30)
 
-## Next action
-- Serial chain: 042 (ThemeToggle on full-page code pages, FR-19) and 025 (header logo follows the theme, FR-26); both unblocked.
+## Active
+- 025 (header logo follows the theme; sprk_ThemeMenu.js + mirror + themeMenuUrlParity test) and 042 (ThemeToggle on full-page code pages; DataGridPageShell, SpaarkeAi App.tsx, page entries) run as two implementer agents, no commits, disjoint files. TASK-INDEX shows both `[wip]`.
+- Next action when each reports: review the diff, run code-review + adr-check, commit one commit per task (stage only its files), mark done, sync the board, push.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
