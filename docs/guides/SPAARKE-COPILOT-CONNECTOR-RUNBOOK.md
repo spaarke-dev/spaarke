@@ -1,6 +1,6 @@
 # Spaarke MCP connector runbook (Microsoft 365 Copilot and Cowork)
 
-> **Last Updated**: 2026-11-24
+> **Last Updated**: 2026-11-30 (Host/Origin check settings and checks, ISS-007 #2835)
 > **Purpose**: Register, verify, rotate and roll back the "Spaarke MCP" Copilot connector, its Entra client app and the "Spaarke" plugin package, so a second admin can reproduce the dev registration.
 > **Audience**: A Global Administrator (runs every portal step) and the engineer or agent who prepares and verifies.
 > **Status**: Written from the dev registration of 2026-11-08 to 2026-11-24 (`projects/spaarkeai-mcp-bff-api-r1/notes/phase0-registration-facts.md`). It has not yet been followed from scratch by a second admin; the first one to do so records what they had to fix here.
@@ -10,6 +10,10 @@
 ## Prerequisites
 
 - [ ] The BFF with the MCP server is deployed to the target environment and `Mcp__Enabled` is `true` there (see [Kill switch and rollback](#kill-switch-and-rollback)). Dev: `https://spaarke-bff-dev.azurewebsites.net`.
+- [ ] The Host/Origin check is configured on the same App Service. Each change below needs the owner's go, and dev changes go through the uac-r2 session.
+  - `Mcp__OriginCheck__AllowedHosts__0` is the BFF's App Service host name. Add `__1`, `__2` and so on for each custom domain the connector URL could use. Every entry needs its index.
+  - `Mcp__OriginCheck__Mode` is `Enforce`. In a new environment, run one session of Chat and Cowork traffic with it unset (LogOnly) first, then turn it on. See [Verification](#verification) 7.
+  - `Mcp__OriginCheck__AllowedOrigins__*` stays unset: Copilot sends no `Origin`.
 - [ ] You hold the Global Administrator role in the Spaarke tenant. The same person creates the Teams Developer Portal registration and the connector, and holds the AI Administrator role (the research notes rank "same admin for both" as a precaution, `notes/phase0-results.md` and `notes/phase0-registration-facts.md` (c)).
 - [ ] Every user who will use the connector has a **Microsoft 365 Copilot licence** (see [Users](#users)).
 - [ ] Node 20 or later, only to build the plugin package.
@@ -31,6 +35,7 @@ Values below are the dev environment. Tenant ids and application ids are not sec
 | Token and refresh endpoint | `https://login.microsoftonline.com/a221a95e-6abc-4434-aecc-e48338a1b2f2/oauth2/v2.0/token` |
 | MCP URL (dev) | `https://spaarke-bff-dev.azurewebsites.net/mcp/legal-operations` |
 | Connector display name | `Spaarke MCP` (Copilot shows its tools as `SpaarkeMCP_…`) |
+| Host/Origin check (dev) | `Mcp__OriginCheck__AllowedHosts__0=spaarke-bff-dev.azurewebsites.net` (since 2026-11-30 14:14Z); `Mcp__OriginCheck__Mode=Enforce` (since 2026-11-30 14:29Z); no `AllowedOrigins` |
 | Plugin package | display name `Spaarke`, slug `spaarke`, manifest 1.30, built from `src/solutions/CopilotPlugins/spaarke/`, output `dist/spaarke-plugin.zip` |
 | Current dev client secret | description `Teams Dev Portal OAuth – dev 2`, keyId `3f36b679-8141-4858-ac05-8b11fd1985cc`, **expires 2028-11-09** |
 | Where the secret lives | Only in the Teams Developer Portal OAuth registration. Never in chat, a file, the repo or Key Vault. |
@@ -141,6 +146,14 @@ Run after Step 4, after Step 5 and after any BFF deploy.
 4. **The widget renders.** As the licensed user, in Copilot Chat (Spaarke MCP selected) ask "what decisions are waiting for me in Spaarke?", and in Cowork run `/spaarke-decisions`. Expect the decisions widget with the lane counts and a Start review button that opens the Decision wizard. `resources/read` for `ui://spaarke/decisions.html` returns `text/html;profile=mcp-app`.
 5. **Identity is the user's.** The first live proof was `spike_whoami` (T5, 2026-11-12): `aud` the BFF app, `scp` containing `user_impersonation`, `tid` the Spaarke tenant, and the `oid` equal to the user's Entra object id.
 6. **Duplicates.** Ask Copilot to list the Spaarke tools it has: one copy of each, none twice, no spike tools.
+7. **Host/Origin check.** Run after any change to `Mcp__OriginCheck__*`, any new host name, and any BFF deploy.
+   - **Before Enforce (LogOnly).** Run Verification 4 in Chat and in Cowork, including Show items, Start review and an Assign to search, then cancel the wizard. Query `traces | where message startswith '[MCP-ORIGIN]'`. Every line must show `originPresent=False`, the expected `host` and `wouldReject=False`. A line with `wouldReject=True` means a host is missing from `AllowedHosts` (or Copilot started sending `Origin`): fix it before turning on Enforce. Dev, 2026-11-30: every line had no `Origin` and host `spaarke-bff-dev.azurewebsites.net`.
+   - **After Enforce.** Run Verification 4 again in Chat and in Cowork. MCP requests answer `200`, and there is no `[MCP-ORIGIN] refused` Warning from Copilot traffic.
+   - **Probes.** These match the dev probes of 2026-11-30.
+     - A signed-in `initialize` with `Origin: https://not-allowed.example` returns `403`, `errorCode` `mcp.origin_not_allowed`.
+     - The same call with no token returns `401`; the check runs after authentication.
+     - A signed-in call with no `Origin` returns `200`.
+   - **Startup.** No `[MCP-ORIGIN]` Warning appears after a restart. A Warning names a setting with a wrong mode, no allowed host, or a list without an index.
 
 Word and Outlook are not wizard surfaces in v1 (Word runs the tool without the widget after an approval card; Outlook does not offer the connector), see `notes/phase0-results.md` T1.
 
@@ -164,6 +177,7 @@ If step 4 fails, put the old secret back in the Developer Portal (it still exist
 | Action | How | Effect |
 |---|---|---|
 | **Kill switch** | Unset or set `false` the App Service setting `Mcp__Enabled` and restart the app. Dev: `spaarke-bff-dev`. | The route stays mapped. Authenticated callers get `503` ProblemDetails with `errorCode` `mcp.disabled` and no tool runs. Anonymous callers still get `401`. The setting is read once at startup, so a restart is needed. |
+| Host/Origin check back to log-only | Delete the App Service setting `Mcp__OriginCheck__Mode` (or set it to `LogOnly`). The app restarts. | Nothing is refused; one `[MCP-ORIGIN]` Information line per request again. Use it if Copilot calls start getting `403` `mcp.*_not_allowed`, then fix the host list and turn Enforce back on. |
 | Previous BFF build | Redeploy the previous SHA with the `bff-deploy` skill (dev deploys go through the uac-r2 session, with the owner's go per SHA). | Back to the earlier code. |
 | Stop Copilot reaching it | Microsoft 365 admin center › remove or turn off the "Spaarke MCP" connector; remove "Spaarke" from Agents › Tools › Registry. | Copilot and Cowork stop calling. |
 | Cut sign-in for everyone | Delete the client secret in Entra, or remove the connector app from the BFF app's authorized client applications. | New and refreshed sign-ins fail. The pre-change `preAuthorizedApplications` list is the 10 entries without the connector (dev, 2026-11-08). |
@@ -185,6 +199,10 @@ Turning the switch on in a new environment is a per-environment owner decision. 
 | The skill "failed" right after the plugin was turned on | Skill content still syncing | Retry in a new task after a few minutes. |
 | Every tool runs twice | The server is registered twice (connector plus a package `agentConnectors`) | Keep one registration (Step 4). |
 | Widget does not render but text answer works | Host does not support MCP Apps (Word, Outlook) | Use Chat or Cowork. |
+| Copilot says the connector failed; App Insights shows `403` on `/mcp/` and `[MCP-ORIGIN] refused (mcp.host_not_allowed)` | The connector URL uses a host name not in `Mcp__OriginCheck__AllowedHosts__*` (for example a new custom domain) | Add the host as the next indexed entry. Or set the check back to log-only first (Kill switch and rollback), then add it. |
+| `403` with `[MCP-ORIGIN] refused (mcp.origin_not_allowed)` from Copilot traffic | Copilot started sending an `Origin` header | Set the check back to log-only, record the observed origin, and decide with the owner whether to add it to `AllowedOrigins`. |
+| Startup Warning `[MCP-ORIGIN] … is set as a single value` | A list setting without an index, such as `Mcp__OriginCheck__AllowedHosts` | Rename it to `Mcp__OriginCheck__AllowedHosts__0`. |
+| Startup Warning `[MCP-ORIGIN] … Enforce but no allowed host is configured` | Enforce with no host list | Set `Mcp__OriginCheck__AllowedHosts__0`; until then only `Origin` is checked. |
 
 ## Related
 

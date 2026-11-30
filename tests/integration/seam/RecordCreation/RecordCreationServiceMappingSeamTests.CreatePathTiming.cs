@@ -18,8 +18,10 @@ namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
 /// <remarks>The split comes from the pipeline's own step lines (<c>stepMs</c>, task 049c). Bounds are in round trips (100 ms
 /// each); measured, three runs each way (task-049c-notes.md, "Local before and after" and "Fix round 1"): FieldMapping 326 ms
 /// after / 869 ms before, bound 5 round trips (about 1.7 round trips above the measured time, 3.7 below the sequential one);
-/// CallerChecks 218 ms after / 327 ms before, bound 2.7 round trips (the midpoint: about half a round trip either side).
-/// The overlap of step 5's two checks is also pinned without a clock, by the gate-double test below. Set
+/// CallerChecks 218 ms after / 327 ms before. Step 5 is pinned WITHOUT a clock, by the gate-double test below: a clock bound
+/// half a round trip either side of the measured time failed on a loaded CI runner at 398 ms, above even the sequential time
+/// (flake-hunt, #2067), so no wall-clock bound there separates overlapped from sequential. Its time is still written by
+/// <c>SPRK_049C_TIMING_OUT</c>. Set
 /// <c>SPRK_049C_TIMING_OUT</c> to a file path to write the measured split there.</remarks>
 public sealed partial class RecordCreationServiceMappingSeamTests
 {
@@ -68,9 +70,9 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         // step was profile, probe, source read, mask, target columns and the merge's three metadata reads (8 round trips).
         timings.Of(RecordCreationStep.FieldMapping).Should().BeLessThan(RoundTrip * 5, timings.Split);
 
-        // Step 5's two checks of the mapped row run together: about two round trips (218 ms measured), not three (327 ms when
-        // the merged check waits for the caller's own). The bound is the midpoint.
-        timings.Of(RecordCreationStep.CallerChecks).Should().BeLessThan(RoundTrip * 2.7, timings.Split);
+        // Step 5's two checks of the mapped row run together: pinned by ordering, not time, in
+        // CreatePath_StepFiveChecks_AreInFlightTogether_TheCallersOwnCheckIsHeldUntilTheMergedChecksFirstRead (see remarks).
+        timings.Of(RecordCreationStep.CallerChecks).Should().BePositive("step 5 ran and was timed");
     }
 
     [Fact]

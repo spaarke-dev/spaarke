@@ -25,6 +25,11 @@
  * (`InvoiceReviewModal`: ADR-050's launch rule) with "N of M" browse over the billing items of that list, and `openInvoiceReview`
  * stays the fallback for a host that cannot supply the URL.
  *
+ * Check for new items (`WorklistRefreshBar`, `useWorklistRefresh`): when the service has the refresh route (`createWorklistService`
+ * does), a row above the lanes shows when items were last checked and asks the BFF to run the nightly Signal re-evaluation now. The
+ * run is the tenant's, as the evaluator (never the user); the server's cooldown answers a click during a run or within 5 minutes of
+ * one. The lanes are read again when the run ends. Every host that builds its service with `createWorklistService` gets it; no slot.
+ *
  * Task: spaarke-ontology-platform-r1, task 059 (task 175 added the billing items). Fluent v9 tokens only (ADR-021). No React 18-only API (shared with PCF hosts).
  */
 
@@ -59,6 +64,8 @@ import { INVOICE_REVIEW_FAILED } from './openInvoiceReview';
 import { hasInvoiceReview } from './types';
 import type { InvoiceReviewTarget, OpenItemEvent, WorklistLane } from './types';
 import { useWorklistData } from './useWorklistData';
+import { useWorklistRefresh } from './useWorklistRefresh';
+import { WorklistRefreshBar } from './WorklistRefreshBar';
 import { useWorklistNarrative } from './useWorklistNarrative';
 import { WorklistDisclosures } from './WorklistDisclosures';
 import type { DisclosureSetName } from './WorklistDisclosures';
@@ -175,6 +182,8 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
 }) => {
   const styles = useStyles();
   const { sets, latest, ensure, retry, reload } = useWorklistData(service);
+  // "Check for new items": the nightly Signal re-evaluation run on demand (server-side cooldown); the lists are read again when it ends.
+  const refresh = useWorklistRefresh(service, reload);
 
   // Component state only: nothing here is stored, so a reload opens with every filter off.
   const [filters, setFilters] = React.useState<Record<WorklistLane, LaneFilterKey>>({ Decide: 'all', Do: 'all' });
@@ -494,6 +503,12 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
               Try again
             </Button>
           </MessageBarActions>
+        </MessageBar>
+      )}
+      {refresh.available && <WorklistRefreshBar refresh={refresh} now={today} />}
+      {refresh.notice && (
+        <MessageBar intent={refresh.notice.intent} data-testid="worklist-refresh-notice">
+          <MessageBarBody>{refresh.notice.text}</MessageBarBody>
         </MessageBar>
       )}
       {notice && (

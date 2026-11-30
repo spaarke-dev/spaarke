@@ -28,6 +28,8 @@
 //   idempotency-short-circuit registry lookup; no BFF-facade dependencies.
 // -----------------------------------------------------------------------------
 
+using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseAppUserGraphParity;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
@@ -220,6 +222,20 @@ public static class E2EAcceptanceModule
         // Task 263: H13's customer-mailbox check — reuses H14m's seams (ICustomerMailboxClient, ICommunicationAccountStore,
         // registered by AddH14IntegrationWiringHandler). Scoped: the account store is scoped.
         services.AddScoped<ICustomerMailboxVerifier, CustomerMailboxVerifier>();
+
+        // ISS-050 (#3379): H13's worklist-row check. Read-only; shares H12b's definition class, options and credential idiom.
+        services.AddHttpClient(WorklistConfigurationVerifier.HttpClientName);
+        services.AddScoped<IWorklistConfigurationVerifier>(sp => new WorklistConfigurationVerifier(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorklistConfigurationVerifier.HttpClientName),
+            sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
+        // #2429: H13's customer owner teams check — H7c's procedure over H7b's seam (ISecureRecordSetupDataverse, registered
+        // by AddH7bSecureRecordSetupHandler). Scoped: the seam is scoped.
+        services.AddScoped<ICustomerOwnerTeamsVerifier, CustomerOwnerTeamsVerifier>();
+        // #2300: H13's ontology-policy check. Read-only; shares H12b's definitions, compare, options and credential idiom.
+        services.AddHttpClient(PolicyConfigurationVerifier.HttpClientName);
+        services.AddScoped<IPolicyConfigurationVerifier>(sp => new PolicyConfigurationVerifier(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(PolicyConfigurationVerifier.HttpClientName),
+            sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
         services.AddScoped<H13E2EAcceptanceGateHandler>();
 
         return services;

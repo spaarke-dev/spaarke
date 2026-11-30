@@ -795,10 +795,23 @@ public sealed class AssignedAccessMaterializer
             // is still owned by its business unit, so ending its assignment share leaves readers.
             var own = await _participations
                 .GetRootRecordFlagsAsync(run.Logical, new[] { run.RootId }, ct).ConfigureAwait(false);
-            run.OwnIsSecure = !own.TryGetValue(run.RootId, out var ownFlags) || ownFlags.IsUnreadable || ownFlags.IsSecure;
+            var ownUnreadable = !own.TryGetValue(run.RootId, out var ownFlags) || ownFlags.IsUnreadable;
+            run.OwnIsSecure = ownUnreadable || ownFlags.IsSecure;
             var flags = await _participations.FoldEffectiveAsync(run.Logical, own, ct).ConfigureAwait(false);
             // Absent = unreadable at write time (task 138's rule), never "no veto".
-            return flags.TryGetValue(run.RootId, out var f) && !f.IsUnreadable ? f : null;
+            if (flags.TryGetValue(run.RootId, out var f) && !f.IsUnreadable)
+                return f;
+
+            // #3391: the read did not throw but gave no usable answer. Named once, so a FlagsUnreadable root is never
+            // silent: either the record's own flags, or only the folded effective flags (the secure-parent fold).
+            _logger.LogWarning(
+                "[ASSIGNED-ACCESS] {Type} {RootId}: {Part} came back absent or unreadable, so the access flags could not " +
+                "be decided; nothing was written.",
+                run.Logical, run.RootId,
+                ownUnreadable
+                    ? "the record's own flags"
+                    : "the folded effective flags (the secure-parent fold; the record's own flags were read)");
+            return null;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

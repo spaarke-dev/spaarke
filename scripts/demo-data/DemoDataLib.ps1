@@ -34,7 +34,9 @@ function Get-DemoTableSpecs {
       Fields     - literal columns a dataset row may set under "fields" (anything else is a validation error).
       Dates      - columns a row may set under "dates" as a day offset ("-3d", "+14d", "-3d 14:30").
       Reference  - friendly name -> lookup column + the reference table that names the target (see Get-DemoTaxonomyTables).
-      Options    - friendly name -> picklist column (the dataset gives the LABEL; the loader reads the value from metadata).
+      Options    - friendly name -> picklist or status-reason (statuscode) column (the dataset gives the LABEL; the loader reads the
+                   value from metadata). A statuscode label resolves only to an Active-state reason: a create cannot carry an
+                   Inactive one without its statecode.
       Links      - friendly name -> lookup column + the dataset section the target row lives in.
       Required   - friendly names every row must give (Reference, Options or Links).
       Regarding  - links that file the row under a matter or project; the row then also gets the regarding stamp columns.
@@ -97,7 +99,7 @@ function Get-DemoTableSpecs {
             Fields = @('sprk_eventname', 'sprk_description', 'sprk_highpriority'); Dates = @('sprk_duedate', 'sprk_completeddate', 'sprk_plannedstart', 'sprk_plannedend')
             Reference = @{ eventTypeCode = @{ Column = 'sprk_eventtype_ref'; Table = 'sprk_eventtype_ref'; CodeColumn = 'sprk_eventtypecode' } }
             Options = @{
-                status   = @{ Column = 'sprk_eventstatus' }
+                status   = @{ Column = 'statuscode' }  # D-28 (#3246): statuscode is authoritative; only Active-state reasons resolve
                 priority = @{ Column = 'sprk_priority' }
             }
             Links = @{
@@ -1308,15 +1310,17 @@ function Invoke-DemoDocumentFiles {
 
 # --- Personas (-Personas, demo environment plan W6) --------------------------------------------------------------------
 #
-# A demo is shown AS someone. The Console decides "mine" by owner (My Work: _ownerid_value = the user) and, for To Do and
-# the Daily Briefing, by the user's linked contact (systemuser.sprk_primarycontact; To Do filters _sprk_assignedto_value
-# on it). A load gives every row to the customer unit's default team, so nobody has anything of their own.
+# A demo is shown AS someone. The Console decides "mine" by owner (My Work: _ownerid_value = the user) and by the user's
+# contact, which the product reads in BOTH directions: the Daily Briefing and the to-do wizard follow
+# systemuser.sprk_primarycontact; Smart To Do (useCurrentContactId) and invoice approval (EligibleApproverResolver) follow
+# contact.sprk_systemuser. A load gives every row to the customer unit's default team, so nobody has anything of their own.
 #
 # A persona is one of the dataset's internal people (a contact key) who has a real user on the stamp. -Personas:
 #   1. matches each persona to ONE enabled human user of the customer's business unit by name (Dataverse shows guests
 #      with no licence as '# Name', so a leading '#' is ignored), or by e-mail / UPN given in -PersonaUser;
 #   2. links that user to the persona's tagged contact (sprk_primarycontact), unless the user is linked to some other
-#      contact already: that is left alone and reported;
+#      contact already (either direction): that is left alone and reported; then points the contact back at the user
+#      (contact.sprk_systemuser). A contact another user holds in either direction is Taken: nothing is linked;
 #   3. gives each tagged row the dataset already files under the persona to the persona's user: matters and projects by
 #      links.assignedToInternal, events and to-dos by links.assignedTo, documents by their matter or project.
 #      Communications stay with the team (Basic User reads them at Basic depth). Nothing in the dataset changes; a row of
@@ -1456,15 +1460,21 @@ function Get-DemoPersonaPlan {
       What -Personas does. -Bindings from Resolve-DemoPersonaUsers; -RowOwners from Get-DemoPersonaRowOwners; -Rows maps
       section -> @{ row key -> @{ Id; Name; OwnerId; EntitySet; Logical } } for the TAGGED rows on the target (a dataset row
       not loaded is absent); -ContactIds maps a contact row key -> the tagged contact's id; -ContactHolders maps a contact
-      id -> the ids of EVERY user linked to it (any unit, enabled or not); -LoadOwnerId is the team a load gives rows to.
+      id -> the ids of EVERY user linked to it (any unit, enabled or not); -ContactUsers maps a persona contact id -> the
+      user its sprk_systemuser names (empty when none); -UserContacts maps a bound user id -> the ids of every contact whose
+      sprk_systemuser names that user; -LoadOwnerId is the team a load gives rows to.
       Only a row that team still owns is re-owned: one someone gave to another owner by hand is left alone.
       A persona's rows go to its user only when the link is in place or about to be (Link, Done), or when the operator
       named that user with -PersonaUser and the user is linked to a contact of their own (Conflict + Explicit). A user who
       matched by name but is linked to another contact is likely a real person, and a contact another user holds means
       the persona already is someone else: in both cases the rows stay where they are.
       Items, links first:
-        Link    Action Link | Done | Conflict (user linked to another contact) | Taken (another user linked to this
-                contact) | Skip (contact not loaded) | Unbound
+        Link    Action Link | Done | Conflict (user linked to another contact, in either direction) | Taken (another
+                user linked to this contact, in either direction) | Skip (contact not loaded) | Unbound
+        BackLink (right after its Link, only when that Link is Link or Done) Action Link | Done: points the contact's
+                sprk_systemuser at the user. Either direction counts for Taken and Conflict, so a back-link never
+                repoints a contact that names someone else and never gives a user a second contact (Smart To Do takes
+                the first of two).
         Assign  Action Assign | Done | Changed (owned by someone else) | Missing (row not loaded) | Unbound (no user, or
                 the persona's link blocks it)
     #>
@@ -1474,6 +1484,8 @@ function Get-DemoPersonaPlan {
         [Parameter(Mandatory)][hashtable]$Rows,
         [Parameter(Mandatory)][hashtable]$ContactIds,
         [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$ContactHolders,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$ContactUsers,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$UserContacts,
         [Parameter(Mandatory)][string]$LoadOwnerId
     )
     $items = New-Object System.Collections.Generic.List[object]
@@ -1487,18 +1499,29 @@ function Get-DemoPersonaPlan {
         elseif (-not $cid) { $item.Action = 'Skip'; $item.Reason = "the persona's contact ($($b.ContactKey)) is not loaded on the target; run a load first" }
         else {
             $item.ContactId = "$cid".ToLowerInvariant()
-            $others = @(@($ContactHolders[$item.ContactId]) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $b.UserId })
-            if ($others.Count -gt 0) { $item.Action = 'Taken'; $item.Reason = "another user ($($others -join ', ')) is already linked to this contact; left alone, and the persona's rows stay where they are. Unlink that user first if this user should be the persona" }
-            elseif ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
-            elseif ($b.PrimaryContactId) {
+            # Both directions count: a user the contact names in sprk_systemuser holds it as much as one whose
+            # sprk_primarycontact points at it, and a contact naming this user is this user's own contact.
+            $named = "$($ContactUsers[$item.ContactId])".ToLowerInvariant()
+            $claims = @(@($UserContacts[$b.UserId]) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $item.ContactId })
+            $others = @(@(@($ContactHolders[$item.ContactId]) + $named) | Where-Object { $_ } | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -ne $b.UserId } | Select-Object -Unique)
+            $ownContacts = @(@($b.PrimaryContactId) + $claims | Where-Object { $_ -and $_ -ne $item.ContactId } | Select-Object -Unique)
+            if ($others.Count -gt 0) { $item.Action = 'Taken'; $item.Reason = "another user ($($others -join ', ')) is already linked to this contact (its Primary Contact, or the contact's System User); left alone, and the persona's rows stay where they are. Clear that user's Primary Contact and the contact's System User first if this user should be the persona" }
+            elseif ($ownContacts.Count -gt 0) {
                 $item.Action = 'Conflict'
-                $item.Reason = if ($b.Explicit) { "the user is already linked to another contact ($($b.PrimaryContactId)); left alone, so To Do and the Daily Briefing will not show this persona's items (the rows still go to the user -PersonaUser named)" }
-                else { "the user is already linked to another contact ($($b.PrimaryContactId)), so is likely a real person; left alone, and the persona's rows stay with the team. Name a user with -PersonaUser to give them the rows anyway" }
+                $item.Reason = if ($b.Explicit) { "the user is already linked to another contact ($($ownContacts -join ', ')); left alone, so To Do and the Daily Briefing will not show this persona's items (the rows still go to the user -PersonaUser named)" }
+                else { "the user is already linked to another contact ($($ownContacts -join ', ')), so is likely a real person; left alone, and the persona's rows stay with the team. Name a user with -PersonaUser to give them the rows anyway" }
             }
+            elseif ($b.PrimaryContactId -eq $item.ContactId) { $item.Action = 'Done' }
             else { $item.Action = 'Link' }
         }
         $linkByKey[$b.Key] = [pscustomobject]$item
         $items.Add($linkByKey[$b.Key])
+        if ($item.Action -notin 'Link', 'Done') { continue }
+        # Only Link or Done reach here, so the contact names nobody else and no other contact names this user (both
+        # would have made the link Taken or Conflict above).
+        $back = [ordered]@{ Kind = 'BackLink'; Action = $null; Persona = $b.Key; Name = $b.Name; UserId = $b.UserId; UserName = $b.UserName; ContactId = $item.ContactId; Reason = $null }
+        $back.Action = if ($named -eq $b.UserId) { 'Done' } else { 'Link' }
+        $items.Add([pscustomobject]$back)
     }
     foreach ($section in $RowOwners.Keys) {
         foreach ($rowKey in @($RowOwners[$section].Keys | Sort-Object)) {
@@ -1526,18 +1549,20 @@ function Get-DemoPersonaPlan {
 function Invoke-DemoPersonas {
     <#
       Runs a Get-DemoPersonaPlan through callbacks (as Invoke-DemoResetSection does), so the tests drive the same code:
-      -Link { param($Item) } writes the user's sprk_primarycontact, -Assign { param($Item) } the row's owner, each only after
-      -Approve said yes for that item. A failed link does not stop that persona's assigns (ownership alone already fills
-      My Work). Callback output is discarded. Returns Linked / Assigned / Done / Planned / Skipped / Errors.
+      -Link { param($Item) } writes the user's sprk_primarycontact, -BackLink { param($Item) } the contact's
+      sprk_systemuser, -Assign { param($Item) } the row's owner, each only after -Approve said yes for that item. A failed
+      link does not stop that persona's assigns (ownership alone already fills My Work). Callback output is discarded.
+      Returns Linked / BackLinked / Assigned / Done / Planned / Skipped / Errors.
     #>
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Items,
         [Parameter(Mandatory)][scriptblock]$Approve,
         [Parameter(Mandatory)][scriptblock]$Link,
+        [Parameter(Mandatory)][scriptblock]$BackLink,
         [Parameter(Mandatory)][scriptblock]$Assign,
         [scriptblock]$Say = { param($Text, $Color) }
     )
-    $counts = [ordered]@{ Linked = 0; Assigned = 0; Done = 0; Planned = 0; Skipped = 0; Errors = 0 }
+    $counts = [ordered]@{ Linked = 0; BackLinked = 0; Assigned = 0; Done = 0; Planned = 0; Skipped = 0; Errors = 0 }
     foreach ($item in $Items) {
         if ($item.Action -eq 'Done') { $counts.Done++; continue }
         if ($item.Action -notin 'Link', 'Assign') { $counts.Skipped++; continue }
@@ -1545,6 +1570,11 @@ function Invoke-DemoPersonas {
             if (-not (& $Approve "systemuser '$($item.UserName)'" "Link to the demo contact '$($item.Name)' (persona $($item.Persona))")) { $counts.Planned++; continue }
             try { $null = & $Link $item; $counts.Linked++; $null = & $Say "  LINKED   $($item.UserName) -> contact '$($item.Name)'" 'Green' }
             catch { $counts.Errors++; $null = & $Say "  ERROR    link $($item.UserName): $($_.Exception.Message)" 'Red' }
+        }
+        elseif ($item.Kind -eq 'BackLink') {
+            if (-not (& $Approve "contact '$($item.Name)'" "Point at user '$($item.UserName)' (persona $($item.Persona))")) { $counts.Planned++; continue }
+            try { $null = & $BackLink $item; $counts.BackLinked++; $null = & $Say "  LINKED   contact '$($item.Name)' -> $($item.UserName)" 'Green' }
+            catch { $counts.Errors++; $null = & $Say "  ERROR    back-link contact '$($item.Name)': $($_.Exception.Message)" 'Red' }
         }
         else {
             if (-not (& $Approve "$($item.Logical) '$($item.Name)'" "Give to $($item.UserName) (persona $($item.Persona))")) { $counts.Planned++; continue }

@@ -9,7 +9,7 @@ alwaysApply: false
 # mcp-tool-handler
 
 > **Category**: Development
-> **Last Updated**: 2026-11-25 (rewritten by spaarkeai-mcp-bff-api-r1 task 051 from the implemented server)
+> **Last Updated**: 2026-11-30 (Host/Origin check rule and its route guard, ISS-007 #2835, PR #3410). Rewritten 2026-11-25 by spaarkeai-mcp-bff-api-r1 task 051 from the implemented server.
 
 ---
 
@@ -30,6 +30,7 @@ Architecture: `docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md`. Step-by-st
 | Rule | Where it is enforced |
 |---|---|
 | **One MCP server.** A new product area is a new `/mcp/{area}` route on this host, never a second server or service (ADR-013 placement). | `Api/Mcp/McpEndpoints.cs` (one `MapMcp` per area, area constant beside `LegalOperationsArea`) |
+| **Host/Origin check on every route.** Each `MapMcp` chains `.RequireMcpOriginCheck()` right after `.RequireMcpConnectorToken()`; it is the MCP transport's required DNS-rebinding guard. Every environment with `Mcp__Enabled=true` sets `Mcp__OriginCheck__AllowedHosts__0..n` (the BFF's public host names) and `Mcp__OriginCheck__Mode=Enforce`. Copilot sends no `Origin`, so `AllowedOrigins` stays empty. | `Api/Mcp/McpOriginCheckFilter.cs`; contract tests `tests/integration/contract/Api/Mcp/McpOriginCheckTests.cs` (legal-operations route); runbook `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` Verification 7. Route guard: `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs` (`EveryMcpRouteAndToolIsDeclared` fails a `MapMcp` without it; controls `McpRouteCredit_Controls`, `McpRouteCredit_SeedingProof_OnTheRealSource`). The conformance host runs Enforce (CI job `mcp-conformance`). |
 | **Tool name** `spaarke_{verb}_{object}` (e.g. `spaarke_show_decisions`). Copilot shows it prefixed by the connector (`SpaarkeMCP_`). Not the April camelCase `/api/agent/*` names. | naming note `projects/spaarkeai-mcp-bff-api-r1/notes/coordination/2026-11-06-copilot-naming-and-ownership.md` §1 |
 | **Shape:** one `McpToolDefinition` subclass per tool, tagged `[McpArea(McpEndpoints.{Area}Area)]`, under `Api/Mcp/{Area}/{Group}/`. `Create(IServiceProvider services)` returns `McpServerTool.Create(<static method group>, new McpServerToolCreateOptions { Services = services, ... })`. The handler is a `static` method taking services as parameters; no state between calls. No reflection (`Type.GetMethods`) and no SDK `WithToolsFromAssembly`. | `Api/Mcp/McpToolCatalog.cs` (discovers by attribute, partitions by area) |
 | **Caller identity:** every tool runs as the caller (OBO). Pass exactly `IHttpContextAccessor.HttpContext` to the capability; a null context or unauthenticated caller fails closed, never app-only. The route stays **stateless**: that is what keeps the accessor populated. | `Infrastructure/DI/McpModule.cs`; tests `tests/integration/auth/Mcp/McpCallerPathTests.cs` |

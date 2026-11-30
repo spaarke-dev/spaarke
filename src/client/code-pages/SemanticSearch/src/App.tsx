@@ -352,6 +352,7 @@ export const App: React.FC<AppProps> = ({
     totalCount: docTotalCount,
     searchState: docSearchState,
     hasMore: docHasMore,
+    stoppedEarly: docStoppedEarly,
     errorMessage: docErrorMessage,
     searchTime: docSearchTime,
     search: searchDocuments,
@@ -1030,6 +1031,7 @@ export const App: React.FC<AppProps> = ({
                   isLoading={isSearching}
                   isLoadingMore={isLoadingMore}
                   hasMore={activeHasMore}
+                  searchStoppedEarly={isDocDomain && docStoppedEarly}
                   activeDomain={activeDomain}
                   columns={viewColumns}
                   hiddenColumns={hiddenColumns}

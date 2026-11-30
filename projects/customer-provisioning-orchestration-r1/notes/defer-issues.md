@@ -881,6 +881,119 @@ URLs to BFF hosts and defaults to the deleted `spe-api-dev-67e2xz`. The non-ship
 2. Remove the file from SpaarkeMaster, and list it as a removed component in the release note.
 3. Delete the stale repo copy.
 
+### ISS-050 — A new stamp has no worklist configuration row until its first release, so the Console Worklist fails for everyone
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-11-30 |
+| **Source** | ACME Console check as persona Jane Smith (W6), 2026-11-30: Worklist showed "The worklist could not be read"; ACME BFF log: "Signal read: the worklist configuration row 00000000-0000-4000-8000-000000005010 is missing or inactive" |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3379 |
+
+**Description**
+
+The ontology Worklist reads its lanes from one `sprk_gridconfiguration` row (`00000000-0000-4000-8000-000000005010`,
+`config/worklist.gridconfiguration.json`). Only a release creates it (`scripts/Deploy-Release.ps1` Phase 2b); H12b does
+not seed it (`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` "Worklist grid configuration"). A stamp that was
+provisioned but not yet released therefore answers `GET /api/v1/signals/worklist` with 503 for every user, and the
+Console's Worklist tab shows an error from the first sign-in. ACME was fixed by hand on 2026-11-30
+(`Apply-WorklistGridConfiguration.ps1`, then `-Verify -RequireRow`: IN SYNC).
+
+**Entry-points**
+
+- `scripts/Apply-WorklistGridConfiguration.ps1` (idempotent; `-WhatIf`, `-Verify -RequireRow`)
+- `src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs:220` (`WorklistConfigurationId`)
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/` (H12b seed handler)
+- `scripts/Deploy-Release.ps1` Phase 2b
+
+**Suggested fix**
+
+Apply the row during provisioning after H9 (the BFF), as the guide's ordering note (b) allows for a fresh environment,
+and assert it at H13 acceptance. Same family as ISS-039 (product configuration rows a new stamp lacks).
+
+**Estimated effort**: about a day (handler step + acceptance check + tests)
+**Blockers**: none
+**Related**: ISS-039 #3075; ontology tasks 050, 163, 164
+
+---
+
+### ISS-051 — The product links a user to their contact in two directions and nothing keeps them in step
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-30 |
+| **Source** | ACME Console check as persona Jane Smith (W6), 2026-11-30: the Daily Briefing showed her to-dos, Smart To Do showed "All caught up" |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3380 |
+
+**Description**
+
+Two lookups mean "this user's contact": `systemuser.sprk_primarycontact` and `contact.sprk_systemuser`. Different
+features read different ones, and no write path sets both. A user linked one way only sees an empty Smart To Do (or
+cannot approve invoices) while the Daily Briefing works, or the reverse. Seen on ACME: Jane Smith was linked through
+`sprk_primarycontact`; Smart To Do queried `contacts?$filter=_sprk_systemuser_value eq <user>`, found nothing, and
+then queried to-dos assigned to the empty GUID.
+
+Readers of `contact.sprk_systemuser`: Smart To Do (`useCurrentContactId`), the to-do wizard host
+(`todoWizardHostSupport.ts`), invoice approval (`EligibleApproverResolver`). Readers of `systemuser.sprk_primarycontact`:
+the Daily Briefing inline to-do create (`useInlineTodoCreate.ts`), `TodoAssigneeOwnerReconciliationJob`.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.SmartTodo.Components/src/hooks/useCurrentContactId.ts:73`
+- `src/client/shared/Spaarke.UI.Components/src/components/CreateTodoWizard/todoWizardHostSupport.ts:91`
+- `src/server/api/Sprk.Bff.Api/Services/Finance/EligibleApproverResolver.cs:90`
+- `src/client/shared/Spaarke.DailyBriefing.Components/src/hooks/useInlineTodoCreate.ts:209`
+- `src/server/api/Sprk.Bff.Api/Services/Signals/TodoAssigneeOwnerReconciliationJob.cs`
+
+**Suggested fix**
+
+Pick one canonical direction and move the other readers to it, or give one server-side owner the invariant that both
+agree (ADR-002 write path). The demo tool now sets both for personas (`-Personas` BackLink), which only covers demo data.
+
+**Estimated effort**: 1-2 days, plus deciding the canonical direction
+**Blockers**: an owner decision on which direction is canonical
+**Related**: W6 personas (PR #3361 and its follow-up)
+
+---
+
+### ISS-052 — Spaarke Basic User cannot read user profiles or work offices, so every Console load gets two 403s
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-30 |
+| **Source** | ACME Console check as persona Jane Smith (Spaarke Basic User), 2026-11-30: `sprk_userprofiles` and `sprk_workoffices` reads returned 403 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3381 |
+
+**Description**
+
+On Console load the Assistant reads the user's own `sprk_userprofile` row and the active `sprk_workoffice` list. The
+Spaarke Basic User role grants no Read on either table, on ACME and in
+`src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Basic User.xml` on master, so for a Basic User both reads fail with
+403 and the stated profile (role, focus areas, office, assistant preferences) never loads. An administrator does not
+see this, which is why it went unnoticed.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Basic User.xml` (no `prvReadsprk_UserProfile`, no `prvReadsprk_WorkOffice`)
+- `src/solutions/SpaarkeAi/src/components/assistant/userProfileService.ts` (the two reads)
+- `src/server/api/Sprk.Bff.Api/Services/Ai/Context/StatedProfileReader.cs`
+
+**Suggested fix**
+
+Add Read on `sprk_userprofile` at Basic (own row) plus Create/Write at Basic if the profile wizard writes as the user,
+and Read on `sprk_workoffice` at Global (reference data), in the role XML; confirm against the profile wizard's writes.
+
+**Estimated effort**: a few hours plus a SpaarkeMaster release
+**Blockers**: none
+**Related**: whichever project owns the user profile (spaarkeai-assistant-enhancements); hand off once accepted
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)

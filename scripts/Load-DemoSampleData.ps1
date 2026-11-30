@@ -74,7 +74,8 @@
     Give the demo's people their own data instead of loading (demo environment plan W6). The dataset's 'personas' section
     names the internal people (General Counsel, Associate General Counsel, Legal Operations Manager). Each is matched to
     one enabled user of the customer's business unit with the same name (or the user -PersonaUser names), that user is
-    linked to the persona's contact (systemuser.sprk_primarycontact, which To Do and the Daily Briefing read), and the
+    linked to the persona's contact in both directions (systemuser.sprk_primarycontact, which the Daily Briefing reads,
+    and contact.sprk_systemuser, which Smart To Do and invoice approval read), and the
     tagged rows the dataset already files under that person become theirs (My Work reads the owner): matters and projects
     by their internal lawyer, events and to-dos by their assignee, documents by their matter or project (communications
     stay with the team: users read them at Basic depth). Only rows the load's team still owns are re-owned; a persona with no matching user is reported and its rows
@@ -369,12 +370,19 @@ function Resolve-TargetReferences {
 
     foreach ($group in ($Requirements | Where-Object { $_.Kind -eq 'option' } | Group-Object { "$($_.Entity).$($_.Column)" })) {
         $first = $group.Group[0]
+        # statuscode (D-28, #3246: an event's status lives there, not in the deprecated custom status column) is a status-reason
+        # column, read through its own metadata type. Only its Active-state reasons are offered: the row is created in the
+        # Active state, and an Inactive reason would need its statecode too.
+        $isStatus = $first.Column -eq 'statuscode'
+        $metadataType = if ($isStatus) { 'StatusAttributeMetadata' } else { 'PicklistAttributeMetadata' }
         try {
-            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
+            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.$($metadataType)?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
         }
         catch { $missing.Add("$($group.Name): not a readable choice column on the target ($_)"); continue }
+        $options = @($o.OptionSet.Options)
+        if ($isStatus) { $options = @($options | Where-Object { [int]$_.State -eq 0 }) }
         # English (1033) labels, not the label in the signed-in operator's own language.
-        $map = Get-DemoOptionMap -Options @($o.OptionSet.Options)
+        $map = Get-DemoOptionMap -Options $options
         $optionValues[$group.Name] = $map
         foreach ($req in $group.Group) {
             if (-not $map.ContainsKey($req.Name)) { $missing.Add("$($group.Name) (choice): label '$($req.Name)' not found") }
@@ -605,6 +613,9 @@ elseif ($Personas) {
     $navRows = @(& $reader (ConvertTo-DemoQuery -Set "EntityDefinitions(LogicalName='systemuser')/ManyToOneRelationships" -Select 'ReferencingAttribute,ReferencingEntityNavigationPropertyName' -Filter "ReferencingAttribute eq 'sprk_primarycontact'"))
     if ($navRows.Count -ne 1) { throw 'The target has no systemuser.sprk_primarycontact lookup (To Do and the Daily Briefing find the user''s contact through it). Is SpaarkeMaster current?' }
     $userNav = "$($navRows[0].ReferencingEntityNavigationPropertyName)"
+    $backRows = @(& $reader (ConvertTo-DemoQuery -Set "EntityDefinitions(LogicalName='contact')/ManyToOneRelationships" -Select 'ReferencingAttribute,ReferencingEntityNavigationPropertyName' -Filter "ReferencingAttribute eq 'sprk_systemuser'"))
+    if ($backRows.Count -ne 1) { throw 'The target has no contact.sprk_systemuser lookup (Smart To Do and invoice approval find the user''s contact through it). Is SpaarkeMaster current?' }
+    $contactNav = "$($backRows[0].ReferencingEntityNavigationPropertyName)"
     $users = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid,fullname,internalemailaddress,domainname,_sprk_primarycontact_value' -Filter "_businessunitid_value eq $($owner.BusinessUnitId) and isdisabled eq false and applicationid eq null"))
     $match = Resolve-DemoPersonaUsers -Personas @($dataset.personas) -Contacts @($dataset.contacts) -Users $users -Overrides $(if ($PersonaUser) { $PersonaUser } else { @{} })
     if ($match.Problems.Count -gt 0) {
@@ -642,10 +653,24 @@ elseif ($Personas) {
         $cid = "$cid".ToLowerInvariant()
         $contactHolders[$cid] = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid' -Filter "_sprk_primarycontact_value eq $cid") | ForEach-Object { "$($_.systemuserid)".ToLowerInvariant() })
     }
-    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -ContactHolders $contactHolders -LoadOwnerId "$($owner.TeamId)")
+    # The other direction (contact.sprk_systemuser, which Smart To Do and invoice approval read): the user each persona
+    # contact names, and every contact that names each bound user (any contact, tagged or not).
+    $contactUsers = @{}
+    $userContacts = @{}
+    foreach ($b in $match.Bindings) {
+        $cid = $contactIds[$b.ContactKey]
+        if ($cid) {
+            $cid = "$cid".ToLowerInvariant()
+            $contactUsers[$cid] = "$(@(& $reader (ConvertTo-DemoQuery -Set 'contacts' -Select 'contactid,_sprk_systemuser_value' -Filter "contactid eq $cid"))[0]._sprk_systemuser_value)".ToLowerInvariant()
+        }
+        if ($b.UserId) {
+            $userContacts[$b.UserId] = @(& $reader (ConvertTo-DemoQuery -Set 'contacts' -Select 'contactid' -Filter "_sprk_systemuser_value eq $($b.UserId)") | ForEach-Object { "$($_.contactid)".ToLowerInvariant() })
+        }
+    }
+    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -ContactHolders $contactHolders -ContactUsers $contactUsers -UserContacts $userContacts -LoadOwnerId "$($owner.TeamId)")
     foreach ($i in $personaPlan) {
         $who = if ($i.UserName) { $i.UserName } else { "persona $($i.Persona)" }
-        $what = if ($i.Kind -eq 'Link') { "$who -> contact '$($i.Name)'" } else { "$($i.Section) '$($i.Name)' -> $who" }
+        $what = switch ($i.Kind) { 'Link' { "$who -> contact '$($i.Name)'" } 'BackLink' { "contact '$($i.Name)' -> $who" } default { "$($i.Section) '$($i.Name)' -> $who" } }
         switch ($i.Action) {
             'Link' { Write-Host "  LINK     $what" }
             'Assign' { Write-Host "  ASSIGN   $what" }
@@ -658,6 +683,7 @@ elseif ($Personas) {
     $summary['personas'] = Invoke-DemoPersonas -Items $personaPlan `
         -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
         -Link { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "systemusers($($Item.UserId))" -Method PATCH -Body @{ "$userNav@odata.bind" = "/contacts($($Item.ContactId))" } } `
+        -BackLink { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "contacts($($Item.ContactId))" -Method PATCH -Body @{ "$contactNav@odata.bind" = "/systemusers($($Item.UserId))" } } `
         -Assign { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($Item.EntitySet)($($Item.RowId))" -Method PATCH -Body @{ 'ownerid@odata.bind' = "/systemusers($($Item.UserId))" } } `
         -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
 }

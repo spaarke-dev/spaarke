@@ -3055,6 +3055,30 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 **Estimated effort**: half a day to measure; fix unknown. **Blockers**: none. **Related**: 161 (pipeline timings), task 132 notifications.
 
+**Measured 2026-11-30** (App Insights `spe-insights-dev-67e2xz`, the owner's test submission 67ca0eca, INV-12345.1, 42 lines, 29 Nov 15:39Z):
+
+| Stage | Time | Note |
+|---|---|---|
+| Submit (POST, 202) | 1.7 s | 15:39:36.6 |
+| Queue wait | ~0 s | job started 15:39:38.35 |
+| Setup before extraction | ~7 s | to the first Content Understanding poll at 15:39:45 |
+| Content Understanding | ~36 s | 15:39:45 → 15:40:21; polls every 2 s until 15:39:59, then the service's `Retry-After` made the client wait ~22 s (`ContentUnderstandingClient.PollAsync` honours it, capped at 30 s) |
+| Mapping, code set, routing | ~7 s | 15:40:21 → 15:40:28 |
+| Line coding (`invoice-line-code`, gpt-4o-mini) | ~10 s | 2 chunks of up to 25 lines, run one after the other: 6.3 s + 3.4 s |
+| Evaluation and commit | < 1 s | "steps 1-5" at 15:40:38.97 |
+| After-commit steps | ~9 s | Signals, Decision Record, index enqueue, approvers, notification; terminal status written LAST (D-130 a) |
+| **Total, submit → terminal** | **~72 s** | job 69.9 s |
+
+The wizard polled every 2 s for 20 s, then at 15:40:34 and 15:40:49 (the browser throttled its timer, most likely because the page was in the background); it showed the result at 15:40:49, 1 s after completion. Other dev runs since 23 Nov: 18 s, 27 s, 37 s, 66 s (job time). The owner's "about 2 minutes" likely includes the upload before Submit.
+
+Options (owner's choice): (a) let the user close the wizard once the submission is Received ("Processing — you'll be notified"); the biggest win, independent of speed. (b) Code the chunks in parallel (~3 s here, more on long invoices). (c) Cap the service's `Retry-After` lower while polling (up to ~20 s here; risks throttling). (d) Move work out of the after-commit steps (~9 s), which conflicts with D-130 a's "terminal last" rule.
+
+**Fix, 2026-11-30 (owner chose a, "Close early + notify")**: client only. `InvoiceSubmissionWizard` takes `processingNote` and `processingCloseLabel`; while the status is not final the button reads the processing label and the outcome shows the note (`InvoiceResultCloseButton`, `InvoiceSubmissionOutcome`). The internal Create Invoice wizard passes "You can close this now… you'll get a notification in the app (the bell)…" and **Close**; the firm portal keeps its defaults. The bell is task 095b's `SubmissionOutcomeNotifier`, which already fires on every final status. Independent review (Sonnet): no fix-now finding. Known limits, accepted:
+- K1: a linked submission whose after-commit steps keep failing, or whose commit is refused to the last delivery, stays Processing with an admin-attention note and no bell (`InvoiceSubmissionProcessingJobHandler` `LeaveLinkedSubmissionAsync` and the final transient path). Before the fix the screen showed Processing forever in the same case; now the user who closed hears nothing. Rare; the admin note is the recovery path.
+- K2: no bell when `sprk_createdbyperson` is empty (the caller's sign-in maps to no single enabled Dataverse user) or the bell write fails (Warning log).
+- K3: whether the bell is visible in the Spaarke Console host is checked by the owner (checklist AE).
+- K5: the from-email submit (`SubmitInvoiceFromEmail.tsx`) renders the outcome directly and keeps the default caption; correct, just worded differently.
+
 ---
 
 ### DEF-074 — Invoice Review: command bar and record header like a standard record, the shared grid, one indicator column
@@ -3084,7 +3108,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | In progress: seed set fixed on work (dacfce0d3b; AiContent tests 17/17), goes with the next master PR (provisioning-r1 reviews). Live removals wait for the owner's typed OK: dev here; ACME by provisioning-r1 after the merge (PB-013 was seeded there 2026-11-27); future stamps after provisioning-r1's L2 redeploy |
+| **Status** | Done 2026-11-30 (#3368 closed). Seed set fixed and merged (dacfce0d3b, in master via #3369 at 673a698312). ACME: playbook deleted by provisioning-r1 with the owner's OK (2026-11-29; read-back 404 for the playbook and its node). New stamps: the dev L2 (API + worker) was redeployed from d9df7b56e6 (contains 673a698312), all checks passed. Dev: owner "delete if not needed"; a reference check found nothing else using it (no analysis, binding or other 1:N row), so playbook 1e657651… was deleted 2026-11-30 01:06:33Z (HTTP 204), node bb62553e removed by cascade (read-back 404 for both), uac-r2 notified before and after. Shared actions Extract Entities and Calculate Values and skill Invoice Processing kept |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |
@@ -3097,5 +3121,25 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 **Suggested fix**: remove PB-013 and its node, canvas and associations from the package and the export allow-list (coordinate with provisioning-r1, owner of the package); keep shared actions and skills that other playbooks use; on dev, delete the playbook and its node after a listed confirmation (or deactivate if a delete is refused). The INVEXT tool row goes too if nothing else references it.
 
 **Estimated effort**: half a day. **Blockers**: provisioning-r1 agrees the package change. **Related**: 050b, #3251.
+
+---
+
+### DEF-076 — DataGrid: rowSource with inline column definitions (no configId)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-11-30 |
+| **Source** | DEF-074 design, section B (`notes/def074-invoice-review-layout.md`), and the DEF-074 adversarial review finding 7 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3392 |
+
+**Description**: the shared `DataGrid` cannot host a list whose rows come from a BFF read model. Even with `rowSource` it requires a `sprk_gridconfiguration` (`configId`) and loads entity metadata through `IDataverseClient`, and its columns are Dataverse logical names. It also ignores column filters with `rowSource`, has no controlled selection or decidable-row rule, no row-click or highlighted-row callback, and always draws its own header card and footer. So Invoice Review's lines grid (DEF-074) stays a local Fluent `DataGrid`: it reuses the shared `HeaderCellContent` for sort and filter but keeps its own comparators, filter predicate and selection. Failure mode: each BFF-read-model grid repeats this code and drifts from the shared grid's look.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx` (~:136, :240-241, :1086-1119, :1280, :1392, :1859-1863, :1971-2015, :2158-2164); `src/solutions/InvoiceReview/src/components/LinesGrid.tsx`; `src/solutions/InvoiceReview/src/services/reviewModel.ts` (`sortLines`, `applyColumnFilters`).
+
+**Suggested fix**: inline column definitions with `rowSource` and no `configId`; filters applied to `rowSource` rows; controlled selection with a decidable predicate; a row-click / highlighted-row callback; a host option to hide the header card and footer. Then move the lines grid onto it.
+
+**Estimated effort**: 2-3 days. **Blockers**: none. **Related**: DEF-074 #3367.
 
 ---

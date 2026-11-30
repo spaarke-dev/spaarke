@@ -174,9 +174,10 @@ owns the row. Re-check (Security roles > Basic User) if a table's depth changes.
 ## Personas (`-Personas`)
 
 A demo is shown *as someone*. The Console decides what is "mine" in two ways: My Work lists the rows the user **owns**,
-and To Do and the Daily Briefing list the rows **assigned to the user's contact** (`systemuser.sprk_primarycontact`;
-To Do filters `sprk_assignedto` on it). After a load the team owns everything and no user has a contact, so those
-screens are empty for everyone.
+and To Do and the Daily Briefing list the rows **assigned to the user's contact**. The product finds that contact in
+two directions: the Daily Briefing and the to-do wizard follow the user's `systemuser.sprk_primarycontact`, while Smart
+To Do and invoice approval follow the contact's `contact.sprk_systemuser`. After a load the team owns everything and no
+user has a contact, so those screens are empty for everyone.
 
 The dataset's `personas` section names the internal people of the story:
 
@@ -186,7 +187,7 @@ The dataset's `personas` section names the internal people of the story:
 | `agc` | Marcus Webb (`ct-webb`) | Associate General Counsel, Commercial |
 | `legalops` | Priya Raman (`ct-raman`) | Legal Operations Manager |
 
-`-Personas` (after a load) does three things, each behind `-WhatIf` / ShouldProcess:
+`-Personas` (after a load) does three things, each write behind `-WhatIf` / ShouldProcess:
 
 1. **Matches** each persona to ONE enabled human user of the customer's business unit with the same name. Dataverse
    shows a guest with no licence as `# Name`; the `#` is ignored. `-PersonaUser @{ gc = 'someone@contoso.com' }`
@@ -198,7 +199,16 @@ The dataset's `personas` section names the internal people of the story:
      and To Do and the Daily Briefing stay empty for them;
    - another user, in any unit, enabled or not, is already linked to the persona's contact. A contact two users link
      to stands for nobody (To Do resolves the assignee to one user), so nothing is linked or re-owned. Clear that
-     user's `Primary Contact` first if this user should be the persona.
+     user's `Primary Contact`, and the contact's `System User`, first if this user should be the persona.
+
+   Both directions count in these two checks: a user whom another contact names in `System User` is linked to that
+   contact, and a contact whose `System User` names someone else is held by them.
+
+   Then it points the contact back at the user (`contact.sprk_systemuser`), so Smart To Do finds the persona too.
+   **This also grants approval:** invoice approval (`EligibleApproverResolver`) admits a contact that names a user, so
+   the persona user can approve invoices on every matter, project or work assignment whose approver-role field names
+   the persona's contact. That is the point for a demo of the approval flow; run `-Personas -WhatIf` first on any
+   stamp where that matters.
 3. **Re-owns** the tagged rows the dataset already files under that person: matters and projects by
    `links.assignedToInternal`, events and to-dos by `links.assignedTo`, documents by their matter or project. Only a
    row the load's team still owns is re-owned; a row someone gave to another owner is left alone. Communications stay

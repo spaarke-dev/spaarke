@@ -7,6 +7,22 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py`**: each scan totals the memory every open session holds (its `claude.exe` and every process whose nearest session it is; a nested session counts for itself). The report shows the total and lists sessions idle 4 h or longer by the app's session title (the last `custom-title` record in the transcript's tail, else the folder) with idle time and memory. The SessionStart banner lists them too, even with nothing flagged, leaving out the session it is shown in (from the hook's `session_id` on stdin). Listing only: sessions are never flagged or stopped.
+- **`.claude/FAILURE-MODES.md`**: G-26 rule bullet for idle sessions.
+
+###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
+
+- **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
+- **Office save fixture**: `OfficeVersionSaveTestWebAppFactory`'s Service Bus stub uses the host that sends, not the outer factory's `Services` (G-27 rule added); `OfficeVersionSaveFactoryTests` enforces it.
+
+###### 2026-11-29 — Runaway-process notifications that Windows drops are reported (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py` `notify`**: reads the Windows notification switches (system-wide, and Windows PowerShell's) on every run. While either is off it holds the notification (not marked sent, so it goes out once allowed) and records why; the SessionStart banner then says notifications cannot reach the user, even with nothing flagged. Before, Windows accepted and silently dropped the notification and the tree counted as notified.
+- **Notifications now go out as their own app, "Spaarke runaway processes"** (app ID `Spaarke.RunawayProcesses`), not under Windows PowerShell's borrowed ID, which did not appear in Settings > System > Notifications on this Windows build. `Register-RunawayScan.ps1` installs the Start-menu shortcut that carries the app ID (Windows shows a desktop program's notifications only for such an ID) and `-Unregister` removes it; a missing shortcut counts as blocked and the banner says so. Opening the shortcut shows the current report.
+- **`.claude/FAILURE-MODES.md`**: G-26 "Enforced by" updated.
+
 ###### 2026-11-26 — Runaway-process scanner and SessionStart banner (FAILURE-MODES G-26)
 
 - **New `scripts/quality/runaway-processes.py`**: lists processes that Claude Code sessions left running, with the owning session (from the `claude.exe --resume=<id>` ancestor, or a session path on a child's command line) or, for orphans, the session or worktree their command lines point to; verdicts safe-to-stop / likely-leaked / check / busy (protected) / idle-leftover. A live session's processes are at most `check`. `kill <pid>` rescans, stops only a still-stoppable tree by explicit PIDs (`check`/`busy` need `--force`), and never stops a Claude session; nothing is stopped automatically. Controls: `scripts/quality/tests/test_runaway_processes.py`.

@@ -63,7 +63,12 @@ function makeResult(id: string, score = 0.9): DocumentSearchResult {
   };
 }
 
-function makeResponse(results: DocumentSearchResult[], totalResults: number, durationMs = 200): DocumentSearchResponse {
+function makeResponse(
+  results: DocumentSearchResult[],
+  totalResults: number,
+  durationMs = 200,
+  nextOffset: number | null = null
+): DocumentSearchResponse {
   return {
     results,
     metadata: {
@@ -71,8 +76,19 @@ function makeResponse(results: DocumentSearchResult[], totalResults: number, dur
       returnedResults: results.length,
       searchDurationMs: durationMs,
       embeddingDurationMs: 30,
+      nextOffset,
     },
   };
+}
+
+/** A full first page of 20 with more to come: the server says the next page starts at `nextOffset`. */
+function firstPage(nextOffset = 20, prefix = 'doc'): DocumentSearchResponse {
+  return makeResponse(
+    Array.from({ length: 20 }, (_, i) => makeResult(`${prefix}-${i}`)),
+    20,
+    200,
+    nextOffset
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -82,6 +98,8 @@ function makeResponse(results: DocumentSearchResult[], totalResults: number, dur
 describe('useSemanticSearch', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Drop queued once-responses a previous test did not consume.
+    mockSearch.mockReset();
   });
 
   // --- Initial state ---
@@ -327,11 +345,7 @@ describe('useSemanticSearch', () => {
 
     it('should reuse searchIndexName in loadMore() request body', async () => {
       // First page — captures searchIndexName into the ref
-      const page1 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page1);
+      mockSearch.mockResolvedValueOnce(firstPage());
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
@@ -339,7 +353,7 @@ describe('useSemanticSearch', () => {
       });
 
       // Second page — loadMore should reuse the captured index
-      mockSearch.mockResolvedValueOnce(makeResponse([], 50));
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('doc-20')], 1));
       await act(async () => {
         result.current.loadMore();
       });
@@ -382,19 +396,29 @@ describe('useSemanticSearch', () => {
       expect(callArg.filters).toBeUndefined();
     });
 
-    it('should set hasMore when totalCount exceeds results length', async () => {
-      const response = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValue(response);
+    // #3318: the server's total is the count on the returned page, so "total > loaded" never held and the page never
+    // loaded a second page. The server's next offset says whether more exist.
+    it('should set hasMore when the server reports a next page, though the total equals the page', async () => {
+      mockSearch.mockResolvedValue(firstPage());
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
         result.current.search('test', defaultFilters);
       });
 
+      expect(result.current.totalCount).toBe(20);
       expect(result.current.hasMore).toBe(true);
+    });
+
+    it('should set hasMore false when the server reports no next page, whatever the total', async () => {
+      mockSearch.mockResolvedValue(makeResponse([makeResult('doc-1')], 50));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('test', defaultFilters);
+      });
+
+      expect(result.current.hasMore).toBe(false);
     });
 
     it('should set hasMore false when all results are loaded', async () => {
@@ -484,7 +508,8 @@ describe('useSemanticSearch', () => {
     it('applies the same degradation on loadMore so both pages use one scope', async () => {
       // If search() and loadMore() disagreed about the shape to send, the first page and the next
       // would be authorized against different scopes — one filtered, one rejected.
-      mockSearch.mockResolvedValue(makeResponse([makeResult('doc-1')], 5));
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('doc-1')], 1, 200, 3));
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('doc-2')], 1));
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
@@ -495,6 +520,7 @@ describe('useSemanticSearch', () => {
         result.current.loadMore();
       });
 
+      expect(mockSearch).toHaveBeenCalledTimes(2);
       const body = lastRequestBody();
       expect(body.scope).toBe('all');
       expect(body.entityType).toBeUndefined();
@@ -596,12 +622,7 @@ describe('useSemanticSearch', () => {
 
   describe('loadMore()', () => {
     it('should append results to existing set', async () => {
-      // First page
-      const page1 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`p1-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page1);
+      mockSearch.mockResolvedValueOnce(firstPage(20, 'p1'));
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
@@ -609,12 +630,7 @@ describe('useSemanticSearch', () => {
       });
       expect(result.current.results).toHaveLength(20);
 
-      // Second page
-      const page2 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`p2-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page2);
+      mockSearch.mockResolvedValueOnce(firstPage(40, 'p2'));
 
       await act(async () => {
         result.current.loadMore();
@@ -623,14 +639,13 @@ describe('useSemanticSearch', () => {
       expect(result.current.results).toHaveLength(40);
       expect(result.current.results[0].documentId).toBe('p1-0');
       expect(result.current.results[20].documentId).toBe('p2-0');
+      // The count shown is what is loaded, not the last page's own count.
+      expect(result.current.totalCount).toBe(40);
+      expect(result.current.hasMore).toBe(true);
     });
 
     it('should transition through loadingMore state', async () => {
-      const page1 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page1);
+      mockSearch.mockResolvedValueOnce(firstPage());
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
@@ -646,27 +661,221 @@ describe('useSemanticSearch', () => {
       expect(result.current.searchState).toBe('loadingMore');
     });
 
-    it('should pass correct offset in loadMore request', async () => {
-      const page1 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page1);
+    // #3422: a page can be filled from further down the index than its own size, so the next page starts where the
+    // server says, not at the number of results already shown.
+    it("should send the server's next offset, not the number of results shown", async () => {
+      mockSearch.mockResolvedValueOnce(firstPage(37));
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
         result.current.search('test query', defaultFilters);
       });
 
-      mockSearch.mockResolvedValueOnce(makeResponse([], 50));
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('doc-37')], 1));
       await act(async () => {
         result.current.loadMore();
       });
 
-      // Second call should have offset=20
       const secondCall = mockSearch.mock.calls[1][0] as Record<string, unknown>;
       const options = secondCall.options as Record<string, unknown>;
-      expect(options.offset).toBe(20);
+      expect(options.offset).toBe(37);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('should show a document that comes back on a later page once', async () => {
+      // A query-text search returns one row per matching passage, so the same document can match again further down.
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('a'), makeResult('b')], 2, 200, 2));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('lease', defaultFilters);
+      });
+
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('b'), makeResult('c')], 2));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(result.current.results.map(r => r.documentId)).toEqual(['a', 'b', 'c']);
+      expect(result.current.totalCount).toBe(3);
+    });
+
+    it('should fetch on past a page with nothing new, up to a limit', async () => {
+      // A page can be empty while more exist (every document on it was one the user cannot open). An empty page shows
+      // no list end to scroll to, so the hook fetches on by itself, three pages at most.
+      mockSearch
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 15))
+        .mockResolvedValueOnce(makeResponse([makeResult('found')], 1, 200, 45));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(2);
+      expect((mockSearch.mock.calls[1][0] as { options: { offset: number } }).options.offset).toBe(15);
+      expect(result.current.results.map(r => r.documentId)).toEqual(['found']);
+      expect(result.current.hasMore).toBe(true);
+    });
+
+    it('should stop after three pages in a row with nothing new', async () => {
+      mockSearch.mockResolvedValue(makeResponse([], 0, 200, 15));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(3);
+      expect(result.current.searchState).toBe('success');
+      expect(result.current.results).toEqual([]);
+      // The server still reports more, so the page must not present the empty list as all there is.
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it("should continue a cross-record search with the server's cursor, sent back unchanged", async () => {
+      mockSearch.mockResolvedValueOnce({
+        ...firstPage(20),
+        metadata: { ...firstPage(20).metadata, nextOffset: null, nextCursor: 'opaque-1' },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.hasMore).toBe(true);
+
+      mockSearch.mockResolvedValueOnce(makeResponse([makeResult('next-0')], 1));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      const options = (mockSearch.mock.calls[1][0] as { options: Record<string, unknown> }).options;
+      expect(options.cursor).toBe('opaque-1');
+      expect(options.offset).toBe(0);
+      expect(result.current.results).toHaveLength(21);
+    });
+
+    it('should stop at an empty page the server says it stopped checking early', async () => {
+      mockSearch.mockResolvedValue({
+        ...makeResponse([], 0),
+        metadata: { ...makeResponse([], 0).metadata, nextCursor: 'opaque-2', stoppedEarly: true },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('should keep the results and say more may exist when the cursor has expired', async () => {
+      mockSearch.mockResolvedValueOnce({
+        ...firstPage(20),
+        metadata: { ...firstPage(20).metadata, nextOffset: null, nextCursor: 'opaque-3' },
+      });
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      const problem = { title: 'Invalid Cursor', status: 400, detail: 'Run the search again.', code: 'INVALID_CURSOR' };
+      mockSearch.mockRejectedValueOnce(new ThrownApiError(problem.detail, 400, problem));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(result.current.searchState).toBe('success');
+      expect(result.current.errorMessage).toBeNull();
+      expect(result.current.results).toHaveLength(20);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('should not report stopping early when the search simply has nothing', async () => {
+      mockSearch.mockResolvedValueOnce(makeResponse([], 0));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+      expect(result.current.stoppedEarly).toBe(false);
+    });
+
+    it('should count pages with nothing new across load-more calls', async () => {
+      // Each load-more brings a page with nothing new; the limit spans calls, so the scroll cannot fetch forever.
+      mockSearch.mockResolvedValueOnce(firstPage(20));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+
+      mockSearch.mockResolvedValue(makeResponse([makeResult('doc-0')], 1, 200, 40));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(4);
+      expect(result.current.results).toHaveLength(20);
+      expect(result.current.stoppedEarly).toBe(true);
+      expect(result.current.hasMore).toBe(false);
+
+      act(() => {
+        result.current.loadMore();
+      });
+      expect(mockSearch).toHaveBeenCalledTimes(4);
+    });
+
+    it('should start the empty-page count again after a page that adds results', async () => {
+      mockSearch
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 20))
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 40))
+        .mockResolvedValueOnce(makeResponse([makeResult('a')], 1, 200, 60));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.hasMore).toBe(true);
+
+      mockSearch
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 80))
+        .mockResolvedValueOnce(makeResponse([], 0, 200, 100))
+        .mockResolvedValueOnce(makeResponse([makeResult('b')], 1, 200, 120));
+      await act(async () => {
+        result.current.loadMore();
+      });
+
+      expect(mockSearch).toHaveBeenCalledTimes(6);
+      expect(result.current.results.map(r => r.documentId)).toEqual(['a', 'b']);
+      expect(result.current.stoppedEarly).toBe(false);
+    });
+
+    it('should clear stopping early on a new search', async () => {
+      mockSearch.mockResolvedValue(makeResponse([], 0, 200, 15));
+      const { result } = renderHook(() => useSemanticSearch());
+
+      await act(async () => {
+        result.current.search('*', defaultFilters);
+      });
+      expect(result.current.stoppedEarly).toBe(true);
+
+      mockSearch.mockReset();
+      mockSearch.mockResolvedValueOnce(firstPage(20));
+      await act(async () => {
+        result.current.search('lease', defaultFilters);
+      });
+
+      expect(result.current.stoppedEarly).toBe(false);
+      expect(result.current.hasMore).toBe(true);
     });
 
     it('should be no-op when searchState is not success', () => {
@@ -701,11 +910,7 @@ describe('useSemanticSearch', () => {
     });
 
     it('should handle error during loadMore', async () => {
-      const page1 = makeResponse(
-        Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`)),
-        50
-      );
-      mockSearch.mockResolvedValueOnce(page1);
+      mockSearch.mockResolvedValueOnce(firstPage());
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
@@ -723,7 +928,6 @@ describe('useSemanticSearch', () => {
       expect(result.current.results).toHaveLength(20);
     });
   });
-
   // --- reset() ---
 
   describe('reset()', () => {
@@ -838,19 +1042,16 @@ describe('useSemanticSearch', () => {
 
   describe('edge cases', () => {
     it('should cap hasMore at MAX_RESULTS (1000)', async () => {
-      // Simulate having 1000 results already loaded, with totalCount > 1000
-      const results = Array.from({ length: 20 }, (_, i) => makeResult(`doc-${i}`));
-      // Report totalCount far exceeding MAX_RESULTS
-      const response = makeResponse(results, 5000);
-      mockSearch.mockResolvedValue(response);
+      // A first page of 1000 with a next page reported: the cap stops loading more.
+      const results = Array.from({ length: 1000 }, (_, i) => makeResult(`doc-${i}`));
+      mockSearch.mockResolvedValue(makeResponse(results, 1000, 200, 1000));
       const { result } = renderHook(() => useSemanticSearch());
 
       await act(async () => {
         result.current.search('test', defaultFilters);
       });
 
-      // With 20 results loaded and totalCount 5000, hasMore should be true
-      expect(result.current.hasMore).toBe(true);
+      expect(result.current.hasMore).toBe(false);
     });
 
     it('should handle AbortError from DOMException', async () => {

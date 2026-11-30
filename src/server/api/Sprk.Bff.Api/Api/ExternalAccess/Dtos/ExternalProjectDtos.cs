@@ -153,6 +153,15 @@ public sealed class ExternalDocumentListResponse
     /// </summary>
     [JsonPropertyName("canCreate")]
     public bool CanCreate { get; init; }
+
+    /// <summary>
+    /// <c>true</c> when the document delete route would admit this caller at the list level: Read on this parent and the
+    /// workforce ceiling that route declares (spaarke-SPA-external-access-platform-r4 D-27). A UI hint only: the creator
+    /// stamp is per row (the client shows Delete only on the caller's own rows), and the delete route still decides every
+    /// delete. Always written; an unanswered question is <c>false</c>.
+    /// </summary>
+    [JsonPropertyName("canDelete")]
+    public bool CanDelete { get; init; }
 }
 
 // ---------------------------------------------------------------------------
