@@ -74,7 +74,7 @@ function Root() {
   } else if (!api || !decisionApi) {
     body = <CodePageSpinner testId="invoicereview-bootstrapping" label="Loading…" />;
   } else {
-    body = <InvoiceReviewWithDecisions invoiceId={launch.invoiceId} initialLineId={launch.lineId} api={api} decisionApi={decisionApi} openRecord={openRecord} openCorrectionWizard={openCorrectionWizard} />;
+    body = <InvoiceReviewWithDecisions invoiceId={launch.invoiceId} initialLineId={launch.lineId} api={api} decisionApi={decisionApi} openRecord={openRecord} openCorrectionWizard={openCorrectionWizard} theme={theme} />;
   }
 
   return (

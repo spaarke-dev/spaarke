@@ -170,7 +170,7 @@ Merged into the work branch 2026-11-22 (18b02cbdcf). Nothing visible changes; th
 - [ ] Submit an invoice from the Create Invoice wizard: it is read and coded as before (In Review, lines filled).
 - [ ] In Invoice Review, **Confirm** an invoice document from the review queue: it still creates the invoice through the submission (as 050a).
 - [ ] The BFF starts with no warnings about `Finance:InvoiceExtractionPlaybookId` or `Finance:ExtractionDeploymentName` (both keys are gone).
-- Owner choice, no test: the old **FinanceExtraction** (PB-013) playbook rows in dev Dataverse are now unused. Leave them, or tell me to deactivate them (a live change).
+- DONE 2026-11-30 (no test needed): the old **FinanceExtraction** (PB-013) playbook was removed from dev, ACME and the package new customer environments get (DEF-075 #3368).
 
 ## Q. A firm submits through the external portal (task 053): PASSED 2026-11-24 (053 closed)
 This closes task 053. After it, task 079 has no open dependency. The dev BFF and the external portal both run master (the portal was deployed 2026-11-23).
@@ -277,8 +277,33 @@ When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 
 Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses); 5fb5cfb389 carries them.
 
+**Changed by #3369 (2026-11-29, in the Console since run 46297897446; the form launch gets it with uac-r2's next `sprk_createinvoicewizard` deploy):** "Add a law firm…" now opens the Dataverse side-pane lookup over law firms (active rows of the Law Firm type, no recent-records list) instead of the search list, and the Record step is the lookup only. The dev server 5d7286a9bb (live 2026-11-30 03:5xZ) also sets the record's **Billing firm** to the added firm when it has none. So in the checks below, read "a search over law firms" as the side-pane lookup, and add: after the add, the matter's Billing firm shows the firm if it was empty, and is unchanged if it already had one.
+
 - [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
 - [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.
 - [ ] **The add, then the invoice:** press "Add firm". Spaarke's own sentence about access appears (for example "<firm>'s people will get access to this record."), the upload appears, and the invoice submits as usual. On the matter, the firm is now assigned (the same as assigning it on the record).
 - [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
 - [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.
+
+## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
+
+Not checked by Claude: the Claude browser pane could not get a sign-in token for the Spaarke server ("Sign-in could not be verified for this session"), so every check below is still yours.
+
+Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
+
+- [ ] **Reads like a form:** top to bottom: the command bar, the record header (firm and invoice number with the status badge and tracking number on the left; Matter or Project, Period and Invoice date on the right), any banners, the totals, then the lines. There is no footer bar at the bottom any more.
+- [ ] **Commands:** "Decide invoice…" (or "View decision") is first and plain, not blue. Then Accept all clean lines (n), Correct an invoice value…, Add line…, Submit corrected invoice…. Tick lines: Accept selected (n)…, Disallow selected (n)… and Clear selection appear. While something saves, the commands grey out (they do not vanish) and "Saving…" shows at the end of the bar. A command you are not allowed to use is not shown at all.
+- [ ] **Width:** with lines ticked the bar holds 7 buttons. In the modal, does it fit, or wrap onto a second row in a way you can live with? (If not, the less-used commands move into a "More" menu.)
+- [ ] **One indicator column:** right after the tick box, one small icon per line: low confidence, timekeeper not on the roster, AI observation, or added by you (no more "Added" text in Status). Several marks show the top one with a count. Hover names all of them. Clicking it selects the line (for low confidence, the PDF boxes the value).
+- [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
+- [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
+
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): NOT READY. On the work branch, not merged; needs the master PR, then the Console updates itself and uac-r2 redeploys `sprk_createinvoicewizard`
+
+Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
+
+- [ ] **Close while processing:** submit an invoice. While it says Processing, the caption reads "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes." and the button reads **Close**. Press Close: the wizard closes at once.
+- [ ] **The notification:** within about a minute or two, the bell at the top of the app shows "Invoice <number> accepted" (or refused, held for review, or could not be processed). Its link opens the invoice (or the submission, when there is no invoice).
+- [ ] **From the Console too:** start Create Invoice from the Spaarke Console, submit, press Close while it processes. Is the bell visible there, and does the notification arrive? (If the Console has no bell, say so: the wording then promises something the Console cannot show.)
+- [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
+- [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.

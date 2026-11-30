@@ -1,21 +1,29 @@
+import type { ChipState } from '@spaarke/ui-components';
 import {
   EMPTY_ADD_LINE_FORM,
+  INDICATOR_FILTER_OPTIONS,
   LINE_FINDING_FALLBACK,
   LINE_FINDING_FALLBACK_UNKNOWN,
+  REVIEWER_ADDED_MEANING,
+  applyColumnFilters,
   buildAddLineRequest,
   buildLineCountCards,
   filterLines,
   findingsBadge,
+  firstLowConfidenceField,
   groupByRule,
   groupChecks,
+  hasColumnFilters,
   highlightFor,
   isDecidable,
   lineFindingText,
+  lineIndicators,
   lineStatusView,
   nextToDecide,
   planSuggestion,
   resolveFilterKey,
   reviewAccess,
+  sortLines,
 } from '../services/reviewModel';
 import { field, finding, flagged, line, lineId, review } from './testKit';
 
@@ -266,5 +274,191 @@ describe('buildAddLineRequest: number text (164b review K1)', () => {
   it('sends a blank as null', () => {
     const built = feeWithHours('  ');
     expect(built.ok && built.request.hours).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DEF-074 (#3367): the indicator column, the column sort and the column filters
+// ─────────────────────────────────────────────────────────────────────────────
+
+const lowFields = () => ({ ...line(1).fields, Hours: field({ lowConfidence: true, combined: 0.4 }), Date: field({ lowConfidence: true, combined: 0.3 }) });
+const aiObservation = () => [
+  finding({ valuesRead: [{ name: 'Block billing', value: 'true', field: 'Observation.BlockBilling', confidence: 0.8, belowReliabilityThreshold: false }] }),
+];
+
+describe('lineIndicators (DEF-074)', () => {
+  it('has none for a line with no mark', () => {
+    expect(lineIndicators(line(1))).toEqual([]);
+  });
+
+  it('low confidence: one indicator naming the values, in the screen words', () => {
+    const marks = lineIndicators(line(1, { fields: lowFields() }));
+    expect(marks.map(m => m.kind)).toEqual(['lowConfidence']);
+    expect(marks[0].text).toBe('Low confidence, compare with the invoice: Date, Hours');
+    expect(marks[0].tone).toBe('warning');
+  });
+
+  it('not on roster: a Fee line with no matched timekeeper', () => {
+    const marks = lineIndicators(line(1, { timekeeper: null }));
+    expect(marks.map(m => m.kind)).toEqual(['notOnRoster']);
+    expect(marks[0].text).toBe("Timekeeper not on the firm's roster");
+  });
+
+  it('must-not-fire: an Expense line has no roster mark even without a timekeeper', () => {
+    expect(lineIndicators(line(1, { type: 'Expense', timekeeper: null }))).toEqual([]);
+  });
+
+  it('AI observation: a finding that read an Observation value', () => {
+    const marks = lineIndicators(flagged(1, { findings: aiObservation() }));
+    expect(marks.map(m => m.kind)).toEqual(['aiObservation']);
+    expect(marks[0].tone).toBe('brand');
+  });
+
+  it('must-not-fire: a finding that read an ordinary value is not an AI observation', () => {
+    expect(lineIndicators(flagged(1))).toEqual([]);
+  });
+
+  it('added by reviewer (D3): the informative mark with the meaning as its text', () => {
+    const marks = lineIndicators(line(1, { reviewerAdded: true }));
+    expect(marks).toEqual([{ kind: 'reviewerAdded', text: REVIEWER_ADDED_MEANING, tone: 'informative' }]);
+  });
+
+  it('keeps the priority order when a line has all four', () => {
+    const all = flagged(1, { timekeeper: null, reviewerAdded: true, fields: lowFields(), findings: aiObservation() });
+    expect(lineIndicators(all).map(m => m.kind)).toEqual(['lowConfidence', 'notOnRoster', 'aiObservation', 'reviewerAdded']);
+  });
+
+  it('firstLowConfidenceField: the first low-confidence value, or null', () => {
+    expect(firstLowConfidenceField(line(1, { fields: lowFields() }))).toBe('Date');
+    expect(firstLowConfidenceField(line(1))).toBeNull();
+  });
+});
+
+describe('sortLines (DEF-074)', () => {
+  const seqs = (ls: ReturnType<typeof sortLines>) => ls.map(l => l.sequence);
+
+  it('with no sort, or a tie, keeps invoice order whatever order the lines arrive in', () => {
+    const shuffled = [line(3), line(1), line(2)];
+    expect(seqs(sortLines(shuffled, null))).toEqual([1, 2, 3]);
+    // All three share one date, so a date sort in either direction leaves invoice order.
+    expect(seqs(sortLines(shuffled, { column: 'date', direction: 'desc' }))).toEqual([1, 2, 3]);
+  });
+
+  it('amount, ascending and descending', () => {
+    const ls = [line(1, { amount: 300 }), line(2, { amount: 100 }), line(3, { amount: 200 })];
+    expect(seqs(sortLines(ls, { column: 'amount', direction: 'asc' }))).toEqual([2, 3, 1]);
+    expect(seqs(sortLines(ls, { column: 'amount', direction: 'desc' }))).toEqual([1, 3, 2]);
+  });
+
+  it('date sorts as a calendar date', () => {
+    const ls = [line(1, { date: '2025-03-12' }), line(2, { date: '2025-03-09' }), line(3, { date: '2024-12-31' })];
+    expect(seqs(sortLines(ls, { column: 'date', direction: 'asc' }))).toEqual([3, 2, 1]);
+  });
+
+  it('hours: a Fee line by its hours, an Expense line (no hours) last in BOTH directions', () => {
+    const ls = [line(1, { quantity: 2 }), line(2, { type: 'Expense', quantity: 99 }), line(3, { quantity: 0.5 })];
+    expect(seqs(sortLines(ls, { column: 'hours', direction: 'asc' }))).toEqual([3, 1, 2]);
+    expect(seqs(sortLines(ls, { column: 'hours', direction: 'desc' }))).toEqual([1, 3, 2]);
+  });
+
+  it('approved: an undecided line (no approved amount) last in both directions', () => {
+    const ls = [line(1), line(2, { approvedAmount: 50 }), line(3, { approvedAmount: 10 })];
+    expect(seqs(sortLines(ls, { column: 'approved', direction: 'asc' }))).toEqual([3, 2, 1]);
+    expect(seqs(sortLines(ls, { column: 'approved', direction: 'desc' }))).toEqual([2, 3, 1]);
+  });
+
+  it('timekeeper: by the name shown, ignoring case', () => {
+    const ls = [line(1, { timekeeper: { id: 'a', name: 'zed', classification: 1 } }), line(2, { timekeeper: { id: 'b', name: 'Alpha', classification: 1 } })];
+    expect(seqs(sortLines(ls, { column: 'timekeeper', direction: 'asc' }))).toEqual([2, 1]);
+  });
+
+  it('findings: by highest severity, then count; a line with none is lowest', () => {
+    const none = line(1);
+    const warn = flagged(2);
+    const crit = flagged(3, { highestSeverity: 'Critical' });
+    const critTwo = flagged(4, { highestSeverity: 'Critical', findingCount: 2, findings: [finding(), finding({ policyCode: 'X' })] });
+    expect(seqs(sortLines([none, warn, crit, critTwo], { column: 'findings', direction: 'desc' }))).toEqual([4, 3, 2, 1]);
+  });
+
+  it('status: by the label the screen shows (Pending reads Processing)', () => {
+    const ls = [line(1, { status: 'Pending', statusLabel: 'Processing' }), flagged(2), line(3)];
+    // Clean, Processing, To decide
+    expect(seqs(sortLines(ls, { column: 'status', direction: 'asc' }))).toEqual([3, 1, 2]);
+  });
+
+  it('does not change the lines it is given', () => {
+    const ls = [line(2, { amount: 1 }), line(1, { amount: 2 })];
+    sortLines(ls, { column: 'amount', direction: 'asc' });
+    expect(seqs(ls)).toEqual([2, 1]);
+  });
+});
+
+describe('column filters (DEF-074)', () => {
+  const seqs = (ls: ReturnType<typeof applyColumnFilters>) => ls.map(l => l.sequence);
+
+  it('no filter, or empty filters, passes every line', () => {
+    const ls = [line(1), flagged(2)];
+    expect(applyColumnFilters(ls, {})).toHaveLength(2);
+    const empty: ChipState = { timekeeper: { kind: 'text', value: '  ' }, indicators: { kind: 'optionset', values: [] } };
+    expect(applyColumnFilters(ls, empty)).toHaveLength(2);
+    expect(hasColumnFilters({})).toBe(false);
+    expect(hasColumnFilters({ date: undefined })).toBe(false);
+    expect(hasColumnFilters({ date: { kind: 'daterange', from: '2025-01-01T00:00:00.000Z' } })).toBe(true);
+  });
+
+  it('date range: inclusive on both ends; a line with no date never matches an active range', () => {
+    const ls = [line(1, { date: '2025-03-01' }), line(2, { date: '2025-03-15' }), line(3, { date: '2025-03-31' }), line(4, { date: '2025-04-02' }), line(5, { date: null })];
+    const range: ChipState = { date: { kind: 'daterange', from: '2025-03-15T00:00:00.000Z', to: '2025-03-31T23:59:59.999Z' } };
+    expect(seqs(applyColumnFilters(ls, range))).toEqual([2, 3]);
+    expect(seqs(applyColumnFilters(ls, { date: { kind: 'daterange', to: '2025-03-01T23:59:59.999Z' } }))).toEqual([1]);
+  });
+
+  it('text filters: contains (default), begins, equals; case-insensitive', () => {
+    const ls = [line(1, { narrative: 'Draft the motion' }), line(2, { narrative: 'Review motion' }), line(3, { narrative: 'motion' })];
+    const by = (op: 'contains' | 'begins' | 'equals' | undefined) => seqs(applyColumnFilters(ls, { narrative: { kind: 'text', value: 'MOTION', op } }));
+    expect(by(undefined)).toEqual([1, 2, 3]);
+    expect(by('contains')).toEqual([1, 2, 3]);
+    expect(by('begins')).toEqual([3]);
+    expect(by('equals')).toEqual([3]);
+  });
+
+  it('timekeeper text reads what the cell shows (the roster name, else the billed name, else the line type)', () => {
+    const ls = [
+      line(1, { timekeeper: { id: 'a', name: 'Jo Partner', classification: 1 } }),
+      line(2, { timekeeper: null, timekeeperAsBilled: 'Unknown Person' }),
+      line(3, { type: 'Expense' }),
+    ];
+    const by = (value: string) => seqs(applyColumnFilters(ls, { timekeeper: { kind: 'text', value } }));
+    expect(by('partner')).toEqual([1]);
+    expect(by('unknown')).toEqual([2]);
+    expect(by('expense')).toEqual([3]);
+  });
+
+  it('indicators: a line passes when it has ANY chosen mark; "Added by reviewer" is an option', () => {
+    const ls = [line(1), line(2, { timekeeper: null }), flagged(3, { findings: aiObservation() }), line(4, { reviewerAdded: true }), line(5, { reviewerAdded: true, timekeeper: null })];
+    const by = (...values: number[]) => seqs(applyColumnFilters(ls, { indicators: { kind: 'optionset', values } }));
+    expect(by(4)).toEqual([4, 5]);
+    expect(by(2)).toEqual([2, 5]);
+    expect(by(3)).toEqual([3]);
+    expect(by(2, 4)).toEqual([2, 4, 5]);
+    // The header menu stores numbers; a stored string is read the same way.
+    expect(seqs(applyColumnFilters(ls, { indicators: { kind: 'optionset', values: ['4'] } }))).toEqual([4, 5]);
+    expect(INDICATOR_FILTER_OPTIONS.map(o => o.label)).toEqual(['Low confidence', 'Not on roster', 'AI observation', 'Added by reviewer']);
+  });
+
+  it('findings: by the severity the cell shows; None is a line with no findings', () => {
+    const ls = [line(1), flagged(2), flagged(3, { highestSeverity: 'Critical' }), flagged(4, { highestSeverity: 'Info' })];
+    const by = (...values: number[]) => seqs(applyColumnFilters(ls, { findings: { kind: 'optionset', values } }));
+    expect(by(1)).toEqual([3]);
+    expect(by(2)).toEqual([2]);
+    expect(by(3)).toEqual([4]);
+    expect(by(4)).toEqual([1]);
+    expect(by(1, 4)).toEqual([1, 3]);
+  });
+
+  it('filters on different columns combine (AND)', () => {
+    const ls = [line(1, { reviewerAdded: true, narrative: 'alpha' }), line(2, { reviewerAdded: true, narrative: 'beta' }), line(3, { narrative: 'alpha' })];
+    const both: ChipState = { indicators: { kind: 'optionset', values: [4] }, narrative: { kind: 'text', value: 'alpha' } };
+    expect(seqs(applyColumnFilters(ls, both))).toEqual([1]);
   });
 });

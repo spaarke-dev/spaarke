@@ -3,16 +3,7 @@
   "snapshotDate": "2026-11-25",
   "recordTypes": ["sprk_matter", "sprk_project"],
   "options": {
-    "sprk_event.sprk_eventstatus": [
-      "Draft",
-      "Open",
-      "Completed",
-      "Closed",
-      "On Hold",
-      "Cancelled",
-      "Reassigned",
-      "Archived"
-    ],
+    "sprk_event.statuscode": ["Draft", "Open", "Completed", "Closed", "On Hold", "Reassigned"],
     "sprk_event.sprk_priority": ["Low", "Normal", "High", "Urgent"],
     "sprk_todo.sprk_priority": ["Urgent", "Important", "Medium", "Low"],
     "sprk_communication.sprk_direction": ["Incoming", "Outgoing"],

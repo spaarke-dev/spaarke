@@ -202,12 +202,22 @@ const CorrectionHost: React.FC<ICorrectionHostProps> = ({
       renderReport={renderReport}
       keepPolling={keepPollingWhileHeld}
       renderAccepted={renderAccepted}
+      processingNote={INTERNAL_PROCESSING_NOTE}
+      processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
     />
   );
 };
 
 // The status poll keeps going after a terminal answer only for a held submission, which Override / Return can still move.
 const keepPollingWhileHeld = (status: InvoiceSubmissionStatusView): boolean => isBlockedStatus(status);
+
+// ISS-062 (owner 2026-11-30, "close early + notify"): processing takes up to a minute or more, and the user need not watch it. Closing
+// the wizard does not stop it, and the BFF tells the internal submitter how it ended in the app's notification bell (task 095b,
+// SubmissionOutcomeNotifier; Accepted, refused, held or failed, with a link). So while it processes, the button reads "Close" and the
+// caption says so; once a result is read the button reads "Done" as before.
+export const INTERNAL_PROCESSING_NOTE =
+  "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes.";
+export const INTERNAL_PROCESSING_CLOSE_LABEL = 'Close';
 
 // ---------------------------------------------------------------------------
 // CreateInvoiceWizard
@@ -318,6 +328,8 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
       renderReport={renderReport}
       keepPolling={keepPollingWhileHeld}
       renderAccepted={renderAccepted}
+      processingNote={INTERNAL_PROCESSING_NOTE}
+      processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
     />
   );
 };

@@ -395,7 +395,7 @@ public sealed class SessionFileLazyReindexSeamTests
                         KnowledgeSourceName = d.FileName,
                         Score = 0.9,
                         ChunkIndex = d.ChunkIndex ?? 0,
-                        ChunkCount = d.ChunkCount,
+                        ChunkCount = d.ChunkCount ?? 0,
                     })
                     .ToList();
 

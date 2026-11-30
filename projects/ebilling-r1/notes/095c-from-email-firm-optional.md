@@ -764,6 +764,7 @@ BigInt cannot be field-secured. Any non-blank value holds, so an unknown future 
 | `InvoiceSubmissionPersister` | writes it on the held invoice create | app-only transaction |
 | `InheritedAccessPermission` | names it only to refuse it to the generic writers | (registration only) |
 | 095d assign-firm (planned) | clears it | must be typed, app-only; must be added to the guard's reviewed list |
+| `AccessModelSourceColumns` (field-mapping-r1 task 067, #3328; added here 2026-11-30 at its request) | names `sprk_vendororg` and `sprk_firmhold` in a static closed list, so field mapping never copies them past the caller's column view on create, send, push or Repair; reads and writes no row (a static class, no entity service). Reviewed by uac-r2 2026-11-28 (per field-mapping-r1) | none (no Dataverse call) |
 | `InvoiceSubmissionRerun` (095d-2a-2) | reads it with the invoice row (`StateOf` must be RerunPending); clears the rerun-pending marker in the re-run's one commit, the same transaction that writes `assignFirm.rulesRerun = completed`; the only clearer of that marker | app-only `IGenericEntityService` (read and `ExecuteTransactionAsync`, row-version conditioned) |
 
 Callers of `InvoiceFirmHold` (read from the code, 095c-5 pass-2 review; every one passes its own app-only `_entities`, never the caller's token):

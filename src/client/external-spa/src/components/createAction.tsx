@@ -124,11 +124,43 @@ function keepFocusInDialogIfRemoved(element: HTMLElement, dialog: HTMLElement): 
   element.addEventListener('focusout', onFocusOut);
 }
 
-/** The element that has focus now, for `restoreFocusTo` later (null when focus is on the page body or nowhere). */
+const DIALOG_SELECTOR = '[role=dialog], [role=alertdialog]';
+
+/**
+ * The element that has focus now, for `restoreFocusTo` later (null when focus is on the page body or nowhere).
+ *
+ * D-50 (#3371): an item of a popup menu (the phone "More actions" overflow) is not a usable target. Fluent portals the
+ * menu outside the record dialog, so the item has no dialog around it, and the item is gone once the menu closes. A
+ * child dialog opened from that item would then return focus to the page body. When focus is in a menu, the target is
+ * the button that opened it (the open menu button, `aria-haspopup="menu"` with `aria-expanded="true"`) inside the dialog
+ * that button sits in. When no such button is found, the target keeps the item but falls back to the topmost open
+ * dialog, so focus still lands inside the record.
+ */
 export function currentFocusTarget(): FocusTarget | null {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body) return null;
-  return { element: active, dialog: active.closest<HTMLElement>('[role=dialog], [role=alertdialog]') };
+  const dialog = active.closest<HTMLElement>(DIALOG_SELECTOR);
+  if (dialog || !active.closest('[role=menu]')) return { element: active, dialog };
+  const trigger = openMenuButton();
+  if (trigger) return { element: trigger, dialog: trigger.closest<HTMLElement>(DIALOG_SELECTOR) };
+  return { element: active, dialog: topmostDialog() };
+}
+
+/**
+ * The menu button whose menu is open now (the last one in document order, when there are several). A menu item that opens
+ * a submenu also carries `aria-expanded`, but it is gone once the menu closes, so it is never the target.
+ */
+function openMenuButton(): HTMLElement | null {
+  const open = document.querySelectorAll<HTMLElement>(
+    '[aria-haspopup="menu"][aria-expanded="true"]:not([role=menuitem])'
+  );
+  return open.length > 0 ? open[open.length - 1] : null;
+}
+
+/** The last open dialog in document order: the topmost one, since Fluent portals each new dialog after the others. */
+function topmostDialog(): HTMLElement | null {
+  const dialogs = document.querySelectorAll<HTMLElement>(DIALOG_SELECTOR);
+  return dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
 }
 
 /**
