@@ -78,3 +78,23 @@ Open: (1) non-billing seed for the test user; (2) whether the run was signed in 
 - **Copilot Chat** ("Show my Spaarke invoice decisions"): the widget rendered (Decide lane, counts 37 / 11 / 0 / 26 / 0), each billing item with "Open in Invoice Review". The model's table links go to `main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId=<guid>` on the dev org.
 - **Billing item opens Invoice Review:** clicking "Open in Invoice Review" in the widget made the host open a window on the dev Dataverse org (the widget's `openLink` was accepted). The browser pane blocks windows opened by automated clicks, so the final page load was not observed; one human click confirms it.
 - Small text issue: "1 privileged items" (plural with 1). The phrase comes from the model-visible summary; noted for mcp-r2.
+
+## Run 5: mcp-r1 in the browser pane, 2026-11-30 ~18:11–18:20Z (dev BFF `e3f9a78279`, Origin check Enforce) — 042 write checks
+- **Who:** the owner's account, on the owner's go ("Run them, go given", then "Use my account", 2026-11-30). **The non-admin requirement was waived by the owner for this run**; Run 2 and Run 3 already covered the non-admin path.
+- **Where:** Copilot Chat, "Show my Spaarke decisions to approve or rebudget". The widget listed 26 Approve or rebudget items, all "Matter has no active budget". Email-sending actions were not used (Assign Task was skipped every time).
+- **Save 1, with a "because" reason:** "Integrated Intellectual Asset Management Patent". Create budget 10,000 USD with a reason, Assign Task skipped, a "because" typed on Confirm. The widget read back "Recorded · Judgement · 18:15:10Z · 25 other open items left". The decided view does not display the "because" text, so it was entered but not read back.
+- **Save 2, two actions:** "Matter 123456.01 Word Add In 10-22-2026". Create budget 5,000 USD plus Add To Do (assignee picked through the lookup search; due 12/15/2026), a "because" on Confirm (checked in the box before recording). Recorded 18:19:55Z; the To Do appears under "Next steps created"; 24 items left.
+- **Server timings (App Insights, "MCP tool … completed", all outcome ok):**
+
+  | Tool | n | p50 | max | Target (p95) |
+  |---|---|---|---|---|
+  | show | 2 | 1,472 ms | 3,657 ms | 3 s: the max is over |
+  | page | 4 | 1,000 ms | 1,516 ms | 3 s: met |
+  | plan | 1 | 3,109 ms | 3,109 ms | 3 s: just over |
+  | lookup | 2 | 475 ms | 503 ms | met |
+  | complete (budget + To Do) | 1 | 7,123 ms | 7,123 ms | 15 s: met (Run 3: 26.9 s for four actions before the NFR-01 fixes; ontology-r1's four-action run on 2026-11-29: 13,990 ms) |
+
+  The samples are too small for a real p95. They are recorded as observed, not as a pass.
+- **Telemetry gap:** save 1's plan read and save ran (Kestrel's request counter on the same connection moved from `…3E` to `…52`, and the widget shows the record), but neither the requests nor the "MCP tool" traces reached App Insights. The BFF runs on one instance, nothing was sampled (itemCount = 1) and other traces in that window were ingested. Save 2's calls arrived within a minute.
+- **Not done:** the 50-save run. Driving the sandboxed widget by screenshot takes about 25 browser actions per save, so 50 saves are not practical this way. That run needs a person, or a scripted MCP client.
+- **UX seen:** the wizard now leads with the finding ("Matter has no active budget") as its heading, as the owner asked in Run 3. The row cards still showed the clipped rule name "Matter has n…" (F1, fixed by PR #3428, not yet deployed).

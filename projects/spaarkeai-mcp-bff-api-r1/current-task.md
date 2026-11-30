@@ -25,11 +25,10 @@
   - **F1** fix **PR #3428** (branch `fix/worklist-slim-row-finding-budget`, worktree `C:\wtslim`; 94 tests pass): the slim row's rule name was clipped to about 12 characters. Ontology-r1 has been asked to review; the merge needs the owner's go. mcp-r2 has been told about the one-line change to its test.
   - **F4**: FR-02 has no RFC 9728 metadata. This is the open FR-02 ADR-amendment owner item.
 - Dev BFF `e3f9a78279`: gate PASSED (uac-r2): 302 requests, 0 5xx, no MCP-ORIGIN refusals.
-- **042 IN PROGRESS (owner 2026-11-30: "Run them, go given", then "Use my account").** Writes run in the browser pane as the owner; record that the non-admin requirement was waived.
-  - Plan: 1 because-resolve, then about 20 saves (mixed single and multi-action), skipping any action that sends email (budget inquiry; check whether Assign Task notifies by email). Note start and end UTC, then pull per-tool p95 from App Insights (`spe-insights-dev-67e2xz`, `-g spe-infrastructure-westus2`, `--offset`) for "MCP tool {tool} completed".
-  - State at checkpoint (~18:05Z): Copilot Chat conversation "Spaarke Decisions Needing Approval" is open, filtered to Approve or rebudget (26 items, all "Matter has no active budget"). The wizard is open on item 1 of 26, "Integrated Intellectual Asset Management Patent" (steps: What was found, Create budget, Assign Task, Next steps, Confirm).
-  - The widget is a sandboxed iframe: `find`/`read_page` can't see it, so drive it by screenshot coordinates. Scrolling inside the wizard blanked the view; scroll back up.
-  - Live evidence of the F1 defect: the rows show "Matter has n…" (fixed by #3428).
+- **042 Run 5 DONE (owner 2026-11-30: "Run them, go given", then "Use my account"; non-admin waived).** Two saves recorded in Copilot Chat as the owner: save 1 (because-resolve, budget) 18:15:10Z; save 2 (budget + Add To Do, lookup used) 18:19:55Z. complete 7.1 s, plan 3.1 s, show max 3.7 s, page ≤ 1.5 s, lookup ≤ 0.5 s. Written up in `notes/live-e2e-results.md` Run 5.
+  - Open: the 50-save run is not practical by screenshot (~25 actions per save): **owner decides** — do it by hand, or waive it and close 042 on Runs 3–5.
+  - Open: save 1's telemetry (plan + complete) never reached App Insights, though the calls ran (Kestrel counter `…3E`→`…52`). If it is still missing, file an ISS (telemetry gap).
+  - Widget driving: sandboxed iframe, screenshot coordinates only. Footer: page scroll down 12 at (765,400), iframe scroll down 15 at (535,200); footer buttons y≈537. Date inputs need `key` presses, not `type`.
 - **Merges approved by the owner** ("Yes, merge when green"): #3419 and #3428, merge commits, once Router is green. #3419's red "Server tests (office scope) (rest)" was cancelled at its 20-minute timeout; it is advisory, not ours.
 - After 042: mark 042 done, then finish 090 steps 5–9 (README/plan Complete, prune CLAUDE.md, drift check, /devops-project-archive). Before archive, the owner still has to decide: the hand-off targets for #3240 and #3261; deleting the spike branch; deleting the merged branches.
 
