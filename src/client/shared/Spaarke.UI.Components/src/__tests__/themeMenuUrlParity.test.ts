@@ -268,36 +268,133 @@ describe('sprk_ThemeMenu.js routes setTheme and init through buildThemeUrl', () 
   });
 });
 
-describe('sprk_ThemeMenu.js updateLogo reads the parsed themeOption entry', () => {
-  const LIGHT_LOGO = 'sprk_spaarkefulllogoSVG';
-  const DARK_LOGO = 'sprk_spaarkelogoallwhite';
+describe('sprk_ThemeMenu.js updateLogo reads the parsed themeOption entry and swaps only the src (FR-26)', () => {
+  const BLACK_LOGO = 'sprk_SpaarkeBlackFullLogoSVG';
+  const WHITE_LOGO = 'sprk_spaarkelogoallwhite';
+  const GREY_LOGO = 'sprk_spaarkefulllogoSVG';
+  const logoSrc = (): string => (document.getElementById('logo') as HTMLImageElement).src;
+  const showLogo = (name: string): void => {
+    document.body.innerHTML = `<img id="logo" src="/WebResources/${name}">`;
+  };
   let logSpy: jest.SpyInstance;
 
   beforeEach(() => {
     logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    document.body.innerHTML = `<img id="logo" src="/WebResources/${LIGHT_LOGO}">`;
+    showLogo(GREY_LOGO);
   });
 
   afterEach(() => {
     logSpy.mockRestore();
+    jest.useRealTimers();
     window.history.replaceState({}, '', '/');
     document.body.innerHTML = '';
   });
 
+  it('never replaces a header image that is not a Spaarke logo (ADR-006 revision 2.2 (d))', () => {
+    document.body.innerHTML =
+      '<div data-id="navbar-container"><img id="org" class="navBarArea" alt="logo" src="/WebResources/contoso_logo.png"></div>';
+    window.history.replaceState({}, '', `/main.aspx?appid=x&${DARK}`);
+    const org = document.getElementById('org') as HTMLImageElement;
+    const before = org.src;
+
+    expect(win.Spaarke.Theme.updateLogo()).toBe(false);
+    expect(org.src).toBe(before);
+  });
+
   it.each([
-    ['the theme entry is the only flag', `/main.aspx?appid=x&${DARK}`, DARK_LOGO],
+    ['the theme entry is the only flag', `/main.aspx?appid=x&${DARK}`, WHITE_LOGO],
     [
       'the theme entry sits among other flag entries',
       '/main.aspx?flags=FCB.A%3Dtrue%2CthemeOption%3Ddarkmode',
-      DARK_LOGO,
+      WHITE_LOGO,
     ],
-    ['there is no flag', '/main.aspx?appid=x', LIGHT_LOGO],
-    ['another parameter merely contains the flag text', `/main.aspx?ref=${DARK}`, LIGHT_LOGO],
+    ['there is no flag', '/main.aspx?appid=x', BLACK_LOGO],
+    ['another parameter merely contains the flag text', `/main.aspx?ref=${DARK}`, BLACK_LOGO],
   ])('swaps to the logo that matches the URL when %s', (_label, url, expectedLogo) => {
     window.history.replaceState({}, '', url);
 
     expect(win.Spaarke.Theme.updateLogo()).toBe(true);
 
-    expect((document.getElementById('logo') as HTMLImageElement).src).toContain(expectedLogo);
+    expect(logoSrc()).toContain(expectedLogo);
+  });
+
+  it.each([
+    ['black', BLACK_LOGO, true, WHITE_LOGO],
+    ['black', BLACK_LOGO, false, BLACK_LOGO],
+    ['white', WHITE_LOGO, true, WHITE_LOGO],
+    ['white', WHITE_LOGO, false, BLACK_LOGO],
+    ['old grey', GREY_LOGO, true, WHITE_LOGO],
+    ['old grey', GREY_LOGO, false, BLACK_LOGO],
+  ])('a header showing the %s logo ends on the right logo (dark flag: %s)', (_label, from, dark, expectedLogo) => {
+    window.history.replaceState({}, '', dark ? `/main.aspx?appid=x&${DARK}` : '/main.aspx?appid=x');
+    showLogo(from);
+
+    expect(win.Spaarke.Theme.updateLogo()).toBe(true);
+
+    expect(logoSrc()).toContain(expectedLogo);
+  });
+
+  // Justification (beyond the step-5 list): the old selectors and the name match were case-sensitive, which is
+  // why the black logo (capital S, B, F, L, SVG) was missed; this pins the case-insensitive matching.
+  it('recognises a Spaarke logo name whatever its letter case', () => {
+    window.history.replaceState({}, '', `/main.aspx?${DARK}`);
+    showLogo('SPRK_SPAARKEBLACKFULLLOGOSVG');
+
+    expect(win.Spaarke.Theme.updateLogo()).toBe(true);
+
+    expect(logoSrc()).toContain(WHITE_LOGO);
+  });
+
+  it('changes only the src: other attributes, style and the header children are unchanged', () => {
+    document.body.innerHTML =
+      `<header id="hdr"><img id="logo" class="brand" alt="Spaarke" width="120" data-x="1" ` +
+      `style="margin-left: 4px; filter: none" src="/WebResources/${BLACK_LOGO}"></header>`;
+    const img = document.getElementById('logo') as HTMLImageElement;
+    const attrsExceptSrc = (): Record<string, string> => {
+      const out: Record<string, string> = {};
+      Array.from(img.attributes).forEach(a => {
+        if (a.name !== 'src') out[a.name] = a.value;
+      });
+      return out;
+    };
+    const before = attrsExceptSrc();
+    const styleBefore = img.getAttribute('style');
+    const elementsBefore = document.body.querySelectorAll('*').length;
+    window.history.replaceState({}, '', `/main.aspx?${DARK}`);
+
+    expect(win.Spaarke.Theme.updateLogo()).toBe(true);
+
+    expect(img.src).toContain(WHITE_LOGO);
+    expect(attrsExceptSrc()).toEqual(before);
+    expect(img.getAttribute('style')).toBe(styleBefore);
+    expect(document.body.querySelectorAll('*').length).toBe(elementsBefore);
+    expect(document.getElementById('hdr')?.children.length).toBe(1);
+  });
+
+  it('with no logo image, initLogo does not throw and logs once after its retries', () => {
+    jest.useFakeTimers();
+    document.body.innerHTML = '<div id="hdr"></div>';
+    logSpy.mockClear();
+
+    expect(() => {
+      win.Spaarke.Theme.initLogo();
+      jest.runAllTimers();
+    }).not.toThrow();
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(String(logSpy.mock.calls[0][0])).toContain('Logo update failed');
+    expect(document.body.querySelectorAll('*').length).toBe(1);
+  });
+
+  // Justification (beyond the step-5 list): the "never throws" constraint covers a DOM that rejects a read.
+  it('updateLogo returns false and does not throw when the document throws on a read', () => {
+    const query = jest.spyOn(document, 'querySelector').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    try {
+      expect(win.Spaarke.Theme.updateLogo()).toBe(false);
+    } finally {
+      query.mockRestore();
+    }
   });
 });

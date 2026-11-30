@@ -21,7 +21,7 @@
 | 022 | applyMdaTheme single MDA-only routine + parity test (FR-12) | 2 Theme module | ✅ [done] | 021 | serial | sonnet / xhigh |
 | 023 | Theme module robustness (FR-13) | 2 Theme module | ✅ [done] | 022 | serial | sonnet / high |
 | 024 | ADR-006 revision 2.2: theme-menu allowance (ADR Tensions row 2, FR-23) | 2 Theme module | ✅ [done] | none (same PR as 020) | main (.claude/) | opus / high |
-| 025 | Header logo follows the theme (FR-26) | 2 Theme module | 🔄 [wip] | 022 | serial | sonnet / high |
+| 025 | Header logo follows the theme (FR-26) | 2 Theme module | ✅ [done] | 022 | serial | sonnet / high |
 | 030 | DocumentUploadWizard on the shared bootstrap (FR-14) | 3 Bypassing surfaces | ✅ [done] | 012, 020 | Group C | sonnet / high |
 | 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | ✅ [done] | 013, 020 | Group C | sonnet / high |
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | ✅ [done] | 011, 013, 020 | Group C | opus / high |

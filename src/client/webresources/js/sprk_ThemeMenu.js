@@ -31,9 +31,22 @@ Spaarke.Theme = Spaarke.Theme || {};
     var THEME_OPTION_KEY = 'themeOption';
     var THEME_OPTION_DARK_ENTRY = 'themeOption=darkmode';
 
-    // Logo web resource names (without publisher prefix path)
-    var LOGO_LIGHT = 'sprk_spaarkefulllogoSVG';    // Default colored logo for light mode
-    var LOGO_DARK = 'sprk_spaarkelogoallwhite';    // White logo for dark mode
+    // Logo web resource names (spec FR-26): black in Light, white in Dark
+    var LOGO_LIGHT = 'sprk_SpaarkeBlackFullLogoSVG';   // Black logo for light mode
+    var LOGO_DARK = 'sprk_spaarkelogoallwhite';        // White logo for dark mode
+    // The grey logo the app theme may still be configured with: recognised so the swap still replaces it
+    var LOGO_LIGHT_LEGACY = 'sprk_spaarkefulllogoSVG';
+    // Matches any of the three Spaarke logo names in an image src, whatever its letter case
+    var LOGO_NAME_PATTERN = new RegExp([LOGO_LIGHT, LOGO_DARK, LOGO_LIGHT_LEGACY].join('|'), 'i');
+
+    /** querySelector that returns null instead of throwing (e.g. a selector the browser rejects). */
+    function queryOne(doc, selector) {
+        try {
+            return doc.querySelector(selector);
+        } catch (e) {
+            return null;
+        }
+    }
 
     /** The key of a flags entry: the text before its first '='. */
     function flagEntryKey(entry) {
@@ -279,96 +292,65 @@ Spaarke.Theme = Spaarke.Theme || {};
     };
 
     /**
-     * Update the app header logo based on current theme
-     * Swaps between colored logo (light mode) and white logo (dark mode)
+     * Update the app header logo based on current theme (spec FR-26).
+     * Sets only the `src` of the Spaarke logo image: the black logo in Light, the white one in Dark.
+     * Dark is the parsed theme flag (isDarkUrl), not a substring match. Never throws.
+     * @returns {boolean} True when the logo is (now) correct; false when the image was not found or on any error
      */
     Spaarke.Theme.updateLogo = function() {
-        var topWindow = window.top || window;
-        var currentUrl = topWindow.location.href;
-        var isDarkMode = isDarkUrl(currentUrl);
+        try {
+            var topWindow = window.top || window;
+            var currentUrl = topWindow.location.href;
+            var isDarkMode = isDarkUrl(currentUrl);
 
-        // Find the app header logo image
-        // MDA header logo is typically in the navbar area
-        // Use specific selectors first, then generic ones
-        var specificSelectors = [
-            'img[src*="spaarkelogo"]',
-            'img[src*="sprk_spaarke"]'
-        ];
-        var genericSelectors = [
-            '[data-id="navbar-container"] img',
-            '.pa-s img[alt*="logo" i]',
-            '.navBarArea img'
-        ];
+            // Find the header logo image: only an image that names a Spaarke logo (any letter case).
+            var selectors = [
+                'img[src*="spaarkelogo" i]',
+                'img[src*="sprk_spaarke" i]'
+            ];
 
-        var logoImg = null;
-        var foundViaSpecific = false;
-        var doc = topWindow.document;
-
-        // Try specific selectors first
-        for (var i = 0; i < specificSelectors.length; i++) {
-            logoImg = doc.querySelector(specificSelectors[i]);
-            if (logoImg) {
-                foundViaSpecific = true;
-                break;
-            }
-        }
-
-        // Fall back to generic selectors
-        if (!logoImg) {
-            for (var i = 0; i < genericSelectors.length; i++) {
-                logoImg = doc.querySelector(genericSelectors[i]);
+            var logoImg = null;
+            var doc = topWindow.document;
+            for (var i = 0; i < selectors.length; i++) {
+                logoImg = queryOne(doc, selectors[i]);
                 if (logoImg) break;
             }
-        }
 
-        if (!logoImg) {
-            console.log('[Spaarke.Theme] Logo image not found, will retry...');
+            if (!logoImg) {
+                return false;
+            }
+
+            var currentSrc = logoImg.src || '';
+            var targetLogo = isDarkMode ? LOGO_DARK : LOGO_LIGHT;
+            var nameMatch = LOGO_NAME_PATTERN.exec(currentSrc);
+
+            // Check if logo already correct
+            if (nameMatch && nameMatch[0].toLowerCase() === targetLogo.toLowerCase()) {
+                console.log('[Spaarke.Theme] Logo already set to:', targetLogo);
+                return true;
+            }
+
+            // Build the new logo URL
+            // Swap only an image that already shows one of the three Spaarke logos (ADR-006 revision 2.2 (d)):
+            // a header image with any other src (an org logo, a user photo) is never replaced. Not found yet
+            // returns false so initLogo retries while the header loads.
+            if (!nameMatch) {
+                return false;
+            }
+            var newSrc = currentSrc.replace(nameMatch[0], targetLogo);
+
+            console.log('[Spaarke.Theme] Switching logo from', currentSrc, 'to', newSrc);
+            logoImg.src = newSrc;
+            return true;
+        } catch (e) {
+            // Header DOM is unsupported ground: any failure means "not done", never an error to the caller
             return false;
         }
-
-        var currentSrc = logoImg.src || '';
-        var targetLogo = isDarkMode ? LOGO_DARK : LOGO_LIGHT;
-
-        // Check if logo already correct
-        if (currentSrc.indexOf(targetLogo) !== -1) {
-            console.log('[Spaarke.Theme] Logo already set to:', targetLogo);
-            return true;
-        }
-
-        // Build the new logo URL
-        var newSrc;
-        if (isDarkMode && currentSrc.indexOf(LOGO_LIGHT) !== -1) {
-            // Switching from light to dark - simple replace
-            newSrc = currentSrc.replace(LOGO_LIGHT, LOGO_DARK);
-        } else if (!isDarkMode && currentSrc.indexOf(LOGO_DARK) !== -1) {
-            // Switching from dark to light - simple replace
-            newSrc = currentSrc.replace(LOGO_DARK, LOGO_LIGHT);
-        } else if (foundViaSpecific) {
-            // Found a Spaarke logo but pattern didn't match - extract and rebuild
-            // Handle case where logo might have query params or different format
-            // Match both: sprk_spaarkelogoallwhite and sprk_spaarkefulllogoSVG
-            var logoMatch = currentSrc.match(/sprk_spaarke[a-zA-Z]*/i);
-            if (logoMatch) {
-                newSrc = currentSrc.replace(logoMatch[0], targetLogo);
-            } else {
-                // Shouldn't happen but fallback to current src modification
-                newSrc = currentSrc.replace(/\/[^\/]+$/, '/' + targetLogo);
-            }
-        } else {
-            // Found via generic selector - construct full web resource URL
-            // Extract org URL from current page URL
-            var orgUrl = topWindow.location.origin;
-            newSrc = orgUrl + '/WebResources/' + targetLogo;
-            console.log('[Spaarke.Theme] Constructing web resource URL:', newSrc);
-        }
-
-        console.log('[Spaarke.Theme] Switching logo from', currentSrc, 'to', newSrc);
-        logoImg.src = newSrc;
-        return true;
     };
 
     /**
-     * Initialize logo with retries (DOM may not be ready immediately)
+     * Initialize logo with retries (DOM may not be ready immediately).
+     * A missing image ends with one log line after the last attempt, never an error.
      */
     Spaarke.Theme.initLogo = function() {
         var attempts = 0;
