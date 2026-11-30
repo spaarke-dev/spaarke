@@ -136,6 +136,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
+            await RecordLastRunAsync(success: false, cancellationToken).ConfigureAwait(false);
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Signal re-evaluation could not read the enabled policies; nothing was evaluated this attempt (attempt={Attempt}).",
                 context.Attempt);
@@ -171,6 +172,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        await RecordLastRunAsync(success, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
             Success: success,
@@ -1366,6 +1369,25 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             // The run itself succeeded; the health check will report it stale, which is the visible symptom.
             _logger.LogWarning(ex, "Signal re-evaluation succeeded but its last-success time could not be stored.");
+        }
+    }
+
+    /// <summary>
+    /// The Console's on-demand check (<see cref="WorklistRefresh"/>) waits for this: the finish of every full run, any trigger, in the
+    /// distributed cache, because the run history store is per instance and the poll may land on another one. Written last (after the
+    /// last success), so a poll that sees it also sees the new last-evaluated time. A failed attempt that throws is recorded too (a
+    /// retry that then succeeds overwrites it); a store fault only leaves the check waiting until its window ends.
+    /// </summary>
+    private async Task RecordLastRunAsync(bool success, CancellationToken ct)
+    {
+        try
+        {
+            await WorklistRefresh.WriteLastRunAsync(_cache, new WorklistRefresh.LastRun(_timeProvider.GetUtcNow(), success), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Signal re-evaluation finished (success={Success}) but its finish could not be stored for the Worklist refresh.", success);
         }
     }
 
