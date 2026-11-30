@@ -90,6 +90,9 @@ jobs:
   # KEEP THE SHARD FILTERS IN SYNC with `full-unit-tests-shard` in
   # ci-tier2-advisory.yml and with `coverage-shard` below: `rest` is the complement
   # of the named shards, so a test in a new namespace always runs somewhere.
+  # One deliberate difference: the PR run also splits `office-version-save` out of
+  # `api-insights-integration` (2026-11-30, its Windows shard hit the 40-min guard);
+  # here the union is the same and these ubuntu legs run 7-13 min, so no split.
   #
   # 2026-11-22 (quality-alert #2934 / #2067): the PR run split `api-ai-finance-external`
   # out of `api-seam` on 2026-11-11, but these two matrices were not updated. api-seam
