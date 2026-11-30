@@ -28,6 +28,8 @@
 //   idempotency-short-circuit registry lookup; no BFF-facade dependencies.
 // -----------------------------------------------------------------------------
 
+using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseAppUserGraphParity;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
@@ -220,6 +222,12 @@ public static class E2EAcceptanceModule
         // Task 263: H13's customer-mailbox check — reuses H14m's seams (ICustomerMailboxClient, ICommunicationAccountStore,
         // registered by AddH14IntegrationWiringHandler). Scoped: the account store is scoped.
         services.AddScoped<ICustomerMailboxVerifier, CustomerMailboxVerifier>();
+
+        // ISS-050 (#3379): H13's worklist-row check. Read-only; shares H12b's definition class, options and credential idiom.
+        services.AddHttpClient(WorklistConfigurationVerifier.HttpClientName);
+        services.AddScoped<IWorklistConfigurationVerifier>(sp => new WorklistConfigurationVerifier(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorklistConfigurationVerifier.HttpClientName),
+            sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
         services.AddScoped<H13E2EAcceptanceGateHandler>();
 
         return services;

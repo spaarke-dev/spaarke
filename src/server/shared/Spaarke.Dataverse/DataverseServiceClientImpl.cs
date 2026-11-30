@@ -463,7 +463,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     public async Task<DocumentEntity?> GetDocumentAsync(string id, CancellationToken ct = default)
     {
-        _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync called for ID: {Id}", id);
+        _logger.LogDebug("GetDocumentAsync called for ID: {Id}", id);
 
         try
         {
@@ -501,28 +501,25 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
             if (entity == null)
             {
-                _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Entity not found for ID: {Id}", id);
+                _logger.LogWarning("GetDocumentAsync: Entity not found for ID: {Id}", id);
                 return null;
             }
 
-            _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync: Found entity with {AttrCount} attributes: {Attributes}",
-                entity.Attributes.Count, string.Join(", ", entity.Attributes.Keys.Take(20)));
+            _logger.LogDebug("GetDocumentAsync: Found entity with {AttrCount} attributes", entity.Attributes.Count);
 
             // Use the full mapping method that includes email and lookup fields (safely handles missing fields)
             return MapToDocumentEntityWithLookups(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("0x80040217") || // Object doesn't exist error code
-                                   ex.Message.Contains("sprk_document With Id") ||  // Specific record not found message
-                                   (ex.Message.Contains("does not exist") && !ex.Message.Contains("attribute"))) // Not found but not attribute error
+        catch (Exception ex) when (IsRecordNotFound(ex))
         {
-            // Dataverse returns FaultException when record doesn't exist
-            _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Document {Id} does not exist in Dataverse. Error: {Error}", id, ex.Message);
+            // A document that no longer exists is an answer (null), not a fault: search results can still name a deleted document.
+            _logger.LogDebug("GetDocumentAsync: Document {Id} does not exist in Dataverse.", id);
             return null;
         }
         catch (Exception ex)
         {
             // Log the full error details to help diagnose attribute/field issues
-            _logger.LogError(ex, "[DATAVERSE-DEBUG] GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
+            _logger.LogError(ex, "GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
             throw;
         }
     }
@@ -3988,6 +3985,48 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 && fault.Detail?.ErrorCode == unchecked((int)0x80060891))
                 return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="ex"/> (or any inner exception) is the Dataverse answer for a by-id retrieve of a row that
+    /// does not exist: <see cref="FaultException{TDetail}"/> of <see cref="OrganizationServiceFault"/> with
+    /// <see cref="OrganizationServiceFault.ErrorCode"/> <c>0x80040217</c> ("Entity '…' With Id = … Does Not Exist").
+    /// <para>
+    /// The typed fault is matched anywhere in the chain, so a wrapper exception does not hide it. When no typed fault is present
+    /// (a wrapper that kept only the text), a case-insensitive text fallback matches <c>0x80040217</c> or "does not exist", except
+    /// a message that names an attribute (a missing column is a schema fault, not a missing row).
+    /// </para>
+    /// <para>
+    /// This is the by-id answer; the alternate-key answer (<c>0x80060891</c>) is <see cref="IsAlternateKeyNoMatch"/>.
+    /// </para>
+    /// </summary>
+    public static bool IsRecordNotFound(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> fault
+                && fault.Detail?.ErrorCode == unchecked((int)0x80040217))
+                return true;
+        }
+
+        // A typed fault anywhere in the chain has said what it is (a key that matches no row, say), so its code decides: a wrapper whose
+        // text repeats the inner fault's message must not override it.
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> { Detail.ErrorCode: not 0 })
+                return false;
+        }
+
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var m = e.Message;
+            if (m.Contains("0x80040217", StringComparison.OrdinalIgnoreCase)
+                || (m.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+                    && !m.Contains("attribute", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
         return false;
     }
 

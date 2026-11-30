@@ -1878,9 +1878,18 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                     written: result.ServiceRequestId is { } maybe ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, maybe)] : null)
                     with
                 { SendFailure = DecisionSendFailure.Unknown };
+            case BudgetInquiryOutcome.CreateFailed:
+                // DI-183 (#3356): the create was refused before anything was written (the service's check or owner decision faulted), so
+                // it is a check that could not be run, answered as every executor answers one: Refused(step_failed), nothing written,
+                // the review id free (task 240).
+                return DecisionExec.CheckFault(code, new InvalidOperationException("The inquiry's create was refused before anything was written."));
             default:
+                // CreateOutcomeUnknown, and any outcome added later and not mapped above: the create may have landed, so say so, never
+                // "not created". Named by the id the create was sent with. Failed with no SendFailure, so the route does not resume it
+                // (a retry could create a second row).
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
-                    Fixed("The inquiry could not be created; nothing was sent.", DecisionActionReasons.WriteFailed));
+                    Fixed("The service request may have been created; check before trying again. Nothing was sent.", DecisionActionReasons.WriteFailed),
+                    possiblyWritten: result.ServiceRequestId is { } unknown ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, unknown)] : null);
         }
 
         static string Fixed(string message, string reasonCode) => $"{message} ({reasonCode})";

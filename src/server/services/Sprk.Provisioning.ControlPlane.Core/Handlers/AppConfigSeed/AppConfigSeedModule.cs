@@ -11,7 +11,7 @@
 //     disk-path options (PwshExecutable, ScriptsDirectory, ManifestPath,
 //     SeederTimeout, *ScriptFileName): nothing read them but H12b's manifest
 //     hash, which now comes from H12a's ISeedManifestReader (embedded).
-//   - Register the five IAppConfigSeeder instances (T186 L54 added the
+//   - Register the seven IAppConfigSeeder instances (T186 L54 added the
 //     record-type seeder, registered first). Task 151 (Wave G-5)
 //     ported two of the four from PowerShellAppConfigSeeder shell-outs to
 //     direct Dataverse Web API calls: DataverseWebApiDataGridSeeder +
@@ -64,7 +64,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
 /// <summary>
-/// DI registration for the H12b app-config seed handler + its five
+/// DI registration for the H12b app-config seed handler + its seven
 /// per-scope <see cref="IAppConfigSeeder"/> dependencies. Composed behind a
 /// single <see cref="AddH12bAppConfigSeedHandler"/> extension method to
 /// minimize Program.cs edit surface (one new line) + avoid merge-conflict
@@ -77,7 +77,7 @@ public static class AppConfigSeedModule
     public const string ConfigSection = "AppConfigSeed";
 
     /// <summary>
-    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its five
+    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its seven
     /// <see cref="IAppConfigSeeder"/> dependencies with the DI container.
     /// </summary>
     /// <param name="services">Service collection.</param>
@@ -103,7 +103,7 @@ public static class AppConfigSeedModule
             }, "AppConfigSeed options failed validation — see inner exception (Validate throws).")
             .ValidateOnStart();
 
-        // Five seeder registrations — kept explicit (rather than reflection
+        // Seven seeder registrations — kept explicit (rather than reflection
         // / attribute-scanning) so the compile-time diff is visible: a new
         // scope is a new line here + a new AppConfigSeedScopes const.
         //
@@ -142,6 +142,15 @@ public static class AppConfigSeedModule
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiDataGridSeeder.HttpClientName),
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
             logger: sp.GetRequiredService<ILogger<DataverseWebApiDataGridSeeder>>()));
+
+        // (1b) Ontology worklist row — ISS-050 (#3379). The row the BFF Signal read route needs for the Console
+        // Worklist; without it GET /api/v1/signals/worklist answers 503 until the first release. H12b runs after H9
+        // (the script's ordering note (b) for a fresh environment). Independent of the other scopes.
+        services.AddHttpClient(DataverseWebApiWorklistConfigSeeder.HttpClientName);
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiWorklistConfigSeeder(
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiWorklistConfigSeeder.HttpClientName),
+            options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiWorklistConfigSeeder>>()));
 
         // (2) System workspace layouts — task 151 (Wave G-5) ported from
         // PowerShellAppConfigSeeder (shell-out to

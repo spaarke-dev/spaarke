@@ -40,7 +40,7 @@ public sealed record IntakeEngineDispatchRequest
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> (1) stage the draft and, for a redline, the plan, each with create-if-not-exists; (2) a repeat of an attempt
-/// that was already sent stops here (the dispatch marker); (3) schedule the hard-timeout message; (4) send the request, ids only;
+/// that was already sent schedules its timeout again and stops here (the dispatch marker); (3) schedule the hard-timeout message; (4) send the request, ids only;
 /// (5) write the dispatch marker. The timeout is scheduled BEFORE the send, so a request can never be in flight without one; a crash
 /// after the send repeats (3) and (4) with the same message ids, which the engine's atomic marker turns into a no-op, and a second
 /// timeout message does nothing once the first has run (the timeout handler checks the run).</para>
@@ -127,16 +127,22 @@ public sealed class IntakeEngineDispatcher
             stagedPlan = await _staging.StageIfAbsentAsync(id.Plan, request.OpenPlan!, IntakeEngineStaging.JsonContentType, ct).ConfigureAwait(false);
         }
 
-        // 2. A repeat of an attempt that was sent sends nothing: the request is in flight, or its completion is on its way.
-        if (await _staging.ExistsAsync(id.DispatchMarker, ct).ConfigureAwait(false))
-        {
-            _logger.LogInformation("Intake run {RunId}: {Operation} attempt {DispatchAttempt} was already dispatched; nothing sent", id.RunId, id.Operation, id.DispatchAttempt);
-            return IntakeHarnessStepOutcome.Dispatched(id.Key);
-        }
-
         var options = _options.CurrentValue.Engine;
         var now = _time.GetUtcNow();
         var dueAt = now + options.EffectiveTimeout();
+
+        // 2. A repeat of an attempt that was sent sends nothing: the request is in flight, or its completion is on its way. Its hard
+        // timeout is scheduled again (#3353): the first one may already have run while the run was held without the send recorded
+        // (the timeout of a held run changes nothing), and a run must never wait with no timeout left. A second timeout message is
+        // harmless: the timeout handler acts only while the run still awaits exactly this dispatch.
+        if (await _staging.ExistsAsync(id.DispatchMarker, ct).ConfigureAwait(false))
+        {
+            await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now), dueAt, ct).ConfigureAwait(false);
+            _logger.LogInformation(
+                "Intake run {RunId}: {Operation} attempt {DispatchAttempt} was already dispatched; nothing sent, the hard timeout is scheduled again for {TimeoutAt:o}",
+                id.RunId, id.Operation, id.DispatchAttempt, dueAt);
+            return IntakeHarnessStepOutcome.Dispatched(id.Key);
+        }
 
         // 3. The hard timeout first, so no request is ever in flight without one (NFR-05).
         await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now), dueAt, ct).ConfigureAwait(false);

@@ -129,6 +129,13 @@ public static class AppConfigSeedScopes
     public const string DataGrid = "data-grid";
 
     /// <summary>
+    /// The ontology worklist row (<c>sprk_gridconfiguration</c> <c>...5010</c>, ISS-050) the BFF Signal read route needs.
+    /// Seeded by <see cref="DataverseWebApiWorklistConfigSeeder"/> from <c>config/worklist.gridconfiguration.json</c>:
+    /// create, update on drift, read back (the port of <c>scripts/Apply-WorklistGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string Worklist = "worklist";
+
+    /// <summary>
     /// System workspace layouts (<c>sprk_workspacelayout</c>, <c>sprk_issystem=true</c>).
     /// Wraps <c>scripts/Deploy-SystemWorkspaceLayouts.ps1</c>. See task 004
     /// §4b row 12 for the verbatim-reuse rationale.
