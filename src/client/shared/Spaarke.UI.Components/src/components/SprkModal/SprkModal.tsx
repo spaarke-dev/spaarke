@@ -15,6 +15,7 @@ import { ModalScrollArea } from './ModalScrollArea';
 import { getSurfaceStyle, SIZE_SPEC, type SprkModalSize, type SprkModalLayout } from './sizes';
 import { useSidePaneLayering } from './sidePaneLayering';
 import { scheduleFocusReturn } from '../../utils/focusReturn';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalProps } from './SprkModal.types';
 
 export type { SprkModalDismiss, SprkModalBodyScroll, SprkModalNav, SprkModalProps } from './SprkModal.types';
@@ -167,21 +168,11 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
-    // Modern thin scrollbar (the Fluent 2 / Win11 look) — the STANDARD. Thin,
-    // rounded, inset thumb; darkens on hover; reserves gutter so content doesn't
-    // shift when the bar appears.
+    // Thin scrollbar: the canonical object in theme/scrollbar.ts (ADR-051), the one
+    // definition for every Spaarke scroller. The gutter stays reserved so content
+    // doesn't shift when the bar appears.
     scrollbarGutter: 'stable',
-    scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-    '::-webkit-scrollbar': { width: '10px', height: '10px' },
-    '::-webkit-scrollbar-thumb': {
-      backgroundColor: tokens.colorNeutralStroke1,
-      borderRadius: tokens.borderRadiusCircular,
-      border: '2px solid transparent',
-      backgroundClip: 'content-box',
-    },
-    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-    '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+    ...thinScrollbarStyle,
   },
   bodyPadded: { padding: tokens.spacingHorizontalL },
   footer: {
