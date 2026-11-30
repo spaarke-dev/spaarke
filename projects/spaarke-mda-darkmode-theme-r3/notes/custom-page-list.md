@@ -24,12 +24,16 @@ Every sitemap web-resource entry has `PassParams="false"`: a sitemap launch carr
 | 7 | `sprk_speadmin` (SPE Admin) | `src/solutions/SpeAdminApp/src/components/layout/AppShell.tsx` | MatterManagement, "SharePoint Embedded" (`subarea_8af09d1b`) | None needed: sitemap is the only launch path. A deep link (`?page=`) opens a new browser tab, not a dialog | In the app header, after the version text |
 | 8 | `sprk_semanticsearch` (AI Search) | `src/client/code-pages/SemanticSearch/src/index.tsx` and `App.tsx` | MatterManagement, "AI Search" (`NewSubArea_e826c9f9`) | No `data` envelope and no parsed launch parameter. The Console search tool and the SemanticSearchControl PCF open it in a dialog with a `data` envelope | Right end of the command bar, after a separator |
 
-## Not wired, escalated (2 pages): no reliable full-page signal (POML escalation trigger 2)
+## Wired after the owner's choice (2026-11-30): `mode=dialog`
 
-| Page | Why no reliable signal | Needed to proceed |
-|---|---|---|
-| `sprk_dailyupdate` (Daily Briefing), `src/solutions/DailyBriefing/src/main.tsx` | `useDailyDigestAutoPopup` (LegalWorkspace) and the Console open the same web resource with `navigateTo` `target: 2` and **no data**. A dialog and the sitemap launch are indistinguishable by parameter | Owner decision: (a) add a `mode=dialog` data parameter to the two dialog launchers, or (b) approve a page-local check of the top window URL (`pagetype=webresource&webresourceName=<this page>`), the one value that differs between a sitemap launch and a dialog |
-| `sprk_smarttodo` (Smart To Do), `src/solutions/SmartTodo/src/App.tsx` | `useLaunchContext()` is `undefined` for a sitemap launch, but also for the LegalWorkspace "Open" with no to-do id, which opens the page in a `target: 2` dialog with no data (`useSmartToDoBridge.ts:onOpenTodo`). Also its header is the shared `Header` in `Spaarke.SmartTodo.Components` (a prop would be a shared-component change) | Same decision as above, plus where to put the toggle (a strip, or a header prop) |
+The owner chose option (a). The no-data dialog launchers now pass `mode=dialog`, so every dialog run carries a `data` envelope and each page shows the toggle only when there is none.
+
+| # | Page | Launchers changed | Signal | Placement |
+|---|---|---|---|---|
+| 9 | `sprk_dailyupdate` (Daily Briefing), `src/solutions/DailyBriefing/src/main.tsx` | `useDailyDigestAutoPopup` (LegalWorkspace, also used by the Console) now passes `data: "mode=dialog"` | No `data` envelope | A strip above the briefing, right-aligned |
+| 10 | `sprk_smarttodo` (Smart To Do), `src/solutions/SmartTodo/src/App.tsx` | `useSmartToDoBridge.onOpenTodo` passes `mode=dialog` (with `eventId` when a to-do is given); the To Do widget's "open the page" passes `mode=dialog` | No `data` envelope. Record header, chart and add-in launches already pass data | A strip above the page, right-aligned (the shared `Header` is unchanged) |
+
+`SmartTodo`'s launch parser already ignores `mode` (VisualHost's dialog key), and `DailyBriefingApp` ignores its params, so `mode=dialog` changes nothing else.
 
 ## Not a sitemap code page, left unchanged
 

@@ -121,7 +121,12 @@ describe("useDailyDigestAutoPopup — reads the canonical preference type and ho
     renderHook(() => useDailyDigestAutoPopup({ webApi, userId: USER_ID }));
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
-    expect(navigateTo.mock.calls[0][0]).toEqual({ pageType: "webresource", webresourceName: "sprk_dailyupdate" });
+    // `mode=dialog` marks the dialog run so the page hides its theme toggle (spaarke-mda-darkmode-theme-r3 FR-19).
+    expect(navigateTo.mock.calls[0][0]).toEqual({
+      pageType: "webresource",
+      webresourceName: "sprk_dailyupdate",
+      data: "mode=dialog",
+    });
   });
 
   it("does not open the dialog when the stored preference has autoPopup false", async () => {

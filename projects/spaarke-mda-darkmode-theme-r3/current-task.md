@@ -4,11 +4,11 @@
 
 ## Active
 - None. Next candidates: 046 prep, 050, 051, 060/061, 062, 063; 040/041 (ribbon) and 045 (deploy) need the owner's go.
-- 042 is `[escalated]`: eight pages wired; `sprk_dailyupdate` and `sprk_smarttodo` wait for the owner to choose (a) a `mode=dialog` launch parameter in their two dialog launchers or (b) a top-window URL check. See `notes/custom-page-list.md`.
+- 042 is `[done]`: all ten sitemap code pages wired. Daily Briefing and Smart To Do use the owner's `mode=dialog` choice (2026-11-30); their launchers in LegalWorkspace changed, so 045 also redeploys the Console and LegalWorkspace bundles.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
-- 33 POMLs. Project #3375 (Epic #1299). 18 done (042 escalated), 1 cancelled (064). Board Tasks Completed kept in step.
+- 33 POMLs. Project #3375 (Epic #1299). 18 done, 1 cancelled (064). Board Tasks Completed kept in step.
 - Wave 1: 001 `c46d3d635e`, 002 `c4dd93ee5b`, 010 `81aecc3926`, 011 `3f87af404c`, 012 `0a3a538fdf`, 013 `7703b966cc`.
 - Wave 2: 052 `9465ceeb8b`, 024 `a59fcaf32b`, 020 `a3ae4c8a43`, 033 `0ba54cb54f`.
 - Wave 3: 031 `57dbfe9135`, 030 `0ca86f25fb`, 032 `c46599aa5d`, 021 `d170bb802b`.
