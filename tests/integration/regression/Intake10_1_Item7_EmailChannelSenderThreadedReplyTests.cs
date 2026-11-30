@@ -188,7 +188,14 @@ public class Intake10_1_Item7_EmailChannelSenderThreadedReplyTests
         transport.Paths.Where(p => !p.Contains("sentitems", StringComparison.OrdinalIgnoreCase))
             .Should().Equal($"POST /users/{Mailbox}/sendMail");
         // The exact request, as the sender built it before this task (Kiota writes the properties alphabetically).
-        var sent = JsonNode.Parse(transport.Calls.Single(c => c.Path.EndsWith("/sendMail")).Body!);
+        var sent = JsonNode.Parse(transport.Calls.Single(c => c.Path.EndsWith("/sendMail")).Body!)!;
+        // Task 243 (D-239): the one change to that request is the send's tag, one single-value extended property holding a Guid. It is
+        // checked here and taken out, so everything else is still compared exactly.
+        var tags = sent["Message"]!["singleValueExtendedProperties"]!.AsArray();
+        tags.Should().ContainSingle();
+        tags[0]!["id"]!.GetValue<string>().Should().MatchRegex(@"^String \{[0-9a-f-]{36}\} Name SpaarkeSendTag$");
+        Guid.TryParse(tags[0]!["value"]!.GetValue<string>(), out _).Should().BeTrue();
+        sent["Message"]!.AsObject().Remove("singleValueExtendedProperties");
         var expected = JsonNode.Parse("""{"Message":{"@odata.type":"#microsoft.graph.message","bccRecipients":[],"body":{"content":"<p>Attached is the reviewed draft.</p>","contentType":"html"},"ccRecipients":[],"from":{"emailAddress":{"address":"legal@contoso.com","name":"Legal"}},"subject":"Re: Mutual NDA","toRecipients":[{"emailAddress":{"address":"requester@example.com"}}]},"SaveToSentItems":true}""");
         JsonNode.DeepEquals(sent, expected).Should().BeTrue("the send request must be exactly what it was before the reply branch existed: {0}", sent!.ToJsonString());
     }

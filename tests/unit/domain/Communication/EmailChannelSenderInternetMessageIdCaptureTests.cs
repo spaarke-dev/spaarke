@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
@@ -26,6 +27,9 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// the waits are asserted exactly and no test sleeps.
 /// MUTATION: removing the retry loop (one lookup only) fails every "LandsAfter" test on both paths; raising a delay or the budget
 /// past <see cref="EmailChannelSender.SentItemsCaptureBudget"/> fails the cap tests.
+/// Round 3 (D-239): the lookup is by a one-use tag every Sent-Items-saved send carries (a single-value extended property), not by
+/// subject. MUTATION: matching on the subject again fails the same-subject test; dropping the tag from a payload, adding a second
+/// one, or reusing a value fails the payload tests; a subject fallback on a tag miss fails the fail-safe test.
 /// </summary>
 public class EmailChannelSenderInternetMessageIdCaptureTests
 {
@@ -203,7 +207,7 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task EveryAttempt_UsesTheSameFilterAndOrder_AsTask214(bool userMode, bool reply)
+    public async Task EveryAttempt_UsesTheSameTagFilter_NotTheSubject(bool userMode, bool reply)
     {
         var clock = new PacedClock();
         var transport = new Transport(clock) { MissesBeforeFound = 2 };
@@ -215,9 +219,136 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
         foreach (var lookup in transport.Lookups)
         {
             lookup.Path.Should().Contain(userMode ? "/me/" : "/users/").And.EndWith("/mailFolders/sentitems/messages");
-            lookup.Orderby.Should().Be("sentDateTime desc");
-            lookup.Filter.Should().MatchRegex(@"^sentDateTime ge \S+ and subject eq 'O''Brien''s budget'$");
+            lookup.Orderby.Should().BeNull();
+            lookup.Top.Should().Be("1");
+            lookup.Select.Should().Be("internetMessageId");
+            lookup.Filter.Should().StartWith("singleValueExtendedProperties/Any(ep: ep/id eq '").And.NotContain("subject").And.NotContain("O''Brien");
         }
+    }
+
+    // ── Round 3 (D-239): the per-send tag ─────────────────────────────────────────────────────────────────────
+
+    // The failing-before test: two same-subject sends each get their OWN id. A subject match finds the earlier message (or whichever is
+    // newest) for both.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TwoSameSubjectSends_EachGetTheirOwnInternetMessageId(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { PerSendIds = true, EarlierSameSubjectId = "<earlier@example.test>" };
+        var sender = Sender(transport, clock, userMode);
+
+        var first = await clock.RunAsync(sender.SendAsync(Request(userMode, reply, subject: "Budget inquiry")));
+        var second = await clock.RunAsync(sender.SendAsync(Request(userMode, reply, subject: "Budget inquiry")));
+
+        transport.Tags.Should().HaveCount(2);
+        first.ProviderMessageId.Should().Be(transport.Landed[transport.Tags[0].Value], "the first send finds the message it sent");
+        second.ProviderMessageId.Should().Be(transport.Landed[transport.Tags[1].Value], "the second send finds the message it sent");
+        first.ProviderMessageId.Should().NotBe(second.ProviderMessageId);
+        new[] { first.ProviderMessageId, second.ProviderMessageId }.Should().NotContain("<earlier@example.test>", "an earlier same-subject message is never taken");
+    }
+
+    // Every path's payload carries exactly ONE tag: one property, one request, a fresh Guid per send, and nothing else in the value.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task EveryPath_CarriesExactlyOneTag_WithAFreshGuidPerSend(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { PerSendIds = true };
+        var sender = Sender(transport, clock, userMode);
+
+        await clock.RunAsync(sender.SendAsync(Request(userMode, reply)));
+        transport.Tags.Should().ContainSingle("one tag for one send, on one request");
+        transport.Payloads.Where(p => p.Tags.Count > 0).Should().ContainSingle().Which.Tags.Should().ContainSingle("one property on the message");
+        if (reply)
+        {
+            transport.Payloads.Single(p => p.Tags.Count > 0).Method.Should().Be("PATCH", "a reply's tag rides on the draft update; createReply and send carry none");
+        }
+        else
+        {
+            transport.Payloads.Single(p => p.Tags.Count > 0).Path.Should().EndWith("/sendMail");
+        }
+
+        await clock.RunAsync(sender.SendAsync(Request(userMode, reply)));
+
+        transport.Tags.Should().HaveCount(2);
+        transport.Tags.Select(t => t.Id).Should().OnlyContain(id => Regex.IsMatch(id, @"^String \{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\} Name SpaarkeSendTag$"));
+        transport.Tags.Select(t => t.Id).Distinct().Should().ContainSingle("one fixed property id");
+        transport.Tags.All(t => Guid.TryParse(t.Value, out _) && t.Value.Length == 36).Should().BeTrue("the value is a Guid and nothing else");
+        transport.Tags[0].Value.Should().NotBe(transport.Tags[1].Value, "a fresh value per send");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TheLookupFilter_UsesTheSentTagsIdAndValue(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { PerSendIds = true };
+
+        await clock.RunAsync(Sender(transport, clock, userMode).SendAsync(Request(userMode, reply)));
+
+        var tag = transport.Tags.Should().ContainSingle().Subject;
+        transport.Lookups.Should().ContainSingle().Which.Filter.Should().Be(
+            $"singleValueExtendedProperties/Any(ep: ep/id eq '{tag.Id}' and ep/value eq '{tag.Value}')");
+    }
+
+    // FAIL SAFE (binding): Graph or Exchange drops the tag. The lookup finds nothing and returns null with one warning; the earlier
+    // same-subject message is never taken, and no query is made without the tag.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task WhenTheTagIsDropped_TheResultIsNull_WithOneWarning_AndNoSubjectFallback(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var logger = new CapturingLogger();
+        var transport = new Transport(clock) { PerSendIds = true, DropTags = true, EarlierSameSubjectId = "<earlier@example.test>" };
+
+        var result = await clock.RunAsync(Sender(transport, clock, userMode, logger).SendAsync(Request(userMode, reply)));
+
+        result.ProviderMessageId.Should().BeNull("another message's id is never returned");
+        result.FromAddress.Should().Be(Mailbox);
+        transport.Lookups.Should().HaveCount(EmailChannelSender.SentItemsRetryDelays.Length + 1, "the bounded retry still runs");
+        transport.Lookups.Should().OnlyContain(l => l.Filter!.StartsWith("singleValueExtendedProperties/Any(") && !l.Filter.Contains("subject"));
+        logger.Entries.Count(e => e.Level == LogLevel.Warning).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASystemMailSend_CarriesNoTag(bool userMode)
+    {
+        var clock = new PacedClock();
+        var transport = new Transport(clock) { PerSendIds = true };
+        var request = new ChannelSendRequest
+        {
+            Communication = new SendCommunicationRequest
+            {
+                To = ["invitee@example.com"],
+                Subject = "Your invitation",
+                Body = "<p>body</p>",
+                SystemMail = new SystemMailOptions { StoredBody = "<p>stored</p>" },
+            },
+            FromAddress = Mailbox,
+            UserMode = userMode,
+            HttpContext = userMode ? new DefaultHttpContext() : null,
+            CorrelationId = "task-243",
+        };
+
+        await clock.RunAsync(Sender(transport, clock, userMode).SendAsync(request));
+
+        transport.Tags.Should().BeEmpty("a system-mail send is not saved to Sent Items, so nothing is tagged");
+        transport.Payloads.Should().ContainSingle().Which.Path.Should().EndWith("/sendMail");
     }
 
     // ── Harness ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -287,7 +418,11 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
         }
     }
 
-    private sealed record Lookup(string Path, string? Filter, string? Orderby);
+    private sealed record Lookup(string Path, string? Filter, string? Orderby, string? Top, string? Select);
+
+    private sealed record Tag(string Id, string Value);
+
+    private sealed record Payload(string Method, string Path, List<Tag> Tags);
 
     /// <summary>
     /// sendMail answers 202; a reply's createReply, update and draft send answer as Graph does; a Sent Items read misses
@@ -301,7 +436,28 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
         public HttpStatusCode? LookupFailure { get; init; }
         public TimeSpan LookupLatency { get; init; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        /// <summary>
+        /// When true, Sent Items answers like Exchange: the message a send landed is found by the tag in the filter (each send landed its
+        /// own id), a filter on the subject finds <see cref="EarlierSameSubjectId"/> (an earlier message of the same subject), and a
+        /// filter that matches nothing finds nothing.
+        /// </summary>
+        public bool PerSendIds { get; init; }
+
+        /// <summary>With <see cref="PerSendIds"/>: Graph or Exchange does not keep the tag, so a send lands untagged.</summary>
+        public bool DropTags { get; init; }
+
+        public string? EarlierSameSubjectId { get; init; }
+
+        /// <summary>Every tag a request carried, in the order sent.</summary>
+        public List<Tag> Tags { get; } = new();
+
+        /// <summary>Every write request (sendMail, createReply, update, send) with the tags it carried.</summary>
+        public List<Payload> Payloads { get; } = new();
+
+        /// <summary>The Internet-Message-Id each tagged send landed with, by tag value.</summary>
+        public Dictionary<string, string> Landed { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
             var versionEnd = path.IndexOf('/', 1);
@@ -310,37 +466,90 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
             if (path.Contains("/mailFolders/sentitems/messages", StringComparison.OrdinalIgnoreCase))
             {
                 var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
-                Lookups.Add(new Lookup(path, query["$filter"], query["$orderby"]));
+                var filter = query["$filter"];
+                Lookups.Add(new Lookup(path, filter, query["$orderby"], query["$top"], query["$select"]));
                 clock.Advance(LookupLatency);
                 if (LookupFailure is { } failure)
-                    return Task.FromResult(Json(failure, "{}"));
-                return Task.FromResult(Lookups.Count <= MissesBeforeFound
-                    ? Json(HttpStatusCode.OK, "{\"value\":[]}")
-                    : Json(HttpStatusCode.OK, "{\"value\":[{\"internetMessageId\":\"" + FoundId + "\"}]}"));
+                    return Json(failure, "{}");
+                if (Lookups.Count <= MissesBeforeFound)
+                    return Json(HttpStatusCode.OK, "{\"value\":[]}");
+                return Json(HttpStatusCode.OK, Answer(PerSendIds ? PerSendAnswer(filter) : FoundId));
+            }
+
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            if (request.Method != HttpMethod.Get)
+            {
+                var tags = TagsIn(body);
+                Payloads.Add(new Payload(request.Method.Method, path, tags));
+                foreach (var tag in tags)
+                {
+                    Tags.Add(tag);
+                    if (!DropTags)
+                        Landed[tag.Value] = $"<sent-{Landed.Count + 1}@example.test>";
+                }
             }
 
             if (path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase))
             {
                 SendRequests++;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
             }
 
             if (path.EndsWith("/createReply", StringComparison.Ordinal))
-                return Task.FromResult(Json(HttpStatusCode.Created, "{\"id\":\"DRAFT-ID\"}"));
+                return Json(HttpStatusCode.Created, "{\"id\":\"DRAFT-ID\"}");
             if (path.EndsWith("/send", StringComparison.Ordinal))
             {
                 SendRequests++;
-                return Task.FromResult(Json(HttpStatusCode.Accepted, "{}"));
+                return Json(HttpStatusCode.Accepted, "{}");
             }
 
             if (request.Method == HttpMethod.Patch)
-                return Task.FromResult(Json(HttpStatusCode.OK, "{}"));
+                return Json(HttpStatusCode.OK, "{}");
 
             // The reply's parent lookup (by Internet-Message-Id).
             if (path.EndsWith("/messages", StringComparison.Ordinal))
-                return Task.FromResult(Json(HttpStatusCode.OK, "{\"value\":[{\"id\":\"PARENT-GRAPH-ID\"}]}"));
+                return Json(HttpStatusCode.OK, "{\"value\":[{\"id\":\"PARENT-GRAPH-ID\"}]}");
 
-            return Task.FromResult(Json(HttpStatusCode.NotFound, "{\"error\":{\"code\":\"ErrorItemNotFound\",\"message\":\"not found\"}}"));
+            return Json(HttpStatusCode.NotFound, "{\"error\":{\"code\":\"ErrorItemNotFound\",\"message\":\"not found\"}}");
+        }
+
+        private static string Answer(string internetMessageId) =>
+            internetMessageId.Length == 0 ? "{\"value\":[]}" : "{\"value\":[{\"internetMessageId\":\"" + internetMessageId + "\"}]}";
+
+        /// <summary>The id Exchange would answer for this filter: the tagged message, the earlier one for a subject filter, else none ("").</summary>
+        private string PerSendAnswer(string? filter)
+        {
+            if (filter is not null && filter.Contains("singleValueExtendedProperties", StringComparison.Ordinal))
+            {
+                var match = Regex.Match(filter, @"ep/value eq '([^']*)'");
+                return match.Success && Landed.TryGetValue(match.Groups[1].Value, out var id) ? id : string.Empty;
+            }
+
+            return filter is not null && filter.Contains("subject eq", StringComparison.Ordinal) ? EarlierSameSubjectId ?? string.Empty : string.Empty;
+        }
+
+        /// <summary>The single-value extended properties of the message in a request body (sendMail and createReply nest it under "message").</summary>
+        private static List<Tag> TagsIn(string? body)
+        {
+            var tags = new List<Tag>();
+            if (string.IsNullOrWhiteSpace(body))
+                return tags;
+
+            using var doc = JsonDocument.Parse(body);
+            // Kiota writes a sendMail body's message as "Message" (Graph reads property names case-insensitively).
+            var nestedMessage = doc.RootElement.ValueKind == JsonValueKind.Object
+                ? doc.RootElement.EnumerateObject().FirstOrDefault(pr => string.Equals(pr.Name, "message", StringComparison.OrdinalIgnoreCase))
+                : default;
+            var message = nestedMessage.Value.ValueKind == JsonValueKind.Object ? nestedMessage.Value : doc.RootElement;
+            if (message.ValueKind == JsonValueKind.Object
+                && message.TryGetProperty("singleValueExtendedProperties", out var props)
+                && props.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var prop in props.EnumerateArray())
+                    tags.Add(new Tag(prop.GetProperty("id").GetString()!, prop.GetProperty("value").GetString()!));
+            }
+
+            return tags;
         }
 
         private static HttpResponseMessage Json(HttpStatusCode status, string body) =>

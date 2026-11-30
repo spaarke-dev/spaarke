@@ -82,7 +82,11 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             return await SendReplyAsync(request, cancellationToken);
         }
 
-        var message = BuildGraphMessage(request);
+        // Ontology task 243 (D-239): a send that is saved to Sent Items carries a one-use tag, so its Sent Items row is found by the tag and
+        // never by its subject. A system-mail send keeps no copy there, does no lookup and carries no tag.
+        var saveToSentItems = request.Communication.SystemMail is null;
+        var sendTag = saveToSentItems ? NewSendTag() : null;
+        var message = BuildGraphMessage(request, sendTag);
 
         if (request.Attachments is { Count: > 0 })
         {
@@ -98,17 +102,13 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         }
 
         // Task 185 (owner round 98 Q4): a system-mail send (an invite link with its one-time code) keeps no copy in the
-        // sending mailbox's Sent Items. Every other send is unchanged (true).
-        var saveToSentItems = request.Communication.SystemMail is null;
+        // sending mailbox's Sent Items. Every other send is unchanged (true); see saveToSentItems above.
 
         // Ontology task 191 (D-223, #2779): sendMail is not idempotent, so the Graph handler must not send it again after a 5xx,
         // a 408 or a transport fault (Graph may already have delivered it): only after a 429, which Graph did not process. The
         // handler records on the option whether an attempt left and what it got, which is how a failure is classified below
         // (the container create's pattern, ContainerOperations.CreateContainerAsync).
         var sendOption = new NoTransientRetryOption();
-
-        // Ontology task 214 (#2774): the Sent Items read below is bounded below by the moment this send began.
-        var sendStartedUtc = DateTimeOffset.UtcNow;
 
         GraphServiceClient graphClient;
         try
@@ -178,10 +178,9 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         // feeds the W1 thread rung). MUST NOT fail the send (NFR-06); returns null on any error.
         // A message that was not saved to Sent Items cannot be found there, so a system-mail send skips the lookup (no
         // Sent Items read, no "not found" warning on every invite).
-        var internetMessageId = saveToSentItems
+        var internetMessageId = sendTag is not null
             ? await TryCaptureInternetMessageIdAsync(
-                graphClient, request.UserMode, request.FromAddress, request.Communication.Subject,
-                sendStartedUtc, request.CorrelationId, cancellationToken)
+                graphClient, request.UserMode, request.FromAddress, sendTag, request.CorrelationId, cancellationToken)
             : null;
 
         return new ChannelSendResult
@@ -255,7 +254,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         }
 
         var sendOption = new NoTransientRetryOption();
-        var sendStartedUtc = DateTimeOffset.UtcNow;
+        var sendTag = NewSendTag();
         var sendAttempted = false;
         ReplyMailbox? mailbox = null;
         string? draftId = null;
@@ -283,9 +282,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 throw ReplyParentNotFound(request.CorrelationId);
             }
 
-            // The update carries everything BuildGraphMessage sets except the marker (not patchable; see the summary). The property is
-            // left unset, not set to null: an explicit null would be sent as "internetMessageHeaders": null.
-            var update = BuildGraphMessage(request, carryServerSendMarker: false);
+            // The update carries everything BuildGraphMessage sets except the marker (not patchable; see the summary), including the
+            // send tag (task 243, D-239): an extended property on a draft is a documented PATCH. The marker property is left unset, not
+            // set to null: an explicit null would be sent as "internetMessageHeaders": null.
+            var update = BuildGraphMessage(request, sendTag, carryServerSendMarker: false);
             var markerHeaders = request.ServerSendMarker is { Length: > 0 } marker
                 ? new List<InternetMessageHeader> { new() { Name = ServerSendMarker.HeaderName, Value = marker } }
                 : null;
@@ -345,8 +345,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         }
 
         var internetMessageId = await TryCaptureInternetMessageIdAsync(
-            graphClient, request.UserMode, request.FromAddress, request.Communication.Subject,
-            sendStartedUtc, request.CorrelationId, cancellationToken);
+            graphClient, request.UserMode, request.FromAddress, sendTag, request.CorrelationId, cancellationToken);
 
         return new ChannelSendResult
         {
@@ -544,7 +543,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             client.Users[address].Messages[draftId].DeleteAsync(cancellationToken: ct);
     }
 
-    private static Message BuildGraphMessage(ChannelSendRequest request, bool carryServerSendMarker = true)
+    private static Message BuildGraphMessage(ChannelSendRequest request, string? sendTag, bool carryServerSendMarker = true)
     {
         var req = request.Communication;
         var message = new Message
@@ -568,6 +567,15 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 EmailAddress = new EmailAddress { Address = email }
             }).ToList()
         };
+
+        // Ontology task 243 (D-239): exactly one single-value extended property, holding only the random per-send tag.
+        if (sendTag is not null)
+        {
+            message.SingleValueExtendedProperties =
+            [
+                new SingleValueLegacyExtendedProperty { Id = SendTagPropertyId, Value = sendTag },
+            ];
+        }
 
         // Ebilling-r1 task 151c-1a: a server-only send carries its signed marker, so the inbound path does not file its attachments again.
         if (carryServerSendMarker && request.ServerSendMarker is { Length: > 0 } marker)
@@ -596,10 +604,25 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
     }
 
     /// <summary>
-    /// How far before the send start the Sent Items lower bound reaches, so a small clock difference between the BFF and Exchange
-    /// cannot put the just-sent message just outside the filter.
+    /// Ontology task 243 (D-239): the one single-value extended property every Sent-Items-saved send carries, <c>String {GUID} Name
+    /// SpaarkeSendTag</c> (Microsoft Learn, "singleValueLegacyExtendedProperty": the id of a string property in a named-property
+    /// namespace is <c>String {namespace GUID} Name {name}</c>). The GUID is a namespace chosen once for Spaarke and is not a secret.
     /// </summary>
-    internal static readonly TimeSpan SentItemsLookupMargin = TimeSpan.FromMinutes(2);
+    internal const string SendTagPropertyId = "String {b73a9cb9-6354-40d9-87e7-71ae88fcae81} Name SpaarkeSendTag";
+
+    /// <summary>
+    /// A fresh tag for one send: a random Guid and nothing else (no record id, user, address or correlation id), so what Graph and
+    /// Exchange store is meaningless outside this one lookup.
+    /// </summary>
+    internal static string NewSendTag() => Guid.NewGuid().ToString("D");
+
+    /// <summary>
+    /// The Sent Items <c>$filter</c> for one send's tag, in the form Microsoft Learn documents for a single-value extended property
+    /// ("Get singleValueLegacyExtendedProperty": <c>singleValueExtendedProperties/Any(ep: ep/id eq '{id}' and ep/value eq '{value}')</c>).
+    /// A quote in either operand is doubled (OData escaping), though neither holds one today.
+    /// </summary>
+    internal static string BuildSendTagFilter(string sendTag) =>
+        $"singleValueExtendedProperties/Any(ep: ep/id eq '{SendTagPropertyId.Replace("'", "''")}' and ep/value eq '{sendTag.Replace("'", "''")}')";
 
     /// <summary>
     /// Ontology task 243 (DI-184, #3414): the waits between the Sent Items lookup's attempts, used only while it misses. Graph
@@ -616,22 +639,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
     internal static readonly TimeSpan SentItemsCaptureBudget = TimeSpan.FromSeconds(3);
 
     /// <summary>
-    /// The Sent Items <c>$filter</c>. Graph answers 400 <c>InefficientFilter</c> to a messages query whose <c>$orderby</c>
-    /// property is not also in <c>$filter</c>, before any property that is not ordered (Microsoft Learn, "List messages",
-    /// "Using filter and orderby in the same query"), so the ordered <c>sentDateTime</c> leads the filter and <c>subject</c>
-    /// follows. The quote in a subject is doubled (OData escaping).
-    /// </summary>
-    internal static string BuildSentItemsFilter(string subject, DateTimeOffset sendStartedUtc)
-    {
-        var lowerBound = (sendStartedUtc - SentItemsLookupMargin).UtcDateTime
-            .ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
-        return $"sentDateTime ge {lowerBound} and subject eq '{subject.Replace("'", "''")}'";
-    }
-
-    /// <summary>
-    /// Locates the just-sent message in Sent Items (by subject, no older than the send start less
-    /// <see cref="SentItemsLookupMargin"/>, newest first) and returns its Internet-Message-Id. Best-effort — any failure is
-    /// logged and swallowed, returning null.
+    /// Locates the just-sent message in Sent Items by the one-use tag it was sent with and returns its Internet-Message-Id.
+    /// Task 243 (D-239): the tag, not the subject, picks the message, so two same-subject sends each find their own id. FAIL SAFE: if
+    /// Graph or Exchange drops the tag, nothing matches and the result is null with one warning; there is no subject fallback, so
+    /// another message's id is never returned. Best-effort — any failure is logged and swallowed, returning null.
     /// Task 243 (DI-184, #3414): the message reaches Sent Items after Graph's 202, so a lookup that finds nothing is repeated, after
     /// each of <see cref="SentItemsRetryDelays"/>, while the wait still ends inside <see cref="SentItemsCaptureBudget"/> counted
     /// from the first lookup. A Graph error is not a miss: it ends the capture at once, with no wait. A capture that finds nothing
@@ -643,14 +654,13 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         GraphServiceClient graphClient,
         bool userMode,
         string senderEmail,
-        string subject,
-        DateTimeOffset sendStartedUtc,
+        string sendTag,
         string correlationId,
         CancellationToken ct)
     {
         try
         {
-            var filter = BuildSentItemsFilter(subject, sendStartedUtc);
+            var filter = BuildSendTagFilter(sendTag);
             var captureStarted = _timeProvider.GetTimestamp();
 
             for (var attempt = 0; ; attempt++)
@@ -679,7 +689,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             }
 
             _logger.LogWarning(
-                "Internet-Message-Id not found in Sent Items (subject match); reply-thread closure may be impaired | CorrelationId: {CorrelationId}",
+                "Internet-Message-Id not found in Sent Items (send tag); reply-thread closure may be impaired | CorrelationId: {CorrelationId}",
                 correlationId);
             return null;
         }
@@ -693,7 +703,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         }
     }
 
-    /// <summary>One Sent Items read for the just-sent message (task 214's query, unchanged): its Internet-Message-Id, or null when no row matched.</summary>
+    /// <summary>
+    /// One Sent Items read for the just-sent message: its Internet-Message-Id, or null when no row carries the tag. The filter stands
+    /// alone, as in every Learn example; there is no <c>$orderby</c> (one tag matches one message) and <c>$top</c> is 1.
+    /// </summary>
     private static async Task<string?> LookupSentItemsAsync(
         GraphServiceClient graphClient,
         bool userMode,
@@ -707,9 +720,8 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             var page = await graphClient.Me.MailFolders["sentitems"].Messages.GetAsync(rc =>
             {
                 rc.QueryParameters.Filter = filter;
-                rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
-                rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
-                rc.QueryParameters.Top = 3;
+                rc.QueryParameters.Select = new[] { "internetMessageId" };
+                rc.QueryParameters.Top = 1;
             }, ct);
             messages = page?.Value;
         }
@@ -718,9 +730,8 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             var page = await graphClient.Users[senderEmail].MailFolders["sentitems"].Messages.GetAsync(rc =>
             {
                 rc.QueryParameters.Filter = filter;
-                rc.QueryParameters.Orderby = new[] { "sentDateTime desc" };
-                rc.QueryParameters.Select = new[] { "internetMessageId", "sentDateTime" };
-                rc.QueryParameters.Top = 3;
+                rc.QueryParameters.Select = new[] { "internetMessageId" };
+                rc.QueryParameters.Top = 1;
             }, ct);
             messages = page?.Value;
         }

@@ -42,7 +42,7 @@ The 3 s limit of the task's escalation rule holds (2.5 s of waiting, 3 s budget)
 - F1: once the channel sender returns success, `CommunicationService` writes the send count, the `sprk_communication` record and the Internet-Message-Id stamp on `CancellationToken.None` (shared-mailbox and user paths), so a caller that cancels during the capture's wait cannot leave a delivered email with no row.
 - The 2.5 s cap is PER EMAIL: a bulk send of 50 emails with Sent Items lagging on each waits up to 50 x 2.5 s.
 
-## Finding 3 (same-subject sends), tagging each send: NOT built, stopped
+## Finding 3 (same-subject sends), tagging each send: stopped here, BUILT in round 3 (below)
 
 Owner direction was to tag each send with one single-value extended property and match on it. Microsoft Learn (checked 2026-11-30):
 
@@ -50,3 +50,22 @@ Owner direction was to tag each send with one single-value extended property and
 - Setting: https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-post-singlevalueextendedproperties documents creating the property on a NEW message with `POST /me/messages` (a draft) and on an existing one with `PATCH`, and lists the permission as **Mail.ReadWrite** (delegated and application), not Mail.Send. The sendMail page (https://learn.microsoft.com/en-us/graph/api/user-sendmail) lists Mail.Send only and says nothing about extended properties in its `message`.
 
 So: carrying the property in the `sendMail` payload is not documented, and the documented permission to create it is Mail.ReadWrite. The documented route is a draft created with the property and then sent (`POST /messages` then `POST /messages/{id}/send`), which changes the send itself (task 191's classification of a sendMail failure, who creates what in the mailbox). Stopped and reported to the coordinator per the escalation rule.
+
+## Fix round 3: per-send tag (D-239, owner option A)
+
+Owner decision 2026-11-30: "Tag in sendMail, verify on dev". Option A is built: the tag goes in the sendMail payload. **This relies on undocumented behaviour, accepted by the owner and verified on dev after deploy.** What Microsoft Learn says, for the record:
+
+- https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-post-singlevalueextendedproperties documents creating a single-value extended property on a new message (`POST /me/messages`, a draft) and on an existing one (`PATCH`). It lists Mail.ReadWrite.
+- https://learn.microsoft.com/en-us/graph/api/user-sendmail lists Mail.Send and does not mention extended properties in its `message`. So whether sendMail keeps `singleValueExtendedProperties` is not documented; the dev check decides it.
+- https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get documents the read filter `singleValueExtendedProperties/Any(ep: ep/id eq '{id}' and ep/value eq '{value}')` with Mail.Read. Every example uses it alone, so the lookup uses it alone: `$select=internetMessageId`, `$top=1`, no `$orderby`, no `sentDateTime`, no `subject`.
+
+Built (all in `EmailChannelSender`):
+- One constant `SendTagPropertyId = "String {b73a9cb9-6354-40d9-87e7-71ae88fcae81} Name SpaarkeSendTag"` (the GUID is a namespace generated once; the name is `SpaarkeSendTag`). The value is `Guid.NewGuid()` per send and nothing else: no record id, user, address or correlation id.
+- sendMail, both modes (`/me`, `/users/{from}`): the tag is on `message.singleValueExtendedProperties`. Reply path: the tag is on the draft **PATCH** the code already makes (an extended property on a draft is the documented PATCH), not on createReply, so no new Graph call, and a reply sends the tag on exactly one request. System mail: no tag, no lookup (unchanged).
+- Lookup: filters on the tag's id and value. FAIL SAFE: if Graph or Exchange drops the tag, the lookup finds nothing and the capture returns null with one warning; there is no subject fallback. The bounded retry (0 s, +1 s, +1.5 s) and the 3 s budget per email are unchanged.
+- Removed: `BuildSentItemsFilter(subject, sendStartedUtc)`, `SentItemsLookupMargin` and the `sendStartedUtc` plumbing (nothing else used them), with the task-214 filter tests that asserted the `sentDateTime ge ... and subject eq` shape and the fake's InefficientFilter rule (the rule applies to `$orderby`, which the lookup no longer uses). The new filter is `BuildSendTagFilter`.
+- No new permission: sendMail stays on Mail.Send; the read uses the Mail.Read already consented.
+- The existing exact-payload regression (`Intake10_1_Item7`, "same sendMail request as before") now checks the one tag and removes it before the exact comparison.
+
+Dev check (after deploy): send a budget inquiry and confirm `sprk_internetmessageid` is stored on its `sprk_communication` row, and that no "Internet-Message-Id not found in Sent Items" warning is logged for it. If the warning appears every time, Graph is dropping the tag from sendMail; the fail-safe then returns null (never another message's id) and the next option is the draft route (Mail.ReadWrite, changes the send).
+
