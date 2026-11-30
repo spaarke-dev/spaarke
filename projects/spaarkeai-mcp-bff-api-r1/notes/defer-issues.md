@@ -128,8 +128,8 @@ Log only the failure code and correlation id (or remove the April-era diagnostic
 
 | Field | Value |
 |---|---|
-| **Status** | Open — owner decision |
-| **Urgency** | next-round (decide before task 042's live run) |
+| **Status** | In progress: ENFORCED on dev 2026-11-30. Open until mcp-r2's conformance and route-guard change merges (see "Progress 2026-11-30" below). |
+| **Urgency** | now |
 | **Filed** | 2026-11-14 |
 | **Source** | Task 025 conformance run (`--spec-version 2026-07-28 --suite all`) and its adversarial review |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2835 |
@@ -150,6 +150,26 @@ Owner decision first (validate on `/mcp/*`, against which allow-list). Copilot a
 **Estimated effort**: 2–4 hours plus a live check
 **Blockers**: owner decision; task 042 observation
 **Related**: NFR-09, task 025
+
+**Progress 2026-11-30** (each step on the owner's go in the uac-r2 session)
+
+1. **Shipped.** The filter #3242 (`7f48825d90`) and its follow-up #3332 (`837969e9fd`). LogOnly on dev from BFF `5fb5cfb389`.
+2. **Observed.** 13:57–14:00Z, Copilot Cowork and Chat, including the widget's app-only calls: every `[MCP-ORIGIN]` line had no `Origin`, host `spaarke-bff-dev.azurewebsites.net` (the app's only host name) and `wouldReject=False`.
+3. **Allowed host set.** 14:14:51Z: `Mcp__OriginCheck__AllowedHosts__0=spaarke-bff-dev.azurewebsites.net`. Re-checked 14:17Z: `wouldReject=False`.
+4. **Enforce.** 14:29:46Z: `Mcp__OriginCheck__Mode=Enforce` on BFF `fe9df633b4`.
+   - uac-r2 probes: signed in with no `Origin` → 200; signed in with a foreign `Origin` → 403; anonymous with a bad `Origin` → 401.
+   - mcp-r1, 14:39–14:41Z: Copilot Chat (widget, Show items) and Cowork returned data. MCP requests were 200, and the only refusals were the probes.
+   - Rollback: delete `Mcp__OriginCheck__Mode`.
+5. **Docs (mcp-r1, this branch).**
+   - `SPAARKE-MCP-SERVER-ARCHITECTURE.md`: "Host/Origin check" section, guard order, controls, telemetry, constraint.
+   - `SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`: per-environment settings, Verification 7, rollback, troubleshooting.
+   - `HOW-TO-ADD-AN-MCP-TOOL.md`: the area chain now includes `.RequireMcpOriginCheck()`; it was missing.
+   - `.claude/skills/mcp-tool-handler/SKILL.md`: a rule row.
+6. **Handed to mcp-r2 2026-11-30** (they own the conformance host and the MCP route ledger):
+   - (a) the conformance host runs Enforce with `127.0.0.1`/`localhost` allowed, and the baseline entry `dns-rebinding-protection:localhost-host-rebinding-rejected` is removed;
+   - (b) `RouteAuthorizationGuardTests.Mcp.cs` requires `.RequireMcpOriginCheck()` on every `MapMcp`, with must-fire and must-not-fire controls.
+   - **mcp-r1 closes #2835 when that PR merges.**
+7. **Customer environments.** No infrastructure code sets any `Mcp__*` setting today; customer stamps are out of v1 scope. The rule, Enforce plus the host list wherever `Mcp__Enabled` is true, is recorded as a MUST in the architecture doc and as a prerequisite in the runbook, so a stamp that turns MCP on picks it up there.
 
 ---
 
