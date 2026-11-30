@@ -80,9 +80,9 @@ describe('InvoiceReviewPage: Procedure-change banner (113b)', () => {
 
   it('must-not-fire: the banner blocks nothing; Accept all clean and the corrections stay enabled', async () => {
     await renderWith({ state: 'Changed', text: CHANGED_TEXT });
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
-    expect(screen.getByTestId('accept-clean')).toBeEnabled();
-    expect(screen.getByTestId('add-line')).toBeEnabled();
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('accept-clean')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('add-line')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('renders in the dark theme too', async () => {

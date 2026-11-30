@@ -206,7 +206,7 @@ const INDICATOR_ICON: Readonly<Record<LineIndicatorKind, React.ComponentType<{ c
 
 /**
  * The indicator cell: nothing with no mark, the top-priority icon with one, the icon and a small count with several. The tooltip is the
- * accessible name (one "; "-joined string, so the visible words are the name). A click, or Enter / Space, selects the line, and for a
+ * accessible name (one "; "-joined string, so the visible words are the name). It is a button (it acts): a click, or Enter / Space, selects the line, and for a
  * low-confidence mark its first low-confidence value, which the PDF boxes.
  */
 const IndicatorCell = React.memo(function IndicatorCell({ line, onSelect }: { line: ReviewLine; onSelect: (lineId: string, field: string | null) => void }) {
@@ -219,7 +219,7 @@ const IndicatorCell = React.memo(function IndicatorCell({ line, onSelect }: { li
   return (
     <Tooltip content={marks.map(m => m.text).join('; ')} relationship="label">
       <span
-        role="img"
+        role="button"
         tabIndex={0}
         className={s.indicator}
         data-testid={`indicator-${line.id}`}

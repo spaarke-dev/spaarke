@@ -482,8 +482,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     await screen.findByTestId('review-title');
 
     expect(screen.getByTestId('firm-first-notice')).toHaveTextContent(FIRM_SENTENCE);
-    expect(screen.getByTestId('accept-clean')).toBeDisabled();
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('accept-clean')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
@@ -493,8 +493,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     expect(within(pane).getByTestId('correct-Hours')).toBeDisabled();
 
     fireEvent.click(within(row(2)).getByRole('checkbox'));
-    expect(screen.getByTestId('bulk-accept')).toBeDisabled();
-    expect(screen.getByTestId('bulk-disallow')).toBeDisabled();
+    expect(screen.getByTestId('bulk-accept')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('bulk-disallow')).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(screen.getByRole('tab', { name: 'By rule' }));
     expect(await screen.findByRole('button', { name: 'Apply suggestion to 2 lines…' })).toBeDisabled();
@@ -508,8 +508,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     await screen.findByTestId('review-title');
 
     expect(screen.queryByTestId('firm-first-notice')).not.toBeInTheDocument();
-    expect(screen.getByTestId('accept-clean')).toBeEnabled();
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
+    expect(screen.getByTestId('accept-clean')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
     fireEvent.click(within(pane).getByRole('radio', { name: 'Disallow' }));
@@ -517,8 +517,8 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     expect(within(pane).queryByTestId('decision-firm-first')).not.toBeInTheDocument();
     expect(within(pane).getByTestId('correct-Hours')).toBeEnabled();
     fireEvent.click(within(row(2)).getByRole('checkbox'));
-    expect(screen.getByTestId('bulk-accept')).toBeEnabled();
-    expect(screen.getByTestId('bulk-disallow')).toBeEnabled();
+    expect(screen.getByTestId('bulk-accept')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('bulk-disallow')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('keeps the bulk Reduce/Disallow dialog open on a 409 firm_missing, with the typed reason and the server sentence, and offers no Reload', async () => {
@@ -1336,7 +1336,7 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
   it('C3: the button is disabled while the invoice needs its firm first', async () => {
     renderPage(mockApi(normal()), { firmNeeded: true });
     await screen.findByTestId('review-title');
-    expect(screen.getByTestId('add-line')).toBeDisabled();
+    expect(screen.getByTestId('add-line')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('C4 (DEF-074 D3): a reviewer-added line carries the indicator (not a Status badge); intake lines do not', async () => {

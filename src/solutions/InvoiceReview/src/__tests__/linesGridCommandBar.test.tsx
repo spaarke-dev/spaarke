@@ -132,14 +132,14 @@ describe('command bar and record header (DEF-074 task 3)', () => {
     renderPage(api);
     await screen.findByTestId('review-title');
     // Must-not-fire first: idle, the command is enabled and nothing says Saving.
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByText('Saving…')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('accept-clean'));
-    await waitFor(() => expect(screen.getByTestId('correct-header')).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true'));
     expect(within(screen.getByTestId('record-command-bar')).getByText('Saving…')).toBeInTheDocument();
-    expect(screen.getByTestId('accept-clean')).toBeDisabled();
-    expect(screen.getByTestId('add-line')).toBeDisabled();
+    expect(screen.getByTestId('accept-clean')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('add-line')).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByTestId('correct-header'));
     fireEvent.click(screen.getByTestId('accept-clean'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -148,7 +148,7 @@ describe('command bar and record header (DEF-074 task 3)', () => {
     await act(async () => {
       release();
     });
-    await waitFor(() => expect(screen.getByTestId('correct-header')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true'));
     expect(screen.queryByText('Saving…')).not.toBeInTheDocument();
   });
 

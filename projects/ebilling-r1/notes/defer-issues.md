@@ -3099,3 +3099,23 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 **Estimated effort**: half a day. **Blockers**: provisioning-r1 agrees the package change. **Related**: 050b, #3251.
 
 ---
+
+### DEF-076 — DataGrid: rowSource with inline column definitions (no configId)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-11-30 |
+| **Source** | DEF-074 design, section B (`notes/def074-invoice-review-layout.md`), and the DEF-074 adversarial review finding 7 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3392 |
+
+**Description**: the shared `DataGrid` cannot host a list whose rows come from a BFF read model. Even with `rowSource` it requires a `sprk_gridconfiguration` (`configId`) and loads entity metadata through `IDataverseClient`, and its columns are Dataverse logical names. It also ignores column filters with `rowSource`, has no controlled selection or decidable-row rule, no row-click or highlighted-row callback, and always draws its own header card and footer. So Invoice Review's lines grid (DEF-074) stays a local Fluent `DataGrid`: it reuses the shared `HeaderCellContent` for sort and filter but keeps its own comparators, filter predicate and selection. Failure mode: each BFF-read-model grid repeats this code and drifts from the shared grid's look.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx` (~:136, :240-241, :1086-1119, :1280, :1392, :1859-1863, :1971-2015, :2158-2164); `src/solutions/InvoiceReview/src/components/LinesGrid.tsx`; `src/solutions/InvoiceReview/src/services/reviewModel.ts` (`sortLines`, `applyColumnFilters`).
+
+**Suggested fix**: inline column definitions with `rowSource` and no `configId`; filters applied to `rowSource` rows; controlled selection with a decidable predicate; a row-click / highlighted-row callback; a host option to hide the header card and footer. Then move the lines grid onto it.
+
+**Estimated effort**: 2-3 days. **Blockers**: none. **Related**: DEF-074 #3367.
+
+---

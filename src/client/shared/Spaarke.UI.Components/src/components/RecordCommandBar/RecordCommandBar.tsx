@@ -255,8 +255,11 @@ export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({
             <ToolbarButton
               key={action.id}
               icon={action.icon}
-              aria-label={action.tooltip}
-              disabled={action.disabled === true}
+              // The visible text is the accessible name (label in name). A
+              // passing-state disable keeps the button focusable, so a keyboard
+              // user who presses it does not lose focus to the page body when it
+              // greys out (Fluent sets aria-disabled and blocks the click).
+              disabledFocusable={action.disabled === true}
               data-testid={action.testId}
               onClick={() => {
                 void action.onClick();

@@ -316,17 +316,50 @@ describe('RecordCommandBar', () => {
       renderLabelled([makeAction({ id: 'decide', tooltip: 'Decide invoice…', onClick, disabled: true })]);
 
       const button = screen.getByRole('button', { name: 'Decide invoice…' });
-      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
       await user.click(button);
 
       expect(onClick).not.toHaveBeenCalled();
     });
 
+    it('focus_ActionDisabledWhileFocused_KeepsFocus', () => {
+      // A keyboard user presses a command that greys out while its work runs: focus must stay on it, not fall to the page body.
+      const actions = [makeAction({ id: 'decide', tooltip: 'Decide invoice…' })];
+      const view = renderLabelled(actions);
+      const button = screen.getByRole('button', { name: 'Decide invoice…' });
+      button.focus();
+      expect(button).toHaveFocus();
+
+      view.rerender(
+        <FluentProvider theme={webLightTheme}>
+          <RecordCommandBar
+            actions={[{ ...actions[0], disabled: true }]}
+            ariaLabel="Invoice actions"
+            variant="labelled"
+          />
+        </FluentProvider>
+      );
+
+      const after = screen.getByRole('button', { name: 'Decide invoice…' });
+      expect(after).not.toBeDisabled();
+      expect(after).toHaveAttribute('aria-disabled', 'true');
+      expect(after).toHaveFocus();
+    });
+
+    it('render_LabelDiffersFromTooltip_NameIsTheVisibleLabel', () => {
+      renderLabelled([makeAction({ id: 'decide', label: 'Decide', tooltip: 'Decide this invoice now' })]);
+
+      // Label in name (WCAG 2.5.3): the tooltip is a description, not the name.
+      expect(screen.getByRole('button', { name: 'Decide' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Decide this invoice now' })).not.toBeInTheDocument();
+    });
+
     it('render_DisabledFalseOrOmitted_IsEnabled', () => {
       renderLabelled([makeAction({ id: 'a', tooltip: 'A', disabled: false }), makeAction({ id: 'b', tooltip: 'B' })]);
 
+      expect(screen.getByRole('button', { name: 'A' })).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('button', { name: 'B' })).not.toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByRole('button', { name: 'A' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'B' })).toBeEnabled();
     });
 
     it('render_HiddenAndDisabled_HiddenStillWinsAndIsNotInDom', () => {

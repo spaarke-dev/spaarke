@@ -143,7 +143,7 @@ describe('Submit corrected invoice: opening the wizard and refreshing', () => {
     const reads = api.getReview.mock.calls.length;
     fireEvent.click(await action());
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).not.toHaveAttribute('aria-disabled', 'true'));
     expect(api.getReview.mock.calls.length).toBe(reads);
   });
 
@@ -167,9 +167,9 @@ describe('Submit corrected invoice: opening the wizard and refreshing', () => {
     });
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
     expect(decision.getCorrectionPrefill).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('submit-corrected-invoice')).toBeDisabled();
+    expect(screen.getByTestId('submit-corrected-invoice')).toHaveAttribute('aria-disabled', 'true');
     await act(async () => close({ confirmed: true }));
-    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).not.toHaveAttribute('aria-disabled', 'true'));
     expect(open).toHaveBeenCalledTimes(1);
   });
 
@@ -245,7 +245,7 @@ describe('Submit corrected invoice: each refusal is shown in plain words and the
     expect(open).not.toHaveBeenCalled();
     expect(api.getReview.mock.calls.length).toBe(reads);
     // The action is usable again, and the sentence can be dismissed.
-    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByTestId('correction-notice')).not.toBeInTheDocument();
   });
@@ -302,7 +302,7 @@ describe('the correction prefill client (task 095f-2e2b)', () => {
       fireEvent.click(await action());
       expect(await notice()).toHaveTextContent(/could not be read, so it cannot be corrected\. Try again shortly\. Nothing was saved\./);
       expect(open).not.toHaveBeenCalled();
-      await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).toBeEnabled());
+      await waitFor(() => expect(screen.getByTestId('submit-corrected-invoice')).not.toHaveAttribute('aria-disabled', 'true'));
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
