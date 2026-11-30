@@ -642,6 +642,13 @@ public class DocumentEmailIdentityFilterTests
         response.SavedAttachmentCounts!.Keys.Should().BeEquivalentTo("A.pdf", "C.pdf");
         _narrowingCalls.Should().HaveCount(4, "one call over all three, then one per document");
         _narrowingCalls[0].Should().BeEquivalentTo(new[] { Id(1), Id(2), Id(3) });
+
+        // Both checks name this surface in the narrowing log line, so an operator can tell which caller hid the
+        // documents: the all-at-once check (1 of 3 hidden), then the hidden document's own check (1 of 1).
+        _log.Entries.Select(e => e.Message).Should().Contain(
+            m => m.StartsWith("[DOC-NARROWING] email-identity:saved-attachments: 1 of 3 document(s) hidden", StringComparison.Ordinal));
+        _log.Entries.Select(e => e.Message).Should().Contain(
+            m => m.StartsWith("[DOC-NARROWING] email-identity:saved-attachments: 1 of 1 document(s) hidden", StringComparison.Ordinal));
     }
 
     // ── ReadSavedAttachmentsAsync called directly ────────────────────────────────────────────────────
@@ -856,6 +863,8 @@ public class DocumentEmailIdentityFilterTests
         private readonly List<LogEntry> _entries = new();
 
         public IEnumerable<LogEntry> Warnings => _entries.Where(e => e.Level == LogLevel.Warning).ToList();
+
+        public IEnumerable<LogEntry> Entries => _entries.ToList();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
