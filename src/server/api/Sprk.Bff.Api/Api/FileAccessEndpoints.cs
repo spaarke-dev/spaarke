@@ -323,9 +323,9 @@ public static class FileAccessEndpoints
             // caller before it is named (ADR-008 A1), in the filter's one implementation, which the not_saved answer shares.
             var keys = Sprk.Bff.Api.Services.Documents.DocumentUrlIdentityResolution.ParseEmailKeys(
                 request?.InternetMessageId, request?.ExchangeItemId);
-            var savedAttachmentNames = await DocumentEmailIdentityFilter.ReadSavedAttachmentNamesAsync(
+            var savedAttachments = await DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(
                 identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct);
-            return TypedResults.Ok(response with { SavedAttachmentNames = savedAttachmentNames });
+            return TypedResults.Ok(response with { SavedAttachmentNames = savedAttachments?.Names, SavedAttachmentCounts = savedAttachments?.Counts });
         }
 
         /// <summary>

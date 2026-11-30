@@ -202,6 +202,54 @@ public sealed class DecisionCommitFollowUpsTests
             (Policy, SuppressionGrain.ForItem("sprk_todo", Item)));
     }
 
+    // ── spaarke-intake-pipeline-r1 task 016 review finding 2: the triage re-evaluation is a follow-up, not the executor's ────────
+
+    private static readonly Guid IntakeRequest = Guid.Parse("c0430000-0000-4000-8000-000000000e02");
+
+    private static readonly DecisionCommitStep Triaged = Step("complete-triage", "Done", new DecisionCommitRef("sprk_servicerequest", IntakeRequest));
+
+    [Fact]
+    public async Task ACompletedTriage_QueuesTheIntakeNeedsTriageReEvaluation_ForTheRequest_AfterTheRecord()
+    {
+        var warnings = await FollowUps().AfterRecordedAsync(Matter, [Triaged], [], CancellationToken.None);
+
+        warnings.Should().BeEmpty();
+        _trigger.Verify(t => t.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, "sprk_servicerequest", IntakeRequest, IntakeRequest, null,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _trigger.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ATriageWhoseStageWriteLanded_BeforeAFailedCommit_IsQueuedToo()
+    {
+        await FollowUps().AfterFailedCommitAsync(Matter, [Triaged], CancellationToken.None);
+
+        _trigger.Verify(t => t.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, "sprk_servicerequest", IntakeRequest, IntakeRequest, null,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ATriageReEvaluationThatCannotBeQueued_IsAWarning_NotAFailure()
+    {
+        _trigger.Setup(t => t.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var warnings = await FollowUps().AfterRecordedAsync(Matter, [Triaged], [], CancellationToken.None);
+
+        warnings.Should().Equal(DecisionCommitFollowUps.IntakeTriageNotQueuedWarning);
+    }
+
+    [Fact]
+    public async Task MustNotFire_ATriageStepThatWroteNothing_OrAnotherStepThatWroteARequest_QueuesNoTriageReEvaluation()
+    {
+        await FollowUps().AfterFailedCommitAsync(Matter, [Step("complete-triage", "Failed")], CancellationToken.None);
+        (await FollowUps().AfterRecordedAsync(Matter,
+            [Step("approve-intake", "Done", new DecisionCommitRef("sprk_servicerequest", IntakeRequest))], [], CancellationToken.None)).Should().BeEmpty();
+
+        _trigger.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public void LandedRevisions_AreOnlyTheReviseBudgetStepsRevisionRows()
     {

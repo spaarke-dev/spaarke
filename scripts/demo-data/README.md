@@ -6,11 +6,14 @@ realistic legal-department story, and removes it again. Data plan D6
 
 | File | Purpose |
 |---|---|
-| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate. |
-| `scripts/demo-data/demo-records.json` | The dataset (`datasetVersion` 2.0.0). |
+| `scripts/Load-DemoSampleData.ps1` | The operator script: load, dry run, reset, redate, files. |
+| `scripts/demo-data/demo-records.json` | The dataset (`datasetVersion` 2.1.0). |
 | `scripts/demo-data/DemoDataLib.ps1` | Pure functions (table specs, validation, payloads, guard, reset order). No network. Dot-sourced by the loader and the tests. |
 | `scripts/demo-data/reference-names.json` | The reference values no seed file carries: choice labels (English) and record types. Taxonomy names and event types are NOT copied here: they are read from the D4 pack (`scripts/seed-data/reference/packs/legal-standard/*.json`) and the event-type seed (`scripts/seed-data/reference/sprk_eventtype_ref.json`) by `Get-DemoSeedReference`, so they cannot drift. |
-| `scripts/demo-data/sample-documents/` | Eight sample files. Not uploaded today (see "Documents and files"). |
+| `scripts/demo-data/documents/` | The content of the 18 documents, as Markdown (`dc-01.md` ... `dc-18.md`). `-Files` turns each into a .docx. |
+| `scripts/demo-data/DemoDocx.ps1` | Markdown to .docx, with no Office and no module. Pure. |
+| `scripts/demo-data/DemoBffAuth.ps1` | The operator's browser sign-in to the stamp BFF (PKCE, loopback). |
+| `scripts/demo-data/DemoBffClient.ps1` | The stamp BFF calls `-Files` and a reset make (the Console's own upload routes). |
 | `tests/scripts/Load-DemoSampleData.Tests.ps1` | Pester 3.4.0 tests. |
 
 This is an **operator** script. It is never a provisioning handler and never runs as part of provisioning.
@@ -34,6 +37,14 @@ never reads a secret.
 # 4. Keep the dates current on a demo that has been loaded for a while (see "Keeping the dates current"). A dry run by default.
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Redate           # prints the plan, writes nothing
 .\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Redate -Apply    # writes
+
+# 5. Give the documents their files (AI summary, search). You sign in once in a browser. See "Documents and files".
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Files -WhatIf    # the plan; no sign-in, nothing written
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Files
+
+# 6. Give the demo's people their own data (My Work, To Do, Daily Briefing). See "Personas".
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Personas -WhatIf # who matches whom, which rows move; nothing written
+.\scripts\Load-DemoSampleData.ps1 -CustomerId acme -Personas
 ```
 
 `-CustomerId` looks the stamp up in the environment registry (`sprk_dataverseenvironment`, `sprk_customerid`).
@@ -160,6 +171,62 @@ people the demo is for. Read depth was checked per table on ACME: matter, projec
 organization and contact read at Deep; `sprk_communication` reads at Basic, so it is visible only because the team
 owns the row. Re-check (Security roles > Basic User) if a table's depth changes.
 
+## Personas (`-Personas`)
+
+A demo is shown *as someone*. The Console decides what is "mine" in two ways: My Work lists the rows the user **owns**,
+and To Do and the Daily Briefing list the rows **assigned to the user's contact** (`systemuser.sprk_primarycontact`;
+To Do filters `sprk_assignedto` on it). After a load the team owns everything and no user has a contact, so those
+screens are empty for everyone.
+
+The dataset's `personas` section names the internal people of the story:
+
+| Key | Contact | Role |
+|---|---|---|
+| `gc` | Sarah Chen (`ct-chen`) | General Counsel |
+| `agc` | Marcus Webb (`ct-webb`) | Associate General Counsel, Commercial |
+| `legalops` | Priya Raman (`ct-raman`) | Legal Operations Manager |
+
+`-Personas` (after a load) does three things, each behind `-WhatIf` / ShouldProcess:
+
+1. **Matches** each persona to ONE enabled human user of the customer's business unit with the same name. Dataverse
+   shows a guest with no licence as `# Name`; the `#` is ignored. `-PersonaUser @{ gc = 'someone@contoso.com' }`
+   matches by e-mail or UPN instead. No name match, two matches, or one user for two personas: the persona is
+   reported and owns nothing. A `-PersonaUser` that matches no user, or two, stops the run before anything is written.
+2. **Links** the user to the persona's tagged contact (`sprk_primarycontact`). Two cases are left alone and reported:
+   - the user is already linked to another contact. A user found by name is then most likely a real person who shares
+     the name, so the persona's rows stay with the team too. A user named with `-PersonaUser` still gets the rows,
+     and To Do and the Daily Briefing stay empty for them;
+   - another user, in any unit, enabled or not, is already linked to the persona's contact. A contact two users link
+     to stands for nobody (To Do resolves the assignee to one user), so nothing is linked or re-owned. Clear that
+     user's `Primary Contact` first if this user should be the persona.
+3. **Re-owns** the tagged rows the dataset already files under that person: matters and projects by
+   `links.assignedToInternal`, events and to-dos by `links.assignedTo`, documents by their matter or project. Only a
+   row the load's team still owns is re-owned; a row someone gave to another owner is left alone. Communications stay
+   with the team: `sprk_communication` is read at Basic depth (see "Who owns the rows"), so one owned by a persona
+   would vanish for every other user. Everything else is read at Deep, so the unit still sees every row.
+
+Re-running writes nothing. A reset keeps a persona's contact while a user links to it (the reset never edits an
+untagged row), so a reload finds the contact, and the link, again.
+
+Known limits:
+- **Notes move with their row.** Re-owning a row is a Dataverse assign, and notes (`annotation`) follow their row's
+  owner. The demo rows carry no notes after a load; notes someone added since then become the persona's. No other
+  relationship of the five tables cascades on assign (checked on ACME, 2026-11-29).
+- **The user must be able to own the rows.** Dataverse refuses to give a row to a user with no Read privilege on its
+  table (for example a guest whose only roles come from a team role set to team privileges only). The link is then
+  written, each refused row is an `ERROR`, and the run ends with exit 1; give the user a role and run it again.
+- **Membership-scoped AI data lags.** The owner is written directly, not through the BFF, so the BFF's membership
+  events do not fire. The nightly membership reconciliation catches up, as it does after a load.
+- **Documents follow the dataset, not the target.** A document goes to its matter's or project's persona even when
+  someone gave that matter to another owner by hand.
+- **Names are matched on `fullname`.** An org that shows names as "Last, First" matches nobody (reported, safe); use
+  `-PersonaUser`.
+
+**The persona users are real sign-ins.** For a Model 1 stamp they are B2B guests: create the accounts in the demo's
+home directory with the personas' names, add them to the intake's `users`, and let H11 invite them (an upgrade run).
+Sign-in passwords stay with whoever presents the demo. An external (CIAM) contact persona is not possible yet: stamps
+do not accept CIAM tokens until T240d step 2.
+
 ## Dataset shape
 
 `demo-records.json` sections, in create order: `organizations`, `contacts`, `matters`, `projects`, `events`, `todos`,
@@ -182,11 +249,36 @@ label goes in `reference-names.json` in the same change. Run the tests before co
 
 ## Documents and files
 
-Document rows are **metadata only** (`sprk_hasfile = false`, no file pointer columns). TODO: a real file needs an
-upload through the stamp's BFF (SharePoint Embedded) with a **user** token, and the pointer columns are owned by the
-server write path. The operator's `az` token cannot obtain that token, and writing the pointer columns directly would
-make rows that point at nothing. `sampleFile` on 8 documents names a file in `sample-documents/` for a future upload
-step; the loader ignores it today.
+A load writes document rows as **metadata only** (`sprk_hasfile = false`, no file pointer). `-Files` then gives each
+tagged document row its file, the way the Console's upload wizard does it, as **you** (demo environment plan W3):
+
+1. It reads the document's content from `documents/<file>` (the dataset's `file`) and builds a .docx (`DemoDocx.ps1`).
+2. `PUT /api/obo/records/{sprk_matter|sprk_project}/{id}/files/<name>.docx`: the BFF uploads it into the container it
+   derives from the row's matter or project. The script never names a container.
+3. `POST /api/v1/documents/{id}/file`: the BFF checks the file and the row, and writes the storage pointer itself.
+4. `POST /api/documents/{id}/analyze`: queues the Document Profile (the AI summary, a background job).
+5. `POST /api/ai/rag/send-to-index`: indexes the files for search.
+
+**Sign-in.** The stamp BFF accepts user tokens only from clients its app registration pre-authorizes, and the Azure
+CLI is not one of them. Provisioning (H3) pre-authorizes **Spaarke Operator Tools (Demo)**
+(`scripts/provisioning/Register-OperatorToolsClient.ps1`) on **Demo** stamps only. `-Files` prints a sign-in URL. Open it
+in a browser on the same machine and sign in as yourself; the browser comes back to a listener on `http://localhost`.
+The token stays in memory for that run. The script stops if the browser signed in as anyone but your `az` account.
+
+**Only rows you created.** The BFF attaches a file only for the user who created the row, and the load creates the rows
+as the operator. So the operator who loaded the data runs `-Files`. Any other row is listed as SKIP with the reason.
+
+**Re-running.** A row that has a file and an index is left alone (DONE). A row whose file is attached but whose
+indexing never finished is profiled and indexed again (REINDEX); both calls are idempotent on the server. A name that
+already exists in the container (a run that uploaded but stopped before the attach) is uploaded again under a new name.
+
+**Reset.** `-Reset` deletes a document that has a file through the BFF (`DELETE /api/documents/{id}`), which removes
+the SharePoint Embedded file as well as the row; it asks you to sign in the first time it meets one. Known limit: that
+route does not itself remove the document's search chunks, so a search can still find a reset document's text until the
+index is rebuilt.
+
+The eight v1 drafts in `sample-documents/` were rewritten into `documents/` (Meridian Corp as the party, consistent
+with the dataset) and removed; they are in git history before this change.
 
 ## Extension point: eBilling
 

@@ -4544,7 +4544,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
         }
 
-        var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
@@ -4593,7 +4593,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     driveId = secureContainerId;
                 }
 
-                var spePath = UniqueArchivePath(communicationId, SpeUploadPath.SanitizeFileName(fileName), usedPaths);
+                // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
+                var spePath = $"{communicationId:N}_{SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames)}";
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
                 if (fileHandle?.Id is null)
@@ -4732,32 +4733,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 source.DocumentId);
             return ArchiveCopyPlacement.Skip(
                 $"whether source document {source.DocumentId} is secure could not be determined ({ex.GetType().Name})");
-        }
-    }
-
-    /// <summary>
-    /// The archive upload path for one attachment: <c>{communicationId:N}_{safeName}</c>, made unique within this
-    /// archive by a " (n)" suffix before the extension when a name repeats. Records the path in <paramref name="used"/>.
-    /// </summary>
-    /// <param name="safeName">The file name ALREADY sanitized by <see cref="SpeUploadPath.SanitizeFileName"/> at the call
-    /// site (the flat-upload-path guard reads the sanitizer there). The suffix adds no separator, so the path stays flat.</param>
-    private static string UniqueArchivePath(Guid communicationId, string safeName, HashSet<string> used)
-    {
-        var path = $"{communicationId:N}_{safeName}";
-        if (used.Add(path))
-        {
-            return path;
-        }
-
-        var stem = Path.GetFileNameWithoutExtension(safeName);
-        var extension = Path.GetExtension(safeName);
-        for (var n = 2; ; n++)
-        {
-            path = $"{communicationId:N}_{stem} ({n}){extension}";
-            if (used.Add(path))
-            {
-                return path;
-            }
         }
     }
 

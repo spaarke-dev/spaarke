@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
@@ -50,9 +51,6 @@ public sealed class IntakeRunJobHandler : IJobHandler
 {
     public const string JobTypeName = "IntakeRun";
 
-    /// <summary>Below this classification confidence the request goes to manual triage (spec Assumptions, FR-10).</summary>
-    internal const double TriageConfidenceThreshold = 0.85;
-
     /// <summary><c>sprk_servicerequest.sprk_requesttype</c> option → routing token (the <c>intake-harness</c> Binding's consumer code).</summary>
     internal static readonly IReadOnlyDictionary<int, string> RequestTypeTokens = new Dictionary<int, string>
     {
@@ -70,6 +68,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
     private readonly IntakeContentTextReader _text;
     private readonly IEnumerable<IIntakeDoorReturn> _doors;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
+    private readonly SignalEvaluationTrigger _signals;
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeRunJobHandler> _logger;
 
@@ -80,6 +79,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         IntakeContentTextReader text,
         IEnumerable<IIntakeDoorReturn> doors,
         IOptionsMonitor<IntakePipelineOptions> options,
+        SignalEvaluationTrigger signals,
         TimeProvider time,
         ILogger<IntakeRunJobHandler> logger)
     {
@@ -89,6 +89,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         _text = text ?? throw new ArgumentNullException(nameof(text));
         _doors = doors ?? throw new ArgumentNullException(nameof(doors));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -180,6 +181,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
             var code = ex switch
             {
                 AgreementAiException ai => ai.ReasonCode,
+                IntakeTriageTriggerNotQueuedException => IntakeRunCodes.TriageTriggerNotQueued,
+                IntakeApprovalTriggerNotQueuedException => IntakeRunCodes.ApprovalTriggerNotQueued,
                 _ => IntakeRunCodes.ProcessingFailed,
             };
             _logger.LogError("Intake run {RunId} failed at a transient step ({ExceptionType}, {ReasonCode})", payload.RunId, ex.GetType().Name, code);
@@ -249,7 +252,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                     // Deleted, deactivated or re-filed since the door named it: a person decides (FR-10), the request is not
                     // left In review behind a Failed run.
                     _logger.LogWarning("Intake run {RunId}: content {DocumentId} is not a live document of the request", d.RunId, documentId);
-                    return await TriageAsync(d, IntakeRunCodes.ContentInvalid, ct).ConfigureAwait(false);
+                    return await TriageAsync(d, state, IntakeRunCodes.ContentInvalid, ct).ConfigureAwait(false);
                 }
             }
 
@@ -304,7 +307,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
         if (state.Route is not { HarnessKey: { } harnessKey } route)
         {
-            return await TriageAsync(d, state.Route?.TriageCode ?? IntakeRunCodes.TriageNoHarness, ct).ConfigureAwait(false);
+            return await TriageAsync(d, state, state.Route?.TriageCode ?? IntakeRunCodes.TriageNoHarness, ct).ConfigureAwait(false);
         }
 
         var harnessRoute = new IntakeHarnessRoute(route.RequestType ?? string.Empty, route.DocumentType);
@@ -354,13 +357,14 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 return await HoldAsync(d, stage, IntakeRunCodes.HarnessDisabled, harness.Key, ct).ConfigureAwait(false);
             }
 
-            // The stage is shown before the step runs; an external step is marked awaiting BEFORE it is sent.
+            // The stage is shown before the step runs; an external step is marked awaiting BEFORE it is sent, with the dispatch
+            // attempt it is sent under (#3353: a start after a hold takes a new attempt, a repeat of an unrecorded send keeps it).
             state = await WriteAsync(d, stage, s =>
             {
                 // The engine completion may have recorded this step's result since the claim read: never mark it again.
                 if (step.External && !s.Steps.ContainsKey(step.Name))
                 {
-                    s.Awaiting = new IntakeAwaitingStep(step.Name, _time.GetUtcNow());
+                    s.BeginExternalStep(step.Name, _time.GetUtcNow());
                 }
 
                 MarkCompletedStages(s, harness); // a result recorded meanwhile may have completed its stage
@@ -371,7 +375,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
             }
 
             var completedSteps = state.Steps;
-            var outcome = await WhileHeartbeatingAsync(d, t => harness.RunStepAsync(step, harnessRequest, completedSteps, t), ct).ConfigureAwait(false);
+            var stepRequest = step.External && state.DispatchAttempts.TryGetValue(step.Name, out var dispatchAttempt)
+                ? harnessRequest with { DispatchAttempt = dispatchAttempt }
+                : harnessRequest;
+            var outcome = await WhileHeartbeatingAsync(d, t => harness.RunStepAsync(step, stepRequest, completedSteps, t), ct).ConfigureAwait(false);
             switch (outcome.Kind)
             {
                 case IntakeHarnessStepOutcomeKind.Completed when outcome.Result is not null:
@@ -493,7 +500,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         {
             triage = IntakeRunCodes.TriageNotAgreement;
         }
-        else if (classification.Confidence < TriageConfidenceThreshold)
+        else if (classification.Confidence < _options.CurrentValue.EffectiveTriageConfidenceThreshold())
         {
             triage = IntakeRunCodes.TriageLowConfidence;
         }
@@ -512,32 +519,65 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
     /// <summary>
     /// The triage slot (FR-10): the request moves to Needs triage, no AI output and no reply, and the run ends Completed
-    /// (a no-op, never Failed). [Task 016 slot: <c>IntakeTriageStep</c> creates the team's one Work Item under the
-    /// <c>triage</c> marker key, between the marker and the terminal write.]
+    /// (a no-op, never Failed). Task 016 (owner decision 2026-11-28): the team's Work Item is a Decide-lane Signal raised by the
+    /// ontology's evaluate-plan-write path (policy <c>POL-INTAKE-TRIAGE</c>), exactly as the approval's (task 017): this step writes
+    /// the <c>triage</c> marker ONCE, the stage, then ONE <see cref="SignalTriggerKind.IntakeNeedsTriage"/> trigger about the request
+    /// (key <c>signal-eval-intake-needs-triage-{request}-{run}</c>), and the terminal Completed write LAST. No Signal is written here,
+    /// and nothing calls an AI, an Action or a mailbox.
     /// </summary>
-    private async Task<JobOutcome> TriageAsync(Delivery d, string reasonCode, CancellationToken ct)
+    /// <remarks>
+    /// <para><b>A trigger that was not queued is a retryable failure, never a Completed run.</b> <see cref="SignalEvaluationTrigger.EnqueueAsync"/>
+    /// never throws and answers false; that false is turned into <see cref="IntakeTriageTriggerNotQueuedException"/>, so the delivery is retried
+    /// and, on the final delivery, the run is held with admin-attention text (In Progress, dead-lettered), never Completed: a re-drive resumes here.</para>
+    /// <para><b>Redelivery.</b> A delivery after the Completed write is a no-op (terminal first). A retry before it (the Completed write
+    /// faulted) finds the marker, rewrites nothing, and re-sends the same trigger key (Service Bus duplicate detection is off): the evaluation
+    /// finds the open Signal by its dedupe key and raises no second one (<c>SignalReevaluationJobTests.IntakeTriage</c>). The Completed write
+    /// is this step's post-send marker; a separate one would close no window.</para>
+    /// <para><b>ADR-015.</b> The log carries the run id and the reason code only.</para>
+    /// </remarks>
+    private async Task<JobOutcome> TriageAsync(Delivery d, IntakeRunState state, string reasonCode, CancellationToken ct)
     {
         _logger.LogInformation("Intake run {RunId}: manual triage ({ReasonCode})", d.RunId, reasonCode);
-        await WriteAsync(d, IntakeRunStage.Route, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false);
+        if (!state.Markers.ContainsKey("triage"))
+        {
+            await WriteAsync(d, IntakeRunStage.Route, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
+        }
+
+        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct).ConfigureAwait(false))
+        {
+            throw new IntakeTriageTriggerNotQueuedException(d.RunId);
+        }
+
         return await CompleteAsync(d, IntakeRunStage.Route, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// The approval slot (stage 8): the request moves to Awaiting approval and the run waits (status In Progress, stage
-    /// Approve). [Task 017 slot: the team's approval Work Item under the <c>approve</c> marker key; the decision endpoint
-    /// sets <see cref="IntakeRunState.ApprovedOn"/> and enqueues <see cref="CreateJob"/>, which continues at Return.] A
-    /// redelivery while waiting changes nothing.
+    /// Approve). Task 017: the run then enqueues an <see cref="SignalTriggerKind.IntakeAwaitingApproval"/> Signal trigger about the
+    /// request, so the intake approval policy raises the team's ONE Decide-lane Signal through the ontology's evaluate-plan-write
+    /// (no Signal is written here). The decision (<c>approve-intake</c> / <c>reject-intake</c>, IntakeApprovalService) sets
+    /// <see cref="IntakeRunState.ApprovedOn"/> and enqueues <see cref="CreateJob"/>, which continues at Return, or ends the run.
+    /// A redelivery while waiting writes nothing new; its repeated trigger is harmless (the evaluation writes only what changed).
+    /// <para><b>A trigger that was not queued is a retryable failure (task 016 follow-up), the triage step's rule.</b>
+    /// <see cref="SignalEvaluationTrigger.EnqueueAsync"/> never throws and answers false; that false becomes
+    /// <see cref="IntakeApprovalTriggerNotQueuedException"/>, so the delivery is retried and the final delivery holds the run (In Progress,
+    /// dead-lettered, attention text naming <see cref="IntakeRunCodes.ApprovalTriggerNotQueued"/>); a re-drive resumes here. The
+    /// <c>approve</c> marker is written ONLY after the trigger was queued, in the same write that releases the claim, so a run whose item
+    /// was never raised is never marked as waiting. A retry rewrites nothing it already wrote: one marker, the same key; the repeated
+    /// trigger is the same key and harmless.</para>
     /// </summary>
     private async Task<JobOutcome> AwaitApprovalAsync(Delivery d, IntakeRunState state, CancellationToken ct)
     {
-        if (!state.Markers.ContainsKey("approve"))
+        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, ct).ConfigureAwait(false);
+        if (!await _signals.EnqueueAsync(SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, d.RequestId, d.RunId, d.Job.CorrelationId, ct)
+                .ConfigureAwait(false))
         {
-            await WriteAsync(d, IntakeRunStage.Approve, s => s.Markers["approve"] = MarkerKey("approve", d.RunId), ct).ConfigureAwait(false);
+            throw new IntakeApprovalTriggerNotQueuedException(d.RunId);
         }
 
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, ct).ConfigureAwait(false);
-        await WriteAsync(d, IntakeRunStage.Approve, null, ct, release: true).ConfigureAwait(false);
+        var needsMarker = !state.Markers.ContainsKey("approve");
+        await WriteAsync(
+            d, IntakeRunStage.Approve, needsMarker ? s => s.Markers["approve"] = MarkerKey("approve", d.RunId) : null, ct, release: true).ConfigureAwait(false);
         _logger.LogInformation("Intake run {RunId}: awaiting approval", d.RunId);
         return Done(d);
     }
@@ -751,4 +791,26 @@ public sealed class IntakeRunJobHandler : IJobHandler
     }
 
     private sealed record Delivery(JobContract Job, Guid RequestId, Guid RunId, string Owner, Stopwatch Stopwatch);
+}
+
+/// <summary>
+/// Task 016: the triage step's evaluation trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> answered false). A
+/// transient failure: the delivery is retried, and the final delivery holds the run (<see cref="IntakeRunCodes.TriageTriggerNotQueued"/>);
+/// the run is never Completed without its trigger.
+/// </summary>
+public sealed class IntakeTriageTriggerNotQueuedException(Guid runId)
+    : Exception($"Intake run {runId}: the triage Signal trigger was not queued.")
+{
+    public Guid RunId { get; } = runId;
+}
+
+/// <summary>
+/// Task 016 follow-up: the approval step's evaluation trigger was not queued (<see cref="SignalEvaluationTrigger.EnqueueAsync"/> answered
+/// false). A transient failure, the triage step's rule: the delivery is retried, and the final delivery holds the run
+/// (<see cref="IntakeRunCodes.ApprovalTriggerNotQueued"/>); the run is never marked as waiting without its trigger.
+/// </summary>
+public sealed class IntakeApprovalTriggerNotQueuedException(Guid runId)
+    : Exception($"Intake run {runId}: the approval Signal trigger was not queued.")
+{
+    public Guid RunId { get; } = runId;
 }

@@ -1958,7 +1958,7 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered by task 195 (master #3274 at c55b9812d8; Console and page live on dev 2026-11-27). Close once owner checklist AA passes |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Owner review of the Invoice Review page on dev, 2026-11-25 (point 1 of 4; points 2-4 fixed on branch `task/ebilling-ir-review`) |
@@ -1989,7 +1989,7 @@ The worklist passes its ordered invoice ids; the page hosts the review in `Brows
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-11-28: on master (#3339 c767c2a663), page + web resource live on dev via uac-r2 from 486146eb53, sprk_ruleset ribbon-only import applied and verified (scripts/ebilling/Deploy-EbillingRuleSetRibbon.ps1). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Task 079 (owner chose the least-impact path, 2026-11-25; notes/079-wp3-deploy.md) |
@@ -2364,7 +2364,7 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Not a browser bug (checked 2026-11-28); closes with the next push. The related real bug is ISS-058 |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-17 |
 | **Source** | 095f-2e2b test-flake investigation (finishAsOperator.test.tsx) |
@@ -2373,6 +2373,8 @@ The invoice stays held for good. Before ISS-031 the other verb was a wrong but w
 **Description**: when an open Override, blocked Return or Finish form stays open while a re-read clears the hold (iss034b round 1), its surface carries `aria-hidden="true"` in jsdom once the banner unmounts. If a browser does the same, a screen reader loses the form and its "saved in part: repeat it" message. Unconfirmed in a browser.
 
 **Entry-points**: `src/solutions/InvoiceReview/src/components/decision/BlockedBanner.tsx`; `src/solutions/InvoiceReview/src/__tests__/finishAsOperator.test.tsx` ("re-read shows the hold gone").
+
+**Outcome (2026-11-28)**: checked in a focused Chromium with the shared `FormModal` on a local page, through this exact sequence (busy submit, the banner unmounts, the error is shown): the open form is never aria-hidden and stays the active modal. The jsdom result is a test-environment artifact: Fluent's focus manager (tabster) hides every registered modal that is not the active one and activates a modal only on a focus event, which an unfocused document (jsdom, or a hidden browser pane) does not fire. In a focused browser 8 of 8 close-and-reopen patterns (keyed or not, 0 to 1500 ms apart) stayed visible; in an unfocused one, even a plain Fluent `Dialog` is hidden. The tests keep `hidden: true` for that reason (comment in `finishAsOperator.test.tsx` updated). The same check found a real, related bug: focus is lost to the page after a busy submit, filed and fixed as ISS-058.
 
 **Suggested fix**: browser check on dev first; if it reproduces, keep the modal container mounted independently of the banner.
 
@@ -2820,7 +2822,7 @@ A line-decision call holds the invoice's processing lock for a fixed 2 minutes a
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-11-28: on master (#3339), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-26 |
 | **Source** | Task 195 adversarial review (2026-11-26), finding 4 |
@@ -2871,5 +2873,229 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 **Estimated effort**: half a day with tests.
 **Blockers**: none (#3270 merged 2026-11-26 at 77433e5660).
 **Related**: ontology D-229, D-106; branch `fix/ebilling-3276-billing-dr-inline-share`; uac-r2 reviews.
+
+---
+
+### ISS-057 — Create Invoice wizard: the launch record is not locked in record context
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), page sprk_createinvoicewizard live on dev from 486146eb53 (uac-r2). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1): matter form > Billing tab > + New Invoice |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3334 |
+
+**Description**: the form launch sends `entityType`/`entityId` (secure_child_ribbon.js `WIZARDS.sprk_invoice`) and `useWizardPageBootstrap` sets `lockAssociation`, but `CreateInvoiceWizard` passed the record to `InvoiceSubmissionWizard` only as `initialRecord`, so the Record step still showed (a one-item searchable list). The owner wants the record fixed in record context.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/CreateInvoiceWizard/CreateInvoiceWizard.tsx` (the `lockedRecord` prop).
+
+**Fix**: pass `lockedRecord` when `lockAssociation` (no Record step; the wizard opens on the File step). Tests updated; 9 fail without the fix.
+
+**Estimated effort**: done. **Blockers**: none. **Related**: tasks 052, 095f; DEF-071, DEF-072.
+
+---
+
+### DEF-071 — Create Invoice: no Console Get Started / Quick Start entry and no in-app launch
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), Console live on dev (runs 46194474779, 46198671270). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3335 |
+
+**Description**: the owner wants "Create Invoice" in the Console's Get Started / Quick Start, opened in-app (ADR-050). The card list is in SpaarkeAi `ContextPaneController.tsx` and `QuickStartModal.tsx`; `Wizard/InAppWizardHost.tsx` has no case for `sprk_createinvoicewizard` (the `sprk_createtodowizard` case is the pattern). With no record context the Record step should offer a lookup, not a first-page list. Failure without it: an invoice can be started only from a record form.
+
+**Entry-points**: `src/solutions/SpaarkeAi/src/**/ContextPaneController.tsx`, `QuickStartModal.tsx`; `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx`; `InvoiceSubmission/InvoiceSubmissionWizard.tsx` (record step).
+
+**Estimated effort**: 1-2 days with tests; Console redeploy. **Blockers**: none. **Related**: ISS-057, ADR-050.
+
+---
+
+### DEF-072 — Create Invoice: a record with no linked firm fails only at submit
+
+| Field | Value |
+|---|---|
+| **Status** | Built on work (f2bb94b961 + review round 308f50b9cc; one Opus adversarial pass, its F-class findings fixed). uac-r2 checks the PR head before merge; merge needs the owner go |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3336 |
+
+**Description**: with no firm linked to the record, the wizard lets the user upload and fill the details, then fails at submit with `NO_FIRM_LINKED` (`internalInvoiceSubmission.ts`). The server accepts only a firm assigned to the record (D-106). The owner wants the user able to choose a firm.
+
+**Options**: (1) show the no-firm state before the upload, with what to do, and no new write path; (2) link a firm from inside the wizard through the existing record-firm assignment path, then continue (a new write from the wizard; uac-r2 reviews the access).
+
+**Entry-points**: `internalInvoiceSubmission.ts` (`NO_FIRM_LINKED`); `InvoiceSubmissionService.SubmitAsync`.
+
+**Estimated effort**: (1) half a day; (2) 1-2 days plus review. **Blockers**: owner decision. **Related**: D-106, ISS-057.
+
+---
+
+### ISS-058 — FormModal / ConfirmModal: keyboard focus is lost to the page after a busy submit that keeps the modal open
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3345, 486146eb53), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | ISS-036 browser check (focused Chromium, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3343 |
+
+**Description**: `FormModal` and `ConfirmModal` disable the pressed Save / Confirm while `busy`. A real browser moves focus to `<body>` when the focused button is disabled, and nothing brought it back when the host cleared `busy` and kept the modal open (a refusal, a 503, "saved in part: repeat it"). A keyboard or screen-reader user was left outside the form. Same class as ISS-055 (#3262). Affects every consumer that keeps the modal open after a failed submit, Invoice Review's decision forms included.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/FormModal.tsx`, `ConfirmModal.tsx`, new `presets/useFocusAfterBusy.ts`; `utils/focusReturn.ts` (`scheduleFocusReturn`, reused).
+
+**Fix**: when `busy` goes from true to false and the modal is still open, focus goes back to the primary button (Cancel when the primary is disabled), only when focus was lost, through `scheduleFocusReturn`. Review round 1 (one Opus pass, no F1): the return is skipped when the document has no focus (the user moved to another frame while busy), the render-time ref write was removed, and the two tests that could not fail were replaced (a spy proves no return is scheduled for a closing form; a busy-again test proves the pending return is cancelled); each guard now has a test that fails without it. Known limit (K): focus returns to Save, not to a field the server refused. Buttons keep `disabled`, so consumers' `toBeDisabled` assertions are unchanged. Tests: `presets/__tests__/useFocusAfterBusy.test.tsx` (3 must-fire tests fail without the hook, 3 must-not-fire pass); verified in Chromium (focus back on Send after the error).
+
+**Estimated effort**: done. **Blockers**: none. **Related**: ISS-036, ISS-055, ADR-050.
+
+---
+
+### ISS-059 — SprkModal: the return to the opener on close can take focus from another frame
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Found in passing by the ISS-058 review (Opus, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3344 |
+
+**Description**: `SprkModal`'s `restoreFocusToOpener` treats `<body>` as "focus lost" without checking `doc.hasFocus()`. When a host closes the modal after an async step while the user is in another frame (the Console modal around an embedded page), the return focuses the opener in the unfocused frame and takes focus from the user. ISS-058's hook has the guard; this one does not.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx` (`restoreFocusToOpener`, `isKept`); `presets/useFocusAfterBusy.ts` (the guard).
+
+**Suggested fix**: add `!doc.hasFocus() ||` to that `isKept`; the SprkModal focus-return tests then need a focused-window mock (jsdom turns `hasFocus()` false on blur) and a must-not-fire test for an unfocused document.
+
+**Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: ISS-058, ISS-055.
+
+---
+
+### ISS-060 — Create Invoice: the project record list always fails (wrong column names), so the Record step says "Some of your records could not be loaded"
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AB/AC (Console Quick Start → Create Invoice), 2026-11-29; cause found by running the wizard's queries on dev |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3363 |
+
+**Description**: `CORE_KINDS.project` in `internalInvoiceSubmission.ts` reads `sprk_project` with `name: 'sprk_name'` and `number: 'sprk_referencenumber'`. Neither column exists on `sprk_project` (dev: `0x80060888 Could not find a property named 'sprk_name'`); the table's columns are `sprk_projectname` and `sprk_projectnumber` (its primary name). The project query therefore fails on every load, `loadRecords` marks the list partial, and every user sees "Some of your records could not be loaded, so this list is incomplete" while no project is ever listed. Matter and work assignment queries succeed.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/CreateInvoiceWizard/internalInvoiceSubmission.ts:97-104` (`CORE_KINDS.project`), `:682-719` (`readRecords`, `loadRecords`).
+
+**Suggested fix**: `name: 'sprk_projectname'`, `number: 'sprk_projectnumber'`, plus a test that pins the three tables' column names to the schema (Entity.xml) so a wrong name fails the build. Ships with DEF-073 (the list itself goes away where the lookup exists).
+
+**Estimated effort**: 1 hour. **Blockers**: none. **Related**: DEF-071, DEF-073.
+
+---
+
+### DEF-073 — Create Invoice: use the side-pane lookup for the record and the firm, and make an added firm the Billing firm
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner feedback on checklists AB and AC, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3364 |
+
+**Description**: Owner direction:
+1. The Record step shows both "Choose a record" (the Dataverse side-pane lookup) and a "Find a record" search with a radio list. The list does not scale (thousands of records); where the lookup is available (Console, model-driven forms) the step offers the lookup only.
+2. "Add a law firm…" opens an in-wizard search list. It must use the same side-pane lookup pattern (over law firms) where Xrm is available; the server's add route still decides (refusals unchanged).
+3. A firm added through the wizard is written to Assigned Law Firm 1 (`sprk_assignedlawfirm1`) but not to Billing firm (`sprk_billingfirm`). The owner wants it set as the Billing firm too (when the record has none).
+
+**Entry-points**: `InvoiceSubmissionWizard.tsx` (Record step ~:880-1010, `renderFirmGate`), `InvoiceSubmission/RecordFirmAddPanel.tsx`, `CreateInvoiceWizard/CreateInvoiceWizard.tsx:227` (`createInvoiceRecordLookup`), `InAppWizardHost.tsx:396`; server `Services/Finance/CoreRecordFirmAssignmentService.cs:232-233,745` (slot write), `Api/Finance/CoreRecordFirmEndpoints.cs:59`.
+
+**Suggested fix**: (1) render the list only when no `lookupRecord` is supplied; (2) a `lookupFirm` prop built on `Xrm.Utility.lookupObjects` over `account` with the same law-firm filter as `GET /api/finance/firms`, the in-panel search kept only for hosts without Xrm; (3) the add route also sets `sprk_billingfirm` in the same conditional write when it is empty (never overwrites), uac-r2 reviews (route behaviour on a core record).
+
+**Estimated effort**: 1-2 days. **Blockers**: none. **Related**: DEF-072, ISS-060, 095g.
+
+---
+
+### ISS-061 — Create Invoice from a record form shows two title bars (the platform dialog and the wizard's own)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AB, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3365 |
+
+**Description**: "+ New Invoice" on a matter's Billing tab opens `sprk_createinvoicewizard` through `Xrm.Navigation.navigateTo` (target 2, `sprk_secure_child_ribbon.js:127,232`). The platform dialog draws its white title bar ("Create Invoice", with its own ×) and the wizard inside draws a second header ("Create New Invoice", with another ×). The white platform chrome cannot be themed from a ribbon launch (`.claude/patterns/ui/record-modal-selection.md`), but the duplicate inner header and second close button are ours.
+
+**Entry-points**: `src/solutions/CreateInvoiceWizard/src/main.tsx:17` (`embedded`), the WizardShell header, `sprk_secure_child_ribbon.js:127,232`; compare the other form-launched wizards (`sprk_wizard_commands.js`).
+
+**Suggested fix**: in the dialog host, drop the wizard's own title bar and × (the platform supplies both), matching how the other form-launched wizards behave; check Create Matter first so all form launches match.
+
+**Estimated effort**: half a day. **Blockers**: none. **Related**: DEF-071, ADR-050.
+
+---
+
+### ISS-062 — Create Invoice: the user waits about 2 minutes on the result screen after Submit
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AC, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3366 |
+
+**Description**: The submit route answers 202 quickly; the wizard then polls the submission every 2 s (`InvoiceSubmissionOutcome.tsx:46`) until a terminal state, so the user sits on the result screen while extraction (Content Understanding), UTBMS coding and rule evaluation run in `InvoiceSubmissionProcessingJobHandler`. The owner measured about 2 minutes. Not yet known: how the time splits between the queue wait, extraction, coding and evaluation.
+
+**Entry-points**: `InvoiceSubmissionOutcome.tsx:46`, `Services/Finance/InvoiceSubmissionService.cs:794,867,1539`, `Services/Jobs/Handlers/InvoiceSubmissionProcessingJobHandler.cs`.
+
+**Suggested fix**: first measure the stages on dev (App Insights per stage); then either shorten the slow stage or let the user close the wizard once the submission is Received ("Processing — you'll be notified"), with the invoice listed as Processing.
+
+**Estimated effort**: half a day to measure; fix unknown. **Blockers**: none. **Related**: 161 (pipeline timings), task 132 notifications.
+
+---
+
+### DEF-074 — Invoice Review: command bar and record header like a standard record, the shared grid, one indicator column
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner feedback on checklist AA, 2026-11-29 (screenshots of Invoice Review and a Project form) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3367 |
+
+**Description**: Owner direction for the Invoice Review page:
+1. Invoice actions (Decide invoice…, Submit corrected invoice…, Accept all clean lines, Correct an invoice value…, Add line…) move from the footer into a command bar at the top, above a record header laid out like a standard Spaarke record (title, then key fields), using the shared UI components.
+2. The lines grid uses the shared grid component where possible, so it gets the standard functions (sort, filter).
+3. The per-cell indicator icons (low-confidence mark after each value, roster warning, AI observation) make the grid busy: one first column shows whatever indicators apply to the row.
+
+**Entry-points**: `src/solutions/InvoiceReview/src/components/InvoiceReviewPage.tsx` (header :968-1012, footer :1134-1160), `LinesGrid.tsx` (local Fluent grid :173-319; icons :114-135, :222-240), `decision/DecideInvoiceAction.tsx`, `decision/SubmitCorrectedInvoiceAction.tsx`; shared `RecordCommandBar`, `HeaderToolbar`, `RecordHeader/RecordHeaderShell.tsx`, `DataGrid` (`rowSource` page loader, `DataGrid.tsx:236-250`); `.claude/patterns/ui/record-header-composition.md`.
+
+**Suggested fix**: a design note first (which shared header and command bar; whether the shared `DataGrid` with a `rowSource` and a grid config can carry the lines with row ticks and the status/findings renderers, or what it lacks), then a task. Keep the pane, the PDF view and the count cards.
+
+**Estimated effort**: 3-5 days. **Blockers**: none. **Related**: task 195 (modal and browse), D-58 (prototype layout, superseded where the owner now differs).
+
+---
+
+### DEF-075 — Retire the legacy FinanceExtraction playbook (PB-013): dev rows and the AI content package
+
+| Field | Value |
+|---|---|
+| **Status** | In progress: seed set fixed on work (dacfce0d3b; AiContent tests 17/17), goes with the next master PR (provisioning-r1 reviews). Live removals wait for the owner's typed OK: dev here; ACME by provisioning-r1 after the merge (PB-013 was seeded there 2026-11-27); future stamps after provisioning-r1's L2 redeploy |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3368 |
+
+**Description**: 050b removed every code reader of the legacy extraction playbook `FinanceExtraction` (PB-013, "Finance Invoice Processing"), but the playbook still exists on dev and still ships in the AI content package that provisioning seeds onto customer stamps (#3251): the playbook row, its canvas, its node, and its action and skill associations. The export allow-list still describes it as "offered in the playbook picker", so a stamp user can pick a playbook that no longer has a working pipeline behind it.
+
+**Entry-points**: `scripts/seed-data/ai-content/sprk_analysisplaybook.json:55-68`, `sprk_analysisplaybook.canvas.json:10`, `sprk_playbooknode.json:310`, `associations/sprk_analysisplaybook_action.json:10-11`, `associations/sprk_playbook_skill.json:9`, `Export-AiContent.ps1:91`; `infra/dataverse/sprk_analysistool-invoice-extractor-row.json` (the INVEXT tool, check for other users first); `scripts/seed-data/playbooks.json`; dev row `sprk_analysisplaybook` 1e657651-9308-f111-8407-7c1e520aa4df.
+
+**Suggested fix**: remove PB-013 and its node, canvas and associations from the package and the export allow-list (coordinate with provisioning-r1, owner of the package); keep shared actions and skills that other playbooks use; on dev, delete the playbook and its node after a listed confirmation (or deactivate if a delete is refused). The INVEXT tool row goes too if nothing else references it.
+
+**Estimated effort**: half a day. **Blockers**: provisioning-r1 agrees the package change. **Related**: 050b, #3251.
 
 ---

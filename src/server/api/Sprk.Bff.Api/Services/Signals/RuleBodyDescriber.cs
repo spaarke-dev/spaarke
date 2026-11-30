@@ -87,6 +87,7 @@ public sealed class RuleBodyDescriber
         ["sprk_budget"] = "budget",
         ["sprk_invoice"] = "invoice",
         ["sprk_memo"] = "memo",
+        ["sprk_servicerequest"] = "service request",
     };
 
     /// <summary>
@@ -127,6 +128,8 @@ public sealed class RuleBodyDescriber
             [("sprk_workassignment", "statecode")] = "Status",
             [("sprk_workassignment", "sprk_responseduedate")] = "Response Due Date",
             [("sprk_workassignment", "sprk_respondedon")] = "Responded On",
+            // spaarke-intake-pipeline-r1 task 017: a service request's Date Only column, authorable once the table is a verified subject.
+            [("sprk_servicerequest", "sprk_responseduedate")] = "Response Due Date",
             [("sprk_matter", "createdon")] = "Created On",
             [("sprk_matter", "statecode")] = "Status",
             [("sprk_matter", "sprk_matterid")] = "Matter",
@@ -172,6 +175,10 @@ public sealed class RuleBodyDescriber
         ["sprk_budgetutilizationpercent"] = "budget utilization (percent of budget spent)",
         ["sprk_totalbudget"] = "total budget",
         ["sprk_totalspendtodate"] = "total spend to date",
+        // spaarke-intake-pipeline-r1 task 017 (review): the intake approval policy's stage test. The column is not admin-authorable, so it
+        // is not in ColumnDisplayNames (that table is pinned to the authorable allow-list); the value reads by its option label
+        // ("Awaiting approval") through the shared metadata read, as any choice column does.
+        ["sprk_intakestage"] = "intake stage",
     };
 
     /// <summary>(table, column) → (option value → label), for the choice values one body tests (task 210).</summary>

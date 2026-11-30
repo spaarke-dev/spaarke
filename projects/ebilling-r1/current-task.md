@@ -1,46 +1,70 @@
 # Current Task State
 
-> **Last Updated:** 2026-11-26 ~20:20Z (task 195 merged into work; master PR open)
-> History: `notes/handoff-history/current-task-2026-11-26a.md` (the previous state, verbatim), plus `-2026-11-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
+> **Last Updated:** 2026-11-29 ~18:00Z (PR #3369 open with the DEF-073/ISS-060/ISS-061/DEF-075 batch; earlier: #3348 merged at e14c0dab84)
+> History: `notes/handoff-history/current-task-2026-11-28a.md` (the state before today's evening), plus `-2026-11-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
 
 - "Continue with open work items that are available." Keep `notes/owner-testing-checklist.md` current.
 - The owner works over Remote Control. The closing message says what was done and what failed, plus the decisions needed, as questions with reply choices.
 
-## Now
+## Now — read first
 
-- **Task 195 DONE on work** (owner "Yes, both together"): Invoice Review in-app on SprkModal (ADR-050) with "N of M" browse, cross-frame dirty check, compact one-row cards. Merged into work 652ca7c632 (task tip e04958d9ee; 1 Opus pass, 5 findings fixed, scoped re-check clean; ISS-055 #3262 filed for the shell focus bug). Master PR #3274 open 2026-11-26; merge-when-green ON (merge commit) 2026-11-27 on the owner's "Yes, both PRs" (overlaps #3273 on WorklistWidget.tsx; test merge clean). 2026-11-27 its required checks failed on master's newer rules: the #2658 modal guard (`{cond && <InvoiceReviewModal open />}`) and 7 stale client-lint lockfiles (ui-components 3.1.0). Fixed on work f25f47df2f after merging master 6f4d7bc7e4 (modal kept mounted, seq-keyed, closes with open=false and settles a pending discard prompt; must-fire test; guard 4/4; Worklist jest 357/357). Pushed; CI re-running. Rerun then failed Client lint on one new `no-unnecessary-condition` in `queryDirtyState.ts` (always-true `settled` guard in the catch); fixed 4449ca61a0, pushed alone (held commits reordered after it). Next run failed on stale ui-components suppressions: FieldMappingHandler/Service.ts (files deleted on master ae97419a1c, entries left because client lint only runs changed packages) and RecordNavigationModalShell.tsx 2 -> 1 (task 195 moved that violation out); fixed 13b4ff2d5a (local ui-components check ok), pushed alone, CI re-running. Local client-lint `prune` is NOT trustworthy here (local types differ from CI: it wants to drop suppressions in untouched packages) — never commit a local prune. **#3274 MERGED 2026-11-27 21:28:34Z at c55b9812d8** (merge commit). Held commits pushed; follow-up master PR #3312 (AsOf comment + notes) open, merge needs the owner's go. Console `sprk_spaarkeai`: deployed automatically by the Deploy SpaarkeAi workflow on the master push (run 46070544870, 21:28:38–21:33:48Z, success); equals our clean c55b9812d8 build after CR stripping (sha256 3282db8d…7df2); we made no write. Page `sprk_invoicereviewpage`: LIVE 21:44:25Z from c55b9812d8 (uac-r2, owner go in its session; 2,012,084 B, sha256 00fb8d1630b6…39ba1d, read-back equals the build; record d1f2a11a-59e8-f111-84ea-7ced8dda31f8; rollback e124c6d2…1306 = 1459a14916). Checklist AA READY. Both deploys done (below). NEXT: owner checks via checklist AA; #3312's merge on the owner's go. Later: remove implementer worktree `C:\code_files\spaarke\.claude\worktrees\agent-a15b3dc87b2a84c85` with Remove-WorktreeSafe (it may be locked by the app).
-- **Peer reviews (2026-11-26):**
-  - #3276 (ontology DI-178) = our ISS-056, labelled `ebilling-r1`. Owner: "Yes fix #3276 after merge #3270" (2026-11-26). #3270 merged 23:06Z at 77433e5660. **PR #3290 MERGED** 2026-11-27 at 6f4d7bc7e4 (merge commit; owner "Yes, both PRs"; head c47eca7c2d approved by uac-r2). Required checks green; two advisory jobs (api-insights-integration unit tests, Office add-ins server tests) were cancelled at their time limits, with no test failures. #3276 closed; ISS-056 Done; C:\wt3276 removed; uac-r2 and ontology-r1 told. ON DEV since ~20:19Z 2026-11-27: uac-r2 deployed master d9595dd98e to the dev BFF (owner go in its session; DLL hash verified, /healthz 200; 30-minute gate PASSED 20:49Z, 69 requests, one pre-existing 500 #3307). uac-r2 then deployed af8a5547ef (= d9595dd98e + the spike tools only; #3290 unchanged), owner go in its session, restart ~20:50–20:56Z.
-  - #3288 (ontology task 232): reviewed at 939bebe926. Two fixes asked: Money tolerance = half a unit of the record currency precision (AccuracySource 2), and a strict `<`. Fix round 58792ebd12 re-checked and APPROVED 2026-11-26 (ontology-r1 merges after CI).
-  - #3288 MERGED 2026-11-27 01:10Z at fae8f453d6. Our follow-up (the `BudgetContext.AsOf` comment in `InvoiceContextService.cs`) is DONE in a local commit, not pushed (doc-comment only; BFF build 0/0). It goes in the next master PR from work.
-- **#3211 MERGED** 2026-11-26 04:37:54Z at 1459a14916 (merge commit; owner "Yes, merge when green", auto-merge). Carried 095d-3 (Billing firm field in the Invoice Review header, client only) and the reader-role script accepting the 9 platform-added privileges, plus a CI fix (d60656689f: the Ontology script tests job's sparse checkout now includes the S29 folder; uac-r2 found the failure). provisioning-r1 told (it now rewords the S29 refusal text and the rejection-code doc); uac-r2 told.
-- **Page deployed:** `sprk_invoicereviewpage` live on dev since 2026-11-26 12:15:10Z from 1459a14916 (uac-r2, owner go in its session; 2,010,333 B, sha256 e124c6d25e83c9f27d21e775e46b9069324db4625592079f474934dcb2701306, read-back equals the build; web resource d1f2a11a-59e8-f111-84ea-7ced8dda31f8; rollback 49a8243a…9502). No BFF change. Owner checks it via checklist Z.
-- **Dev:** BFF 5cd40984b0 live since ~13:14Z 2026-11-27 (uac-r2, owner go in its session; master 765a199922 + the unmerged spike tools; DLL hash verified, /healthz 200; rollback d307d67e36; 30-minute gate PASSED 13:45Z, 40 requests, 0 5xx, only known exceptions). It does NOT contain #3290; uac-r2 checked the 6f4d7bc7e4 merge's src equals the head it approved. Before that, BFF d307d67e36 live ~18:00Z (uac-r2, owner go; adds #2622 #3236 #3243 #3247 + the unmerged spike MCP tools spike_get_profile, spike_review_nda; rollback 140c01219a; 30-minute gate PASSED 18:31Z, 68 requests, only 5xx the old /healthz/catalog 503). Before that, BFF 140c01219a live since 2026-11-26 15:53:48Z (uac-r2, owner go; adds #3193 ISS-010 part 1 over 6a2a569ac9, which was live from 12:58Z; rollback 6a2a569ac9, then 1e64e94168; 30-minute gate PASSED 16:24Z, 147 requests, 0 5xx). Batch 5 BFF 1e64e94168 went live 01:56:50Z. Invoice Review page was from the same SHA 01:59:31Z (sha256 49a8243a…9502), replaced 12:15:10Z by 1459a14916. uac-r2's 30-minute gate PASSED 02:27Z (146 requests, 0 5xx). `sprk_apexport`, `sprk_invoicefiles` and `sprk_rulereviewpage` are not redeployed (refactor-only, our next page deploy). `sprk_recordprocedures` has never been on dev: its first rollout is task 112.
-- **SpaarkeMaster 1.3.3.0 published** 2026-11-25 (run 45708424019, buildId 2026.11.25-350; rollback = copy `dataverse-solutions-latest.previous.json` over latest). Dev unmanaged SpaarkeMaster is 1.3.3.0. provisioning-r1 owns the ACME upgrade. Before the NEXT export, remove `sprk_DocumentDelete.js` from the dev solution (runbook).
-- **Dev reader-role finding:** sent to uac-r2 privately; owner: leave it. Dev `-Verify` on the Decision Record Reader role exits 1 because of it, which is expected.
+- **2026-11-29 owner test round (AA/AB/AC feedback + go-aheads):**
+  - DONE: T (ISS-051 backfill) applied on dev: 80 lines / 139 slots, 0 conflict; 17 invoices re-indexed (correlation ebilling-iss022-sweep-20261129T165124Z); uac-r2 BEFORE/AFTER sent. Checklist results: Y W S V D M A Q X R pass; Z untestable; L I not tested; MAT-000113 pass.
+  - Filed from the feedback: ISS-060 #3363 (project list uses non-existent columns `sprk_name`/`sprk_referencenumber`; real: `sprk_projectname`/`sprk_projectnumber` — cause of "some records could not be loaded"), DEF-073 #3364 (lookup-only record step, side-pane firm lookup, added firm also = Billing firm), ISS-061 #3365 (double title bar on form launch), ISS-062 #3366 (~2 min wait after submit), DEF-074 #3367 (Invoice Review: command bar + record header, shared grid, one indicator column), DEF-075 #3368 (retire PB-013 FinanceExtraction: dev rows + AI content package).
+  - **Master PR #3369 OPEN (head 841f6a64ec), waits for the owner's merge go.** Carries 7513b3eb46 ISS-060, 41458f55ab DEF-073 a+b, 05ca46f71d ISS-061, 211fa94470 DEF-073 c (billing firm when empty; also on replace), 841f6a64ec review fixes (lookup `disableMru`, corrected-invoice header test), dacfce0d3b DEF-075 seed set, docs. Opus adversarial review: no F-class. uac-r2 PASSED 211fa94470 and was told the head. jest 27 suites / 373 pass; tsc clean; CoreRecordFirm 161 pass. Open K items for the owner: K1 billing firm also set by a slot-2 add (not only "no firm before"); K2 no backfill of Billing firm for existing records. Known limit left: missing/duplicate LAWFIRM type row shows the general lookup error with Retry. AFTER MERGE: merge SHA to uac-r2 (page `sprk_createinvoicewizard` deploy, owner's go in its session) and provisioning-r1 (ACME PB-013 delete + L2 redeploy); check the Console auto-deploy run; owner hand check, then close ISS-060/ISS-061/DEF-073 and DEF-072 #3336. The fix/ebilling-def073 agent worktree can be removed with Remove-WorktreeSafe.ps1 (merged).
+  - DEF-074 design SAVED: `notes/def074-invoice-review-layout.md` (b82bc411fa). Verdict: keep the local grid + shared `HeaderCellContent` for sort/filter (shared DataGrid needs 4-5 extensions + a config record; file a DataGrid follow-up); extend `RecordCommandBar` with a labelled variant; new shared `RecordFormHeader`. Owner decisions D1 (disabled for passing states), D2 (Decide invoice primary blue?), D3 ("Added" into the indicator column?) asked 2026-11-29.
+  - DEF-075 seed set: done on work dacfce0d3b (AiContent tests 17/17), provisioning-r1 REVIEWED OK; after merge send it the merge SHA (it deletes PB-013 on ACME + redeploys L2 with the owner's OK). Dev rows delete waits for the owner's typed choice (delete vs deactivate).
+  - 117 Apply: dev has 0 rule sets and 0 assignments (no effect today). uac-r2 asks the owner in ITS session; it sets `RecordRuleSetRetireSweep__Apply=true` at its next restart.
+  - P / DEF-075: asked provisioning-r1 who changes the package; dev rows = playbook 1e657651… (PB-013, active), 1 node "AI Analysis", 2 action links (Extract Entities, Calculate Values — shared actions stay). Delete needs the owner's confirm of that list.
+  - ISS-042: nothing to apply (on the dev BFF since 2026-11-24; firm labels show after spa-r4's portal deploy).
+  - 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only, `ProcedureEndpoints.cs`); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
+  - 161: data scripts are PowerShell, but scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
+  - Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
+
+- **DEF-072 #3336 (owner option b): MERGED 2026-11-29 00:41Z, PR #3348, merge commit e14c0dab84** (head c8833e03da; owner "Yes merge"; uac-r2 passed the head and accepted the re-read/POST race as a known limit, recorded in the PR).
+  - uac-r2 confirmed the merged source matches the reviewed head (same patch ids, 20 files identical) and its page-redeploy pre-check is clean; it is asking the owner for the page go in its session. Console auto-deploy run 46207638756 from the push: succeeded (DEF-072 live in the Console on dev).
+  - Page `sprk_createinvoicewizard` LIVE on dev from e14c0dab84 (uac-r2, owner's go in its session; published 01:40:28Z, sha256 2ac5e003…c2f5, 1,027,743 B). Rollback = the 486146eb53 build kept by uac-r2 in C:\wtpg35.
+  - NEXT: the owner's hand check, checklist AC; close #3336 when it passes.
+  - The DEF-069 ribbon script (5393a37335) went in with this PR; the ribbon itself was already applied on dev.
+- **#3339 + #3345 (master 486146eb53): ALL LIVE on dev 2026-11-28.**
+  - Console: run 46198671270.
+  - Pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and web resource `sprk_/scripts/apexport_ribbon.js`: deployed by uac-r2 at 23:11Z, read back by hash. Rollback hashes are in uac-r2's message.
+  - Rule Set ribbon-only import applied and verified ~23:14Z by `scripts/ebilling/Deploy-EbillingRuleSetRibbon.ps1`. The script is new at 5393a37335 (on work, goes with the next PR). uac-r2 was notified before and after.
+  - Closed: ISS-055 #3262, ISS-057 #3334, DEF-071 #3335, ISS-058 #3343, DEF-069 #3112. Checklist AB is ready for the owner's hand check.
+- ontology-r1 fixed master's `IRecipient` tsc break in #3347 (auto-merge).
+- ISS-059 #3344 open (SprkModal return-to-opener lacks the `!doc.hasFocus()` guard; 1-2 h). DEF-070 #3124 closes when checklist AA passes.
+- Dev BFF 5fb5cfb389 (uac-r2, live 2026-11-29 03:34Z; contains the 095g firm routes AC needs). SpaarkeMaster 1.3.3.0; before the NEXT export remove `sprk_DocumentDelete.js` from the dev solution.
+- Dev reader-role finding: sent to uac-r2 privately; owner: leave it.
 
 ## Tasks left (10)
 
-- In progress: **079** (dev writes and source sync done; step 10/11 data go, step 9 signed-in half and step 12 UI tests need the owner), **161** (live runs S1/S2 need the owner's OK).
+- In progress: **079** (step 10/11 data go, step 9 signed-in half and step 12 UI tests need the owner), **161** (live runs S1/S2 need the owner's OK).
 - Not started: **112** (Deploy WP4, including the first `sprk_recordprocedures` rollout), **136**, **153**, **160**, **162**, **163** (UAT), **190** (wrap-up); **121** waits for uac-r2 191.
 
 ## Owner-gated, waiting
 
-- Checklists W, X, Y (dev ready); T (iss051 backfill `-Apply`, typed OK + uac-r2 notices); U (waits for spa-r4's SPA deploy).
+- Checklists W, X, Y, Z, AA, AB (dev ready); T (iss051 backfill `-Apply`, typed OK + uac-r2 notices); U (waits for spa-r4's SPA deploy); AC (after merge + page deploy).
 - MAT-000113 resubmission; 117 Apply; ISS-042 dev apply; a live full run of `Deploy-EbillingFormsViews.ps1` (DEF-046).
 - Stays off: `Ebilling:StoredFileReconcileEnabled` false; 117 Apply off.
 
 ## Housekeeping (not urgent)
 
 - Drift check lists 25 index sub-rows without a POML (pre-existing) and 028, 040, 050a, 084d, 093, 113 for evidence review.
-- Agent worktrees locked by the desktop app (pid 39572), all pushed: agent-a31ddd127a439f9dd, agent-a73718461abbfd6a5, agent-afe7e9fefac5f933f, agent-accb6a7742c6a7c1b, and the batch-3 agent worktrees (a38ba0b796285b0ce, a81991fa0126f70aa, ab8be5f18e499ec7d, af1fc20670038b2c3, ad31105130a993f0c). Remove with `scripts/worktree/Remove-WorktreeSafe.ps1` once unlocked. A human should delete C:\wt131a and C:\wt131b.
-- Found and left: RuleReview `assignmentPanelFirmPicker.test.ts` fails to load = ISS-033 #2885 (ontology-r1). Stray python.exe processes 41460/84288/43772/46984 (not this session's) reported to the owner.
+- Locked agent worktrees (all pushed) are listed in the history file; remove them with `scripts/worktree/Remove-WorktreeSafe.ps1` once unlocked. Also `C:\code_files\spaarke\.claude\worktrees\agent-a15b3dc87b2a84c85`. A human should delete C:\wt131a and C:\wt131b.
+- Found and left: RuleReview `assignmentPanelFirmPicker.test.ts` fails to load = ISS-033 #2885 (ontology-r1).
+- An empty untracked `current-task.md` sits at the worktree root (0 bytes; not ours to delete without looking).
 
 ## Standing reminders
 
 - **Live Dataverse writes or role changes:** the owner's OK typed in THIS session; uac-r2 notice before and after; private access findings to uac-r2 by message only, never into the public repo.
-- **Deploys:** dev BFF only on the owner's exact-SHA go in uac-r2's session; dev SPA via spa-r4; solution imports only via `scripts/Import-SolutionScoped.ps1`, never into ACME.
-- **Commands:** never `python`, `python3` or `python -`; no `git stash`, no `--no-verify`; master PRs merge as merge commits; auto-merge only on the owner's ask; never run the whole `Sprk.Bff.Api.Tests` or ArchTests (filter, `-- xUnit.MaxParallelThreads=4`); Pester on each file's declared version (5.7.1 / 3.4.0); `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths (they ignore `Set-Location`); `R` is the PowerShell alias for Invoke-History.
+- **Deploys:** dev BFF only on the owner's exact-SHA go in uac-r2's session; dev SPA via spa-r4; pages via uac-r2 (it asks the owner itself); the Console deploys itself on a master push; solution imports only via `scripts/Import-SolutionScoped.ps1`, never into ACME.
+- **Commands:**
+  - Never `python`, `python3` or `python -`. No `git stash`, no `--no-verify`.
+  - Master PRs merge as merge commits; auto-merge only on the owner's ask.
+  - Never run the whole `Sprk.Bff.Api.Tests` or ArchTests: filter, with `-- xUnit.MaxParallelThreads=4`. Pester runs on each file's declared version (5.7.1 / 3.4.0).
+  - Paths: `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths; `R` is the PowerShell alias for Invoke-History.
+  - Search: grep over `src` with `--include` walks node_modules and times out, so use the Grep tool.
+  - Bash heredocs with apostrophes can truncate a file: write files with the Write tool.
 - **Agents:** at most 4, each with a named model; worktree agents get a named base sha; reviewer briefs forbid checkout/switch/reset/merge/stash in this worktree; remove worktrees only with `Remove-WorktreeSafe.ps1`.

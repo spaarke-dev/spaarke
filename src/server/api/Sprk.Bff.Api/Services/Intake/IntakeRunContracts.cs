@@ -64,6 +64,12 @@ public static class IntakeRunCodes
     public const string TriageNotAgreement = "triage.not_an_agreement";
     public const string TriageLowConfidence = "triage.low_confidence";
     public const string TriageNoHarness = "triage.no_harness";
+
+    /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
+    public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
+
+    /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
+    public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>
@@ -89,6 +95,38 @@ public sealed record IntakePersistedOutputs(
 
 /// <summary>Why a run stopped for an administrator.</summary>
 public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
+
+/// <summary>How an external step's wait ends without a result (<c>IntakeRunStore.StopAwaitedStepAsync</c>, task 014).</summary>
+public enum IntakeExternalStopKind
+{
+    /// <summary>Held for an administrator: status stays In Progress, nothing continues.</summary>
+    Hold = 0,
+
+    /// <summary>Failed for good: terminal Failed with the code; the request moves to Needs triage.</summary>
+    Fail = 1,
+}
+
+/// <summary>Why and how the wait ends: a closed code, admin-attention text (ids and codes only), and the stage shown.</summary>
+public sealed record IntakeExternalStop(IntakeExternalStopKind Kind, IntakeRunStage Stage, string Code, string Message);
+
+/// <summary>The answer of <c>IntakeRunStore.StopAwaitedStepAsync</c>.</summary>
+public enum IntakeExternalWriteResult
+{
+    /// <summary>The run was updated.</summary>
+    Written = 0,
+
+    /// <summary>The run is gone, terminal, not awaiting that dispatch (or not at all): nothing was written.</summary>
+    NotApplicable = 1,
+
+    /// <summary>A live delivery holds the run: nothing was written, the caller retries later.</summary>
+    Busy = 2,
+
+    /// <summary>
+    /// A fail's request moved to Needs triage but its triage trigger was not queued: the run stays held (not failed) and the caller
+    /// retries, which finishes the fail. Task 016 follow-up.
+    /// </summary>
+    TriggerNotQueued = 3,
+}
 
 /// <summary>The delivery that holds the run (the atomic receive-side claim, ADR-004 A1 §4).</summary>
 public sealed record IntakeRunClaim(string Owner, DateTimeOffset At);
@@ -116,10 +154,26 @@ public sealed class IntakeRunState
 
     public IntakeAwaitingStep? Awaiting { get; set; }
 
+    /// <summary>
+    /// The engine dispatch attempt each external step was last started under, by step name (#3353; numbered across the run, see
+    /// <see cref="BeginExternalStep"/>). A step whose wait ended without a result (a held check, the hard timeout) and is started again
+    /// after an administrator re-drove the run gets a new number: attempt N is spent once its completion or timeout was handled, and the
+    /// dispatcher treats a repeat of N as already sent.
+    /// </summary>
+    public Dictionary<string, int> DispatchAttempts { get; set; } = new(StringComparer.Ordinal);
+
     public IntakePersistedOutputs? Outputs { get; set; }
 
     /// <summary>Set by the approval endpoint (task 017) when the attorney approves; the run then continues at Return.</summary>
     public DateTimeOffset? ApprovedOn { get; set; }
+
+    /// <summary>Task 017 (ADR-007): the current SPE version id of each output document when it was approved (document id → version
+    /// id), written in the same write as <see cref="ApprovedOn"/>. Ids only.</summary>
+    public Dictionary<Guid, string>? ApprovedVersions { get; set; }
+
+    /// <summary>Task 017: set when the attorney rejected the run (the run then ends Cancelled, never Failed, and the request goes back
+    /// to In review).</summary>
+    public DateTimeOffset? RejectedOn { get; set; }
 
     /// <summary>Markers written BEFORE a create or a send (FR-07): marker name → deterministic key passed to the step.</summary>
     public Dictionary<string, string> Markers { get; set; } = new(StringComparer.Ordinal);
@@ -127,6 +181,32 @@ public sealed class IntakeRunState
     public IntakeRunHold? Held { get; set; }
 
     public IntakeRunClaim? Claim { get; set; }
+
+    /// <summary>
+    /// Marks the external <paramref name="step"/> awaiting (not dispatched yet) and returns the attempt to dispatch it under (#3353).
+    /// Attempts are numbered across the whole run, not per step, so the order the dispatches are sent in is the order the completion
+    /// handler ranks them in (<c>IntakeEngineDispatchId.Position</c>: attempt first, then segment before redline):
+    /// <list type="bullet">
+    /// <item>A delivery that finds the step already marked awaiting and not dispatched (the delivery that marked it crashed before
+    /// recording the send) keeps the attempt, so the repeat is the same dispatch and the dispatcher's marker makes it a no-op.</item>
+    /// <item>A step started again (its wait was cleared by a hold, and an administrator re-drove the run) takes one more than the
+    /// highest attempt of the run.</item>
+    /// <item>A step's first start takes the highest attempt of the run (1 for the first step), so the redline after a re-driven segment
+    /// ranks after it.</item>
+    /// </list>
+    /// Engine steps are named by operation (task 014), so two steps never share an operation and a first start never repeats a key.
+    /// </summary>
+    public int BeginExternalStep(string step, DateTimeOffset now)
+    {
+        var highest = DispatchAttempts.Count == 0 ? 0 : DispatchAttempts.Values.Max();
+        var last = DispatchAttempts.TryGetValue(step, out var recorded) ? recorded : 0;
+        var attempt = last == 0
+            ? Math.Max(highest, 1)
+            : Awaiting is { Dispatched: false } awaiting && awaiting.Step == step ? last : highest + 1;
+        DispatchAttempts[step] = attempt;
+        Awaiting = new IntakeAwaitingStep(step, now);
+        return attempt;
+    }
 
     public bool IsCompleted(IntakeRunStage stage) => Completed.Contains(stage.ToString(), StringComparer.Ordinal);
 
@@ -162,11 +242,86 @@ public sealed record IntakeRunSnapshot
     public string? CurrentStage { get; init; }
     public string? CorrelationId { get; init; }
     public string? HarnessKey { get; init; }
+
+    /// <summary>
+    /// The engine dispatch the run waits on (<c>sprk_engineexecutionid</c>): the idempotency key of the engine request
+    /// (<c>IntakeEngine:{runId}:{operation}:{dispatchAttempt}</c>, task 014), written by the orchestrator from the step's
+    /// <see cref="Harnesses.IntakeHarnessStepOutcome.ExecutionId"/>. Null before any dispatch was recorded.
+    /// </summary>
+    public string? EngineExecutionId { get; init; }
+
     public required IntakeRunState State { get; init; }
 
     /// <summary>The row's <c>versionnumber</c> as read: every write of the delivery is conditional on it.</summary>
     public string? RowVersion { get; init; }
 }
+
+/// <summary>
+/// A run as an administrator reads it (task 023, FR-15): ids, stage and status values, closed codes, admin-attention text and times only.
+/// <see cref="State"/> is read for the detail view and is null in a list; neither it nor any other member ever carries document text.
+/// </summary>
+public sealed record IntakeRunAdminView
+{
+    public required Guid RunId { get; init; }
+    public Guid? RequestId { get; init; }
+    public int? Status { get; init; }
+    public string? CurrentStage { get; init; }
+    public string? HarnessKey { get; init; }
+    public string? CorrelationId { get; init; }
+
+    /// <summary>The closed code the run is held, failed or triaged with (<c>sprk_errorcode</c>), or null.</summary>
+    public string? ErrorCode { get; init; }
+
+    /// <summary>The admin-attention text (<c>sprk_errormessage</c>): ids and codes only, written by the orchestrator.</summary>
+    public string? ErrorMessage { get; init; }
+
+    public DateTimeOffset? CreatedOn { get; init; }
+    public DateTimeOffset? StartedOn { get; init; }
+    public DateTimeOffset? CompletedOn { get; init; }
+    public DateTimeOffset? ModifiedOn { get; init; }
+
+    /// <summary>The operator re-drives so far (<c>sprk_redrivecount</c>; the column is empty until the first, which reads as 0).</summary>
+    public int RedriveCount { get; init; }
+
+    public DateTimeOffset? LastRedriveOn { get; init; }
+
+    /// <summary>Detail only: the engine dispatch the run waits on.</summary>
+    public string? EngineExecutionId { get; init; }
+
+    /// <summary>Detail only: the stored state, or null in a list or when <see cref="StateUnreadable"/>.</summary>
+    public IntakeRunState? State { get; init; }
+
+    /// <summary>Detail only: the state column holds something that is not the stored shape (a hand edit): shown, never thrown.</summary>
+    public bool StateUnreadable { get; init; }
+
+    /// <summary>The row version as read, for the re-drive marker's conditional write.</summary>
+    public string? RowVersion { get; init; }
+}
+
+/// <summary>One page of <see cref="IntakeRunAdminView"/> rows, newest first.</summary>
+public sealed record IntakeRunAdminPage(IReadOnlyList<IntakeRunAdminView> Runs, bool HasMore);
+
+/// <summary>How <c>IntakeRunStore.RecordRedriveAsync</c> ended.</summary>
+public enum IntakeRedriveMarkOutcome
+{
+    /// <summary>The marker was written: the re-drive may go ahead.</summary>
+    Marked = 0,
+
+    /// <summary>No such row, or it is not an intake run (an Office row is never touched): nothing was written.</summary>
+    NotFound = 1,
+
+    /// <summary>The run is Completed, Failed or Cancelled: nothing was written and nothing may be re-driven.</summary>
+    Terminal = 2,
+
+    /// <summary>Other writers kept changing the row (the live delivery, an engine completion): nothing was written, try again.</summary>
+    Changed = 3,
+
+    /// <summary>The marker was asked for a held run only, and the run is not held (it is running, waiting or was resumed): nothing was written.</summary>
+    NotHeld = 4,
+}
+
+/// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>
+public sealed record IntakeRedriveMark(IntakeRedriveMarkOutcome Outcome, int RedriveCount = 0);
 
 /// <summary>The request row as one delivery read it.</summary>
 public sealed record IntakeRequestSnapshot
@@ -182,6 +337,36 @@ public sealed record IntakeRequestSnapshot
 
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }
+}
+
+/// <summary>
+/// The request row as the approval checks read it (task 017): the stage, the current run, the claimer (<c>sprk_assignedtointernal</c>, a
+/// contact), the owner and the row version the claim write is conditional on. Read app-only, after the caller's own record check.
+/// </summary>
+public sealed record IntakeApprovalRequestSnapshot
+{
+    public required Guid RequestId { get; init; }
+    public int? IntakeStage { get; init; }
+    public Guid? CurrentRunId { get; init; }
+    public Guid? ClaimedByContactId { get; init; }
+
+    /// <summary>The owning team, or null when the row is owned by a user (or the owner was not returned): no team, no approver.</summary>
+    public Guid? OwningTeamId { get; init; }
+
+    public string? RowVersion { get; init; }
+}
+
+/// <summary>How a conditional approval write ended (task 017).</summary>
+public enum IntakeApprovalWriteResult
+{
+    /// <summary>Written.</summary>
+    Written = 0,
+
+    /// <summary>The row changed since it was read (another claim, another decision): nothing was written.</summary>
+    Changed = 1,
+
+    /// <summary>The row is gone or not in a state this write applies to: nothing was written.</summary>
+    NotApplicable = 2,
 }
 
 /// <summary>

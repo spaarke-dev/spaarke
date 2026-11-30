@@ -159,9 +159,22 @@ Describe 'Demo dataset v2 (scripts/demo-data/demo-records.json)' {
         [string]::IsNullOrEmpty($dataset.extensionPoints.ebilling) | Should Be $false
     }
 
-    It 'only names sample files that exist' {
-        foreach ($d in @($dataset.documents | Where-Object { $_.sampleFile })) {
-            (Test-Path (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'sample-documents' $d.sampleFile)) | Should Be $true
+    It 'names a Markdown source for every document, and every source exists (W3: no document is left without a file)' {
+        @($dataset.documents).Count | Should Be 18
+        foreach ($d in @($dataset.documents)) {
+            "$($d.file)" | Should Match (Get-DemoDocumentSourcePattern)
+            (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'documents' $d.file) -PathType Leaf) | Should Be $true
+        }
+        # The retired v1 field must not come back.
+        @($dataset.documents | Where-Object { $_.PSObject.Properties['sampleFile'] }).Count | Should Be 0
+    }
+    It 'gives every document source the SAMPLE DATA banner and a title, in the Markdown subset the .docx converter handles' {
+        foreach ($d in @($dataset.documents)) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'documents' $d.file) -Encoding UTF8)
+            $lines[0] | Should Match 'SAMPLE DATA - FOR DEMO PURPOSES ONLY'
+            @($lines | Where-Object { $_ -match '^# ' }).Count | Should Be 1
+            # No tables, code, links or images: the converter would write them as literal text.
+            @($lines | Where-Object { $_ -match '^\s*\|' -or $_ -match '```' -or $_ -match '\]\(' }).Count | Should Be 0
         }
     }
 
@@ -244,6 +257,21 @@ Describe 'Test-DemoDataset fires on bad data (a validator that cannot fail prove
         $d = Get-FreshDataset
         $d.contacts[1].key = $d.contacts[0].key
         (@(Test-DemoDataset -Dataset $d -Reference $reference) -join "`n") | Should Match 'duplicate key'
+    }
+    It 'flags a document file that is a path, not a Markdown file name (W3)' {
+        foreach ($bad in '../secrets.md', 'sub/dc-01.md', 'dc-01.docx', 'dc 01.md') {
+            $d = Get-FreshDataset
+            $d.documents[0].file = $bad
+            (@(Test-DemoDataset -Dataset $d -Reference $reference) -join "`n") | Should Match 'must be a Markdown file name'
+        }
+    }
+    It 'flags a file on a section other than documents (W3)' {
+        $d = Get-FreshDataset
+        $d.matters[0] | Add-Member -NotePropertyName file -NotePropertyValue 'dc-01.md'
+        (@(Test-DemoDataset -Dataset $d -Reference $reference) -join "`n") | Should Match "'file' belongs to documents only"
+    }
+    It 'accepts the shipped dataset''s document files (must-not-fire control)' {
+        (@(Test-DemoDataset -Dataset (Get-FreshDataset) -Reference $reference) | Where-Object { $_ -match 'file' }).Count | Should Be 0
     }
     It 'flags a matter type that is not in the taxonomy' {
         $d = Get-FreshDataset
@@ -563,11 +591,14 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
     It 'supports -WhatIf (SupportsShouldProcess) and every Invoke-DvWrite sits behind ShouldProcess (create) or a section''s -Approve callback (reset delete, redate patch)' {
         $text | Should Match 'SupportsShouldProcess'
         $writes = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-DvWrite' }, $true)
-        @($writes).Count | Should Be 3
+        @($writes).Count | Should Be 6
         foreach ($w in $writes) {
             $gated = $false
             for ($p = $w.Parent; $p; $p = $p.Parent) {
                 if ($p -is [System.Management.Automation.Language.IfStatementAst] -and ($p.Clauses | Where-Object { $_.Item1.Extent.Text -match 'ShouldProcess\(' })) { $gated = $true }
+                # -Files: the sprk_filename write is the -WriteFields callback; Invoke-DemoDocumentFiles calls it only after -Approve (tested behaviourally below).
+                # -Personas: the link and the owner writes are callbacks; Invoke-DemoPersonas calls them only after -Approve (tested behaviourally below).
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -in 'Invoke-DemoDocumentFiles', 'Invoke-DemoPersonas') { $gated = $true }
                 # The delete runs inside the -Delete callback; Invoke-DemoResetSection calls it only after -Approve (tested behaviourally below).
                 if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -in '$deleter', '$patcher') { $gated = $true }
             }
@@ -575,6 +606,7 @@ Describe 'Loader source guards (scripts/Load-DemoSampleData.ps1)' {
         }
         $text | Should Match '\$confirmer = \{ param\(\$Target, \$Action\) \$PSCmdlet\.ShouldProcess\(\$Target, \$Action\) \}'
         $text | Should Match '-Approve \$confirmer'
+        $text | Should Match '-Approve \{ param\(\$Target, \$Action\) \$PSCmdlet\.ShouldProcess\(\$Target, \$Action\) \}'
     }
     It 'keeps -DryRun as the same thing as -WhatIf' {
         $text | Should Match 'if \(\$DryRun\) \{ \$WhatIfPreference = \$true \}'
@@ -1730,5 +1762,739 @@ Describe 'Invoke-DemoRedateSection against a fake Dataverse (W7)' {
         $r = Invoke-FakeRedate -World $world -Dataset $dataset -Today $today
         $r.Counts['todos']['Errors'] | Should Be 1
         $r.Counts['matters']['Shifted'] | Should Be @($dataset.matters).Count
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# W3: -Files. The plan (which document gets a file, which is skipped and why), the .docx converter, and the BFF client's
+# guards. Offline: no BFF, no sign-in.
+# ---------------------------------------------------------------------------------------------------------------------------
+
+. (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'DemoDocx.ps1')
+. (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'DemoBffAuth.ps1')
+. (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'DemoBffClient.ps1')
+
+Describe 'ConvertTo-DemoUploadFileName (the name the file is uploaded under)' {
+    It 'keeps an ordinary name and adds .docx' {
+        ConvertTo-DemoUploadFileName 'Contoso Supply Agreement v3.2' | Should Be 'Contoso Supply Agreement v3.2.docx'
+        ConvertTo-DemoUploadFileName 'Patent US 10,234,567 - Precision Alignment Mechanism' | Should Be 'Patent US 10,234,567 - Precision Alignment Mechanism.docx'
+    }
+    It 'replaces characters SharePoint refuses, and can never produce a path the BFF refuses' {
+        ConvertTo-DemoUploadFileName 'a/b\c:d*e?f"g<h>i|j#k%l' | Should Be 'a-b-c-d-e-f-g-h-i-j-k-l.docx'
+        (ConvertTo-DemoUploadFileName '../../etc') | Should Not Match '\.\.|/'
+        (ConvertTo-DemoUploadFileName '  ...  ') | Should Be 'document.docx'
+    }
+}
+
+Describe 'Get-DemoDocumentFilePlan (which document gets its file)' {
+    $root = Join-Path $script:RepoRoot 'scripts' 'demo-data' 'documents'
+    $me = 'c74ac1af-ff3b-46fb-83e7-3063616e959c'
+    $creators = @{ 'u-me' = $me; 'u-other' = '11111111-2222-3333-4444-555555555555' }
+    function New-Doc($key, $name, $file = "$key.md") { [pscustomobject]@{ key = $key; fields = [pscustomobject]@{ sprk_documentname = $name }; file = $file } }
+    function New-Row($id, $name, $raw) { [pscustomobject]@{ Id = $id; Name = $name; Raw = [pscustomobject]$raw } }
+    function Get-Plan($docs, $rows) { @(Get-DemoDocumentFilePlan -DatasetDocuments @($docs) -TaggedRows @($rows) -CreatorObjectIds $creators -CallerObjectId $me -DocumentsRoot $root) }
+
+    It 'attaches a row the operator created, under its matter, from its Markdown source' {
+        $p = Get-Plan (New-Doc 'dc-01' 'Doc A') (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me' })
+        $p[0].Action | Should Be 'Attach'
+        $p[0].ParentEntity | Should Be 'sprk_matter'
+        $p[0].ParentId | Should Be 'm-1'
+        $p[0].FileName | Should Be 'Doc A.docx'
+        $p[0].Source | Should Be (Join-Path $root 'dc-01.md')
+    }
+    It 'files a project document under the project' {
+        $p = Get-Plan (New-Doc 'dc-09' 'Doc P') (New-Row 'id-p' 'Doc P' @{ _sprk_project_value = 'p-1'; _createdby_value = 'u-me' })
+        $p[0].Action | Should Be 'Attach'
+        $p[0].ParentEntity | Should Be 'sprk_project'
+    }
+    It 'skips a row someone else created (the BFF attaches only for the creator)' {
+        $p = Get-Plan (New-Doc 'dc-01' 'Doc A') (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-other' })
+        $p[0].Action | Should Be 'Skip'
+        $p[0].Reason | Should Match 'created by another user'
+    }
+    It 'skips a row whose creator is unknown (fails closed)' {
+        $p = Get-Plan (New-Doc 'dc-01' 'Doc A') (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-missing' })
+        $p[0].Action | Should Be 'Skip'
+    }
+    It 'leaves a row with a file and an index alone, and re-indexes one whose indexing never finished' {
+        $p = Get-Plan @((New-Doc 'dc-01' 'Doc A'), (New-Doc 'dc-02' 'Doc B')) @(
+            (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-other'; sprk_graphitemid = 'item'; sprk_searchindexed = $true }),
+            (New-Row 'id-b' 'Doc B' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphdriveid = 'drive'; sprk_searchindexed = $false }))
+        $p[0].Action | Should Be 'Done'
+        $p[1].Action | Should Be 'Finish'
+    }
+    It 'sets sprk_filename on an Attach and on a Finish row that has none; never on a Done row or a Finish row that has one' {
+        # The profile and the index take the file type from sprk_filename (falling back to the extension-less document
+        # name), so a row without it fails both with "File type '' is not supported" (ACME, 2026-11-28).
+        $p = Get-Plan @((New-Doc 'dc-01' 'Doc A'), (New-Doc 'dc-02' 'Doc B'), (New-Doc 'dc-03' 'Doc C'), (New-Doc 'dc-04' 'Doc D v3.2')) @(
+            (New-Row 'id-a' 'Doc A' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me' }),
+            (New-Row 'id-b' 'Doc B' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $false }),
+            (New-Row 'id-c' 'Doc C' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $false; sprk_filename = 'Doc C.docx' }),
+            (New-Row 'id-d' 'Doc D v3.2' @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me'; sprk_graphitemid = 'item'; sprk_searchindexed = $true }))
+        $p[0].SetFileName | Should Be 'Doc A.docx'
+        $p[1].SetFileName | Should Be 'Doc B.docx'
+        $p[2].SetFileName | Should BeNullOrEmpty
+        $p[3].SetFileName | Should BeNullOrEmpty
+        (Get-DemoDocumentFileColumns) -contains 'sprk_filename' | Should Be $true
+    }
+    It 'skips: no row on the target, two rows with the name, no parent, two parents, no file named, a missing source' {
+        $ok = @{ _sprk_matter_value = 'm-1'; _createdby_value = 'u-me' }
+        (Get-Plan (New-Doc 'dc-01' 'Doc A') @())[0].Reason | Should Match 'run the load first'
+        (Get-Plan (New-Doc 'dc-01' 'Doc A') @((New-Row 'x' 'Doc A' $ok), (New-Row 'y' 'doc a' $ok)))[0].Reason | Should Match 'refusing to guess'
+        (Get-Plan (New-Doc 'dc-01' 'Doc A') (New-Row 'x' 'Doc A' @{ _createdby_value = 'u-me' }))[0].Reason | Should Match 'neither a matter nor a project'
+        (Get-Plan (New-Doc 'dc-01' 'Doc A') (New-Row 'x' 'Doc A' @{ _sprk_matter_value = 'm'; _sprk_project_value = 'p'; _createdby_value = 'u-me' }))[0].Reason | Should Match 'both a matter and a project'
+        (Get-Plan (New-Doc 'dc-01' 'Doc A' '') (New-Row 'x' 'Doc A' $ok))[0].Reason | Should Match 'names no file'
+        (Get-Plan (New-Doc 'dc-99' 'Doc A') (New-Row 'x' 'Doc A' $ok))[0].Reason | Should Match 'source file not found'
+    }
+    It 'plans every shipped document as an Attach against freshly loaded rows (must-not-fire control)' {
+        $ds = Get-FreshDataset
+        $rows = @($ds.documents | ForEach-Object { New-Row ([guid]::NewGuid().ToString()) $_.fields.sprk_documentname @{ _sprk_matter_value = 'm'; _createdby_value = 'u-me' } })
+        @(Get-Plan @($ds.documents) $rows | Where-Object { $_.Action -ne 'Attach' }).Count | Should Be 0
+    }
+}
+
+Describe 'ConvertTo-DemoDocxBytes (Markdown -> a real .docx)' {
+    Add-Type -AssemblyName System.IO.Compression
+    function Read-Part([byte[]]$bytes, [string]$name) {
+        $z = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new($bytes), [System.IO.Compression.ZipArchiveMode]::Read)
+        try {
+            $e = $z.GetEntry($name)
+            if (-not $e) { return $null }
+            $r = [System.IO.StreamReader]::new($e.Open())
+            try { return $r.ReadToEnd() } finally { $r.Dispose() }
+        }
+        finally { $z.Dispose() }
+    }
+    $md = @(
+        '<div style="x">SAMPLE DATA - FOR DEMO PURPOSES ONLY</div>', '', '# Title & Co', '', '## 1. Scope', '',
+        'A **bold** term <and> text', 'continued.', '', '- first', '- second', '', '5.1 Numbered line', '', '---'
+    ) -join "`n"
+    $bytes = ConvertTo-DemoDocxBytes -Markdown $md -Title 'T & C'
+
+    It 'is a zip with the parts Word needs, and its XML parts are well-formed' {
+        foreach ($part in '[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/_rels/document.xml.rels', 'docProps/core.xml') {
+            (Read-Part $bytes $part) | Should Not BeNullOrEmpty
+        }
+        { [xml](Read-Part $bytes 'word/document.xml') } | Should Not Throw
+        { [xml](Read-Part $bytes 'docProps/core.xml') } | Should Not Throw
+    }
+    It 'maps headings, bullets, bold and the banner, and escapes XML' {
+        $doc = Read-Part $bytes 'word/document.xml'
+        $doc | Should Match 'w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">Title &amp; Co</w:t>'
+        $doc | Should Match 'w:val="Heading2"'
+        @([regex]::Matches($doc, 'w:val="ListBullet"')).Count | Should Be 2
+        $doc | Should Match '<w:b/></w:rPr><w:t xml:space="preserve">bold</w:t>'
+        $doc | Should Match '&lt;and&gt; text continued\.'
+        $doc | Should Match 'SAMPLE DATA - FOR DEMO PURPOSES ONLY'
+        $doc | Should Not Match '<div'
+    }
+    It 'is deterministic (a re-run uploads the same bytes)' {
+        [Convert]::ToBase64String((ConvertTo-DemoDocxBytes -Markdown $md -Title 'T & C')) | Should Be ([Convert]::ToBase64String($bytes))
+    }
+    It 'converts every shipped document source into well-formed XML' {
+        foreach ($f in Get-ChildItem (Join-Path $script:RepoRoot 'scripts' 'demo-data' 'documents') -Filter '*.md') {
+            $b = ConvertTo-DemoDocxBytes -Markdown (Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8) -Title $f.BaseName
+            { [xml](Read-Part $b 'word/document.xml') } | Should Not Throw
+        }
+    }
+}
+
+Describe 'BFF client and sign-in guards (scripts/demo-data/DemoBffClient.ps1, DemoBffAuth.ps1)' {
+    $clientPath = Join-Path $script:RepoRoot 'scripts' 'demo-data' 'DemoBffClient.ps1'
+    $authPath = Join-Path $script:RepoRoot 'scripts' 'demo-data' 'DemoBffAuth.ps1'
+    function Get-FileAst($path) { $t = $null; $e = $null; return [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$t, [ref]$e) }
+    function Get-OuterFunctionName($node) {
+        for ($p = $node.Parent; $p; $p = $p.Parent) { if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $p.Name } }
+        return $null
+    }
+
+    It 'makes every BFF call from inside Invoke-DemoBff, which refuses a write under -WhatIf' {
+        $ast = Get-FileAst $clientPath
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Invoke-RestMethod', 'Invoke-WebRequest', 'curl' }, $true))
+        $calls.Count | Should Be 1
+        (Get-OuterFunctionName $calls[0]) | Should Be 'Invoke-DemoBff'
+        (Get-Content $clientPath -Raw) | Should Match "if \(\`$Method -ne 'GET' -and \`$WhatIfPreference\) \{ throw 'Internal error: a BFF write was attempted under -WhatIf.' \}"
+    }
+    It 'refuses a BFF write under -WhatIf (behaviour)' {
+        $script:DemoBffSession = @{ BaseUrl = 'https://bff.invalid'; Token = @{ AccessToken = 'x'; ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1) } }
+        $WhatIfPreference = $true
+        try { { Invoke-DemoBff -Method POST -Path '/api/documents/x/analyze' } | Should Throw 'a BFF write was attempted under -WhatIf' }
+        finally { $WhatIfPreference = $false; $script:DemoBffSession = $null }
+    }
+    It 'refuses a call with an expired sign-in instead of sending it' {
+        $script:DemoBffSession = @{ BaseUrl = 'https://bff.invalid'; Token = @{ AccessToken = 'x'; ExpiresOn = [DateTimeOffset]::UtcNow.AddMinutes(-1) } }
+        try { { Invoke-DemoBff -Method GET -Path '/ping' } | Should Throw 'has expired' }
+        finally { $script:DemoBffSession = $null }
+    }
+    It 'Send-DemoDocumentFile reports the name SharePoint gave the upload, for sprk_filename' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-1'; name = 'Doc A (sp).docx'; parentReference = [pscustomobject]@{ driveId = 'drive-1' } } }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { [pscustomobject]@{ alreadyAttached = $false } }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc A.docx'; DocumentId = 'd-1' }
+        $r = Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1, 2, 3))
+        $r.UploadedName | Should Be 'Doc A (sp).docx'
+        $r.alreadyAttached | Should Be $false
+    }
+    It 'Send-DemoDocumentFile stops on a name collision instead of uploading a renamed copy (each re-run would leave one more unattached file)' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith {
+            $ex = [System.InvalidOperationException]::new('HTTP 409 Conflict: nameAlreadyExists'); $ex.Data['Status'] = 409; throw $ex
+        }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { throw 'the attach must not run' }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc A.docx'; DocumentId = 'd-1' }
+        { Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1)) } | Should Throw "A file named 'Doc A.docx' is already in the sprk_matter record's container"
+        Assert-MockCalled Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -Times 1 -Exactly -Scope It
+        Assert-MockCalled Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -Times 0 -Exactly -Scope It
+    }
+    It 'Send-DemoDocumentFile names the uploaded file when the attach fails, so the operator can remove it' {
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'PUT' } -MockWith { [pscustomobject]@{ id = 'item-9'; name = 'Doc B.docx'; driveId = 'drive-1' } }
+        Mock Invoke-DemoBff -ParameterFilter { $Method -eq 'POST' } -MockWith { throw 'HTTP 403 NotTheCreator' }
+        $item = [pscustomobject]@{ ParentEntity = 'sprk_matter'; ParentId = 'm-1'; FileName = 'Doc B.docx'; DocumentId = 'd-2' }
+        { Send-DemoDocumentFile -Item $item -Bytes ([byte[]](1)) } | Should Throw "uploaded as 'Doc B.docx' (drive item item-9) but the attach failed"
+    }
+    It 'calls only the Console''s own record-keyed upload routes, and never names a container' {
+        $text = Get-Content $clientPath -Raw
+        $text | Should Match '/api/obo/records/\$\(\$Item\.ParentEntity\)/\$\(\$Item\.ParentId\)/files/'
+        $text | Should Match '/api/v1/documents/\$\(\$Item\.DocumentId\)/file'
+        $text | Should Not Match '(?i)/containers?/|conflictBehavior=replace|/api/obo/me/files'
+    }
+    It 'signs in with the operator tools client by browser + PKCE only: no secret, no device code, no refresh token, nothing on disk' {
+        $text = Get-Content $authPath -Raw
+        $text | Should Match "code_challenge_method = 'S256'"
+        $text | Should Match 'ec3c52c1-3f6f-41ac-b50e-2a251096fdb7'
+        $text | Should Not Match '(?i)client_secret|devicecode|device_code|offline_access'
+        $text | Should Not Match "grant_type\s*=\s*'password'"
+        $text | Should Not Match '(?i)Set-Content|Out-File|Export-Clixml|WriteAllText'
+    }
+    It 'Resolve-DemoBffBaseUrl takes the host only, refuses http, and sends the token only to an App Service default host' {
+        Resolve-DemoBffBaseUrl -BffUrl 'https://sprk-acme-prod-api.azurewebsites.net/api/' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
+        Resolve-DemoBffBaseUrl -BffUrl 'https://SPRK-Acme-Prod-API.azurewebsites.net' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
+        Resolve-DemoBffBaseUrl -AppServiceName 'sprk-acme-prod-api' | Should Be 'https://sprk-acme-prod-api.azurewebsites.net'
+        { Resolve-DemoBffBaseUrl -BffUrl 'http://x.azurewebsites.net' } | Should Throw 'must be https'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://bff.example.com' } | Should Throw 'is not an App Service default host'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://x.azurewebsites.net.example.com' } | Should Throw 'is not an App Service default host'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://u@x.azurewebsites.net' } | Should Throw 'no user name or port'
+        { Resolve-DemoBffBaseUrl -BffUrl 'https://x.azurewebsites.net:8443' } | Should Throw 'no user name or port'
+        { Resolve-DemoBffBaseUrl -AppServiceName 'x@evil.example#' } | Should Throw 'not a valid App Service name'
+        { Resolve-DemoBffBaseUrl -AppServiceName 'evil.example/x' } | Should Throw 'not a valid App Service name'
+        { Resolve-DemoBffBaseUrl } | Should Throw 'names no App Service'
+    }
+    It 'the loader reaches the BFF only inside a callback of Invoke-DemoDocumentFiles (-Files) or the reset''s $deleter' {
+        $ast = Get-FileAst $script:Loader
+        $names = 'Send-DemoDocumentFile', 'Request-DemoDocumentProfile', 'Request-DemoDocumentIndex', 'Invoke-DemoDocumentDelete', 'Invoke-DemoBff'
+        $bffOps = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $names }, $true))
+        $bffOps.Count | Should Be 4
+        foreach ($c in $bffOps) {
+            $gated = $false
+            for ($p = $c.Parent; $p; $p = $p.Parent) {
+                if ($p -is [System.Management.Automation.Language.AssignmentStatementAst] -and $p.Left.Extent.Text -eq '$deleter') { $gated = $true }
+                # Invoke-DemoDocumentFiles calls its callbacks only after -Approve said yes (behaviour: the Describe below).
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'Invoke-DemoDocumentFiles') { $gated = $true }
+            }
+            $gated | Should Be $true
+        }
+    }
+    It 'a failed BFF sign-in is not asked for again in the same run (a reset would wait the timeout once per document)' {
+        $text = Get-Content $script:Loader -Raw
+        $text | Should Match 'if \(\$script:DemoBffSessionError\) \{ throw "The BFF sign-in failed earlier in this run'
+        $text | Should Match '\$script:DemoBffSessionError = \$_\.Exception\.Message'
+    }
+}
+
+Describe 'Invoke-DemoBff retries (its own Describe: Pester 3 mocks last for the whole Describe)' {
+    It 'retries a 503 on a read but never on an upload (a gateway timeout may have stored the file)' {
+        $script:DemoBffSession = @{ BaseUrl = 'https://bff.invalid'; Token = @{ AccessToken = 'x'; ExpiresOn = [DateTimeOffset]::UtcNow.AddHours(1) } }
+        try {
+            Mock Invoke-RestMethod { throw 'fake 503' }
+            Mock Format-DemoBffError { [pscustomobject]@{ Status = 503; Message = 'HTTP 503 fake' } }
+            Mock Start-Sleep {}
+            { Invoke-DemoBff -Method PUT -Path '/u' -Bytes ([byte[]](1)) } | Should Throw 'HTTP 503 fake'
+            Assert-MockCalled Invoke-RestMethod -Times 1 -Exactly -Scope It
+            { Invoke-DemoBff -Method GET -Path '/r' } | Should Throw 'HTTP 503 fake'
+            Assert-MockCalled Invoke-RestMethod -Times 6 -Exactly -Scope It   # 1 PUT + 5 GET attempts
+        }
+        finally { $script:DemoBffSession = $null }
+    }
+}
+
+Describe 'Invoke-DemoDocumentFiles (the -Files steps per document, against fakes)' {
+    function New-FilesItem($id, $action, $setName) { [pscustomobject]@{ DocumentId = $id; Name = "Doc $id"; Action = $action; SetFileName = $setName; FileName = "Doc $id.docx" } }
+    function New-FilesWorld {
+        return @{ Log = New-Object System.Collections.Generic.List[string]; Fields = @{}; Approve = $true; FailUpload = @(); FailWrite = @(); FailProfile = @(); IndexResult = $null; IndexThrows = $false; Said = New-Object System.Collections.Generic.List[string] }
+    }
+    function Invoke-FilesRun($world, $Items) {
+            Invoke-DemoDocumentFiles -Items $Items `
+                -Connect { $world.Log.Add('connect') } `
+                -Approve { param($T, $A) $world.Log.Add("approve:$T"); $world.Approve } `
+                -Upload { param($I) $world.Log.Add("upload:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailUpload) { throw 'upload boom' }; @{ UploadedName = "$($I.FileName)"; Size = 42 } } `
+                -WriteFields { param($I, $F) $world.Log.Add("write:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailWrite) { throw 'write boom' }; $world.Fields[$I.DocumentId] = $F } `
+                -Profile { param($I) $world.Log.Add("profile:$($I.DocumentId)"); if ($I.DocumentId -in $world.FailProfile) { throw 'profile boom' } } `
+                -Index {
+                    param($Ids)
+                    $world.Log.Add("index:$($Ids -join ',')")
+                    if ($world.IndexThrows) { throw 'index boom' }
+                    if ($world.IndexResult) { return & $world.IndexResult $Ids }
+                    [pscustomobject]@{ results = @($Ids | ForEach-Object { [pscustomobject]@{ documentId = $_; success = $true; chunksIndexed = 3; indexName = 'idx' } }) }
+                } `
+                -Say { param($Text, $Color) $world.Said.Add($Text) }
+    }
+
+    It 'Attach: uploads, writes sprk_filename and sprk_filesize, queues the profile, in that order, then indexes once' {
+        $w = New-FilesWorld
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'Doc a.docx'), (New-FilesItem 'b' 'Finish' 'Doc b.docx'), (New-FilesItem 'c' 'Done' $null))
+        ($w.Log -join '|') | Should Be "connect|approve:sprk_document 'Doc a'|upload:a|write:a|profile:a|approve:sprk_document 'Doc b'|write:b|profile:b|index:a,b"
+        $w.Fields['a'].sprk_filename | Should Be 'Doc a.docx'
+        $w.Fields['a'].sprk_filesize | Should Be 42
+        $w.Fields['b'].sprk_filename | Should Be 'Doc b.docx'
+        $w.Fields['b'].ContainsKey('sprk_filesize') | Should Be $false
+        $c.Attached | Should Be 1; $c.Reindexed | Should Be 1; $c.Errors | Should Be 0; $c.Planned | Should Be 0
+    }
+    It 'returns only the counts when the callbacks emit output (a real PATCH returns an object; it must not hide the errors)' {
+        $items = @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Finish' 'y'))
+        $r = Invoke-DemoDocumentFiles -Items $items -Connect { 'signed-in' } -Approve { param($T, $A) $true } `
+            -Upload { param($I) @{ UploadedName = 'x.docx'; Size = 1 } } -WriteFields { param($I, $F) [pscustomobject]@{ status = 204 } } `
+            -Profile { param($I) if ($I.DocumentId -eq 'b') { throw 'profile boom' }; 'queued' } `
+            -Index { param($Ids) [pscustomobject]@{ results = @([pscustomobject]@{ documentId = 'a'; success = $true }) } } `
+            -Say { param($Text, $Color) $Text }
+        ($r -is [System.Collections.Specialized.OrderedDictionary]) | Should Be $true
+        $r.Attached | Should Be 1
+        $r.Reindexed | Should Be 1
+        $r.Errors | Should Be 1
+    }
+    It 'Finish on a row that already has a file name writes nothing to Dataverse' {
+        $w = New-FilesWorld
+        $null = Invoke-FilesRun $w @((New-FilesItem 'b' 'Finish' $null))
+        ($w.Log -join '|') | Should Be "connect|approve:sprk_document 'Doc b'|profile:b|index:b"
+    }
+    It 'a declined approval (or -WhatIf) runs no step for that document and counts it as planned' {
+        $w = New-FilesWorld; $w.Approve = $false
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Finish' 'y'))
+        ($w.Log | Where-Object { $_ -notmatch '^(connect|approve:)' }).Count | Should Be 0
+        $c.Planned | Should Be 2; $c.Attached | Should Be 0; $c.Errors | Should Be 0
+    }
+    It 'nothing to do: no sign-in, no call' {
+        $w = New-FilesWorld
+        $null = Invoke-FilesRun $w @((New-FilesItem 'c' 'Done' $null), (New-FilesItem 'd' 'Skip' $null))
+        $w.Log.Count | Should Be 0
+    }
+    It 'a failed upload stops that document: no write, no profile, not indexed; the others go on' {
+        $w = New-FilesWorld; $w.FailUpload = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'), (New-FilesItem 'b' 'Attach' 'y'))
+        $w.Log -contains 'write:a' | Should Be $false
+        $w.Log -contains 'profile:a' | Should Be $false
+        $w.Log[-1] | Should Be 'index:b'
+        $c.Errors | Should Be 1; $c.Attached | Should Be 1
+        ($w.Said -join "`n") | Should Match "ERROR    'Doc a': upload boom"
+    }
+    It 'a failed sprk_filename write stops that document before the profile (the profile would fail on the file type)' {
+        $w = New-FilesWorld; $w.FailWrite = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Attach' 'x'))
+        $w.Log -contains 'profile:a' | Should Be $false
+        ($w.Log | Where-Object { $_ -like 'index:*' }).Count | Should Be 0
+        $c.Errors | Should Be 1
+    }
+    It 'a failed profile request keeps the document out of the index call' {
+        $w = New-FilesWorld; $w.FailProfile = @('a')
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Finish' $null), (New-FilesItem 'b' 'Finish' $null))
+        $w.Log[-1] | Should Be 'index:b'
+        $c.Errors | Should Be 1
+    }
+    It 'a per-document index failure, a document the index answer leaves out, and a failed index call are all errors' {
+        $w = New-FilesWorld
+        $w.IndexResult = { param($Ids) [pscustomobject]@{ results = @([pscustomobject]@{ documentId = 'a'; success = $false; errorMessage = "File type '' is not supported" }) } }
+        $c = Invoke-FilesRun $w @((New-FilesItem 'a' 'Finish' $null), (New-FilesItem 'b' 'Finish' $null))
+        $c.Errors | Should Be 2
+        ($w.Said -join "`n") | Should Match "ERROR    index 'Doc a': File type '' is not supported"
+        ($w.Said -join "`n") | Should Match "ERROR    index 'Doc b': the index answer did not mention it"
+        $w2 = New-FilesWorld; $w2.IndexThrows = $true
+        (Invoke-FilesRun $w2 @((New-FilesItem 'a' 'Finish' $null))).Errors | Should Be 1
+    }
+}
+
+Describe 'Wait-DemoAuthCallback (the loopback sign-in listener)' {
+    function Start-TestListener {
+        $port = Get-DemoFreeLoopbackPort
+        $l = [System.Net.HttpListener]::new(); $l.Prefixes.Add("http://localhost:$port/"); $l.Start()
+        return @{ Listener = $l; Base = "http://localhost:$port" }
+    }
+    $script:Http = [System.Net.Http.HttpClient]::new()
+
+    It 'ignores stray requests (other path, no state, wrong state, state in another case) and returns the code of the real redirect' {
+        $t = Start-TestListener
+        try {
+            $stray = @(
+                $script:Http.GetAsync("$($t.Base)/favicon.ico?state=S1aB&code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?state=other&code=nope"),
+                $script:Http.GetAsync("$($t.Base)/?state=s1ab&code=nope")
+            )
+            # Let the strays reach the listener first, then the real one.
+            Start-Sleep -Milliseconds 300
+            $good = $script:Http.GetAsync("$($t.Base)/?state=S1aB&code=the-code")
+            $code = Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 20
+            $code | Should Be 'the-code'
+            $good.Wait(5000) | Out-Null
+            [int]$good.Result.StatusCode | Should Be 200
+            # The strays were sent first, so the listener answered each before it saw the real redirect.
+            foreach ($s in $stray) { $s.Wait(5000) | Should Be $true; [int]$s.Result.StatusCode | Should Be 404 }
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
+    }
+    It 'times out (it does not take a stray request as the sign-in)' {
+        $t = Start-TestListener
+        try {
+            $null = $script:Http.GetAsync("$($t.Base)/?state=wrong&code=x")
+            { Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 2 } | Should Throw 'No sign-in came back within 2 s.'
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
+    }
+    It 'a matching redirect that carries an error ends the sign-in, and the printed text has no control characters' {
+        $t = Start-TestListener
+        try {
+            $desc = [uri]::EscapeDataString("bad`e[31mred")
+            $null = $script:Http.GetAsync("$($t.Base)/?state=S1aB&error=access_denied&error_description=$desc")
+            $err = $null
+            try { $null = Wait-DemoAuthCallback -Listener $t.Listener -State 'S1aB' -TimeoutSeconds 20 } catch { $err = $_.Exception.Message }
+            $err | Should Be 'Sign-in refused: access_denied bad[31mred'
+        }
+        finally { $t.Listener.Stop(); $t.Listener.Close() }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# W6: -Personas. The dataset section, the pure functions, the runner, and the loader entry against a fake Dataverse.
+# ---------------------------------------------------------------------------------------------------------------------------
+
+Describe 'Personas in the dataset (Test-DemoPersonas)' {
+    It 'the dataset names the three internal people as personas, each an internal contact (Meridian Corp)' {
+        $d = Get-FreshDataset
+        (@($d.personas | ForEach-Object { "$($_.key)=$($_.contact)" }) -join ',') | Should Be 'gc=ct-chen,agc=ct-webb,legalops=ct-raman'
+        foreach ($p in $d.personas) { (@($d.contacts | Where-Object { $_.key -eq $p.contact })[0].links.organization) | Should Be 'org-meridian' }
+        @(Test-DemoPersonas -Dataset $d).Count | Should Be 0
+    }
+    It 'MUST FIRE on a missing key, a duplicate key, an unknown contact, a contact used twice and a missing role' {
+        foreach ($case in @(
+                @{ P = @([pscustomobject]@{ contact = 'ct-chen'; role = 'r' }); M = 'has no key' },
+                @{ P = @([pscustomobject]@{ key = 'a'; contact = 'ct-chen'; role = 'r' }, [pscustomobject]@{ key = 'a'; contact = 'ct-webb'; role = 'r' }); M = 'duplicate persona key' },
+                @{ P = @([pscustomobject]@{ key = 'a'; contact = 'ct-nobody'; role = 'r' }); M = "contact 'ct-nobody' is not a row key" },
+                @{ P = @([pscustomobject]@{ key = 'a'; contact = 'ct-chen'; role = 'r' }, [pscustomobject]@{ key = 'b'; contact = 'ct-chen'; role = 'r' }); M = "already persona 'a'" },
+                @{ P = @([pscustomobject]@{ key = 'a'; contact = 'ct-chen' }); M = 'role is missing' })) {
+            $d = Get-FreshDataset
+            $d.personas = $case.P
+            (@(Test-DemoDataset -Dataset $d) -join "`n") | Should Match $case.M
+        }
+    }
+    It 'MUST NOT FIRE when the section is absent (a dataset without personas stays valid)' {
+        $d = Get-FreshDataset
+        $d.PSObject.Properties.Remove('personas')
+        @(Test-DemoPersonas -Dataset $d).Count | Should Be 0
+    }
+}
+
+Describe 'Get-DemoPersonaRowOwners (which rows a persona owns)' {
+    $d = Get-FreshDataset
+    $o = Get-DemoPersonaRowOwners -Dataset $d
+    It 'matters and projects follow their internal lawyer, events and to-dos their assignee' {
+        $o['matters']['mt-pinnacle'] | Should Be 'gc'
+        $o['matters']['mt-contoso'] | Should Be 'agc'
+        $o['projects']['pj-gdpr'] | Should Be 'legalops'
+        $o['todos']['td-04'] | Should Be 'legalops'
+        $o['events']['ev-09'] | Should Be 'agc'
+    }
+    It 'documents follow their matter or project' {
+        $o['documents']['dc-10'] | Should Be 'gc'          # mt-pinnacle
+        $o['documents']['dc-09'] | Should Be 'legalops'    # pj-vendor
+        $o['documents']['dc-01'] | Should Be 'agc'         # mt-contoso
+    }
+    It 'MUST NOT give a persona a row of outside counsel, a communication (read at Basic depth: it would vanish for everyone else), a contact or an organization' {
+        $o['events'].ContainsKey('ev-08') | Should Be $false   # assigned to ct-park (Baker & Associates)
+        $o.Contains('communications') | Should Be $false
+        $o.Contains('contacts') | Should Be $false
+        $o.Contains('organizations') | Should Be $false
+    }
+}
+
+Describe 'Resolve-DemoPersonaUsers (which user a persona is)' {
+    $personas = @([pscustomobject]@{ key = 'gc'; contact = 'c1'; role = 'GC' }, [pscustomobject]@{ key = 'ops'; contact = 'c2'; role = 'Ops' })
+    $contacts = @([pscustomobject]@{ key = 'c1'; fields = [pscustomobject]@{ firstname = 'Sarah'; lastname = 'Chen' } }, [pscustomobject]@{ key = 'c2'; fields = [pscustomobject]@{ firstname = 'Priya'; lastname = 'Raman' } })
+    function U($id, $name, $mail = '', $upn = '', $pc = $null) { [pscustomobject]@{ systemuserid = $id; fullname = $name; internalemailaddress = $mail; domainname = $upn; _sprk_primarycontact_value = $pc } }
+
+    It 'matches by name, ignoring the unlicensed-guest "# " prefix, case and extra spaces; returns the id and the link lower case' {
+        $r = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @((U 'AAA' '#  sarah   CHEN' -pc 'CCC'))
+        $gc = $r.Bindings[0]
+        $gc.UserId | Should Be 'aaa'
+        $gc.UserName | Should Be 'sarah   CHEN'
+        $gc.PrimaryContactId | Should Be 'ccc'
+        $gc.Problem | Should BeNullOrEmpty
+        $r.Bindings[1].Problem | Should Match "no enabled user named 'Priya Raman'"
+    }
+    It 'MUST FIRE: two users with the persona''s name match nobody (and say how to choose)' {
+        $r = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @((U 'a' 'Sarah Chen'), (U 'b' 'Sarah Chen'))
+        $r.Bindings[0].UserId | Should BeNullOrEmpty
+        $r.Bindings[0].Problem | Should Match '2 users named .*-PersonaUser'
+    }
+    It '-PersonaUser picks the user by e-mail or UPN instead of the name, case-insensitively' {
+        $users = @((U 'a' 'Jane Smith' 'jane@acme.example' 'jane_acme#EXT#@spaarke.example'), (U 'b' 'Sarah Chen'))
+        (Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users $users -Overrides @{ gc = 'JANE@acme.example' }).Bindings[0].UserId | Should Be 'a'
+        (Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users $users -Overrides @{ gc = 'jane_acme#ext#@spaarke.example' }).Bindings[0].UserId | Should Be 'a'
+        $r = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users $users -Overrides @{ gc = 'JANE@acme.example' }
+        $r.Bindings[0].Explicit | Should Be $true
+        $r.Bindings[1].Explicit | Should Be $false
+        $r.Problems.Count | Should Be 0
+    }
+    It 'MUST FIRE: a -PersonaUser that matches no user, or two, is a problem that stops the run (not a quiet NOT MATCHED)' {
+        $none = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @((U 'a' 'Sarah Chen')) -Overrides @{ gc = 'nobody@x' }
+        $none.Bindings[0].Problem | Should Match "with e-mail or UPN 'nobody@x'"
+        $none.Problems[0] | Should Match "-PersonaUser gc = 'nobody@x': no enabled user"
+        $two = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @((U 'a' 'A' 'x@y'), (U 'b' 'B' '' 'x@y')) -Overrides @{ ops = 'x@y' }
+        $two.Problems[0] | Should Match "-PersonaUser ops = 'x@y': 2 users"
+    }
+    It 'MUST NOT FIRE: a persona with no name match and no -PersonaUser is reported on its binding, not as a run-stopping problem' {
+        (Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @()).Problems.Count | Should Be 0
+    }
+    It 'MUST FIRE: an override for a key that is not a persona is a problem of its own' {
+        (Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @() -Overrides @{ ceo = 'x@y' }).Problems[0] | Should Match "names 'ceo', which is not a persona"
+    }
+    It 'MUST FIRE: one user for two personas binds neither' {
+        $r = Resolve-DemoPersonaUsers -Personas $personas -Contacts $contacts -Users @((U 'a' 'Sarah Chen' 'sarah@x')) -Overrides @{ ops = 'sarah@x' }
+        foreach ($b in $r.Bindings) { $b.UserId | Should BeNullOrEmpty; $b.Problem | Should Match 'same user matches personas gc, ops' }
+    }
+}
+
+Describe 'Get-DemoPersonaPlan (what -Personas would do)' {
+    $team = 'TEAM-1'
+    function B($key, $user, $pc = $null, $problem = $null, [switch]$Explicit) { [pscustomobject]@{ Key = $key; Name = "Name $key"; ContactKey = "c-$key"; UserId = $user; UserName = "User $key"; PrimaryContactId = $pc; Explicit = [bool]$Explicit; Problem = $problem } }
+    function New-PlanRow($id, $owner) { @{ Id = $id; Name = "Row $id"; OwnerId = $owner; EntitySet = 'sprk_matters'; Logical = 'sprk_matter' } }
+
+    It 'links an unlinked user, leaves a correct link as Done, and never replaces another contact (Conflict)' {
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b'), (B 'c' 'u3' 'other')) -RowOwners @{} -Rows @{} -ContactIds @{ 'c-a' = 'CID-A'; 'c-b' = 'cid-b'; 'c-c' = 'cid-c' } -ContactHolders @{ 'cid-b' = @('U2') } -LoadOwnerId $team)
+        (@($plan | ForEach-Object { "$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'a:Link,b:Done,c:Conflict'
+        $plan[0].ContactId | Should Be 'cid-a'
+        $plan[2].Reason | Should Match 'already linked to another contact'
+    }
+    It 'skips the link when the contact is not loaded, and reports an unmatched persona as Unbound' {
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners @{} -Rows @{} -ContactIds @{} -ContactHolders @{} -LoadOwnerId $team)
+        $plan[0].Action | Should Be 'Skip'
+        $plan[1].Action | Should Be 'Unbound'
+    }
+    It 'MUST FIRE: a contact another user already holds is Taken (even when this user is linked too), and the persona''s rows stay put' {
+        $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'b' } }
+        $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'team-1') } }
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' 'u2' 'cid-b' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{ 'cid-a' = @('X1'); 'cid-b' = @('u2', 'x2') } -LoadOwnerId $team)
+        (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Taken,Link:b:Taken,Assign:a:Unbound,Assign:b:Unbound'
+        $plan[0].Reason | Should Match 'another user \(x1\) is already linked'
+        $plan[1].Reason | Should Match 'another user \(x2\)'
+        $plan[2].Reason | Should Match "link is Taken"
+    }
+    It 'MUST FIRE: a name-matched user linked to another contact (likely a real person) gets none of the rows; MUST NOT FIRE when -PersonaUser named that user' {
+        $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'b' } }
+        $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'team-1') } }
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1' 'own'), (B 'b' 'u2' 'own2' -Explicit)) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'cid-a'; 'c-b' = 'cid-b' } -ContactHolders @{} -LoadOwnerId $team)
+        (@($plan | ForEach-Object { "$($_.Kind):$($_.Persona):$($_.Action)" }) -join ',') | Should Be 'Link:a:Conflict,Link:b:Conflict,Assign:a:Unbound,Assign:b:Assign'
+        $plan[0].Reason | Should Match 'likely a real person'
+        $plan[1].Reason | Should Match 'rows still go to the user -PersonaUser named'
+    }
+    It 'MUST FIRE: a persona whose contact is not loaded gets no rows either' {
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1')) -RowOwners ([ordered]@{ matters = @{ m1 = 'a' } }) -Rows @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1') } } -ContactIds @{} -ContactHolders @{} -LoadOwnerId $team)
+        (@($plan | ForEach-Object { $_.Action }) -join ',') | Should Be 'Skip,Unbound'
+    }
+    It 'assigns a row the load''s team owns; Done when the persona owns it; Changed (left alone) when someone else does; Missing when not loaded' {
+        $owners = [ordered]@{ matters = @{ m1 = 'a'; m2 = 'a'; m3 = 'a'; m4 = 'a'; m5 = 'b' } }
+        $rows = @{ matters = @{ m1 = (New-PlanRow 'id1' 'team-1'); m2 = (New-PlanRow 'id2' 'U1'); m3 = (New-PlanRow 'id3' 'someone'); m5 = (New-PlanRow 'id5' 'team-1') } }
+        $plan = @(Get-DemoPersonaPlan -Bindings @((B 'a' 'u1'), (B 'b' $null $null 'no user')) -RowOwners $owners -Rows $rows -ContactIds @{ 'c-a' = 'x' } -ContactHolders @{} -LoadOwnerId $team | Where-Object { $_.Kind -eq 'Assign' })
+        (@($plan | ForEach-Object { "$($_.RowKey):$($_.Action)" }) -join ',') | Should Be 'm1:Assign,m2:Done,m3:Changed,m4:Missing,m5:Unbound'
+        $plan[0].RowId | Should Be 'id1'
+        $plan[0].EntitySet | Should Be 'sprk_matters'
+        $plan[0].UserId | Should Be 'u1'
+        $plan[2].Reason | Should Match 'left alone'
+    }
+}
+
+Describe 'Invoke-DemoPersonas (the runner, against fakes)' {
+    function I($kind, $action, $name) { [pscustomobject]@{ Kind = $kind; Action = $action; Persona = 'gc'; Name = $name; Section = 'matters'; Logical = 'sprk_matter'; UserName = 'Sarah Chen'; UserId = 'u1'; ContactId = 'c1'; RowId = $name; EntitySet = 'sprk_matters' } }
+    $items = @((I 'Link' 'Link' 'Sarah'), (I 'Assign' 'Assign' 'm1'), (I 'Assign' 'Done' 'm2'), (I 'Assign' 'Changed' 'm3'), (I 'Assign' 'Unbound' 'm4'), (I 'Assign' 'Assign' 'm5'))
+
+    It 'writes only after -Approve, links before it assigns, and counts every action' {
+        $log = New-Object System.Collections.Generic.List[string]
+        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $log.Add("approve:$T"); $true } -Link { param($I) $log.Add("link:$($I.UserId)>$($I.ContactId)") } -Assign { param($I) $log.Add("assign:$($I.RowId)") }
+        ($log -join '|') | Should Be "approve:systemuser 'Sarah Chen'|link:u1>c1|approve:sprk_matter 'm1'|assign:m1|approve:sprk_matter 'm5'|assign:m5"
+        "$($c.Linked)/$($c.Assigned)/$($c.Done)/$($c.Skipped)/$($c.Planned)/$($c.Errors)" | Should Be '1/2/1/2/0/0'
+    }
+    It 'MUST NOT write when -Approve says no (-WhatIf): every write is Planned' {
+        $writes = 0
+        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $false } -Link { param($I) $writes++ } -Assign { param($I) $writes++ }
+        $writes | Should Be 0
+        $c.Planned | Should Be 3
+    }
+    It 'a failed link is an error but the persona''s rows are still assigned; callback output never replaces the counts' {
+        $c = Invoke-DemoPersonas -Items $items -Approve { param($T, $A) $true } -Link { param($I) throw 'link boom' } -Assign { param($I) [pscustomobject]@{ status = 204 } } -Say { param($Text, $Color) $Text }
+        ($c -is [System.Collections.Specialized.OrderedDictionary]) | Should Be $true
+        $c.Errors | Should Be 1
+        $c.Assigned | Should Be 2
+    }
+}
+
+Describe 'The loader entry with -Personas (fake az and fake Dataverse; no network)' {
+    $acme = 'https://spaarke-acme.crm.dynamics.com'
+    $admin = 'https://spaarke-admin.crm.dynamics.com'
+    $bu = 'bbbbbbbb-0000-4000-8000-000000000001'
+    $team = 'aaaaaaaa-0000-4000-8000-000000000001'
+    $sarah = 'dddddddd-0000-4000-8000-000000000001'
+    function RegRow($type) { [pscustomobject]@{ sprk_name = 'ACME Corp'; sprk_customerid = 'acme'; sprk_dataverseurl = $acme; sprk_environmenttype = $type; sprk_isactive = $true; sprk_businessunitname = 'ACME Corp' } }
+    function New-PersonaWorld {
+        param($Dataset, [object[]]$Users)
+        $tag = Get-DemoImportSequenceNumber
+        $rows = @{}
+        $n = 0
+        foreach ($spec in (Get-DemoTableSpecs)) {
+            $list = New-Object System.Collections.Generic.List[object]
+            foreach ($row in @($Dataset.($spec.Section))) {
+                $n++
+                $r = @{ importsequencenumber = $tag; _ownerid_value = $team }
+                $r[$spec.IdColumn] = ('00000000-0000-4000-9000-{0:d12}' -f $n)
+                $r[$spec.NaturalKey] = Get-DemoNaturalKeyValue -Spec $spec -Row $row
+                $list.Add($r)
+            }
+            $rows[$spec.EntitySet] = $list.ToArray()
+        }
+        $rows['businessunits'] = @(@{ businessunitid = $bu; name = 'ACME Corp'; _parentbusinessunitid_value = 'cccccccc-0000-4000-8000-000000000001'; isdisabled = $false })
+        $rows['teams'] = @(@{ teamid = $team; name = 'ACME Corp'; _businessunitid_value = $bu; teamtype = 0; isdefault = $true })
+        $rows['systemusers'] = @($Users)
+        return @{ Rows = $rows }
+    }
+    function Test-FakeFilter($row, [string]$filter) {
+        if (-not $filter) { return $true }
+        foreach ($any in ($filter -split ' or ')) {
+            $all = $true
+            foreach ($term in ($any -split ' and ')) {
+                if ($term.Trim().Trim('(', ')') -notmatch "^(\w+) eq '?(.*?)'?$") { throw "fake: cannot read filter term '$term'" }
+                $want = $Matches[2].ToLowerInvariant()
+                $have = if ($null -eq $row[$Matches[1]]) { 'null' } else { "$($row[$Matches[1]])".ToLowerInvariant() }
+                if ($have -ne $want) { $all = $false }
+            }
+            if ($all) { return $true }
+        }
+        return $false
+    }
+    function az {
+        $global:LASTEXITCODE = 0
+        if ("$args" -match 'account show') { return '{"user":{"name":"operator@example.com","type":"user"}}' }
+        if ("$args" -match 'get-access-token') { return 'fake-token' }
+        $global:LASTEXITCODE = 1
+    }
+    function Invoke-RestMethod {
+        param([string]$Uri, [string]$Method = 'GET', $Headers, $Body, $ContentType, [string]$ResponseHeadersVariable)
+        $pf = $global:PersonaFake
+        $pf.Calls.Add([pscustomobject]@{ Method = $Method; Uri = $Uri; Body = $Body })
+        $path = [uri]::UnescapeDataString($Uri.Substring($Uri.IndexOf('/api/data/v9.2/') + '/api/data/v9.2/'.Length))
+        if ($Method -eq 'PATCH') {
+            if ($path -notmatch '^(\w+)\(([0-9a-f-]{36})\)$') { throw "fake: unexpected PATCH $path" }
+            $set = $Matches[1]; $id = $Matches[2]
+            if ($pf.FailAssign -and $set -ne 'systemusers') { throw 'fake: 403 the principal has no Read privilege on this table' }
+            $idCol = if ($set -eq 'systemusers') { 'systemuserid' } else { @(Get-DemoTableSpecs | Where-Object { $_.EntitySet -eq $set })[0].IdColumn }
+            $row = @($pf.World.Rows[$set] | Where-Object { $_[$idCol] -eq $id })[0]
+            $b = $Body | ConvertFrom-Json
+            foreach ($p in $b.PSObject.Properties) {
+                if ($p.Name -eq 'ownerid@odata.bind' -and "$($p.Value)" -match '\(([0-9a-f-]{36})\)') { $row['_ownerid_value'] = $Matches[1] }
+                elseif ($p.Name -eq 'sprk_PrimaryContact@odata.bind' -and "$($p.Value)" -match '\(([0-9a-f-]{36})\)') { $row['_sprk_primarycontact_value'] = $Matches[1] }
+                else { throw "fake: unexpected PATCH body $Body" }
+            }
+            return $null
+        }
+        if ($Method -ne 'GET') { throw "fake: unexpected $Method $path" }
+        if ($Uri.StartsWith($admin)) { return @{ value = @($pf.Registry) } }
+        if ($path -eq 'WhoAmI') { return @{ UserId = '22222222-2222-4222-8222-222222222222' } }
+        if ($path -match 'systemuserroles_association') { return @{ value = @(@{ name = 'System Administrator' }) } }
+        if ($path -match 'teammembership_association') { return @{ value = @() } }
+        if ($path -match '\$top=1') { return @{ value = @() } }
+        if ($path -match "^EntityDefinitions\(LogicalName='systemuser'\)/ManyToOneRelationships") {
+            if ($pf.NoNav) { return @{ value = @() } }
+            return @{ value = @([pscustomobject]@{ ReferencingAttribute = 'sprk_primarycontact'; ReferencingEntityNavigationPropertyName = 'sprk_PrimaryContact' }) }
+        }
+        if ($path -match '^(\w+)\?\$select=[^&]*(?:&\$filter=(.*))?$') {
+            $set = $Matches[1]; $filter = $Matches[2]
+            return @{ value = @(@($pf.World.Rows[$set]) | Where-Object { $null -ne $_ } | Where-Object { Test-FakeFilter $_ $filter } | ForEach-Object { New-Object psobject -Property $_ }) }
+        }
+        throw "fake: unexpected path $path"
+    }
+    function Invoke-PersonaLoader {
+        param([hashtable]$Params, $World, [int]$Type = 1, [switch]$NoNav, [switch]$FailAssign)
+        $global:PersonaFake = @{ Calls = (New-Object System.Collections.Generic.List[object]); World = $World; Registry = @((RegRow $Type)); NoNav = [bool]$NoNav; FailAssign = [bool]$FailAssign }
+        $err = $null
+        $global:LASTEXITCODE = 0
+        try { & $script:Loader @Params -RegistryUrl $admin -Confirm:$false *> $null } catch { $err = "$_" }
+        return @{ Error = $err; Exit = $global:LASTEXITCODE; Calls = $global:PersonaFake.Calls.ToArray() }
+    }
+    function Get-Writes($r) { @($r.Calls | Where-Object { $_.Method -ne 'GET' }) }
+    function User($id, $name, $buId = $bu, $disabled = $false, $mail = '', $appId = $null, $pc = $null) { @{ systemuserid = $id; fullname = $name; internalemailaddress = $mail; domainname = ''; _businessunitid_value = $buId; isdisabled = $disabled; applicationid = $appId; _sprk_primarycontact_value = $pc } }
+    function Get-ChenId($world) { @($world.Rows['contacts'] | Where-Object { $_.emailaddress1 -eq (@($dataset.contacts | Where-Object { $_.key -eq 'ct-chen' })[0].fields.emailaddress1) })[0].contactid }
+    $dataset = Get-FreshDataset
+    $gcRows = 0
+    $owners = Get-DemoPersonaRowOwners -Dataset $dataset
+    foreach ($s in $owners.Keys) { $gcRows += @($owners[$s].Values | Where-Object { $_ -eq 'gc' }).Count }
+
+    It 'MUST FIRE: a Production registry row is refused before the target is read or written' {
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World (New-PersonaWorld $dataset @((User $sarah '# Sarah Chen'))) -Type 6
+        $r.Error | Should Match 'REFUSED'
+        @($r.Calls | Where-Object { $_.Uri.StartsWith($acme) }).Count | Should Be 0
+    }
+    It 'links Sarah Chen to her contact and gives her exactly her rows the team owns; not a user of another unit, not a disabled one, not an application user, not a hand-changed row; a re-run writes nothing' {
+        $world = New-PersonaWorld $dataset @((User $sarah '# Sarah Chen'), (User 'eeeeeeee-0000-4000-8000-000000000002' 'Marcus Webb' 'ffffffff-0000-4000-8000-000000000009'), (User 'eeeeeeee-0000-4000-8000-000000000003' 'Priya Raman' $bu $true), (User 'eeeeeeee-0000-4000-8000-000000000004' 'Priya Raman' $bu $false '' '12121212-0000-4000-8000-000000000001'))
+        $atlas = @($world.Rows['sprk_matters'] | Where-Object { $_.sprk_matternumber -eq (@($dataset.matters | Where-Object { $_.key -eq 'mt-atlas' })[0].fields.sprk_matternumber) })[0]
+        $atlas['_ownerid_value'] = '99999999-0000-4000-8000-000000000001'
+        $chen = @($world.Rows['contacts'] | Where-Object { $_.emailaddress1 -eq (@($dataset.contacts | Where-Object { $_.key -eq 'ct-chen' })[0].fields.emailaddress1) })[0]
+
+        $first = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world
+        $first.Error | Should BeNullOrEmpty
+        $first.Exit | Should Be 0
+        $writes = @(Get-Writes $first)
+        @($writes | Where-Object { $_.Method -ne 'PATCH' }).Count | Should Be 0
+        $links = @($writes | Where-Object { $_.Uri -match '/systemusers\(' })
+        $links.Count | Should Be 1
+        $links[0].Uri | Should Be "$acme/api/data/v9.2/systemusers($sarah)"
+        ($links[0].Body | ConvertFrom-Json).'sprk_PrimaryContact@odata.bind' | Should Be "/contacts($($chen.contactid))"
+        $assigns = @($writes | Where-Object { $_.Uri -notmatch '/systemusers\(' })
+        $assigns.Count | Should Be ($gcRows - 1)
+        foreach ($a in $assigns) { ($a.Body | ConvertFrom-Json).'ownerid@odata.bind' | Should Be "/systemusers($sarah)" }
+        $atlas['_ownerid_value'] | Should Be '99999999-0000-4000-8000-000000000001'
+
+        $second = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world
+        $second.Error | Should BeNullOrEmpty
+        @(Get-Writes $second).Count | Should Be 0
+    }
+    It '-WhatIf writes nothing' {
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true; WhatIf = $true } -World (New-PersonaWorld $dataset @((User $sarah 'Sarah Chen')))
+        $r.Error | Should BeNullOrEmpty
+        @(Get-Writes $r).Count | Should Be 0
+    }
+    It 'MUST FIRE: a refused assign (for example no privilege on the table) ends the run with exit 1' {
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World (New-PersonaWorld $dataset @((User $sarah 'Sarah Chen'))) -FailAssign
+        $r.Error | Should BeNullOrEmpty
+        $r.Exit | Should Be 1
+    }
+    It 'MUST FIRE: when a user outside the candidate list (here a disabled user of another unit) holds the persona''s contact, Sarah is neither linked nor given rows' {
+        $world = New-PersonaWorld $dataset @((User $sarah 'Sarah Chen'))
+        $world.Rows['systemusers'] += @(User 'eeeeeeee-0000-4000-8000-000000000005' 'Old Sarah' 'ffffffff-0000-4000-8000-000000000009' $true '' $null (Get-ChenId $world))
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world
+        $r.Error | Should BeNullOrEmpty
+        @(Get-Writes $r).Count | Should Be 0
+    }
+    It 'MUST FIRE: a -PersonaUser address that matches no user stops before any write' {
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true; PersonaUser = @{ gc = 'nobody@acme.example' } } -World (New-PersonaWorld $dataset @((User $sarah 'Sarah Chen')))
+        $r.Error | Should Match 'Fix -PersonaUser'
+        @(Get-Writes $r).Count | Should Be 0
+    }
+    It 'MUST FIRE: one user claimed by the name match and by -PersonaUser for another persona owns nothing' {
+        $r = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true; PersonaUser = @{ agc = 'sarah@acme.example' } } -World (New-PersonaWorld $dataset @((User $sarah 'Sarah Chen' $bu $false 'sarah@acme.example')))
+        $r.Error | Should BeNullOrEmpty
+        @(Get-Writes $r).Count | Should Be 0
+    }
+    It 'MUST FIRE: an unknown -PersonaUser key, -PersonaUser without -Personas, and a target with no sprk_primarycontact stop before any write' {
+        $world = New-PersonaWorld $dataset @((User $sarah 'Sarah Chen'))
+        $a = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true; PersonaUser = @{ ceo = 'x@y' } } -World $world
+        $a.Error | Should Match 'Fix -PersonaUser'
+        $b = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; PersonaUser = @{ gc = 'x@y' } } -World $world
+        $b.Error | Should Match '-PersonaUser belongs to -Personas'
+        $c = Invoke-PersonaLoader -Params @{ CustomerId = 'acme'; Personas = $true } -World $world -NoNav
+        $c.Error | Should Match 'no systemuser.sprk_primarycontact'
+        foreach ($r in $a, $b, $c) { @(Get-Writes $r).Count | Should Be 0 }
     }
 }

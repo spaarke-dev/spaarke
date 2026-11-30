@@ -1,55 +1,47 @@
 # Current Task State — `customer-provisioning-orchestration-r1`
 
-> **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§6. Decisions → `notes/model1-dedicated-remediation-plan.md`. Narrative → commit messages. Full detail of every open item below as of 2026-11-06 (verbatim): `notes/handoff-history/current-task-archive-2026-11-06.md`.
+> **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§6. Decisions → `notes/model1-dedicated-remediation-plan.md`. Narrative → commit messages. Older detail: `notes/handoff-history/current-task-archive-2026-11-06.md` and git history of this file.
 
-> **Last Updated**: 2026-11-16 (Desktop session `provisioning-r1`; task 270 merged, PR #2862 → `4256166205`; 1.3.2.0 follow-up in PR).
+> **Last Updated**: 2026-11-29 ~19:45Z (Desktop session; W6 personas live on ACME; PB-013 removed on ACME; dev L2 redeployed; PR #3361 in CI).
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | None in progress. Last completed: **270** (H7b procedure 10: S27 verifies the #2799 invoice-family lock, S28 the message-access lock; owner path A 2026-11-16) — PR #2862 merged → `4256166205` (2026-11-16, owner go "Yes proceed"). Before it: 269 → PR #2780 `3ab55ee877`; 268 → PR #2766 `4b45bdf3fe`. |
-| **Next Action** | Task 270 follow-up (SpaarkeMaster 1.3.2.0 named in S27; uac-r2 #2865 → `57431c8e6a`, #2859 closed, ISS-029 resolved): PR open — merge only on the owner's go when every check is green. 1.3.2.0 is merged but **not published or imported anywhere** (uac-r2, owner go). Also, with owner go: H7c (#2429) — `wip/h7c-customer-owner-teams` (`8ca1c13911`, unreviewed): merge master into it (it also edits Set-CustomerOwnerTeams.ps1 and H7b — resolve against tasks 269/270), review, resume. |
-| **Done 2026-11-11/13** | PR #2676 (task 267) → `df93d2029c`. ebilling #2689 → `2fc434c912`. Task 268 → PR #2766 `4b45bdf3fe`; #2725 / ISS-028 filed (19 operator scripts excuse System Administrator by name; ebilling fixing its 4 sites). SpaarkeMaster 1.3.1.0 published 2026-11-13. |
-| **Quality alert** | #1821 mutation-nightly open (2026-11-15); not started. |
-| **Working tree** | Clean after the close-out commit. |
+| **Task** | **ACTIVE: bring the ACME demo to the full solution (owner 2026-11-26: "whatever is required so that demo is running the full solution"; "Yes adopt the plan recommendations"; "Proceed with other required updates to bring current"; "approved for the PRs").** DONE today: PR #3217 merged `9d2bf853d7`; dev L2 deployed; ACME run `7a7cbda1` Completed 12:50Z after one owner-approved resume (H13 Cost Management 429 -> ISS-048 #3222); operator client `ec3c52c1-...` now pre-authorized on ACME BFF app b4882848; handoff runs/7a7cbda1-....md + lessons committed `7e32112a0e`; PR #3236 (S29 wording, ebilling-r1 hand-off) merged `18ff1ac4d9`; demo plan decisions 2-5 adopted (recorded in notes/demo-environment-plan.md). STATE: ACME SpaarkeMaster 1.3.3.0 = newest published; BFF 2026.10.16-2 = newest PUBLISHED (latest.json unchanged since 2026-10-16; publish-bff-artifact.yml is manual, publish:true). Gates for a master BFF on ACME: 095a CLEAR (sprk_sourceemaildocument IsSecured=True live), #2724 CLEAR (1.3.3.0), A9 home sign-in OPEN (asked uac-r2 2026-11-26 ~13:05Z, awaiting reply), contact security schema script -Verify not yet run. |
+| **Next Action** | **W6 PERSONAS: tooling DONE + reviewed, PR #3361 open (CI). LIVE ON ACME 2026-11-29 ~19:10Z (owner "Use Jane and John" + "Yes, run it"): -Personas -PersonaUser gc=jane.smith@acmecorpdemo.onmicrosoft.com, agc=john.james@acmecorpdemo.onmicrosoft.com -> Linked=2 Assigned=65 Errors=0 exit 0; verified: Jane->contact Sarah Chen owns 6 matters/5 projects/17 events/5 todos/12 docs, John->contact Marcus Webb owns 4/1/7/3/5; dry rerun Done=67. legalops (Priya Raman) unbound, rows stay with team. DONE 2026-11-29 ~19:40Z (owner "Yes run for any available items"): ACME PB-013 playbook 1e657651 DELETED (204; read-back 404 + node bb62553e 404 via cascade; actions 5dc91c65/58c91c65 + skill 71012515 kept); dev L2 API+worker REDEPLOYED from d9df7b56e6 (master incl. #3369 673a698312 merged into branch) - staging->swap->prod health, worker health, all post-deploy verification PASS; staging slot holds the previous build for rollback. PR #3361 checks re-running after the master merge (merge needs all green + owner OK). NEXT: owner signs in as Jane in the Console to check My Work / To Do / Daily Briefing.** Earlier detail: Commits 543b0f773d (feature) + the review-fix commit on top (adversarial review, opus: 3 F-class fixed - a contact another user already holds is now Taken [loader reads every user linked to each persona contact, any unit]; a Conflict link no longer hands the rows over unless -PersonaUser named that user; a -PersonaUser that matches nobody/two now stops the run; known limits documented in scripts/demo-data/README.md: notes cascade on assign, owner-privilege refusal = ERROR + exit 1, membership lag, documents follow dataset parent, fullname matching). Pester 247/247 (3.4.0). ACME -Personas -WhatIf -PersonaUser gc=jane.smith@...: 1 link + 46 assigns planned, agc/legalops NOT MATCHED. ACME cascade check: no sprk_* child cascades on assign; no teams regarding demo rows; no notes on events. FACTS: My Work = _ownerid_value eq user; Smart To Do = _sprk_assignedto_value eq the user contact via systemuser.sprk_primarycontact (nav sprk_PrimaryContact); communications stay team-owned (Basic read depth). ACME users: # Jane Smith, # John James (B2B guests, Basic User, ACME BU, no contact link). CIAM persona out of W6 (T240d step 2). NEXT: push + open W6 PR (pre-approved; merge needs all checks green + owner OK); then ASK OWNER: create Sarah Chen / Marcus Webb / Priya Raman in acmecorpdemo (owner holds passwords) + add to intake users + H11 upgrade run via /provision-environment (owner OK), OR bind Jane/John via -PersonaUser; then live -Personas run (owner OK) + guest Console sign-in check (owner signs in). Later: W5, W9. Open owner decisions: A9, DEF-005. Housekeeping: SKILL.md ~L906; worktrees wtopc/wtdep/wt044; ISS-049 #3255. |
+| **PRs** | **#3188 ISS-041 MERGED `c3a42ad85a`** (guard widened; issue #3090 closed). **#3187 ISS-044 MERGED `178fa6d08d`** (2026-11-26, all 36 checks green after an LFS-flake rerun; #3183 closed). Temp worktree `wt044` can be removed. |
+| **Intake engine** | ISS-046 #3210 accepted from intake-pipeline-r1 (2026-11-26): H2a/H4b/H1/H13 wiring for the opt-in Bicep intake engine. Starts after their Phase 0/1 PRs merge. Owner item: a constrained L2 grant on the platform ACR (AcrPull assignments). Our open points were sent to them. |
+| **Filed today** | ISS-044 #3183 (PR #3187), ISS-045 #3189 (stamps lack 17 grid configs / 2 layouts / 1 playbook hard-coded by dev id; after #3188). |
+| **Peer: ebilling-r1** | Owner approved: `Set-BffDecisionRecordReaderRole.ps1 -Verify` tolerates the 9 S29 platform-added privileges (their branch `e714592cb2`, not on master). When it merges (they will message): reword `SecureRecordSetupProcedure.cs:1541` and `SecureRecordSetupRejectionCodes.cs:314`. Until then never run that script's `-Apply` on ACME. |
+| **Temp worktrees** | `C:\code_files\wtcp2` (detached, used for runs), `C:\code_files\wt044` (PR #3187 branch), `C:\code_files\wt041` (merged; remove) — remove only with `scripts/worktree/Remove-WorktreeSafe.ps1` (`-Force` when only `.husky/_` differs). `wtd4c`, `wt3107` locked: owner deletes by hand. |
 
 ## 🔔 Owner questions open
 
-1. ACME migration (writer unit + S25 + now S26) through a NEW run, owner OK; first read ACME's DoNotRemoveRolesOnChangeBusinessUnit (task 267 K3).
-2. Open from before: `version-compat-matrix.json` stale v1 cell; #2443/#2532 go-live gates (prod workforce client, CIAM BFF app T240d, routing T240c, GitHub env vars, A9 on ACME, DNS); L56 AI content for ACME; demo accounts; dev BFF secrets rotation; ISS-026.
-
-## Follow-ups unblocked by ebilling #2689 (not started)
-
-- Done: task 269 Set-CustomerOwnerTeams writer-unit exclusion (PR #2780 → `3ab55ee877`). ebilling-r1 merged it with their EB-D-220 change (cdde3d69b4): Pester 81/81.
-
-## Master review 2026-11-15 (430 commits `9fef284de0`..`ce6c241964`)
-
-- No change to infrastructure/Bicep, `Provision-*`, the L2 control plane, Key Vault / ADR-028 A4, or Entra registrations.
-- **Gap → task 270 / ISS-029 / #2859 (done 2026-11-16, path A):** the #2799 invoice-family lock is not in SpaarkeMaster 1.3.1.0; uac-r2 packages it (planned 1.3.2.0) and H7b S27 verifies it. The message-access lock is in 1.3.1.0 and S28 verifies it; provisioning runs neither script.
-- New BFF settings, off by default: `RecordRepair:Pass:GoLive` / `MaxRowsPerTable` / `ProductPrincipalIds` (field-mapping 052b scheduled repair pass). Nothing needed on a stamp until turned on.
-- #2761 (uac-r2, `f23dfed281`): the identity-link job reconciles only rows whose `sprk_appservicename` is blank or this BFF's `WEBSITE_SITE_NAME` — keep H13 / Step 6a promoting that column; a REGISTRY-STALE row is now logged by the job.
-- spaarkeai-mcp-bff-api-r1 (NOT on master yet): `Mcp:Enabled` (default false), ADR-028 A10 connector client (dedicated, Spaarke-tenant, single-tenant, pre-authorized on the stamp BFF app; one per stamp if it needs a secret, secret never in KV/app settings), M.E.AI 10.11.0, `Deploy-BffApi.ps1` + `publish-bff-artifact.yml` build an embedded widget, and it bumps our `Sprk.Provisioning.ControlPlane.NightlyTests` Logging.Abstractions pin to 10.0.13. Stamp work when Copilot goes to customers: H3 connector registration + pre-auth, `Mcp:Enabled` per stamp, T261 unaffected (delegated OBO, no app role).
-- **H7c (#2429)**: `wip/h7c-customer-owner-teams` (`8ca1c13911`, unreviewed): merge master into it, review, resume (owner go). Covers both owner teams, Billing Rule Reader role, `EnableOwnershipAcrossBusinessUnits`, H12b owner bind + `sprk_aisearchindex` seeding (owner chose B).
-- Possible: S26-style check for ebilling 095a (`sprk_invoicesubmission.sprk_sourceemaildocument` lock) — would make that ordering rule mechanical.
+0. Full demo environment plan `notes/demo-environment-plan.md` (2026-11-26, W1–W9, ~12–17 d): six decisions in its §5. Decision 1 (user token for the loader) is security-sensitive.
+1. ISS-040 #3089: retire the dead "Communication" event-type entry or add the row on dev.
+2. #3173: remove the retired Copilot agent's Bicep param + registry column, or keep dormant.
+3. ISS-038 #3018 decisions (`notes/iss038-upgrade-mode-design.md`: approve, Cosmos failover, CI hot path).
+4. ACME BFF upgrade blocked on A9 home sign-in; guest Console sign-in; stamp plan sizing (S1 saturates after every swap).
+5. From before: `version-compat-matrix.json` stale v1 cell; #2443/#2532 go-live gates; L56 AI content for ACME; demo accounts; dev BFF secrets rotation; ISS-026; D3, D5, D8.
 
 ## Ordering rules (live)
 
 - No stamp BFF with ebilling 092+ before SpaarkeMaster 1.3.0.0 is installed there AND 091 eBilling storage + `Finance:FileStore` settings are live (#2232).
-- No BFF with ebilling 095a on any stamp before `sprk_invoicesubmission.sprk_sourceemaildocument` is field-secured (ships in SpaarkeMaster 1.3.1.0 or via ebilling's script).
-- No stamp gets a master BFF containing ebilling 116 / #2724 (on master since 2026-11-12 05:25Z) before SpaarkeMaster 1.3.1.0 is installed there: 1.3.1.0 adds `sprk_procedureversion.sprk_notconvertedlist`, which #2724 reads; without it the rule-set and procedure-version routes fail (ebilling-r1, 2026-11-12).
-- SpaarkeMaster 1.3.1.0 (NOT 1.3.0.1; ebilling-r1 2026-11-12): carries 166 (what S26 checks), 095a/095c-1, DEF-061, DEF-059 Decision Record Reader role, uac-r2 193 `sprk_pairedsystemuser`, `sprk_notconvertedlist`. PUBLISHED 2026-11-13 03:22Z (owner go in ebilling-r1's session): run 43358397122 from master `d8b53ec0c3`; `dataverse-solutions-latest.json` = 1.3.1.0 (managed sha256 `4f7cda4c…32e6d4`), versioned manifest `dataverse-solutions-2026.11.13-318-1.json`; expectations `spaarkemaster-1.3.1.0.json`. Also carries field-mapping #2733 (secured message-access columns + BFF profile grants) and the #2725 profile-id fix. The #2724 gate is per stamp: 1.3.1.0 must be INSTALLED there (H6 on a new run), not just published. An environment that already has `sprk_invoicesubmission` rows runs `Deploy-EbillingSubmissionTrackingScopeSchema.ps1` steps 1–8 right after import; a new stamp needs nothing. ebilling will send the version + run when published.
+- No BFF with ebilling 095a on any stamp before `sprk_invoicesubmission.sprk_sourceemaildocument` is field-secured.
+- No stamp gets a master BFF containing ebilling 116 / #2724 before SpaarkeMaster 1.3.1.0 is INSTALLED there (ACME now has 1.3.3.0).
 - ACME BFF upgrade gated on A9 home sign-in; any BFF from master needs `Set-ExternalAccessContactSecuritySchema.ps1 -Apply` + `-Verify` first.
-- **No L2 Worker deploy with H7b procedure version 10 (task 270, S27) before SpaarkeMaster 1.3.2.0 (#2859; carries the #2799 lock; merged `57431c8e6a`, not yet published) is published** — otherwise every new run, and every re-run of an existing stamp (the version salts H7b's key), stops at H7b (Resumable). Fails closed. A stamp then needs a NEW run that imports the release at H6.
 - Never remove System Administrator from the BFF identities.
+- Before ANY stamp's next SpaarkeMaster MANAGED UPGRADE: run `scripts/ebilling/Remove-EbillingRateCardCoreLookups.ps1` in report mode (done for ACME before 1.3.3.0: READY).
+- Upgrade runs send `upgradeOfProvisionedOn` = the row's current `sprk_provisionedon` (now 2026-11-25T23:51:44Z for ACME) and pin `buildId` when the BFF must not change.
 
 ## 📋 Remaining (detail in the archive file)
 
-- Decision Record Reader role (ebilling DEF-059): H10 `AdditionalSecurityRoleNames` + strip + role-expectations; blocked on `task/ebilling-def059` reaching master; needs a task (owner go).
+- H7c (#2429) `wip/h7c-customer-owner-teams` (`8ca1c13911`, unreviewed): merge master, review, resume (owner go).
 - field-mapping 054 (Direct unit): reserved-list + reader-profile membership when it ships.
-- #2232 eBilling storage per stamp; #2584; #2594; PR #2536 review; T186 close-out; ACME `AiSearch__AllowedIndexes__N` live change (owner OK); builds D36, D37, T240c, T240d, A9 H3, 203d, wrap-up 090.
-- Task 266 K2 to confirm on next live H7b run.
+- #2232 eBilling storage per stamp; #2584; #2594; PR #2536 review (skill restructure); T186 close-out; ACME `AiSearch__AllowedIndexes__N` (owner OK); builds D36, D37, T240c, T240d, A9 H3, 203d, wrap-up 090.
+- spaarkeai-mcp-bff-api-r1 stamp work when Copilot goes to customers: H3 connector registration + pre-auth, `Mcp:Enabled` per stamp.
 
 ## 🐞 Open defects
 
-#1543 · #1484 · #1485 · #1487 · #1499 · #1500 · #1523 · #1561–#1564 · #1570 · #1590 · #1803 · #1811 · #1504 · #1432 · #1376 · #1377 · #2584 · #2594.
+Checked 2026-11-24, plus today: #1543 · #1484 · #1485 · #1487 · #1499 · #1500 · #1523 · #1561 · #1562 · #1564 · #1570 · #1590 · #1803 · #1811 · #1504 · #1432 · #1376 · #1377 · #2584 · #2594 · #2725 · #3018 (ISS-038) · #3089 (ISS-040) · #3105 (ISS-042) · #3183 (ISS-044) · #3189 (ISS-045) · #3173. ISS-032 #2942, ISS-041 #3090, ISS-043 #3109 closed.

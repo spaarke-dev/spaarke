@@ -442,7 +442,15 @@ public class ADR010_DITests
         //   IEventsCapability -> EventsCapability (task 006). ⚠️ WEAK: one capability for two hosts (REST EventEndpoints, the four MCP
         //     task tools), named in the MCP ledger and EventsCapabilityCoreCallerGuardTests, but no test doubles it today. Grandfathered,
         //     not endorsed. Falsifiable: decided at r2 wrap-up (task 090, #3320) — register the concrete and lower by 1, or add the double.
-        const int knownOneToOneCeiling = 174;
+        // ───────── Ceiling unchanged at 172, 2026-11-29 (spaarkeai-mcp-bff-api-r1 ISS-010 #3184; entry added, no new interface) ─────────
+        // ICallerClientView -> DecisionAccessWindowCallerClient (ISS-010 part C, #3272). It entered within existing headroom, so it had no
+        // entry until now. It is not a DI seam (nothing registers or resolves it): it lets CallerMetadataReadMemo.For, in Infrastructure,
+        // see the client a decorator wraps without naming the Signals type that implements it (the layer would otherwise reach up into
+        // Services/Signals). Falsifiable: if the memo's gate names the concrete view instead, delete the interface and lower by 1.
+        // ───────── Ceiling 174 → 175, 2026-11-29 (spaarkeai-mcp-bff-api-r2 merge of master 37f1c49c71) ─────────
+        // Master is at 172 (the ICallerClientView entry above); this branch adds its three listed interfaces (IAnalysisStartAi,
+        // IPlaybookRunAi, IEventsCapability), so 172 + 3 = 175.
+        const int knownOneToOneCeiling = 175;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,
