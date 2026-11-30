@@ -30,6 +30,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - MUST declare profile positions in the Action's input schema; undeclared inputs are dropped (ADR-043). MUST apply the profile's model tier explicitly (#1934) (FR-02).
 - MUST log request header **names** only. `Authorization`, cookies and tokens are never logged or committed (FR-03, NFR-05).
 - MUST send an R4 inventory row to COPILOT-PLATFORM-COORDINATION (Issue #3006) before **any** tenant upload. Install for the owner and the test user only (R7) (FR-01, NFR-01).
+- MUST run `python scripts/quality/check-copilot-packages.py --package <folder-or-zip>` on every new package before sending its R4 row (owner approved registration rules R1–R8 for the dev tenant, 2026-11-30; the guard runs in CI once coordination's PR merges; until then read it from that branch). Use `python`/`py`, never `python3`.
 - MUST NOT put `answer-key/` or the real NDAs (Corteva, RPX/Helios) anywhere an agent can read. Reuse the accelerator's `FORBIDDEN_IN_PACKAGE` list. All content is synthetic or public (NFR-02).
 - Patent test content is labelled `status: test`, drawn from **published** patents, with the publication number recorded (FR-09).
 - Thresholds: G1 ≥95% adherence on both surfaces, 0 ratchet escapes, 0 bleed; G5 ≥95% routing, 0 functions on controls. Pilots of 10; a variant below 90% stops (FR-04, FR-06).
