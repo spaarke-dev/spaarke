@@ -1,16 +1,16 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-30 (task 080 done; standards edits applied)
+> **Last Updated**: 2026-11-30 (closing fixes D-15/D-24/D-27/D-28/D-32 in PRs; housekeeping done)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active** | None. Task 058 (P4 deploy + E2E) is done: #3395 merged (`ddb69061fb`). D-49 #3370 and D-50 #3371 are fixed: #3397 merged (`8f73e70678`), deployed to dev, and checked there at 375px. |
-| **Branch** | `work/spaarke-SPA-external-access-platform-r4-task-080`, cut from `-notes-1130` (#3407, still open) on 2026-11-30. |
-| **Task 080** | Done 2026-11-30. The owner chose "Approve all three". (a) icon map row in `docs/standards/MODAL-DESIGN-SYSTEM.md` §9; (b) child-dialog paragraph in §5; (c) no-Xrm bullet in `.claude/patterns/ui/record-modal-selection.md` Key Rules. Record: `notes/task-080-standards-proposals.md`, `notes/task-080-notes.md`. |
-| **Next action** | Task 090 (wrap-up, including `/test-diet`), through task-execute, after the owner's go. 016 stays wip. |
+| **Active** | R4 closing fixes (owner chose "Recommended set", 2026-11-30). Two PRs: (1) `work/spaarke-SPA-external-access-platform-r4-closing-fixes` = D-15, D-24 (+ paging stop, review F1), D-28 (+ review F2), D-32, guide §7.8, notes; (2) `fix/r4-d27-documents-candelete` = D-27 BFF `canDelete` + SPA (+ review F4), needs uac-r2 UAC review and a dev BFF deploy BEFORE the SPA deploy. One adversarial review done; F1, F2, F4 fixed. |
+| **Housekeeping (done 2026-11-30)** | Closed delivered #2508 #2490 #2489 #2466 #2453 #2452 #2446 #2447 #2192 #1828; D-21 #2892 closed; D-10 #2717 closed (superseded by #2800); R4 label added to #2800 #2810 #2823; D-43/D-44/D-47 handed off to uac-r2 (accepted, labels swapped). Filed D-51 #3426 (provisioning seed, proposed owner provisioning project) and D-52 #3433 (per-row Delete). #2445 waits for the 016 retest. |
+| **Task 080** | Done 2026-11-30 (#3411 merged). |
+| **Next action** | Merge both PRs on the owner's go; send uac-r2 the D-27 diff; BFF deploy via uac-r2 (owner names the SHA), then SPA deploy from tag. Owner retest 016 items 3–7. Then task 090. |
 
 ## Task 058 result
 - Pass on dev: FR-24 partner and ungranted workforce; FR-30 (D-47 #3315 confirmed live, owner uac-r2); FR-31 (0 acme faults in 13+ h); FR-32 layout and real record sections at 375px.

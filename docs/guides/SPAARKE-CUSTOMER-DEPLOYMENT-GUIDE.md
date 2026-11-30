@@ -1914,6 +1914,14 @@ pwsh scripts/Apply-WorklistGridConfiguration.ps1 -DataverseUrl https://<env>.crm
 pwsh scripts/Apply-WorklistGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -Verify -RequireRow
 ```
 
+**External record Documents grid configuration (external access R4, D-28 #2963).** The Documents section of every record in the external SPA reads its grid from `sprk_gridconfiguration` `286be8b4-f96f-4d5a-b1d5-82fd83ca9693` (`config/external-record-documents.gridconfiguration.json`). Without that row the section shows a load error and no Upload. A **release** applies and verifies it in Phase 2b, right after the worklist row and with the same rules: it runs only after the worklist step succeeds, a failure blocks Phase 3 for that environment, and `-SkipPhase OntologyConfig` skips both rows. **Provisioning does not seed it yet:** H12b seeds only the worklist row, so a stamp provisioned through L2 alone has no Documents row until a release runs against it, or until you run the script by hand (tracked as D-51 for the provisioning project):
+
+```powershell
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -WhatIf
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -Verify -RequireRow
+```
+
 Known gap: the Do-lane and know-promotion policies (`scripts/Apply-DoLanePolicies.ps1`) still reach a customer environment only by hand; no release phase applies them.
 
 ### 7.9 Phase 9 — Post-Deploy Integrations (H14)
@@ -3227,6 +3235,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-11-16 | §5 H7b row and §7.11: S27's remedy and the L2 Worker release-ordering rule name SpaarkeMaster **1.3.2.0** (#2859, uac-r2 PR #2865), the release that carries the #2799 lock. |
 | 2026-11-23 | §7.4 and §7.11 S28: H7b procedure 11 also checks the three private-context references (field-mapping 056b) where they exist, as it does the direct recipient; `Set-ThreadFlagFieldSecurity.ps1` secures eight columns. A Worker with procedure 11 re-runs H7b on every existing stamp once (verify only). | `customer-provisioning-orchestration-r1` (master test failure after 056b) |
 | 2026-11-30 | §5 H12b row, §7.8 "Worklist grid configuration" and §7.10: H12b's `worklist` scope creates the ontology worklist row on a new stamp (lint, create or update, read-back), and H13 checks it is IN SYNC (`h13-worklist-configuration`); a release (Phase 2b) still owns the upgrade from the old row. | `customer-provisioning-orchestration-r1` ISS-050 (#3379) |
+| 2026-11-30 | §7.8 "External record Documents grid configuration": a release applies and verifies the external record Documents grid row in Phase 2b after the worklist row (external access R4, D-28 #2963); provisioning does not seed it yet (D-51). |
 
 ---
 
