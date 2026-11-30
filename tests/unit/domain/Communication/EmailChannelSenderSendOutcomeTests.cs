@@ -90,7 +90,7 @@ public class EmailChannelSenderSendOutcomeTests
         var factory = new Mock<IGraphClientFactory>();
         factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("no token"));
-        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
 
         var act = () => sender.SendAsync(Request(userMode: true));
 
@@ -121,7 +121,7 @@ public class EmailChannelSenderSendOutcomeTests
             factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(client);
         else
             factory.Setup(f => f.ForApp()).Returns(client);
-        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
     }
 
     private static ChannelSendRequest Request(bool userMode) => new()

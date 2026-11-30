@@ -139,6 +139,36 @@ public class EmailChannelSenderInternetMessageIdCaptureTests
         logger.Entries.Single(e => e.Level == LogLevel.Warning).Message.Should().Contain("capture failed");
     }
 
+    // Fix round 1 (F1): the caller can give up (a request abort, a linked timeout) while the sender waits for Sent Items. The email
+    // has gone out, so the send result is still returned: the capture ends with no id and does not throw.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task WhenTheCallerCancelsDuringTheWait_TheSendResultIsReturned_WithNoId_AndNothingThrows(bool userMode, bool reply)
+    {
+        var clock = new PacedClock();
+        var logger = new CapturingLogger();
+        var transport = new Transport(clock) { MissesBeforeFound = int.MaxValue };
+        using var caller = new CancellationTokenSource();
+
+        var send = Sender(transport, clock, userMode, logger).SendAsync(Request(userMode, reply), caller.Token);
+        for (var spins = 0; clock.Waits.Count == 0; spins++)
+        {
+            spins.Should().BeLessThan(5_000_000, "the sender reaches its first wait");
+            await Task.Yield();
+        }
+
+        caller.Cancel(); // the sender is waiting for the message to land
+        var result = await send;
+
+        result.ProviderMessageId.Should().BeNull();
+        result.FromAddress.Should().Be(Mailbox);
+        transport.Lookups.Should().ContainSingle("the cancelled wait ends the capture: no further lookup");
+        transport.SendRequests.Should().Be(1, "the cancellation never sends again");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

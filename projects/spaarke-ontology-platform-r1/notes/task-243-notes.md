@@ -35,3 +35,18 @@ The 3 s limit of the task's escalation rule holds (2.5 s of waiting, 3 s budget)
 ## Tests
 
 `tests/unit/domain/Communication/EmailChannelSenderInternetMessageIdCaptureTests.cs` (28 cases). The sender takes an optional `TimeProvider` (DI supplies `TimeProvider.System`, already registered by the Communication module; no new registration). The tests' clock advances only when the sender waits, so the retry schedule is asserted as data and nothing sleeps.
+
+## Fix round 1
+
+- F2: tests that build the real `EmailChannelSender` over a Graph fake whose Sent Items read finds nothing now pass `InstantTimeProvider` (a clock whose timers fire at once): `CommunicationChannelTestFactory`, `ServerSendMarkerTests`, `EmailChannelSenderSendOutcomeTests`. Before: 279 tests of the `Communication` filter took 2 s or more, 182 of them 2.4 to 3.3 s on the retry's real wait (`CommunicationServiceTests` 22 tests, 25.9 s total; `AssociationMappingTests` 42, 109.2 s; `CommunicationIntegrationTests` 24, 22.4 s; `DataverseRecordCreationTests` 78, 201.2 s). After: the same classes take 1.9 s, 2.0 s, 1.3 s and 4.8 s, and no test is left in the 2.4 to 3.3 s band.
+- F1: once the channel sender returns success, `CommunicationService` writes the send count, the `sprk_communication` record and the Internet-Message-Id stamp on `CancellationToken.None` (shared-mailbox and user paths), so a caller that cancels during the capture's wait cannot leave a delivered email with no row.
+- The 2.5 s cap is PER EMAIL: a bulk send of 50 emails with Sent Items lagging on each waits up to 50 x 2.5 s.
+
+## Finding 3 (same-subject sends), tagging each send: NOT built, stopped
+
+Owner direction was to tag each send with one single-value extended property and match on it. Microsoft Learn (checked 2026-11-30):
+
+- Reading/filtering: https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get documents `GET /me/mailFolders/{id}/messages?$filter=singleValueExtendedProperties/Any(ep: ep/id eq '{id}' and ep/value eq '{value}')` (string type: eq, ne, contains, startswith) with Mail.Read. Every example uses it alone; combining it with `sentDateTime`/`subject` or with `$orderby` is not documented.
+- Setting: https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-post-singlevalueextendedproperties documents creating the property on a NEW message with `POST /me/messages` (a draft) and on an existing one with `PATCH`, and lists the permission as **Mail.ReadWrite** (delegated and application), not Mail.Send. The sendMail page (https://learn.microsoft.com/en-us/graph/api/user-sendmail) lists Mail.Send only and says nothing about extended properties in its `message`.
+
+So: carrying the property in the `sendMail` payload is not documented, and the documented permission to create it is Mail.ReadWrite. The documented route is a draft created with the property and then sent (`POST /messages` then `POST /messages/{id}/send`), which changes the send itself (task 191's classification of a sendMail failure, who creates what in the mailbox). Stopped and reported to the coordinator per the escalation rule.

@@ -2731,12 +2731,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 cancellationToken);
 
+            // Task 243 fix round 1: the email has gone out, so its send count, its record and its Internet-Message-Id stamp are
+            // written whatever the caller does now. The sender's Sent Items capture can wait a few seconds, long enough for a request
+            // abort or a caller's linked timeout to land; a cancelled token would make the record create throw ("non-fatal") and
+            // leave a delivered email with no row. Same rule as the post-send tail below (tailCt) and TryEnqueuePostSendAsync.
+            var afterSendCt = CancellationToken.None;
+
             // Step 4b: Increment daily send count (best-effort — don't fail the send)
             if (senderAccount is not null)
             {
                 try
                 {
-                    await _accountService.IncrementSendCountAsync(senderAccount.Id, cancellationToken);
+                    await _accountService.IncrementSendCountAsync(senderAccount.Id, afterSendCt);
                 }
                 catch (Exception incEx)
                 {
@@ -2751,7 +2757,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, cancellationToken);
+                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
             }
             catch (Exception dvEx)
             {
@@ -2766,7 +2772,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
                 await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, cancellationToken);
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
@@ -3133,11 +3139,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 ct);
 
+            // Task 243 fix round 1: the email has gone out, so its record and its Internet-Message-Id stamp are written whatever the
+            // caller does now (see the shared-mailbox path above).
+            var afterSendCt = CancellationToken.None;
+
             // Step 5: Create Dataverse communication record (best-effort)
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, ct);
+                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
             }
             catch (Exception dvEx)
             {
@@ -3152,7 +3162,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
                 await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, ct);
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
