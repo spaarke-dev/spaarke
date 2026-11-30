@@ -317,6 +317,15 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [x] **Close while processing:** Processing, the caption "You can close this now…" and **Close**; Close shuts the wizard at once (Claude, Console).
 - [x] **The notification:** "Invoice INV-2025-79967 accepted" in the bell 32 s after submit (Claude). Not checked: where its "Open invoice" link goes.
 - [x] **From the Console too:** the Console has the bell and the notification arrived (Claude).
-- [ ] **From the record form:** the same from a matter's Create Invoice (the form launch page, live since 17:17Z). Not tested by Claude.
+- [ ] **From the record form:** the same from a matter's Create Invoice (the form launch page, live since 17:17Z). Owner 2026-11-30: submit works from the form; the Close-while-processing caption and button not yet confirmed there.
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
+
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ON THE BRANCH, not yet on dev
+
+Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (owner go there). The Console's Invoice Review modal shows this page, so it changes there too.
+
+- [ ] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice.
+- [ ] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there.
+- [ ] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered.
+- [ ] **Scrollbars:** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Hidden scrollbars are not used: the scrolling-lists rule (ADR-051) asks for this thin one; say if you want them hidden and I will raise the rule change.

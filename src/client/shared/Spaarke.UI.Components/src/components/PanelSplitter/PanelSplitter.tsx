@@ -32,8 +32,15 @@ export interface PanelSplitterProps {
   onDoubleClick: () => void;
   /** Whether the splitter is actively being dragged */
   isDragging: boolean;
-  /** Current split ratio (0-1) for ARIA aria-valuenow (left panel proportion) */
+  /** Current split ratio (0-1) for ARIA aria-valuenow (left, or top, panel proportion) */
   currentRatio: number;
+  /**
+   * Which way the divider runs. `'vertical'` (default) sits between side-by-side panels and drags left / right;
+   * `'horizontal'` sits between stacked panels and drags up / down (the caller's handlers decide the keys).
+   */
+  orientation?: 'vertical' | 'horizontal';
+  /** Accessible name (default "Resize panels"). */
+  ariaLabel?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +70,12 @@ const useStyles = makeStyles({
       outlineOffset: '-2px',
     },
   },
+  // Stacked panels: a full-width 4px bar dragged up / down.
+  horizontal: {
+    width: 'auto',
+    height: '4px',
+    cursor: 'row-resize',
+  },
   splitterDragging: {
     backgroundColor: tokens.colorBrandBackgroundPressed,
   },
@@ -76,6 +89,9 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: '3px',
     pointerEvents: 'none',
+  },
+  gripRow: {
+    flexDirection: 'row',
   },
   gripDot: {
     width: '3px',
@@ -95,28 +111,35 @@ export function PanelSplitter({
   onDoubleClick,
   isDragging,
   currentRatio,
+  orientation = 'vertical',
+  ariaLabel = 'Resize panels',
 }: PanelSplitterProps): React.JSX.Element {
   const styles = useStyles();
+  const isHorizontal = orientation === 'horizontal';
 
   // Convert ratio (0-1) to integer percentage for ARIA
   const valueNow = Math.round(currentRatio * 100);
 
   return (
     <div
-      className={mergeClasses(styles.splitter, isDragging && styles.splitterDragging)}
+      className={mergeClasses(
+        styles.splitter,
+        isHorizontal && styles.horizontal,
+        isDragging && styles.splitterDragging
+      )}
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-valuenow={valueNow}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label="Resize panels"
+      aria-label={ariaLabel}
       tabIndex={0}
       onMouseDown={onMouseDown}
       onKeyDown={onKeyDown}
       onDoubleClick={onDoubleClick}
     >
       {/* Visual grip indicator — three dots */}
-      <div className={styles.grip}>
+      <div className={mergeClasses(styles.grip, isHorizontal && styles.gripRow)}>
         <div className={styles.gripDot} />
         <div className={styles.gripDot} />
         <div className={styles.gripDot} />

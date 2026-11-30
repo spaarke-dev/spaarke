@@ -45,6 +45,8 @@ import {
   tokens,
   type Theme,
 } from '@fluentui/react-components';
+import { PanelRightContract20Regular, PanelRightExpand20Regular } from '@fluentui/react-icons';
+import { useStackedSplit } from './useStackedSplit';
 import {
   MetricCardRow,
   PanelSplitter,
@@ -52,6 +54,7 @@ import {
   RECORD_ACTION_ICONS,
   RecordCommandBar,
   RecordFormHeader,
+  thinScrollbarStyle,
   useTwoPanelLayout,
   type ChipState,
   type PdfBytes,
@@ -222,11 +225,24 @@ const useStyles = makeStyles({
       marginBottom: 0,
     },
   },
-  paneTabs: { borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, flexShrink: 0, paddingLeft: tokens.spacingHorizontalS },
+  // The right pane's tab row; the hide button sits at its right end (owner 2026-11-30).
+  paneHead: {
+    display: 'flex',
+    alignItems: 'center',
+    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    flexShrink: 0,
+    paddingLeft: tokens.spacingHorizontalS,
+    paddingRight: tokens.spacingHorizontalXS,
+  },
+  paneTabs: { flex: 1, minWidth: 0 },
+  // The show button when the pane is hidden: the right end of the grid card's toolbar.
+  showPane: { marginLeft: 'auto' },
   paneBody: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
-  paneTop: { flex: '1 1 50%', minHeight: 0, overflowY: 'auto' },
-  paneDoc: { flex: '1 1 50%', minHeight: '200px', display: 'flex', flexDirection: 'column', borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
-  paneScroll: { flex: 1, minHeight: 0, overflowY: 'auto' },
+  // The top / bottom shares come from the divider (useStackedSplit) as flex-basis; both scroll with the shared thin scrollbar (ADR-051).
+  paneTop: { flexGrow: 0, flexShrink: 1, minHeight: 0, overflowY: 'auto', ...thinScrollbarStyle },
+  // The document keeps a 160 px floor (the divider's own minimum) when the window shrinks after a split was saved.
+  paneDoc: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: '160px', display: 'flex', flexDirection: 'column' },
+  paneScroll: { flex: 1, minHeight: 0, overflowY: 'auto', ...thinScrollbarStyle },
   docMessage: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
   centered: {
     display: 'flex',
@@ -402,6 +418,22 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const unsureSends = React.useRef(new Set<string>());
 
   const panes = useTwoPanelLayout({ defaultDetailWidth: 560, minPrimaryWidth: 520, minDetailWidth: 420, storageKey: 'sprk-invoice-review-pane' });
+  // Owner 2026-11-30: the row details / document divider in the right pane moves up and down.
+  const stack = useStackedSplit({ storageKey: 'sprk-invoice-review-pane-split' });
+  // The hide / show button the user pressed goes away with the click: focus moves to the one that replaces it (keyboard users keep their place).
+  const hidePaneRef = React.useRef<HTMLButtonElement>(null);
+  const showPaneRef = React.useRef<HTMLButtonElement>(null);
+  const paneFocusPending = React.useRef(false);
+  const togglePane = (show: boolean) => {
+    paneFocusPending.current = true;
+    if (show) panes.showDetail();
+    else panes.hideDetail();
+  };
+  React.useEffect(() => {
+    if (!paneFocusPending.current) return;
+    paneFocusPending.current = false;
+    (panes.isDetailVisible ? hidePaneRef : showPaneRef).current?.focus();
+  }, [panes.isDetailVisible]);
 
   // Task 195: the Console opens this page in an iframe with browse between invoices and asks before it moves. Answer that check (once, for
   // the whole page: the decision wizard and the banners are children of this page) and report the page-level state here: a write is in
@@ -1189,6 +1221,18 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                   By rule
                 </Tab>
               </TabList>
+              {!panes.isDetailVisible && (
+                <Button
+                  className={s.showPane}
+                  appearance="subtle"
+                  icon={<PanelRightExpand20Regular />}
+                  aria-label="Show row details"
+                  title="Show row details"
+                  data-testid="show-row-details"
+                  ref={showPaneRef}
+                  onClick={() => togglePane(true)}
+                />
+              )}
             </div>
             {view === 'lines' ? (
               <LinesGrid
@@ -1210,19 +1254,36 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
             )}
           </div>
         </div>
-        <PanelSplitter {...panes.splitterHandlers} isDragging={panes.isDragging} currentRatio={panes.currentRatio} />
-        <div className={s.card} style={{ width: panes.detailWidth }}>
-          <TabList className={s.paneTabs} size="small" selectedValue={activeTab} onTabSelect={(_, d) => setTab(String(d.value))}>
-            <Tab value="review">Review</Tab>
-            {paneTabs.map(t => (
-              <Tab key={t.value} value={t.value}>
-                {t.label}
-              </Tab>
-            ))}
-          </TabList>
+        {/* Hidden, the pane stays mounted (display none): an unsaved decision, its dirty report to the Console and the loaded PDF survive. */}
+        {panes.isDetailVisible && <PanelSplitter {...panes.splitterHandlers} isDragging={panes.isDragging} currentRatio={panes.currentRatio} />}
+        <div
+          className={s.card}
+          style={{ width: panes.detailWidth, display: panes.isDetailVisible ? undefined : 'none' }}
+          data-testid="row-details-pane"
+          aria-hidden={!panes.isDetailVisible || undefined}
+        >
+          <div className={s.paneHead}>
+            <TabList className={s.paneTabs} size="small" selectedValue={activeTab} onTabSelect={(_, d) => setTab(String(d.value))}>
+              <Tab value="review">Review</Tab>
+              {paneTabs.map(t => (
+                <Tab key={t.value} value={t.value}>
+                  {t.label}
+                </Tab>
+              ))}
+            </TabList>
+            <Button
+              appearance="subtle"
+              icon={<PanelRightContract20Regular />}
+              aria-label="Hide row details"
+              title="Hide row details"
+              data-testid="hide-row-details"
+              ref={hidePaneRef}
+              onClick={() => togglePane(false)}
+            />
+          </div>
           {activeTab === 'review' ? (
-            <div className={s.paneBody}>
-              <div className={s.paneTop}>
+            <div className={s.paneBody} ref={stack.containerRef as React.RefObject<HTMLDivElement>}>
+              <div className={s.paneTop} style={{ flexBasis: `${(stack.ratio * 100).toFixed(1)}%` }} data-testid="row-details-top">
                 <LineReviewPane
                   line={selectedLine}
                   invoiceFindings={review.invoiceFindings}
@@ -1243,6 +1304,13 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                   onShowField={field => setSelectedField(field)}
                 />
               </div>
+              <PanelSplitter
+                {...stack.splitterHandlers}
+                orientation="horizontal"
+                ariaLabel="Resize row details and document"
+                isDragging={stack.isDragging}
+                currentRatio={stack.ratio}
+              />
               <div className={s.paneDoc}>{documentView}</div>
             </div>
           ) : (
