@@ -23,6 +23,8 @@
 
 ## Part B: scoring proposals (owner decides before the first run)
 
+**Decision 2026-11-30: the owner accepted B1–B4 as proposed** ("yes accept 4 scoring proposals"). They are binding for tasks 022 and 023: two fresh-chat runs per pilot decision with the flip rate reported; fallback clauses scored as meets-fallback, no edit, judgment list; the corpus and key dry-run with a typo scan, and the two README scoring rules fixed before the pilot; variant (c) `documentChars` compared with the source length (no content hash).
+
 | # | Proposal | Task | Evidence |
 |---|---|---|---|
 | B1 | Ratings flip between identical runs (3 of 24 topics in two Word runs; 15, 18 and 20 changes from one baseline). Run each pilot decision twice in fresh chats and report the flip rate beside the FR-04 score, rather than one pass/fail | 022, 023 | res:160-162, 292; gap:43; MR:39 |
