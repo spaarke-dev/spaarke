@@ -1077,10 +1077,13 @@ public class EmailAttachmentAddPlanner
     /// otherwise it is <c>sprk_documentname</c> (empty → <c>sprk_filename</c>), as before this task. Every row written before it
     /// answers as it did: both names equal, or (the pane's save-one row, task 143) the own name as the document name and a
     /// hash-suffixed stored name. <see langword="null"/> when the row has neither.
+    /// <para>Review F1-b (since task 145): an own name longer than the 200-character document name column is written truncated
+    /// to sprk_documentname and whole to sprk_filename; a document name that is exactly the first 200 characters of a longer
+    /// file name is keyed on the file name too, so two such documents count under the attachment's own name.</para>
     /// </summary>
     internal static string? AttachmentNameOf(DocumentEntity child)
     {
-        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName))
+        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName) || IsTruncatedFileName(child.Name, child.FileName))
         {
             return child.FileName;
         }
@@ -1089,6 +1092,17 @@ public class EmailAttachmentAddPlanner
             : !string.IsNullOrEmpty(child.FileName) ? child.FileName
             : null;
     }
+
+    /// <summary>The length the attachment writers truncate <c>sprk_documentname</c> to (their <c>TruncateTo(name, 200)</c>).</summary>
+    private const int DocumentNameColumnLength = 200;
+
+    /// <summary>Whether <paramref name="documentName"/> is exactly the first <see cref="DocumentNameColumnLength"/> characters of a
+    /// longer <paramref name="fileName"/> — the shape a writer leaves for an own name past the column (review F1-b).</summary>
+    private static bool IsTruncatedFileName(string? documentName, string? fileName) =>
+        documentName is { Length: DocumentNameColumnLength }
+        && fileName is not null
+        && fileName.Length > DocumentNameColumnLength
+        && fileName.StartsWith(documentName, StringComparison.Ordinal);
 
     /// <summary>
     /// Task 141 review: whether the <c>.eml</c> row <paramref name="emlRow"/> stores the email <paramref name="requestEmail"/>

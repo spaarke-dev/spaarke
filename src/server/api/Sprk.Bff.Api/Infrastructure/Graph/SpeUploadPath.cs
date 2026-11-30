@@ -116,13 +116,25 @@ public static class SpeUploadPath
         var extension = Path.GetExtension(safeName);
         for (var n = 2; ; n++)
         {
-            var candidate = $"{stem} ({n}){extension}";
+            var candidate = RepeatCandidate(stem, n, extension);
             if (used.Add(candidate))
             {
                 return candidate;
             }
         }
     }
+
+    /// <summary>
+    /// <c>"{stem} ({n}){extension}"</c>, or <c>"({n}){extension}"</c> for an empty stem (a name that is only an extension, such as
+    /// <c>.pdf</c>). Review K1 (task 146): a leading space is trimmed by <see cref="SanitizeFileName"/>, which every upload applies
+    /// again, so <c>" (2).pdf"</c> would be stored as <c>"(2).pdf"</c> — another attachment's name. Every candidate is therefore
+    /// unchanged by the sanitizer: <paramref name="stem"/> and <paramref name="extension"/> come from a sanitized name.
+    /// </summary>
+    private static string RepeatCandidate(string stem, int n, string extension) =>
+        stem.Length == 0 ? $"({n}){extension}" : $"{stem} ({n}){extension}";
+
+    /// <summary>The text before the number in <see cref="RepeatCandidate"/>'s shape for <paramref name="stem"/>.</summary>
+    private static string RepeatPrefix(string stem) => stem.Length == 0 ? "(" : stem + " (";
 
     /// <summary>
     /// The name the DOCUMENT of an attachment carries (<c>sprk_documentname</c>): the attachment's own name, unsanitized and
@@ -141,7 +153,10 @@ public static class SpeUploadPath
     /// <param name="ownName">The attachment's own name, as the email has it.</param>
     /// <param name="storedName">The name <see cref="UniqueFileName"/> returned for it (without the owner-id prefix).</param>
     /// <param name="ownNameRepeats">Whether another attachment of the same email has the same own name (case-insensitive).</param>
-    public static string AttachmentDocumentName(string ownName, string storedName, bool ownNameRepeats)
+    /// <param name="maxLength">The length the caller truncates the document name to (<c>0</c> = none). A suffixed name longer
+    /// than that is NOT returned: truncating it would cut the suffix and leave a name no saved-name match recognises, so the
+    /// own name (the pre-task-146 name) is returned instead and the caller truncates it as before.</param>
+    public static string AttachmentDocumentName(string ownName, string storedName, bool ownNameRepeats, int maxLength = 0)
     {
         ArgumentNullException.ThrowIfNull(ownName);
         if (!ownNameRepeats || storedName is null)
@@ -150,7 +165,13 @@ public static class SpeUploadPath
         }
 
         var n = RepeatNumberOf(SanitizeFileName(ownName), storedName);
-        return n >= 2 ? WithRepeatSuffix(ownName, n) : ownName;
+        if (n < 2)
+        {
+            return ownName;
+        }
+
+        var suffixed = WithRepeatSuffix(ownName, n);
+        return maxLength > 0 && suffixed.Length > maxLength ? ownName : suffixed;
     }
 
     /// <summary>
@@ -166,7 +187,7 @@ public static class SpeUploadPath
         }
 
         var (stem, extension) = SplitExtension(fileName);
-        var prefix = stem + " (";
+        var prefix = RepeatPrefix(stem);
         var suffix = ")" + extension;
         if (documentName.Length <= prefix.Length + suffix.Length
             || !documentName.StartsWith(prefix, StringComparison.Ordinal)
@@ -187,7 +208,7 @@ public static class SpeUploadPath
             return 0;
         }
 
-        var prefix = Path.GetFileNameWithoutExtension(safeName) + " (";
+        var prefix = RepeatPrefix(Path.GetFileNameWithoutExtension(safeName));
         var suffix = ")" + Path.GetExtension(safeName);
         if (storedName.Length <= prefix.Length + suffix.Length
             || !storedName.StartsWith(prefix, StringComparison.Ordinal)
@@ -224,7 +245,7 @@ public static class SpeUploadPath
     private static string WithRepeatSuffix(string ownName, int n)
     {
         var (stem, extension) = SplitExtension(ownName);
-        return $"{stem} ({n}){extension}";
+        return RepeatCandidate(stem, n, extension);
     }
 
     /// <summary>

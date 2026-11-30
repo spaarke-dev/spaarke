@@ -1450,7 +1450,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         {
             try
             {
-                while (await speFileStore.GetDriveItemByPathAsync(driveId, $"{parentDocumentId:N}_{names[part]}", cancellationToken)
+                // Review K1: probe the path the upload writes (ProcessSingleAttachmentAsync sanitizes the stored name).
+                while (await speFileStore.GetDriveItemByPathAsync(
+                           driveId, $"{parentDocumentId:N}_{SpeUploadPath.SanitizeFileName(names[part])}", cancellationToken)
                            is { } item
                        && childItems.Contains(item.Id))
                 {
@@ -1572,9 +1574,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             attachment.FileName, fileHandle.Id);
 
         // Create child Document record in Dataverse
+        // Task 146 review F1-a: the create keeps the attachment's own name; the " (n)" name goes in the update below WITH
+        // sprk_filename, so a failed update leaves the pre-146 shape (own name, no file name), which every saved-name match
+        // still finds — never "report (2).pdf" with no file name, which the add would not count as report.pdf and save again.
         var createRequest = new CreateDocumentRequest
         {
-            Name = documentName,
+            Name = attachment.FileName,
             ContainerId = containerId,
             Description = $"Email attachment from {parentFileName}",
             OwningTeamId = owningTeamId, // task 080 — the parent email's team
@@ -1608,6 +1613,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // Update child document with file info and the parent's details (the parent link and the pointer are in the create)
         var updateRequest = new UpdateDocumentRequest
         {
+            Name = documentName,
             FileName = attachment.FileName,
             FileSize = attachment.SizeBytes,
             MimeType = attachment.MimeType,

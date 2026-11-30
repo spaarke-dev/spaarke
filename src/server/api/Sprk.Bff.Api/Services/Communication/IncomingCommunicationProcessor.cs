@@ -1342,8 +1342,9 @@ public sealed class IncomingCommunicationProcessor
                 var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
                 // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
                 // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
+                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
                 var documentName = SpeUploadPath.AttachmentDocumentName(
-                    fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1);
+                    fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
                 using var stream = new MemoryStream(attachment.ContentBytes!);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ct);
 

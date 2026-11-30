@@ -50,6 +50,22 @@ public class DocumentEmailIdentitySameNameDocumentNamesContractTests
     }
 
     [Fact]
+    public async Task ResolveEmail_TwoChildrenWithANameOverTwoHundredCharacters_CountUnderTheFullName()
+    {
+        // Review F1-b: such a name is stored truncated to 200 in sprk_documentname and whole in sprk_filename.
+        var emlId = Guid.NewGuid();
+        var own = new string('x', 246) + ".pdf";
+        var first = Child(own[..200], fileName: own);
+        var second = Child(own[..200], fileName: own);
+
+        using var host = Host(emlId, Readable(emlId, first, second), children: new[] { first, second });
+        var body = await Resolve(host);
+
+        Names(body).Should().Contain(own);
+        Counts(body).Should().Equal(new Dictionary<string, int> { [own] = 2 });
+    }
+
+    [Fact]
     public async Task ResolveEmail_LegacyRows_AreAnsweredAsBefore()
     {
         // An attachment really named "report (2).pdf" (both names equal), and a row whose document name was changed: neither

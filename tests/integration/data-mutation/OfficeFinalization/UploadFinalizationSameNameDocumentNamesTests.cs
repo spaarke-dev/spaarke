@@ -124,6 +124,27 @@ public class UploadFinalizationSameNameDocumentNamesTests
         world.Drive.Paths.Should().HaveCount(2);
     }
 
+    [Fact]
+    public async Task ProcessAsync_WhenTheSecondChildsFollowUpUpdateFails_ItKeepsThePlainName_AndAnAddOfTheSecondFileCreatesNothing()
+    {
+        // Review F1-a: the create writes the document name, the update after it writes sprk_filename. When that update fails the
+        // row must still be found as report.pdf (the pre-146 shape), or the add would not compare its bytes and would save the
+        // second file again.
+        var world = new World(Attachment("a1", SameName, First), Attachment("a2", SameName, Second));
+        world.FailingUpdates.Add(1);
+
+        (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName })), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+        world.Children().Should().HaveCount(2);
+
+        (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName }, attachmentsOnly: true, selectedAttachments: Hashed(Second))), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+
+        world.Children().Should().HaveCount(2, "the second file is already saved, so the add creates no duplicate");
+        world.Children()[1].Name.Should().Be(SameName, "a failed update leaves the create's own name (the pre-146 shape)");
+        world.Children()[1].FileName.Should().BeNull();
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The <c>sprk_filename</c> each attachment's update wrote, in order.</summary>

@@ -62,8 +62,28 @@ public partial class InboundSameNameAttachmentsTests
         await Capture(world, attachments);
         await Capture(world, attachments);
 
-        world.Documents().Select(d => (string)d["sprk_documentname"])
-            .Should().Equal("exhibit1.pdf", "exhibit1 (2).pdf", "exhibit1.pdf", "exhibit1 (2).pdf");
+        // Production refuses a second document on one stored item (sprk_graphitemid_uk), which this double does not model: what a
+        // retry must keep is the name each stored item's document is written with.
+        world.Drive.Paths.Should().HaveCount(2, "a retry overwrites the same two items");
+        world.Documents()
+            .GroupBy(d => (string)d["sprk_graphitemid"])
+            .Select(g => g.Select(d => (string)d["sprk_documentname"]).Distinct().Should().ContainSingle(
+                "item {0} is named the same on the retry", g.Key).Subject)
+            .Should().BeEquivalentTo("exhibit1.pdf", "exhibit1 (2).pdf");
+    }
+
+    [Fact]
+    public async Task ProcessIncomingAttachmentsAsync_ARepeatedNameWhoseSuffixWouldPassTwoHundredCharacters_KeepsItsOwnName()
+    {
+        // Review F1-b: 198 characters + " (2)" is 202; truncating it would cut the suffix and leave a name no match recognises.
+        var world = new World();
+        var own = new string('e', 194) + ".pdf";
+
+        await Capture(world, File(own, Bytes(1)), File(own, Bytes(2)));
+
+        world.Documents().Select(d => (string)d["sprk_documentname"]).Should().Equal(new[] { own, own },
+            "past 200 characters the second document keeps the pre-146 name");
+        world.Documents().Select(d => (string)d["sprk_filename"]).Should().Equal(own, own);
     }
 
     private static Task Capture(World world, params FileAttachment[] attachments) =>

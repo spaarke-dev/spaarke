@@ -31,6 +31,21 @@ public partial class OutboundAttachmentArchiveTests
     }
 
     [Fact]
+    public async Task ArchiveOutboundAttachmentsAsync_ARepeatedNameWhoseSuffixWouldPassTwoHundredCharacters_KeepsItsOwnName()
+    {
+        // Review F1-b: 198 characters + " (2)" is 202; truncating it would cut the suffix and leave a name no match recognises.
+        var own = new string('s', 194) + ".pdf";
+        var first = Doc("drive-bu-north", "item-long-1", own);
+        var second = Doc("drive-bu-north", "item-long-2", own);
+        var h = await BuildAsync(first, second);
+
+        await h.Sut.SendAsync(Request(SendMode.SharedMailbox, first, second));
+
+        h.ArchivedAttachments.Select(a => a.Entity.GetAttributeValue<string>("sprk_documentname"))
+            .Should().Equal(new[] { own, own }, "past 200 characters the second copy keeps the pre-146 name");
+    }
+
+    [Fact]
     public async Task ArchiveOutboundAttachmentsAsync_NamesThatOccurOnce_KeepTheirOwnNames()
     {
         var contract = Doc("drive-bu-north", "item-contract", "contract.docx");

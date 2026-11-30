@@ -4608,8 +4608,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
                 // on the attachment's own name. sprk_filename keeps the own name.
                 attachmentDoc["sprk_documentname"] = TruncateTo(
+                    // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
                     SpeUploadPath.AttachmentDocumentName(
-                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1),
+                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200),
                     200);
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
