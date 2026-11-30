@@ -10,8 +10,9 @@
  * Slots the host fills (this library has no Dataverse or Xrm dependency, ADR-012):
  *  - `aggregateRow` - the email reconciliation row (task 054's card). Top of the Do lane, outside both lanes' counts, hidden
  *    while a Do filter is on.
- *  - `narrative` - the Briefing narrative. Hidden while ANY filter is on; framed as written by the Assistant, not choosing or
- *    ordering the list (W-10). What it may say (never an item that is not on the list) is the narrative's own contract (task 062).
+ *  - `narrative` - the Briefing narrative. Shown whatever count filter is on (W-10 as amended by the owner 2026-11-30, ISS-013: it
+ *    describes the whole list, so it stays accurate, and a filter makes no new `narrate` call); framed as written by the Assistant, not
+ *    choosing or ordering the list. What it may say (never an item that is not on the list) is the narrative's own contract (task 062).
  *  - `lookup` - the wizard's search for Person / Lookup fields.
  *
  * The inquiry-outcome To Do (D-111, task 155): opening a Do row whose subject is a To Do first asks the BFF whether that To Do records
@@ -108,7 +109,7 @@ export interface WorklistWidgetProps {
   /** The email aggregate row (task 054's card), placed at the top of the Do lane. */
   aggregateRow?: React.ReactNode;
   /**
-   * The Briefing narrative, shown above the lanes while no filter is on. When a host passes none, the widget asks `service.narrate`
+   * The Briefing narrative, shown above the lanes whatever count filter is on. When a host passes none, the widget asks `service.narrate`
    * for the Assistant's summary of the list's counts (task 062) and shows that instead. A host-supplied narrative wins.
    */
   narrative?: React.ReactNode;
@@ -221,10 +222,10 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
     Do: buildLaneView(lanesData?.Do ?? [], 'Do', filters.Do),
   };
 
-  const anyFilter = LANES.some(l => views[l].filterKey !== 'all');
-  // The Assistant's own narrative (task 062): counts of the list as read, never an item. Asked for only when the host gave none and
-  // no filter is on (W-10: hidden under any filter), so a filter does not call the model. A hook, so it runs before the early returns.
-  const assistantNarrative = useWorklistNarrative(service, lanesData, today, narrative === undefined && !anyFilter);
+  // The Assistant's own narrative (task 062): counts of the list as read, never an item. Asked for only when the host gave none. It
+  // describes the WHOLE list, so a count filter neither hides it nor calls the model again (its request is keyed on the lanes alone;
+  // W-10 as amended, ISS-013). A hook, so it runs before the early returns.
+  const assistantNarrative = useWorklistNarrative(service, lanesData, today, narrative === undefined);
 
   // A filter whose cards emptied (the list changed under it) falls back to All, so it cannot come back unannounced.
   React.useEffect(() => {
@@ -502,7 +503,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
         </MessageBar>
       )}
 
-      {shownNarrative && !anyFilter && (
+      {shownNarrative && (
         <section className={styles.narrative} aria-label="Briefing" data-testid="worklist-narrative">
           {shownNarrative}
           <span className={styles.narrativeTag}>
