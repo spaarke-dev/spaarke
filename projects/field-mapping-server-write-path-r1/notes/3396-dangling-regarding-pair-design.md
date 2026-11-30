@@ -95,3 +95,14 @@ The report contains ids and table names only, never record names or field values
 
 - #1627 (open): a pair-only regarding still decides the document container without an AppendTo check. Not changed here.
 - #3390 (8 dev documents): fixed as dev data by UAC-r2 with the owner's go.
+
+## 10. UAC-r2 review of this note (2026-11-30): approved, with conditions
+
+The design is approved: 11 tables, the categories, the disagree and pair-only flags, ids only, a per-run cap.
+It uses the read-only accessor, not a copy (the resolver documents exactly one mapping).
+
+Conditions:
+1. The accessor is `internal`, returns immutable data, and is built from the same `ChildAncestorLinks` instance the resolver walks, with no second construction.
+2. It is pure data. It has no method that resolves, decides or bypasses anything, and no behaviour in `RecordContainerResolver` changes.
+3. A test asserts that the accessor's table set equals what the resolver walks.
+4. The PR goes to UAC-r2 for access review before merge. The job stays report-only and off by default; clearing a pair is a later, separate owner decision.
