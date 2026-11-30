@@ -659,6 +659,9 @@ const useStyles = makeStyles({
 /** What the grid says when its configuration could not be loaded (the detail goes to the console, not the page). */
 const CONFIG_LOAD_FAILED_TEXT = 'This list could not be loaded. Try again later.';
 
+/** What the grid says when a FetchXML page of rows could not be loaded (the detail goes to the console, not the page). */
+const FETCHXML_LOAD_FAILED_TEXT = 'The rows could not be loaded. Try again.';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper — pretty-print arbitrary cell value into a string
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1392,6 +1395,16 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   const resetLazyLoad = hostRowsActive ? hostRows.reset : lazy.reset;
   const effectiveTruncateWithTooltip = truncateWithTooltipProp ?? resolved?.display.truncateWithTooltip ?? false;
 
+  // D-24 (#2939): a failed FetchXML page's technical reason (a server detail, a token error, a principal id) goes to the
+  // console, once per failure; the banner says only FETCHXML_LOAD_FAILED_TEXT. A host row source's own error text is the
+  // host's to word, so it is not logged or replaced here.
+  const fetchXmlError = hostRowsActive ? null : lazy.error;
+  React.useEffect(() => {
+    if (!fetchXmlError) return;
+    // eslint-disable-next-line no-console
+    console.error(`[DataGrid] rows did not load (configId=${configId}):`, fetchXmlError);
+  }, [fetchXmlError, configId]);
+
   // Selection — preserved across pages per FR-DG-12.
   const [selectedRowIds, setSelectedRowIds] = React.useState<Set<TableRowId>>(new Set());
 
@@ -1932,14 +1945,13 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   };
 
   // Task 023a: host row-source states (`hostRowsTruncated` is always false on the FetchXML path).
-  // D-24 (#2939): a failed FetchXML page load (`lazy.error`) takes the SAME banner, so it never reads as "No records".
-  const hostRowsError = hostRowsActive ? hostRows.error : lazy.error;
+  const hostRowsError = hostRowsActive ? hostRows.error : null;
   const hostRowsTruncated = hostRowsActive && hostRows.truncated;
   const rowNounOne = rowNoun?.one || 'row';
   const rowNounOther = rowNoun?.other || 'rows';
   // An incomplete list with no rows, or a failed load, is not "no records": the notice / banner says so instead.
   // (loadState.isLoading is always false here: the configuration-loading state returned above.)
-  const isEmpty = !isLoadingRows && records.length === 0 && !hostRowsError && !hostRowsTruncated;
+  const isEmpty = !isLoadingRows && records.length === 0 && !hostRowsError && !fetchXmlError && !hostRowsTruncated;
   const rowsSelectable = resolved.behavior.selectionMode !== 'none';
   const selectedCount = selectedRowIds.size;
   const totalCount = records.length;
@@ -2042,6 +2054,20 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           {hostRowsError && (
             <div className={mergeClasses(styles.errorBanner, styles.hostRowsBanner)} role="alert">
               <Text size={300}>{hostRowsError.message || 'The rows could not be loaded.'}</Text>
+            </div>
+          )}
+          {/* D-24 (#2939): a failed FetchXML page: one fixed sentence and Try again (the lazy loader's reset: page 1, error
+              cleared), the same shape as the configuration-error banner. Try again also restarts a list a failed
+              mid-list page stopped. */}
+          {fetchXmlError && (
+            <div
+              className={mergeClasses(styles.errorBanner, styles.errorBannerWithAction, styles.hostRowsBanner)}
+              role="alert"
+            >
+              <Text size={300}>{FETCHXML_LOAD_FAILED_TEXT}</Text>
+              <Button size="small" appearance="secondary" onClick={resetLazyLoad}>
+                Try again
+              </Button>
             </div>
           )}
           {hostRowsTruncated && (

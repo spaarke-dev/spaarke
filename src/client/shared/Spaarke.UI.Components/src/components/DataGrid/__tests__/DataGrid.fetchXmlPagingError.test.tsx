@@ -107,6 +107,7 @@ describe('DataGrid - FetchXML next-page failure', () => {
   const originalIo = (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
     (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = StubIntersectionObserver;
     liveObservers.clear();
   });
@@ -124,14 +125,32 @@ describe('DataGrid - FetchXML next-page failure', () => {
     expect(await screen.findByText('a row 0')).toBeInTheDocument();
 
     intersect(); // next page: rejects
-    expect(await screen.findByRole('alert')).toHaveTextContent('Page two failed');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The rows could not be loaded. Try again.');
     expect(retrieve).toHaveBeenCalledTimes(2);
 
     intersect();
     intersect();
     await act(async () => undefined);
     expect(retrieve).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('alert')).toHaveTextContent('Page two failed');
+    expect(screen.getByRole('alert')).toHaveTextContent('The rows could not be loaded. Try again.');
+  });
+
+  it('Try again after a failed next page restarts the list and paging resumes', async () => {
+    const retrieve: Retrieve = jest.fn();
+    retrieve.mockResolvedValueOnce(fullPage('a'));
+    retrieve.mockRejectedValueOnce(new Error('Page two failed'));
+    retrieve.mockResolvedValueOnce(fullPage('b')); // Try again: page 1
+    retrieve.mockResolvedValueOnce({ entities: [{ sprk_thingid: 'c-0', sprk_name: 'c row 0' }], moreRecords: false });
+    renderGrid(retrieve);
+    expect(await screen.findByText('a row 0')).toBeInTheDocument();
+    intersect();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('b row 0')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    intersect();
+    expect(await screen.findByText('c row 0')).toBeInTheDocument();
+    expect(retrieve).toHaveBeenCalledTimes(4);
   });
 
   it('must-not-fire: a Refresh after the failure reloads page 1, clears the banner and paging resumes', async () => {
