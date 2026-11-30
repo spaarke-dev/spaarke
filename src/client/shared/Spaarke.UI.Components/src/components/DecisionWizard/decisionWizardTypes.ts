@@ -123,12 +123,14 @@ export interface DecisionPlan {
 
 /**
  * One prerequisite of a decision plan (task 025). `claim`: the item must be claimed by the caller before it is decided; `satisfied` is
- * true when the caller holds the claim. `claimedByName` is a display name only (never an id or an address), absent or null when masked.
+ * true when the caller holds the claim. `claimedByOther` is true when someone else holds it; `claimedByName` is then their display name
+ * only (never an id or an address), absent or null when masked.
  */
 export interface DecisionPrerequisite {
   kind: string;
   satisfied: boolean;
   claimedByName?: string | null;
+  claimedByOther?: boolean;
 }
 
 /** Task 191 fix round 1: an unfinished review as the plan read returns it. */

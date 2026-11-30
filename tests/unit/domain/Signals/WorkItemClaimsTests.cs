@@ -41,12 +41,22 @@ public sealed class WorkItemClaimsTests
         IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Holder, "Team Member B", null)!.State.Should().Be(WorkItemClaimStates.Other);
 
     [Theory]
-    [InlineData(WorkItemClaimStates.Mine, true, null)]
-    [InlineData(WorkItemClaimStates.Unclaimed, false, null)]
-    [InlineData(WorkItemClaimStates.Other, false, "Team Member B")]
-    public void ForClaim_IsSatisfiedOnlyWhenMine_AndNamesOnlyAnotherHolder(string state, bool satisfied, string? name) =>
+    [InlineData(WorkItemClaimStates.Mine, true, null, false)]
+    [InlineData(WorkItemClaimStates.Unclaimed, false, null, false)]
+    [InlineData(WorkItemClaimStates.Other, false, "Team Member B", true)]
+    public void ForClaim_IsSatisfiedOnlyWhenMine_AndNamesOnlyAnotherHolder(string state, bool satisfied, string? name, bool byOther) =>
         DecisionPlanPrerequisite.ForClaim(new WorklistClaim(state, "Team Member B"))
-            .Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, satisfied, name));
+            .Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, satisfied, name, byOther));
+
+    [Fact]
+    public void ForClaim_AnotherHolderWhoseNameTheCallersReadMasked_IsStillHeldByAnother_NeverLooksUnclaimed()
+    {
+        var masked = DecisionPlanPrerequisite.ForClaim(new WorklistClaim(WorkItemClaimStates.Other));
+        var unclaimed = DecisionPlanPrerequisite.ForClaim(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+
+        masked.Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, false, null, ClaimedByOther: true));
+        masked.Should().NotBe(unclaimed, "uac-r2 pin 2: a masked holder shows \"Claimed\" with no name, never an offer to claim");
+    }
 
     private sealed class TableOnly(string table) : IWorkItemClaimHandler
     {

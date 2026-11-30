@@ -20,8 +20,10 @@ import { isApiError, isAuthFailure, problemOf } from './thrownFetchError';
 export type SignalClaimResult = { ok: true } | { ok: false; message: string };
 
 export const CLAIM_SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
-export const CLAIM_FORBIDDEN_MESSAGE = "Only the item's owning team can claim it.";
-export const CLAIM_NOT_FOUND_MESSAGE = 'This item no longer needs a decision.';
+// 403 and 404 name no cause: the server's 403 covers team membership AND a caller with no single linked contact, and its uniform 404
+// covers a gone item AND one the caller can read but not change (uac-r2 pin 1: the status cannot say which).
+export const CLAIM_FORBIDDEN_MESSAGE = "You can't claim this item.";
+export const CLAIM_NOT_FOUND_MESSAGE = "This item isn't available for you to claim.";
 export const CLAIM_ALREADY_CLAIMED_MESSAGE = 'Someone else has claimed this item.';
 export const CLAIM_WRONG_STATE_MESSAGE = 'This item is no longer waiting for a decision.';
 export const CLAIM_DISABLED_MESSAGE = 'Claiming this item is switched off right now.';

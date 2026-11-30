@@ -237,6 +237,7 @@ public sealed class SignalClaimContractTests
         writes.Should().ContainSingle().Which.Entity.Should().Be(IntakeRunStore.RequestEntity);
         writes.Single().Fields.Keys.Should().Equal(IntakeRunStore.RequestClaimedBy);
         bed.Run.Dataverse.Mock.Verify(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName != IntakeRunStore.RunEntity), It.IsAny<CancellationToken>()), Times.Never);
+        bed.Run.Enqueued.Should().BeEmpty("no job (a grant or anything else) is queued by a claim");
         // Nor as the caller: the Signal-side caller client only reads (a share would be a POST of GrantAccess as the caller).
         side.User.Verify(u => u.PostAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         side.User.Verify(u => u.PostAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);

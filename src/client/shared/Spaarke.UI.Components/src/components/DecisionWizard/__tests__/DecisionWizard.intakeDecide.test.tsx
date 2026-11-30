@@ -350,6 +350,18 @@ describe('(C) the plan-described claim prerequisite', () => {
     expect(claim).not.toHaveBeenCalled();
   });
 
+  it('claimed by someone else whose name is masked: says so with no name, offers no button and holds Next', async () => {
+    const claim = jest.fn();
+    setupWith(claimService([[{ kind: 'claim', satisfied: false, claimedByOther: true }]], claim));
+
+    await screen.findByTestId('step-found');
+
+    expect(screen.getByTestId('claim-other')).toHaveTextContent('Claimed by someone else.');
+    expect(screen.queryByTestId('claim-button')).toBeNull();
+    expect(button('Next')).toBeDisabled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
   it('already held (satisfied): a small note, no button, Next available', async () => {
     setupWith(claimService([[{ kind: 'claim', satisfied: true }]], jest.fn()));
 

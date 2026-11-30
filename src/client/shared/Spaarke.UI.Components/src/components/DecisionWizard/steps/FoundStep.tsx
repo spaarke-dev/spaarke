@@ -158,8 +158,10 @@ export const FoundStep: React.FC = () => {
             <Caption1 className={styles.meta} data-testid="claim-held">
               Claimed by you
             </Caption1>
-          ) : claim.claimedByName ? (
-            <Body1 data-testid="claim-other">Claimed by {claim.claimedByName}.</Body1>
+          ) : claim.claimedByOther ? (
+            <Body1 data-testid="claim-other">
+              {claim.claimedByName ? `Claimed by ${claim.claimedByName}.` : 'Claimed by someone else.'}
+            </Body1>
           ) : (
             <>
               <Body1>Claim this item before you decide it.</Body1>

@@ -327,8 +327,21 @@ public sealed partial class DecisionCommitServiceTests
             prerequisite.GetProperty("kind").GetString().Should().Be(DecisionPlanPrerequisite.ClaimKind);
             prerequisite.GetProperty("satisfied").GetBoolean().Should().BeFalse();
             prerequisite.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
+            prerequisite.GetProperty("claimedByOther").GetBoolean().Should().BeTrue();
             claims.Asked.Should().ContainSingle().Which.Should().Equal(IntakeRequest);
             Verify("plan.200.intake-approval.claim-other", observed, 200);
+        }
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_ClaimedBySomeoneWhoseNameTheCallersReadMasked_IsHeldByAnother_WithNoName_NeverUnclaimed()
+        {
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: RequestClaims(new WorklistClaim(WorkItemClaimStates.Other)));
+
+            observed.Status.Should().Be(200, observed.Body);
+            var prerequisite = JsonDocument.Parse(observed.Body).RootElement.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Subject;
+            prerequisite.GetProperty("satisfied").GetBoolean().Should().BeFalse();
+            prerequisite.GetProperty("claimedByOther").GetBoolean().Should().BeTrue("uac-r2 pin 2: a masked holder is \"Claimed\" with no name, never an offer to claim");
+            prerequisite.TryGetProperty("claimedByName", out _).Should().BeFalse();
         }
 
         [Theory]
@@ -342,6 +355,7 @@ public sealed partial class DecisionCommitServiceTests
             var prerequisite = JsonDocument.Parse(observed.Body).RootElement.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Subject;
             prerequisite.GetProperty("satisfied").GetBoolean().Should().Be(satisfied);
             prerequisite.TryGetProperty("claimedByName", out _).Should().BeFalse("only another person's claim is named");
+            prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("not serialized unless someone else holds it");
         }
 
         [Fact]

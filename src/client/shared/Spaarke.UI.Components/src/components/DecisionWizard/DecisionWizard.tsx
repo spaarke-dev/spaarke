@@ -539,6 +539,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
         ? {
             satisfied: prerequisite.satisfied === true || pinned[currentId] != null,
             claimedByName: prerequisite.claimedByName?.trim() || null,
+            // A name implies a holder too (a server that names but does not flag is still read as "held by someone else").
+            claimedByOther: prerequisite.claimedByOther === true || !!prerequisite.claimedByName?.trim(),
             canClaim: typeof service.claim === 'function',
             running: stepState?.running ?? false,
             failure: stepState?.failure ?? null,

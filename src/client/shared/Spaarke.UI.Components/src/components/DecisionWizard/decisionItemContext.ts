@@ -89,6 +89,8 @@ export interface DecisionClaimState {
   satisfied: boolean;
   /** Who else holds it (a display name), when the server names them. Null when nobody does or the name is masked. */
   claimedByName: string | null;
+  /** True when someone else holds it, named or not (a masked holder shows "Claimed", never the Claim button). */
+  claimedByOther: boolean;
   /** True when the host's service can claim: the Claim button is offered (only while nobody else holds it). */
   canClaim: boolean;
   /** True while the claim call is in flight (the button is disabled). */

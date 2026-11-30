@@ -91,6 +91,12 @@ describe('claimSignal', () => {
     expect(result).toEqual({ ok: false, message });
   });
 
+  it('the 403 and 404 sentences name no cause the status cannot establish (a reader without Write, a caller with no linked contact)', () => {
+    // The uniform 404 covers "gone" and "readable but not changeable"; the 403 covers team membership and contact resolution alike.
+    expect(CLAIM_NOT_FOUND_MESSAGE).toBe("This item isn't available for you to claim.");
+    expect(CLAIM_FORBIDDEN_MESSAGE).toBe("You can't claim this item.");
+  });
+
   it('a returned non-2xx with an unreadable body is mapped by its status alone', async () => {
     const fetch = jest.fn().mockResolvedValue(returned(409));
 

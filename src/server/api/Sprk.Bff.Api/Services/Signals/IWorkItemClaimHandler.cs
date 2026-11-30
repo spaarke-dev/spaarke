@@ -51,17 +51,24 @@ public sealed record WorklistClaim(
 /// <param name="Kind">A closed set: <see cref="ClaimKind"/> only. A client ignores a kind it does not know.</param>
 /// <param name="Satisfied">True when the caller already holds what the prerequisite asks for.</param>
 /// <param name="ClaimedByName">As <see cref="WorklistClaim.ClaimedByName"/>: the holder's display name when someone else holds it.</param>
+/// <param name="ClaimedByOther">True when someone else holds it, whether or not the caller's read carries their name (the row's
+/// <see cref="WorkItemClaimStates.Other"/>), so a masked holder is never shown as "unclaimed". Not serialized when false.</param>
 public sealed record DecisionPlanPrerequisite(
     string Kind,
     bool Satisfied,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClaimedByOther = false)
 {
     /// <summary>The item must be claimed by the caller before it is decided.</summary>
     public const string ClaimKind = "claim";
 
-    /// <summary>The plan's prerequisite for <paramref name="claim"/>: satisfied when the caller holds it.</summary>
-    public static DecisionPlanPrerequisite ForClaim(WorklistClaim claim) =>
-        new(ClaimKind, claim.State == WorkItemClaimStates.Mine, claim.State == WorkItemClaimStates.Other ? claim.ClaimedByName : null);
+    /// <summary>The plan's prerequisite for <paramref name="claim"/>: satisfied when the caller holds it; held by another (with the
+    /// name only when the caller's read gave one) when the row says <see cref="WorkItemClaimStates.Other"/>.</summary>
+    public static DecisionPlanPrerequisite ForClaim(WorklistClaim claim)
+    {
+        var other = claim.State == WorkItemClaimStates.Other;
+        return new(ClaimKind, claim.State == WorkItemClaimStates.Mine, other ? claim.ClaimedByName : null, other);
+    }
 }
 
 /// <summary>How a claim ended. Every value but <see cref="Claimed"/> wrote nothing.</summary>
@@ -119,7 +126,7 @@ public interface IWorkItemClaimHandler
     /// <summary>
     /// The claim of each of <paramref name="coreIds"/> that needs one, as the caller sees it. An id that is absent from the answer needs
     /// no claim (or the caller's read did not return it). Null when the caller's read could not be answered (a fault): the caller of
-    /// this member decides how that fails closed.
+    /// this member decides how that fails closed. Never throws except for the caller's own cancellation: a fault is null.
     /// </summary>
     Task<IReadOnlyDictionary<Guid, WorklistClaim>?> DescribeAsync(
         IDataverseUserClient caller, IReadOnlyCollection<Guid> coreIds, CancellationToken ct);
