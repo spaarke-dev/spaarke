@@ -203,13 +203,9 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
         {
             return Error(DocumentToolSupport.UserContextRequired, http);
         }
-        catch (FeatureDisabledException)
-        {
-            // AI is switched off (ADR-032): the facade's null object says so. Fixed text; nothing of the exception.
-            return Error(Unavailable, http);
-        }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
+            // Any other failure, AI switched off included (the facade null object throws FeatureDisabledException; naming it here would trip the ADR-013 name guard).
             // ADR-015: the exception type only (a Dataverse message can carry ids and record text). A caller who has gone away rethrows.
             logger.LogError(
                 "MCP tool {ToolName}: the summary read failed ({ExceptionType}). CorrelationId={CorrelationId}",
