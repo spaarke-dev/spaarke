@@ -158,6 +158,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     private readonly ICustomerMailboxVerifier _mailboxVerifier;
     private readonly IWorklistConfigurationVerifier _worklistVerifier;
     private readonly ICustomerOwnerTeamsVerifier _ownerTeamsVerifier;
+    private readonly IPolicyConfigurationVerifier _policyVerifier;
     private readonly H13AcceptanceOptions _options;
     private readonly ILogger<H13E2EAcceptanceGateHandler> _logger;
 
@@ -176,6 +177,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ICustomerMailboxVerifier mailboxVerifier,
         IWorklistConfigurationVerifier worklistVerifier,
         ICustomerOwnerTeamsVerifier ownerTeamsVerifier,
+        IPolicyConfigurationVerifier policyVerifier,
         IOptions<H13AcceptanceOptions> options,
         ILogger<H13E2EAcceptanceGateHandler> logger)
     {
@@ -190,6 +192,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(mailboxVerifier);
         ArgumentNullException.ThrowIfNull(worklistVerifier);
         ArgumentNullException.ThrowIfNull(ownerTeamsVerifier);
+        ArgumentNullException.ThrowIfNull(policyVerifier);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -204,6 +207,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         _mailboxVerifier = mailboxVerifier;
         _worklistVerifier = worklistVerifier;
         _ownerTeamsVerifier = ownerTeamsVerifier;
+        _policyVerifier = policyVerifier;
         _options = options.Value;
         _logger = logger;
     }
@@ -643,6 +647,23 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             ownerTeamsOutcome = new CustomerOwnerTeamsVerificationOutcome.Inconclusive($"The customer owner teams check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7f) Ontology policies (#2300): the policies and versions H12b seeded (do-lane, know-promotion, intake-approval) are
+        //      still present, active and in sync with their definitions (sprk_enabled and the owner are not judged), or the
+        //      nightly evaluator has no rules and the Decide and Do lanes stay empty. Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        PolicyConfigurationOutcome policyOutcome;
+        try
+        {
+            policyOutcome = await _policyVerifier.VerifyAsync(
+                new PolicyConfigurationRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 policy check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            policyOutcome = new PolicyConfigurationOutcome.Inconclusive($"The policy check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -652,6 +673,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a3) Customer mailbox missing / foreign / unverified (task 263) → QuarantineRequired.
         //       (a4) Worklist row absent / inactive / drifting (ISS-050) → QuarantineRequired.
         //       (a5) Customer owner teams drifted (#2429) → QuarantineRequired.
+        //       (a6) Ontology policy absent / inactive / drifting (#2300) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
@@ -660,6 +682,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (d4) Customer mailbox check Inconclusive → Resumable (task 263).
         //       (d5) Worklist row check Inconclusive → Resumable (ISS-050).
         //       (d6) Customer owner teams check Inconclusive → Resumable (#2429).
+        //       (d7) Ontology policy check Inconclusive → Resumable (#2300).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -737,6 +760,18 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 "The customer owner teams are not in the declared state (#2429): " + string.Join(" | ", ownerTeamsFailed.Problems) +
                 " Settle each finding (scripts/Set-CustomerOwnerTeams.ps1 -Verify names them; a member, another role or a role " +
                 "assigned elsewhere is an owner decision), then resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is PolicyConfigurationOutcome.Failed policyFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.PolicyConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The ontology policies are not in sync with their definitions (#2300): {policyFailed.Problem}. Run " +
+                "scripts/Apply-DoLanePolicies.ps1 -CustomerBusinessUnit <customer top unit> against the stamp (and, for the other two " +
+                "definitions, -DefinitionPath config/know-promotion.policies.json, and scripts/intake/Apply-IntakeApprovalPolicy.ps1 " +
+                "-CustomerBusinessUnit <customer top unit>), confirm with -Verify -RequireRows, then clear the quarantine and resume. " +
+                "A published version is immutable: a changed version needs a new version entry in the definition, not an edit.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
@@ -835,6 +870,21 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.CustomerOwnerTeamsFailed,
                 $"The customer owner teams check returned an unhandled outcome '{ownerTeamsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is PolicyConfigurationOutcome.Inconclusive policyInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.PolicyConfigurationInconclusive,
+                $"The ontology policy check reached no verdict (#2300): {policyInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is not PolicyConfigurationOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.PolicyConfigurationFailed,
+                $"The ontology policy check returned an unhandled outcome '{policyOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (censusOutcome is not SecureIsolationCensusOutcome.Isolated)
@@ -1296,6 +1346,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
         run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
         run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
+        run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

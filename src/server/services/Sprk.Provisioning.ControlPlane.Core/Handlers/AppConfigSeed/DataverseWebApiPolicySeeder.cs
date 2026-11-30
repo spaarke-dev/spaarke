@@ -26,7 +26,7 @@
 //     administrator may have turned a policy off, and the seed must not turn it back on.
 //     DELIBERATE DIFFERENCE FROM scripts/Apply-DoLanePolicies.ps1, which creates rows DISABLED for dev authoring (the author reviews
 //     before enabling). A new stamp gets its policies enabled so the Worklist shows items without a manual step. That default is
-//     PENDING THE OWNER'S DECISION: it is the single constant PoliciesEnabledOnCreate, so changing it is a one-line edit (the tests
+//     OWNER DECISION 2026-11-30 ("Yes, on by default"). It is the single constant PoliciesEnabledOnCreate (the tests
 //     read the constant, not a literal).
 //   - An existing row is never re-owned. A row owned by someone else is named in the result text (not a failure); the owner
 //     is checked on read-back only for rows this run created.
@@ -36,6 +36,9 @@
 //     any other end, or an end on the current version, is Failed.
 //   - The policy fields the seed manages on an existing row are name, short name, lane, subject type, work type, severity,
 //     priority and counts-toward-suppression; only the ones that differ are patched.
+//   - sprk_policy is shared by the rule domains (sprk_domain; RuleDomains, the port of the BFF's allowlist). An existing row whose
+//     domain is not empty or Ontology (Billing, Docketing, an unknown value) is another domain's policy: it is Failed before any
+//     write for that policy (no PATCH, no version write, no end, no pointer move), and an administrator resolves the collision.
 //
 // DELIBERATE DIFFERENCES FROM THE SCRIPT
 //   - Only the descriptive fields that DIFFER are patched (the script patches all eight when any differs): the same result,
@@ -75,21 +78,17 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     /// <summary>
     /// The sprk_enabled value of a policy row this seed CREATES. True: a new stamp's policies run from the first nightly pass, so the
     /// Worklist works without a manual step. This deliberately differs from scripts/Apply-DoLanePolicies.ps1 (dev authoring creates
-    /// them disabled), and the default is pending the owner's decision. Never applied to an existing row.
+    /// them disabled); owner decision 2026-11-30: "Yes, on by default". Never applied to an existing row.
     /// </summary>
     public const bool PoliciesEnabledOnCreate = true;
 
-    private const string Api = "/api/data/v9.2/";
+    private const string Api = PolicyLiveRead.Api;
     private const string OwnerTeamLabel = "restricted-content owner team";
     private const int MemberReadLimit = 5;
 
-    private const string PolicySelect =
-        "sprk_policyid,sprk_name,sprk_policycode,sprk_shortname,sprk_lane,sprk_subjecttype,sprk_worktype,sprk_severity,sprk_priority," +
-        "sprk_countstowardsuppression,sprk_enabled,statecode,_sprk_currentversion_value,_ownerid_value";
-
-    private const string VersionSelect =
-        "sprk_policyversionid,sprk_name,_sprk_policy_value,sprk_versionnumber,sprk_ruletype,sprk_rulebody,sprk_shortheadline," +
-        "sprk_messagetemplate,sprk_proposedaction,sprk_decisionplan,sprk_inforcefrom,sprk_inforceto,statecode,_ownerid_value";
+    // Shared with H13's read-only PolicyConfigurationVerifier, so both read the same columns.
+    private const string PolicySelect = PolicyLiveRead.PolicySelect;
+    private const string VersionSelect = PolicyLiveRead.VersionSelect;
 
     private readonly HttpClient _httpClient;
     private readonly Func<string, TokenCredential> _credentialFactory;
@@ -295,6 +294,11 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 }
                 else
                 {
+                    if (!RuleDomains.IsOntologyPolicy(row.Element))
+                    {
+                        throw new SeedFailure($"{PolicyComparison.DomainRefusal(policy, row.Element)} Nothing was written for this policy.");
+                    }
+
                     var diffs = PolicyDiffs(policy, row).Where(d => d.Column != "sprk_currentversion").ToList();
                     if (diffs.Any(d => d.Column == "sprk_policycode"))
                     {
@@ -554,42 +558,17 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     /// <summary>The label -> value maps of the five live picklist columns the policies use.</summary>
     private sealed class OptionMaps
     {
-        private static readonly (string Entity, string Column)[] Columns =
-        [
-            ("sprk_policy", "sprk_lane"),
-            ("sprk_policy", "sprk_subjecttype"),
-            ("sprk_policy", "sprk_worktype"),
-            ("sprk_policy", "sprk_severity"),
-            ("sprk_policyversion", "sprk_ruletype"),
-        ];
-
         private readonly Dictionary<string, Dictionary<string, int>> _maps = new(StringComparer.Ordinal);
 
         internal static async Task<OptionMaps> ReadAsync(Session dv)
         {
             var maps = new OptionMaps();
-            foreach (var (entity, column) in Columns)
+            foreach (var (entity, column) in PolicyLiveRead.OptionColumns)
             {
-                var metadata = await dv.GetAsync(
-                    $"EntityDefinitions(LogicalName='{entity}')/Attributes(LogicalName='{column}')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata" +
-                    "?$select=LogicalName&$expand=OptionSet($select=Options)").ConfigureAwait(false);
-                var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                if (metadata.TryGetProperty("OptionSet", out var optionSet) && optionSet.ValueKind == JsonValueKind.Object
-                    && optionSet.TryGetProperty("Options", out var options) && options.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var option in options.EnumerateArray())
-                    {
-                        if (option.TryGetProperty("Value", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
-                            && option.TryGetProperty("Label", out var label) && label.ValueKind == JsonValueKind.Object
-                            && label.TryGetProperty("UserLocalizedLabel", out var localized) && localized.ValueKind == JsonValueKind.Object
-                            && localized.TryGetProperty("Label", out var text) && text.GetString() is { Length: > 0 } labelText)
-                        {
-                            map.TryAdd(labelText, number);
-                        }
-                    }
-                }
-
-                maps._maps[Key(entity, column)] = map;
+                var metadata = await dv.GetAsync(PolicyLiveRead.OptionMetadataPath(entity, column)).ConfigureAwait(false);
+                // An empty or absent option set leaves an empty map: every definition label is then reported missing (a failure).
+                maps._maps[Key(entity, column)] = PolicyLiveRead.ParseOptions(metadata)
+                    ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             }
 
             return maps;
@@ -710,6 +689,9 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     /// <summary>A Dataverse row as read; a column the response lacks or holds as null reads as null.</summary>
     private sealed class Row(JsonElement element)
     {
+        /// <summary>The row as read, for <see cref="RuleDomains.IsOntologyPolicy"/>.</summary>
+        internal JsonElement Element => element;
+
         internal string? Text(string column) => element.TryGetProperty(column, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
         internal int? Int(string column)

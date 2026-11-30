@@ -4,8 +4,10 @@
 // #2300: PolicyComparison is the public, HTTP-free comparison of a live policy / version row against its definition entry (the port of the
 // script's Get-PolicyDiffs, Get-VersionDiffs, Get-VersionEndAction). Shared by the H12b seeder and any read-only check; these tests
 // use it with no Dataverse at all. The seeder's own tests (DataverseWebApiPolicySeederTests) cover it through the HTTP flow.
+// Also the rule-domain allowlist both callers apply first (RuleDomains, the Web API port of the BFF's) and the refusal text they report.
 // -----------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
@@ -31,6 +33,52 @@ public sealed class PolicyComparisonTests
     private static PolicyVersionRowSnapshot InSyncVersion(PolicyEntry p, PolicyVersionEntry v) => new(
         p.PolicyId, v.VersionNumber, Option("sprk_policyversion", "sprk_ruletype", v.RuleType), v.RuleBodyCompact, v.DecisionPlanCompact,
         v.MessageTemplate, v.ShortHeadline, v.ProposedAction, p.ExpectedInForceTo(v), StateCode: 0, Owner);
+
+    private static JsonElement Row(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("{\"sprk_domain\":null}", true)]
+    [InlineData("{\"sprk_domain\":100000001}", true)]
+    [InlineData("{\"sprk_domain\":100000000}", false)]
+    [InlineData("{\"sprk_domain\":100000002}", false)]
+    [InlineData("{\"sprk_domain\":7}", false)]
+    [InlineData("{\"sprk_domain\":\"100000001\"}", false)]
+    [InlineData("{\"sprk_domain\":100000001.5}", false)]
+    [InlineData("{\"sprk_domain\":{\"Value\":100000001}}", false)]
+    [InlineData("[]", false)]
+    public void IsOntologyPolicy_EmptyOrOntologyIsOurs_AnythingElseFailsClosed(string row, bool ontology)
+    {
+        RuleDomains.IsOntologyPolicy(Row(row)).Should().Be(ontology, row);
+        (PolicyLiveRead.ForeignDomain(Row(row)) is null).Should().Be(ontology, "the live read classifies a row by the same rule");
+    }
+
+    [Theory]
+    [InlineData("{\"sprk_domain\":100000000}", "100000000 (Billing)")]
+    [InlineData("{\"sprk_domain\":100000002}", "100000002 (Docketing, reserved)")]
+    [InlineData("{\"sprk_domain\":42}", "42 (not a known sprk_policydomain value)")]
+    [InlineData("{\"sprk_domain\":\"Billing\"}", "\"Billing\" (a JSON String, not a sprk_policydomain value)")]
+    public void DomainRefusal_OfAnotherDomainsRow_NamesTheCodeTheIdAndTheLiveDomain(string row, string expectedDomain)
+    {
+        RuleDomains.IsOntologyPolicy(Row(row)).Should().BeFalse();
+
+        var refusal = PolicyComparison.DomainRefusal(Know, Row(row));
+
+        refusal.Should().Contain(Know.Code).And.Contain(Know.PolicyId.ToString("D")).And.Contain($"sprk_domain is {expectedDomain}")
+            .And.Contain("not an Ontology policy").And.Contain("an administrator must resolve");
+    }
+
+    [Fact]
+    public void DomainRefusal_OfAnOntologyRow_IsRefused_ThereIsNoCollision()
+    {
+        var act = () => PolicyComparison.DomainRefusal(Know, Row("{\"sprk_domain\":null}"));
+
+        act.Should().Throw<ArgumentException>().WithMessage("*Ontology policy*");
+    }
 
     [Fact]
     public void InSyncRows_HaveNoDifferences_AndEnabledIsNotCompared()

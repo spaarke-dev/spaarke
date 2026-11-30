@@ -11,6 +11,8 @@
 //   - Re-run: in sync -> zero writes; descriptive drift -> PATCH of the differing fields only, never sprk_enabled; an existing row
 //     with a foreign owner is not re-owned and is named in the result; a superseded version still open is ended.
 //   - Immutable versions: every drift is Failed, and nothing is written after it.
+//   - Rule domain: an existing policy row of another rule domain (Billing, Docketing, an unknown value, a value of the wrong type) is
+//     Failed before any write for it; an empty, null or Ontology domain is ours (RuleDomains, the port of the BFF allowlist).
 //   - Read-back mismatch, HTTP errors, token failure -> Failed.
 //   - DI: registered in H12b right after the worklist seeder.
 //
@@ -217,6 +219,76 @@ public sealed partial class DataverseWebApiPolicySeederTests
         result.Status.Should().Be(AppConfigSeederStatus.Failed);
         result.Diagnostic.Should().Contain("sprk_policycode").And.Contain("never rewritten");
         fake.Writes.Should().BeEmpty();
+    }
+
+    // ======================= rule domain (sprk_policy is shared by the rule domains) =======================
+
+    [Theory]
+    [InlineData(100000000, "100000000 (Billing)")]
+    [InlineData(100000002, "100000002 (Docketing, reserved)")]
+    [InlineData(7, "7 (not a known sprk_policydomain value)")]
+    [InlineData("100000001", "\"100000001\" (a JSON String")]
+    public async Task ExistingRowOfAnotherRuleDomain_FailsBeforeAnyWrite_NamingTheCodeAndTheDomain(object domain, string expectedDomain)
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var policy = PolicyDefinition.Embedded[0].Policies[0];
+        fake.Policies[TaskOverdue][RuleDomains.PolicyDomainColumn] = JsonSerializer.SerializeToNode(domain);
+        // Work an Ontology row would get: a descriptive drift (PATCH), a missing version (POST) and a pointer behind (PATCH).
+        fake.Policies[TaskOverdue]["sprk_priority"] = 100;
+        fake.Policies[TaskOverdue]["_sprk_currentversion_value"] = null;
+        fake.Versions.Remove(policy.Versions[0].VersionId);
+        RuleDomains.IsOntologyPolicy(ElementOf(fake.Policies[TaskOverdue])).Should().BeFalse("the fixture row belongs to another rule domain");
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("POL-TASK-OVERDUE").And.Contain(TaskOverdue.ToString("D")).And.Contain(expectedDomain)
+            .And.Contain("not an Ontology policy").And.Contain("an administrator must resolve").And.Contain("Nothing was written for this policy");
+        fake.Writes.Should().BeEmpty("another domain's row is never patched, given versions, ended or re-pointed");
+        fake.Policies[TaskOverdue]["sprk_priority"]!.GetValue<int>().Should().Be(100);
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("null")]
+    [InlineData("ontology")]
+    public async Task ExistingRowWithAnEmptyOrOntologyDomain_IsAnOntologyPolicy_AndIsSeeded(string domain)
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+        await seeder.SeedAsync(Input(), CancellationToken.None);
+        var row = fake.Policies[TaskOverdue];
+        switch (domain)
+        {
+            case "absent": row.Remove(RuleDomains.PolicyDomainColumn); break;
+            case "null": row[RuleDomains.PolicyDomainColumn] = null; break;
+            default: row[RuleDomains.PolicyDomainColumn] = RuleDomains.PolicyDomainOntology; break;
+        }
+
+        row["sprk_priority"] = 100;
+        RuleDomains.IsOntologyPolicy(ElementOf(row)).Should().BeTrue("an empty domain reads as Ontology");
+        fake.Requests.Clear();
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        var patch = fake.Writes.Should().ContainSingle().Which;
+        patch.Path.Should().Be($"/api/data/v9.2/sprk_policies({TaskOverdue:D})");
+        JsonOf(patch).EnumerateObject().Select(p => p.Name).Should().Equal("sprk_priority");
+    }
+
+    [Fact]
+    public async Task PolicyRead_SelectsTheRuleDomain()
+    {
+        var fake = new FakeDataverse();
+
+        (await BuildSeeder(fake, out _).SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
+
+        fake.Requests.Where(r => r.Method == "GET" && r.Path.EndsWith("/sprk_policies", StringComparison.Ordinal))
+            .Should().NotBeEmpty().And.OnlyContain(r => r.Query.Contains("$select=") && r.Query.Contains(RuleDomains.PolicyDomainColumn));
     }
 
     [Fact]
@@ -658,6 +730,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
     private static JsonElement JsonOf((string Method, string Path, string Query, string? Body, string? Authorization) request)
     {
         using var document = JsonDocument.Parse(request.Body!);
+        return document.RootElement.Clone();
+    }
+
+    private static JsonElement ElementOf(JsonObject row)
+    {
+        using var document = JsonDocument.Parse(row.ToJsonString());
         return document.RootElement.Clone();
     }
 

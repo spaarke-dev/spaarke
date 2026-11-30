@@ -13,6 +13,8 @@
 //   - Version: immutable (FR-49). Every difference is a drift: policy bind, number, rule type, rule body and decision plan (compared as
 //     parsed JSON, so formatting and key order do not count), template, headline, proposed action, deactivated state. sprk_inforceto is
 //     judged separately by <see cref="PolicyComparison.EndAction"/>.
+//   - Rule domain: sprk_policy is shared by the rule domains (RuleDomains). A row that is not an Ontology policy is never compared,
+//     written or passed; <see cref="PolicyComparison.DomainRefusal"/> is the one text both callers report for it.
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
@@ -77,6 +79,26 @@ public enum PolicyVersionEnd
 /// <summary>Pure comparison of live policy rows against <see cref="PolicyEntry"/> (see the file header).</summary>
 public static class PolicyComparison
 {
+    /// <summary>
+    /// The refusal of a live sprk_policy row that is NOT an Ontology policy (sprk_domain Billing, Docketing, an unknown value or a value
+    /// of the wrong type): its policy id or code collides with a policy of another rule domain. The caller reports this INSTEAD of
+    /// comparing the row (<see cref="PolicyDiffs"/> would judge another domain's columns and current-version pointer as ours).
+    /// </summary>
+    /// <exception cref="ArgumentException">The row is an Ontology policy (<see cref="RuleDomains.IsOntologyPolicy"/>): there is nothing to refuse.</exception>
+    public static string DomainRefusal(PolicyEntry policy, JsonElement policyRow)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (RuleDomains.IsOntologyPolicy(policyRow))
+        {
+            throw new ArgumentException($"policy {policy.Code}: the row is an Ontology policy, so there is no rule-domain collision to report.", nameof(policyRow));
+        }
+
+        return $"policy {policy.Code} ({policy.PolicyId:D}) is not an Ontology policy: its {RuleDomains.PolicyDomainColumn} is " +
+               $"{PolicyLiveRead.ForeignDomain(policyRow)}. sprk_policy is shared by the rule domains and only an empty or Ontology " +
+               $"({RuleDomains.PolicyDomainOntology}) row is an ontology policy, so this row collides with a policy of another rule domain " +
+               "and is neither written nor judged here: an administrator must resolve the collision.";
+    }
+
     /// <summary>The managed policy columns, and the pointer, that differ from the definition (empty means in sync).</summary>
     public static IReadOnlyList<PolicyColumnDiff> PolicyDiffs(PolicyEntry policy, PolicyRowSnapshot row, PolicyOptionValue option)
     {

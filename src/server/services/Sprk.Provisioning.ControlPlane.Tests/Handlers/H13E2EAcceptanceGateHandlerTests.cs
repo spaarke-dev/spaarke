@@ -1248,6 +1248,92 @@ public sealed class H13E2EAcceptanceGateHandlerTests
             => throw new InvalidOperationException("boom");
     }
 
+    // ---------- AC-48..51 (#2300): the ontology policies H12b seeded gate Ready ----------
+
+    [Fact]
+    public async Task AC48_PoliciesPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var policies = new FakePolicyVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-48");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        policies.Requests.Should().ContainSingle().Which.Should().Be(new PolicyConfigurationRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.PolicyConfigurationVerified].Status.Should().Be(GateState.Verified);
+    }
+
+    [Fact]
+    public async Task AC49_PoliciesFailed_Quarantines_NamesTheScript_AndNeverReachesReady()
+    {
+        var policies = new FakePolicyVerifier { Outcome = new PolicyConfigurationOutcome.Failed("1 finding(s): policy DO-TASK-OVERDUE is ABSENT") };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-49");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationFailed);
+        failure.Diagnostic.Should().Contain("ABSENT")
+            .And.Contain("Apply-DoLanePolicies.ps1 -CustomerBusinessUnit")
+            .And.Contain("config/know-promotion.policies.json")
+            .And.Contain("Apply-IntakeApprovalPolicy.ps1")
+            .And.Contain("-Verify -RequireRows")
+            .And.Contain("new version entry");
+        failure.Diagnostic.Should().NotContain("resume H12b", "a resume never runs a completed H12b again")
+            .And.NotContain("Resume H12b");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC50_PoliciesInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var policies = new FakePolicyVerifier { Outcome = new PolicyConfigurationOutcome.Inconclusive("GET returned 503") };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-50");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC51_PolicyCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-51");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = new ThrowingPolicyVerifier());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    private sealed class FakePolicyVerifier : IPolicyConfigurationVerifier
+    {
+        public PolicyConfigurationOutcome Outcome { get; set; } = new PolicyConfigurationOutcome.Passed("ok");
+        public List<PolicyConfigurationRequest> Requests { get; } = new();
+
+        public Task<PolicyConfigurationOutcome> VerifyAsync(PolicyConfigurationRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class ThrowingPolicyVerifier : IPolicyConfigurationVerifier
+    {
+        public Task<PolicyConfigurationOutcome> VerifyAsync(PolicyConfigurationRequest request, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("boom");
+    }
+
     private readonly FakeMailboxVerifier _mailboxVerifier = new();
 
     private sealed class FakeMailboxVerifier : ICustomerMailboxVerifier
@@ -1281,6 +1367,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public ICustomerMailboxVerifier Mailbox { get; set; } = new FakeMailboxVerifier();   // task 263 — Passed by default
         public IWorklistConfigurationVerifier Worklist { get; set; } = new FakeWorklistVerifier();   // ISS-050 — Passed by default
         public ICustomerOwnerTeamsVerifier OwnerTeams { get; set; } = new FakeOwnerTeamsVerifier();   // #2429 — Passed by default
+        public IPolicyConfigurationVerifier Policies { get; set; } = new FakePolicyVerifier();   // #2300 — Passed by default
 
         public FakeValidator ValidatorFake => (FakeValidator)Validator;
         public FakeTrapVerifier TrapsFake => (FakeTrapVerifier)Traps;
@@ -1336,7 +1423,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, seams.Worklist, seams.OwnerTeams, Options.Create(options),
+            registryClient, seams.Mailbox, seams.Worklist, seams.OwnerTeams, seams.Policies, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 

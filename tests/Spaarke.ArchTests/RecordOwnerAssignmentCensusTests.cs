@@ -587,6 +587,19 @@ public class RecordOwnerAssignmentCensusTests
         DirectMessageTeam,
 
         /// <summary>
+        /// #2300 (H12b policies seed), decision D-197: a NEW ontology policy or policy version row that the provisioning control plane
+        /// creates on a customer environment is owned by that customer's memberless "Spaarke Restricted Content Owners" team. H7c
+        /// creates the team and hands its id to H12b through <c>InterStepState.RestrictedContentOwnerTeamId</c>; the seed re-checks it
+        /// (Owner team, not default, no member) before any write. Why the resolver does not apply: these are configuration rows that
+        /// name no core record (no parent to answer from), and the control plane has no reference to the BFF, so it cannot call
+        /// <c>IRecordOwnershipResolver</c>; the team is the one the resolver itself gives a no-parent row (EB-D-168a). An existing row
+        /// is never re-owned. Asserted (<see cref="EveryRestrictedContentConfigurationWriteIsNarrow"/>): the member's owner value is
+        /// the team id parsed from <c>RestrictedContentOwnerTeamId</c>, and the file creates only <c>sprk_policy</c> and
+        /// <c>sprk_policyversion</c> rows.
+        /// </summary>
+        RestrictedContentConfiguration,
+
+        /// <summary>
         /// Task 182: a write the contract forbids, listed only until the named ontology task removes it. Used only by
         /// <see cref="BusinessUnitWrites"/> (a direct <c>owningbusinessunit</c> write is never anything else).
         /// </summary>
@@ -802,6 +815,16 @@ public class RecordOwnerAssignmentCensusTests
             + "OwnDirectAfterContentAsync, MessagingIngestor and CommunicationService) and from an unfile (AfterReparentAsync, behind "
             + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
             + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
+
+        // #2300, decision D-197 (policy rows on a customer environment are owned by its Restricted Content Owners team); EB-D-168a (the
+        // same team the resolver gives a row with no parent). The control plane cannot reach IRecordOwnershipResolver (no BFF reference).
+        new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "PolicyCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b policies seed (#2300): a NEW ontology sprk_policy row (config/*.policies.json, no core record) is created owned by the "
+            + "customer's memberless Restricted Content Owners team, whose id H7c records in InterStepState.RestrictedContentOwnerTeamId "
+            + "and the seed re-checks before any write (D-197); an existing row is never re-owned."),
+        new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "VersionCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
+            + "Owners team as its policy (D-197); an existing version is never re-owned."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -956,6 +979,89 @@ public class RecordOwnerAssignmentCensusTests
         }
 
         return RootFollowsFilingWriteShape.All(shape => memberBody.IndexOf(shape, writes.Min(), StringComparison.Ordinal) > 0);
+    }
+
+    // #2300 / D-197: a RestrictedContentConfiguration owner write is not a resolver answer (the control plane cannot call the resolver),
+    // so it is allowed only in its narrow shape: the owner value is the team id the file parsed from RestrictedContentOwnerTeamId (H7c's
+    // team, handed over in InterStepState), never a literal or a team found another way, and the file's creates are literal POSTs to the
+    // two policy tables only. Widening either fails here; the controls below prove both checks fire.
+    private static readonly Regex RestrictedContentTeamParse = new(
+        @"\bGuid\.TryParse\s*\(\s*[\w.]*\bRestrictedContentOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
+
+    private static readonly Regex PostEntitySet = new(@"\bHttpMethod\.Post\s*,\s*(?<set>""[^""]*""|[^,)]+)", RegexOptions.Compiled);
+
+    private static readonly string[] RestrictedContentConfigurationSets = { "\"sprk_policies\"", "\"sprk_policyversions\"" };
+
+    [Fact(DisplayName = "#2300 (D-197): a RestrictedContentConfiguration owner write takes the H7c team id and its file creates only policy rows")]
+    public void EveryRestrictedContentConfigurationWriteIsNarrow()
+    {
+        var files = ServerFiles();
+        var globalKeys = GlobalOwnerKeys(files);
+        var entries = OwnerWrites.Where(e => e.Kind == OwnerWriteKind.RestrictedContentConfiguration).ToList();
+        Assert.NotEmpty(entries); // the H12b policies seed is censused
+        var problems = entries
+            .SelectMany(e => CodeOf(files, e.FileName) is { } code
+                ? RestrictedContentConfigurationProblems(code, e.FileName, e.Member, globalKeys)
+                : new[] { $"{e.FileName}: not found" })
+            .ToList();
+        Assert.True(problems.Count == 0,
+            "RestrictedContentConfiguration owner writes outside their narrow shape (#2300, D-197):" + Environment.NewLine +
+            string.Join(Environment.NewLine, problems));
+
+        // Must-not-fire control: the sanctioned shape.
+        const string parse = "if (!Guid.TryParse(input.RestrictedContentOwnerTeamId, out var teamId)) return; ";
+        const string post = "await dv.SendAsync(HttpMethod.Post, \"sprk_policies\", Body(p)); ";
+        const string member = "private Dictionary<string, object?> Body(PolicyEntry p) => new() { [\"sprk_name\"] = p.Name, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
+        var sanctioned = "class S { async Task Run() { " + parse + post + "} " + member + " }";
+        var none = new HashSet<string>();
+        Assert.Empty(RestrictedContentConfigurationProblems(sanctioned, "Seeded.cs", "Body", none));
+
+        // Must-fire controls, one change at a time: an owner taken from anything else, a parsed literal id, no parse of the H7c team id,
+        // a create of another table, a POST to a computed entity set.
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("({teamId:D})", "({otherTeam:D})"), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace("({teamId:D})", "({teamId:D}{Guid.Parse(x)})"), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("RestrictedContentOwnerTeamId", "OtherTeamId"), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("\"sprk_policies\"", "\"sprk_documents\""), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(sanctioned.Replace("\"sprk_policies\"", "entitySet"), "Seeded.cs", "Body", none));
+    }
+
+    /// <summary>The problems of one <see cref="OwnerWriteKind.RestrictedContentConfiguration"/> member (see the section comment).</summary>
+    private static IEnumerable<string> RestrictedContentConfigurationProblems(
+        string code, string fileName, string member, IReadOnlySet<string> globalKeys)
+    {
+        var team = RestrictedContentTeamParse.Match(code);
+        if (!team.Success)
+        {
+            yield return $"{fileName}: does not parse its owner team from RestrictedContentOwnerTeamId";
+            yield break;
+        }
+
+        if (MethodBody(code, member) is not { } body)
+        {
+            yield return $"{fileName}.{member}: member not found";
+            yield break;
+        }
+
+        var writes = OwnerWritesIn(body, globalKeys).ToList();
+        if (writes.Count == 0)
+            yield return $"{fileName}.{member}: censused as RestrictedContentConfiguration but writes no owner";
+
+        var teamName = new Regex(@"\b" + Regex.Escape(team.Groups["name"].Value) + @"\b");
+        foreach (var (_, valueStart) in writes)
+        {
+            var (end, _) = ValueEnd(body, valueStart);
+            var value = body[valueStart..end];
+            if (HardCodedId.IsMatch(value) || !teamName.IsMatch(value))
+                yield return $"{fileName}.{member}: owner value `{value.Trim()}` is not the team id parsed from RestrictedContentOwnerTeamId";
+        }
+
+        var sets = PostEntitySet.Matches(code).Select(m => m.Groups["set"].Value.Trim()).ToList();
+        if (sets.Count == 0)
+            yield return $"{fileName}: creates nothing through a literal POST";
+
+        foreach (var set in sets.Where(s => !RestrictedContentConfigurationSets.Contains(s, StringComparer.Ordinal)))
+            yield return $"{fileName}: creates through a POST to {set}, not only sprk_policies / sprk_policyversions";
     }
 
     /// <summary>
