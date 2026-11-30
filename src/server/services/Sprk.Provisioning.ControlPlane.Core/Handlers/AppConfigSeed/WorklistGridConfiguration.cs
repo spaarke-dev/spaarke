@@ -228,11 +228,17 @@ internal sealed partial class WorklistGridConfiguration
             }
 
             var row = values[0];
+            if (!row.TryGetProperty("statecode", out var state) || state.ValueKind != JsonValueKind.Number)
+            {
+                // An unreadable state is no verdict, never "inactive" (which would quarantine at H13).
+                return new WorklistRowRead.Error($"GET sprk_gridconfigurations({RowId:D}) returned the row without a numeric statecode.");
+            }
+
             return new WorklistRowRead.Present(new WorklistRow(
                 Name: OptionalText(row, "sprk_name"),
                 Entity: OptionalText(row, "sprk_entitylogicalname"),
                 ConfigJson: OptionalText(row, "sprk_configjson"),
-                StateCode: row.TryGetProperty("statecode", out var state) && state.ValueKind == JsonValueKind.Number ? state.GetInt32() : -1));
+                StateCode: state.GetInt32()));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

@@ -1118,6 +1118,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
         failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-WorklistGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Resume H12b", "a resume never runs a completed H12b again");
         seams.Registry.CallCount.Should().Be(0);
     }
 

@@ -358,6 +358,19 @@ public sealed class WorklistGridConfigurationTests
     }
 
     [Fact]
+    public async Task Verifier_RowWithoutStatecode_IsInconclusive_NotInactive()
+    {
+        var fake = new FakeDataverse();
+        var noState = JsonNode.Parse(RowJson())!;
+        noState["value"]![0]!.AsObject().Remove("statecode");
+        fake.Gets.Enqueue(Ok(noState.ToJsonString()));
+
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+
+        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>().Which.Diagnostic.Should().Contain("statecode");
+    }
+
+    [Fact]
     public async Task Verifier_TokenFails_IsInconclusive_WithoutCallingDataverse()
     {
         var fake = new FakeDataverse();

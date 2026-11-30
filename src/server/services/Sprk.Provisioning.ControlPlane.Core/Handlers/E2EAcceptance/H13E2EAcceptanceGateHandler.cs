@@ -697,9 +697,10 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         {
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.WorklistConfigurationFailed,
-                $"The Console Worklist is not configured (ISS-050): {worklistFailed.Problem}. Resume H12b (its worklist scope " +
-                "creates or updates the row) or run scripts/Apply-WorklistGridConfiguration.ps1 against the stamp and confirm " +
-                "with -Verify -RequireRow, then resume.",
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The Console Worklist is not configured (ISS-050): {worklistFailed.Problem}. Run " +
+                "scripts/Apply-WorklistGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
