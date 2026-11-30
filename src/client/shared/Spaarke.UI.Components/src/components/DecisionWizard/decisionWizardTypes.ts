@@ -16,6 +16,7 @@
  */
 
 import type { ILookupItem } from '../../types/LookupTypes';
+import type { SignalClaimResult } from '../../utils/claimSignal';
 import type { DecisionOutcome, EvidenceTier, RecordClass, ResolutionType } from '../ConsoleKit';
 import type { WorklistCore, WorklistItem } from '../Worklist/types';
 
@@ -113,6 +114,21 @@ export interface DecisionPlan {
    * landed). The wizard resumes it: the review is posted again unchanged with `retry`, never as a new review id.
    */
   unfinished?: DecisionUnfinishedReview | null;
+  /**
+   * Task 025: what must be true before this item's actions can be taken, as the server describes it. A CLOSED set of kinds (only
+   * `claim` today): the wizard reads `claim` and ignores any other kind as if it were absent. Absent: nothing is required, as before.
+   */
+  prerequisites?: DecisionPrerequisite[];
+}
+
+/**
+ * One prerequisite of a decision plan (task 025). `claim`: the item must be claimed by the caller before it is decided; `satisfied` is
+ * true when the caller holds the claim. `claimedByName` is a display name only (never an id or an address), absent or null when masked.
+ */
+export interface DecisionPrerequisite {
+  kind: string;
+  satisfied: boolean;
+  claimedByName?: string | null;
 }
 
 /** Task 191 fix round 1: an unfinished review as the plan read returns it. */
@@ -269,6 +285,11 @@ export interface DecisionWizardService {
   getSuppression(signalId: string): Promise<SuppressionStatus>;
   /** Resolves with the 200 body; rejects with `DecisionCommitError` for anything else. */
   commit(signalId: string, review: DecisionReview): Promise<DecisionCommitResult>;
+  /**
+   * Claims the item for the caller (`POST /api/v1/signals/{signalId}/claim`, task 025). Never throws: `{ ok: false, message }` carries a
+   * fixed sentence to show. Optional so a host without one shows the claim prompt with no Claim button (the item stays blocked).
+   */
+  claim?(signalId: string): Promise<SignalClaimResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -434,24 +455,6 @@ export type DecisionOpenLookup = ((
 
 /** The host's "open this record in a modal above the wizard" (`INavigationService.openRecordModal`). */
 export type DecisionOpenRecord = (entityName: string, entityId: string) => Promise<void> | void;
-
-/**
- * Optional seam (spaarke-intake-pipeline-r1 task 019, C): a step the host asks the person to take BEFORE this item can be decided
- * (the intake claim). The wizard shows `label` as a button on What was found, with `prompt` above it, and keeps the item's action
- * steps unreachable until `run` answers `ok: true`. The wizard knows nothing about what `run` does (ADR-012: no route, no fetch here);
- * `message` is the host's own text and is shown as it is, for a success and a refusal alike.
- */
-export interface DecisionPreDecision {
-  /** The button, for example "Claim". */
-  label: string;
-  /** Why the step is needed, shown above the button. */
-  prompt?: string;
-  /** Runs the step. The host answers; a rejection is shown as a plain failure. */
-  run: () => Promise<{ ok: boolean; message: string }>;
-}
-
-/** The host's pre-decision step for one OPEN item, or null when the item needs none. Absent from the wizard: no item has one. */
-export type DecisionPreDecisionProvider = (item: DecisionWizardItem) => DecisionPreDecision | null;
 
 /** The host's loader for one item. Rejects when the item cannot be read. */
 export type DecisionItemLoader = (signalId: string) => Promise<DecisionWizardItem>;

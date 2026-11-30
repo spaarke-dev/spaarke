@@ -45,8 +45,6 @@ import type {
   DecisionOpenLookup,
   DecisionOpenRecord,
   DecisionPlan,
-  DecisionPreDecision,
-  DecisionPreDecisionProvider,
   DecisionResolution,
   DecisionReview,
   DecisionSendChoice,
@@ -102,12 +100,6 @@ export interface DecisionWizardProps {
    * or false: Escape never closes it (the shell's explicit dismissal), as before.
    */
   closeOnEscape?: boolean;
-  /**
-   * Optional seam (spaarke-intake-pipeline-r1 task 019): a step the host asks the person to take before an item can be decided (the
-   * intake claim). Called for each OPEN item; a step it returns is shown on What was found and keeps the item's action steps unreachable
-   * until it succeeds. Absent, or null for an item: no step, as before.
-   */
-  preDecision?: DecisionPreDecisionProvider;
 }
 
 type Loaded =
@@ -159,7 +151,6 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
-  preDecision,
 }) => {
   const today = React.useMemo(() => todayProp ?? new Date(), [todayProp]);
 
@@ -408,27 +399,47 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
     [updateDraft]
   );
 
-  // ---- The host's pre-decision step (optional seam, task 019) --------------------------------------------
-  // Per item: whether it ran ok, whether it is in flight, and the host's last answer. Single-flight per item: a second click while it
-  // is out sends nothing. The host's `run` is never given the wizard's state, and its message is shown as it comes.
-  const [preStates, setPreStates] = React.useState<
-    Partial<Record<string, { done: boolean; running: boolean; result: { ok: boolean; message: string } | null }>>
+  // ---- The claim prerequisite (task 025) -----------------------------------------------------------------
+  // The plan says whether the caller holds the claim (`prerequisites`, kind `claim`); the wizard never decides that itself. Per item:
+  // whether the call is in flight and the last refusal. Single-flight per item: a second click while it is out sends nothing. After a
+  // successful claim the plan is READ AGAIN from the server (in place: the dialog does not go back to Loading and keeps its step) so the
+  // prerequisite is re-read, never assumed.
+  const [claimStates, setClaimStates] = React.useState<
+    Partial<Record<string, { running: boolean; failure: string | null }>>
   >({});
-  const preRunning = React.useRef(new Set<string>());
-  const runPreDecision = React.useCallback(async (id: string, step: DecisionPreDecision) => {
-    if (preRunning.current.has(id)) return;
-    preRunning.current.add(id);
-    setPreStates(prev => ({ ...prev, [id]: { done: prev[id]?.done ?? false, running: true, result: null } }));
-    let result: { ok: boolean; message: string };
+  const claiming = React.useRef(new Set<string>());
+  const runClaim = React.useCallback(async (id: string) => {
+    const svc = live.current.service;
+    if (!svc.claim || claiming.current.has(id)) return;
+    claiming.current.add(id);
+    setClaimStates(prev => ({ ...prev, [id]: { running: true, failure: null } }));
+    let failure: string | null = null;
     try {
-      result = await step.run();
+      const answer = await svc.claim(id);
+      if (answer.ok) {
+        try {
+          const plan = await svc.getPlan(id);
+          if (mounted.current) {
+            setLoaded(prev => {
+              const l = prev[id];
+              return l?.status === 'ready'
+                ? { ...prev, [id]: { ...l, plan: { ...l.plan, prerequisites: plan.prerequisites } } }
+                : prev;
+            });
+          }
+        } catch {
+          failure = 'This item was claimed, but it could not be refreshed. Close it and open it again.';
+        }
+      } else {
+        failure = answer.message;
+      }
     } catch {
-      // A host that rejects instead of answering is shown as a plain failure (its error text is not shown: it may name a record).
-      result = { ok: false, message: 'This step could not be completed. Try again.' };
+      // The service never throws; a double that does is a plain failure (its text is not shown: it may name a record).
+      failure = 'The item could not be claimed right now. Try again.';
     }
-    preRunning.current.delete(id);
+    claiming.current.delete(id);
     if (!mounted.current) return;
-    setPreStates(prev => ({ ...prev, [id]: { done: result.ok, running: false, result } }));
+    setClaimStates(prev => ({ ...prev, [id]: { running: false, failure } }));
   }, []);
 
   // ---- What is closed, what is open --------------------------------------------------------------------
@@ -519,18 +530,19 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   let view: DecisionItemView;
   if (state?.status === 'ready' && (draft || state.item.resolution)) {
     const resolution = done?.resolution ?? state.item.resolution ?? null;
-    // The host's step applies to an OPEN item only. A review already pinned by a failed attempt is past it (the step ran before).
-    const step = preDecision && !resolution ? preDecision(state.item) : null;
-    const stepState = preStates[currentId];
-    const preDecisionState =
-      step && !resolution
+    // The claim prerequisite applies to an OPEN item only. A review already pinned by a failed attempt is past it (it was claimed then).
+    // Only the `claim` kind is read: any other kind is ignored as if it were absent (the set is closed, and the server may add kinds).
+    const prerequisite = state.plan.prerequisites?.find(p => p.kind === 'claim');
+    const stepState = claimStates[currentId];
+    const claimState =
+      prerequisite && !resolution
         ? {
-            label: step.label,
-            prompt: step.prompt,
+            satisfied: prerequisite.satisfied === true || pinned[currentId] != null,
+            claimedByName: prerequisite.claimedByName?.trim() || null,
+            canClaim: typeof service.claim === 'function',
             running: stepState?.running ?? false,
-            done: (stepState?.done ?? false) || pinned[currentId] != null,
-            result: stepState?.result ?? null,
-            run: () => void runPreDecision(currentId, step),
+            failure: stepState?.failure ?? null,
+            run: () => void runClaim(currentId),
           }
         : null;
     view = {
@@ -557,7 +569,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
         onNextOpenItem: nextOpenIndex >= 0 ? () => setIndex(nextOpenIndex) : undefined,
         collectBecause,
         evidenceLinks,
-        preDecision: preDecisionState,
+        claim: claimState,
       },
     };
   } else if (state?.status === 'error') {

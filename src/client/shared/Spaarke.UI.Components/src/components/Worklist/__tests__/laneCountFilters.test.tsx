@@ -496,17 +496,17 @@ describe('static guards', () => {
     const files = fs.readdirSync(dir).filter(f => /\.tsx$/.test(f));
     // the worklist folder holds MatterCard and IssueLine (the row) and, since task 059, the widget that arranges the cards and its
     // two parts (lane panel, disclosures) and, since task 155, the disposition picker (a FormModal, not a card) and, since task 195,
-    // the Invoice Review modal (an SprkModal around an iframe, not a card) and, since task 019 of the intake pipeline, the row action
-    // button (the host's Claim, a button under a row, not a card); the count filters are still MetricCardRow data, not a
-    // new card component
+    // the Invoice Review modal (an SprkModal around an iframe, not a card) and, since task 025 of the intake pipeline, the claim
+    // line (Claim, or who holds it, drawn from the row's own `claim` data under a row, not a card); the count filters are still
+    // MetricCardRow data, not a new card component
     expect(files.sort()).toEqual([
       'InquiryDispositionPicker.tsx',
       'InvoiceReviewModal.tsx',
       'IssueLine.tsx',
       'MatterCard.tsx',
+      'WorklistClaim.tsx',
       'WorklistDisclosures.tsx',
       'WorklistLanePanel.tsx',
-      'WorklistRowActionButton.tsx',
       'WorklistWidget.tsx',
     ]);
   });

@@ -63,6 +63,11 @@ export interface WorklistItem {
    * and never the Decision wizard. Every other item omits it.
    */
   invoiceReview?: InvoiceReviewTarget | null;
+  /**
+   * Set by the route (task 025) on a Decide-lane open row whose item needs a claim before it is decided (the intake request). The row
+   * shows Claim, "Claimed by you" or "Claimed by {name}" from it. Every other row omits it and renders exactly as before.
+   */
+  claim?: WorklistItemClaim | null;
 }
 
 /** The invoice (and optionally the line) a billing item is decided on in the Invoice Review page (D-207). */
@@ -73,20 +78,17 @@ export interface InvoiceReviewTarget {
   lineId?: string | null;
 }
 
-/**
- * Optional seam (spaarke-intake-pipeline-r1 task 019, C): an action the host offers on ONE row, shown as a button under the line (the
- * intake Claim). The widget knows nothing about what `run` does (ADR-012: no route, no fetch here); `message` is the host's own text,
- * shown as it is for a success and a refusal alike. After `ok: true` the widget reads the lists again.
- */
-export interface WorklistRowAction {
-  /** The button, for example "Claim". */
-  label: string;
-  /** Runs the action. The host answers; a rejection is shown as a plain failure. */
-  run: () => Promise<{ ok: boolean; message: string }>;
-}
+/** Who holds a Decide-lane item's claim, from the caller's point of view (decided by the route against the caller, never by the client). */
+export type WorklistClaimState = 'unclaimed' | 'mine' | 'other';
 
-/** The host's action for one row (its item and core record), or null when the row has none. Absent from the widget: no row has one. */
-export type WorklistRowActionProvider = (item: WorklistItem, core: WorklistCore | null) => WorklistRowAction | null;
+/**
+ * Set by the route (spaarke-intake-pipeline-r1 task 025) on a Decide-lane open row whose item needs a claim; absent on every other
+ * row. `claimedByName` is a display name only, and may be absent or null (masked) even when `state` is `other`.
+ */
+export interface WorklistItemClaim {
+  state: WorklistClaimState;
+  claimedByName?: string | null;
+}
 
 /** True for a billing item (D-207): it carries an invoice to open in Invoice Review. */
 export function hasInvoiceReview(item: Pick<WorklistItem, 'invoiceReview'>): boolean {

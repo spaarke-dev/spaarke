@@ -5,8 +5,10 @@
  *      (an ordinary Decide plan still dismisses exactly as before);
  *  (B) complete-triage leaves the item open for the shortly-following re-evaluation and says so in its own words (the budget inquiry keeps
  *      "Inquiry sent, still open");
- *  (C) an optional PRE-DECISION step (`preDecision`, here Claim) gates the FOUND step's Next: absent, nothing shows and Next works; present,
- *      the step shows for the item the provider names only, runs once per click, shows the host's sentence, and unlocks Next after success.
+ *  (C) task 025 (replacing 019's host `preDecision` seam): the plan's SERVER-described `prerequisites` (kind `claim`) gate the FOUND step's
+ *      Next. Absent data: nothing shows and Next works. An unknown kind is ignored. Unsatisfied: the prompt and a Claim button (one call per
+ *      click), Next held; after a claim the plan is read again and Next unlocks only when the reloaded plan says satisfied; a refusal
+ *      shows its sentence and Next stays held.
  */
 
 import '@testing-library/jest-dom';
@@ -14,11 +16,12 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type {
   DecisionAction,
   DecisionPlan,
-  DecisionPreDecision,
+  DecisionPrerequisite,
   DecisionReview,
   DecisionWizardItem,
 } from '../decisionWizardTypes';
 import { PATH_B_ID, commitResult, decideReasons, pathBItem, pathBPlan } from '../__fixtures__/decisionWizardFixtures';
+import type { SignalClaimResult } from '../../../utils/claimSignal';
 import { makeLoader, makeService, renderWizard } from './decisionTestKit';
 
 const INTAKE_ID = '66666666-6666-6666-6666-666666666666';
@@ -201,94 +204,169 @@ describe('(B) a per-action left-open note', () => {
   });
 });
 
-describe('(C) the optional pre-decision step (Claim)', () => {
-  const claim = (run: DecisionPreDecision['run']): DecisionPreDecision => ({
-    label: 'Claim',
-    prompt: 'Claim this request to decide it.',
-    run,
+describe('(C) the plan-described claim prerequisite', () => {
+  const planWith = (prerequisites: DecisionPrerequisite[] | undefined): DecisionPlan => ({
+    ...approvalPlan,
+    ...(prerequisites ? { prerequisites } : {}),
   });
 
-  it('absent: no pre-decision UI shows and Next is available at once', async () => {
-    setup([approvalItem]);
+  /** A service whose plan read answers from `answers` in turn (the last answer repeats): the first read is the open, the next the reload. */
+  function claimService(
+    answers: Array<DecisionPrerequisite[] | undefined>,
+    claim?: jest.Mock<Promise<SignalClaimResult>, [string]>
+  ) {
+    const base = makeService({ plans });
+    let reads = 0;
+    base.getPlan.mockImplementation(async id => {
+      if (id !== INTAKE_ID) return plans[id];
+      const answer = answers[Math.min(reads, answers.length - 1)];
+      reads += 1;
+      return planWith(answer);
+    });
+    return Object.assign(base, claim ? { claim } : {});
+  }
+
+  function setupWith(service: ReturnType<typeof claimService>) {
+    return renderWizard({
+      service,
+      loadItem: makeLoader([approvalItem]),
+      itemIds: [INTAKE_ID],
+      startItemId: INTAKE_ID,
+    });
+  }
+
+  it('absent: a plan with no prerequisites shows no claim UI and Next is available at once', async () => {
+    setupWith(claimService([undefined]));
 
     await screen.findByTestId('step-found');
 
-    expect(screen.queryByTestId('pre-decision')).toBeNull();
+    expect(screen.queryByTestId('claim-prerequisite')).toBeNull();
     expect(button('Next')).toBeEnabled();
   });
 
-  it('present for the item: shows Claim, holds Next until the claim succeeds, then shows the host sentence and unlocks Next', async () => {
-    const run = jest.fn().mockResolvedValue({ ok: true, message: 'You have claimed this request.' });
-    setup([approvalItem], { preDecision: () => claim(run) });
+  it('an unknown prerequisite kind is ignored: no UI and no block', async () => {
+    setupWith(claimService([[{ kind: 'review', satisfied: false }]]));
+
+    await screen.findByTestId('step-found');
+
+    expect(screen.queryByTestId('claim-prerequisite')).toBeNull();
+    expect(button('Next')).toBeEnabled();
+  });
+
+  it('unsatisfied: shows the prompt and Claim, holds Next; the claim reloads the plan and Next unlocks when it says satisfied', async () => {
+    const claim = jest.fn().mockResolvedValue({ ok: true });
+    const service = claimService([[{ kind: 'claim', satisfied: false }], [{ kind: 'claim', satisfied: true }]], claim);
+    setupWith(service);
 
     const found = await screen.findByTestId('step-found');
-    expect(within(found).getByTestId('pre-decision')).toHaveTextContent('Claim this request to decide it.');
+    expect(within(found).getByTestId('claim-prerequisite')).toHaveTextContent('Claim this item before you decide it.');
     expect(button('Next')).toBeDisabled();
+    expect(service.getPlan).toHaveBeenCalledTimes(1);
 
-    await act(async () => click(screen.getByTestId('pre-decision-button')));
+    await act(async () => click(screen.getByTestId('claim-button')));
 
-    expect(await screen.findByTestId('pre-decision-result')).toHaveTextContent('You have claimed this request.');
-    expect(run).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(button('Next')).toBeEnabled());
-    expect(screen.queryByTestId('pre-decision-button')).toBeNull();
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(claim).toHaveBeenCalledWith(INTAKE_ID);
+    expect(service.getPlan).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('claim-held')).toHaveTextContent('Claimed by you');
+    expect(screen.queryByTestId('claim-button')).toBeNull();
+    expect(screen.queryByTestId('claim-failure')).toBeNull();
   });
 
-  it('a refusal shows the sentence, keeps Next held and lets the person try again', async () => {
-    const run = jest
+  it('a claim whose reloaded plan is still unsatisfied does not unlock Next (the server decides, not the click)', async () => {
+    const claim = jest.fn().mockResolvedValue({ ok: true });
+    const service = claimService([[{ kind: 'claim', satisfied: false }]], claim);
+    setupWith(service);
+    await screen.findByTestId('step-found');
+
+    await act(async () => click(screen.getByTestId('claim-button')));
+
+    await waitFor(() => expect(service.getPlan).toHaveBeenCalledTimes(2));
+    expect(button('Next')).toBeDisabled();
+  });
+
+  it('a refusal shows the sentence, keeps Next held, reloads nothing and lets the person try again', async () => {
+    const claim = jest
       .fn()
-      .mockResolvedValueOnce({ ok: false, message: 'Someone else has claimed this request.' })
-      .mockResolvedValueOnce({ ok: true, message: 'You have claimed this request.' });
-    setup([approvalItem], { preDecision: () => claim(run) });
+      .mockResolvedValueOnce({ ok: false, message: 'Someone else has claimed this item.' })
+      .mockResolvedValueOnce({ ok: true });
+    const service = claimService([[{ kind: 'claim', satisfied: false }], [{ kind: 'claim', satisfied: true }]], claim);
+    setupWith(service);
     await screen.findByTestId('step-found');
 
-    await act(async () => click(screen.getByTestId('pre-decision-button')));
-    expect(await screen.findByTestId('pre-decision-result')).toHaveTextContent(
-      'Someone else has claimed this request.'
-    );
+    await act(async () => click(screen.getByTestId('claim-button')));
+    const failure = await screen.findByTestId('claim-failure');
+    expect(failure).toHaveTextContent('Someone else has claimed this item.');
+    expect(failure).toHaveAttribute('role', 'status');
     expect(button('Next')).toBeDisabled();
+    expect(service.getPlan).toHaveBeenCalledTimes(1);
 
-    await act(async () => click(screen.getByTestId('pre-decision-button')));
+    await act(async () => click(screen.getByTestId('claim-button')));
     await waitFor(() => expect(button('Next')).toBeEnabled());
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(claim).toHaveBeenCalledTimes(2);
   });
 
-  it('a thrown run is shown as a retryable sentence, never an unhandled error', async () => {
-    const run = jest.fn().mockRejectedValue(new Error('network down: secret detail'));
-    setup([approvalItem], { preDecision: () => claim(run) });
+  it('a claim that throws is shown as a plain retryable sentence, never its text', async () => {
+    const claim = jest.fn().mockRejectedValue(new Error('network down: secret detail'));
+    setupWith(claimService([[{ kind: 'claim', satisfied: false }]], claim));
     await screen.findByTestId('step-found');
 
-    await act(async () => click(screen.getByTestId('pre-decision-button')));
+    await act(async () => click(screen.getByTestId('claim-button')));
 
-    const result = await screen.findByTestId('pre-decision-result');
-    expect(result).toHaveTextContent('This step could not be completed. Try again.');
-    expect(result.textContent).not.toContain('secret detail');
+    const failure = await screen.findByTestId('claim-failure');
+    expect(failure).toHaveTextContent('The item could not be claimed right now. Try again.');
+    expect(failure.textContent).not.toContain('secret detail');
     expect(button('Next')).toBeDisabled();
   });
 
-  it('is disabled while the claim is in flight, and a second click sends no second call', async () => {
-    let finish: (v: { ok: boolean; message: string }) => void = () => undefined;
-    const run = jest.fn(() => new Promise<{ ok: boolean; message: string }>(resolve => (finish = resolve)));
-    setup([approvalItem], { preDecision: () => claim(run) });
+  it('is disabled while the claim is in flight, and a double click sends one call', async () => {
+    let finish: (v: SignalClaimResult) => void = () => undefined;
+    const claim = jest.fn(() => new Promise<SignalClaimResult>(resolve => (finish = resolve)));
+    const service = claimService([[{ kind: 'claim', satisfied: false }], [{ kind: 'claim', satisfied: true }]], claim);
+    setupWith(service);
     await screen.findByTestId('step-found');
 
-    const claimButton = screen.getByTestId('pre-decision-button');
+    const claimButton = screen.getByTestId('claim-button');
     click(claimButton);
     click(claimButton);
 
     expect(claimButton).toBeDisabled();
-    expect(run).toHaveBeenCalledTimes(1);
-    await act(async () => finish({ ok: true, message: 'You have claimed this request.' }));
+    expect(claim).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ok: true }));
     await waitFor(() => expect(button('Next')).toBeEnabled());
+    expect(claim).toHaveBeenCalledTimes(1);
   });
 
-  it('only for the item the provider names: another item in the same wizard has no Claim and Next works', async () => {
-    const run = jest.fn().mockResolvedValue({ ok: true, message: 'ok' });
-    setup([pathBItem], { preDecision: item => (item.row.signalId === INTAKE_ID ? claim(run) : null) });
+  it('claimed by someone else (named): shows who, offers no button and holds Next', async () => {
+    const claim = jest.fn();
+    setupWith(claimService([[{ kind: 'claim', satisfied: false, claimedByName: 'Pat Doe' }]], claim));
 
     await screen.findByTestId('step-found');
 
-    expect(screen.queryByTestId('pre-decision')).toBeNull();
+    expect(screen.getByTestId('claim-other')).toHaveTextContent('Claimed by Pat Doe.');
+    expect(screen.queryByTestId('claim-button')).toBeNull();
+    expect(button('Next')).toBeDisabled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it('already held (satisfied): a small note, no button, Next available', async () => {
+    setupWith(claimService([[{ kind: 'claim', satisfied: true }]], jest.fn()));
+
+    await screen.findByTestId('step-found');
+
+    expect(screen.getByTestId('claim-held')).toHaveTextContent('Claimed by you');
+    expect(screen.queryByTestId('claim-button')).toBeNull();
     expect(button('Next')).toBeEnabled();
-    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a service with no claim method: the prompt shows with no button and Next stays held', async () => {
+    setupWith(claimService([[{ kind: 'claim', satisfied: false }]]));
+
+    const found = await screen.findByTestId('step-found');
+
+    expect(within(found).getByTestId('claim-prerequisite')).toHaveTextContent('Claim this item before you decide it.');
+    expect(screen.queryByTestId('claim-button')).toBeNull();
+    expect(button('Next')).toBeDisabled();
   });
 });

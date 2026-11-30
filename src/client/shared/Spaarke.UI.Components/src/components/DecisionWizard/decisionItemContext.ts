@@ -73,23 +73,28 @@ export interface DecisionItemContextValue {
   collectBecause?: boolean;
   /** Optional seam: an evidence line that names a record (`ref` = `{table}:{guid}`) gets "Open in Spaarke" through `openRecord`. Absent or false: none, as before. */
   evidenceLinks?: boolean;
-  /** Optional seam (task 019): a step to take before this item can be decided (the intake claim). Absent: none, as before. */
-  preDecision?: DecisionPreDecisionState | null;
+  /**
+   * The item's claim prerequisite, read from the plan (task 025). Absent or null when the plan has none, and for an item that is
+   * already closed: no UI and no block, as before.
+   */
+  claim?: DecisionClaimState | null;
 }
 
 /**
- * The host's pre-decision step for the open item (task 019, C), with what the wizard knows of it: running, done, and the host's last
- * answer. Absent from the context when the host supplied no step for this item.
+ * The claim prerequisite of the open item (task 025), with what the wizard knows of it. It blocks the What was found step's Next until
+ * `satisfied` (UX only: the commit route refuses an unclaimed item too).
  */
-export interface DecisionPreDecisionState {
-  label: string;
-  prompt?: string;
-  /** True while `run` is in flight (the button is disabled). */
+export interface DecisionClaimState {
+  /** True when the caller holds the claim (read from the plan); the item's action steps can then be reached. */
+  satisfied: boolean;
+  /** Who else holds it (a display name), when the server names them. Null when nobody does or the name is masked. */
+  claimedByName: string | null;
+  /** True when the host's service can claim: the Claim button is offered (only while nobody else holds it). */
+  canClaim: boolean;
+  /** True while the claim call is in flight (the button is disabled). */
   running: boolean;
-  /** True once `run` answered ok: the item's action steps can then be reached. */
-  done: boolean;
-  /** The host's last answer, shown as it is. */
-  result: { ok: boolean; message: string } | null;
+  /** The fixed sentence of the last refused claim; null otherwise. */
+  failure: string | null;
   run: () => void;
 }
 

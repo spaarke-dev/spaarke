@@ -57,15 +57,8 @@ import type { InvoiceBrowseSet } from './invoiceReviewBrowse';
 import { InvoiceReviewModal } from './InvoiceReviewModal';
 import { INVOICE_REVIEW_FAILED } from './openInvoiceReview';
 import { hasInvoiceReview } from './types';
-import type {
-  InvoiceReviewTarget,
-  OpenItemEvent,
-  WorklistCore,
-  WorklistItem,
-  WorklistLane,
-  WorklistRowActionProvider,
-} from './types';
-import { WorklistRowActionButton } from './WorklistRowActionButton';
+import type { InvoiceReviewTarget, OpenItemEvent, WorklistItem, WorklistLane } from './types';
+import { WorklistClaim } from './WorklistClaim';
 import { useWorklistData } from './useWorklistData';
 import { useWorklistNarrative } from './useWorklistNarrative';
 import { WorklistDisclosures } from './WorklistDisclosures';
@@ -113,13 +106,6 @@ export interface WorklistWidgetProps {
    * it closes. Absent (or empty), the `openInvoiceReview` path above runs unchanged.
    */
   invoiceReviewClientUrl?: string;
-  /**
-   * Optional seam (spaarke-intake-pipeline-r1 task 019): the host's action for one row of the Decide / Do lanes (the intake Claim), as
-   * `openInvoiceReview` is the host's opener for one kind of item. Called once per row with its item and core record; a row it returns an
-   * action for gets that action's button under its line, and the lanes are read again after the action succeeds. This widget has no
-   * route and no fetch (ADR-012): the host's `run` makes the call. Absent, or null for a row: no row has an action, as before.
-   */
-  rowAction?: WorklistRowActionProvider;
   /** The email aggregate row (task 054's card), placed at the top of the Do lane. */
   aggregateRow?: React.ReactNode;
   /**
@@ -183,7 +169,6 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   launchWizard = launchDecisionWizard,
   openInvoiceReview,
   invoiceReviewClientUrl,
-  rowAction,
   aggregateRow,
   narrative,
   today: todayProp,
@@ -192,17 +177,17 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   const styles = useStyles();
   const { sets, latest, ensure, retry, reload } = useWorklistData(service);
 
-  // The host's row action (task 019): a button under each row it names; reading the lists again after it succeeds. Undefined without the
-  // seam, so every lane renders exactly as before.
-  const renderItemAction = React.useMemo(
-    () =>
-      rowAction
-        ? (item: WorklistItem, core: WorklistCore | null): React.ReactNode => {
-            const action = rowAction(item, core);
-            return action ? <WorklistRowActionButton action={action} onDone={reload} /> : null;
-          }
-        : undefined,
-    [rowAction, reload]
+  // The row's claim (task 025), drawn from the item's own `claim` member: a Claim button, "Claimed by you" or "Claimed by {name}" under
+  // the row, and the lanes are read again after a claim succeeds. A row without `claim` renders exactly as before.
+  const claimItem = service.claim ? (id: string) => service.claim!(id) : undefined;
+  const renderItemAction = React.useCallback(
+    (item: WorklistItem): React.ReactNode =>
+      item.claim ? (
+        <WorklistClaim signalId={item.signalId} claim={item.claim} onClaim={claimItem} onDone={reload} />
+      ) : null,
+    // `service` is the dependency: `claimItem` is derived from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [service, reload]
   );
 
   // Component state only: nothing here is stored, so a reload opens with every filter off.

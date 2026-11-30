@@ -54,8 +54,8 @@ const useStyles = makeStyles({
   formal: { fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 },
   otherList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
   lineLink: { alignSelf: 'flex-start' },
-  // The host's pre-decision step (task 019): a prompt, one button and the host's answer.
-  preDecision: {
+  // The claim prerequisite (task 025): a prompt, one button and the answer.
+  claim: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-start',
@@ -83,7 +83,7 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
 }
 
 export const FoundStep: React.FC = () => {
-  const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, preDecision } = useDecisionItem();
+  const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, claim } = useDecisionItem();
   // Items closed in this session (recorded here, or resolved by Also resolve) are no longer open.
   const otherOpen = item.otherOpenItems.filter(o => !closedIds.has(o.signalId));
   const styles = useStyles();
@@ -152,27 +152,33 @@ export const FoundStep: React.FC = () => {
         </Caption1>
       </div>
 
-      {preDecision && !closed ? (
-        <div className={styles.preDecision} data-testid="pre-decision">
-          {preDecision.prompt && !preDecision.done ? <Body1>{preDecision.prompt}</Body1> : null}
-          {!preDecision.done ? (
-            <Button
-              appearance="primary"
-              disabled={preDecision.running}
-              icon={preDecision.running ? <Spinner size="tiny" /> : undefined}
-              onClick={preDecision.run}
-              data-testid="pre-decision-button"
-            >
-              {preDecision.label}
-            </Button>
-          ) : null}
-          {preDecision.result ? (
-            <MessageBar
-              intent={preDecision.result.ok ? 'success' : 'error'}
-              role="status"
-              data-testid="pre-decision-result"
-            >
-              <MessageBarBody>{preDecision.result.message}</MessageBarBody>
+      {claim && !closed ? (
+        <div className={styles.claim} data-testid="claim-prerequisite">
+          {claim.satisfied ? (
+            <Caption1 className={styles.meta} data-testid="claim-held">
+              Claimed by you
+            </Caption1>
+          ) : claim.claimedByName ? (
+            <Body1 data-testid="claim-other">Claimed by {claim.claimedByName}.</Body1>
+          ) : (
+            <>
+              <Body1>Claim this item before you decide it.</Body1>
+              {claim.canClaim ? (
+                <Button
+                  appearance="primary"
+                  disabled={claim.running}
+                  icon={claim.running ? <Spinner size="tiny" /> : undefined}
+                  onClick={claim.run}
+                  data-testid="claim-button"
+                >
+                  Claim
+                </Button>
+              ) : null}
+            </>
+          )}
+          {claim.failure ? (
+            <MessageBar intent="error" role="status" data-testid="claim-failure">
+              <MessageBarBody>{claim.failure}</MessageBarBody>
             </MessageBar>
           ) : null}
         </div>

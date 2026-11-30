@@ -20,7 +20,6 @@ import type {
   DecisionLookupSearch,
   DecisionOpenLookup,
   DecisionOpenRecord,
-  DecisionPreDecisionProvider,
 } from './decisionWizardTypes';
 
 export interface DecisionWizardHostProps {
@@ -50,12 +49,6 @@ export interface DecisionWizardHostProps {
   confirmGuardMs?: number;
   /** Optional seam: Escape closes the wizard (through the discard check). Absent or false: it never does. */
   closeOnEscape?: boolean;
-  /**
-   * Optional seam (spaarke-intake-pipeline-r1 task 019): the host's pre-decision step for an item (the intake claim), shown on What was
-   * found and required before the item's actions can be reached. A launch may bring its own. Absent: no item has one (the Console, the
-   * Copilot widget and LegalWorkspace pass none).
-   */
-  preDecision?: DecisionPreDecisionProvider;
 }
 
 interface ActiveLaunch {
@@ -81,7 +74,6 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
-  preDecision,
 }) => {
   const [active, setActive] = React.useState<ActiveLaunch | null>(null);
   const activeRef = React.useRef<ActiveLaunch | null>(null);
@@ -148,7 +140,6 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
       defaultMaximized={defaultMaximized}
       confirmGuardMs={confirmGuardMs}
       closeOnEscape={closeOnEscape}
-      preDecision={request.preDecision ?? preDecision}
     />
   );
 };

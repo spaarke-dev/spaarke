@@ -51,7 +51,7 @@ import type {
   DecisionItemContextValue,
   DecisionLookup,
   DecisionOpenLookupForItem,
-  DecisionPreDecisionState,
+  DecisionClaimState,
 } from './decisionItemContext';
 import type {
   DecisionSendChoice,
@@ -144,8 +144,8 @@ export interface DecisionItemReady {
   collectBecause?: boolean;
   /** Optional seam: What was found offers "Open in Spaarke" on an evidence line that names a record (needs `openRecord`). Absent or false: none, as before. */
   evidenceLinks?: boolean;
-  /** Optional seam (task 019): a step to take before this item can be decided (the intake claim). Absent or null: none, as before. */
-  preDecision?: DecisionPreDecisionState | null;
+  /** The item's claim prerequisite from its plan (task 025). Absent or null: none, as before. */
+  claim?: DecisionClaimState | null;
 }
 
 /** What the dialog shows for the current item: its steps once loaded, else a single Loading / Unavailable step. */
@@ -414,10 +414,11 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         return {
           id: FOUND,
           label: 'What was found',
-          // The host's pre-decision step (task 019): the item's actions are not reachable until it is done. No step: always true, as before.
+          // The claim prerequisite (task 025): the item's actions are not reachable until the plan says the caller holds the claim.
+          // No prerequisite: always true, as before.
           canAdvance: () => {
-            const pre = latest.current?.preDecision;
-            return !pre || pre.done;
+            const claim = latest.current?.claim;
+            return !claim || claim.satisfied;
           },
           renderContent: handle => (
             <>
@@ -601,7 +602,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         today,
         collectBecause: ready.collectBecause,
         evidenceLinks: ready.evidenceLinks,
-        preDecision: ready.preDecision ?? null,
+        claim: ready.claim ?? null,
       }
     : null;
 
