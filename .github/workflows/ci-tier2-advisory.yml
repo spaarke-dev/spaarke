@@ -263,7 +263,7 @@ jobs:
   # stall. In master's TRX (run 46458405413) Integration.DataMutation.OfficeVersionSave
   # was 303 tests but 4,171 of the shard's 6,645 test-seconds (63%): each test boots
   # its own host. The Office gate splits the same namespace into its own leg.
-  # nightly-health.yml keeps the five-shard split: its ubuntu legs run 7-13 min.
+  # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
