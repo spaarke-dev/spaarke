@@ -65,9 +65,9 @@ public static class VisualizationEndpoints
             .DisableAntiforgery()
             .WithName("VisualizationIndexTemporaryContent")
             .WithSummary("Upload a file to find similar documents")
-            .WithDescription("Accepts a PDF, DOCX, TXT, or MD file (max 50 MB), extracts text, generates embedding, "
-                + "and indexes a temporary entry in AI Search. Returns a temporary documentId for use with the "
-                + "GET /related/{documentId} endpoint.")
+            .WithDescription("Accepts a PDF, DOCX, TXT, or MD file (max 50 MB), extracts text and generates an embedding, "
+                + "which is held for one hour for the uploading user only. Returns an upload id for use with the "
+                + "GET /related/{documentId} endpoint. Nothing is written to the search index.")
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<ContentUploadResult>()
             .ProducesProblem(400)
@@ -165,10 +165,13 @@ public static class VisualizationEndpoints
                 "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
                 documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
 
-            var response = await visualizationService.GetRelatedDocumentsAsync(
-                documentId,
-                options,
-                cancellationToken);
+            // GitHub #3405: the filter recognised this id as the caller's own upload, so compare against the upload's held
+            // embedding. Any other id is a stored document. The rows are authorized below either way.
+            var uploadId = (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)?.UploadId;
+            var callerObjectId = CallerResolution.ResolveObjectId(httpContext.User);
+            var response = uploadId == documentId && !string.IsNullOrWhiteSpace(callerObjectId)
+                ? await visualizationService.GetRelatedToUploadAsync(documentId, callerObjectId, options, cancellationToken)
+                : await visualizationService.GetRelatedDocumentsAsync(documentId, options, cancellationToken);
 
             response = await AuthorizeRowsAsync(
                 response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
@@ -260,6 +263,17 @@ public static class VisualizationEndpoints
                 statusCode: 401,
                 title: "Unauthorized",
                 detail: "Tenant identity ('tid' claim) not found in authentication token.");
+        }
+
+        // The upload belongs to its uploader (GitHub #3405): only they may compare against it. The filter has already refused a
+        // caller without an object id; this keeps the handler honest if that ever changes.
+        var ownerUserId = CallerResolution.ResolveObjectId(httpContext.User);
+        if (string.IsNullOrWhiteSpace(ownerUserId))
+        {
+            return Results.Problem(
+                statusCode: 401,
+                title: "Unauthorized",
+                detail: "User identity not found");
         }
 
         if (!httpContext.Request.HasFormContentType)
@@ -357,8 +371,8 @@ public static class VisualizationEndpoints
         try
         {
             await using var stream = file.OpenReadStream();
-            var result = await visualizationService.IndexTemporaryContentAsync(
-                stream, fileName, effectiveTenantId, cancellationToken);
+            var result = await visualizationService.PrepareUploadedContentAsync(
+                stream, fileName, effectiveTenantId, ownerUserId, cancellationToken);
 
             if (!result.Success)
             {

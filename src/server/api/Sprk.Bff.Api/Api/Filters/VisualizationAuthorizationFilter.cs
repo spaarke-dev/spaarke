@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using System.Security.Claims;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Visualization;
 
 namespace Sprk.Bff.Api.Api.Filters;
 
@@ -23,8 +24,9 @@ public static class VisualizationAuthorizationFilterExtensions
         {
             var authService = context.HttpContext.RequestServices.GetRequiredService<IAiAuthorizationService>();
             var logger = context.HttpContext.RequestServices.GetService<ILogger<VisualizationAuthorizationFilter>>();
+            var visualizationService = context.HttpContext.RequestServices.GetService<IVisualizationService>();
             var filter = new VisualizationAuthorizationFilter(
-                authService, logger, VisualizationAuthorizationSubject.SourceDocument);
+                authService, logger, VisualizationAuthorizationSubject.SourceDocument, visualizationService);
             return await filter.InvokeAsync(context, next);
         });
     }
@@ -115,6 +117,12 @@ public sealed record VisualizationAuthorization
 
     /// <summary>What the filter authorized up front, recorded for the handler's diagnostics.</summary>
     public required VisualizationAuthorizationSubject Subject { get; init; }
+
+    /// <summary>
+    /// Set when the route's id is an upload the CALLER made (GitHub #3405), not a stored document: the handler then compares
+    /// against the upload. Never set for anyone else's upload, which is refused.
+    /// </summary>
+    public Guid? UploadId { get; init; }
 }
 
 /// <summary>
@@ -147,15 +155,25 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
     private readonly IAiAuthorizationService _authorizationService;
     private readonly ILogger<VisualizationAuthorizationFilter>? _logger;
     private readonly VisualizationAuthorizationSubject _subject;
+    private readonly IVisualizationService? _visualizationService;
 
+    /// <param name="authorizationService">Document access, evaluated as the caller.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="subject">What this route's filter authorizes.</param>
+    /// <param name="visualizationService">
+    /// Recognises an id that is an upload rather than a stored document (GitHub #3405). Without it every id is treated as a
+    /// document, so an upload id is refused by the document check.
+    /// </param>
     public VisualizationAuthorizationFilter(
         IAiAuthorizationService authorizationService,
         ILogger<VisualizationAuthorizationFilter>? logger = null,
-        VisualizationAuthorizationSubject subject = VisualizationAuthorizationSubject.SourceDocument)
+        VisualizationAuthorizationSubject subject = VisualizationAuthorizationSubject.SourceDocument,
+        IVisualizationService? visualizationService = null)
     {
         _authorizationService = authorizationService ?? throw new ArgumentNullException(nameof(authorizationService));
         _logger = logger;
         _subject = subject;
+        _visualizationService = visualizationService;
     }
 
     public async ValueTask<object?> InvokeAsync(
@@ -225,6 +243,20 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
 
         try
         {
+            // GitHub #3405: the id may be a file the CALLER uploaded for comparison rather than a stored document. The lookup is
+            // keyed by the caller's tenant and object id (both from the validated token), so it finds only the caller's own held
+            // uploads. Every other id (another user's upload, an expired one, one never issued, or a stored document) takes the
+            // same document check below and gets the same answer. The rows the comparison returns are still authorized one by one
+            // by the handler.
+            var tenantId = TenantResolution.ResolveTenantId(user);
+            if (_visualizationService is not null
+                && !string.IsNullOrWhiteSpace(tenantId)
+                && await _visualizationService.IsUploadHeldForAsync(documentId, tenantId, userId, httpContext.RequestAborted))
+            {
+                PublishRowObligation(httpContext, uploadId: documentId);
+                return await next(context);
+            }
+
             var result = await _authorizationService.AuthorizeAsync(
                 user,
                 [documentId],
@@ -275,11 +307,12 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
     /// <summary>
     /// Publishes the per-row obligation the endpoint's fail-closed check asserts on.
     /// </summary>
-    private void PublishRowObligation(HttpContext httpContext) =>
+    private void PublishRowObligation(HttpContext httpContext, Guid? uploadId = null) =>
         httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] = new VisualizationAuthorization
         {
             RequiresPerRowDocumentAuthorization = true,
-            Subject = _subject
+            Subject = _subject,
+            UploadId = uploadId
         };
 
     /// <summary>
