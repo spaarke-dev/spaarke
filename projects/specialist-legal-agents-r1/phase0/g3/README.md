@@ -112,13 +112,21 @@ az monitor app-insights query --apps $id --offset 6h --analytics-query "traces |
 
 **Fail-closed on dev:** `NO_PROFILE` and `CALLER_UNRESOLVED` need a signed-in account with no test profile, or no account at all. Phase 0 has only the owner and demo, both with profiles, so those two cases stay covered by the spike-branch tests (table above) and are not re-run live, unless the owner names a third dev account to use.
 
+## Run log (DEV)
+
+| Row | Date, times sent (UTC) | Account | Dev BFF | Reply `profileVersion` | Telemetry (`spike_get_profile completed`) | Result |
+|---|---|---|---|---|---|---|
+| G3-5 | 2026-11-30, 15:46:54 / ~15:47:45 / ~15:48:05 (one chat, agent `spaarke-legal-g1a-nda-test`) | demo | `fe9df633b4` | `g1-b-v1` x3 | 15:47:02, 15:47:57, 15:48:13: outcome ok, `g1-b-v1`, 9 / 2 / 1 ms; correlation `0HNQETT3HHP6C:00000073`, `…76`, `…78` (3 of 3 sampled) | **PASS**: demo got its own profile through the g1a agent, never `g1-a-v1`. Run by the session in the browser pane as demo (owner: "you can run tests there"); A5: prompt has no "Spaarke" |
+| G3-1 to G3-4, G3-6 | | owner | | | | owner runs these |
+
 ## Headers seen (fill in after the DEV run)
 
 Per surface and caller kind. Query App Insights `traces` for `MCP spike tool` on the correlation of each call.
 
 | Surface | Caller kind (tenant connector / agent action) | Time (UTC) | Header names seen | Candidate run key? | Candidate agent identifier? |
 |---|---|---|---|---|---|
-| Copilot Chat | | | | | |
+| Copilot Chat | agent action (G3-5, demo, agent g1a) | 2026-11-30 15:47:02 | 35 names: Accept, Accept-Encoding, Authorization, CLIENT-IP, Content-Length, Content-Type, DISGUISED-HOST, Host, HostId, Max-Forwards, Mcp-Method, Mcp-Name, MCP-Protocol-Version, User-Agent, WAS-DEFAULT-HOSTNAME, X-AppService-Proto, X-ARR-LOG-ID, X-ARR-SSL, X-Client-IP, X-Client-Port, X-ClientApplication, X-Forwarded-For, X-Forwarded-TlsVersion, **X-Microsoft-AI-AgentId**, **X-Microsoft-AI-ConversationId**, X-Microsoft-AI-UserLocale, X-Microsoft-AI-UserTimeZone, X-Microsoft-AnonymizedUserId, X-Microsoft-TenantID, X-Original-For, X-Original-Proto, X-Original-URL, X-RequestId, X-SITE-DEPLOYMENT-ID, X-WAWS-Unencoded-URL | `X-Microsoft-AI-ConversationId` (to confirm: same across one chat, differs between chats; G3-1/G3-2) | `X-Microsoft-AI-AgentId` (to confirm: differs between agents g1a and g1b and is absent or different on the connector path; G3-3/G3-4/G3-1). Names only; values are never logged |
+| Copilot Chat | tenant connector | | | | |
 | Cowork | | | | | |
 | Word | | | | | |
 | Teams | | | | | |
