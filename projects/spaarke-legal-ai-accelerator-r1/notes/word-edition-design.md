@@ -1,11 +1,10 @@
-# Word edition: design proposal (draft for owner decision)
+# Word edition: design (adopted 2026-11-30)
 
-> Status: **proposal, not adopted.** Written 2026-11-28 from WP-2, WP-5 and WP-6 and the W4/W5/W6 comparison.
-> It answers surfaces synthesis §6 decision 2 ("Word edition now or after WP-6?"): WP-6 passed, so here it is.
-> Adopting it would withdraw component protocol rule 4.2 for Word (see §6). Nothing here is built yet.
-> **2026-11-30:** copilot-platform-coordination reviewed this against Microsoft Copilot for legal and recommends a
-> narrower alternative: check-and-apply only, explicitly invoked, with Microsoft's review kept first. See §8. Both
-> are open owner decisions. Neither is approved.
+> Status: **adopted by the owner on 2026-11-30: full Word review, §4.** The check-and-apply alternative (§8) was
+> considered and not chosen. Protocol rule 4.2 is withdrawn for Word, and design §2.4.7 and §2.4.8 are updated.
+> Nothing is built yet. Next: WP-7 (in flight), then WP-8 to WP-10 and AD-1, then `nda-review-word`.
+> Written 2026-11-28 from WP-2, WP-5 and WP-6 and the W4/W5/W6 comparison. It answers surfaces synthesis §6
+> decision 2.
 
 ## 1. The question
 
@@ -97,7 +96,7 @@ content model"), so the rating rules can't drift between editions. The applier i
 | WP-7 | (in flight) Errors from the Office.js runner; does the Office.js-only rule hold? | Whether the applier can report failures; whether the rule keeps Copilot off the HTML runner |
 | WP-8 | Real-document fidelity: the applier probe on a test copy of a real NDA (curly quotes, § signs, numbered lists, text split across runs, a 255-character find) | Whether `search` finds real contract text as Copilot copies it |
 | WP-9 | One full pass with the playbook attached: review → plan → approval → apply, in one chat | Whether Copilot does all four with an attachment plus our skill |
-| WP-10 | Both editions in one plugin: does Cowork ever pick the Word skill, or Word the Cowork one? | Packaging |
+| WP-10 | Both editions in one plugin: does Cowork ever pick the Word skill, or Word the Cowork one? **And, in Word, with Microsoft's Legal plugin on and then off:** for the same prompts ("review this NDA", "redline this", and naming our skill), which skill runs, and can one document end up with two redlines? (Added 2026-11-30 from §8: Microsoft's Word legal plugin is on by default and invokes itself.) | Packaging; whether routing next to Microsoft Legal is clean, and what the skill description and user guide must say |
 | AD-1 | Admin center with a skill that ships Python, on a new app id | Whether the practice plugin (with Cowork Python skills) can be admin-deployed at all |
 
 ## 6. What adopting it changes
@@ -121,12 +120,19 @@ content model"), so the rating rules can't drift between editions. The applier i
 
 ## 7. Owner decisions
 
-1. Adopt the Word edition direction (withdraw rule 4.2 for Word)? Or keep Microsoft Legal + playbook in Word?
-2. If yes: run WP-8 to WP-10 and AD-1 after WP-7, then build `nda-review-word` first.
-3. The app-id scheme in §6 (Cowork id kept; admin id derived).
-4. Full Word review (§4) or the check-and-apply alternative (§8)?
+1. ~~Adopt the Word edition direction (withdraw rule 4.2 for Word)?~~ **Yes, 2026-11-30.**
+2. ~~If yes: run WP-8 to WP-10 and AD-1 after WP-7, then build `nda-review-word` first.~~ **Follows from 1 and 4.**
+3. The app-id scheme in §6 (Cowork id kept; admin id derived). **Still open.** Needed before AD-1 and before any
+   admin deployment of the practice plugin.
+4. ~~Full Word review (§4) or the check-and-apply alternative (§8)?~~ **Full Word review (§4), 2026-11-30.** §8's
+   routing test is kept, in WP-10.
+- Specialist-legal-agents-r1's D-A13 ("Microsoft-first" for contract markup) is that project's decision. It has
+  been told that this one has been decided.
 
-## 8. Alternative: check-and-apply only (copilot-platform-coordination review, 2026-11-30)
+## 8. Alternative considered, not chosen: check-and-apply only (copilot-platform-coordination review, 2026-11-30)
+
+> The owner chose §4 on 2026-11-30. This section is kept for its Microsoft facts and its routing risk, which WP-10 now
+> tests.
 
 Source: `projects/copilot-platform-coordination/notes/word-edition-microsoft-alignment.md` on
 `work/copilot-platform-coordination`, written for the owner's rule that Spaarke is additive and doesn't conflict with

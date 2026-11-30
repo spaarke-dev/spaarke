@@ -31,7 +31,7 @@
 
 ## Open owner questions
 1. WP-7 upload route + runs (above).
-2. **Word edition proposal** `notes/word-edition-design.md` (2026-11-28): adopt the full Word review (§4, withdraw rule 4.2) or coordination's 2026-11-30 alternative (§8: check-and-apply only, explicitly invoked, Microsoft's on-by-default Legal review first, WP-10 run with Legal on/off before any build)? Decide with specialist D-A13. Then WP-8–WP-10 + AD-1 (admin center with a Python skill on a new id), app-id scheme (Cowork id kept, admin id derived). design.md §2.4.7/§2.4.8, protocol and synthesis now carry the WP facts, decisions marked "under review".
+2. **Word edition: DECIDED 2026-11-30, full Word review** (`notes/word-edition-design.md` §4; protocol rule 4.2 withdrawn for Word; §8 check-and-apply not chosen). Next after WP-7: WP-8 (real-document fidelity), WP-9 (full pass with playbook attached), WP-10 (both editions in one plugin + Microsoft Legal on/off routing), AD-1. Each needs a coordination row before upload. Then build `nda-review-word`. Still open: the app-id scheme (§6/§7.3), needed before AD-1. Then WP-8–WP-10 + AD-1 (admin center with a Python skill on a new id), app-id scheme (Cowork id kept, admin id derived). design.md §2.4.7/§2.4.8, protocol and synthesis now carry the WP facts, decisions marked "under review".
 3. Surfaces synthesis §6 decisions (decision 2 now = adopt the proposal).
 3. Gap 2 (#3257): matter email via `spaarke_compose_email` — not started.
 4. User guide draft `notes/user-guide-draft.md` — owner review + 6 open items; then wire into `package_docs.py` via its own PR to master.
@@ -57,6 +57,7 @@
 - Skills first in the Copilot app: Cowork skills do reviews and redlines; Agent Builder agents review in chat only, never redlines.
 - The Office add-in for redlining is out of scope; don't raise it.
 - Two editions/components (Word vs Cowork) are wanted. Mechanics first; scoring and quality later.
+- Word edition = full Word review skill `<practice>-review-word` with our fixed applier; Microsoft Legal stays available (2026-11-30).
 - Current test files live only where the package puts them; earlier files go to `Spaarke test archive (not current)/`.
 - Terminology changes originate in ontology §3. `--no-verify` only on master-merge commits.
 - Run downloaded/untrusted files with `-I`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.

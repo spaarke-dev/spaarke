@@ -83,7 +83,9 @@ This is the "skills-only plugin plus code-only plugin" idea in a form the platfo
 1. **Microsoft first.** Before building a skill, list what Microsoft Legal (Word and Cowork) and the installed third parties already do (inventory, T-P1).
    - If Microsoft does the task, Spaarke supplies **content only**: a playbook or guidelines.
    - A Spaarke skill must add something Microsoft doesn't. Example: `nda-review` adds the packaged three-file set, script checks, the page-1 summary, topic IDs and the profile.
-2. **In Word, review = Microsoft Legal + Spaarke Word playbook.** We do **not** ship a competing review skill for Word. This withdraws the `nda-review-inline` Word edition proposed earlier on 2026-11-02; it would create the three-way overlap of playbook, Word skill and Cowork skill.
+2. **In Word, review = our Word skill, using our playbook; Microsoft Legal stays available** (owner, 2026-11-30: full Word review, `notes/word-edition-design.md` §4). The skill is `<practice>-review-word`, which is instructions only and applies the redline with our fixed Office.js applier. It ships in the practice plugin beside the Cowork skill. Not built yet: WP-7 to WP-10 and AD-1 come first.
+   - *Withdrawn 2026-11-30:* "Microsoft Legal + Spaarke Word playbook; no competing Word review skill" (rule of 2026-11-02, written when Word ran none of our skills). Rejected alternative: coordination's check-and-apply-only skill (proposal §8).
+   - Microsoft's Word legal plugin is on by default and invokes itself, so routing between the two is tested in WP-10, with Legal on and off.
 3. **Positions never in skills.** A skill may reference the playbook and topic IDs; it never states a position. A position found in a skill is a defect, and the build gate should catch it (T-P5).
 4. **Routing descriptions.** Every skill description says what it is for and names the owner of neighbouring tasks: "Do NOT use for MSAs (use review-contract)". This is already gated (`description-routing`).
 5. **NDA overlap in Cowork, resolved (owner, 2026-11-02):**

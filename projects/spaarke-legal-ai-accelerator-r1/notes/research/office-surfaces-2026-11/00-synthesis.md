@@ -111,7 +111,7 @@ needs a spending policy and is billed in Copilot Credits. Skills in Copilot Chat
 |---|---|---|
 | Cowork-only full edition (Python) | Keep, and **add Copilot Chat Premium as a second host** for the same skills | Chat skills are GA, cost no Cowork credits and ship python-docx. Needs CC-1, CC-2 and CC-6: lxml is not in the published list, and where outputs land is unknown |
 | Skills placed as OneDrive folders | Move to a **plugin** with per-host skills | OneDrive skills reach Chat only if shared. Admin-deployed plugins reach both |
-| Word edition: not built | Design it as an instructions-only skill + MCP findings + Copilot's own tracked changes, with Office.js as an optional precise applier. **Proposal drafted: `../../word-edition-design.md`** (2026-11-28) | WP-5, WP-6. Microsoft's direction for Excel says the same |
+| Word edition: not built | Design it as an instructions-only skill + MCP findings + Copilot's own tracked changes, with Office.js as an optional precise applier. **Proposal drafted: `../../word-edition-design.md`** (2026-11-28); **adopted 2026-11-30, full review (§4)** | WP-5, WP-6. Microsoft's direction for Excel says the same |
 | Admin deployment assumed to take the same package | **Use a different app id for the admin route** than for Cowork test uploads | The admin center refuses an id already uploaded through Cowork, even after removal (2026-11-27). Python skills via the admin center untested (AD-1) |
 | Redline skill fallback is unguarded | **Forbid editing the source file in place** in every review skill | If our script fails, Cowork's built-in editor could change the customer's original file, possibly without tracked changes (CC-14) |
 | Plugin connector sign-in: Cowork's dynamic-registration shortcut | Use `OAuthPluginVault` for any plugin meant for both Chat and Cowork | The shortcut works only in Cowork, and Entra has no dynamic registration endpoint |
@@ -205,7 +205,8 @@ Spaarke MCP off unless the test is about it (spike tools on the dev connector).
 
 1. Is **Copilot Chat Premium** a target host for the accelerator's full edition, alongside Cowork? (Test 2 first.)
 2. ~~Draft the **Word edition** design now, or after WP-6?~~ WP-6 passed; the proposal is drafted in
-   `../../word-edition-design.md`. The decision is now whether to adopt it (its §7).
+   `../../word-edition-design.md`. **Decided 2026-11-30 (owner): adopt the full Word review (§4)**, not the
+   check-and-apply alternative (§8).
 3. Register the Spaarke MCP server as a **federated connector**? This is a decision for the MCP projects (test 6
    first).
 4. **Store and certification:** pursue, given the client-secret conflict and the declarative-agent wrapper question?
