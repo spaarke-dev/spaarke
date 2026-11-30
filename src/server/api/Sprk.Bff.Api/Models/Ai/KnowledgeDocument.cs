@@ -145,9 +145,11 @@ public class KnowledgeDocument
     /// Total number of chunks for this document.
     /// </summary>
     /// <remarks>
-    /// Nullable for the same reason as <see cref="ChunkIndex"/> (GitHub #3398): entries written before chunk numbers existed hold
-    /// null here, and reading them into an <c>int</c> threw "The JSON value could not be converted to System.Int32. Path:
-    /// $.chunkCount", which failed the whole search page that reached one. Read sites coalesce with <c>?? 0</c> (count unknown).
+    /// Nullable for the same reason as <see cref="ChunkIndex"/> (GitHub #3398): some entries in the knowledge index hold null
+    /// here. One known writer of such entries is Find Similar's upload path (<c>VisualizationService.IndexTemporaryContentAsync</c>),
+    /// whose entries carry no chunk numbers at all. Reading one into an <c>int</c> threw "The JSON value could not be converted to
+    /// System.Int32. Path: $.chunkCount", which failed the whole search page that reached it. Read sites coalesce with
+    /// <c>?? 0</c> (count unknown).
     /// </remarks>
     [SimpleField]
     [JsonPropertyName("chunkCount")]

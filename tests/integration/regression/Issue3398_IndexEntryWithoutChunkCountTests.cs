@@ -1,7 +1,8 @@
 // Regression anchor for GitHub issue #3398. POST /api/ai/search with query "*" and scope=all answered 500 whenever the page reached
-// one index entry in spaarke-files-index: an entry written before chunk numbers existed, whose chunkCount is null. The index model read
-// chunkCount as a required int, so reading that one entry threw ("The JSON value could not be converted to System.Int32. Path:
-// $.chunkCount") and the whole page failed with it. chunkIndex had the same fault and was made nullable earlier; chunkCount now is too.
+// one index entry in spaarke-files-index whose chunkCount is null (Find Similar's upload path writes such entries: no chunk numbers,
+// no content, no file id). The index model read chunkCount as a required int, so reading that one entry threw ("The JSON value could
+// not be converted to System.Int32. Path: $.chunkCount") and the whole page failed with it. chunkIndex had the same fault and was made
+// nullable earlier; chunkCount now is too.
 // RAG search and reference retrieval read the same model, so they failed the same way whenever such an entry ranked in.
 //
 // The wire is the assertion: each service is real, the search client is the real Azure SDK client (so the SDK's own JSON reading runs),
@@ -38,10 +39,11 @@ public sealed class Issue3398_IndexEntryWithoutChunkCountTests
         "\"fileName\":\"current.pdf\",\"chunkIndex\":0,\"chunkCount\":3,\"content\":\"current text\"," +
         "\"createdAt\":\"2026-11-01T00:00:00Z\",\"updatedAt\":\"2026-11-01T00:00:00Z\"}";
 
-    // An entry written before chunk numbers existed: the index returns both fields as null, as it does on dev.
+    // An entry shaped like the ones Find Similar's upload path writes: the index returns chunk numbers, content and file id as null.
     private const string EntryWithNullChunkNumbers =
-        "{\"@search.score\":0.9,\"id\":\"f-legacy\",\"tenantId\":\"" + Tenant + "\",\"documentId\":\"doc-legacy\",\"speFileId\":\"f-legacy\"," +
-        "\"fileName\":\"legacy.pdf\",\"chunkIndex\":null,\"chunkCount\":null,\"content\":\"legacy text\"," +
+        "{\"@search.score\":0.9,\"id\":\"f-legacy\",\"tenantId\":\"" + Tenant + "\",\"documentId\":\"doc-legacy\",\"speFileId\":null," +
+        "\"fileName\":\"legacy.pdf\",\"chunkIndex\":null,\"chunkCount\":null,\"content\":null," +
+        "\"tags\":[\"temporary\",\"find-similar-upload\"]," +
         "\"createdAt\":\"2025-01-01T00:00:00Z\",\"updatedAt\":\"2025-01-01T00:00:00Z\"}";
 
     private readonly IndexWire _wire = new(CurrentEntry, EntryWithNullChunkNumbers);
@@ -109,7 +111,7 @@ public sealed class Issue3398_IndexEntryWithoutChunkCountTests
         var response = await CreateDocumentSearch().SearchAsync(request, Tenant);
 
         response.Results.Select(r => r.DocumentId).Should().BeEquivalentTo(["doc-current", "doc-legacy"],
-            "an entry written before chunk numbers existed is a document like any other, not a reason to fail the page");
+            "an entry with no chunk numbers is a document like any other, not a reason to fail the page");
     }
 
     // ── RAG search (POST /api/ai/rag/search, chat retrieval) ────────────────────────────────────────────────────────────
@@ -163,7 +165,8 @@ public sealed class Issue3398_IndexEntryWithoutChunkCountTests
         var response = await CreateReferences().SearchReferencesAsync("legacy text", new ReferenceSearchOptions { TenantId = Tenant, MinScore = 0 });
 
         response.Results.Should().HaveCount(2, "both entries are read");
-        response.Results.Should().OnlyContain(r => r.ChunkCount == 0 || r.ChunkCount == 3);
+        response.Results.Should().ContainSingle(r => r.Id == "f-legacy").Which.ChunkCount.Should().Be(0);
+        response.Results.Should().ContainSingle(r => r.Id == "f-current_0").Which.ChunkCount.Should().Be(3);
     }
 
     /// <summary>The index's wire: answers every search with the given entries.</summary>
