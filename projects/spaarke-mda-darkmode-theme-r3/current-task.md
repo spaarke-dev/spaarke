@@ -1,10 +1,14 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: no task active; 025 and 042 committed (2026-11-30)
+## Status: task 050 in main-session review (2026-11-30)
 
 ## Active
-- None. Next candidates: 046 prep, 050, 051, 060/061, 062, 063; 040/041 (ribbon) and 045 (deploy) need the owner's go.
-- 042 is `[done]`: all ten sitemap code pages wired. Daily Briefing and Smart To Do use the owner's `mode=dialog` choice (2026-11-30); their launchers in LegalWorkspace changed, so 045 also redeploys the Console and LegalWorkspace bundles.
+- **050** (theme source-scan guards): agent done, UNCOMMITTED. Files: `src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts`, `scripts/quality/theme-guards.baseline.txt`, `notes/task-050-notes.md`; TASK-INDEX + POML show `[wip]`/in-progress.
+  - Main-session fix in progress: narrow rule 4 (`wizard-hide-title`) to elements that carry an `embedded` attribute (modal wizards draw their own title, so no false positives). Then: add `embedded` to the must-fire fixtures, add a must-not-fire "modal WizardShell, no embedded", bump MIN_MUST_NOT_FIRE['wizard-hide-title'] to 13, update header line 19-20, remove the 3 modal-mode baseline lines (RuleWizard, InvoiceDecisionWizard, WizardFrame), keep DecisionItemWizard's.
+  - Accept the `thin-scrollbar` cap 33 (>25 trigger): FR-07 scoped wizards/modals; task 012 notes planned the remainder; 011 makes native scrollbars dark. File one burn-down follow-up (DI-005) via project-defer-issue-tracking.
+  - Then: run themeGuards + wizardLookupPatternGuard jest, commit 050, mark done, board 20, push.
+- Waiting on the owner's go: 045 deploy; spikes 003/004 (unblock 040/041, 051, 060-065).
+- intake-pipeline-r1 task 018 modal review sent (decisions.md 2026-11-30): RecordDecisions goes on task 061's inventory.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
