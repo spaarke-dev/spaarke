@@ -51,6 +51,23 @@ export const PREFERENCE_TYPE_THEME = 100000003;
 /** Light or Dark only (spec FR-09). There is no "Auto". */
 export type ThemePreference = 'light' | 'dark';
 
+/**
+ * localStorage key of the local change stamp (epoch ms): when the stored theme last changed on this
+ * device (spec FR-11). A Dataverse value wins on load only when its `modifiedon` is later. Written by
+ * `setUserThemePreference` (a user change: now) and by `syncThemeFromDataverse` (the row's `modifiedon`).
+ * `sprk_ThemeMenu.js` writes the same key. Not exported: the stamp is internal to this module.
+ */
+const THEME_CHANGED_AT_KEY = 'spaarke-theme-changed-at';
+
+/**
+ * Dataverse `sprk_userpreferences` table (spec FR-11): the names Xrm.WebApi needs, as on dev and in
+ * `SpaarkeMaster/Entities/sprk_UserPreferences` (logical name plural; entity set `sprk_userpreferenceses`).
+ */
+const USER_PREFERENCES_ENTITY = 'sprk_userpreferences';
+const USER_PREFERENCES_ID = 'sprk_userpreferencesid';
+const USER_PREFERENCES_USER_FILTER = '_sprk_userid_value';
+const USER_PREFERENCES_USER_BIND = 'sprk_UserId@odata.bind';
+
 // ============================================================================
 // Storage Functions
 // ============================================================================
@@ -71,15 +88,39 @@ export function getUserThemePreference(): ThemePreference {
 /**
  * Set user's theme preference in localStorage
  * Dispatches custom event for same-tab listeners
+ *
+ * This is a local change: it also sets the local change stamp to now (spec FR-11).
  */
 export function setUserThemePreference(theme: ThemePreference): void {
+  storeThemePreference(theme, Date.now());
+}
+
+/** Store the theme and its change stamp, then notify same-tab listeners. */
+function storeThemePreference(theme: ThemePreference, changedAt: number): void {
   localStorage.setItem(THEME_STORAGE_KEY, theme);
+  try {
+    localStorage.setItem(THEME_CHANGED_AT_KEY, String(changedAt));
+  } catch {
+    // Blocked storage: no stamp, which reads as "no stamp" on the next sync (spec FR-11)
+  }
 
   window.dispatchEvent(
     new CustomEvent(THEME_CHANGE_EVENT, {
       detail: { theme },
     })
   );
+}
+
+/** The local change stamp (epoch ms), or `null` when none is stored, it is not a number, or storage is blocked. */
+function getThemeChangedAt(): number | null {
+  try {
+    const raw = localStorage.getItem(THEME_CHANGED_AT_KEY);
+    if (raw === null || raw === '') return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 // ============================================================================
@@ -147,6 +188,7 @@ export function setDisplaySizePreference(size: DisplaySizePreference): void {
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function getEffectiveDarkMode(context?: unknown): boolean {
+  void context; // kept so PCF callers compile unchanged (ADR-012)
   try {
     return getUserThemePreference() === 'dark';
   } catch {
@@ -412,10 +454,16 @@ export interface IThemeWebApi {
 /**
  * Sync theme preference from Dataverse to localStorage.
  *
- * Reads the user's ThemePreference from sprk_userpreference. If it differs
- * from the current localStorage value, updates localStorage and dispatches
- * a theme change event so all listening surfaces re-render. A Dataverse
- * `'auto'` (written before Auto was removed) reads as `'light'` (spec FR-09).
+ * Reads the user's ThemePreference row from `sprk_userpreferences` with its
+ * `modifiedon`. The newer of Dataverse and local wins (spec FR-11): with no
+ * local change stamp a valid Dataverse value wins; with a stamp it wins only
+ * if `modifiedon` is later. A winning value that differs from local updates
+ * localStorage, sets the stamp to `modifiedon` and dispatches a theme change
+ * event so all listening surfaces re-render. A Dataverse `'auto'` (written
+ * before Auto was removed) reads as `'light'` (spec FR-09).
+ *
+ * Never writes to Dataverse (no echo). Server `modifiedon` vs client stamp
+ * clock skew is accepted, not corrected.
  *
  * Designed to run async on page load — never blocks rendering.
  * Silently no-ops if Dataverse is unavailable.
@@ -425,20 +473,24 @@ export interface IThemeWebApi {
  */
 export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: string): Promise<void> {
   try {
-    const select = 'sprk_userpreferenceid,sprk_preferencevalue';
-    const filter = `_sprk_user_value eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
+    const select = `${USER_PREFERENCES_ID},sprk_preferencevalue,modifiedon`;
+    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
 
-    const result = await webApi.retrieveMultipleRecords('sprk_userpreference', query, 1);
+    const result = await webApi.retrieveMultipleRecords(USER_PREFERENCES_ENTITY, query, 1);
 
     if (result.entities.length > 0) {
-      const dvValue = result.entities[0].sprk_preferencevalue as string;
+      const row = result.entities[0];
+      const dvValue = row.sprk_preferencevalue as string;
       if (dvValue === 'dark' || dvValue === 'light' || dvValue === 'auto') {
         const dvTheme: ThemePreference = dvValue === 'dark' ? 'dark' : 'light';
-        const current = getUserThemePreference();
-        if (dvTheme !== current) {
-          // Dataverse wins — update localStorage and notify listeners
-          setUserThemePreference(dvTheme);
+        const modifiedAt = typeof row.modifiedon === 'string' ? Date.parse(row.modifiedon) : NaN;
+        const localChangedAt = getThemeChangedAt();
+        // With a local stamp, Dataverse wins only when it is strictly newer (NaN never is).
+        if (localChangedAt !== null && !(modifiedAt > localChangedAt)) return;
+        if (dvTheme !== getUserThemePreference()) {
+          // Dataverse wins — update localStorage (stamp = modifiedon) and notify listeners
+          storeThemePreference(dvTheme, Number.isFinite(modifiedAt) ? modifiedAt : Date.now());
         }
       }
     }
@@ -450,7 +502,7 @@ export async function syncThemeFromDataverse(webApi: IThemeWebApi, userId: strin
 /**
  * Persist theme preference to Dataverse for cross-device sync.
  *
- * Creates or updates the user's ThemePreference record in sprk_userpreference.
+ * Creates or updates the user's ThemePreference record in sprk_userpreferences.
  * Runs async after user changes theme — never blocks the UI.
  * Silently no-ops if Dataverse is unavailable.
  *
@@ -465,24 +517,24 @@ export async function persistThemeToDataverse(
 ): Promise<void> {
   try {
     // Check if a preference record already exists
-    const select = 'sprk_userpreferenceid';
-    const filter = `_sprk_user_value eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
+    const select = USER_PREFERENCES_ID;
+    const filter = `${USER_PREFERENCES_USER_FILTER} eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_THEME}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
 
-    const result = await webApi.retrieveMultipleRecords('sprk_userpreference', query, 1);
+    const result = await webApi.retrieveMultipleRecords(USER_PREFERENCES_ENTITY, query, 1);
 
     if (result.entities.length > 0) {
       // Update existing record
-      const id = result.entities[0].sprk_userpreferenceid as string;
-      await webApi.updateRecord('sprk_userpreference', id, {
+      const id = result.entities[0][USER_PREFERENCES_ID] as string;
+      await webApi.updateRecord(USER_PREFERENCES_ENTITY, id, {
         sprk_preferencevalue: theme,
       });
     } else {
       // Create new preference record
-      await webApi.createRecord('sprk_userpreference', {
+      await webApi.createRecord(USER_PREFERENCES_ENTITY, {
         sprk_preferencetype: PREFERENCE_TYPE_THEME,
         sprk_preferencevalue: theme,
-        'sprk_User@odata.bind': `/systemusers(${userId})`,
+        [USER_PREFERENCES_USER_BIND]: `/systemusers(${userId})`,
       });
     }
   } catch {

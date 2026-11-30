@@ -26,7 +26,6 @@
  */
 import * as React from 'react';
 import {
-  Text,
   Input,
   Textarea,
   Dropdown,

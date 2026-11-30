@@ -68,3 +68,8 @@ Owner: use the right technical approach to achieve dark mode, consistent with th
 - Visible change: the To Do frame is no longer dark in Dark.
 - Rejected: one shared patch applied to every record dialog. It needs an ADR-050 amendment, depends on unsupported DOM, and contradicts the spec's no-chrome-injection scope.
 
+
+## 2026-11-30 — User-preference table names {#pref-table}
+Task 021 found that the code queries `sprk_userpreference` (singular; key `sprk_userpreferenceid`, user lookup `sprk_user`), but dev and the source-controlled solution have `sprk_userpreferences` (plural; entity set `sprk_userpreferenceses`, key `sprk_userpreferencesid`, user lookup `sprk_userid`). The theme save and Dataverse sync that r2 shipped therefore never worked on dev; nothing reported it.
+
+**Owner (2026-11-30): fix the code everywhere.** No schema change. Task 021 corrects the theme queries and the other consumers that use the same wrong names (SmartTodo kanban preferences, Daily Digest preferences), with tests that pin the real names. Issue #684 gets the evidence.

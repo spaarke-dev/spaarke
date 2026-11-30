@@ -34,10 +34,10 @@ function makeWebApi(raw?: string) {
       ? []
       : [
           {
-            sprk_userpreferenceid: "rec-1",
+            sprk_userpreferencesid: "rec-1",
             sprk_preferencetype: PREFERENCE_TYPE_DAILY_DIGEST,
             sprk_preferencevalue: raw,
-            _sprk_user_value: USER_ID,
+            _sprk_userid_value: USER_ID,
           },
         ];
   return {
@@ -110,6 +110,9 @@ describe("useDailyDigestAutoPopup — reads the canonical preference type and ho
     await waitFor(() => expect(webApi.retrieveMultipleRecords).toHaveBeenCalledTimes(1));
     const query = webApi.retrieveMultipleRecords.mock.calls[0][1] as string;
     expect(query).toContain(`sprk_preferencetype eq ${PREFERENCE_TYPE_DAILY_DIGEST}`);
+    // The real table names (as on dev and in SpaarkeMaster/Entities/sprk_UserPreferences).
+    expect(webApi.retrieveMultipleRecords.mock.calls[0][0]).toBe("sprk_userpreferences");
+    expect(query).toContain(`_sprk_userid_value eq ${USER_ID}`);
   });
 
   it("opens the Daily Briefing dialog when autoPopup is true", async () => {

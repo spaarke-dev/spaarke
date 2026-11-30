@@ -31,7 +31,7 @@
  * @see ../../utils/todoScoreMappings.ts for the shared choice→score mapping
  */
 import * as React from 'react';
-import { Text, Input, Textarea, Dropdown, Option, Field, makeStyles, tokens } from '@fluentui/react-components';
+import { Input, Textarea, Dropdown, Option, Field, makeStyles, tokens } from '@fluentui/react-components';
 import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import type { ICreateTodoFormState } from './formTypes';
 import { EMPTY_TODO_FORM } from './formTypes';

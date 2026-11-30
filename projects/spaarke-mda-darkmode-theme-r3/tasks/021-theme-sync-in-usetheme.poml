@@ -4,7 +4,7 @@
     <title>Dataverse theme sync inside useTheme; wire the Console and LegalWorkspace</title>
     <phase>2 Theme module</phase>
     <gate>blocked: needs 020, 011</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx/.js code across the shared hook, two code pages (one a hot path) and a ribbon script</rigor-reason>
     <model-tier>opus</model-tier>

@@ -22,6 +22,7 @@ import {
   resolveCodePageTheme,
   setupCodePageThemeListener,
   syncThemeFromDataverse,
+  persistThemeToDataverse,
   IThemeWebApi,
 } from '../themeStorage';
 import * as themeStorageModule from '../themeStorage';
@@ -136,6 +137,16 @@ describe('themeStorage', () => {
     it('should store preference in localStorage', () => {
       setUserThemePreference('dark');
       expect(localStorageMock.setItem).toHaveBeenCalledWith(THEME_STORAGE_KEY, 'dark');
+    });
+
+    it('a user change also sets the local change stamp to now (FR-11)', () => {
+      jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+      try {
+        setUserThemePreference('dark');
+      } finally {
+        (Date.now as jest.Mock).mockRestore();
+      }
+      expect(localStorageMock.setItem).toHaveBeenCalledWith('spaarke-theme-changed-at', '1700000000000');
     });
 
     it('should dispatch custom event with theme', () => {
@@ -340,10 +351,33 @@ describe('themeStorage', () => {
   });
 
   describe('syncThemeFromDataverse', () => {
-    function webApiReturning(value: string): IThemeWebApi {
+    const USER = '11111111-1111-1111-1111-111111111111';
+    const STAMP_KEY = 'spaarke-theme-changed-at';
+    const ROW_MODIFIED = '2026-11-30T10:00:00Z';
+    const ROW_MODIFIED_MS = Date.parse(ROW_MODIFIED);
+
+    // Per-test store, restored afterwards so the shared mock keeps its original behaviour.
+    let local: Record<string, string>;
+    let originalGet: ((key: string) => string | null) | undefined;
+    let originalSet: ((key: string, value: string) => void) | undefined;
+    beforeEach(() => {
+      local = {};
+      originalGet = localStorageMock.getItem.getMockImplementation();
+      originalSet = localStorageMock.setItem.getMockImplementation();
+      localStorageMock.getItem.mockImplementation((key: string) => local[key] ?? null);
+      localStorageMock.setItem.mockImplementation((key: string, value: string) => {
+        local[key] = value;
+      });
+    });
+    afterEach(() => {
+      if (originalGet) localStorageMock.getItem.mockImplementation(originalGet);
+      if (originalSet) localStorageMock.setItem.mockImplementation(originalSet);
+    });
+
+    function webApiReturning(value: string, modifiedon: string = ROW_MODIFIED): IThemeWebApi {
       return {
         retrieveMultipleRecords: jest.fn().mockResolvedValue({
-          entities: [{ sprk_userpreferenceid: 'p1', sprk_preferencevalue: value }],
+          entities: [{ sprk_userpreferencesid: 'p1', sprk_preferencevalue: value, modifiedon }],
         }),
         createRecord: jest.fn(),
         updateRecord: jest.fn(),
@@ -351,12 +385,103 @@ describe('themeStorage', () => {
     }
 
     it('a Dataverse "auto" reads as light: it replaces a local dark with light, never with "auto"', async () => {
-      localStorageMock.getItem.mockReturnValue('dark');
+      local[THEME_STORAGE_KEY] = 'dark';
 
-      await syncThemeFromDataverse(webApiReturning('auto'), '11111111-1111-1111-1111-111111111111');
+      await syncThemeFromDataverse(webApiReturning('auto'), USER);
 
       expect(localStorageMock.setItem).toHaveBeenCalledWith(THEME_STORAGE_KEY, 'light');
       expect(localStorageMock.setItem).not.toHaveBeenCalledWith(THEME_STORAGE_KEY, 'auto');
+    });
+
+    it('reads the sprk_userpreferences row by _sprk_userid_value, with modifiedon (dev schema)', async () => {
+      const webApi = webApiReturning('dark');
+
+      await syncThemeFromDataverse(webApi, USER);
+
+      const [entity, query] = (webApi.retrieveMultipleRecords as jest.Mock).mock.calls[0];
+      expect(entity).toBe('sprk_userpreferences');
+      expect(query).toContain('$select=sprk_userpreferencesid,sprk_preferencevalue,modifiedon');
+      expect(query).toContain(`_sprk_userid_value eq ${USER} and sprk_preferencetype eq 100000003`);
+    });
+
+    it('with no local stamp a differing Dataverse value wins and the stamp becomes modifiedon', async () => {
+      local[THEME_STORAGE_KEY] = 'light';
+
+      await syncThemeFromDataverse(webApiReturning('dark'), USER);
+
+      expect(local[THEME_STORAGE_KEY]).toBe('dark');
+      expect(local[STAMP_KEY]).toBe(String(ROW_MODIFIED_MS));
+    });
+
+    it.each([
+      ['later than', ROW_MODIFIED_MS + 1],
+      ['equal to', ROW_MODIFIED_MS],
+    ])('negative: a local stamp %s modifiedon keeps the local value', async (_label, stamp) => {
+      local[THEME_STORAGE_KEY] = 'light';
+      local[STAMP_KEY] = String(stamp);
+
+      await syncThemeFromDataverse(webApiReturning('dark'), USER);
+
+      expect(local[THEME_STORAGE_KEY]).toBe('light');
+      expect(local[STAMP_KEY]).toBe(String(stamp));
+    });
+
+    it('a local stamp earlier than modifiedon lets Dataverse win', async () => {
+      local[THEME_STORAGE_KEY] = 'light';
+      local[STAMP_KEY] = String(ROW_MODIFIED_MS - 1);
+
+      await syncThemeFromDataverse(webApiReturning('dark'), USER);
+
+      expect(local[THEME_STORAGE_KEY]).toBe('dark');
+    });
+
+    it('a rejected query does not throw and keeps the local value', async () => {
+      local[THEME_STORAGE_KEY] = 'dark';
+      const webApi: IThemeWebApi = {
+        retrieveMultipleRecords: jest.fn().mockRejectedValue(new Error('offline')),
+        createRecord: jest.fn(),
+        updateRecord: jest.fn(),
+      };
+
+      await expect(syncThemeFromDataverse(webApi, USER)).resolves.toBeUndefined();
+      expect(local[THEME_STORAGE_KEY]).toBe('dark');
+    });
+  });
+
+  describe('persistThemeToDataverse', () => {
+    const USER = '11111111-1111-1111-1111-111111111111';
+
+    it('updates the existing sprk_userpreferences row by sprk_userpreferencesid', async () => {
+      const webApi: IThemeWebApi = {
+        retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [{ sprk_userpreferencesid: 'p1' }] }),
+        createRecord: jest.fn(),
+        updateRecord: jest.fn().mockResolvedValue({ id: 'p1' }),
+      };
+
+      await persistThemeToDataverse(webApi, USER, 'dark');
+
+      const [entity, query] = (webApi.retrieveMultipleRecords as jest.Mock).mock.calls[0];
+      expect(entity).toBe('sprk_userpreferences');
+      expect(query).toContain(`$select=sprk_userpreferencesid&$filter=_sprk_userid_value eq ${USER}`);
+      expect(webApi.updateRecord).toHaveBeenCalledWith('sprk_userpreferences', 'p1', { sprk_preferencevalue: 'dark' });
+      expect(webApi.createRecord).not.toHaveBeenCalled();
+    });
+
+    it('creates a row bound through sprk_UserId when none exists', async () => {
+      const webApi: IThemeWebApi = {
+        retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [] }),
+        createRecord: jest.fn().mockResolvedValue({ id: 'new' }),
+        updateRecord: jest.fn(),
+      };
+
+      await persistThemeToDataverse(webApi, USER, 'light');
+
+      expect(webApi.createRecord).toHaveBeenCalledWith('sprk_userpreferences', {
+        sprk_preferencetype: 100000003,
+        sprk_preferencevalue: 'light',
+        'sprk_UserId@odata.bind': `/systemusers(${USER})`,
+      });
+      expect(webApi.updateRecord).not.toHaveBeenCalled();
     });
   });
 

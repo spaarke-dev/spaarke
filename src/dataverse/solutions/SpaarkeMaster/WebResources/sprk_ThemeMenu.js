@@ -15,6 +15,10 @@ Spaarke.Theme = Spaarke.Theme || {};
     'use strict';
 
     var STORAGE_KEY = 'spaarke-theme';
+    // Local change stamp (epoch ms); same key as themeStorage.ts (spec FR-11)
+    var CHANGED_AT_KEY = 'spaarke-theme-changed-at';
+    // The shell reload waits at most this long for the Dataverse write (spec NFR-02)
+    var PERSIST_TIMEOUT_MS = 2000;
     // Light or Dark only (spec FR-09). Any other value, including a legacy 'auto', means light.
     var VALID_THEMES = ['light', 'dark'];
 
@@ -37,6 +41,12 @@ Spaarke.Theme = Spaarke.Theme || {};
         theme = theme === 'dark' ? 'dark' : 'light';
 
         localStorage.setItem(STORAGE_KEY, theme);
+        // Local change stamp (spec FR-11): a Dataverse value wins on load only if it is newer.
+        try {
+            localStorage.setItem(CHANGED_AT_KEY, String(Date.now()));
+        } catch (e) {
+            // Blocked storage reads as "no stamp"
+        }
         console.log('[Spaarke.Theme] Theme set to:', theme);
 
         // Dispatch custom event for same-tab listeners (PCF controls)
@@ -44,14 +54,15 @@ Spaarke.Theme = Spaarke.Theme || {};
             detail: { theme: theme }
         }));
 
-        // Persist to Dataverse for cross-device sync (async, non-blocking)
-        persistToDataverse(theme);
+        // Persist to Dataverse for cross-device sync; the shell reload below waits for it (spec FR-11)
+        var persisting = persistToDataverse(theme);
 
         // Apply MDA dark mode via URL flag
         // Use top.location to navigate main window (web resources run in iframe context)
         var topWindow = window.top || window;
         var currentUrl = topWindow.location.href;
         var hasDarkFlag = currentUrl.indexOf(DARK_MODE_FLAG) !== -1;
+        var newUrl = null;
 
         console.log('[Spaarke.Theme] Current URL:', currentUrl);
         console.log('[Spaarke.Theme] Has dark flag:', hasDarkFlag);
@@ -59,19 +70,36 @@ Spaarke.Theme = Spaarke.Theme || {};
         if (theme === 'dark' && !hasDarkFlag) {
             // Add dark mode flag and reload
             var separator = currentUrl.indexOf('?') !== -1 ? '&' : '?';
-            var newUrl = currentUrl + separator + DARK_MODE_FLAG;
-            console.log('[Spaarke.Theme] Navigating to:', newUrl);
-            topWindow.location.href = newUrl;
+            newUrl = currentUrl + separator + DARK_MODE_FLAG;
         } else if (theme === 'light' && hasDarkFlag) {
             // Remove dark mode flag and reload
-            var newUrl = currentUrl
+            newUrl = currentUrl
                 .replace('&' + DARK_MODE_FLAG, '')
                 .replace('?' + DARK_MODE_FLAG + '&', '?')
                 .replace('?' + DARK_MODE_FLAG, '');
-            console.log('[Spaarke.Theme] Navigating to:', newUrl);
-            topWindow.location.href = newUrl;
+        }
+
+        if (newUrl !== null) {
+            navigateAfterPersist(persisting, topWindow, newUrl);
         }
     };
+
+    /**
+     * Navigate the top window once the Dataverse write settles, or after PERSIST_TIMEOUT_MS,
+     * whichever is first (spec FR-11, NFR-02). Navigates exactly once.
+     */
+    function navigateAfterPersist(persisting, topWindow, newUrl) {
+        var navigated = false;
+        var navigate = function() {
+            if (navigated) return;
+            navigated = true;
+            clearTimeout(timer);
+            console.log('[Spaarke.Theme] Navigating to:', newUrl);
+            topWindow.location.href = newUrl;
+        };
+        var timer = setTimeout(navigate, PERSIST_TIMEOUT_MS);
+        persisting.then(navigate, navigate);
+    }
 
     /**
      * Check if theme is currently selected
@@ -245,57 +273,68 @@ Spaarke.Theme = Spaarke.Theme || {};
     };
 
     // =========================================================================
-    // Dataverse Theme Persistence (async, non-blocking)
+    // Dataverse Theme Persistence (setTheme waits for it, at most PERSIST_TIMEOUT_MS)
     // =========================================================================
 
     var PREFERENCE_TYPE_THEME = 100000003;
+    // sprk_userpreferences table names (as on dev and in SpaarkeMaster/Entities/sprk_UserPreferences)
+    var PREFERENCES_ENTITY = 'sprk_userpreferences';
+    var PREFERENCES_ID = 'sprk_userpreferencesid';
+
+    function errorMessage(err) {
+        return err && err.message ? err.message : err;
+    }
 
     /**
      * Persist theme preference to Dataverse for cross-device sync.
      * Uses Xrm.WebApi directly (plain JS web resource cannot import shared lib).
      * Silently no-ops if Xrm.WebApi or user context unavailable.
      * @param {string} theme - Theme value to persist
+     * @returns {Promise} Resolves when the write settles (or at once when there is nothing to write).
+     *   Never rejects (spec NFR-03).
      */
     function persistToDataverse(theme) {
         try {
             var xrm = (window.top && window.top.Xrm) || window.Xrm;
-            if (!xrm || !xrm.WebApi || !xrm.Utility) return;
+            if (!xrm || !xrm.WebApi || !xrm.Utility) return Promise.resolve();
 
             var userId = xrm.Utility.getGlobalContext().userSettings.userId;
             // Strip braces from GUID
             userId = userId.replace(/[{}]/g, '');
 
-            var select = 'sprk_userpreferenceid';
-            var filter = '_sprk_user_value eq ' + userId + ' and sprk_preferencetype eq ' + PREFERENCE_TYPE_THEME;
+            var select = PREFERENCES_ID;
+            var filter = '_sprk_userid_value eq ' + userId + ' and sprk_preferencetype eq ' + PREFERENCE_TYPE_THEME;
             var query = '?$select=' + select + '&$filter=' + filter + '&$top=1';
 
-            xrm.WebApi.retrieveMultipleRecords('sprk_userpreference', query, 1).then(
+            return Promise.resolve(xrm.WebApi.retrieveMultipleRecords(PREFERENCES_ENTITY, query, 1)).then(
                 function(result) {
                     if (result.entities.length > 0) {
                         // Update existing
-                        var id = result.entities[0].sprk_userpreferenceid;
-                        xrm.WebApi.updateRecord('sprk_userpreference', id, {
+                        var id = result.entities[0][PREFERENCES_ID];
+                        return Promise.resolve(xrm.WebApi.updateRecord(PREFERENCES_ENTITY, id, {
                             sprk_preferencevalue: theme
-                        }).then(
+                        })).then(
                             function() { console.log('[Spaarke.Theme] Persisted to Dataverse'); },
-                            function(err) { console.warn('[Spaarke.Theme] Dataverse update failed:', err.message); }
-                        );
-                    } else {
-                        // Create new
-                        xrm.WebApi.createRecord('sprk_userpreference', {
-                            sprk_preferencetype: PREFERENCE_TYPE_THEME,
-                            sprk_preferencevalue: theme,
-                            'sprk_User@odata.bind': '/systemusers(' + userId + ')'
-                        }).then(
-                            function() { console.log('[Spaarke.Theme] Created preference in Dataverse'); },
-                            function(err) { console.warn('[Spaarke.Theme] Dataverse create failed:', err.message); }
+                            function(err) { console.warn('[Spaarke.Theme] Dataverse update failed:', errorMessage(err)); }
                         );
                     }
+                    // Create new
+                    return Promise.resolve(xrm.WebApi.createRecord(PREFERENCES_ENTITY, {
+                        sprk_preferencetype: PREFERENCE_TYPE_THEME,
+                        sprk_preferencevalue: theme,
+                        'sprk_UserId@odata.bind': '/systemusers(' + userId + ')'
+                    })).then(
+                        function() { console.log('[Spaarke.Theme] Created preference in Dataverse'); },
+                        function(err) { console.warn('[Spaarke.Theme] Dataverse create failed:', errorMessage(err)); }
+                    );
                 },
-                function(err) { console.warn('[Spaarke.Theme] Dataverse query failed:', err.message); }
-            );
+                function(err) { console.warn('[Spaarke.Theme] Dataverse query failed:', errorMessage(err)); }
+            ).then(null, function() {
+                // Never reject to setTheme (e.g. an unexpected result shape)
+            });
         } catch (e) {
             // Dataverse unavailable — localStorage still has the preference
+            return Promise.resolve();
         }
     }
 

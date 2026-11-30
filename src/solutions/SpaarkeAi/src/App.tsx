@@ -43,8 +43,10 @@
 import * as React from "react";
 import { FluentProvider, makeStyles, tokens } from "@fluentui/react-components";
 import {
-  resolveCodePageTheme,
-  setupCodePageThemeListener,
+  useTheme,
+  getXrm,
+  getCurrentUserId,
+  cleanGuid,
   scaleTheme,
   useUiScale,
 } from "@spaarke/ui-components";
@@ -266,23 +268,20 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
 /**
  * Root App component.
  *
- * Theme resolution follows the Code Page priority chain (theme-consistency.md):
- *   1. localStorage `spaarke-theme` (user's explicit preference)
- *   2. URL `flags` parameter (themeOption=dark|light)
- *   3. Navbar DOM background color detection
- *   4. Default: light
+ * Theme: `useTheme({ webApi, userId })` (spec FR-10, FR-11). The stored
+ * `spaarke-theme` choice is the only input to the first render; the Console
+ * owns the Dataverse theme sync (one read on load, newer wins, no echo write).
  *
  * MUST NOT use OS prefers-color-scheme (per theme-consistency.md constraints).
  */
 export const App: React.FC<AppProps> = (props) => {
-  // resolveCodePageTheme() is the initializer — runs once at mount
-  const [theme, setTheme] = React.useState(resolveCodePageTheme);
-
-  // Listen for theme changes (localStorage events, custom spaarke-theme-changed events)
-  React.useEffect(() => {
-    const cleanup = setupCodePageThemeListener(setTheme);
-    return cleanup;
-  }, []);
+  // Theme: stored choice on first render + listeners + Dataverse sync (FR-11).
+  // Sync config is read once at mount, so the Console makes one sync read on load.
+  const [themeSync] = React.useState(() => ({
+    webApi: getXrm("webApi")?.WebApi,
+    userId: cleanGuid(getCurrentUserId()),
+  }));
+  const { theme } = useTheme(themeSync);
 
   // P0.5 (FR-06 / design §6.9): the app-shell `uiScale` — auto ≥2560 breakpoint
   // + persisted "Display size" setting (useUiScale reuses the SAME
