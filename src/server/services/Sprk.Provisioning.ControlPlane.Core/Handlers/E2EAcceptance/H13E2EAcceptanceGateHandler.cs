@@ -157,6 +157,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     private readonly IDataverseEnvironmentRegistryClient _registryClient;
     private readonly ICustomerMailboxVerifier _mailboxVerifier;
     private readonly IWorklistConfigurationVerifier _worklistVerifier;
+    private readonly ICustomerOwnerTeamsVerifier _ownerTeamsVerifier;
     private readonly H13AcceptanceOptions _options;
     private readonly ILogger<H13E2EAcceptanceGateHandler> _logger;
 
@@ -174,6 +175,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         IDataverseEnvironmentRegistryClient registryClient,
         ICustomerMailboxVerifier mailboxVerifier,
         IWorklistConfigurationVerifier worklistVerifier,
+        ICustomerOwnerTeamsVerifier ownerTeamsVerifier,
         IOptions<H13AcceptanceOptions> options,
         ILogger<H13E2EAcceptanceGateHandler> logger)
     {
@@ -187,6 +189,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(registryClient);
         ArgumentNullException.ThrowIfNull(mailboxVerifier);
         ArgumentNullException.ThrowIfNull(worklistVerifier);
+        ArgumentNullException.ThrowIfNull(ownerTeamsVerifier);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -200,6 +203,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         _registryClient = registryClient;
         _mailboxVerifier = mailboxVerifier;
         _worklistVerifier = worklistVerifier;
+        _ownerTeamsVerifier = ownerTeamsVerifier;
         _options = options.Value;
         _logger = logger;
     }
@@ -618,6 +622,26 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             worklistOutcome = new WorklistConfigurationOutcome.Inconclusive($"The worklist row check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7e) Customer owner teams (#2429): the two memberless Owner teams H7c set up in the customer's top unit are in the
+        //      declared state (scripts/Set-CustomerOwnerTeams.ps1 -Verify, through H7c's procedure). Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        CustomerOwnerTeamsVerificationOutcome ownerTeamsOutcome;
+        try
+        {
+            ownerTeamsOutcome = await _ownerTeamsVerifier.VerifyAsync(
+                new CustomerOwnerTeamsVerificationRequest(
+                    TenantId: tenantId,
+                    DataverseUrl: dataverseUrl,
+                    BffAppRegId: bffAppRegId,
+                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId ?? string.Empty),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 customer owner teams check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            ownerTeamsOutcome = new CustomerOwnerTeamsVerificationOutcome.Inconclusive($"The customer owner teams check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -626,6 +650,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a2) Stamp accepts keys (ARM, task 230b) → QuarantineRequired.
         //       (a3) Customer mailbox missing / foreign / unverified (task 263) → QuarantineRequired.
         //       (a4) Worklist row absent / inactive / drifting (ISS-050) → QuarantineRequired.
+        //       (a5) Customer owner teams drifted (#2429) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
@@ -633,6 +658,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (d3) Secure-isolation census Inconclusive → Resumable (task 260).
         //       (d4) Customer mailbox check Inconclusive → Resumable (task 263).
         //       (d5) Worklist row check Inconclusive → Resumable (ISS-050).
+        //       (d6) Customer owner teams check Inconclusive → Resumable (#2429).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -701,6 +727,15 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 $"The Console Worklist is not configured (ISS-050): {worklistFailed.Problem}. Run " +
                 "scripts/Apply-WorklistGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
                 "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Failed ownerTeamsFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.CustomerOwnerTeamsFailed,
+                "The customer owner teams are not in the declared state (#2429): " + string.Join(" | ", ownerTeamsFailed.Problems) +
+                " Settle each finding (scripts/Set-CustomerOwnerTeams.ps1 -Verify names them; a member, another role or a role " +
+                "assigned elsewhere is an owner decision), then resume.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
@@ -784,6 +819,21 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.WorklistConfigurationFailed,
                 $"The worklist row check returned an unhandled outcome '{worklistOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Inconclusive ownerTeamsInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.CustomerOwnerTeamsInconclusive,
+                $"The customer owner teams check reached no verdict (#2429): {ownerTeamsInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is not CustomerOwnerTeamsVerificationOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.CustomerOwnerTeamsFailed,
+                $"The customer owner teams check returned an unhandled outcome '{ownerTeamsOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (censusOutcome is not SecureIsolationCensusOutcome.Isolated)
@@ -1244,6 +1294,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.SecureIsolationVerified] = verified;
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
         run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
+        run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

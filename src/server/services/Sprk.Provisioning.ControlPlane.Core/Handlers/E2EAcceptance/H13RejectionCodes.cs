@@ -138,6 +138,16 @@ public static class H13Rejections
     /// <summary>ISS-050: the worklist row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
     public const string WorklistConfigurationInconclusive = "h13-worklist-configuration-inconclusive";
 
+    /// <summary>
+    /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
+    /// another role, its role assigned elsewhere, a privilege missing, at another depth or outside its file — or the customer
+    /// unit is refused. QuarantineRequired.
+    /// </summary>
+    public const string CustomerOwnerTeamsFailed = "h13-customer-owner-teams-failed";
+
+    /// <summary>#2429: the customer owner teams check reached no verdict (missing input, Dataverse unreachable). Resumable.</summary>
+    public const string CustomerOwnerTeamsInconclusive = "h13-customer-owner-teams-inconclusive";
+
     // ---- Keyless stamp (task 230b, owner D13) ----
 
     /// <summary>
@@ -245,6 +255,9 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when the ontology worklist row is present, active and in sync (ISS-050).</summary>
     public const string WorklistConfigurationVerified = "h13-worklist-configuration";
+
+    /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
+    public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";
 
     /// <summary>Flips to Verified when ALL 7 §4B T1–T7 trap re-verifications pass (SC #6).</summary>
     public const string TrapCatalogVerified = "h13-trap-catalog";
