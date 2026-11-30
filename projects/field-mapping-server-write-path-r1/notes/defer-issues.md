@@ -531,7 +531,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3327 |
 | **Class** | Wording, user-visible. `RecordFamilyActionPanel.tsx` `SKIPPED_RULES_TEXT` says skipped fields are copied only at create; since #3326 a push also skips a rule whose target is server-managed, which is never copied by a mapping. |
 | **Need** | One fixed line covering both reasons; update its tests; rebuild the consumers that bundle the shared library. |
-| **Status** | Filed. Shared-library change with its own deploy; not in #3326. |
+| **Status** | Fixed in PR #3404 (branch `task/fm-3359-3327`, aeef725c67, 2026-11-30): the line names all three skip reasons (create-only, server-managed target, protected source). Console redeploys on merge; RecordFamily code page and TrackingFieldTrio PCF need a rebuild and deploy on the owner's go. |
 
 ## DI-055 — Wizard step title and subtitle run together on one line
 
@@ -551,7 +551,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3359 |
 | **Class** | Functional, user-visible; ebilling-r1's wizard. One of the three record-kind reads in `internalInvoiceSubmission.ts` `loadRecords` fails. Suspect (unconfirmed): the project `$select` column names. |
 | **Need** | Find the failing read's error, fix it, test each kind's `$select`. |
-| **Status** | Filed. Not caused by this project. |
+| **Status** | Closed 2026-11-30 as a duplicate of #3363 (ebilling ISS-060). The project read named `sprk_name`/`sprk_referencenumber` (400 on dev); master fixed it in 7513b3eb46; Console deploys 673a698312 and 8945615fc6 include it. |
 
 ## DI-057 — Record-launched wizards: light platform frame in dark mode; double header on the invoice wizard
 
