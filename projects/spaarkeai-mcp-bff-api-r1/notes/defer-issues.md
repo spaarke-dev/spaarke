@@ -188,7 +188,7 @@ Extend the shared `ILookupItem` with an optional secondary line and render it un
 
 | Field | Value |
 |---|---|
-| **Status** | Open; sent to spaarke-ontology-platform-r1 (owner of the commit path) for a fix or a hand-off |
+| **Status** | Done 2026-11-30, #3184 closed. On dev BFF `5d7286a9bb` (carries #3362) the four-action commit took 13,990 ms server-side (client 14.18 s), under the 15 s NFR-01 target. The 14:02Z run on `5fb5cfb389` took 14,285 ms; EntityDefinitions calls went from 30 to 26. ontology-r1 ran it on the owner's go and deleted the zz- children afterwards. |
 | **Urgency** | now |
 | **Filed** | 2026-11-25 |
 | **Source** | Owner, task 042 live run 3 in Cowork as the non-admin test user; App Insights on dev BFF `a1b7db1def` (`notes/live-e2e-results.md` "Run 3") |
