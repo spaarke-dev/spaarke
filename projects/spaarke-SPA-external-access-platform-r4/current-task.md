@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-30 (D-49/D-50 fixed, merged and live on dev)
+> **Last Updated**: 2026-11-30 (task 080 done; standards edits applied)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,9 @@
 | Field | Value |
 |-------|-------|
 | **Active** | None. Task 058 (P4 deploy + E2E) is done: #3395 merged (`ddb69061fb`). D-49 #3370 and D-50 #3371 are fixed: #3397 merged (`8f73e70678`), deployed to dev, and checked there at 375px. |
-| **Branch** | `work/spaarke-SPA-external-access-platform-r4-notes-1130`, cut from master on 2026-11-30 for these notes (owner: "Commit and close"). Cut a fresh branch from master for the next work. |
-| **Next action** | 080, then 090. 016 stays wip. |
+| **Branch** | `work/spaarke-SPA-external-access-platform-r4-task-080`, cut from `-notes-1130` (#3407, still open) on 2026-11-30. |
+| **Task 080** | Done 2026-11-30. The owner chose "Approve all three". (a) icon map row in `docs/standards/MODAL-DESIGN-SYSTEM.md` §9; (b) child-dialog paragraph in §5; (c) no-Xrm bullet in `.claude/patterns/ui/record-modal-selection.md` Key Rules. Record: `notes/task-080-standards-proposals.md`, `notes/task-080-notes.md`. |
+| **Next action** | Task 090 (wrap-up, including `/test-diet`), through task-execute, after the owner's go. 016 stays wip. |
 
 ## Task 058 result
 - Pass on dev: FR-24 partner and ungranted workforce; FR-30 (D-47 #3315 confirmed live, owner uac-r2); FR-31 (0 acme faults in 13+ h); FR-32 layout and real record sections at 375px.
@@ -35,8 +36,8 @@
 - Deploy rule: dispatch from tag `external-spa-dev-<sha>` and check the run's headSha. Tell the owner first when the build carries more than the approved change.
 
 ## Next tasks
-- 080, 090. 016 stays wip.
-- Board: Tasks Completed is 41/46 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`).
+- 090. 016 stays wip.
+- Board: Tasks Completed is 42/46 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`).
 
 ## Owner questions open
 - Track the raw filing-reference footer seen in an older PRJ-000046 system email?
