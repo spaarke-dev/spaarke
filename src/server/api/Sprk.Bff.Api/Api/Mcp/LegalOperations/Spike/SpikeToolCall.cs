@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
@@ -120,15 +122,53 @@ internal static class SpikeToolCall
             .ToList();
     }
 
-    /// <summary>The one header-name line per call (FR-03). Names only; the count includes any names beyond the cap.</summary>
+    /// <summary>The Copilot conversation header (G3 run-key candidate, found 2026-11-30); its value is logged only as <see cref="HeaderValueHash"/>.</summary>
+    public const string ConversationIdHeader = "X-Microsoft-AI-ConversationId";
+
+    /// <summary>The Copilot agent header (G3 agent-identity candidate, found 2026-11-30); its value is logged only as <see cref="HeaderValueHash"/>.</summary>
+    public const string AgentIdHeader = "X-Microsoft-AI-AgentId";
+
+    /// <summary>What <see cref="HeaderValueHash"/> returns when the header is missing or empty.</summary>
+    public const string AbsentHash = "absent";
+
+    /// <summary>Hex characters kept from the HMAC (48 bits): enough to tell a few test chats or agents apart, too short to be a lookup key.</summary>
+    public const int HashHexChars = 12;
+
+    // A random key made once per process and never logged or stored: a hash compares values only within one BFF process
+    // (a restart or another instance changes every hash), and nobody, including us, can recompute it from a known value.
+    private static readonly byte[] HashKey = RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>
+    /// G3 (owner go 2026-11-30, "Yes, add the hash"): a keyed hash of the VALUE of <paramref name="headerName"/>, so the log can show
+    /// whether two calls carried the same value (same chat? same agent?) without ever holding the value. HMAC-SHA256 under the
+    /// per-process <see cref="HashKey"/>, first <see cref="HashHexChars"/> hex characters; <see cref="AbsentHash"/> when missing.
+    /// Used only for <see cref="ConversationIdHeader"/> and <see cref="AgentIdHeader"/>; never for a credential header.
+    /// </summary>
+    public static string HeaderValueHash(HttpContext? http, string headerName)
+    {
+        if (http is null || !http.Request.Headers.TryGetValue(headerName, out var values) || string.IsNullOrEmpty(values.ToString()))
+        {
+            return AbsentHash;
+        }
+
+        var mac = HMACSHA256.HashData(HashKey, Encoding.UTF8.GetBytes(values.ToString()));
+        return Convert.ToHexStringLower(mac)[..HashHexChars];
+    }
+
+    /// <summary>
+    /// The one header-name line per call (FR-03). Names only; the count includes any names beyond the cap. It also carries the keyed
+    /// hashes of the two G3 header values (<see cref="HeaderValueHash"/>), never the values.
+    /// </summary>
     public static void LogHeaderNames(ILogger logger, string toolName, HttpContext? http)
     {
         var names = HeaderNames(http);
         logger.LogInformation(
-            "MCP spike tool {ToolName} request header names ({HeaderCount}): {HeaderNames}; correlation {CorrelationId}.",
+            "MCP spike tool {ToolName} request header names ({HeaderCount}): {HeaderNames}; value hashes ConversationId {ConversationIdHash}, AgentId {AgentIdHash}; correlation {CorrelationId}.",
             toolName,
             names.Count,
             string.Join(",", names.Take(MaxHeaderNames)),
+            HeaderValueHash(http, ConversationIdHeader),
+            HeaderValueHash(http, AgentIdHeader),
             http?.TraceIdentifier);
     }
 

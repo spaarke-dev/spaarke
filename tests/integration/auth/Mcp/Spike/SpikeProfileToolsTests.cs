@@ -352,11 +352,15 @@ public sealed class SpikeProfileToolsTests
         const string probeValue = "probe-value-7f3a91";
         const string cookieValue = "session-cookie-value-c0ffee";
         const string conversationValue = "conversation-id-value-55d1";
+        const string copilotConversationValue = "copilot-conversation-value-9e4b";
+        const string copilotAgentValue = "copilot-agent-value-31aa";
         var headers = new Dictionary<string, string>
         {
             ["X-Spike-Probe"] = probeValue,
             ["Cookie"] = $"spaarke_session={cookieValue}",
             ["x-ms-conversation-id"] = conversationValue,
+            [SpikeToolCall.ConversationIdHeader] = copilotConversationValue,
+            [SpikeToolCall.AgentIdHeader] = copilotAgentValue,
         };
 
         await host.CallAsync(SpikeGetProfileTool.Name, new { function = "nda" }, OwnerToken, headers);
@@ -367,8 +371,14 @@ public sealed class SpikeProfileToolsTests
         foreach (var line in lines)
         {
             var names = ((string)line.State["HeaderNames"]!).Split(',');
-            names.Should().Contain(["Authorization", "Cookie", "X-Spike-Probe", "x-ms-conversation-id"]);
+            names.Should().Contain(["Authorization", "Cookie", "X-Spike-Probe", "x-ms-conversation-id", SpikeToolCall.ConversationIdHeader, SpikeToolCall.AgentIdHeader]);
+            ((string)line.State["ConversationIdHash"]!).Should().MatchRegex($"^[0-9a-f]{{{SpikeToolCall.HashHexChars}}}$");
+            ((string)line.State["AgentIdHash"]!).Should().MatchRegex($"^[0-9a-f]{{{SpikeToolCall.HashHexChars}}}$");
         }
+
+        // The same values on two calls give the same hashes: that comparison is all G3 needs from them.
+        lines[0].State["ConversationIdHash"].Should().Be(lines[1].State["ConversationIdHash"]);
+        lines[0].State["AgentIdHash"].Should().Be(lines[1].State["AgentIdHash"]);
 
         // Every entry the host wrote (every category and level, message and structured state): no value, token or cookie.
         var everything = string.Join("\n", host.Logs.Entries.Select(e =>
@@ -376,6 +386,8 @@ public sealed class SpikeProfileToolsTests
         everything.Should().NotContain(probeValue);
         everything.Should().NotContain(cookieValue);
         everything.Should().NotContain(conversationValue);
+        everything.Should().NotContain(copilotConversationValue, "the G3 headers are logged as a keyed hash, never the value");
+        everything.Should().NotContain(copilotAgentValue, "the G3 headers are logged as a keyed hash, never the value");
         everything.Should().NotContain(OwnerToken);
         everything.Should().NotContain(OwnerToken.Split('.')[1], "not even the token's payload segment");
         everything.Should().NotContain("Bearer ey", "no bearer credential (the framework's \"AuthenticationScheme: Bearer\" scheme-name line is not one)");
@@ -396,6 +408,33 @@ public sealed class SpikeProfileToolsTests
         names.Should().Contain("X-Ok_1.2").And.Contain("X-Badscript");
         names.Should().Contain(new string('a', SpikeToolCall.MaxHeaderNameChars));
         names.Should().NotContain(n => n.Contains("v1") || n.Contains("v2") || n.Contains("v3"));
+    }
+
+    [Fact]
+    public void HeaderValueHash_SameValueSameHash_DifferentValueDifferentHash_AbsentWhenMissingOrEmpty()
+    {
+        static Microsoft.AspNetCore.Http.DefaultHttpContext With(string? value)
+        {
+            var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            if (value is not null)
+            {
+                http.Request.Headers[SpikeToolCall.ConversationIdHeader] = value;
+            }
+
+            return http;
+        }
+
+        var a1 = SpikeToolCall.HeaderValueHash(With("chat-one"), SpikeToolCall.ConversationIdHeader);
+        var a2 = SpikeToolCall.HeaderValueHash(With("chat-one"), SpikeToolCall.ConversationIdHeader);
+        var b = SpikeToolCall.HeaderValueHash(With("chat-two"), SpikeToolCall.ConversationIdHeader);
+
+        a1.Should().MatchRegex($"^[0-9a-f]{{{SpikeToolCall.HashHexChars}}}$");
+        a2.Should().Be(a1, "a value hashes the same within one process");
+        b.Should().NotBe(a1, "a different value gives a different hash");
+        a1.Should().NotContain("chat-one");
+        SpikeToolCall.HeaderValueHash(With(null), SpikeToolCall.ConversationIdHeader).Should().Be(SpikeToolCall.AbsentHash);
+        SpikeToolCall.HeaderValueHash(With(string.Empty), SpikeToolCall.ConversationIdHeader).Should().Be(SpikeToolCall.AbsentHash);
+        SpikeToolCall.HeaderValueHash(null, SpikeToolCall.ConversationIdHeader).Should().Be(SpikeToolCall.AbsentHash);
     }
 
     // ---- helpers ----------------------------------------------------------------------------------------------------------------------
