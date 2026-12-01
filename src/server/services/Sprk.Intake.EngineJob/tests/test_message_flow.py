@@ -112,6 +112,44 @@ class SkipAndReportTests(unittest.TestCase):
                 self.assertEqual([m.settled for m in h.receiver.completed], ["completed"])
                 self.assertNotIn(SECRET_FIND.encode(), everything_sent(h))
 
+    def test_by_hand_comments_reach_the_internal_redline_only_and_plan_notes_are_passed_through(self):
+        """Task 015b: the job always passes --comment-refused, so a refused edit and a resolved note become
+        by-hand comments in the internal redline and nowhere else; the plan's `notes` reach the engine untouched."""
+        first_para = golden_plan()["edits"][0]["para"]
+        plan = golden_plan({"para": first_para, "find": SECRET_FIND, "comment": "probe"})
+        note_text = "Zanzibar note to be made by hand"
+        plan["notes"] = [{"para": first_para, "topic": "nda.term", "comment": note_text},
+                         {"para": "Zanzibar clause that is not in this agreement", "comment": "no paragraph"}]
+        h, req, result = run_redline_message(plan)
+        self.assertEqual(result, engines.OUTCOME_COMPLETED)
+        _, doc = completion(h)
+        self.assertEqual((doc["payload"]["outcome"], doc["payload"]["checkOutcome"]), ("completed", "passed"))
+        self.assertEqual(doc["payload"]["refusedEdits"], [{"edit": 19, "code": "not_found"}])  # envelope unchanged
+        report = json.loads(blob(h, req.paths.output(engines.REFUSED_REPORT)))
+        self.assertEqual((report["notes_total"], report["notes_refused"]),
+                         (2, [{"note": 1, "code": "para_not_found"}]))
+        checks = json.loads(blob(h, req.paths.output(engines.CHECK_REPORT)))["checks"]
+        self.assertIn(("comments", True), [(c["name"], c["ok"]) for c in checks])
+
+        def comments(name):
+            with zipfile.ZipFile(io.BytesIO(blob(h, req.paths.output(name)))) as z:
+                return z.read("word/comments.xml").decode() if "word/comments.xml" in z.namelist() else ""
+        internal = comments(engines.INTERNAL)
+        self.assertEqual(internal.count("Change to make by hand:"), 2)  # the refused edit and the resolved note
+        self.assertIn(note_text, internal)
+        self.assertNotIn("Change to make by hand:", comments(engines.EXTERNAL))
+        self.assertNotIn(note_text, comments(engines.EXTERNAL))
+        self.assertEqual(comments(engines.CLEAN), "")
+        for text in (note_text, "no paragraph", SECRET_FIND):  # no plan text leaves the job in a message or log
+            self.assertNotIn(text.encode(), everything_sent(h))
+
+    def test_notes_with_the_switch_off_are_refused_as_a_contract_break(self):
+        plan = golden_plan()
+        plan["notes"] = [{"para": plan["edits"][0]["para"], "comment": "by hand"}]
+        h, req, result = run_redline_message(plan, default_mode_config())
+        self.assertEqual(result, engines.OUTCOME_PLAN_DOES_NOT_FIT)
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
     def test_every_edit_refused_is_still_a_success_with_outputs(self):
         plan = golden_plan()
         for edit in plan["edits"]:
@@ -150,14 +188,23 @@ class SkipAndReportTests(unittest.TestCase):
 
     def test_report_validation(self):
         good = {"engine": "ooxml_redline", "report_version": 1, "edits_total": 3, "edits_applied": 2,
-                "refused": [{"edit": 2, "code": "not_unique"}], "bookmarks_refused": []}
+                "refused": [{"edit": 2, "code": "not_unique"}], "bookmarks_refused": [],
+                "notes_total": 2, "notes_refused": [{"note": 1, "code": "para_not_unique"}]}
         self.assertIsNotNone(engines.parse_refused_report(json.dumps(good).encode()))
         for bad in (dict(good, edits_applied=3), dict(good, extra=1), dict(good, report_version=2),
                     dict(good, refused=[{"edit": 2, "code": "not_unique", "text": "clause"}]),
                     dict(good, refused=[{"edit": 3, "code": "not_unique"}]),
                     dict(good, refused=[{"edit": 2, "code": "something_new"}]),
                     dict(good, refused=[{"edit": 2, "code": "bookmark_exists"}]),
-                    dict(good, bookmarks_refused=[{"bookmark": "bad name", "code": "bookmark_exists"}])):
+                    dict(good, bookmarks_refused=[{"bookmark": "bad name", "code": "bookmark_exists"}]),
+                    # the note counts are required (the job always passes --comment-refused) and checked
+                    {k: v for k, v in good.items() if k != "notes_total"},
+                    {k: v for k, v in good.items() if k != "notes_refused"},
+                    dict(good, notes_total=-1), dict(good, notes_total=True), dict(good, notes_refused={}),
+                    dict(good, notes_refused=[{"note": 2, "code": "para_not_found"}]),
+                    dict(good, notes_refused=[{"note": 0, "code": "para_not_found"}] * 2),
+                    dict(good, notes_refused=[{"note": 0, "code": "not_found"}]),
+                    dict(good, notes_refused=[{"note": 0, "code": "para_not_found", "text": "clause"}])):
             self.assertIsNone(engines.parse_refused_report(json.dumps(bad).encode()))
 
 
