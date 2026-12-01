@@ -2,9 +2,9 @@
 
 > **Portfolio**: [Project #2608](https://github.com/spaarke-dev/spaarke/issues/2608) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#421](https://github.com/spaarke-dev/spaarke/issues/421) — _registered 2026-11-06 by /project-pipeline Step 4.2_
 
-> **Last Updated**: 2026-11-06
+> **Last Updated**: 2026-12-01
 >
-> **Status**: In Progress (project pipeline: artifacts generated, task decomposition next)
+> **Status**: Complete (all tasks done or cancelled, 2026-12-01). Two graduation criteria are not fully met: NFR-01 latency (waived by the owner) and the runbook re-run (deferred, #3509). See Graduation Criteria.
 
 ## Overview
 
@@ -26,10 +26,10 @@ This project makes Spaarke a tool provider inside the user's normal Microsoft 36
 
 | Metric | Value |
 |--------|-------|
-| **Phase** | Planning (pipeline Step 3: task-create next) |
-| **Progress** | 0% (see `tasks/TASK-INDEX.md` once created) |
+| **Phase** | Complete (wrap-up task 090) |
+| **Progress** | 100% (every task in `tasks/TASK-INDEX.md` done or cancelled) |
 | **Target Date** | — (owner sets) |
-| **Completed Date** | — |
+| **Completed Date** | 2026-12-01 |
 | **Owner** | Spaarke product owner (Global Admin in the dev tenant) |
 
 ## Problem Statement
@@ -44,18 +44,20 @@ One stateless MCP server in the BFF, authenticated per ADR-028 A10 (OAuth at the
 
 The project is considered **complete** when (spec Success Criteria):
 
-- [ ] Phase 0 recorded: T5, T0 and T1 have dated results and decisions; E1–E5 and T13–T14 recorded — `notes/phase0-results.md` reviewed by the owner
-- [ ] A licensed non-admin dev-tenant user lists their Decide lane and resolves a Work Item end to end **in Cowork** via `/spaarke-decisions`, and a Decision Record is written — record id captured; Console shows the item resolved
-- [ ] The same in **Copilot Chat**, through the connector widget or (per T1) the Spaarke AI agent fallback — record id captured
-- [ ] A direct prompt with no skill ("what decisions are waiting on me in Spaarke?") invokes `spaarke_show_decisions` — E3 plus a 20-prompt routing eval with its rate recorded
-- [ ] Privileged detail never reaches model-visible output (FR-04) — negative integration test with a marker string passes
-- [ ] REST contracts unchanged — contract tests on the signal, plan and decision routes pass before and after the extraction
-- [ ] Console worklist and wizard unchanged — existing shared-lib tests pass and a Console smoke against dev is clean
-- [ ] Auth negatives hold: anonymous, CIAM, A9 home-directory and no-`systemuser` callers are refused — `tests/integration/auth/**` green
-- [ ] MCP protocol conformance (`--spec-version 2026-07-28`) and the `MapMcp` ArchTest guard are green in CI
-- [ ] NFR-01 to NFR-04 measured within budget (p95 3 s / 1.5 s / 15 s; every result < 64 KiB at 200 items; widget < 3 MB; publish-size delta recorded per BFF task, no new HIGH CVE)
-- [ ] Runbooks reproduce the connector, plugin and client registration from scratch — a second admin follows them in the dev tenant
-- [ ] Docs and terminology updated (FR-18) — `doc-drift-audit` clean
+Result at close (2026-12-01). Evidence for the live items: `notes/live-e2e-results.md` ("Close" table).
+
+- [x] Phase 0 recorded: T5, T0 and T1 have dated results and decisions; E1–E5 and T13–T14 recorded — `notes/phase0-results.md`
+- [x] A licensed non-admin dev-tenant user lists their Decide lane and resolves a Work Item end to end **in Cowork** — Run 3 (2026-11-25): four actions resolved, one Decision Record, no duplicate on retry; Console smoke clean
+- [x] The same in **Copilot Chat**, through the connector widget — Run 5 (2026-11-30): two saves recorded, as the owner (the owner waived the non-admin rule for that run; Run 2 covered non-admin access in Chat)
+- [x] A direct prompt with no skill invokes `spaarke_show_decisions` — Runs 1 and 3; routing eval 15 / 15 targets (`notes/routing-eval.md`)
+- [x] Privileged detail never reaches model-visible output (FR-04) — `tests/integration/auth/Mcp/DecisionsPrivilegeReductionTests.cs`; the count wording also seen live in Run 4
+- [x] REST contracts unchanged — contract tests on the signal, plan and decision routes (tasks 011–017)
+- [x] Console worklist and wizard unchanged — shared-lib tests pass; Console smoke clean (Runs 3 and 6)
+- [x] Auth negatives hold — `tests/integration/auth/Mcp/McpAuthTests.cs`, `McpCallerPathTests.cs`
+- [x] MCP conformance and the `MapMcp` ArchTest guard green in CI — conformance job blocking in Tier 1 (`notes/nfr-measurements.md` "CI run"), with a 41-entry known-failure baseline; whether that baseline counts as "green" for NFR-09 is an open owner question. Guard: `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`
+- [ ] NFR-01 to NFR-04 within budget — **NFR-01 not met**: no 50-call live p95 (the owner waived the 50-save run, 2026-12-01). Small samples: show up to 3.7 s and plan 3.1 s, both just over 3 s; complete 7.1 s (target 15 s). NFR-02 met (worst result 47 KB < 64 KiB at 200 items); NFR-03 met (widget 1.56 MB < 3 MB, over the 1 MB aim); NFR-04 recorded per BFF task
+- [ ] Runbooks reproduce the registration from scratch — **not done**. The runbook was reviewed on 2026-12-01 (#3508); the from-scratch test is deferred as DEF-002, #3509
+- [x] Docs and terminology updated (FR-18) — tasks 050–052; doc-drift result in `notes/task-052-notes.md`
 
 ## Scope
 
@@ -126,6 +128,7 @@ Full register: [plan.md §8](./plan.md).
 |------|---------|--------|--------|
 | 2026-11-05 | 0.1 | Folder created (pre-design stub) | Claude Code |
 | 2026-11-06 | 1.0 | Generated by project-setup from spec.md and the approved pipeline plan | Claude Code |
+| 2026-12-01 | 2.0 | Complete: 042 closed on the owner's waiver; runbook reviewed (#3508); runbook test deferred (#3509); graduation results recorded | Claude Code |
 
 ---
 
