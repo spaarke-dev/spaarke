@@ -7,23 +7,18 @@
 import '@testing-library/jest-dom';
 import { screen } from '@testing-library/react';
 import { wizardHost } from './wizardFixtures';
-import { LANE_OPEN_KEY, mount, oneClickItems, openItem } from './wizardHarness';
-
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
+import { mount, oneClickItems, openItem } from './wizardHarness';
 
 describe('the title bar, with hideTitle never passed by this host', () => {
   it('the dialog: the modal wizard is titled', async () => {
     mount(wizardHost(oneClickItems(1)));
-    await openItem(1);
+    await openItem();
     expect(screen.getByRole('dialog')).toHaveAccessibleName(/\S/);
   });
 
   it('master-detail: the embedded wizard draws its title bar heading and Close', async () => {
     mount(wizardHost(oneClickItems(1), { dialogFails: true }));
-    await openItem(1);
+    await openItem();
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.textContent).toMatch(/\S/);
     const close = screen.getAllByRole('button', { name: /^close$/i });
