@@ -1064,6 +1064,45 @@ public class AnalysisEntity
 public sealed record AnalysisRegardingTarget(string EntityLogicalName, Guid RecordId, string? RecordName);
 
 /// <summary>
+/// The full set of a <c>sprk_analysis</c> create (<see cref="IAnalysisDataverseService.CreateAnalysisAsync(AnalysisCreateRequest, System.Threading.CancellationToken)"/>):
+/// the positional overload's fields, plus the members a server-side writer with a deterministic id needs (spaarke-intake-pipeline-r1
+/// task 015). The positional overload is this request with only its own fields set, so its callers' behaviour is unchanged.
+/// </summary>
+public sealed record AnalysisCreateRequest
+{
+    /// <summary>
+    /// The primary key to create the row with; null lets Dataverse mint it (every positional caller). A writer that must create
+    /// each record once across redeliveries passes a deterministic id and looks the row up before it creates.
+    /// </summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The source document (<c>sprk_documentid</c>), as the positional overload's <c>documentId</c>.</summary>
+    public Guid? DocumentId { get; init; }
+
+    public string? Name { get; init; }
+
+    public Guid? PlaybookId { get; init; }
+
+    /// <summary>A matter / project regarding target, as the positional overload's <c>regarding</c>.</summary>
+    public AnalysisRegardingTarget? Regarding { get; init; }
+
+    /// <summary>
+    /// The service request the analysis is regarding (task 015): the ADR-024 regarding field set written on
+    /// <c>sprk_regardingservicerequest</c> (the entity-specific lookup plus the denormalized record id, name, number and record
+    /// type), as <see cref="Regarding"/> writes it for a matter or project. Not set together with <see cref="Regarding"/>.
+    /// </summary>
+    public Guid? RegardingServiceRequestId { get; init; }
+
+    /// <summary>The owning team, resolved by the BFF's <c>IRecordOwnershipResolver</c>. Required (task 146).</summary>
+    public Guid? OwningTeamId { get; init; }
+
+    public Guid? CreatedByPersonId { get; init; }
+
+    /// <summary>The standard the analysis was produced against (<c>sprk_sourcestandard</c>, task 015); null writes nothing.</summary>
+    public string? SourceStandard { get; init; }
+}
+
+/// <summary>
 /// Analysis Action entity model (sprk_analysisaction)
 /// </summary>
 public class AnalysisActionEntity
@@ -1116,6 +1155,14 @@ public class AnalysisOutputEntity
     /// </summary>
     [JsonIgnore]
     public Guid? CreatedByPersonId { get; set; }
+
+    /// <summary>
+    /// The primary key a NEW output is created with (spaarke-intake-pipeline-r1 task 015: a deterministic id, so a redelivered
+    /// writer creates it once); null lets Dataverse mint it, as before. Separate from <see cref="Id"/>, which is the read model's
+    /// key and never decides a create. Never bound from a body.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? FixedId { get; set; }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════

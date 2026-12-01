@@ -93,9 +93,14 @@ internal sealed class IntakeRunTestBed
             [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, RequestId),
         });
 
+        // Task 015 review: every question is recorded, and one that names no parent (nothing to own the row from) is refused
+        // rather than answered, so a writer that drops its parents from the question fails here instead of passing on a blanket yes.
         Ownership
             .Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RecordOwnerResolution.Owned(RunOwnerTeamId));
+            .Callback((RecordOwnershipContext question, CancellationToken _) => OwnershipQuestions.Enqueue(question))
+            .ReturnsAsync((RecordOwnershipContext question, CancellationToken _) => NamesAParent(question)
+                ? RecordOwnerResolution.Owned(RunOwnerTeamId)
+                : new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, "test_question_names_no_parent", "test"));
 
         AgreementAi
             .Setup(a => a.ClassifyAsync(It.IsAny<AgreementClassifyRequest>(), It.IsAny<CancellationToken>()))
@@ -114,6 +119,18 @@ internal sealed class IntakeRunTestBed
             .Callback(() => Interlocked.Increment(ref TextReads))
             .ReturnsAsync(SecretDocumentText);
     }
+
+    /// <summary>Every ownership question asked, in order (task 015 review: the parents asked are asserted, not assumed).</summary>
+    public ConcurrentQueue<RecordOwnershipContext> OwnershipQuestions { get; } = new();
+
+    /// <summary>The parents a question names: its target, its parents and its secure-only parents.</summary>
+    public static IReadOnlyList<RecordOwnershipParent> ParentsAsked(RecordOwnershipContext question) =>
+        (question.TargetEntityLogicalName is { } table && question.TargetRecordId is { } id
+            ? new[] { new RecordOwnershipParent(table, id) }
+            : Array.Empty<RecordOwnershipParent>())
+        .Concat(question.Parents).Concat(question.SecureOnlyParents).ToList();
+
+    private static bool NamesAParent(RecordOwnershipContext question) => ParentsAsked(question).Count > 0;
 
     public static AgreementClassifyResult Classified(double confidence = 0.93) => new()
     {
@@ -293,6 +310,13 @@ internal sealed class InMemoryDataverse
     /// delivery's claim heartbeats (a heartbeat writes the state column alone).
     /// </summary>
     public Func<IntakeRunState, IReadOnlyDictionary<string, object>, Exception?>? RunWriteHook { get; set; }
+
+    /// <summary>
+    /// The calling identity the platform stamps as <c>createdby</c> on every create that does not carry one (task 015: the NDA harness
+    /// checks who created a row it finds at one of its ids). Null (the default) stamps nothing, as before.
+    /// </summary>
+    public EntityReference? CreatedBy { get; set; }
+
     public Mock<IGenericEntityService> Mock { get; } = new();
     public IGenericEntityService Object => Mock.Object;
 
@@ -340,6 +364,11 @@ internal sealed class InMemoryDataverse
                     if (!row.Contains("createdon"))
                     {
                         row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
+                    if (CreatedBy is { } creator && !row.Contains("createdby"))
+                    {
+                        row["createdby"] = creator; // the platform stamps the calling identity
                     }
 
                     _rows[(entity.LogicalName, entity.Id)] = row;

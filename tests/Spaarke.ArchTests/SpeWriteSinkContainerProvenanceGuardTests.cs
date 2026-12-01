@@ -700,19 +700,21 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "closed (ADR-003; ADR-045)."),
 
         // ── ADDED 2026-12-01 by spaarke-intake-pipeline-r1 task 015 (owner decision 2026-12-01 item 3) — a NEW site. ──
-        // Traced backwards: target.OutputDriveId <- the run's staged target (written once by the harness's own "target" step) <-
-        // ResolveOutputDriveAsync: RecordContainerResolver.ResolveForRecordAsync("sprk_servicerequest", request id) -> the
-        // container's drive; or, only when that answers Unresolved or container_ancestor_unverifiable, the drive recorded on the
-        // submitted draft's own sprk_document row (IntakeContentTextReader.LocateSourceAsync, pointer-checked). The request id is
-        // the run's (a row the door created), never a value from a client; FailClosed and every other refusal hold the run.
+        // Traced backwards (review hardening, same task): target.OutputDriveId <- the target the harness's "target" step recorded
+        // on the run's own step result (a row only the BFF writes; never read back from a staging blob), re-checked against the
+        // request's content item at every read <- DecideOutputDriveAsync: the drive on the submitted draft's own sprk_document
+        // row (IntakeContentTextReader.LocateSourceAsync, pointer-checked), accepted only when RecordContainerResolver.
+        // ResolveForRecordAsync for the draft ("sprk_document") and for the request ("sprk_servicerequest") resolve to that same
+        // drive (or the request answers Unresolved / container_ancestor_unverifiable). Persist decides it again and holds on any
+        // difference. The ids are the run's (rows the door created), never a value from a client.
         new SinkSite("Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs", "UploadSmallAsync", 1,
             Provenance.ServerDerivedRecord, "",
-            "target.OutputDriveId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", run's request id), "
-            + "else (Unresolved / unverifiable only) the submitted draft's sprk_document drive",
-            "The NDA harness files its three outputs (redline, external redline, clean copy) into the request's resolved container, "
-            + "app-only, as the run's background job (ADR-004; ADR-007). The fallback is the container the draft itself already "
-            + "lives in, so an output is never readable by anyone the draft was not; a FailClosed or refused decision holds the "
-            + "run before anything is staged (ADR-003 fail-closed). ConflictBehavior.Replace at a run-and-role path, so a "
+            "target.OutputDriveId <- the submitted draft's sprk_document drive, agreed by RecordContainerResolver.ResolveForRecordAsync "
+            + "for the draft and for the run's request (re-decided at Persist)",
+            "The NDA harness files its three outputs (redline, external redline, clean copy) into the container the draft already "
+            + "lives in, app-only, as the run's background job (ADR-004; ADR-007), so an output is never readable by anyone the draft "
+            + "was not. A secure draft, a draft or request container that differs, a FailClosed or any refused decision holds the "
+            + "run before anything is filed (ADR-003 fail-closed). ConflictBehavior.Replace at a run-and-role path, so a "
             + "redelivered Persist replaces its own item instead of adding a second (FR-07b)."),
 
         // ── ADDED 2026-10-06 by spaarkeai-word-add-in-r1 task 097 (owner option A) — a NEW site. ──
