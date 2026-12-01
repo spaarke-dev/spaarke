@@ -24,12 +24,13 @@ import {
   CheckmarkCircleRegular,
   ErrorCircleRegular,
   OpenRegular,
-  CopyRegular,
+  LinkRegular,
   EditRegular,
   CheckmarkRegular,
   Warning20Filled,
 } from '@fluentui/react-icons';
 import { RelatedToPicker, type CreateRecordResult } from './RelatedToPicker';
+import { entityIcon } from './EntityPicker';
 import { RelatedRecordCard } from './RelatedRecordCard';
 import { AttachmentSelector } from './AttachmentSelector';
 import { DocumentProfileSection } from './DocumentProfileSection';
@@ -314,6 +315,28 @@ const useStyles = makeStyles({
     flexWrap: 'wrap',
     rowGap: tokens.spacingVerticalS,
     minWidth: 0,
+  },
+  // Owner 2026-11-30: the saved card's actions (View Document, Open record, Copy Link) are ONE icon group at the top right,
+  // on the title row. The title takes the width and wraps; the group never shrinks, so a ~320px pane keeps all three.
+  savedBarHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    columnGap: tokens.spacingHorizontalXS,
+  },
+  savedBarTitle: {
+    flexGrow: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+  },
+  savedBarActions: {
+    display: 'flex',
+    flexShrink: 0,
+    alignItems: 'center',
+    columnGap: tokens.spacingHorizontalXXS,
+    // A small button is 24px tall against a 20px title line; trim so the icons sit on the title's baseline row.
+    marginTop: `calc(-1 * ${tokens.spacingVerticalXXS})`,
+    marginBottom: `calc(-1 * ${tokens.spacingVerticalXXS})`,
   },
   savedBarDetail: {
     display: 'block',
@@ -2432,11 +2455,62 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       buttonFeedback.view === 'done' ? 'Opened' : buttonFeedback.view === 'failed' ? "Couldn't open" : 'View Document';
     const copyLabel =
       buttonFeedback.copy === 'done' ? 'Copied' : buttonFeedback.copy === 'failed' ? "Couldn't copy" : 'Copy Link';
+    // The record the card's "Filed to" line names — and so the one "Open record" opens: filed, and the filing known.
+    const showOpenFiledRecord = bar.filedTo !== null && bar.filedTo !== undefined && !bar.filingUnknown;
     return (
       <div ref={savedBarRef} tabIndex={-1} className={styles.savedBarWrap}>
         <MessageBar intent="success" layout="multiline">
           <MessageBarBody>
-            <MessageBarTitle>{bar.title}</MessageBarTitle>
+            <div className={styles.savedBarHeader}>
+              <MessageBarTitle className={styles.savedBarTitle}>{bar.title}</MessageBarTitle>
+              {/* Owner 2026-11-30: one icon group, top right, on the title row — View Document (a document), Open record (the
+                  filed record's entity icon), Copy Link (a link): three different icons. NFR-10: each is rendered only
+                  when it can work — View Document on the host-can-open + ORG_URL gate, Open record on the same gate plus
+                  a known filed record, Copy Link when ORG_URL gave a link — never rendered disabled (AC4). Icon only; the
+                  name (and tooltip) is the label it used to show, so a click still confirms itself ("Opened" /
+                  "Copied") for ~2 s. */}
+              {(openRecordAvailable || bar.copyUrl !== null) && (
+                <div className={styles.savedBarActions} data-testid="saved-bar-actions">
+                  {openRecordAvailable && (
+                    <Tooltip content={viewLabel} relationship="label">
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        aria-label={viewLabel}
+                        icon={buttonFeedback.view === 'done' ? <CheckmarkRegular /> : <DocumentRegular />}
+                        onClick={() => handleViewDocument(bar.documentId)}
+                        data-testid="saved-bar-view-document"
+                      />
+                    </Tooltip>
+                  )}
+                  {openRecordAvailable && showOpenFiledRecord && bar.filedRecord && (
+                    <Tooltip content="Open record" relationship="label">
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        icon={entityIcon(bar.filedRecord.entityType)}
+                        // The name says which record opens; the tooltip is the short form.
+                        aria-label={`Open ${bar.filedTo} in Spaarke`}
+                        onClick={() => handleOpenFiledRecord(bar.filedRecord)}
+                        data-testid="saved-bar-open-filed-record"
+                      />
+                    </Tooltip>
+                  )}
+                  {bar.copyUrl !== null && (
+                    <Tooltip content={copyLabel} relationship="label">
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        aria-label={copyLabel}
+                        icon={buttonFeedback.copy === 'done' ? <CheckmarkRegular /> : <LinkRegular />}
+                        onClick={() => void handleCopyLink(bar.copyUrl)}
+                        data-testid="saved-bar-copy-link"
+                      />
+                    </Tooltip>
+                  )}
+                </div>
+              )}
+            </div>
             {/* Task 143 (owner): the item is named as the email, so a subject such as "Document: …" is not read as an
                 attachment. */}
             {bar.itemDetails && showDocumentInfo && itemName && (
@@ -2465,26 +2539,10 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
                   {bar.filedTo === null ? (
                     <Text size={200}>{bar.notFiledText}</Text>
                   ) : (
-                    <>
-                      <Text size={200}>
-                        Filed to <Text weight="semibold">{bar.filedTo}</Text>
-                        {bar.filedToNumber ? ` (${bar.filedToNumber})` : ''}.
-                      </Text>
-                      {/* NFR-10: the same gate as View Document (ORG_URL + a way to open a tab), never rendered disabled. */}
-                      {openRecordAvailable && bar.filedRecord && (
-                        <Tooltip content="Open in Spaarke" relationship="label">
-                          <Button
-                            appearance="transparent"
-                            size="small"
-                            icon={<OpenRegular />}
-                            // The name says which record opens; the tooltip is the short form.
-                            aria-label={`Open ${bar.filedTo} in Spaarke`}
-                            onClick={() => handleOpenFiledRecord(bar.filedRecord)}
-                            data-testid="saved-bar-open-filed-record"
-                          />
-                        </Tooltip>
-                      )}
-                    </>
+                    <Text size={200}>
+                      Filed to <Text weight="semibold">{bar.filedTo}</Text>
+                      {bar.filedToNumber ? ` (${bar.filedToNumber})` : ''}.
+                    </Text>
                   )}
                 </div>
               )
@@ -2532,33 +2590,6 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               </Button>
             )}
           </MessageBarBody>
-          <MessageBarActions className={styles.wrappingActions}>
-            {/* NFR-10: rendered only when the host can open a browser tab AND ORG_URL is set — never rendered
-              disabled (AC4). Task 141: icon only; the name (and tooltip) is the label it used to show, so a click still
-              confirms itself ("Opened" / "Copied") for ~2 s. */}
-            {openRecordAvailable && (
-              <Tooltip content={viewLabel} relationship="label">
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  aria-label={viewLabel}
-                  icon={buttonFeedback.view === 'done' ? <CheckmarkRegular /> : <OpenRegular />}
-                  onClick={() => handleViewDocument(bar.documentId)}
-                />
-              </Tooltip>
-            )}
-            {bar.copyUrl !== null && (
-              <Tooltip content={copyLabel} relationship="label">
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  aria-label={copyLabel}
-                  icon={buttonFeedback.copy === 'done' ? <CheckmarkRegular /> : <CopyRegular />}
-                  onClick={() => void handleCopyLink(bar.copyUrl)}
-                />
-              </Tooltip>
-            )}
-          </MessageBarActions>
         </MessageBar>
         {manualCopyUrl && (
           <Input

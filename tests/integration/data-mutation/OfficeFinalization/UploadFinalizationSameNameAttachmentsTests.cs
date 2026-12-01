@@ -56,7 +56,8 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         outcome.IsSuccess.Should().BeTrue();
         world.Created.Should().HaveCount(2, "each ticked attachment becomes its own document");
-        world.Created.Should().OnlyContain(c => c.Name == SameName, "sprk_documentname stays the attachment's own name");
+        world.Children().Select(c => c.Name).Should().Equal(new[] { SameName, "report (2).pdf" },
+            "task 146: the second document of a repeated name carries its stored file's \" (2)\"");
         world.Created.Select(c => world.Drive.BytesOf(c.FilePointer!.ItemId))
             .Should().BeEquivalentTo(new[] { First, Second }, o => o.WithStrictOrdering(), "each document reads back its own file");
     }
@@ -154,6 +155,7 @@ public class UploadFinalizationSameNameAttachmentsTests
         private const string EmlItemId = "item-eml";
         private readonly object _gate = new();
         private readonly List<DocumentEntity> _documents = new();
+        private readonly Dictionary<string, int> _createOrdinals = new(StringComparer.Ordinal);
         private readonly byte[] _eml;
 
         public World(params AttachmentReference[] attachments)
@@ -178,18 +180,42 @@ public class UploadFinalizationSameNameAttachmentsTests
                             throw new InvalidOperationException("Test: a record with the same sprk_graphitemid already exists.");
 
                         var id = Guid.NewGuid().ToString();
+                        _createOrdinals[id] = Created.Count;
                         Created.Add(request);
+                        // As production: the create writes sprk_documentname only; sprk_filename comes in the update (task 146).
                         _documents.Add(new DocumentEntity
                         {
                             Id = id,
                             Name = request.Name,
-                            FileName = request.Name,
+                            FileName = null,
                             GraphDriveId = request.FilePointer?.DriveId,
                             GraphItemId = request.FilePointer?.ItemId,
                             ParentDocumentId = request.ParentDocumentLookup?.ToString(),
                         });
                         return id;
                     }
+                });
+            // Task 146: the worker writes sprk_filename (and the shown name) in the update after the create, so the double keeps
+            // what the update wrote — or, for a create a test names in FailingUpdates, fails the update and keeps the create's row.
+            documents
+                .Setup(d => d.UpdateDocumentAsync(It.IsAny<string>(), It.IsAny<UpdateDocumentRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((string id, UpdateDocumentRequest update, CancellationToken _) =>
+                {
+                    lock (_gate)
+                    {
+                        if (_createOrdinals.TryGetValue(id, out var ordinal) && FailingUpdates.Contains(ordinal))
+                            throw new InvalidOperationException("Test: the update after the create failed.");
+
+                        if (_documents.FirstOrDefault(d => d.Id == id) is { } document)
+                        {
+                            if (update.Name is not null)
+                                document.Name = update.Name;
+                            if (update.FileName is not null)
+                                document.FileName = update.FileName;
+                        }
+                    }
+
+                    return Task.CompletedTask;
                 });
             documents
                 .Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -298,6 +324,16 @@ public class UploadFinalizationSameNameAttachmentsTests
         public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; } = new() { RootClaims = _ => true };
 
         public List<CreateDocumentRequest> Created { get; } = new();
+
+        /// <summary>Task 146: the creates (0-based, in <see cref="Created"/> order) whose follow-up update fails.</summary>
+        public HashSet<int> FailingUpdates { get; } = new();
+
+        /// <summary>Task 146: the children of the <c>.eml</c> as Dataverse holds them now (names after the updates).</summary>
+        public List<DocumentEntity> Children()
+        {
+            lock (_gate)
+                return _documents.Where(d => d.ParentDocumentId == EmlDocumentId.ToString()).ToList();
+        }
 
         /// <summary>Items whose content read faults (the D4 read-fault direction).</summary>
         public HashSet<string> UnreadableItems { get; } = new();

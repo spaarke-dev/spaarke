@@ -121,7 +121,8 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// <c>read</c> check, same fault rule), as their names and, per name, how many of those documents carry it.
     /// </summary>
     /// <param name="Names">The names, as <c>savedAttachmentNames</c> has always listed them.</param>
-    /// <param name="Counts">Per name (<c>sprk_documentname</c>, else <c>sprk_filename</c>; case-insensitive, the first spelling seen),
+    /// <param name="Counts">Per name (<see cref="Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf"/>: the
+    /// attachment's own name; case-insensitive, the first spelling seen),
     /// the number of those documents that carry it: <c>savedAttachmentCounts</c>. Counts documents the answer already lists, so it
     /// reveals no document the names do not.</param>
     internal sealed record SavedAttachments(IReadOnlyList<string> Names, IReadOnlyDictionary<string, int> Counts);
@@ -246,12 +247,13 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            // One count per document, under its sprk_documentname (the worker writes the attachment's own name there and in
-            // sprk_filename), so two saved files named report.pdf count 2.
+            // One count per document, under its attachment name (EmailAttachmentAddPlanner.AttachmentNameOf, task 146: the
+            // document of a repeated name is "report (2).pdf", filed under report.pdf), so two saved files named report.pdf
+            // count 2.
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var document in documents)
             {
-                var name = !string.IsNullOrEmpty(document.Name) ? document.Name : document.FileName;
+                var name = Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf(document);
                 if (!string.IsNullOrEmpty(name))
                 {
                     counts[name] = counts.TryGetValue(name, out var count) ? count + 1 : 1;

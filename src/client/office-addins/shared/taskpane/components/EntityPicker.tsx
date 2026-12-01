@@ -17,11 +17,12 @@ import {
   SearchRegular,
   AddRegular,
   BuildingRegular,
-  PersonRegular,
-  DocumentRegular,
-  GavelRegular,
+  PeopleRegular,
+  ClipboardTaskRegular,
   ReceiptRegular,
   BriefcaseRegular,
+  PersonArrowRightRegular,
+  OpenRegular,
   DismissCircleRegular,
   HistoryRegular,
   ChevronDownRegular,
@@ -32,6 +33,7 @@ import {
   type EntitySearchResult,
   type UseEntitySearchOptions,
   ALL_ENTITY_TYPES,
+  ENTITY_LOGICAL_NAMES,
 } from '../hooks/useEntitySearch';
 
 /**
@@ -148,17 +150,38 @@ const useStyles = makeStyles({
 });
 
 /**
- * Entity type to icon mapping.
+ * Entity type to icon mapping — the ONE map of record-type icons in this add-in (the picker and the saved-state card
+ * both read it). ADR-025: each is the Fluent 20 Regular icon the entity's Dataverse web resource draws
+ * (`src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/icons/entity/*.svg`), matched by path to
+ * `@fluentui/react-icons`: matter = Briefcase, project = ClipboardTask, invoice = Receipt,
+ * workassignment = PersonArrowRight, account = Building, contact = People.
  */
-const ENTITY_ICONS: Record<EntityType, React.ReactElement> = {
-  Matter: <GavelRegular />,
-  Project: <DocumentRegular />,
+export const ENTITY_ICONS: Record<EntityType, React.ReactElement> = {
+  Matter: <BriefcaseRegular />,
+  Project: <ClipboardTaskRegular />,
   Invoice: <ReceiptRegular />,
   Account: <BuildingRegular />,
-  Contact: <PersonRegular />,
+  Contact: <PeopleRegular />,
   // Task 133: the Invoice view's core-record type only; this picker never offers it (not in ALL_ENTITY_TYPES).
-  WorkAssignment: <BriefcaseRegular />,
+  WorkAssignment: <PersonArrowRightRegular />,
 };
+
+/**
+ * The icon for a record type, given either the friendly type (`'Matter'`) or the Dataverse logical name
+ * (`'sprk_matter'`, what a filed-record reference carries). A type this add-in has no icon for gets a neutral "open"
+ * glyph rather than nothing.
+ */
+export function entityIcon(entityTypeOrLogicalName: string | null | undefined): React.ReactElement {
+  if (entityTypeOrLogicalName) {
+    if (Object.prototype.hasOwnProperty.call(ENTITY_ICONS, entityTypeOrLogicalName)) {
+      return ENTITY_ICONS[entityTypeOrLogicalName as EntityType];
+    }
+    const lower = entityTypeOrLogicalName.toLowerCase();
+    const type = (Object.keys(ENTITY_LOGICAL_NAMES) as EntityType[]).find(t => ENTITY_LOGICAL_NAMES[t] === lower);
+    if (type) return ENTITY_ICONS[type];
+  }
+  return <OpenRegular />;
+}
 
 /**
  * Entity type badge colors.
