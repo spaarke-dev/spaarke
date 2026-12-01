@@ -69,6 +69,9 @@ describe('isAuthFailure', () => {
 
   it('is false for other statuses and other errors', () => {
     expect(isAuthFailure(new ApiError('Forbidden', 403))).toBe(false);
+    // #3491: called before initAuth() is a page start-up defect, not a sign-in failure.
+    expect(isAuthFailure(new AuthError('Auth not initialized.', 'not_initialized'))).toBe(false);
+    expect(isAuthFailure(foreignCopy(new AuthError('Auth not initialized.', 'not_initialized')))).toBe(false);
     expect(isAuthFailure(new TypeError('Failed to fetch'))).toBe(false);
     expect(isAuthFailure(null)).toBe(false);
   });
