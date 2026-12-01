@@ -13,7 +13,12 @@
  * Classification (ADR-038 §7): MAINTAIN — the wizard's "no stored file without a document record" contract.
  */
 
-const calls = { uploadFiles: 0, lookups: [] as string[], created: [] as Record<string, unknown>[] };
+const calls = {
+    uploadFiles: 0,
+    targets: [] as unknown[],
+    lookups: [] as string[],
+    created: [] as Record<string, unknown>[],
+};
 
 /** NavMap behaviour: `status` makes every lookup fail with it; `failAfter` lets that many lookups succeed first. */
 const navMap: { status: number | null; failAfter: number | null; originalMessage: string | null } = {
@@ -27,8 +32,9 @@ jest.mock(
     () => {
         const actual = jest.requireActual("@spaarke/ui-components/services/document-upload");
         class MultiFileUploadService {
-            async uploadFiles(request: { files: File[] }) {
+            async uploadFiles(request: { files: File[]; target: unknown }) {
                 calls.uploadFiles++;
+                calls.targets.push(request.target);
                 const uploads = request.files.map((f) => ({
                     sourceFileName: f.name,
                     metadata: { id: `item-${f.name}`, name: f.name, size: 1, driveId: "drive-1" },
@@ -137,6 +143,7 @@ const file = (name: string): File => ({ name, size: 1 }) as unknown as File;
 
 beforeEach(() => {
     calls.uploadFiles = 0;
+    calls.targets.length = 0;
     calls.lookups.length = 0;
     calls.created.length = 0;
     navMap.status = null;
@@ -241,10 +248,25 @@ describe("orchestrateUpload — an unsupported parent is refused before anything
         expect(result.failureCount).toBe(0);
     });
 
-    it("uses one trimmed parent type for the preflight and the create", async () => {
+    it("reads a whitespace-only parent type as no parent: an unassociated upload and create, with no lookup", async () => {
+        // Without the normalisation the record create saw "   " as a parent type, found no entity config for it and failed
+        // AFTER the file was stored — while the upload target (which trims) had already filed it as unassociated.
+        const result = await orchestrateUpload([file("a.docx")], configFor("   "));
+
+        expect(calls.lookups).toEqual([]);
+        expect(calls.targets).toEqual([{ kind: "no-record" }]);
+        expect(calls.uploadFiles).toBe(1);
+        expect(calls.created).toHaveLength(1);
+        expect(Object.keys(calls.created[0]).filter((k) => k.endsWith("@odata.bind"))).toEqual([]);
+        expect(result.success).toBe(true);
+        expect(result.fileResults[0]).toMatchObject({ fileName: "a.docx", success: true });
+    });
+
+    it("uses one trimmed parent type for the preflight, the upload target and the create", async () => {
         const result = await orchestrateUpload([file("a.docx")], configFor("  sprk_matter "));
 
         expect(calls.lookups).toEqual(["sprk_matter_document"]);
+        expect(calls.targets).toEqual([{ kind: "record", entityLogicalName: "sprk_matter", recordId: "rec-1" }]);
         expect(calls.created[0]["sprk_Matter@odata.bind"]).toBe("/sprk_matters(rec-1)");
         expect(result.success).toBe(true);
     });
