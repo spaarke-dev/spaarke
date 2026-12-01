@@ -1,0 +1,96 @@
+# Task 015b notes: refused-edit repair (FR-09f "B backup") and the refused list on the approval item
+
+> 2026-12-01. Rigor FULL. Built in four parts on top of task 015a (owner rule 2026-11-26 "Both: A, with B as backup"; decisions.md row "Task 015b design"). This note covers the whole task; the part notes (`015b-1-engine.md`, `015b-2-facade.md`, `015b-3a-step-model.md`, `015b-3b-fixtures.md`, `015b-4-approval-item.md`) hold each part's detail and evidence. No document text appears here.
+
+## What runs where
+
+| Part | Where | What |
+|---|---|---|
+| 015b-1 engine | `src/accelerators/core/engines/ooxml_redline.py`, `check_outputs.py`, `src/server/services/Sprk.Intake.EngineJob` | Opt-in `--comment-refused` (skip mode only): a by-hand comment on the paragraph of each refused edit, in the INTERNAL redline only; comment-only `notes` plan key (exact `para` match); report gains `notes_total` / `notes_refused`. The intake engine job always passes the flag. Default accelerator behaviour unchanged. |
+| 015b-2 facade | `IAgreementAi.ReplanRefusedEditsAsync` (+ `AgreementAi`, `NullAgreementAi`), catalogued Action `agreement-edit-replan` | ONE model call rewrites every refused edit; each rewrite passes the same exact-match pre-check against the kept plan; result = merged plan + replacements + still-refused. |
+| 015b-3a step model | `IntakeRunContracts`, `IntakeEngineContract`, completion/timeout handlers, `IntakeRunStore` | A step named `operation.suffix` runs that operation under the operation's highest attempt + 1 (`redline.repair` → `redline/2`). |
+| 015b-3b fixtures | `tests/fixtures/intake/nda-harness/*/` sub-folders | Engine outputs for the first pass with a note, the repair pass placed, and still refused (synthetic corpus). |
+| 015b-3c harness (this part) | `Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs`, `IntakeRefusedEditsView.cs`, `IntakeHarnessContracts.cs` | The two new steps, the notes, the final state. Below. |
+| 015b-4 approval item | `DecisionCapability`, `IntakeWorkItemClaimHandler`, `IntakeApprovalService`, `IntakeRefusedEditsView`, DecisionWizard `FoundStep` | The intake approval plan carries `refusedEdits` (count, shown, index/code/topic) read through `IntakeRefusedEditsView`. |
+
+## The NDA harness after 015b (step model change)
+
+Steps: `target, segment, edit-plan, redline, repair-plan, redline.repair, outputs`, then Persist (unchanged order otherwise). `repair-plan` and `redline.repair` are Build-stage steps.
+
+| Step | Behaviour |
+|---|---|
+| `edit-plan` | As 015a, plus the blob (still content-addressed, hash recorded) carries `Notes` (one per pre-check refusal whose kept `para` is a key of `clauses.json`'s closed `para_key` list; text = the edit's own comment, else a fixed line; topic when pinned) and `PrecheckContent` (index, para, edit JSON). `PlanJson` stays notes-free; `notes` is added only to the bytes staged for the engine (`EnginePlanJson`; with no notes the plan is sent byte-identical to 015a). |
+| `redline` | Sends plan + notes. |
+| `repair-plan` | Reads the first-pass refused report (checked against plan edits AND notes). Refused list in ONE index space: engine refusals keep their plan index (content via `AgreementEditContent.FromPlanEdit`), the j-th pre-check refusal is N1 + j (content from the blob). None → token `none` (no AI call). Otherwise ONE `ReplanRefusedEditsAsync` (kept plan = first plan minus engine-refused edits). Result: no replacement → `no_rewrite`; non-retryable → `repair_skipped:{code}`; else a content-addressed `repair-plan-{sha}.json` blob: merged plan, notes for every still-refused edit whose para is in the closed list (pre-check and engine refusals alike), still-refused (index, code, topic), replaced indexes. Stored once; a stored step never runs again, so a resume or redelivery makes no second AI call. Transient AI faults throw and retry like any step. |
+| `redline.repair` | Token → Completed (`nda-repair-not-needed`, reference = the token), nothing dispatched (the attempt reserved for it is never sent). Blob → hash-verified read, ONE dispatch of `redline` with merged plan + notes on the ORIGINAL draft (the BFF-recorded source, `OpenDraftAsync`; the dispatcher stages `source.docx` once per run), under the attempt the orchestrator reserved. Its completion is recorded by the 3a rules (untrusted input, attempt-bound). A failed check holds the run like the first pass. |
+| `outputs` | Reads ONE final state (`ReadFinalStateAsync`): the repair pass's outputs and plan when it ran (`redline.repair` = `engine-redline-passed`), else the first pass's (the repair step's token must equal the repair-plan token). Check report, refused report (edits + notes of THAT plan), three .docx, then the 015a checks unchanged. |
+| Persist | Reads the same final state; the stored `outputs` reference must be the final pass's prefix. Run list and clause table: final-plan edits keep their index (engine refusals of the final pass, source `engine`); edits outside the final plan (pre-check refusals, refused edits with no accepted rewrite) are numbered Nf + i in rewrite-index order (source `precheck`). Clause table gains `repair` (`repair_pass` or the token). |
+
+`IntakeRefusedEditsView` sorts by index and shows a repeated index once (the index is now unambiguous).
+
+015a hardening kept intact: outputs Restricted in the create; target and plan bound to BFF-written run state; both plan blobs content-addressed with the hash verified on every read (a token is a closed set, never a path); provenance checks unchanged; deterministic ids unchanged; no .docx is opened or edited by the BFF (ADR-049 Path C); no fuzzy search anywhere (notes and comments use the engine's exact `para` match).
+
+## Deviations
+
+From the POML:
+1. "Exactly one AI rewrite per refused edit" is one facade call covering all refused edits (decision item 6). A transient fault (no answer) retries the call; an answer is recorded and never asked again.
+2. A pre-check refusal is marked in the document from the FIRST pass (comment-only note), so first-pass outputs are complete when no repair pass runs (decision item 4).
+3. `para_not_found` / `para_not_unique`, or a refused edit whose topic was not pinned (no content kept): manual row only, no comment (decision item 5).
+
+From `notes/015b-3c-design.md` (adopted design; confirmed except):
+1. Token set extended: besides the kill switch (`repair_skipped:disabled`), `binding_missing` and `plan_invalid`, the harness records `repair_skipped:request_invalid` (the facade's pre-model `ArgumentException`, a harness bug a retry cannot change) and `repair_skipped:result_invalid` (the facade's answer does not have its contract's shape: every refused index answered once, merged plan = kept + one per rewrite). Both keep the first-pass outputs so refused edits never hold the run.
+2. Clause table: the existing `precheckRefused` member now lists every edit outside the final plan (numbered Nf + i), including an engine refusal with no accepted rewrite; `IntakeRefusedEdit.Sources.Precheck` is documented as "not in the final plan". A `repair` member was added. Schema id unchanged (`/1`, never deployed).
+3. Steps are Build-stage (after `redline`).
+
+## Placement Justification (BFF; `.claude/constraints/bff-extensions.md`)
+
+- **Placement:** the work stays in the BFF's existing intake orchestrator (ADR-004 job, ADR-052 placement already decided by task 013/014); the engine pass stays in the existing engine container job. No new background worker, endpoint, DI registration, package, Dataverse column or file surface.
+- **AI:** only through the `IAgreementAi` PublicContracts facade (ADR-013), a catalogued Action (ADR-039), app-only.
+- **Section 11:** *Existing* - 015a harness, the facade's rewrite method (015b-2), the 3a step model, the engine's opt-in comment flag (015b-1). *Extension* - two steps and a final-state reader in the existing harness class; no new service. *Cost of doing nothing* - an imperfectly anchored edit gets no second attempt and no marker in the attorney's redline, and the item's list would mix two index spaces.
+- **Publish size:** not measured in this part (no package, no new file in the BFF project; one existing class grew). The PR must state the delta against a fresh master build (015a measured 41.96 MB → 41.97 MB).
+- **Complexity:** `NdaIntakeHarness.cs` is ~1,700 lines, cohesive (one harness, its steps and its stored-state records); not split.
+
+## Tests (3c) and fails-before evidence
+
+New/changed in `tests/integration/seam/Intake/NdaIntakeHarnessSeamTests.cs` (real orchestrator, dispatcher, staging, completion handler; the engine played by the 3b fixtures), `tests/unit/domain/Intake/IntakeRefusedEditsViewTests.cs`, `tests/integration/auth/Intake/IntakeWorkItemRefusedEditsTests.cs` (numbering updated to one index space).
+
+| POML criterion | Test(s) |
+|---|---|
+| Engine refusal: one rewrite, one pass on the original draft, placed → in outputs, no manual row | `Nda02_AnEngineRefusalWhoseRewritePlaces_IsInTheFinalOutputs_WithNoManualRow_FromOneRepairPassOnTheOriginalDraft`, `Nda02_AnEngineRefusalGetsExactlyOneRewriteCall_AgainstTheKeptPlan_AndTheRepairPlanIsStoredContentAddressed` |
+| Pre-check refusal takes the same path | `Nda01_APrecheckRefusalTakesTheSamePath_OneRewriteThenTheRepairPass_AndWhenItPlacesNothingIsLeftByHand`, `Nda01_APrecheckRefusalOnAListedParaTravelsAsANoteFromTheFirstPass_OneOnAnUnlistedParaDoesNot` |
+| Still refused → comment in internal redline only + manual row | `Nda02_AnEditStillRefusedAfterTheRepair_IsAByHandCommentInTheInternalRedlineOnly_AndAManualRow_AndTheItemListsIt` |
+| Negative: no second rewrite / pass; never fails; redelivered or resumed repair: no AI call, no second dispatch | `AResumeOrRedeliveryAfterTheRepairPlanWasStored_MakesNoSecondRewriteCall`, `NoSecondRepairPass_ARedeliveredOrResumedRepairStepMakesNoAiCallAndNoSecondDispatch`, `ARewriteAnswerARetryCannotChangeSkipsTheRepair_...` (4 rows), `ATransientRewriteFaultIsRetried_NotHeld`, `NoRefusedEdit_MeansNoRewriteCall`, `AFailedCheckOnTheRepairPassHoldsTheRun_FilesNothing` |
+| nda-02 prior markup preserved after the repair pass | `Nda02_PriorMarkupIsStillPreservedInTheRedlineAndExternalAfterTheRepairPass` (shared assertion with the 015a test) |
+| Approval item shows count + list (index, code, topic) | the still-refused test above (`IntakeRefusedEditsView.From` on the real run state), `From_ShowsTheListByIndex_AndARepeatedIndexOnce`, 015b-4's suites |
+| No clause/plan/stderr text in logs, run state, item | the still-refused test (plan, note and rewrite text vs logs, state, clause table), 015a's `NoClausePlanOrFileNameText...` |
+| Report checks notes | three new rows of `AReportThatDoesNotHoldUpHoldsTheRunBeforeAnythingIsFiled` |
+
+Fails-before (each change reverted or mutated in place, suite run, file restored and SHA-256 checked):
+
+| Mutation | Result |
+|---|---|
+| first pass sends the plan without notes | 1 fails (note-in-first-pass test) |
+| `repair-plan` removed from the steps | 10 fail |
+| `notes_total` / `notes_refused` not checked | 3 fail (the new report rows) |
+| non-retryable rewrite answers rethrown | 4 fail (the skip theory) |
+| final state takes the first pass's outputs and plan even when the repair ran | 3 fail |
+| repair pass sent without its notes | 1 fails |
+| outside edits keep their old index instead of Nf + i | 1 fails (015a's nda-02 refused-list test, index 20) |
+| `IntakeRefusedEditsView` without sort / repeat drop | 1 fails |
+| **Seeding proof (prior markup after repair):** one counterparty `w:ins` unwrapped in a copy written over `nda-02-refused/repair-placed/redline-external.docx` | `Nda02_PriorMarkupIsStillPreservedInTheRedlineAndExternalAfterTheRepairPass` fails ("keeps every prior ins|Harbor Counsel, but found 0"); fixture restored, SHA-256 verified, test passes |
+
+Counts: `Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Intake|FullyQualifiedName~AgreementAi|FullyQualifiedName~Signals"`: 6,765 passed, 0 failed, 10 skipped (the env-gated live-model tests). NDA seam + view filter: 87 passed. BFF and test project build: 0 warnings, 0 errors. `dotnet format whitespace --verify-no-changes` clean on every changed C# file. Full `Spaarke.ArchTests` (committed tree `628157342f`): 2,924 passed, 0 failed; no guard tripped.
+
+## Known limits
+
+- **Crash between the rewrite call and its record.** As with `edit-plan` (015a rule: an unrecorded plan blob is not trusted), a delivery that crashes after the AI answered but before the step result is written calls the facade again on the redelivery. The harness contract gives a step no marker before an external call; a recorded result is never recomputed.
+- **Old step lists.** A run that recorded `outputs` under the 015a step list would run the repair steps after it and then fail the final-state check (`intake.harness_contract`). Nothing is deployed.
+- **No paragraph to anchor:** a refused edit with `para_not_found` / `para_not_unique`, a `para` outside the closed list, or no kept content gets the manual row only. A note the engine cannot anchor (`notes_refused`) likewise.
+- **Approval item capped at 25** entries (count exact), as in 015b-4.
+- **Repair pass check failure** holds the run like a first-pass failure (it is an engine check failure, not a refused edit).
+- The accelerator session (acclerator-r1) was told about the engine change by part 015b-1's note; this part changed no engine code.
+
+## Out-of-scope observations (described, not filed)
+
+- `tests/integration/contract/Api/Signals/Baselines/plan.200.intake-approval.refused-edits.json` and its `SignalRoutesContractBaselineTests` case still use the old two-space example (indexes 19 and 4, scripted handler, not the view). It is a shape baseline and passes; its example no longer matches what the harness writes (19 and 20). Cosmetic.
+- In the still-refused scenario the first-pass and repair-pass refused lists coincide (19 and 20), so that test alone cannot tell which pass was filed; the placed scenarios can (the "first pass's outputs" mutation fails 3 other tests).
