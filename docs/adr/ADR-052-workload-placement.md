@@ -20,8 +20,10 @@
 
 > **Path**: CLAUDE.md §6.5 **path B**. **Source**: owner decision D-030-run-model
 > (`projects/spaarkeai-mcp-bff-api-r2/notes/decisions.md`), 2026-11-26.
-> **Status**: **accepted.** The owner approved the approach (Option A) and gave security sign-off on this text on 2026-11-26;
-> `unified-access-control-r2` reviewed it (no blocking finding). It lands with `spaarkeai-mcp-bff-api-r2` task 030 and takes effect when that merges.
+> **Status**: **accepted.** The owner approved the approach (Option A) and gave security sign-off on 2026-11-26 (row 1a)
+> and 2026-11-30 (row 1b, D-032-adr052); the owner's confirmation of the final text of both rows is pending (2026-12-01).
+> `unified-access-control-r2` reviewed the task 030 caller-path code; its review of this text is recorded with the
+> owner's confirmation. It lands with `spaarkeai-mcp-bff-api-r2` task 030 and takes effect when that merges.
 > **Scope**: one narrow exception to §5's token rule and to B1. The placement decision is **unchanged**, and so is
 > §6's impersonation.
 
