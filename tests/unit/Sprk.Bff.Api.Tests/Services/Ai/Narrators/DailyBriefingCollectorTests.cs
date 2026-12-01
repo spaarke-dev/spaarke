@@ -741,12 +741,17 @@ public sealed class DailyBriefingCollectorTests
         var query = new FakeCallerQuery();
         var sut = Sut(query, PeopleResolver(sets));
 
+        // Each method's reads must actually be seen, or the check proves nothing about the ones it missed: the
+        // flagged-records read of all seven tables, and the briefing channels' own reads.
         await sut.CollectHighPriorityAsync(SystemUserId, CancellationToken.None);
+        query.Calls.Select(c => c.EntitySet).Distinct().Should().Contain(everyEntity.Select(e => e + "s"));
+        var highPriorityCallCount = query.Calls.Count;
+
         await sut.CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+        query.Calls.Skip(highPriorityCallCount).Select(c => c.EntitySet).Distinct().Should().Contain(
+            new[] { "sprk_events", "sprk_documents", "sprk_matters", "sprk_projects", "sprk_todos" });
 
         var spaarkeCalls = query.Calls.Where(c => c.EntitySet.StartsWith("sprk_", StringComparison.Ordinal)).ToList();
-        spaarkeCalls.Select(c => c.EntitySet).Distinct().Should().Contain(everyEntity.Select(e => e + "s"),
-            "the check must see the flagged-records read of every table, or it proves nothing about the ones it missed");
 
         var problems = new List<string>();
         foreach (var call in spaarkeCalls)
@@ -762,7 +767,8 @@ public sealed class DailyBriefingCollectorTests
         problems.Distinct().Should().BeEmpty("every queried column must exist on its table in the SpaarkeMaster solution source");
     }
 
-    /// <summary>Column names in <c>$select</c> plus every property compared in <c>$filter</c>; a lookup's
+    /// <summary>Column names in <c>$select</c>, <c>$orderby</c>, every property compared in <c>$filter</c> and every
+    /// query function's <c>PropertyName</c>; a lookup's
     /// <c>_x_value</c> form is reported as its attribute <c>x</c>.</summary>
     private static IEnumerable<string> QueriedColumns(string odata)
     {
@@ -778,6 +784,10 @@ public sealed class DailyBriefingCollectorTests
         {
             columns.AddRange(System.Text.RegularExpressions.Regex
                 .Matches(filter, @"([A-Za-z_][A-Za-z0-9_]*)\s+(?:eq|ne|gt|ge|lt|le)\s")
+                .Select(m => m.Groups[1].Value));
+            // Query functions name their column as PropertyName='x' (Microsoft.Dynamics.CRM.OnOrBefore and the like).
+            columns.AddRange(System.Text.RegularExpressions.Regex
+                .Matches(filter, @"PropertyName='([A-Za-z_][A-Za-z0-9_]*)'")
                 .Select(m => m.Groups[1].Value));
         }
         if (parts.TryGetValue("$orderby", out var orderBy))
