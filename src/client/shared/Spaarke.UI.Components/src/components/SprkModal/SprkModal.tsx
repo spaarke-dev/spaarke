@@ -9,6 +9,7 @@ import {
   tokens,
   useFluent,
 } from '@fluentui/react-components';
+import { useActivateModal } from '@fluentui/react-tabster';
 import { ChevronLeft20Regular, ChevronRight20Regular } from '@fluentui/react-icons';
 import { ModalWindowControls } from '../ModalWindowControls/ModalWindowControls';
 import { ModalScrollArea } from './ModalScrollArea';
@@ -332,6 +333,27 @@ export const SprkModal: React.FC<SprkModalProps> = ({
   // when the flag clears.
   const modalType = surfaceInert ? 'non-modal' : dismiss === 'alert' ? 'alert' : nonBlocking ? 'non-modal' : 'modal';
   const hasFooter = Boolean(footer || footerStart);
+
+  // #1906: a blocking modal that opens makes ITS Tabster modal layer the active one. Fluent leaves that to focus, which
+  // is not enough when one modal opens as another closes (Quick Start launching a wizard): the new surface is focused
+  // before Tabster has built its layer, so the focus activates nothing; the closing modal's layer then goes, Tabster
+  // falls back to "no active modal", and its 250 ms aria-hidden pass hides every modal, the new one included. The
+  // wizard is then invisible to screen readers and Tab is not trapped in it. Only the closed -> open edge: a modal whose
+  // side-pane yield ends must not take the layer from a host wizard above it (task 198). `useActivateModal` defers to
+  // the next tick, after Tabster has read the surface's attributes.
+  const activateModal = useActivateModal();
+  const activatedForOpenRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!open) {
+      activatedForOpenRef.current = false;
+      return;
+    }
+    if (activatedForOpenRef.current) return;
+    activatedForOpenRef.current = true; // the open edge is spent even when it opens hidden or yielding: focus decides later
+    if (hidden || modalType === 'non-modal') return;
+    const surface = surfaceRef.current;
+    if (surface) activateModal(surface);
+  }, [open, hidden, modalType, activateModal]);
 
   // Browse guard (`nav.onBeforeNavigate`): without one, navigate synchronously; with one, navigate only
   // when it allows it. A throwing / rejecting guard blocks the move (fail closed) and is reported with a

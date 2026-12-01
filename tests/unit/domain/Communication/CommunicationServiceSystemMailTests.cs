@@ -194,7 +194,8 @@ public class CommunicationServiceSystemMailTests
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"value":[]}""", System.Text.Encoding.UTF8, "application/json"),
+                // The sent message is already in Sent Items, so the one capture read finds it (task 243: a miss is repeated).
+                Content = new StringContent("""{"value":[{"internetMessageId":"<sent@example.test>"}]}""", System.Text.Encoding.UTF8, "application/json"),
             };
         }
     }
