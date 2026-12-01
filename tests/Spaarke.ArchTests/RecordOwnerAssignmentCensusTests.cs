@@ -600,6 +600,20 @@ public class RecordOwnerAssignmentCensusTests
         RestrictedContentConfiguration,
 
         /// <summary>
+        /// #2429 (H12b field-mapping and search-index catalog seeds), field-mapping-server-write-path-r1 design §13.3a FR-39 and owner
+        /// decision 2026-10-29 (B): a NEW <c>sprk_fieldmappingprofile</c>, <c>sprk_fieldmappingrule</c> or <c>sprk_aisearchindex</c> row
+        /// that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
+        /// Customer Configuration Owners" team in its top business unit (customer configuration belongs there, never the root: UAC
+        /// round 136). H7c creates and verifies the team and hands its id to H12b through
+        /// <c>InterStepState.CustomerConfigurationOwnerTeamId</c>; the seeds never resolve it themselves. Why the resolver does not
+        /// apply: configuration rows name no core record, and the control plane has no reference to the BFF. An existing row is never
+        /// re-owned (report only). The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
+        /// (<see cref="EveryCustomerConfigurationWriteIsNarrow"/>): the member's owner value is the team id parsed from
+        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those three tables, and no PATCH carries an owner.
+        /// </summary>
+        CustomerConfiguration,
+
+        /// <summary>
         /// Task 182: a write the contract forbids, listed only until the named ontology task removes it. Used only by
         /// <see cref="BusinessUnitWrites"/> (a direct <c>owningbusinessunit</c> write is never anything else).
         /// </summary>
@@ -825,6 +839,21 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "VersionCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
             "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
             + "Owners team as its policy (D-197); an existing version is never re-owned."),
+
+        // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create);
+        // owner decision 2026-10-29 (B) (provisioning seeds the sprk_aisearchindex catalog, owned by the same team). The control plane
+        // cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
+        new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "ProfileCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingprofile row is created owned by the customer's memberless "
+            + "Customer Configuration Owners team, whose id H7c records in InterStepState.CustomerConfigurationOwnerTeamId; the owner is "
+            + "read back; an existing row is never re-owned (named in the result)."),
+        new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "RuleCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingrule row is created owned by the same Customer Configuration "
+            + "Owners team as its profile; read back; an existing rule is never re-owned."),
+        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "IndexRowCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b search-index catalog seed (#2429, owner decision 2026-10-29 (B)): a NEW sprk_aisearchindex row (one per index H2b "
+            + "verified) is created owned by the Customer Configuration Owners team (design §13.3a: whatever creates these rows follows "
+            + "FR-39's rules); read back; an existing row is never re-owned or overwritten."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -1045,11 +1074,80 @@ public class RecordOwnerAssignmentCensusTests
     /// <summary>The problems of one <see cref="OwnerWriteKind.RestrictedContentConfiguration"/> member (see the section comment).</summary>
     private static IEnumerable<string> RestrictedContentConfigurationProblems(
         string code, string fileName, string member, IReadOnlySet<string> globalKeys)
+        => TeamConfigurationProblems(code, fileName, member, globalKeys, RestrictedContentShape);
+
+    // #2429 / FR-39: a CustomerConfiguration owner write has the same narrow shape as a RestrictedContentConfiguration one, with its own
+    // team and tables: the owner value is the team id the file parsed from CustomerConfigurationOwnerTeamId (H7c's Customer Configuration
+    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping and search-index catalog
+    // tables only, and no PATCH carries an owner (an existing row is never re-owned).
+    private static readonly Regex CustomerConfigurationTeamParse = new(
+        @"\bGuid\.TryParse\s*\(\s*[\w.]*\bCustomerConfigurationOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
+
+    private static readonly string[] CustomerConfigurationSets =
+        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"", "\"sprk_aisearchindexes\"" };
+
+    /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, and the only tables it creates.</summary>
+    private sealed record TeamConfigurationShape(string Kind, string TeamProperty, Regex TeamParse, string[] Sets);
+
+    private static readonly TeamConfigurationShape RestrictedContentShape = new(
+        nameof(OwnerWriteKind.RestrictedContentConfiguration), "RestrictedContentOwnerTeamId", RestrictedContentTeamParse, RestrictedContentConfigurationSets);
+
+    private static readonly TeamConfigurationShape CustomerConfigurationShape = new(
+        nameof(OwnerWriteKind.CustomerConfiguration), "CustomerConfigurationOwnerTeamId", CustomerConfigurationTeamParse, CustomerConfigurationSets);
+
+    [Fact(DisplayName = "#2429 (FR-39): a CustomerConfiguration owner write takes the H7c configuration team id and its file creates only configuration rows")]
+    public void EveryCustomerConfigurationWriteIsNarrow()
     {
-        var team = RestrictedContentTeamParse.Match(code);
+        var files = ServerFiles();
+        var globalKeys = GlobalOwnerKeys(files);
+        var entries = OwnerWrites.Where(e => e.Kind == OwnerWriteKind.CustomerConfiguration).ToList();
+        Assert.NotEmpty(entries); // the H12b field-mapping and search-index catalog seeds are censused
+        var problems = entries
+            .SelectMany(e => CodeOf(files, e.FileName) is { } code
+                ? TeamConfigurationProblems(code, e.FileName, e.Member, globalKeys, CustomerConfigurationShape)
+                : new[] { $"{e.FileName}: not found" })
+            .Distinct()
+            .ToList();
+        Assert.True(problems.Count == 0,
+            "CustomerConfiguration owner writes outside their narrow shape (#2429, FR-39):" + Environment.NewLine +
+            string.Join(Environment.NewLine, problems));
+
+        // Must-not-fire controls: the sanctioned shape, for each of the three tables.
+        const string parse = "if (!Guid.TryParse(input.CustomerConfigurationOwnerTeamId, out var teamId)) return; ";
+        const string member = "private static Dictionary<string, object?> Body(string n, Guid teamId) => new() { [\"sprk_name\"] = n, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
+        static string Sanctioned(string set) =>
+            "class S { async Task Run() { " + parse + "using var r = BuildRequest(HttpMethod.Post, " + set + ", envUri, t); r.Content = Json(Body(n, teamId)); } " + member + " }";
+        var none = new HashSet<string>();
+        foreach (var set in CustomerConfigurationSets)
+            Assert.Empty(TeamConfigurationProblems(Sanctioned(set), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // Must-fire controls, one change at a time: an owner taken from anything else, a parsed literal id, the other team's id, a create
+        // of another table (a policy row is the other kind's), a POST to a computed entity set, a PATCH that carries an owner.
+        var sanctioned = Sanctioned("\"sprk_fieldmappingprofiles\"");
+        Assert.NotEmpty(TeamConfigurationProblems(sanctioned.Replace("({teamId:D})", "({otherTeam:D})"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("({teamId:D})", "({teamId:D}{Guid.Parse(x)})"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("CustomerConfigurationOwnerTeamId", "RestrictedContentOwnerTeamId"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(Sanctioned("\"sprk_policies\""), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(Sanctioned("\"sprk_matters\""), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(Sanctioned("entitySet"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("} private", "await Send(HttpMethod.Patch, $\"sprk_aisearchindexes({id})\", Body(n, teamId)); } private"),
+            "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // And the two kinds stay apart: a policy seed's sanctioned shape is not a CustomerConfiguration one, nor the reverse.
+        Assert.NotEmpty(TeamConfigurationProblems(sanctioned, "Seeded.cs", "Body", none, RestrictedContentShape));
+    }
+
+    /// <summary>The problems of one team-owned configuration member of <paramref name="shape"/> (see the two section comments).</summary>
+    private static IEnumerable<string> TeamConfigurationProblems(
+        string code, string fileName, string member, IReadOnlySet<string> globalKeys, TeamConfigurationShape shape)
+    {
+        var team = shape.TeamParse.Match(code);
         if (!team.Success)
         {
-            yield return $"{fileName}: does not parse its owner team from RestrictedContentOwnerTeamId";
+            yield return $"{fileName}: does not parse its owner team from {shape.TeamProperty}";
             yield break;
         }
 
@@ -1061,7 +1159,7 @@ public class RecordOwnerAssignmentCensusTests
 
         var writes = OwnerWritesIn(body, globalKeys).ToList();
         if (writes.Count == 0)
-            yield return $"{fileName}.{member}: censused as RestrictedContentConfiguration but writes no owner";
+            yield return $"{fileName}.{member}: censused as {shape.Kind} but writes no owner";
 
         var teamName = new Regex(@"\b" + Regex.Escape(team.Groups["name"].Value) + @"\b");
         foreach (var (_, valueStart) in writes)
@@ -1069,15 +1167,15 @@ public class RecordOwnerAssignmentCensusTests
             var (end, _) = ValueEnd(body, valueStart);
             var value = body[valueStart..end];
             if (HardCodedId.IsMatch(value) || !teamName.IsMatch(value))
-                yield return $"{fileName}.{member}: owner value `{value.Trim()}` is not the team id parsed from RestrictedContentOwnerTeamId";
+                yield return $"{fileName}.{member}: owner value `{value.Trim()}` is not the team id parsed from {shape.TeamProperty}";
         }
 
         var sets = PostEntitySet.Matches(code).Select(m => m.Groups["set"].Value.Trim()).ToList();
         if (sets.Count == 0)
             yield return $"{fileName}: creates nothing through a literal POST";
 
-        foreach (var set in sets.Where(s => !RestrictedContentConfigurationSets.Contains(s, StringComparer.Ordinal)))
-            yield return $"{fileName}: creates through a POST to {set}, not only sprk_policies / sprk_policyversions";
+        foreach (var set in sets.Where(s => !shape.Sets.Contains(s, StringComparer.Ordinal)))
+            yield return $"{fileName}: creates through a POST to {set}, not only {string.Join(" / ", shape.Sets.Select(x => x.Trim('"')))} ({shape.Kind})";
 
         // A PATCH never carries an owner: an existing row is never re-owned.
         var memberCall = new Regex(@"\b" + Regex.Escape(member) + @"\s*\(");

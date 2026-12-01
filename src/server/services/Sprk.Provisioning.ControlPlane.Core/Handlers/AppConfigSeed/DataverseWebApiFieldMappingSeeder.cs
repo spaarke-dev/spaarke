@@ -87,6 +87,16 @@
 // field-mapping) — a missing row returns AppConfigSeederResult.Failed with a
 // diagnostic naming the exact remediation from the admin guide.
 //
+// OWNER (FR-39, #2429; field-mapping-server-write-path-r1 design §13.3a): every row this seeder CREATES is owned by the
+// customer's memberless "Spaarke Customer Configuration Owners" team, whose id H7c verified and recorded in
+// InterStepState.CustomerConfigurationOwnerTeamId (H12b runs after H7c through H9). The seeder never resolves the team itself.
+//   - The owner is set ON THE CREATE (ownerid@odata.bind -> /teams(<id>)); never create-then-assign, so no row is ever owned by
+//     the provisioning identity.
+//   - A missing or non-GUID team id fails the scope closed before anything is read or written.
+//   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner).
+//   - An existing row owned by anyone else is NOT re-owned: it is named in the result text (report only, the policies scope's
+//     rule; re-owning live rows is an owner-approved action, §13.2 (b)).
+//
 // AUTH: DefaultAzureCredential pinned to the L2 UAMI — same DAG-position
 // rationale as the sibling task 151 seeders (H12b runs after H10 in
 // design.md's handler DAG, so the UAMI is already a registered Dataverse
@@ -121,6 +131,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
     private const string ODataVersion = "4.0";
     private const string MatterLogicalName = "sprk_matter";
+    private const string Api = "/api/data/v9.2/";
+    private const string OwnerTeamLabel = "Customer Configuration Owners team";
 
     // T186 L40: single-valued navigation-property names, exactly as $metadata spells them (ReferencingEntity-
     // NavigationPropertyName, verified on spaarkedev1 2026-10-16). A bind's name is case-sensitive: the lowercase
@@ -263,6 +275,19 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         ArgumentException.ThrowIfNullOrWhiteSpace(input.TargetDataverseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(input.TenantId);
 
+        // FR-39: the rows are owned by H7c's team and are never written without it (fail closed, before any read or write).
+        if (string.IsNullOrWhiteSpace(input.CustomerConfigurationOwnerTeamId)
+            || !Guid.TryParse(input.CustomerConfigurationOwnerTeamId, out var teamId) || teamId == Guid.Empty)
+        {
+            return AppConfigSeederResult.Failed(
+                "field-mapping seed FAILED — InterStepState.CustomerConfigurationOwnerTeamId is " +
+                (string.IsNullOrWhiteSpace(input.CustomerConfigurationOwnerTeamId)
+                    ? "missing"
+                    : $"not a GUID ('{input.CustomerConfigurationOwnerTeamId}')") +
+                ". H7c (customer owner teams) writes it before H12b; the field-mapping rows are owned by that team (FR-39) and are " +
+                "never written without it. Nothing was read or written.");
+        }
+
         if (!Uri.TryCreate(input.TargetDataverseUrl, UriKind.Absolute, out var envUri))
         {
             return AppConfigSeederResult.Failed(
@@ -286,11 +311,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         var recordTypeCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var processed = new List<string>(SeedProfiles.Count);
+        var foreignOwned = new List<string>();
 
         foreach (var profile in SeedProfiles)
         {
             var (failure, outcome) = await UpsertProfileAsync(
-                envUri, token.Token, profile, recordTypeCache, cancellationToken).ConfigureAwait(false);
+                envUri, token.Token, profile, teamId, foreignOwned, recordTypeCache, cancellationToken).ConfigureAwait(false);
             if (failure is not null)
             {
                 var diagnostic =
@@ -304,8 +330,15 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             processed.Add($"{profile.ProfileName} ({outcome})");
         }
 
-        var okDiagnostic = $"field-mapping seed OK — {processed.Count} profile(s) processed: {string.Join("; ", processed)}.";
-        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed));
+        var okDiagnostic = $"field-mapping seed OK — {processed.Count} profile(s) processed: {string.Join("; ", processed)}. " +
+            $"Rows created by this run are owned by the {OwnerTeamLabel} {teamId:D} (read back).";
+        if (foreignOwned.Count > 0)
+        {
+            okDiagnostic += $" {foreignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were NOT " +
+                $"re-owned (report only; re-owning live rows needs the owner's go): {string.Join("; ", foreignOwned)}.";
+        }
+
+        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed, foreignOwned));
     }
 
     /// <summary>
@@ -318,6 +351,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         Uri envUri,
         string bearerToken,
         FieldMappingProfileSeedItem profile,
+        Guid teamId,
+        List<string> foreignOwned,
         Dictionary<string, string> recordTypeCache,
         CancellationToken cancellationToken)
     {
@@ -336,7 +371,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         var profileIdResult = await FindOrCreateProfileAsync(
-            envUri, bearerToken, profile.ProfileName, sourceIdResult.Id!, targetIdResult.Id!, cancellationToken).ConfigureAwait(false);
+            envUri, bearerToken, profile.ProfileName, sourceIdResult.Id!, targetIdResult.Id!, teamId, foreignOwned, cancellationToken)
+            .ConfigureAwait(false);
         if (profileIdResult.Failure is not null)
         {
             return (profileIdResult.Failure, string.Empty);
@@ -346,7 +382,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         foreach (var rule in profile.Rules)
         {
             var (ruleFailure, ruleOutcome) = await FindOrCreateRuleAsync(
-                envUri, bearerToken, profileIdResult.Id!, profile.ProfileName, profile.RuleSyncMode, rule, cancellationToken).ConfigureAwait(false);
+                envUri, bearerToken, profileIdResult.Id!, profile.ProfileName, profile.RuleSyncMode, rule, teamId, foreignOwned, cancellationToken)
+                .ConfigureAwait(false);
             if (ruleFailure is not null)
             {
                 return (AppConfigSeederResult.Failed(
@@ -433,12 +470,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// </summary>
     private async Task<(string? Id, string Outcome, AppConfigSeederResult? Failure)> FindOrCreateProfileAsync(
         Uri envUri, string bearerToken, string profileName, string sourceRecordTypeId, string targetRecordTypeId,
-        CancellationToken cancellationToken)
+        Guid teamId, List<string> foreignOwned, CancellationToken cancellationToken)
     {
         var escapedName = profileName.Replace("'", "''", StringComparison.Ordinal);
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_fieldmappingprofiles?$filter={Uri.EscapeDataString($"sprk_name eq '{escapedName}'")}" +
-            "&$select=sprk_fieldmappingprofileid,sprk_name");
+            "&$select=sprk_fieldmappingprofileid,sprk_name,_ownerid_value");
 
         JsonDocument getDoc;
         try
@@ -471,20 +508,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             if (values.GetArrayLength() > 0)
             {
                 var existingId = values[0].GetProperty("sprk_fieldmappingprofileid").GetString()!;
+                NoteForeignOwner(values[0], teamId, $"profile '{profileName}' ({existingId})", foreignOwned);
                 return (existingId, $"skipped (exists: {existingId})", null);
             }
         }
 
-        var createBody = new Dictionary<string, object?>
-        {
-            ["sprk_name"] = profileName,
-            [SourceRecordTypeBind] = $"/sprk_recordtype_refs({sourceRecordTypeId})",
-            [TargetRecordTypeBind] = $"/sprk_recordtype_refs({targetRecordTypeId})",
-        };
-
-        var postUri = new Uri(envUri, "/api/data/v9.2/sprk_fieldmappingprofiles");
-        using var postRequest = BuildRequest(HttpMethod.Post, postUri, bearerToken);
-        postRequest.Content = JsonContent.Create(createBody);
+        using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingprofiles", envUri, bearerToken);
+        postRequest.Content = JsonContent.Create(ProfileCreateBody(profileName, sourceRecordTypeId, targetRecordTypeId, teamId));
         postRequest.Headers.Add("Prefer", "return=representation");
 
         using var postResponse = await _httpClient.SendAsync(postRequest, cancellationToken).ConfigureAwait(false);
@@ -497,19 +527,20 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         var createdText = await postResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        string createdId;
-        try
+        if (CreatedId(createdText, "sprk_fieldmappingprofileid") is not { } createdId)
         {
-            using var createdDoc = JsonDocument.Parse(createdText);
-            createdId = createdDoc.RootElement.TryGetProperty("sprk_fieldmappingprofileid", out var idEl)
-                ? idEl.GetString() ?? "(unknown)"
-                : "(unknown)";
+            return (null, string.Empty, AppConfigSeederResult.Failed(
+                "POST sprk_fieldmappingprofiles succeeded but returned no sprk_fieldmappingprofileid, so its owner cannot be read back " +
+                "and its rules cannot be bound."));
         }
-        catch (JsonException)
+
+        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingprofiles", "sprk_fieldmappingprofileid", createdId, teamId, cancellationToken)
+                .ConfigureAwait(false) is { } ownerFailure)
         {
-            createdId = "(unknown)";
+            return (null, string.Empty, ownerFailure);
         }
-        return (createdId, $"created {createdId}", null);
+
+        return (createdId.ToString("D"), $"created {createdId:D}", null);
     }
 
     /// <summary>
@@ -519,7 +550,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// </summary>
     private async Task<(AppConfigSeederResult? Failure, string Outcome)> FindOrCreateRuleAsync(
         Uri envUri, string bearerToken, string profileId, string profileName, int ruleSyncMode,
-        FieldMappingRuleSeedItem rule, CancellationToken cancellationToken)
+        FieldMappingRuleSeedItem rule, Guid teamId, List<string> foreignOwned, CancellationToken cancellationToken)
     {
         // A lookup filters on its _<name>_value form; the bare lookup name is a Dataverse 400 (#1318, FR-05c).
         var filter =
@@ -528,7 +559,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             $"sprk_targetfield eq '{rule.TargetField.Replace("'", "''", StringComparison.Ordinal)}'";
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_fieldmappingrules?$filter={Uri.EscapeDataString(filter)}" +
-            "&$select=sprk_fieldmappingruleid");
+            "&$select=sprk_fieldmappingruleid,_ownerid_value");
 
         JsonDocument getDoc;
         try
@@ -561,29 +592,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             if (values.GetArrayLength() > 0)
             {
                 var existingId = values[0].GetProperty("sprk_fieldmappingruleid").GetString()!;
+                NoteForeignOwner(values[0], teamId, $"rule '{rule.SourceField} -> {rule.TargetField}' of '{profileName}' ({existingId})", foreignOwned);
                 return (null, $"skipped (exists: {existingId})");
             }
         }
 
-        var createBody = new Dictionary<string, object?>
-        {
-            ["sprk_name"] = $"{rule.SourceField} -> {rule.TargetField} ({profileName})",
-            ["sprk_FieldMappingProfile@odata.bind"] = $"/sprk_fieldmappingprofiles({profileId})",
-            ["sprk_mapping_type"] = 0, // Copy — per FIELD-MAPPING-ADMIN-GUIDE.md Configuration Enum Reference
-            ["sprk_sourcefield"] = rule.SourceField,
-            ["sprk_targetfield"] = rule.TargetField,
-            ["sprk_sourcefieldtype"] = 1, // Lookup
-            // T186 L57: the target type is a different option set from the source type — Lookup is 100000001
-            // (live spaarkedev1 rules and ACME metadata); 1 is not a valid option and Dataverse refuses it.
-            ["sprk_targetfieldtype"] = TargetFieldTypeLookup,
-            ["sprk_executionorder"] = rule.ExecutionOrder,
-            ["sprk_syncmode"] = ruleSyncMode,
-            ["sprk_isactive"] = true,
-        };
-
-        var postUri = new Uri(envUri, "/api/data/v9.2/sprk_fieldmappingrules");
-        using var postRequest = BuildRequest(HttpMethod.Post, postUri, bearerToken);
-        postRequest.Content = JsonContent.Create(createBody);
+        using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingrules", envUri, bearerToken);
+        postRequest.Content = JsonContent.Create(RuleCreateBody(profileId, profileName, ruleSyncMode, rule, teamId));
         postRequest.Headers.Add("Prefer", "return=representation");
 
         using var postResponse = await _httpClient.SendAsync(postRequest, cancellationToken).ConfigureAwait(false);
@@ -596,26 +611,136 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         var createdText = await postResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        string createdId;
+        if (CreatedId(createdText, "sprk_fieldmappingruleid") is not { } createdId)
+        {
+            return (AppConfigSeederResult.Failed(
+                "POST sprk_fieldmappingrules succeeded but returned no sprk_fieldmappingruleid, so its owner cannot be read back."), string.Empty);
+        }
+
+        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingrules", "sprk_fieldmappingruleid", createdId, teamId, cancellationToken)
+                .ConfigureAwait(false) is { } ownerFailure)
+        {
+            return (ownerFailure, string.Empty);
+        }
+
+        return (null, $"created {createdId:D}");
+    }
+
+    /// <summary>A new profile, owned on the create by the Customer Configuration Owners team (FR-39).</summary>
+    private static Dictionary<string, object?> ProfileCreateBody(
+        string profileName, string sourceRecordTypeId, string targetRecordTypeId, Guid teamId) => new(StringComparer.Ordinal)
+        {
+            ["sprk_name"] = profileName,
+            [SourceRecordTypeBind] = $"/sprk_recordtype_refs({sourceRecordTypeId})",
+            [TargetRecordTypeBind] = $"/sprk_recordtype_refs({targetRecordTypeId})",
+            ["ownerid@odata.bind"] = $"/teams({teamId:D})",
+        };
+
+    /// <summary>A new Copy rule bound to its profile, owned on the create by the Customer Configuration Owners team (FR-39).</summary>
+    private static Dictionary<string, object?> RuleCreateBody(
+        string profileId, string profileName, int ruleSyncMode, FieldMappingRuleSeedItem rule, Guid teamId) => new(StringComparer.Ordinal)
+        {
+            ["sprk_name"] = $"{rule.SourceField} -> {rule.TargetField} ({profileName})",
+            ["sprk_FieldMappingProfile@odata.bind"] = $"/sprk_fieldmappingprofiles({profileId})",
+            ["sprk_mapping_type"] = 0, // Copy — per FIELD-MAPPING-ADMIN-GUIDE.md Configuration Enum Reference
+            ["sprk_sourcefield"] = rule.SourceField,
+            ["sprk_targetfield"] = rule.TargetField,
+            ["sprk_sourcefieldtype"] = 1, // Lookup
+                                          // T186 L57: the target type is a different option set from the source type — Lookup is 100000001
+                                          // (live spaarkedev1 rules and ACME metadata); 1 is not a valid option and Dataverse refuses it.
+            ["sprk_targetfieldtype"] = TargetFieldTypeLookup,
+            ["sprk_executionorder"] = rule.ExecutionOrder,
+            ["sprk_syncmode"] = ruleSyncMode,
+            ["sprk_isactive"] = true,
+            ["ownerid@odata.bind"] = $"/teams({teamId:D})",
+        };
+
+    /// <summary>
+    /// FR-39 read-back: a row this run created must be owned by the team. Anything else (another owner, an unreadable owner, a
+    /// missing row) fails the scope; the seeder never retries under another owner.
+    /// </summary>
+    private async Task<AppConfigSeederResult?> ReadBackOwnerAsync(
+        Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, CancellationToken cancellationToken)
+    {
+        var getUri = new Uri(envUri,
+            $"{Api}{entitySet}?$filter={Uri.EscapeDataString($"{idColumn} eq {id:D}")}&$select={idColumn},_ownerid_value");
+        string? owner;
+        try
+        {
+            using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
+            using var getResponse = await _httpClient.SendAsync(getRequest, cancellationToken).ConfigureAwait(false);
+            var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!getResponse.IsSuccessStatusCode)
+            {
+                return AppConfigSeederResult.Failed(
+                    $"owner read-back GET {entitySet} {id:D} returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. Body: {Truncate(text, 400)}");
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            var values = doc.RootElement.GetProperty("value");
+            if (values.GetArrayLength() == 0)
+            {
+                return AppConfigSeederResult.Failed($"owner read-back: the {entitySet} row {id:D} this run created is absent.");
+            }
+
+            owner = OwnerOf(values[0]);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException)
+        {
+            return AppConfigSeederResult.Failed($"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        return Guid.TryParse(owner, out var ownerId) && ownerId == teamId
+            ? null
+            : AppConfigSeederResult.Failed(
+                $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
+                "(FR-39). The seeder does not retry under another owner: check that the team holds the Customer Configuration Owner " +
+                "role (H7c) and resume.");
+    }
+
+    /// <summary>Names an existing row owned by anyone other than the team (report only: never re-owned).</summary>
+    private static void NoteForeignOwner(JsonElement row, Guid teamId, string what, List<string> foreignOwned)
+    {
+        var owner = OwnerOf(row);
+        if (!Guid.TryParse(owner, out var ownerId) || ownerId != teamId)
+        {
+            foreignOwned.Add($"{what} owned by '{owner ?? "(unreadable)"}'");
+        }
+    }
+
+    private static string? OwnerOf(JsonElement row)
+        => row.TryGetProperty("_ownerid_value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    /// <summary>The id of a created row from its return=representation body; null when absent or not a GUID.</summary>
+    private static Guid? CreatedId(string createdText, string idColumn)
+    {
         try
         {
             using var createdDoc = JsonDocument.Parse(createdText);
-            createdId = createdDoc.RootElement.TryGetProperty("sprk_fieldmappingruleid", out var idEl)
-                ? idEl.GetString() ?? "(unknown)"
-                : "(unknown)";
+            return createdDoc.RootElement.TryGetProperty(idColumn, out var idEl)
+                   && idEl.ValueKind == JsonValueKind.String && Guid.TryParse(idEl.GetString(), out var id) && id != Guid.Empty
+                ? id
+                : null;
         }
         catch (JsonException)
         {
-            createdId = "(unknown)";
+            return null;
         }
-        return (null, $"created {createdId}");
     }
 
-    private static JsonElement BuildEvidence(IReadOnlyList<string> processed)
+    private static JsonElement BuildEvidence(IReadOnlyList<string> processed, IReadOnlyList<string> foreignOwned)
     {
-        var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { profiles = processed }));
+        var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { profiles = processed, notReowned = foreignOwned }));
         return doc.RootElement.Clone();
     }
+
+    /// <summary>A request to an entity set of the environment (the create shape: method, then the literal entity set).</summary>
+    private static HttpRequestMessage BuildRequest(HttpMethod method, string entitySet, Uri envUri, string bearerToken)
+        => BuildRequest(method, new Uri(envUri, Api + entitySet), bearerToken);
 
     private static HttpRequestMessage BuildRequest(HttpMethod method, Uri uri, string bearerToken)
     {

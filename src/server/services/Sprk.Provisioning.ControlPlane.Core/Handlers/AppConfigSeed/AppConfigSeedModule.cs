@@ -11,7 +11,7 @@
 //     disk-path options (PwshExecutable, ScriptsDirectory, ManifestPath,
 //     SeederTimeout, *ScriptFileName): nothing read them but H12b's manifest
 //     hash, which now comes from H12a's ISeedManifestReader (embedded).
-//   - Register the eight IAppConfigSeeder instances (T186 L54 added the
+//   - Register the nine IAppConfigSeeder instances (T186 L54 added the
 //     record-type seeder, registered first). Task 151 (Wave G-5)
 //     ported two of the four from PowerShellAppConfigSeeder shell-outs to
 //     direct Dataverse Web API calls: DataverseWebApiDataGridSeeder +
@@ -59,12 +59,13 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSearchIndex;
 using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
 /// <summary>
-/// DI registration for the H12b app-config seed handler + its eight
+/// DI registration for the H12b app-config seed handler + its nine
 /// per-scope <see cref="IAppConfigSeeder"/> dependencies. Composed behind a
 /// single <see cref="AddH12bAppConfigSeedHandler"/> extension method to
 /// minimize Program.cs edit surface (one new line) + avoid merge-conflict
@@ -77,7 +78,7 @@ public static class AppConfigSeedModule
     public const string ConfigSection = "AppConfigSeed";
 
     /// <summary>
-    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its eight
+    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its nine
     /// <see cref="IAppConfigSeeder"/> dependencies with the DI container.
     /// </summary>
     /// <param name="services">Service collection.</param>
@@ -103,7 +104,7 @@ public static class AppConfigSeedModule
             }, "AppConfigSeed options failed validation — see inner exception (Validate throws).")
             .ValidateOnStart();
 
-        // Eight seeder registrations — kept explicit (rather than reflection
+        // Nine seeder registrations — kept explicit (rather than reflection
         // / attribute-scanning) so the compile-time diff is visible: a new
         // scope is a new line here + a new AppConfigSeedScopes const.
         //
@@ -185,6 +186,18 @@ public static class AppConfigSeedModule
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiFieldMappingSeeder.HttpClientName),
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
             logger: sp.GetRequiredService<ILogger<DataverseWebApiFieldMappingSeeder>>()));
+
+        // (3b) Search-index catalog — #2429, owner decision 2026-10-29 (B). One sprk_aisearchindex row per index H2b verified
+        // (InterStepState.AiSearchIndexNames, on H2a's AiSearchEndpoint), owned by the Customer Configuration Owners team H7c
+        // recorded (FR-39); create-if-missing, drift reported, never overwritten. Independent of the other scopes.
+        // The catalog is a pure constant table; TryAdd keeps the Worker's own registration (H2b's) when present.
+        services.TryAddSingleton<ICanonicalIndexCatalog, CanonicalIndexCatalog>();
+        services.AddHttpClient(DataverseWebApiSearchIndexCatalogSeeder.HttpClientName);
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiSearchIndexCatalogSeeder(
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiSearchIndexCatalogSeeder.HttpClientName),
+            options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
+            catalog: sp.GetRequiredService<ICanonicalIndexCatalog>(),
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiSearchIndexCatalogSeeder>>()));
 
         // (4) Chart-def — task 152 (Wave G-5 Batch G-5B) GREENFIELD seeder,
         // replacing the retired DeferredAppConfigSeeder no-op (task 004 §4b row

@@ -25,10 +25,17 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.AiSearchIndex;
 /// <inheritdoc/>
 public sealed class CanonicalIndexCatalog : ICanonicalIndexCatalog
 {
+    /// <summary>
+    /// The knowledge (tenant default) index: the BFF's <c>AiSearch:KnowledgeIndexName</c>, which a stamp does not set, so the
+    /// BFF's own default applies (<c>AiSearchOptions.KnowledgeIndexName</c>; parity pinned by the ArchTest
+    /// <c>SearchIndexCatalogSeedParityTests</c>). H12b marks its <c>sprk_aisearchindex</c> row <c>sprk_isdefault</c> (#2429).
+    /// </summary>
+    public const string KnowledgeIndexName = "spaarke-files-index";
+
     /// <inheritdoc/>
     public ImmutableArray<string> CanonicalIndexNames { get; }
         = ImmutableArray.Create(
-            "spaarke-files-index",
+            KnowledgeIndexName,
             "spaarke-discovery-index",
             "spaarke-records-index",
             "spaarke-rag-references",

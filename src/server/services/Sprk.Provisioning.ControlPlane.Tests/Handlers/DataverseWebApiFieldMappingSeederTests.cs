@@ -5,8 +5,9 @@
 // 152, Wave G-5 Batch G-5B — H12b GREENFIELD seeder, FieldMapping scope).
 //
 // ADR-038 alignment: pure C# unit tests over a real HttpClient wrapping a
-// hand-rolled fake HttpMessageHandler (NOT Mock&lt;HttpMessageHandler&gt;,
-// banned per testing.md) — parity with the sibling task 151 seeder tests.
+// hand-rolled stateful fake Dataverse (NOT Mock&lt;HttpMessageHandler&gt;,
+// banned per testing.md) — it applies the POSTs it receives, so the seeder's
+// owner read-back sees what it wrote.
 //
 // COVERAGE (maps to POML acceptance criteria):
 //   T1  SeedProfiles static data shape matches
@@ -25,11 +26,16 @@
 //       never the bare lookup name.
 //   T7  Active DI registration (AppConfigSeedModule.cs) contains zero
 //       `new DeferredAppConfigSeeder(` call sites (acceptance criterion #1).
+//   FR-39 (#2429, design §13.3a): every created profile and rule is owned ON THE CREATE by the Customer Configuration Owners
+//       team and read back; a missing team id fails closed with no request; an existing row owned by anyone else is reported,
+//       never re-owned or written; a read-back owner that is not the team fails the scope.
 // -----------------------------------------------------------------------------
 
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Azure.Core;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -39,11 +45,20 @@ using Xunit;
 
 namespace Sprk.Provisioning.ControlPlane.Tests.Handlers;
 
-public sealed class DataverseWebApiFieldMappingSeederTests
+public sealed partial class DataverseWebApiFieldMappingSeederTests
 {
     private const string CustomerId = "acme";
     private const string TenantId = "00000000-1111-2222-3333-444444444444";
     private const string EnvUrl = "https://acme.crm.dynamics.com/";
+
+    /// <summary>The Customer Configuration Owners team H7c recorded.</summary>
+    private static readonly Guid TeamId = Guid.Parse("c0c0c0c0-1111-4111-8111-000000000039");
+
+    /// <summary>Another owner (the provisioning identity, or a root-owned dev row).</summary>
+    private static readonly Guid OtherOwnerId = Guid.Parse("0a0a0a0a-2222-4222-8222-000000000001");
+
+    private const int ProfileCount = 3;
+    private const int RuleCount = 20;
 
     private static readonly IReadOnlyDictionary<string, string> RecordTypeIds = new Dictionary<string, string>
     {
@@ -90,24 +105,17 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_NothingExistsYet_Creates3ProfilesAnd20RulesWithCorrectShape()
     {
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = req => RecordTypeResponse(req),
-            OnGetProfile = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
-            OnGetRule = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
-            OnPostProfile = _ => JsonResponse(HttpStatusCode.Created, "{\"sprk_fieldmappingprofileid\":\"20000000-0000-0000-0000-000000000001\"}"),
-            OnPostRule = _ => JsonResponse(HttpStatusCode.Created, "{\"sprk_fieldmappingruleid\":\"30000000-0000-0000-0000-000000000001\"}"),
-        };
+        var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake);
 
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
 
-        var profilePosts = fake.Requests.Where(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.Contains("sprk_fieldmappingprofiles")).ToList();
-        var rulePosts = fake.Requests.Where(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.Contains("sprk_fieldmappingrules")).ToList();
-        profilePosts.Should().HaveCount(3);
-        rulePosts.Should().HaveCount(20, "8 (Event) + 4 (Invoice) + 8 (Report Card) = 20 total rules");
+        var profilePosts = fake.Posts("sprk_fieldmappingprofiles");
+        var rulePosts = fake.Posts("sprk_fieldmappingrules");
+        profilePosts.Should().HaveCount(ProfileCount);
+        rulePosts.Should().HaveCount(RuleCount, "8 (Event) + 4 (Invoice) + 8 (Report Card) = 20 total rules");
 
         using var firstProfileBody = JsonDocument.Parse(profilePosts[0].Body!);
         firstProfileBody.RootElement.GetProperty("sprk_name").GetString().Should().NotBeNullOrEmpty();
@@ -139,20 +147,13 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_EveryRuleCarriesItsProfilesExplicitSyncMode_OneTimeForAssignedTo_ManualRefreshForPlainData()
     {
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = req => RecordTypeResponse(req),
-            OnGetProfile = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
-            OnGetRule = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
-            OnPostProfile = _ => JsonResponse(HttpStatusCode.Created, "{\"sprk_fieldmappingprofileid\":\"20000000-0000-0000-0000-000000000001\"}"),
-            OnPostRule = _ => JsonResponse(HttpStatusCode.Created, "{\"sprk_fieldmappingruleid\":\"30000000-0000-0000-0000-000000000001\"}"),
-        };
+        var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake);
 
         await seeder.SeedAsync(BuildInput(), CancellationToken.None);
 
-        var rulePosts = fake.Requests.Where(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.Contains("sprk_fieldmappingrules")).ToList();
-        rulePosts.Should().HaveCount(20);
+        var rulePosts = fake.Posts("sprk_fieldmappingrules");
+        rulePosts.Should().HaveCount(RuleCount);
         var byProfile = rulePosts
             .Select(post => JsonDocument.Parse(post.Body!).RootElement)
             .GroupBy(body => ProfileOf(body.GetProperty("sprk_name").GetString()!))
@@ -171,23 +172,118 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     /// <summary>"a -> b (Matter to Event (Attorney Matrix))" names the profile after its first " (".</summary>
     private static string ProfileOf(string ruleName) => ruleName[(ruleName.IndexOf(" (", StringComparison.Ordinal) + 2)..^1];
 
+    // ---------- FR-39: owned by the Customer Configuration Owners team ----------
+
+    [Fact]
+    public async Task SeedAsync_NothingExistsYet_EveryProfileAndRuleIsOwnedOnTheCreateByTheConfigurationTeam()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake);
+
+        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        var creates = fake.Posts("sprk_fieldmappingprofiles").Concat(fake.Posts("sprk_fieldmappingrules")).ToList();
+        creates.Should().HaveCount(ProfileCount + RuleCount);
+        creates.Should().OnlyContain(post => OwnerBindOf(post.Body!) == $"/teams({TeamId:D})",
+            "FR-39: the owner is set ON THE CREATE, never create-then-assign");
+        fake.Requests.Should().NotContain(r => r.Method != HttpMethod.Get && r.Method != HttpMethod.Post,
+            "no PATCH or Assign follows a create");
+        fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
+        result.Diagnostic.Should().Contain(TeamId.ToString("D")).And.NotContain("NOT re-owned");
+
+        // Each created row's owner is read back by its id.
+        fake.Requests.Count(r => r.Method == HttpMethod.Get && Uri.UnescapeDataString(r.Uri.Query).Contains("sprk_fieldmappingprofileid eq "))
+            .Should().Be(ProfileCount);
+        fake.Requests.Count(r => r.Method == HttpMethod.Get && Uri.UnescapeDataString(r.Uri.Query).Contains("sprk_fieldmappingruleid eq "))
+            .Should().Be(RuleCount);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-a-guid")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task SeedAsync_ConfigurationTeamIdMissingOrNotAGuid_FailsClosed_NothingReadOrWritten(string? teamId)
+    {
+        var fake = new FakeDataverse();
+        var credential = new FakeCredential();
+        var seeder = BuildSeeder(fake, credential);
+
+        var result = await seeder.SeedAsync(WithTeam(teamId), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("CustomerConfigurationOwnerTeamId").And.Contain("Nothing was read or written");
+        fake.Requests.Should().BeEmpty("the scope fails closed before any read or write");
+        credential.Calls.Should().Be(0, "not even a token is requested");
+    }
+
+    [Fact]
+    public async Task SeedAsync_ExistingRowsOwnedByAnotherOwner_AreNamedInTheResult_NeverReowned_NoWrite()
+    {
+        var fake = new FakeDataverse();
+        // Rows seeded before FR-39 (no owner bind) are owned by the provisioning identity, not the team (ACME: 3 profiles, 20 rules).
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        foreach (var row in fake.Profiles.Concat(fake.Rules))
+        {
+            row["_ownerid_value"] = OtherOwnerId.ToString("D");
+        }
+
+        fake.Requests.Clear();
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, "report only: an existing row's owner is drift, not a failure");
+        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "an existing row is never written, re-owned or assigned");
+        fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == OtherOwnerId.ToString("D"));
+        result.Diagnostic.Should().Contain($"{ProfileCount + RuleCount} existing row(s) are owned by someone other than the Customer Configuration Owners team")
+            .And.Contain("NOT re-owned")
+            .And.Contain("profile 'Matter to Event (Attorney Matrix)'")
+            .And.Contain(OtherOwnerId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatedProfileReadsBackWithAnotherOwner_Fails_AndCreatesNoRule()
+    {
+        var fake = new FakeDataverse { OwnerOnCreate = OtherOwnerId };   // Dataverse ignored the bind
+        var seeder = BuildSeeder(fake);
+
+        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("sprk_fieldmappingprofiles").And.Contain(OtherOwnerId.ToString("D"))
+            .And.Contain("not the Customer Configuration Owners team").And.Contain("does not retry under another owner");
+        fake.Posts("sprk_fieldmappingprofiles").Should().HaveCount(1, "the first create's read-back stops the scope");
+        fake.Posts("sprk_fieldmappingrules").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatedRuleReadsBackWithAnotherOwner_Fails()
+    {
+        var fake = new FakeDataverse { OwnerOnCreateOf = "sprk_fieldmappingrules", OwnerOnCreate = OtherOwnerId };
+        var seeder = BuildSeeder(fake);
+
+        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("sprk_fieldmappingrules").And.Contain("not the Customer Configuration Owners team");
+        fake.Posts("sprk_fieldmappingrules").Should().HaveCount(1);
+    }
+
     // ---------- T3 idempotency: everything already exists ----------
 
     [Fact]
     public async Task SeedAsync_EverythingAlreadyExists_IsIdempotent_NoPostCallsMade()
     {
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = req => RecordTypeResponse(req),
-            OnGetProfile = _ => JsonResponse(HttpStatusCode.OK, ValueJson("sprk_fieldmappingprofileid", "40000000-0000-0000-0000-000000000001")),
-            OnGetRule = _ => JsonResponse(HttpStatusCode.OK, ValueJson("sprk_fieldmappingruleid", "50000000-0000-0000-0000-000000000001")),
-        };
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Requests.Clear();
         var seeder = BuildSeeder(fake);
 
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
-        result.Diagnostic.Should().Contain("skipped");
+        result.Diagnostic.Should().Contain("skipped").And.NotContain("NOT re-owned");
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post,
             "a re-run against fully-seeded data must be a pure no-op — find-then-skip, never a duplicate insert");
 
@@ -195,6 +291,8 @@ public sealed class DataverseWebApiFieldMappingSeederTests
         var secondResult = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
         secondResult.Status.Should().Be(AppConfigSeederStatus.Ok);
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+        fake.Profiles.Should().HaveCount(ProfileCount);
+        fake.Rules.Should().HaveCount(RuleCount);
     }
 
     // ---------- T3b rule existence lookup filters on the lookup's _value form (#1318, FR-05c) ----------
@@ -202,16 +300,12 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_RuleExistenceLookup_FiltersOnTheLookupValueForm_NeverTheBareLookupName()
     {
-        const string profileId = "20000000-0000-0000-0000-000000000001";
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = req => RecordTypeResponse(req),
-            OnGetProfile = _ => JsonResponse(HttpStatusCode.OK, ValueJson("sprk_fieldmappingprofileid", profileId)),
-            OnGetRule = _ => JsonResponse(HttpStatusCode.OK, ValueJson("sprk_fieldmappingruleid", "50000000-0000-0000-0000-000000000001")),
-        };
-        var seeder = BuildSeeder(fake);
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Requests.Clear();
+        var profileIds = fake.Profiles.Select(p => p["sprk_fieldmappingprofileid"]!.GetValue<string>()).ToList();
 
-        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
         var ruleLookups = fake.Requests
@@ -219,7 +313,7 @@ public sealed class DataverseWebApiFieldMappingSeederTests
             .Select(r => Uri.UnescapeDataString(r.Uri.Query))
             .ToList();
         ruleLookups.Should().NotBeEmpty();
-        ruleLookups.Should().OnlyContain(q => q.Contains($"_sprk_fieldmappingprofile_value eq {profileId} and ", StringComparison.Ordinal),
+        ruleLookups.Should().OnlyContain(q => profileIds.Any(id => q.Contains($"_sprk_fieldmappingprofile_value eq {id} and ", StringComparison.Ordinal)),
             "a lookup column filters as _<name>_value eq <guid>");
         ruleLookups.Should().OnlyContain(q => !q.Contains("$filter=sprk_fieldmappingprofile eq", StringComparison.Ordinal),
             "the bare lookup name is a Dataverse 400 (#1318)");
@@ -230,10 +324,8 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_MissingRecordTypeRefForSource_ReturnsFailed_WithRemediationDiagnostic()
     {
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()), // no row for sprk_matter
-        };
+        var fake = new FakeDataverse();
+        fake.RecordTypes.Remove("sprk_matter");
         var seeder = BuildSeeder(fake);
 
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
@@ -249,10 +341,7 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_FirstRecordTypeLookupFails_ReturnsFailed_OnlyOneHttpCallMade()
     {
-        var fake = new FakeDataverseHandler
-        {
-            OnGetRecordType = _ => JsonResponse(HttpStatusCode.InternalServerError, "{\"error\":{\"message\":\"boom\"}}"),
-        };
+        var fake = new FakeDataverse { FailRecordTypeGet = HttpStatusCode.InternalServerError };
         var seeder = BuildSeeder(fake);
 
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
@@ -266,8 +355,8 @@ public sealed class DataverseWebApiFieldMappingSeederTests
     [Fact]
     public async Task SeedAsync_TokenAcquisitionFails_ReturnsFailed_NoHttpCallsMade()
     {
-        var fake = new FakeDataverseHandler();
-        var seeder = BuildSeeder(fake, throwingCredential: true);
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, new FakeCredential(throws: true));
 
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
 
@@ -289,40 +378,22 @@ public sealed class DataverseWebApiFieldMappingSeederTests
 
     // ---------- helpers ----------
 
-    private static AppConfigSeedInput BuildInput() => new(CustomerId, TenantId, EnvUrl);
+    private static AppConfigSeedInput BuildInput() => WithTeam(TeamId.ToString("D"));
 
-    private static DataverseWebApiFieldMappingSeeder BuildSeeder(
-        FakeDataverseHandler handler, bool throwingCredential = false)
+    private static AppConfigSeedInput WithTeam(string? teamId) => new(CustomerId, TenantId, EnvUrl, CustomerConfigurationOwnerTeamId: teamId);
+
+    private static DataverseWebApiFieldMappingSeeder BuildSeeder(FakeDataverse handler, FakeCredential? credential = null)
     {
-        TokenCredential Factory(string tenantId) => throwingCredential ? new ThrowingCredential() : new FakeCredential();
-
+        var used = credential ?? new FakeCredential();
         return new DataverseWebApiFieldMappingSeeder(
             new HttpClient(handler),
             Options.Create(new AppConfigSeedOptions { DataverseRequestTimeout = TimeSpan.FromSeconds(5) }),
             NullLogger<DataverseWebApiFieldMappingSeeder>.Instance,
-            Factory);
+            _ => used);
     }
 
-    private static HttpResponseMessage RecordTypeResponse(HttpRequestMessage request)
-    {
-        var query = Uri.UnescapeDataString(request.RequestUri!.Query);
-        foreach (var (logicalName, id) in RecordTypeIds)
-        {
-            if (query.Contains($"sprk_recordlogicalname eq '{logicalName}'", StringComparison.Ordinal))
-            {
-                return JsonResponse(HttpStatusCode.OK, $$"""{"value":[{"sprk_recordtype_refid":"{{id}}"}]}""");
-            }
-        }
-        return JsonResponse(HttpStatusCode.OK, EmptyValueJson());
-    }
-
-    private static string EmptyValueJson() => """{"value":[]}""";
-
-    private static string ValueJson(string idField, string id)
-        => $$"""{"value":[{"{{idField}}":"{{id}}"}]}""";
-
-    private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json)
-        => new(statusCode) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    private static string? OwnerBindOf(string body)
+        => JsonNode.Parse(body)!.AsObject().TryGetPropertyValue("ownerid@odata.bind", out var bind) ? bind?.GetValue<string>() : null;
 
     private static string LocateSourceFile(string fileName)
     {
@@ -341,77 +412,167 @@ public sealed class DataverseWebApiFieldMappingSeederTests
         throw new FileNotFoundException($"Could not locate {fileName} by walking up from {AppContext.BaseDirectory}.");
     }
 
-    private sealed class FakeCredential : TokenCredential
+    private sealed class FakeCredential(bool throws = false) : TokenCredential
     {
+        public int Calls { get; private set; }
+
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
-            => new("fake-dataverse-test-token", DateTimeOffset.UtcNow.AddHours(1));
+        {
+            Calls++;
+            return throws
+                ? throw new InvalidOperationException("simulated credential chain failure")
+                : new AccessToken("fake-dataverse-test-token", DateTimeOffset.UtcNow.AddHours(1));
+        }
 
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             => new(GetToken(requestContext, cancellationToken));
     }
 
-    private sealed class ThrowingCredential : TokenCredential
-    {
-        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
-            => throw new InvalidOperationException("simulated credential chain failure");
-
-        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
-            => throw new InvalidOperationException("simulated credential chain failure");
-    }
-
     /// <summary>
-    /// Hand-rolled fake <see cref="HttpMessageHandler"/> (NOT
-    /// Mock&lt;HttpMessageHandler&gt; — banned per testing.md) that routes
-    /// GET/POST requests to per-entity-set delegates (this seeder issues 3
-    /// distinct GET shapes: recordtype_refs, fieldmappingprofiles,
-    /// fieldmappingrules — routing on AbsolutePath is more robust than
-    /// call-ordering).
+    /// A small stateful Dataverse for this seeder's three tables: <c>sprk_recordtype_refs</c> (seeded from <see cref="RecordTypeIds"/>),
+    /// <c>sprk_fieldmappingprofiles</c> and <c>sprk_fieldmappingrules</c>, which apply the POSTs they receive (owner from the
+    /// <c>ownerid@odata.bind</c>, else the caller — the provisioning identity — as Dataverse does) and answer the seeder's
+    /// find-by-name, find-by-(profile, source, target) and read-back-by-id queries.
     /// </summary>
-    private sealed class FakeDataverseHandler : HttpMessageHandler
+    private sealed partial class FakeDataverse : HttpMessageHandler
     {
+        /// <summary>The caller Dataverse makes the owner of a row created without an owner bind.</summary>
+        public static readonly Guid ProvisioningIdentityId = Guid.Parse("0b0b0b0b-3333-4333-8333-000000000001");
+
+        public Dictionary<string, string> RecordTypes { get; } = new(RecordTypeIds, StringComparer.Ordinal);
+
+        public List<JsonObject> Profiles { get; } = new();
+
+        public List<JsonObject> Rules { get; } = new();
+
+        /// <summary>When set, a created row (of <see cref="OwnerOnCreateOf"/>, or any table) is stored with this owner whatever the POST bound.</summary>
+        public Guid? OwnerOnCreate { get; set; }
+
+        public string? OwnerOnCreateOf { get; set; }
+
+        public HttpStatusCode? FailRecordTypeGet { get; set; }
+
         public List<(HttpMethod Method, Uri Uri, string? Body)> Requests { get; } = new();
-        public Func<HttpRequestMessage, HttpResponseMessage>? OnGetRecordType { get; set; }
-        public Func<HttpRequestMessage, HttpResponseMessage>? OnGetProfile { get; set; }
-        public Func<HttpRequestMessage, HttpResponseMessage>? OnGetRule { get; set; }
-        public Func<HttpRequestMessage, HttpResponseMessage>? OnPostProfile { get; set; }
-        public Func<HttpRequestMessage, HttpResponseMessage>? OnPostRule { get; set; }
+
+        public List<(HttpMethod Method, Uri Uri, string? Body)> Posts(string entitySet)
+            => Requests.Where(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.EndsWith("/" + entitySet, StringComparison.Ordinal)).ToList();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var body = request.Content is null
-                ? null
-                : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             Requests.Add((request.Method, request.RequestUri!, body));
 
             var path = request.RequestUri!.AbsolutePath;
-
+            var query = Uri.UnescapeDataString(request.RequestUri.Query);
             if (request.Method == HttpMethod.Get)
             {
-                if (path.Contains("sprk_recordtype_refs", StringComparison.Ordinal))
-                {
-                    return (OnGetRecordType ?? throw new InvalidOperationException("unexpected GET recordtype_refs — no OnGetRecordType wired"))(request);
-                }
-                if (path.Contains("sprk_fieldmappingprofiles", StringComparison.Ordinal))
-                {
-                    return (OnGetProfile ?? throw new InvalidOperationException("unexpected GET fieldmappingprofiles — no OnGetProfile wired"))(request);
-                }
-                if (path.Contains("sprk_fieldmappingrules", StringComparison.Ordinal))
-                {
-                    return (OnGetRule ?? throw new InvalidOperationException("unexpected GET fieldmappingrules — no OnGetRule wired"))(request);
-                }
+                return Get(path, query);
             }
+
             if (request.Method == HttpMethod.Post)
             {
-                if (path.Contains("sprk_fieldmappingprofiles", StringComparison.Ordinal))
-                {
-                    return (OnPostProfile ?? throw new InvalidOperationException("unexpected POST fieldmappingprofiles — no OnPostProfile wired"))(request);
-                }
-                if (path.Contains("sprk_fieldmappingrules", StringComparison.Ordinal))
-                {
-                    return (OnPostRule ?? throw new InvalidOperationException("unexpected POST fieldmappingrules — no OnPostRule wired"))(request);
-                }
+                return Post(path, body!);
             }
+
             throw new InvalidOperationException($"unexpected request: {request.Method} {request.RequestUri}");
         }
+
+        private HttpResponseMessage Get(string path, string query)
+        {
+            if (path.EndsWith("/sprk_recordtype_refs", StringComparison.Ordinal))
+            {
+                if (FailRecordTypeGet is { } status)
+                {
+                    return Json(status, "{\"error\":{\"message\":\"boom\"}}");
+                }
+
+                var logicalName = Quoted("sprk_recordlogicalname", query);
+                return Rows(RecordTypes.TryGetValue(logicalName!, out var id)
+                    ? [new JsonObject { ["sprk_recordtype_refid"] = id, ["sprk_recordlogicalname"] = logicalName }]
+                    : []);
+            }
+
+            if (path.EndsWith("/sprk_fieldmappingprofiles", StringComparison.Ordinal))
+            {
+                return Rows(IdFilter("sprk_fieldmappingprofileid", query) is { } id
+                    ? Profiles.Where(p => p["sprk_fieldmappingprofileid"]!.GetValue<string>() == id).ToList()
+                    : Profiles.Where(p => p["sprk_name"]!.GetValue<string>() == Quoted("sprk_name", query)).ToList());
+            }
+
+            if (path.EndsWith("/sprk_fieldmappingrules", StringComparison.Ordinal))
+            {
+                if (IdFilter("sprk_fieldmappingruleid", query) is { } id)
+                {
+                    return Rows(Rules.Where(r => r["sprk_fieldmappingruleid"]!.GetValue<string>() == id).ToList());
+                }
+
+                var profile = IdFilter("_sprk_fieldmappingprofile_value", query);
+                return Rows(Rules.Where(r =>
+                    r["_sprk_fieldmappingprofile_value"]!.GetValue<string>() == profile
+                    && r["sprk_sourcefield"]!.GetValue<string>() == Quoted("sprk_sourcefield", query)
+                    && r["sprk_targetfield"]!.GetValue<string>() == Quoted("sprk_targetfield", query)).ToList());
+            }
+
+            throw new InvalidOperationException($"unexpected GET {path}{query}");
+        }
+
+        private HttpResponseMessage Post(string path, string body)
+        {
+            var source = JsonNode.Parse(body)!.AsObject();
+            var table = path.EndsWith("/sprk_fieldmappingprofiles", StringComparison.Ordinal) ? "sprk_fieldmappingprofiles"
+                : path.EndsWith("/sprk_fieldmappingrules", StringComparison.Ordinal) ? "sprk_fieldmappingrules"
+                : throw new InvalidOperationException($"unexpected POST {path}");
+            var id = Guid.NewGuid().ToString("D");
+            var row = new JsonObject();
+            foreach (var property in source.Where(p => !p.Key.EndsWith("@odata.bind", StringComparison.Ordinal)))
+            {
+                row[property.Key] = property.Value?.DeepClone();
+            }
+
+            var owner = source.TryGetPropertyValue("ownerid@odata.bind", out var bind)
+                ? GuidInParentheses().Match(bind!.GetValue<string>()).Groups[1].Value
+                : ProvisioningIdentityId.ToString("D");
+            if (OwnerOnCreate is { } forced && (OwnerOnCreateOf is null || OwnerOnCreateOf == table))
+            {
+                owner = forced.ToString("D");
+            }
+
+            row["_ownerid_value"] = owner;
+            if (table == "sprk_fieldmappingprofiles")
+            {
+                row["sprk_fieldmappingprofileid"] = id;
+                Profiles.Add(row);
+            }
+            else
+            {
+                row["sprk_fieldmappingruleid"] = id;
+                row["_sprk_fieldmappingprofile_value"] =
+                    GuidInParentheses().Match(source["sprk_FieldMappingProfile@odata.bind"]!.GetValue<string>()).Groups[1].Value;
+                Rules.Add(row);
+            }
+
+            return Json(HttpStatusCode.Created, row.ToJsonString());
+        }
+
+        private static string? IdFilter(string column, string query)
+        {
+            var match = Regex.Match(query, Regex.Escape(column) + @" eq ([0-9a-fA-F-]{36})");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        private static string? Quoted(string column, string query)
+        {
+            var match = Regex.Match(query, Regex.Escape(column) + @" eq '((?:[^']|'')*)'");
+            return match.Success ? match.Groups[1].Value.Replace("''", "'", StringComparison.Ordinal) : null;
+        }
+
+        private static HttpResponseMessage Rows(IReadOnlyList<JsonObject> rows)
+            => Json(HttpStatusCode.OK, new JsonObject { ["value"] = new JsonArray(rows.Select(r => (JsonNode)r.DeepClone()).ToArray()) }.ToJsonString());
+
+        private static HttpResponseMessage Json(HttpStatusCode status, string json)
+            => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+        [GeneratedRegex(@"\(([0-9a-fA-F-]{36})\)")]
+        private static partial Regex GuidInParentheses();
     }
 }

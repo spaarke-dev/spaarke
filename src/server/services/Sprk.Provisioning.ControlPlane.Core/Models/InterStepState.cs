@@ -221,9 +221,9 @@ public sealed class InterStepState
     /// <summary>
     /// The AI Search indexes H2b built AND verified present on the stamp's own search service, in canonical-catalog
     /// order (H2b output — <c>ICanonicalIndexCatalog.CanonicalIndexNames</c>, the set its verifier checked). H4b sets
-    /// it as the BFF's <c>AiSearch__AllowedIndexes__N</c> on both slots: customer environments have no
-    /// <c>sprk_aisearchindex</c> rows, so without it the BFF's allow-list is empty and every index-naming call is
-    /// refused with INDEX_NOT_ALLOWED. Null until H2b succeeds; never set on a failure.
+    /// it as the BFF's <c>AiSearch__AllowedIndexes__N</c> on both slots (the BFF's fallback when it reads no
+    /// <c>sprk_aisearchindex</c> rows), and H12b seeds one <c>sprk_aisearchindex</c> row per name (#2429), so the
+    /// rows and the allow-list are built from the same list. Null until H2b succeeds; never set on a failure.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (T186 follow-up — AiSearch allow-list).</remarks>
     [JsonPropertyName("aiSearchIndexNames")]
@@ -309,8 +309,8 @@ public sealed class InterStepState
     /// <summary>
     /// #2429 (H7c): the memberless Owner team "Spaarke Customer Configuration Owners" in the customer's top business unit,
     /// holding that unit's copy of "Customer Configuration Owner". Canonical "D" GUID. H12b binds the owner of the
-    /// customer configuration rows it seeds to it (field-mapping FR-39; a later change). Written only once H7c has
-    /// verified both teams.
+    /// customer configuration rows it creates to it (field-mapping FR-39: the field-mapping profiles and rules, and the
+    /// <c>sprk_aisearchindex</c> catalog). Written only once H7c has verified both teams.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="CustomerBusinessUnitId"/>).</remarks>
     [JsonPropertyName("customerConfigurationOwnerTeamId")]

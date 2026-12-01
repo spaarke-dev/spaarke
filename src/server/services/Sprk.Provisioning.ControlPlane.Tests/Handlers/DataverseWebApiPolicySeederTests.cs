@@ -960,7 +960,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.Policies);
         AppConfigSeedScopes.Policies.Should().Be("policies");
         order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
-        order.Should().HaveCount(8);
+        order.Should().HaveCount(9);
         order.Should().OnlyHaveUniqueItems();
     }
 
