@@ -4,7 +4,7 @@
     <title>FR-09f "B backup": one AI rewrite of each refused NDA edit, one repair engine pass, a comment in the internal redline for edits still refused; the refused list shown on the approval item</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:015 (015a merged into the project branch)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes the orchestrator's step model (013/014), the AI facade (004), accelerator engine code and the Decide-lane approval surface; .cs, .py and .ts changes.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -116,7 +116,7 @@
     <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta. Test scope: the stated contract plus the negative cases above; anything beyond needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Created 2026-12-01 by the main session from the owner's "Split: 015a now, 015b next" and the task 015a adversarial review. Must land before task 029 (Phase 1 dev deploy).</notes>
+  <notes>Created 2026-12-01 by the main session from the owner's "Split: 015a now, 015b next" and the task 015a adversarial review. Must land before task 029 (Phase 1 dev deploy). COMPLETED 2026-12-01 (merged into the project branch as 17cfb77e58). The first implementer stopped with 7 design questions; the main session settled them from the owner's 2026-11-26 rules (decisions.md) and split the task: 015b-1 engine (opt-in --comment-refused, plan key notes, check_outputs flag; accelerator told), 015b-2 facade (ReplanRefusedEditsAsync, new Action agreement-edit-replan; dev seeding needs the owner), 015b-4 approval item (refusedEdits in the decision plan, FoundStep.tsx; ontology-r1 told), 015b-3a step model (redline.repair names operation redline, attempt + 1), 015b-3b fixtures, 015b-3c harness (repair-plan, redline.repair, final state, one index space). Opus adversarial review: 2 F1 + 1 owner-rule fallback + 1 F2 fixed (summary renumbering; OutputInvalid / final-delivery AI fault and repair-pass failure fall back to first-pass outputs; baseline via the view); scoped re-check clean. Full ArchTests 2,924 passed; scoped tests 6,784 passed. Known limits in notes/015b-nda-refused-edit-repair.md. rework: fix-round-1 task 015b</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
