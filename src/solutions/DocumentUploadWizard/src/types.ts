@@ -149,8 +149,12 @@ export interface IAddFilesStepProps {
      * files arrive in the same batch.
      */
     onFilesAdded: (files: IUploadedFile[], rejected?: IFileValidationError[]) => void;
-    /** Callback when a selection contains files the drop zone refused (wrong type, too large). */
-    onValidationErrors: (errors: IFileValidationError[]) => void;
+    /**
+     * Callback when a selection contains files the drop zone refused (wrong type, too large).
+     * Optional: without it the refusals still arrive through `onFilesAdded`'s `rejected` when the same
+     * selection has accepted files, and are otherwise not shown.
+     */
+    onValidationErrors?: (errors: IFileValidationError[]) => void;
     /** Callback when a file is removed from the list. */
     onFileRemoved: (fileId: string) => void;
     /** Display name of the parent entity (shown in "Related To" info bar). */

@@ -12,7 +12,7 @@
  * Classification (ADR-038 section 7): MAINTAIN - the shared drop zone's acceptance contract.
  */
 import * as React from 'react';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, cleanup } from '@testing-library/react';
 import { FileUploadZone } from '../FileUploadZone';
 import type { IFileValidationConfig, IFileValidationError, IUploadedFile, UploadedFileType } from '../fileUploadTypes';
 
@@ -135,5 +135,97 @@ describe('FileUploadZone - configured file types (#3176)', () => {
 
     expect(accepted[0].map(f => f.name)).toEqual(['ok.eml']);
     expect(errors[0].map(e => e.fileName)).toEqual(['bad.exe']);
+  });
+});
+
+describe('FileUploadZone - the extension decides, MIME only for a file with no extension (#3176)', () => {
+  it.each([
+    ['server.log', 'text/plain'],
+    ['Program.cs', 'text/plain'],
+    ['page.mht', 'message/rfc822'],
+    ['notes.md', 'text/plain'],
+  ])('refuses %s even though the browser reports %s', (name, mime) => {
+    const { accepted, errors } = pick(new File(['x'], name, { type: mime }), WIZARD_CONFIG);
+
+    expect(accepted).toEqual([]);
+    expect(errors[0][0].fileName).toBe(name);
+    expect(errors[0][0].reason).toContain('not supported');
+  });
+
+  it('accepts a file with no extension when its MIME type is an accepted type', () => {
+    const { accepted, errors } = pick(new File(['x'], 'README', { type: 'text/plain' }), WIZARD_CONFIG);
+
+    expect(errors).toEqual([]);
+    expect(accepted[0][0].fileType).toBe('txt');
+  });
+
+  it('refuses a file with no extension when its MIME type is not an accepted type', () => {
+    const textOnDefaultZone = pick(new File(['x'], 'README', { type: 'text/plain' }));
+
+    expect(textOnDefaultZone.accepted).toEqual([]);
+    expect(textOnDefaultZone.errors[0][0].fileName).toBe('README');
+  });
+
+  it('accepts a PDF with no extension on the default zone (its MIME type is a default type)', () => {
+    const { accepted, errors } = pick(new File(['x'], 'statement', { type: 'application/pdf' }));
+
+    expect(errors).toEqual([]);
+    expect(accepted[0][0].fileType).toBe('pdf');
+  });
+
+  it('refuses a file whose extension is not accepted even when its MIME type is a default type', () => {
+    const { accepted, errors } = pick(new File(['x'], 'statement.bin', { type: 'application/pdf' }));
+
+    expect(accepted).toEqual([]);
+    expect(errors[0][0].fileName).toBe('statement.bin');
+  });
+
+  it('tags a file by its extension, not by the MIME type the browser reports', () => {
+    const { accepted } = pick(new File(['x'], 'brief.pdf', { type: 'text/plain' }), WIZARD_CONFIG);
+
+    expect(accepted[0][0].fileType).toBe('pdf');
+  });
+
+  it('keeps a PDF-only zone (the invoice zone) refusing a .docx and a .txt', () => {
+    const config = { acceptedExtensions: ['.pdf'], inputAccept: '.pdf,application/pdf' };
+
+    expect(
+      pick(
+        new File(['x'], 'a.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+        config
+      ).accepted
+    ).toEqual([]);
+    cleanup();
+    expect(pick(new File(['x'], 'a.txt', { type: 'text/plain' }), config).accepted).toEqual([]);
+  });
+});
+
+describe('FileUploadZone - the file picker filter (inputAccept)', () => {
+  const acceptOf = (config?: IFileValidationConfig): string => {
+    const { container } = render(
+      <FileUploadZone
+        onFilesAccepted={() => undefined}
+        onValidationErrors={() => undefined}
+        {...(config ? { validationConfig: config } : {})}
+      />
+    );
+    return (container.querySelector('input[type="file"]') as HTMLInputElement).getAttribute('accept') ?? '';
+  };
+
+  it('is derived from acceptedExtensions when no inputAccept is given', () => {
+    expect(acceptOf({ acceptedExtensions: ['.pdf', '.TXT', '.eml'] })).toBe('.pdf,.txt,.eml');
+  });
+
+  it("uses the caller's inputAccept as given", () => {
+    expect(acceptOf({ acceptedExtensions: ['.pdf'], inputAccept: '.pdf,application/pdf' })).toBe(
+      '.pdf,application/pdf'
+    );
+  });
+
+  it('keeps the default list when nothing is configured', () => {
+    expect(acceptOf()).toContain('.docx');
+    expect(acceptOf()).not.toContain('.txt');
+    cleanup();
+    expect(acceptOf({ maxFileSizeBytes: 5 })).toContain('.xlsx');
   });
 });

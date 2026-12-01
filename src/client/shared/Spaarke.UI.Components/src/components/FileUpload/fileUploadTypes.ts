@@ -11,8 +11,9 @@
 // ---------------------------------------------------------------------------
 
 /**
- * MIME types FileUploadZone can classify. A MIME type only admits a file when its file type's
- * extension is also in the configured `acceptedExtensions` (the default set stays PDF, DOCX, XLSX).
+ * MIME types FileUploadZone can classify. The extension decides acceptance; a MIME type is used only
+ * for a file with no extension, and then only when its file type's extension is in the configured
+ * `acceptedExtensions` (the default set stays PDF, DOCX, XLSX).
  */
 export type AcceptedMimeType =
   | 'application/pdf'
@@ -68,7 +69,10 @@ export interface IFileValidationConfig {
    * Recognized: .pdf .docx .xlsx .pptx .txt .msg .eml. A file is accepted only when its type is one of these.
    */
   acceptedExtensions?: string[];
-  /** HTML accept attribute value for the file input. Derived from acceptedExtensions if not provided. */
+  /**
+   * HTML accept attribute value for the file input. When omitted it is the `acceptedExtensions`
+   * (comma-separated), or the default list when those are omitted too.
+   */
   inputAccept?: string;
   /**
    * Custom validation function applied after built-in checks pass.

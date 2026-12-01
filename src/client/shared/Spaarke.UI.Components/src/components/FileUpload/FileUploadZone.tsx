@@ -9,6 +9,9 @@
  * accepted extensions, max file size, and a custom validator callback.
  * Recognized extensions: .pdf .docx .xlsx .pptx .txt .msg .eml — a file of any other
  * type is rejected through `onValidationErrors`, even when listed in `acceptedExtensions`.
+ * The extension decides: a file with an extension is accepted only if that extension is accepted,
+ * whatever MIME type the browser reports. A file with no extension is accepted when its MIME type
+ * is one of an accepted type.
  *
  * Provides visual feedback (border highlight) on dragover.
  * Zero hardcoded colors — all styling via Fluent v9 semantic tokens.
@@ -160,11 +163,11 @@ function generateFileId(): string {
 }
 
 /**
- * Resolve the UploadedFileType from MIME type or extension.
- * Returns undefined if the file type is not recognized.
+ * Resolve the UploadedFileType from the extension, falling back to the MIME type for a file with no
+ * usable extension. Returns undefined if the file type is not recognized.
  */
 function resolveFileType(mimeType: string, ext: string): UploadedFileType | undefined {
-  return MIME_TO_FILE_TYPE.get(mimeType as AcceptedMimeType) ?? EXTENSION_TO_FILE_TYPE.get(ext);
+  return EXTENSION_TO_FILE_TYPE.get(ext) ?? MIME_TO_FILE_TYPE.get(mimeType as AcceptedMimeType);
 }
 
 /**
@@ -175,6 +178,18 @@ function getAcceptedExtensions(config?: IFileValidationConfig): ReadonlySet<stri
     return new Set(config.acceptedExtensions.map(e => e.toLowerCase()));
   }
   return DEFAULT_ACCEPTED_EXTENSIONS;
+}
+
+/**
+ * The input's `accept` attribute: the caller's `inputAccept` when given, otherwise derived from the
+ * caller's `acceptedExtensions`, otherwise the default (PDF, DOCX, XLSX) list.
+ */
+function getInputAccept(config?: IFileValidationConfig): string {
+  if (config?.inputAccept) return config.inputAccept;
+  if (config?.acceptedExtensions && config.acceptedExtensions.length > 0) {
+    return Array.from(getAcceptedExtensions(config)).join(',');
+  }
+  return DEFAULT_INPUT_ACCEPT;
 }
 
 /**
@@ -190,15 +205,15 @@ function validateFile(
   const acceptedExtensions = getAcceptedExtensions(config);
   const maxSize = config?.maxFileSizeBytes ?? DEFAULT_MAX_FILE_SIZE_BYTES;
 
-  // Validate by MIME type and extension. A recognized MIME type admits the file only when the caller
-  // accepts that type's extension — otherwise a configured-out type (e.g. text/plain on a PDF-only
-  // zone) would slip past the allow-list.
+  // The extension decides. The MIME type is trusted only for a file with no extension at all, and then
+  // only when it names a type the caller accepts: browsers report text/plain for any text-like file
+  // (server.log, Program.cs) and message/rfc822 for .mht, so a MIME match must not override the extension.
   const mimeFileType = MIME_TO_FILE_TYPE.get(mimeType as AcceptedMimeType);
   const mimeValid =
     mimeFileType !== undefined && acceptedExtensions.has(FILE_TYPE_TO_EXTENSION.get(mimeFileType) ?? '');
   const extValid = acceptedExtensions.has(ext);
 
-  if (!mimeValid && !extValid) {
+  if (!extValid && !(ext === '' && mimeValid)) {
     const extList = Array.from(acceptedExtensions)
       .map(e => e.replace('.', '').toUpperCase())
       .join(', ');
@@ -211,7 +226,7 @@ function validateFile(
     };
   }
 
-  // Resolve file type (prefer MIME, fall back to extension)
+  // Resolve file type (extension first; MIME only for a file with no extension)
   const fileType = resolveFileType(mimeType, ext);
 
   if (!fileType) {
@@ -318,7 +333,7 @@ export const FileUploadZone: React.FC<IFileUploadZoneProps> = ({
   // avoiding browser quirks where the change event is swallowed on first click.
   const [inputKey, setInputKey] = React.useState(0);
 
-  const inputAccept = validationConfig?.inputAccept ?? DEFAULT_INPUT_ACCEPT;
+  const inputAccept = React.useMemo(() => getInputAccept(validationConfig), [validationConfig]);
   const helpText = React.useMemo(() => buildHelpText(validationConfig), [validationConfig]);
 
   // -------------------------------------------------------------------------

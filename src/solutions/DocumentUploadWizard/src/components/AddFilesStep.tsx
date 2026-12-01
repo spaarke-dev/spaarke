@@ -190,7 +190,7 @@ export function AddFilesStep({
             queueMicrotask(() => {
                 rejectedRef.current = [];
             });
-            onValidationErrors(errors);
+            onValidationErrors?.(errors);
         },
         [onValidationErrors]
     );
