@@ -291,6 +291,36 @@ once as an error). The stamp's Redis evicts least-recently-used keys under memor
 month's figure at 0. The keyless proof's two calls per provisioning run are outside the limit by design. Decisions:
 `projects/customer-provisioning-orchestration-r1/notes/t254-ai-spend-limit-decisions.md`.
 
+#### 3.2c Optional eBilling (`ebillingEnabled`; closes #2232 and #1915 / ebilling-r1 DEF-001)
+
+**Off is the default.** Intake `ebillingEnabled: true` (sent as `nonSecretParameters.ebillingEnabled = "true"`; exactly
+`true` or `false`, lower case — POST /api/runs refuses anything else, `intake-ebilling-enabled-invalid`) gives the stamp
+everything eBilling needs, with no manual step:
+
+| Step | What it does |
+|---|---|
+| H2a | Sends customer.bicep `deployEbilling = true`, which deploys: **the eBilling file store**, a storage account of its own, `sprk{customerId}{env}bill` (keyless, 30-day blob soft delete), wired through `modules/ebilling-file-store.bicep` (the stamp UAMI holds the custom file-store role on each eBilling container only; Defender malware scanning when the stamp environment is `prod`). And **an Azure Content Understanding account**, `sprk-{customerId}-{env}-cu` (`AIServices`, S0, local auth disabled), in `contentUnderstandingLocation` (default `westus`), with `gpt-5.2` (2025-12-11, GlobalStandard, 100K TPM) and `text-embedding-3-large` (1, GlobalStandard, 50K TPM) deployments. Roles: the stamp UAMI gets **Cognitive Services Content Understanding Reader**; the L2 identity gets **Content Understanding Contributor** (H12a's setup). H2a records `ebillingDeployed` and the two endpoints on the run. |
+| H5 | Records the environment's Dataverse **organization id** from its WhoAmI answer. On an eBilling stamp a WhoAmI answer without one fails H5 (Resumable). |
+| H12a | Sets the Content Understanding model defaults (`PATCH /contentunderstanding/defaults`) and creates the invoice analyzers `sprk_invoice_v2` (GA 2025-11-01) and `sprk_invoice_v2p` (2026-06-01-preview, the BFF's primary) from `infrastructure/content-understanding/` — create-if-missing, verified after the create. An analyzer that exists and **differs** from its file refuses the step before anything is written (Resumable `content-understanding-analyzer-differs`): a changed definition is a new analyzer version; correct the same id on purpose with `Deploy-Analyzers.ps1 -Replace`, then resume. Skipped (logged) on a stamp without eBilling. |
+| H4b | Writes six settings on both slots: `Ebilling__Enabled=true`, `Ebilling__StoredFileReconcileEnabled=false` (**always** false — the reconcile job deletes blobs; DEF-044), `Finance__FileStore__BlobEndpoint`, `Finance__FileStore__TenantId` (the Dataverse organization id, **not** the Entra tenant), `ContentUnderstanding__Endpoint`, and, on a non-prod stamp only, `Finance__FileStore__MalwareScanningEnabled=false` (a prod stamp scans; absent = on). A stamp without eBilling gets none of them. |
+
+**Model 1 only.** POST /api/runs refuses `true` on a Model 2 run (`intake-ebilling-model2-unsupported`), and H2a checks
+again. H12a's analyzer setup needs a data-action role for the L2 identity on the account; a Model 2 stamp is in the
+customer's tenant, where a role assignment cannot name Spaarke's principal, and Azure Lighthouse does not support roles
+with DataActions ([Learn](https://learn.microsoft.com/azure/lighthouse/concepts/tenants-users-roles#role-support-for-azure-lighthouse)).
+
+**Turning it on for an existing stamp**: an upgrade run with `ebillingEnabled: true`. Leaving the key out of a later
+upgrade run deploys `deployEbilling = false`, which removes nothing (an incremental deployment never deletes) but stops
+H4b writing the six settings; keep `ebillingEnabled: true` on every upgrade run of an eBilling stamp.
+
+**Replaced manual steps.** Before this, an eBilling stamp needed an operator to deploy `modules/ebilling-file-store.bicep`
+by hand, create a Content Understanding resource (DEF-001), set its model defaults and run
+`scripts/content-understanding/Deploy-Analyzers.ps1` against it, and set the `Finance__FileStore__*`,
+`ContentUnderstanding__Endpoint` and `Ebilling__*` app settings. All of that is now the run's. `Deploy-Analyzers.ps1`
+stays the tool for a deliberate `-Replace` and for non-stamp environments. Still manual: the eBilling Dataverse schema and
+security scripts ship in SpaarkeMaster or run as before (§7.11 S26/S27), and PRQ-C-03 checks the two eBilling names
+(`…bill`, `…-cu`) on every run, because the prerequisites recipe cannot see intake.
+
 **Keyless (owner D13, T244)**: AI Search, Azure OpenAI, Document Intelligence, Content Safety (T246), Service Bus, Cosmos DB
 and (when enabled) SignalR have local (key/SAS) auth disabled, Storage has shared-key access disabled, and Redis has access keys
 disabled (T242). The BFF reaches every one with the stamp UAMI; L2 holds Search roles for H2b and the H13 probe. The
@@ -1895,6 +1925,8 @@ internal-only message.
 **H12a** and **H12b** are DAG-parallel (no cross-dependency):
 
 **H12a** seeds the AI chain: type-lookups → actions → tools → knowledge → skills → playbooks → output-types → **playbook consumers** (single AI routing surface per ADR-039; `spaarke-playbook-embeddings` retired).
+
+**H12a on an eBilling stamp** (§3.2c) first sets the Content Understanding model defaults and creates the invoice analyzers, before it touches Dataverse; on a stamp without eBilling it logs the skip.
 
 **H12b** seeds app-config: DataGrid configs, the ontology worklist row (see "Worklist grid configuration" below), field-mapping profiles + rules, system workspace layouts, chart definitions.
 
