@@ -418,7 +418,7 @@ When the `CommunicationPostSend` job finally fails to file a decision email's .e
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress |
+| **Status** | Done — PR #3448 merged 2026-11-30 as `2aa4d01cc4` (not yet deployed: needs the SpaarkeAi code page redeploy and a dev BFF deploy) |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-30 |
 | **Source** | Owner, during the 042 live checks in Copilot Chat (Run 5) |
