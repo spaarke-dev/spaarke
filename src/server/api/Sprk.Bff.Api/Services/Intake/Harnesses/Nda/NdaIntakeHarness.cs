@@ -645,8 +645,10 @@ public class NdaIntakeHarness : IIntakeHarness
     /// computed again (a stored step never runs again; the orchestrator skips it on a resume or a redelivery): a content-addressed repair
     /// plan blob (the merged plan, the notes for the edits still refused, the still-refused list by code and topic) whose hash is the
     /// recorded reference, or a token: <see cref="NdaRepairTokens.None"/> (nothing refused: no AI call), <see cref="NdaRepairTokens.NoRewrite"/>
-    /// (no rewrite passed the pre-check: no repair pass), <c>repair_skipped:{code}</c> (an AI answer a retry cannot change: the first-pass
-    /// outputs stand). A transient AI fault throws, so the delivery retries as any step does. Refused edits never hold the run.
+    /// (no rewrite passed the pre-check: no repair pass), <c>repair_skipped:{code}</c> (an AI answer a retry cannot change, an answer that
+    /// does not meet its contract (<c>output_invalid</c>), or a transient fault on the LAST delivery (<c>completion_failed</c>): the
+    /// first-pass outputs stand). A transient AI fault before the last delivery throws, so the delivery retries as any step does.
+    /// Refused edits never hold the run.
     /// </summary>
     private async Task<IntakeHarnessStepOutcome> RepairPlanAsync(
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
@@ -706,6 +708,18 @@ public class NdaIntakeHarness : IIntakeHarness
             // The facade refused the request before any model call (a harness bug); a retry would refuse it again. The message is not
             // logged (it names an edit index and a code only, but nothing here needs it).
             return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.RequestInvalid));
+        }
+        catch (AgreementAiException ai) when (ai.ReasonCode == AgreementAiException.OutputInvalid)
+        {
+            // The model ANSWERED, and the answer does not meet its contract: a retry is another call that is never made (one rewrite per
+            // run), and the first-pass outputs are valid as they are.
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid));
+        }
+        catch (AgreementAiException ai) when (ai.ReasonCode == AgreementAiException.CompletionFailed && request.IsFinalDelivery)
+        {
+            // No answer. Until the last delivery the fault is thrown and the step retried (below: it propagates); the last delivery has no
+            // retry left, and a fault in an optional repair must not hold the run (owner rule 2026-12-01).
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.CompletionFailed));
         }
 
         if (result.Replacements.Count == 0)
@@ -932,20 +946,44 @@ public class NdaIntakeHarness : IIntakeHarness
             return (null, IntakeRunCodes.HarnessContract);
         }
 
+        var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
         if (repair is null)
         {
             // No repair pass: the step must say so with the same token, and the first pass's outputs are final.
-            var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
             return pass.Kind == RepairNotNeededKind && pass.Reference == token && first is not null
-                ? (new NdaFinalState(plan, plan.PlanJson, plan.Notes?.Count ?? 0, first.Value, token!, plan.PrecheckRefused), null)
+                ? (FirstPassFinal(plan, first.Value, token!), null)
+                : (null, IntakeRunCodes.HarnessContract);
+        }
+
+        if (pass.Kind == IntakeEngineResultKinds.RepairSkipped)
+        {
+            // The repair pass ended without a passed check (a failed check, a plan that does not fit, a timeout, a broken contract):
+            // the engine plumbing stored the closed skip token, and the first pass's outputs stand.
+            return IntakeEngineRepairSkips.IsToken(pass.Reference) && first is not null
+                ? (FirstPassFinal(plan, first.Value, pass.Reference), null)
                 : (null, IntakeRunCodes.HarnessContract);
         }
 
         var repaired = EngineDispatch(runId, completedSteps, RepairStep, IntakeEngineResultKinds.RedlinePassed, IntakeEngineOperations.Redline);
-        return repaired is null
-            ? (null, IntakeRunCodes.HarnessContract)
-            : (new NdaFinalState(plan, repair.PlanJson, repair.Notes.Count, repaired.Value, NdaFinalState.RepairPass, repair.StillRefused), null);
+        if (repaired is null)
+        {
+            return (null, IntakeRunCodes.HarnessContract);
+        }
+
+        // The outputs step may have found the repair pass's outputs unusable and stored the first pass's prefix instead
+        // (VerifyOutputsAsync): then the first pass is final, for the outputs step's checks and for Persist alike.
+        if (first is not null && completedSteps.TryGetValue(OutputsStep, out var verified) && verified.Kind == OutputsKind
+            && verified.Reference == first.Value.OutPrefix && verified.Reference != repaired.Value.OutPrefix)
+        {
+            return (FirstPassFinal(plan, first.Value, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid)), null);
+        }
+
+        return (new NdaFinalState(plan, repair.PlanJson, repair.Notes.Count, repaired.Value, NdaFinalState.RepairPass, repair.StillRefused), null);
     }
+
+    /// <summary>The first pass as the final state: its plan and notes, its outputs, the refusals of the pre-check, and why no repair stands.</summary>
+    private static NdaFinalState FirstPassFinal(NdaEditPlan plan, IntakeEngineDispatchId first, string repair) =>
+        new(plan, plan.PlanJson, plan.Notes?.Count ?? 0, first, repair, plan.PrecheckRefused);
 
     // ── outputs ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -959,27 +997,24 @@ public class NdaIntakeHarness : IIntakeHarness
             return Hold(request, OutputsStep, finalCode!);
         }
 
+        var unusable = await CheckPassOutputsAsync(final, ct).ConfigureAwait(false);
+        if (unusable is not null && final.Repair == NdaFinalState.RepairPass
+            && await ReadFirstPassFinalAsync(request.RunId, completedSteps, ct).ConfigureAwait(false) is { } first)
+        {
+            // The repair pass's outputs do not hold up as untrusted input (task 015b): never accepted, and no hold. The first pass's outputs
+            // (checked when they were recorded, and checked again here) stand; the stored `outputs` reference says so for Persist.
+            _logger.LogWarning(
+                "Intake run {RunId}: the repair pass's outputs are not usable ({Code}); the first pass's outputs stand", request.RunId, unusable);
+            final = first;
+            unusable = await CheckPassOutputsAsync(final, ct).ConfigureAwait(false);
+        }
+
+        if (unusable is not null)
+        {
+            return Hold(request, OutputsStep, unusable);
+        }
+
         var redline = final.Outputs;
-
-        // The completion stored a result only for a passed check (task 014); the report is read back so a pass rests on the report the
-        // outputs came with, not on one field of the engine's message.
-        if (!ChecksPassed(await _staging.ReadOutputAsync(redline, CheckReportFile, ct).ConfigureAwait(false)))
-        {
-            return Hold(request, OutputsStep, IntakeEngineCodes.CheckFailed);
-        }
-
-        if (ReadRefusedReport(await _staging.ReadOutputAsync(redline, RefusedReportFile, ct).ConfigureAwait(false), final.EditCount, final.NoteCount) is null)
-        {
-            return Hold(request, OutputsStep, IntakeEngineCodes.ContractError);
-        }
-
-        foreach (var (_, file, _) in Outputs)
-        {
-            if (!await _staging.ExistsAsync(redline.Output(file), ct).ConfigureAwait(false))
-            {
-                return Hold(request, OutputsStep, IntakeEngineCodes.ContractError);
-            }
-        }
 
         // Persist cannot hold, so everything it would refuse is checked here, before anything is filed: the draft, the container
         // (decided again: it may have changed since the target step), the owners, and the rows already at the run's ids.
@@ -1022,6 +1057,45 @@ public class NdaIntakeHarness : IIntakeHarness
         }
 
         return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = OutputsKind, Reference = redline.OutPrefix });
+    }
+
+    /// <summary>
+    /// What the pass of <paramref name="final"/> left, checked as untrusted input: the check report must show a pass (the completion stored
+    /// a result only for a passed check (task 014); the report is read back so a pass rests on the report the outputs came with, not on one
+    /// field of the engine's message), the refused-edit report must be the one the engine wrote for the plan it was sent, and the three
+    /// files must exist. Null when they do; else the closed code.
+    /// </summary>
+    private async Task<string?> CheckPassOutputsAsync(NdaFinalState final, CancellationToken ct)
+    {
+        var redline = final.Outputs;
+        if (!ChecksPassed(await _staging.ReadOutputAsync(redline, CheckReportFile, ct).ConfigureAwait(false)))
+        {
+            return IntakeEngineCodes.CheckFailed;
+        }
+
+        if (ReadRefusedReport(await _staging.ReadOutputAsync(redline, RefusedReportFile, ct).ConfigureAwait(false), final.EditCount, final.NoteCount) is null)
+        {
+            return IntakeEngineCodes.ContractError;
+        }
+
+        foreach (var (_, file, _) in Outputs)
+        {
+            if (!await _staging.ExistsAsync(redline.Output(file), ct).ConfigureAwait(false))
+            {
+                return IntakeEngineCodes.ContractError;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The first pass as the final state (its outputs are the ones the <c>redline</c> step recorded), or null when that is not recorded.</summary>
+    private async Task<NdaFinalState?> ReadFirstPassFinalAsync(
+        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        var (plan, _) = await ReadEditPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
+        return plan is null || first is null ? null : FirstPassFinal(plan, first.Value, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid));
     }
 
     /// <summary>The table of the first row at one of the run's deterministic ids whose provenance does not hold, or null.</summary>
@@ -1880,6 +1954,12 @@ internal static class NdaRepairTokens
     /// <summary>The AI kill switch was on.</summary>
     public const string Disabled = "disabled";
 
+    /// <summary>The model's answer did not meet its output contract (a retry would be a second call).</summary>
+    public const string OutputInvalid = "output_invalid";
+
+    /// <summary>The model call failed on every delivery up to the last (no answer; the retries are spent).</summary>
+    public const string CompletionFailed = "completion_failed";
+
     /// <summary>The facade refused the request before any model call.</summary>
     public const string RequestInvalid = "request_invalid";
 
@@ -1892,6 +1972,6 @@ internal static class NdaRepairTokens
     public static bool IsToken(string reference) =>
         reference is None or NoRewrite
         || (reference.StartsWith(SkippedPrefix, StringComparison.Ordinal)
-            && reference[SkippedPrefix.Length..] is Disabled or RequestInvalid or ResultInvalid
+            && reference[SkippedPrefix.Length..] is Disabled or RequestInvalid or ResultInvalid or OutputInvalid or CompletionFailed
                 or AgreementAiException.BindingMissing or AgreementAiException.PlanInvalid);
 }

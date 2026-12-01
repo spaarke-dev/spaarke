@@ -322,6 +322,51 @@ public sealed class AgreementAiEditReplanSeamTests
             "the engine's summary number and bookmark are not the model's to see or to write");
     }
 
+    [Fact]
+    public async Task Replan_RemovingAnEngineRefusedEditWithASummaryRow_LeavesTheMergedPlansSummaryRowsNumbered1ToKInPlanOrder()
+    {
+        // The engine refused the FIRST summarised edit (summary n=1): the kept plan keeps n=2 for the one that stays, and the rewrite would
+        // follow it as n=3. The engine's summary table accepts only 1..k in plan order (exit 3 otherwise), so the merged plan is renumbered.
+        var rig = new Rig(_ => Edits(Edit("nda.term", TermKey, find: RewrittenFind, old: "one (1) year", replace: "x", comment: "c", summaryRow: Row()), KeptAssignment()), _ => Rewrites(Rewrite(5)));
+        var firstPass = await rig.FirstPassAsync();
+        using var plan = JsonDocument.Parse(firstPass.PlanJson);
+        var planEdits = plan.RootElement.GetProperty("edits").EnumerateArray().ToList();
+        planEdits.Select(e => e.GetProperty("summary").GetProperty("n").GetInt32()).Should().Equal(1, 2);
+        var engineRefused = new AgreementRefusedEdit(5, "not_found", "nda.term") { Content = AgreementEditContent.FromPlanEdit(planEdits[0]) };
+        var kept = JsonNode.Parse(firstPass.PlanJson)!.AsObject();
+        kept["edits"]!.AsArray().RemoveAt(0);
+        kept["edits"]![0]!["summary"]!["n"]!.GetValue<int>().Should().Be(2, "the kept plan has the gap");
+
+        var result = await rig.Ai.ReplanRefusedEditsAsync(new AgreementReplanRequest
+        {
+            SegmentationJson = Segmentation(),
+            KeptPlanJson = kept.ToJsonString(),
+            RefusedEdits = [engineRefused],
+        });
+
+        result.Replacements.Should().Equal(new AgreementEditReplacement(5, "nda.term"));
+        using var merged = JsonDocument.Parse(result.PlanJson);
+        var edits = merged.RootElement.GetProperty("edits").EnumerateArray().ToList();
+        edits.Select(e => e.GetProperty("para").GetString()).Should().Equal(AssignmentKey, TermKey);
+        edits.Select(e => e.GetProperty("summary").GetProperty("n").GetInt32()).Should().Equal(1, 2);
+        ValidateAgainstAcceleratorSchema(merged.RootElement).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Replan_NumbersOnlyTheEditsThatCarryASummaryRow_AnEditWithoutOneGetsNone()
+    {
+        var comment = Edit("nda.assignment", AssignmentKey, find: "without the consent of the other party", old: "without", replace: "only with", comment: "c");
+        var rig = new Rig(_ => Edits(comment, RefusedTerm()), _ => Rewrites(Rewrite(1)));
+        var firstPass = await rig.FirstPassAsync();
+        firstPass.RefusedEdits.Should().ContainSingle();
+
+        var result = await rig.ReplanAsync(firstPass);
+
+        using var merged = JsonDocument.Parse(result.PlanJson);
+        merged.RootElement.GetProperty("edits").EnumerateArray()
+            .Select(e => e.TryGetProperty("summary", out var s) ? s.GetProperty("n").GetInt32() : (int?)null).Should().Equal(null, 1);
+    }
+
     // ── Nothing to rewrite: no Action runs ──────────────────────────────────────────────────────
 
     [Fact]

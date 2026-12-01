@@ -53,6 +53,13 @@ public sealed record IntakeHarnessRequest
     /// re-drove the run. A repeat delivery of the same start keeps the number. 1 for a step that is not external.
     /// </summary>
     public int DispatchAttempt { get; init; } = 1;
+
+    /// <summary>
+    /// True on the delivery of the run's job that is the last one the broker will make (<c>JobContract.IsFinalDelivery</c>): a step that
+    /// would otherwise throw a transient fault for a retry, and can end in a defined outcome that lets the run go on, ends in it now.
+    /// A step that has no such outcome ignores this.
+    /// </summary>
+    public bool IsFinalDelivery { get; init; }
 }
 
 /// <summary>Which FR-07 stage a harness step belongs to (it is shown as the run's current stage while it runs).</summary>

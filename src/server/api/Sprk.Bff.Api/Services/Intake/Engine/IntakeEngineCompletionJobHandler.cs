@@ -29,6 +29,9 @@ namespace Sprk.Bff.Api.Services.Intake.Engine;
 /// <para><b>Outcomes.</b> <c>completed</c> segment: result stored, continue. <c>completed</c> redline: check <c>passed</c> stores the
 /// result and continues; <c>failed</c> (FR-09c) or no valid check outcome holds the run (nothing is sent for approval).
 /// <c>plan_does_not_fit</c> and <c>contract_error</c> hold; <c>input_invalid</c> fails the run, because the draft can never be read.</para>
+/// <para><b>A repair step</b> (<see cref="IntakeEngineOperations.IsRepairStep"/>, <c>redline.repair</c>) never holds or fails the run: every
+/// outcome but a passed check (a failed check, <c>plan_does_not_fit</c>, <c>contract_error</c>, <c>input_invalid</c>, an unknown or missing
+/// outcome) stores <see cref="IntakeEngineResultKinds.RepairSkipped"/> with a closed token and continues; the harness keeps the first pass.</para>
 /// <para>ADR-015: run id, operation, attempt, closed codes and counts only. Never engine stderr, document text or a path from the message.</para>
 /// </remarks>
 public sealed class IntakeEngineCompletionJobHandler : IJobHandler
@@ -114,7 +117,8 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
         {
             // Not waiting for this dispatch: either an earlier delivery of THIS completion recorded it (finish its continuation when
             // that died before the send), or the wait ended or moved on some other way (held, failed, the next step): nothing.
-            var recordedHere = run.State.Steps.Values.Any(r => r.Reference == dispatch.OutPrefix);
+            var recordedHere = run.State.Steps.Any(r => r.Value.Reference == dispatch.OutPrefix
+                || (r.Value.Kind == IntakeEngineResultKinds.RepairSkipped && run.State.StepRunsDispatch(r.Key, dispatch)));
             if (recordedHere && !run.State.Markers.ContainsKey(dispatch.ContinuationMarker))
             {
                 await ContinueAsync(run, dispatch, ct).ConfigureAwait(false);
@@ -148,6 +152,24 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
 
         // 4. What the engine said.
         var decision = Decide(completion);
+        if (decision.Disposition != Disposition.Record && IntakeEngineOperations.IsRepairStep(awaitedStep))
+        {
+            // Task 015b: a repair of a first pass that already stands never holds or fails the run (owner rule 2026-12-01). Whatever the
+            // engine said, the step ends with a closed skip token, the first pass is final and the run continues.
+            var skip = new IntakeHarnessResultReference { Kind = IntakeEngineResultKinds.RepairSkipped, Reference = IntakeEngineRepairSkips.TokenFor(decision.Code!) };
+            if (!await _store.RecordExternalStepResultAsync(dispatch.RunId, awaitedStep, skip, ct, expectedExecutionId: key).ConfigureAwait(false))
+            {
+                return Retry("the run changed while its completion was recorded");
+            }
+
+            _logger.LogWarning(
+                "Intake run {RunId}: repair {Operation} attempt {DispatchAttempt} ended with {Outcome}; the repair is skipped ({Token}) and the first pass stands",
+                dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt, completion.Outcome, skip.Reference);
+            await ContinueAsync(_store, _jobs, run, dispatch, ct).ConfigureAwait(false);
+            _logger.LogInformation("Intake run {RunId}: continuation enqueued after {Operation} attempt {DispatchAttempt}", dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt);
+            return Done();
+        }
+
         switch (decision.Disposition)
         {
             case Disposition.Record:
@@ -191,10 +213,17 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
     /// <summary>Hands the run back to the orchestrator: an <c>IntakeRun</c> job with its deterministic key, then the marker.</summary>
     private async Task ContinueAsync(IntakeRunSnapshot run, IntakeEngineDispatchId dispatch, CancellationToken ct)
     {
-        var job = IntakeRunJobHandler.CreateJob(run.RequestId!.Value, run.RunId, run.CorrelationId ?? dispatch.RunId.ToString("D"));
-        await _jobs.SubmitJobAsync(job, ct).ConfigureAwait(false);
-        await _store.MarkContinuationEnqueuedAsync(run.RunId, dispatch.ContinuationMarker, job.IdempotencyKey, ct).ConfigureAwait(false);
+        await ContinueAsync(_store, _jobs, run, dispatch, ct).ConfigureAwait(false);
         _logger.LogInformation("Intake run {RunId}: continuation enqueued after {Operation} attempt {DispatchAttempt}", dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt);
+    }
+
+    /// <summary>The continuation itself, shared with the timeout of a repair step (<see cref="IntakeEngineTimeoutJobHandler"/>).</summary>
+    internal static async Task ContinueAsync(
+        IntakeRunStore store, JobSubmissionService jobs, IntakeRunSnapshot run, IntakeEngineDispatchId dispatch, CancellationToken ct)
+    {
+        var job = IntakeRunJobHandler.CreateJob(run.RequestId!.Value, run.RunId, run.CorrelationId ?? dispatch.RunId.ToString("D"));
+        await jobs.SubmitJobAsync(job, ct).ConfigureAwait(false);
+        await store.MarkContinuationEnqueuedAsync(run.RunId, dispatch.ContinuationMarker, job.IdempotencyKey, ct).ConfigureAwait(false);
     }
 
     private enum Disposition { Record, Hold, Fail }

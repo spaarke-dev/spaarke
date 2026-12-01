@@ -590,17 +590,31 @@ public class IntakeRunStore
     /// completion of that previous dispatch must not be recorded against the step now being sent: only a run awaiting a dispatched
     /// <paramref name="step"/> accepts a result, and the execution id then belongs to that dispatch.
     /// </remarks>
+    /// <param name="acceptUnrecordedExecution">
+    /// True for the timeout of a repair step (task 015b), which records a skip instead of holding: as in
+    /// <see cref="StopAwaitedStepAsync"/>, a dispatch whose execution id was never recorded still applies, but only while the run's execution
+    /// column is EMPTY and the dispatch is the step's current attempt. <paramref name="expectedExecutionId"/> is then required.
+    /// </param>
     public virtual async Task<bool> RecordExternalStepResultAsync(
-        Guid runId, string step, IntakeHarnessResultReference result, CancellationToken ct, string? expectedExecutionId = null)
+        Guid runId, string step, IntakeHarnessResultReference result, CancellationToken ct, string? expectedExecutionId = null,
+        bool acceptUnrecordedExecution = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
         ArgumentNullException.ThrowIfNull(result);
         for (var attempt = 1; ; attempt++)
         {
             var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status)
-                || run.State.Awaiting is not { Dispatched: true } awaiting || awaiting.Step != step || run.State.Steps.ContainsKey(step)
-                || (expectedExecutionId is not null && (run.EngineExecutionId != expectedExecutionId || !ExecutionBelongsToStep(run.State, step, expectedExecutionId))))
+            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status))
+            {
+                return false;
+            }
+
+            var applies = acceptUnrecordedExecution && expectedExecutionId is not null
+                ? AwaitsDispatch(run, step, expectedExecutionId, acceptUnrecordedExecution: true)
+                : run.State.Awaiting is { Dispatched: true } awaiting && awaiting.Step == step && !run.State.Steps.ContainsKey(step)
+                    && (expectedExecutionId is null
+                        || (run.EngineExecutionId == expectedExecutionId && ExecutionBelongsToStep(run.State, step, expectedExecutionId)));
+            if (!applies)
             {
                 return false;
             }

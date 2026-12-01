@@ -8,6 +8,8 @@ plus the plan it ran.
 
     py -3.13 tests/fixtures/intake/nda-harness/generate_fixtures.py
 
+Task 015b fix round (F1) adds nda-02-summarised and nda-02-summarised/repair: a refused SUMMARISED edit and the renumbered repair plan.
+
 Task 015b-3b adds repair-pass cases as sub-folders of the two cases above (nda-01/precheck-first, nda-01/precheck-repair,
 nda-02-refused/note-first, nda-02-refused/repair-placed, nda-02-refused/repair-refused): the same engine sequence on the ORIGINAL
 draft with a different plan (a comment-only `notes` entry, a repaired edit). Texts below are synthetic.
@@ -46,6 +48,23 @@ REWRITE_PLACED = {"para": "This Mutual Nondisclosure", "find": "Columbus, Ohio",
 REWRITE_REFUSED = {"para": "This Mutual Nondisclosure", "find": "the Quetzal formula held in trust", "topic": "nda.housekeeping",
                    "comment": "Synthetic rewrite of the refused probe edit that is still refused."}
 
+# nda-02-summarised (task 015b fix round, F1): the engine refuses a SUMMARISED edit (edit 2, summary row n=2), so the kept plan loses a summary
+# row and the repair plan's rows must be renumbered 1..k in plan order or the engine's summary table exits 3 (plan_does_not_fit). The
+# rewrite is a comment-only edit with a summary row; the repair plan below is what the facade returns (renumbered).
+SUMMARISED_EDIT = 2
+SUMMARISED_REWRITE = {"para": "This Mutual Nondisclosure", "find": "Columbus, Ohio", "topic": "(the refused edit's topic)",
+                      "comment": "Synthetic rewrite of the refused summarised edit that places.",
+                      "summary": {"n": 0, "section": "Preamble", "bookmark": "NDA_Preamble", "issue": "Synthetic issue",
+                                  "revision": "Synthetic revision (comment only)", "priority": "Low"}}
+
+# The golden plan quotes each clause by a prefix; the BFF's anchor check (AgreementEditPlanAssembler, the real one in the F1 seam test) takes the
+# segmentation's own para_key. The summarised cases use the keys, so a plan written here is one the facade would replay. Checked against the
+# case's clauses.json below.
+PARA_KEYS = {
+    "1. Confidential Information.": "1. Confidential", "5. Anonymized Data.": "5. Anonymized", "6. Compelled Disclosure.": "6. Compelled",
+    "7. Return of Information.": "7. Return of", "9. Term.": "9. Term. This", "14. Governing Law": "14. Governing",
+}
+
 CASES = [
     # (folder, corpus file, plan variant); a variant is applied to the plan_for() result
     ("nda-01", "nda-01-bluefin-harbor-mutual.docx", "golden"),
@@ -55,6 +74,8 @@ CASES = [
     ("nda-02-refused/note-first", "nda-02-bluefin-harbor-counterparty-markup.docx", "refused+note"),
     ("nda-02-refused/repair-placed", "nda-02-bluefin-harbor-counterparty-markup.docx", "repair-placed"),
     ("nda-02-refused/repair-refused", "nda-02-bluefin-harbor-counterparty-markup.docx", "repair-refused"),
+    ("nda-02-summarised", "nda-02-bluefin-harbor-counterparty-markup.docx", "summarised"),
+    ("nda-02-summarised/repair", "nda-02-bluefin-harbor-counterparty-markup.docx", "summarised-repair"),
 ]
 
 
@@ -62,6 +83,28 @@ def plan_for(name, variant):
     with open(GOLDEN_PLAN, encoding="utf-8") as f:
         plan = json.load(f)
     plan["agreement"]["file_name"] = name
+    if variant.startswith("summarised"):
+        # The golden edits with edit 2 (a summarised edit) quoting text that is in no clause: the engine refuses it not_found. The repair
+        # plan drops it, appends the rewrite and numbers the summary rows 1..k in plan order, as AgreementEditPlanAssembler does.
+        for e in plan["edits"]:
+            e["para"] = PARA_KEYS.get(e["para"], e["para"])
+        plan["bookmarks"] = {PARA_KEYS.get(k, k): v for k, v in plan["bookmarks"].items()}
+        edit = plan["edits"][SUMMARISED_EDIT]
+        assert edit.get("summary"), "the refused edit must carry a summary row"
+        for member in ("old", "replace", "after", "insert"):
+            edit.pop(member, None)
+        edit["find"] = UNPLACEABLE_FIND
+        if variant == "summarised-repair":
+            del plan["edits"][SUMMARISED_EDIT]
+            rewrite = json.loads(json.dumps(SUMMARISED_REWRITE))
+            rewrite["topic"] = edit["topic"]  # a rewrite keeps the topic of the edit it replaces
+            plan["edits"].append(rewrite)
+            n = 0
+            for e in plan["edits"]:
+                if e.get("summary"):
+                    n += 1
+                    e["summary"]["n"] = n
+        return plan
     if not variant.startswith("golden"):  # every nda-02 variant starts from the plan with the probe edit as edit 19
         first = plan["edits"][0]
         plan["edits"].append({"para": first["para"], "find": UNPLACEABLE_FIND, "topic": first["topic"],
@@ -105,6 +148,11 @@ def main():
         with tempfile.TemporaryDirectory() as work:
             working = os.path.join(work, "working.docx")
             write(os.path.join(target, "clauses.json"), run(eng("segment_clauses.py"), src, "--anchor-text").stdout)
+            if variant.startswith("summarised"):
+                keys = {sec["para_key"] for sec in json.load(open(os.path.join(target, "clauses.json"), encoding="utf-8"))["sections"]}
+                missing = sorted({e["para"] for e in plan_for(name, variant)["edits"]} - keys)
+                if missing:
+                    sys.exit(f"{folder}: plan paras that are not a para_key of the segmentation: {missing}")
             run(eng("ooxml_redline.py"), plan, src, working, "--dry-run", *skip)
             run(eng("ooxml_redline.py"), plan, src, working, "--external", out["redline-external.docx"],
                 "--clean", out["clean.docx"], *skip)

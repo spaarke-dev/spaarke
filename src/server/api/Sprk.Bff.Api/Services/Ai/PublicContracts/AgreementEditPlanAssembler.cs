@@ -266,6 +266,10 @@ internal static class AgreementEditPlanAssembler
             }
         }
 
+        // The kept plan may have lost the edits the engine refused (their summary rows with them), so its numbers can have a gap that the
+        // engine's summary table does not accept (rows must be 1..N in plan order): renumber the merged plan.
+        builder.RenumberSummaries();
+
         var plan = (JsonObject)keptPlan.DeepClone();
         plan["edits"] = builder.Edits;
         if (builder.Bookmarks.Count > 0)
@@ -339,6 +343,21 @@ internal static class AgreementEditPlanAssembler
             }
 
             return builder;
+        }
+
+        /// <summary>Numbers the summary rows 1..k in plan order (only edits that carry a summary), as the engine's summary table requires.</summary>
+        public void RenumberSummaries()
+        {
+            var n = 0;
+            foreach (var edit in Edits)
+            {
+                if (edit?["summary"] is JsonObject summary)
+                {
+                    summary["n"] = ++n;
+                }
+            }
+
+            _summaryNumber = n;
         }
 
         /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
