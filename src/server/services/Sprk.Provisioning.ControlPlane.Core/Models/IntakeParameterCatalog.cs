@@ -238,7 +238,7 @@ public static class IntakeParameterCatalog
         new("buildId", "BFF build to deploy (H9 optional — defaults to latest.json). H13 reads the deployed build from H9's output."),
 
         // --- Upgrade mode (an existing stamp) ---------------------------------------
-        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). Read by the endpoint only — no handler runs in upgrade mode on it."),
+        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). No handler runs in upgrade mode on it; H2a reads it only to mark a run against an existing stamp for its eBilling check (ebillingEnabled must be sent when the stamp has its Content Understanding account)."),
         new("provisionedOn", "Upgrade mode: when the stamp was first provisioned (H0, H2a, H4, H4b). H0 then requires the four version keys below."),
         new("currentBffVersion", "Upgrade run: deployed BFF version (H0 compatibility check)."),
         new("currentSolutionVersion", "Upgrade run: deployed solution version (H0 compatibility check)."),

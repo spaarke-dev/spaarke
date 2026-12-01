@@ -105,6 +105,8 @@ public static class HandlerRunInputs
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("signalrEnabled", required: false),
                 RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: customer.bicep deployEbilling
+                // eBilling: with provisionedOn, marks a run against an existing stamp (the ebillingEnabled-absent check).
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
             ],
             [HandlerIds.H2b] =
             [
