@@ -13,15 +13,17 @@
  * @see ADR-021  - Fluent UI v9 design system (makeStyles + semantic tokens)
  */
 
-import { useMemo, useCallback } from "react";
+import { useMemo, useCallback, useRef } from "react";
 import {
     makeStyles,
     tokens,
     Text,
     MessageBar,
+    MessageBarActions,
     MessageBarBody,
+    Button,
 } from "@fluentui/react-components";
-import { LinkRegular } from "@fluentui/react-icons";
+import { LinkRegular, DismissRegular } from "@fluentui/react-icons";
 
 import { FileUploadZone } from "@spaarke/ui-components/components/FileUpload";
 import { UploadedFileList } from "@spaarke/ui-components/components/FileUpload";
@@ -34,6 +36,7 @@ import type {
 import { thinScrollbarStyle } from "@spaarke/ui-components/theme/scrollbar";
 
 import type { IAddFilesStepProps } from "../types";
+import { formatEntityTypeLabel } from "../entityLabel";
 
 // ---------------------------------------------------------------------------
 // Accepted file types — extended beyond shared defaults
@@ -42,9 +45,11 @@ import type { IAddFilesStepProps } from "../types";
 /**
  * Accepted extensions for document upload.
  * Extends the shared library defaults (PDF, DOCX, XLSX) with additional
- * common document types: PPTX, TXT, MSG, EML.
+ * common document types: PPTX, TXT, MSG, EML. FileUploadZone recognizes all seven;
+ * a file it refuses (other type, over the size limit) is reported through
+ * `onValidationErrors` and shown in the error bar below.
  */
-const ACCEPTED_EXTENSIONS: string[] = [
+export const ACCEPTED_EXTENSIONS: string[] = [
     ".pdf",
     ".docx",
     ".xlsx",
@@ -72,7 +77,7 @@ const INPUT_ACCEPT = [
 ].join(",");
 
 /** Maximum file size: 25 MB per file. */
-const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Styles
@@ -134,33 +139,20 @@ const useStyles = makeStyles({
 });
 
 // ---------------------------------------------------------------------------
-// Helper: format entity type for display
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a Dataverse entity logical name to a human-readable label.
- * Example: "sprk_document" -> "Document", "sprk_matter" -> "Matter"
- */
-function formatEntityTypeLabel(entityType: string): string {
-    if (!entityType) return "Record";
-    // Strip common prefixes and capitalize
-    const stripped = entityType.replace(/^sprk_/, "").replace(/^new_/, "");
-    return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-}
-
-// ---------------------------------------------------------------------------
 // AddFilesStep component
 // ---------------------------------------------------------------------------
 
 export function AddFilesStep({
     files,
     onFilesAdded,
+    onValidationErrors,
     onFileRemoved,
     parentEntityName,
     parentEntityType,
     validationErrors = [],
     onClearErrors,
     isUnassociated = false,
+    parentError,
 }: IAddFilesStepProps): JSX.Element {
     const styles = useStyles();
 
@@ -175,21 +167,29 @@ export function AddFilesStep({
     );
 
     // -- Callbacks --
-    const handleFilesAccepted = useCallback(
-        (accepted: IUploadedFile[]) => {
-            onFilesAdded(accepted);
-        },
-        [onFilesAdded]
-    );
+    // FileUploadZone reports a selection's refused files (onValidationErrors) and its accepted files
+    // (onFilesAccepted) as two calls in the same event, errors first. The parent's ADD_FILES replaces
+    // the error list, so the refused files ride along with the accepted ones instead of being wiped.
+    const rejectedRef = useRef<IFileValidationError[]>([]);
 
     const handleValidationErrors = useCallback(
-        (_errors: IFileValidationError[]) => {
-            // Validation errors are surfaced through the parent's state
-            // via onFilesAdded flow — the parent dispatches SET_VALIDATION_ERRORS.
-            // This callback is required by FileUploadZone but error display
-            // is handled via the validationErrors prop from the parent.
+        (errors: IFileValidationError[]) => {
+            rejectedRef.current = errors;
+            // Both zone callbacks run synchronously in one event; drop the stash once it is over so a
+            // later, fully accepted selection does not inherit this one's refusals.
+            queueMicrotask(() => {
+                rejectedRef.current = [];
+            });
+            onValidationErrors?.(errors);
         },
-        []
+        [onValidationErrors]
+    );
+
+    const handleFilesAccepted = useCallback(
+        (accepted: IUploadedFile[]) => {
+            onFilesAdded(accepted, rejectedRef.current);
+        },
+        [onFilesAdded]
     );
 
     const handleRemoveFile = useCallback(
@@ -242,13 +242,16 @@ export function AddFilesStep({
                 </div>
             )}
 
+            {/* Unsupported parent type (#3355): refused before anything is uploaded */}
+            {parentError && (
+                <MessageBar intent="error" className={styles.errorBar}>
+                    <MessageBarBody>{parentError}</MessageBarBody>
+                </MessageBar>
+            )}
+
             {/* Validation errors */}
             {validationErrors.length > 0 && (
-                <MessageBar
-                    intent="error"
-                    className={styles.errorBar}
-                    onMouseEnter={onClearErrors}
-                >
+                <MessageBar intent="error" className={styles.errorBar}>
                     <MessageBarBody>
                         {validationErrors.map((err, i) => (
                             <div key={i}>
@@ -256,6 +259,19 @@ export function AddFilesStep({
                             </div>
                         ))}
                     </MessageBarBody>
+                    {onClearErrors && (
+                        <MessageBarActions
+                            containerAction={
+                                <Button
+                                    appearance="transparent"
+                                    size="small"
+                                    icon={<DismissRegular />}
+                                    aria-label="Dismiss"
+                                    onClick={onClearErrors}
+                                />
+                            }
+                        />
+                    )}
                 </MessageBar>
             )}
 

@@ -10,7 +10,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { restRow, wizardHost } from './wizardFixtures';
 import { CONSOLE_BASE } from './laneFixtures';
-import { LANE_OPEN_KEY, mount, ONE_CLICK_PLAN, openItem } from './wizardHarness';
+import { mount, ONE_CLICK_PLAN, openItem } from './wizardHarness';
 
 const COMM = 'aaaaaaaa-0000-4000-8000-000000000001';
 const MATTER = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -36,18 +36,13 @@ const MODES: ReadonlyArray<readonly [string, boolean]> = [
 ];
 const openLinks = () => screen.queryAllByRole('button', { name: /^open in spaarke/i });
 
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
-
 describe('Open in Spaarke on an evidence line', () => {
   it.each(MODES)(
     '%s: a line that names a record opens its Console form through the host, and only that line',
     async (_n, mode) => {
       const host = wizardHost([{ n: 1, plan: ONE_CLICK_PLAN, evidence: EVIDENCE }], { dialogFails: mode });
       mount(host);
-      await openItem(1);
+      await openItem();
 
       expect(openLinks()).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', { name: 'Open in Spaarke: Invoice 4411 dated 3 Oct 2026' }));
@@ -62,7 +57,7 @@ describe('Open in Spaarke on an evidence line', () => {
   it('the matter in the heading stays plain text: the lane names no table for it, so none is invented', async () => {
     const host = wizardHost([{ n: 1, plan: ONE_CLICK_PLAN, evidence: EVIDENCE }]);
     mount(host);
-    await openItem(1);
+    await openItem();
     expect(within(screen.getByTestId('found-meta')).queryByRole('button')).toBeNull();
     expect(within(screen.getByTestId('found-meta')).queryByRole('link')).toBeNull();
     expect(host.openLink).not.toHaveBeenCalled();
@@ -71,7 +66,7 @@ describe('Open in Spaarke on an evidence line', () => {
   it('without a usable Console address no line is a link', async () => {
     const host = wizardHost([{ n: 1, plan: ONE_CLICK_PLAN, evidence: EVIDENCE }]);
     mount(host, { toolResult: {} });
-    await openItem(1);
+    await openItem();
     expect(openLinks()).toHaveLength(0);
     expect(screen.getAllByTestId('evidence-line')).toHaveLength(3);
   });
@@ -85,7 +80,7 @@ describe('Showing N of M evidence lines', () => {
         dialogFails: mode,
       });
       mount(host);
-      await openItem(1);
+      await openItem();
 
       expect(screen.getByTestId('evidence-truncated')).toHaveTextContent('Showing 2 of 130 evidence lines.');
       fireEvent.click(screen.getByRole('button', { name: 'Open in Spaarke' }));
@@ -96,7 +91,7 @@ describe('Showing N of M evidence lines', () => {
   it('a row inside the bounds says nothing, and a bounded row with no count still says some lines are not shown', async () => {
     const whole = wizardHost([{ n: 1, plan: ONE_CLICK_PLAN, evidence: EVIDENCE }]);
     const first = mount(whole);
-    await openItem(1);
+    await openItem();
     expect(screen.queryByTestId('evidence-truncated')).toBeNull();
     first.unmount();
 
@@ -111,7 +106,7 @@ describe('Showing N of M evidence lines', () => {
       }),
     });
     mount(noCount);
-    await openItem(1);
+    await openItem();
     expect(screen.getByTestId('evidence-truncated')).toHaveTextContent(
       'Showing the first 2 evidence lines; more are not shown.'
     );

@@ -3,7 +3,7 @@
 // Component Justification (CLAUDE.md §11):
 //   (1) Existing — RecordSyncJob's removal pass removes rows of deleted records from the records index only; MatterTypeIndexSyncJob
 //       keeps matter types current on the same document chunks but never removes any; IRagService.DeleteBySourceDocumentAsync removes
-//       one page of one document's chunks from the knowledge index, and only when a caller already knows the document was deleted
+//       every chunk of one document from the knowledge index, and only when a caller already knows the document was deleted
 //       (a delete made in the model-driven app reaches no caller).
 //   (2) Extension — not extended: those jobs work on a different index (records) or on a different responsibility (merging a field
 //       onto chunks), and this pass needs the knowledge index reached per tenant deployment plus the discovery index, keyed by

@@ -349,10 +349,9 @@ export const ResultsList: React.FC<IResultsListProps> = ({
               `onLoadMoreSentinel`, this 1-px element becomes the
               IntersectionObserver target. As it enters the viewport the
               host fetches the next page of results which the parent
-              appends to `results`. The element renders unconditionally
-              (so the observer attaches regardless of current state) but
-              the host's `onLoadMoreSentinel` is a no-op when nothing
-              more can be loaded. */}
+              appends to `results`. The element renders only while the host
+              wires the callback; the host leaves it unset when there is no
+              next page, while a page is loading and after a page failed. */}
           {onLoadMoreSentinel && <div ref={sentinelRef} className={styles.sentinel} aria-hidden="true" />}
         </div>
       </div>

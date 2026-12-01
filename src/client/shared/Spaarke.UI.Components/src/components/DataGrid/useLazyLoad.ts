@@ -191,6 +191,10 @@ export function useLazyLoad<T = Record<string, unknown>>({
             return;
           }
           setError(err instanceof Error ? err : new Error(String(err)));
+          // A failed page stops automatic paging (as `useHostRowSource` does): with `hasMore` still true the grid's
+          // infinite-scroll sentinel re-fetches on every re-observe, in a loop, while the error banner shows. `reset`
+          // (the grid's Refresh) clears the error and starts over, and a successful page sets `hasMore` again.
+          setHasMore(false);
           setIsLoading(false);
         });
     },

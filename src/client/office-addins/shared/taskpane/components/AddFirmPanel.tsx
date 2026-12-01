@@ -88,17 +88,25 @@ export function describeAddFirmNotice(firmName: string): string {
 }
 
 // Recreated locally per `.claude/patterns/ui/thin-scrollbar.md`, as `FindResultsList` does (the add-in does not take
-// the shared theme module). Semantic tokens only (ADR-021).
+// the shared theme module). Hidden until hover / focus-within (ADR-051 A1). Semantic tokens only (ADR-021).
 const thinScrollbarStyle: GriffelStyle = {
   scrollbarWidth: 'thin',
-  scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+  scrollbarColor: 'transparent transparent',
   '::-webkit-scrollbar': { width: '8px', height: '8px' },
   '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
   '::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
+    backgroundColor: 'transparent',
     borderRadius: tokens.borderRadiusMedium,
   },
-  '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  ':hover': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  },
+  ':focus-within': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+  },
 };
 
 const useStyles = makeStyles({

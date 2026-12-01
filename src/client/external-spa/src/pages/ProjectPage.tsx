@@ -18,15 +18,7 @@ import {
   Input,
   Textarea,
 } from '@fluentui/react-components';
-import {
-  CalendarRegular,
-  CheckmarkCircleRegular,
-  PeopleRegular,
-  PersonAddRegular,
-  MailRegular,
-  AlertRegular,
-  Sparkle20Regular,
-} from '@fluentui/react-icons';
+import { CalendarRegular, PeopleRegular, PersonAddRegular } from '@fluentui/react-icons';
 import { getProjectById, ODataProject } from '../api/web-api-client';
 import { BINDER_FAULT_MESSAGE, BinderFaultError, withBinderFaultRetry } from '../api/me-client';
 import { ApiError } from '../types';
@@ -69,13 +61,6 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalXXS,
     minWidth: 0,
     flex: '1',
-  },
-  pageHeaderIcons: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalXS,
-    flexShrink: 0,
-    paddingTop: tokens.spacingVerticalXS,
   },
   projectSubtitle: {
     color: tokens.colorNeutralForeground2,
@@ -344,7 +329,7 @@ const ContactsTabContent: React.FC<ContactsTabContentProps> = ({ projectId, acce
  * Layout (matches mock-up):
  * ┌──────────────────────────────────────────────────────────────┐
  * │ ← My Workspace                                               │
- * │ PRJT.10001.01                  [Mail] [✓] [Bell] [Sparkle]   │
+ * │ PRJT.10001.01                                                │
  * │ Project Name                                                  │
  * │ [Status badge] [Access badge]                                │
  * ├──────────────────────────────────────────────────────────────┤
@@ -558,22 +543,8 @@ export const ProjectPage: React.FC = () => {
               </Tooltip>
             </div>
           </div>
-
-          {/* Page-level action icons */}
-          <div className={styles.pageHeaderIcons}>
-            <Tooltip content="Send email" relationship="label">
-              <Button appearance="subtle" size="small" icon={<MailRegular />} aria-label="Send email" />
-            </Tooltip>
-            <Tooltip content="Tasks" relationship="label">
-              <Button appearance="subtle" size="small" icon={<CheckmarkCircleRegular />} aria-label="Tasks" />
-            </Tooltip>
-            <Tooltip content="Notifications" relationship="label">
-              <Button appearance="subtle" size="small" icon={<AlertRegular />} aria-label="Notifications" />
-            </Tooltip>
-            <Tooltip content="AI Assistant" relationship="label">
-              <Button appearance="subtle" size="small" icon={<Sparkle20Regular />} aria-label="AI Assistant" />
-            </Tooltip>
-          </div>
+          {/* D-15 (#2810): the page-level Mail / Tasks / Notifications / AI Assistant icons did nothing and are gone
+              (hide, don't disable); each returns with its feature. */}
         </div>
       </div>
 

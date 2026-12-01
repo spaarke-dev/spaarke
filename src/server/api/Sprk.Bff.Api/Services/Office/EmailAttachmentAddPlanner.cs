@@ -1047,8 +1047,17 @@ public class EmailAttachmentAddPlanner
     /// one of these, case-insensitive", and task 141's <c>savedAttachmentNames</c> on the email identity response is these names
     /// for every child the caller may read, so the pane marks an attachment saved by the same rule (a case-insensitive match).
     /// </summary>
+    /// <remarks>Task 146: a repeated attachment's document is named <c>"{name} ({n})"</c> and filed under the own name
+    /// (<see cref="AttachmentNameOf"/>); it saves only that own name, never the suffixed one (which a different attachment may
+    /// really have).</remarks>
     internal static IEnumerable<string> SavedNamesOf(DocumentEntity child)
     {
+        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName))
+        {
+            yield return child.FileName!;
+            yield break;
+        }
+
         if (!string.IsNullOrEmpty(child.Name))
         {
             yield return child.Name;
@@ -1059,6 +1068,41 @@ public class EmailAttachmentAddPlanner
             yield return child.FileName;
         }
     }
+
+    /// <summary>
+    /// THE one attachment name of a saved attachment document, for every match that needs a single key (the per-name counts of
+    /// the email identity answer first of all). Task 146: when <c>sprk_documentname</c> is exactly <c>sprk_filename</c> with
+    /// <c>" (n)"</c> (n ≥ 2) before its extension — the shape a repeated attachment's document is written in
+    /// (<see cref="SpeUploadPath.AttachmentDocumentName"/>) — the name is <c>sprk_filename</c>, the attachment's own name;
+    /// otherwise it is <c>sprk_documentname</c> (empty → <c>sprk_filename</c>), as before this task. Every row written before it
+    /// answers as it did: both names equal, or (the pane's save-one row, task 143) the own name as the document name and a
+    /// hash-suffixed stored name. <see langword="null"/> when the row has neither.
+    /// <para>Review F1-b (since task 145): an own name longer than the 200-character document name column is written truncated
+    /// to sprk_documentname and whole to sprk_filename; a document name that is exactly the first 200 characters of a longer
+    /// file name is keyed on the file name too, so two such documents count under the attachment's own name.</para>
+    /// </summary>
+    internal static string? AttachmentNameOf(DocumentEntity child)
+    {
+        if (SpeUploadPath.IsRepeatSuffixedName(child.Name, child.FileName) || IsTruncatedFileName(child.Name, child.FileName))
+        {
+            return child.FileName;
+        }
+
+        return !string.IsNullOrEmpty(child.Name) ? child.Name
+            : !string.IsNullOrEmpty(child.FileName) ? child.FileName
+            : null;
+    }
+
+    /// <summary>The length the attachment writers truncate <c>sprk_documentname</c> to (their <c>TruncateTo(name, 200)</c>).</summary>
+    private const int DocumentNameColumnLength = 200;
+
+    /// <summary>Whether <paramref name="documentName"/> is exactly the first <see cref="DocumentNameColumnLength"/> characters of a
+    /// longer <paramref name="fileName"/> — the shape a writer leaves for an own name past the column (review F1-b).</summary>
+    private static bool IsTruncatedFileName(string? documentName, string? fileName) =>
+        documentName is { Length: DocumentNameColumnLength }
+        && fileName is not null
+        && fileName.Length > DocumentNameColumnLength
+        && fileName.StartsWith(documentName, StringComparison.Ordinal);
 
     /// <summary>
     /// Task 141 review: whether the <c>.eml</c> row <paramref name="emlRow"/> stores the email <paramref name="requestEmail"/>

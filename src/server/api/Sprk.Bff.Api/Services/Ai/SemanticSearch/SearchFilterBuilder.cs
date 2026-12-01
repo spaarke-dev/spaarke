@@ -279,12 +279,14 @@ public static class SearchFilterBuilder
             return null;
         }
 
+        // Only a known field name is ever written; the endpoints refuse any other value with a 400 before this runs.
         var field = dateRange.Field?.ToLowerInvariant() switch
         {
-            "createdat" => "createdAt",
-            "updatedat" => "updatedAt",
-            null => "createdAt", // Default to createdAt
-            _ => dateRange.Field
+            "createdat" => DateRangeField.CreatedAt,
+            "updatedat" => DateRangeField.UpdatedAt,
+            null => DateRangeField.CreatedAt, // Default to createdAt
+            _ => throw new ArgumentException(
+                $"dateRange.field must be one of: {string.Join(", ", DateRangeField.ValidFields)}.", nameof(dateRange))
         };
 
         var parts = new List<string>();

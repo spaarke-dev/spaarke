@@ -493,32 +493,7 @@ public sealed partial class RagIndexingPipeline
         CancellationToken cancellationToken)
     {
         var filter = $"documentId eq '{EscapeOData(documentId)}' and tenantId eq '{EscapeOData(tenantId)}'";
-        var searchOptions = new SearchOptions
-        {
-            Filter = filter,
-            Size = 1000,
-            Select = { "id" }
-        };
-
-        var response = await discoveryClient.SearchAsync<KnowledgeDocument>("*", searchOptions, cancellationToken);
-        var idsToDelete = new List<string>();
-
-        await foreach (var result in response.Value.GetResultsAsync().WithCancellation(cancellationToken))
-        {
-            if (!string.IsNullOrEmpty(result.Document?.Id))
-            {
-                idsToDelete.Add(result.Document.Id);
-            }
-        }
-
-        if (idsToDelete.Count == 0)
-        {
-            return 0;
-        }
-
-        var deleteResponse = await discoveryClient.DeleteDocumentsAsync(
-            "id", idsToDelete, cancellationToken: cancellationToken);
-        return deleteResponse.Value.Results.Count(r => r.Succeeded);
+        return await DeleteAllMatchingChunksAsync(discoveryClient, filter, cancellationToken);
     }
 
     /// <summary>
@@ -570,32 +545,63 @@ public sealed partial class RagIndexingPipeline
         CancellationToken cancellationToken)
     {
         var filter = $"documentId eq '{EscapeOData(documentId)}' and tenantId eq '{EscapeOData(tenantId)}' and sessionId eq '{EscapeOData(sessionId)}'";
-        var searchOptions = new SearchOptions
-        {
-            Filter = filter,
-            Size = 1000,
-            Select = { "id" }
-        };
+        return await DeleteAllMatchingChunksAsync(sessionFilesClient, filter, cancellationToken);
+    }
 
-        var response = await sessionFilesClient.SearchAsync<KnowledgeDocument>("*", searchOptions, cancellationToken);
+    /// <summary>
+    /// Removes every chunk matching <paramref name="filter"/> from <paramref name="client"/>'s index and returns how many
+    /// deletes the index accepted. A document can hold more than one search page of chunks, so this pages through all of
+    /// them and deletes in batches the index accepts (at most 1,000 actions per request). Every id is collected before any
+    /// is deleted: paging with <c>Skip</c> over a set that is being deleted from would step over rows.
+    /// </summary>
+    private static async Task<int> DeleteAllMatchingChunksAsync(
+        SearchClient client,
+        string filter,
+        CancellationToken cancellationToken)
+    {
+        const int pageSize = 1000;
         var idsToDelete = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        await foreach (var result in response.Value.GetResultsAsync().WithCancellation(cancellationToken))
+        for (var skip = 0; ; skip += pageSize)
         {
-            if (!string.IsNullOrEmpty(result.Document?.Id))
+            var searchOptions = new SearchOptions
             {
-                idsToDelete.Add(result.Document.Id);
+                Filter = filter,
+                Size = pageSize,
+                Skip = skip,
+                Select = { "id" }
+            };
+
+            var response = await client.SearchAsync<KnowledgeDocument>("*", searchOptions, cancellationToken);
+
+            var returned = 0;
+            var added = 0;
+            await foreach (var result in response.Value.GetResultsAsync().WithCancellation(cancellationToken))
+            {
+                returned++;
+                if (!string.IsNullOrEmpty(result.Document?.Id) && seen.Add(result.Document.Id))
+                {
+                    idsToDelete.Add(result.Document.Id);
+                    added++;
+                }
+            }
+
+            // Last page, or a page that added nothing new (the index returned rows already collected): stop.
+            if (returned < pageSize || added == 0)
+            {
+                break;
             }
         }
 
-        if (idsToDelete.Count == 0)
+        var deleted = 0;
+        foreach (var batch in idsToDelete.Chunk(pageSize))
         {
-            return 0;
+            var deleteResponse = await client.DeleteDocumentsAsync("id", batch, cancellationToken: cancellationToken);
+            deleted += deleteResponse.Value.Results.Count(r => r.Succeeded);
         }
 
-        var deleteResponse = await sessionFilesClient.DeleteDocumentsAsync(
-            "id", idsToDelete, cancellationToken: cancellationToken);
-        return deleteResponse.Value.Results.Count(r => r.Succeeded);
+        return deleted;
     }
 
     /// <summary>

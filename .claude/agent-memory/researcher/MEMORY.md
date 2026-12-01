@@ -112,6 +112,7 @@
 - [EXO app-only DC-write error](exo-apponly-dc-write-error-2026-10-04.md) — -Organization = primary .onmicrosoft.com
 
 ## AI platform / models / competitors
+- [Word legal review skill vs MS (2026-11-30)](word-legal-review-skill-ms-alignment-2026-11-30.md) — Word skill host undocumented; Office.js-in-skill undocumented; Cowork same-name = agent decides; no Word routing docs
 - [Federated connector vs plugin vs DA for MCP widget+writes](federated-connector-widgets-writes-2026-11-05.md) — connector = no context switch, writes GA Oct
 - [Copilot entry points: @, /, suggested prompts](copilot-entry-points-mention-slash-prompts-2026-11-05.md) — @=agents(+skills per RM569213); / in Cowork
 - [Opal (Frontier) computer-use agent](opal-frontier-computer-use-agent-2026-11-05.md) — browser-only CUA on W365 for Agents Cloud PC

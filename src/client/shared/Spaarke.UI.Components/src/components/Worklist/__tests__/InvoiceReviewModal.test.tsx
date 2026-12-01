@@ -404,3 +404,40 @@ describe('the dirty check before browse (design E)', () => {
     expect(src()).toBe(urlOf(TARGETS[1]));
   });
 });
+
+describe('one modal across openings (#2658: the host never re-keys it)', () => {
+  function Host({ open, startIndex }: { open: boolean; startIndex: number }) {
+    return (
+      <FluentProvider theme={webLightTheme}>
+        <InvoiceReviewModal
+          open={open}
+          onClose={jest.fn()}
+          clientUrl={CLIENT}
+          targets={TARGETS}
+          startIndex={startIndex}
+        />
+      </FluentProvider>
+    );
+  }
+
+  it('an opening from closed starts on its own start index, not where the last opening was left', async () => {
+    const { rerender } = render(<Host open startIndex={0} />);
+    fireEvent.click(next()); // a frame that never answers is clean after 1 s
+    await screen.findByText('2 of 3', undefined, SETTLE);
+
+    rerender(<Host open={false} startIndex={0} />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeNull(), SETTLE);
+
+    rerender(<Host open startIndex={2} />);
+    expect(await screen.findByRole('dialog', undefined, SETTLE)).toBeInTheDocument();
+    expect(screen.getByText('3 of 3')).toBeInTheDocument();
+    expect(src()).toBe(urlOf(TARGETS[2]));
+  });
+
+  it('a start index that changes while it is open does not move it', async () => {
+    const { rerender } = render(<Host open startIndex={0} />);
+    rerender(<Host open startIndex={2} />);
+    expect(screen.getByText('1 of 3')).toBeInTheDocument();
+    expect(src()).toBe(urlOf(TARGETS[0]));
+  });
+});
