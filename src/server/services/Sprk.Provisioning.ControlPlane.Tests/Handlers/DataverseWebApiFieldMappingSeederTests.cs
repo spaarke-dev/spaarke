@@ -28,7 +28,9 @@
 //       `new DeferredAppConfigSeeder(` call sites (acceptance criterion #1).
 //   FR-39 (#2429, design §13.3a): every created profile and rule is owned ON THE CREATE by the Customer Configuration Owners
 //       team and read back; a missing team id fails closed with no request; an existing row owned by anyone else is reported,
-//       never re-owned or written; a read-back owner that is not the team fails the scope.
+//       never re-owned or written (every matching row is checked, not only the first); a read-back owner that is not the team
+//       fails the scope after deleting the rows the run created, so a resume re-creates them under the team (when a delete fails,
+//       the failure names the rows an operator must remove).
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -270,6 +272,83 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         fake.Posts("sprk_fieldmappingrules").Should().HaveCount(1);
     }
 
+    [Fact]
+    public async Task SeedAsync_CreatedRowReadsBackWithAnotherOwner_DeletesTheRowsThisRunCreated_AndAResumeCreatesThemOwnedByTheTeam()
+    {
+        // First run: the profile is created owned by the team, its first rule reads back owned by someone else.
+        var fake = new FakeDataverse { OwnerOnCreateOf = "sprk_fieldmappingrules", OwnerOnCreate = OtherOwnerId };
+
+        var first = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        first.Status.Should().Be(AppConfigSeederStatus.Failed);
+        first.Diagnostic.Should().Contain("not the Customer Configuration Owners team")
+            .And.Contain("2 row(s) this run created were deleted")
+            .And.Contain("a resume re-creates them");
+        fake.Profiles.Should().BeEmpty("the profile this run created is removed with the mis-owned rule");
+        fake.Rules.Should().BeEmpty("the mis-owned rule is removed, so a resume cannot see it as an existing row");
+        var deletes = fake.Requests.Where(r => r.Method == HttpMethod.Delete).Select(r => r.Uri.AbsolutePath).ToList();
+        deletes.Should().HaveCount(2);
+        deletes[0].Should().Contain("/sprk_fieldmappingrules(", "rules are removed before the profile they are bound to");
+        deletes[1].Should().Contain("/sprk_fieldmappingprofiles(");
+
+        // Resume, now that Dataverse honours the owner bind: every row is created again, owned by the team, and the scope is OK.
+        fake.OwnerOnCreate = null;
+        fake.Requests.Clear();
+
+        var resumed = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
+        resumed.Diagnostic.Should().NotContain("NOT re-owned");
+        fake.Profiles.Should().HaveCount(ProfileCount);
+        fake.Rules.Should().HaveCount(RuleCount);
+        fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatedRowReadsBackWithAnotherOwner_AndTheDeleteFails_FailsNamingTheRowsLeftForAnOperator()
+    {
+        var fake = new FakeDataverse { OwnerOnCreateOf = "sprk_fieldmappingrules", OwnerOnCreate = OtherOwnerId, FailDelete = HttpStatusCode.Forbidden };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        var ruleId = fake.Rules.Should().ContainSingle().Which["sprk_fieldmappingruleid"]!.GetValue<string>();
+        var profileId = fake.Profiles.Should().ContainSingle().Which["sprk_fieldmappingprofileid"]!.GetValue<string>();
+        result.Diagnostic.Should().Contain("could not be removed")
+            .And.Contain($"sprk_fieldmappingrules {ruleId}")
+            .And.Contain($"sprk_fieldmappingprofiles {profileId}")
+            .And.Contain("an operator must delete them or re-own them")
+            .And.NotContain("a full retry is safe", "a resume would report the left rows as existing and pass");
+    }
+
+    [Fact]
+    public async Task SeedAsync_SeveralExistingRowsMatchOneSeedRow_EveryForeignOwnedMatchIsNamed()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        // A second profile row with the same name and a second copy of one rule, both owned by someone else, listed after the team-owned
+        // originals: the lookup's first row is the team's, so only a check of every match finds them.
+        var profileCopy = (JsonObject)fake.Profiles[0].DeepClone();
+        var profileCopyId = Guid.NewGuid().ToString("D");
+        profileCopy["sprk_fieldmappingprofileid"] = profileCopyId;
+        profileCopy["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.Profiles.Add(profileCopy);
+        var ruleCopy = (JsonObject)fake.Rules[0].DeepClone();
+        var ruleCopyId = Guid.NewGuid().ToString("D");
+        ruleCopy["sprk_fieldmappingruleid"] = ruleCopyId;
+        ruleCopy["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.Rules.Add(ruleCopy);
+        fake.Requests.Clear();
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("2 existing row(s) are owned by someone other than the Customer Configuration Owners team")
+            .And.Contain(profileCopyId).And.Contain(ruleCopyId);
+        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "report only: nothing is written");
+    }
+
     // ---------- T3 idempotency: everything already exists ----------
 
     [Fact]
@@ -474,7 +553,31 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
                 return Post(path, body!);
             }
 
+            if (request.Method == HttpMethod.Delete)
+            {
+                return Delete(path);
+            }
+
             throw new InvalidOperationException($"unexpected request: {request.Method} {request.RequestUri}");
+        }
+
+        /// <summary>When set, every DELETE is answered with this status and removes nothing.</summary>
+        public HttpStatusCode? FailDelete { get; set; }
+
+        private HttpResponseMessage Delete(string path)
+        {
+            if (FailDelete is { } status)
+            {
+                return Json(status, "{\"error\":{\"message\":\"delete refused\"}}");
+            }
+
+            var id = GuidInParentheses().Match(path).Groups[1].Value;
+            var (rows, idColumn) = path.Contains("/sprk_fieldmappingprofiles(", StringComparison.Ordinal) ? (Profiles, "sprk_fieldmappingprofileid")
+                : path.Contains("/sprk_fieldmappingrules(", StringComparison.Ordinal) ? (Rules, "sprk_fieldmappingruleid")
+                : throw new InvalidOperationException($"unexpected DELETE {path}");
+            return rows.RemoveAll(r => r[idColumn]!.GetValue<string>() == id) > 0
+                ? new HttpResponseMessage(HttpStatusCode.NoContent)
+                : Json(HttpStatusCode.NotFound, "{\"error\":{\"message\":\"not found\"}}");
         }
 
         private HttpResponseMessage Get(string path, string query)

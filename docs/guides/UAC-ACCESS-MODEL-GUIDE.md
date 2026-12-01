@@ -884,14 +884,14 @@ teams.)
 | **Secure Record Owners** (named, non-default, in the Secure Record business unit) | Every Secure record, its family, and the grant rows on it | **None, ever** — that is what makes the record reachable only by shares. Spaarke refuses to add anyone to a team in that business unit. |
 | A business unit's **default owner team** | Ordinary records, children created through Spaarke, grant rows on ordinary records, contacts created by registration (the customer business unit's team) | Everyone in the business unit (managed by the platform) |
 | **Spaarke Restricted Content Owners** (named, non-default, one in EACH customer's top business unit; never the root) | Ordinary rows of the five hard-deny tables (stored files, procedure assignments, rule sets, rules, rule versions) under that customer unit | **None, ever.** Its copy of the role holds Read at Basic on those five tables only. |
-| **Spaarke Customer Configuration Owners** (named, non-default, one in EACH customer's top business unit; never the root) | The customer's configuration rows of the declared tables (AI Search indexes, field-mapping profiles and rules). Seeders will own new rows to this team; until then an operator re-owns them | **None, ever.** Its copy of the role holds Read at Basic on those tables only. |
+| **Spaarke Customer Configuration Owners** (named, non-default, one in EACH customer's top business unit; never the root) | The customer's configuration rows of the declared tables (AI Search indexes, field-mapping profiles and rules). Provisioning's H12b creates new field-mapping rows owned by this team; other rows keep the seeding identity until an operator re-owns them | **None, ever.** Its copy of the role holds Read at Basic on those tables only. |
 
 **Customer configuration rows** (R4b-3b, field-mapping #2399) are owned in the customer's top business unit, never the
 root, which holds only Spaarke product data. Dataverse refuses to assign a row to a principal whose roles lack Read on
 the table (`0x80040299`), and the unit's default team is not an acceptable owner (a role on it reaches every member of
-the unit), so the owner is this second memberless team. The BFF does not resolve it. Field-mapping's seeder (its task
-004) and provisioning's H12b seeder (FR-39) will own new configuration rows to this team; until they ship, no seeder does,
-so the rows stay with the seeding identity and an operator re-owns them to this team after setup. Users keep reading the rows through their own roles: Spaarke Core User holds Read on these tables at
+the unit), so the owner is this second memberless team. The BFF does not resolve it. Provisioning's H12b creates new
+field-mapping rows owned by this team (FR-39, #2429); rows created before that, or by another seeder (field-mapping's
+task 004), keep the seeding identity until an operator re-owns them to this team. Users keep reading the rows through their own roles: Spaarke Core User holds Read on these tables at
 Deep, which reaches the rows for a user homed in the customer's top unit or above it (the root); a user homed in a unit
 below it does not reach them.
 

@@ -93,9 +93,13 @@
 //   - The owner is set ON THE CREATE (ownerid@odata.bind -> /teams(<id>)); never create-then-assign, so no row is ever owned by
 //     the provisioning identity.
 //   - A missing or non-GUID team id fails the scope closed before anything is read or written.
-//   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner).
+//   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner). Before failing,
+//     the seeder DELETES every row this run created (rules before their profile): a resume would otherwise find the mis-owned
+//     row as an existing one, only report it and pass. When a delete fails, the scope fails naming the rows left, which an
+//     operator must delete or re-own before resuming (fail closed).
 //   - An existing row owned by anyone else is NOT re-owned: it is named in the result text (report only, the policies scope's
-//     rule; re-owning live rows is an owner-approved action, §13.2 (b)).
+//     rule; re-owning live rows is an owner-approved action, §13.2 (b)). Every row the lookup matches is checked, not only the
+//     first.
 //
 // AUTH: DefaultAzureCredential pinned to the L2 UAMI — same DAG-position
 // rationale as the sibling task 151 seeders (H12b runs after H10 in
@@ -108,6 +112,7 @@
 // never Mock&lt;HttpMessageHandler&gt; (banned per ADR-038/testing.md).
 // -----------------------------------------------------------------------------
 
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -311,12 +316,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         var recordTypeCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var processed = new List<string>(SeedProfiles.Count);
-        var foreignOwned = new List<string>();
+        var run = new SeedRun();
 
         foreach (var profile in SeedProfiles)
         {
             var (failure, outcome) = await UpsertProfileAsync(
-                envUri, token.Token, profile, teamId, foreignOwned, recordTypeCache, cancellationToken).ConfigureAwait(false);
+                envUri, token.Token, profile, teamId, run, recordTypeCache, cancellationToken).ConfigureAwait(false);
             if (failure is not null)
             {
                 var diagnostic =
@@ -324,7 +329,9 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                     (processed.Count > 0
                         ? $"({processed.Count} profile(s) already processed this invocation: {string.Join(", ", processed)}.) "
                         : string.Empty) +
-                    "Every upsert is find-by-name -> create-if-missing (skip if present), so a full retry is safe.";
+                    (run.RowsLeftBehind
+                        ? string.Empty
+                        : "Every upsert is find-by-name -> create-if-missing (skip if present), so a full retry is safe.");
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
             }
             processed.Add($"{profile.ProfileName} ({outcome})");
@@ -332,13 +339,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         var okDiagnostic = $"field-mapping seed OK — {processed.Count} profile(s) processed: {string.Join("; ", processed)}. " +
             $"Rows created by this run are owned by the {OwnerTeamLabel} {teamId:D} (read back).";
-        if (foreignOwned.Count > 0)
+        if (run.ForeignOwned.Count > 0)
         {
-            okDiagnostic += $" {foreignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were NOT " +
-                $"re-owned (report only; re-owning live rows needs the owner's go): {string.Join("; ", foreignOwned)}.";
+            okDiagnostic += $" {run.ForeignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were NOT " +
+                $"re-owned (report only; re-owning live rows needs the owner's go): {string.Join("; ", run.ForeignOwned)}.";
         }
 
-        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed, foreignOwned));
+        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed, run.ForeignOwned));
     }
 
     /// <summary>
@@ -352,7 +359,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         string bearerToken,
         FieldMappingProfileSeedItem profile,
         Guid teamId,
-        List<string> foreignOwned,
+        SeedRun run,
         Dictionary<string, string> recordTypeCache,
         CancellationToken cancellationToken)
     {
@@ -371,7 +378,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         var profileIdResult = await FindOrCreateProfileAsync(
-            envUri, bearerToken, profile.ProfileName, sourceIdResult.Id!, targetIdResult.Id!, teamId, foreignOwned, cancellationToken)
+            envUri, bearerToken, profile.ProfileName, sourceIdResult.Id!, targetIdResult.Id!, teamId, run, cancellationToken)
             .ConfigureAwait(false);
         if (profileIdResult.Failure is not null)
         {
@@ -382,7 +389,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         foreach (var rule in profile.Rules)
         {
             var (ruleFailure, ruleOutcome) = await FindOrCreateRuleAsync(
-                envUri, bearerToken, profileIdResult.Id!, profile.ProfileName, profile.RuleSyncMode, rule, teamId, foreignOwned, cancellationToken)
+                envUri, bearerToken, profileIdResult.Id!, profile.ProfileName, profile.RuleSyncMode, rule, teamId, run, cancellationToken)
                 .ConfigureAwait(false);
             if (ruleFailure is not null)
             {
@@ -470,7 +477,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// </summary>
     private async Task<(string? Id, string Outcome, AppConfigSeederResult? Failure)> FindOrCreateProfileAsync(
         Uri envUri, string bearerToken, string profileName, string sourceRecordTypeId, string targetRecordTypeId,
-        Guid teamId, List<string> foreignOwned, CancellationToken cancellationToken)
+        Guid teamId, SeedRun run, CancellationToken cancellationToken)
     {
         var escapedName = profileName.Replace("'", "''", StringComparison.Ordinal);
         var getUri = new Uri(envUri,
@@ -508,7 +515,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             if (values.GetArrayLength() > 0)
             {
                 var existingId = values[0].GetProperty("sprk_fieldmappingprofileid").GetString()!;
-                NoteForeignOwner(values[0], teamId, $"profile '{profileName}' ({existingId})", foreignOwned);
+                foreach (var row in values.EnumerateArray())
+                {
+                    NoteForeignOwner(row, teamId, $"profile '{profileName}' ({IdText(row, "sprk_fieldmappingprofileid")})", run.ForeignOwned);
+                }
+
                 return (existingId, $"skipped (exists: {existingId})", null);
             }
         }
@@ -534,7 +545,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                 "and its rules cannot be bound."));
         }
 
-        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingprofiles", "sprk_fieldmappingprofileid", createdId, teamId, cancellationToken)
+        run.Created.Add(("sprk_fieldmappingprofiles", createdId));
+        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingprofiles", "sprk_fieldmappingprofileid", createdId, teamId, run, cancellationToken)
                 .ConfigureAwait(false) is { } ownerFailure)
         {
             return (null, string.Empty, ownerFailure);
@@ -550,7 +562,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// </summary>
     private async Task<(AppConfigSeederResult? Failure, string Outcome)> FindOrCreateRuleAsync(
         Uri envUri, string bearerToken, string profileId, string profileName, int ruleSyncMode,
-        FieldMappingRuleSeedItem rule, Guid teamId, List<string> foreignOwned, CancellationToken cancellationToken)
+        FieldMappingRuleSeedItem rule, Guid teamId, SeedRun run, CancellationToken cancellationToken)
     {
         // A lookup filters on its _<name>_value form; the bare lookup name is a Dataverse 400 (#1318, FR-05c).
         var filter =
@@ -592,7 +604,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             if (values.GetArrayLength() > 0)
             {
                 var existingId = values[0].GetProperty("sprk_fieldmappingruleid").GetString()!;
-                NoteForeignOwner(values[0], teamId, $"rule '{rule.SourceField} -> {rule.TargetField}' of '{profileName}' ({existingId})", foreignOwned);
+                foreach (var row in values.EnumerateArray())
+                {
+                    NoteForeignOwner(row, teamId,
+                        $"rule '{rule.SourceField} -> {rule.TargetField}' of '{profileName}' ({IdText(row, "sprk_fieldmappingruleid")})", run.ForeignOwned);
+                }
+
                 return (null, $"skipped (exists: {existingId})");
             }
         }
@@ -617,7 +634,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                 "POST sprk_fieldmappingrules succeeded but returned no sprk_fieldmappingruleid, so its owner cannot be read back."), string.Empty);
         }
 
-        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingrules", "sprk_fieldmappingruleid", createdId, teamId, cancellationToken)
+        run.Created.Add(("sprk_fieldmappingrules", createdId));
+        if (await ReadBackOwnerAsync(envUri, bearerToken, "sprk_fieldmappingrules", "sprk_fieldmappingruleid", createdId, teamId, run, cancellationToken)
                 .ConfigureAwait(false) is { } ownerFailure)
         {
             return (ownerFailure, string.Empty);
@@ -657,10 +675,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
     /// <summary>
     /// FR-39 read-back: a row this run created must be owned by the team. Anything else (another owner, an unreadable owner, a
-    /// missing row) fails the scope; the seeder never retries under another owner.
+    /// missing row) fails the scope; the seeder never retries under another owner. On an owner that is not the team, every row
+    /// this run created is deleted first, so the failure survives a resume (see <see cref="RemoveCreatedRowsAsync"/>).
     /// </summary>
     private async Task<AppConfigSeederResult?> ReadBackOwnerAsync(
-        Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, CancellationToken cancellationToken)
+        Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, SeedRun run, CancellationToken cancellationToken)
     {
         var getUri = new Uri(envUri,
             $"{Api}{entitySet}?$filter={Uri.EscapeDataString($"{idColumn} eq {id:D}")}&$select={idColumn},_ownerid_value");
@@ -694,12 +713,71 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return AppConfigSeederResult.Failed($"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}");
         }
 
-        return Guid.TryParse(owner, out var ownerId) && ownerId == teamId
-            ? null
-            : AppConfigSeederResult.Failed(
-                $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
-                "(FR-39). The seeder does not retry under another owner: check that the team holds the Customer Configuration Owner " +
-                "role (H7c) and resume.");
+        if (Guid.TryParse(owner, out var ownerId) && ownerId == teamId)
+        {
+            return null;
+        }
+
+        var mismatch = $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
+            "(FR-39).";
+        var (removed, left) = await RemoveCreatedRowsAsync(envUri, bearerToken, run, cancellationToken).ConfigureAwait(false);
+        if (left.Count == 0)
+        {
+            return AppConfigSeederResult.Failed(
+                mismatch + $" The {removed.Count} row(s) this run created were deleted ({string.Join(", ", removed)}), so a resume re-creates " +
+                "them under the team. The seeder does not retry under another owner: check that the team holds the Customer Configuration " +
+                "Owner role (H7c) and resume.");
+        }
+
+        run.RowsLeftBehind = true;
+        return AppConfigSeederResult.Failed(
+            mismatch + $" {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. A resume would find them as " +
+            $"existing rows and only report their owner, so an operator must delete them or re-own them to the {OwnerTeamLabel} {teamId:D} " +
+            "before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
+    }
+
+    /// <summary>
+    /// Deletes every row this run created, newest first (a profile's rules before the profile they are bound to). A row already gone
+    /// (404) counts as removed. Returns the rows removed and, for each row that could not be removed, its table, id and reason.
+    /// </summary>
+    private async Task<(List<string> Removed, List<string> Left)> RemoveCreatedRowsAsync(
+        Uri envUri, string bearerToken, SeedRun run, CancellationToken cancellationToken)
+    {
+        var removed = new List<string>();
+        var left = new List<string>();
+        for (var i = run.Created.Count - 1; i >= 0; i--)
+        {
+            var (entitySet, id) = run.Created[i];
+            try
+            {
+                using var deleteRequest = BuildRequest(HttpMethod.Delete, new Uri(envUri, $"{Api}{entitySet}({id:D})"), bearerToken);
+                using var deleteResponse = await _httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
+                if (deleteResponse.IsSuccessStatusCode || deleteResponse.StatusCode == HttpStatusCode.NotFound)
+                {
+                    removed.Add($"{entitySet} {id:D}");
+                    run.Created.RemoveAt(i);
+                }
+                else
+                {
+                    left.Add($"{entitySet} {id:D} (DELETE returned {(int)deleteResponse.StatusCode} {deleteResponse.StatusCode})");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                left.Add($"{entitySet} {id:D} (DELETE infrastructure error: {ex.GetType().Name}: {ex.Message})");
+            }
+        }
+
+        if (left.Count > 0)
+        {
+            _logger.LogWarning("H12b field-mapping seeder could not remove {Count} mis-owned row(s) it created: {Rows}", left.Count, string.Join("; ", left));
+        }
+
+        return (removed, left);
     }
 
     /// <summary>Names an existing row owned by anyone other than the team (report only: never re-owned).</summary>
@@ -711,6 +789,9 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             foreignOwned.Add($"{what} owned by '{owner ?? "(unreadable)"}'");
         }
     }
+
+    private static string IdText(JsonElement row, string idColumn)
+        => row.TryGetProperty(idColumn, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "(id unreadable)";
 
     private static string? OwnerOf(JsonElement row)
         => row.TryGetProperty("_ownerid_value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -754,6 +835,18 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
     private static string Truncate(string s, int max)
         => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "...[truncated]";
+
+    /// <summary>One <see cref="SeedAsync"/> run: the rows it created (in creation order) and the existing rows it found owned by
+    /// someone other than the team.</summary>
+    private sealed class SeedRun
+    {
+        public List<string> ForeignOwned { get; } = new();
+
+        public List<(string EntitySet, Guid Id)> Created { get; } = new();
+
+        /// <summary>A mis-owned run could not remove every row it created: a plain retry is no longer safe.</summary>
+        public bool RowsLeftBehind { get; set; }
+    }
 
     /// <summary>One default field-mapping profile this seeder maintains. Exposed <c>internal</c> so tests can construct fixtures directly.</summary>
     /// <param name="RuleSyncMode">The <c>sprk_syncmode</c> every rule of the profile is created with: the value of the rules'

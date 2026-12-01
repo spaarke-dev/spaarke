@@ -600,16 +600,15 @@ public class RecordOwnerAssignmentCensusTests
         RestrictedContentConfiguration,
 
         /// <summary>
-        /// #2429 (H12b field-mapping and search-index catalog seeds), field-mapping-server-write-path-r1 design §13.3a FR-39 and owner
-        /// decision 2026-10-29 (B): a NEW <c>sprk_fieldmappingprofile</c>, <c>sprk_fieldmappingrule</c> or <c>sprk_aisearchindex</c> row
-        /// that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
+        /// #2429 (H12b field-mapping seed), field-mapping-server-write-path-r1 design §13.3a FR-39: a NEW <c>sprk_fieldmappingprofile</c>
+        /// or <c>sprk_fieldmappingrule</c> row that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
         /// Customer Configuration Owners" team in its top business unit (customer configuration belongs there, never the root: UAC
         /// round 136). H7c creates and verifies the team and hands its id to H12b through
         /// <c>InterStepState.CustomerConfigurationOwnerTeamId</c>; the seeds never resolve it themselves. Why the resolver does not
         /// apply: configuration rows name no core record, and the control plane has no reference to the BFF. An existing row is never
         /// re-owned (report only). The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
         /// (<see cref="EveryCustomerConfigurationWriteIsNarrow"/>): the member's owner value is the team id parsed from
-        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those three tables, and no PATCH carries an owner.
+        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those two tables, and no PATCH carries an owner.
         /// </summary>
         CustomerConfiguration,
 
@@ -840,9 +839,8 @@ public class RecordOwnerAssignmentCensusTests
             "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
             + "Owners team as its policy (D-197); an existing version is never re-owned."),
 
-        // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create);
-        // owner decision 2026-10-29 (B) (provisioning seeds the sprk_aisearchindex catalog, owned by the same team). The control plane
-        // cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
+        // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create).
+        // The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
         new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "ProfileCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
             "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingprofile row is created owned by the customer's memberless "
             + "Customer Configuration Owners team, whose id H7c records in InterStepState.CustomerConfigurationOwnerTeamId; the owner is "
@@ -850,10 +848,6 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "RuleCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
             "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingrule row is created owned by the same Customer Configuration "
             + "Owners team as its profile; read back; an existing rule is never re-owned."),
-        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "IndexRowCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
-            "H12b search-index catalog seed (#2429, owner decision 2026-10-29 (B)): a NEW sprk_aisearchindex row (one per index H2b "
-            + "verified) is created owned by the Customer Configuration Owners team (design §13.3a: whatever creates these rows follows "
-            + "FR-39's rules); read back; an existing row is never re-owned or overwritten."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -1016,6 +1010,13 @@ public class RecordOwnerAssignmentCensusTests
     // two policy tables only. A PATCH in that file never carries an owner (an existing row is never re-owned): no owner key, no "ownerid"
     // text, no call of the censused owner member and no local assigned from it in a PATCH statement. Widening any of these fails here; the
     // controls below prove each check fires.
+    // #2429 review (both kinds; TeamValueProblems and SendShapeProblems): the team id is checked by VALUE along the file's call chain,
+    // not only by name. The parsed local is bound once (by the TryParse of the kind's own property) and never reassigned; the file never
+    // reads the other kind's team property; and every call, in the file, of a member that declares a parameter of that name (the
+    // censused member, and every helper between it and the parse) passes exactly that local in that position. Every HTTP method is a
+    // literal argument (HttpMethod.Get/Post/...) or a parameter forwarded unchanged: no HttpMethod local, field, ternary or
+    // construction, no PostAsync / PostAsJsonAsync / PutAsync / PatchAsync, and every HttpMethod.Post is followed by its entity set (so
+    // the literal-POST check above sees it). Within ONE file, name-based, like the rest of this census (KNOWN LIMITS above).
     private static readonly Regex RestrictedContentTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bRestrictedContentOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
@@ -1069,6 +1070,14 @@ public class RecordOwnerAssignmentCensusTests
         Assert.NotEmpty(RestrictedContentConfigurationProblems(
             sanctioned.Replace("await dv.SendAsync(HttpMethod.Patch", "var b = Body(p); await dv.SendAsync(HttpMethod.Patch")
                 .Replace("new Dictionary<string, object?> { [\"sprk_inforceto\"] = end }", "b"), "Seeded.cs", "Body", none));
+
+        // #2429 review (TeamValueProblems, SendShapeProblems): the other kind's team id read in the file, a POST helper, a non-literal method.
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace(parse, parse + "var x = Guid.Parse(input.CustomerConfigurationOwnerTeamId); "), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace(post, post + "await http.PostAsJsonAsync(\"sprk_policies\", Body(p)); "), "Seeded.cs", "Body", none));
+        Assert.NotEmpty(RestrictedContentConfigurationProblems(
+            sanctioned.Replace("dv.SendAsync(HttpMethod.Post, ", "dv.SendAsync(create ? HttpMethod.Post : HttpMethod.Patch, "), "Seeded.cs", "Body", none));
     }
 
     /// <summary>The problems of one <see cref="OwnerWriteKind.RestrictedContentConfiguration"/> member (see the section comment).</summary>
@@ -1078,13 +1087,13 @@ public class RecordOwnerAssignmentCensusTests
 
     // #2429 / FR-39: a CustomerConfiguration owner write has the same narrow shape as a RestrictedContentConfiguration one, with its own
     // team and tables: the owner value is the team id the file parsed from CustomerConfigurationOwnerTeamId (H7c's Customer Configuration
-    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping and search-index catalog
-    // tables only, and no PATCH carries an owner (an existing row is never re-owned).
+    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping tables only, and no PATCH
+    // carries an owner (an existing row is never re-owned).
     private static readonly Regex CustomerConfigurationTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bCustomerConfigurationOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
     private static readonly string[] CustomerConfigurationSets =
-        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"", "\"sprk_aisearchindexes\"" };
+        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"" };
 
     /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, and the only tables it creates.</summary>
     private sealed record TeamConfigurationShape(string Kind, string TeamProperty, Regex TeamParse, string[] Sets);
@@ -1101,7 +1110,7 @@ public class RecordOwnerAssignmentCensusTests
         var files = ServerFiles();
         var globalKeys = GlobalOwnerKeys(files);
         var entries = OwnerWrites.Where(e => e.Kind == OwnerWriteKind.CustomerConfiguration).ToList();
-        Assert.NotEmpty(entries); // the H12b field-mapping and search-index catalog seeds are censused
+        Assert.NotEmpty(entries); // the H12b field-mapping seed is censused
         var problems = entries
             .SelectMany(e => CodeOf(files, e.FileName) is { } code
                 ? TeamConfigurationProblems(code, e.FileName, e.Member, globalKeys, CustomerConfigurationShape)
@@ -1112,7 +1121,7 @@ public class RecordOwnerAssignmentCensusTests
             "CustomerConfiguration owner writes outside their narrow shape (#2429, FR-39):" + Environment.NewLine +
             string.Join(Environment.NewLine, problems));
 
-        // Must-not-fire controls: the sanctioned shape, for each of the three tables.
+        // Must-not-fire controls: the sanctioned shape, for each of the two tables.
         const string parse = "if (!Guid.TryParse(input.CustomerConfigurationOwnerTeamId, out var teamId)) return; ";
         const string member = "private static Dictionary<string, object?> Body(string n, Guid teamId) => new() { [\"sprk_name\"] = n, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
         static string Sanctioned(string set) =>
@@ -1133,8 +1142,54 @@ public class RecordOwnerAssignmentCensusTests
         Assert.NotEmpty(TeamConfigurationProblems(Sanctioned("\"sprk_matters\""), "Seeded.cs", "Body", none, CustomerConfigurationShape));
         Assert.NotEmpty(TeamConfigurationProblems(Sanctioned("entitySet"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
         Assert.NotEmpty(TeamConfigurationProblems(
-            sanctioned.Replace("} private", "await Send(HttpMethod.Patch, $\"sprk_aisearchindexes({id})\", Body(n, teamId)); } private"),
+            sanctioned.Replace("} private", "await Send(HttpMethod.Patch, $\"sprk_fieldmappingrules({id})\", Body(n, teamId)); } private"),
             "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // #2429 review — the team id by VALUE. Must-not-fire: a helper between the parse and the owner member that forwards the parsed id,
+        // a forwarding request builder (its method a parameter, compared with a literal), and a GET.
+        const string chain =
+            "class S { async Task Run() { " + parse + "await Create(n, teamId); } " +
+            "async Task Create(string n, Guid teamId) { using var r = BuildRequest(HttpMethod.Post, \"sprk_fieldmappingrules\", envUri, t); " +
+            "r.Content = Json(Body(n, teamId)); using var g = BuildRequest(HttpMethod.Get, \"sprk_fieldmappingrules\", envUri, t); } " +
+            "static HttpRequestMessage BuildRequest(HttpMethod method, string set, Uri u, string t) { var m = new HttpRequestMessage(method, " +
+            "new Uri(u, set)); if (method == HttpMethod.Patch) m.Headers.Add(\"If-Match\", $\"{set}, {t}\"); return m; } " + member + " }";
+        Assert.Empty(TeamConfigurationProblems(chain, "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // Must-fire, one change at a time: the other kind's team id passed into the owner member; another value passed into it; another
+        // value passed into a helper on the way; the same by a named argument; the parsed local reassigned or bound a second time; the
+        // other kind's property read anywhere in the file; an owner member nobody in the file calls.
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("Body(n, teamId))", "Body(n, Guid.Parse(input.RestrictedContentOwnerTeamId)))"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(sanctioned.Replace("Body(n, teamId))", "Body(n, otherTeam))"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(chain.Replace("Create(n, teamId)", "Create(n, otherTeam)"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            chain.Replace("Create(n, teamId)", "Create(teamId: otherTeam, n: n)"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(sanctioned.Replace(parse, parse + "teamId = otherTeam; "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace(parse, parse + "Guid.TryParse(other, out teamId); "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace(parse, parse + "var x = input.RestrictedContentOwnerTeamId; "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("Json(Body(n, teamId))", "Json(payload)"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // Must-fire — the send shape: a method held in a local, constructed, chosen by a ternary or fully qualified; a POST helper beside
+        // the literal POST; a POST whose entity set is not its next argument.
+        const string post = "BuildRequest(HttpMethod.Post, ";
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace(post, "BuildRequest(method, ").Replace(parse, parse + "var method = HttpMethod.Post; "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(sanctioned.Replace(post, "BuildRequest(new HttpMethod(\"POST\"), "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace(post, "BuildRequest(create ? HttpMethod.Post : HttpMethod.Patch, "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace(post, "BuildRequest(System.Net.Http.HttpMethod.Post, "), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        foreach (var helper in new[] { "http.PostAsync(url, ", "http.PostAsJsonAsync(url, ", "SendPostAsJsonAsync(\"sprk_matters\", ", "http.PatchAsync(url, " })
+        {
+            Assert.NotEmpty(TeamConfigurationProblems(
+                sanctioned.Replace("} private", "await " + helper + "Json(Body(n, teamId))); } private"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        }
+
+        Assert.NotEmpty(TeamConfigurationProblems(
+            sanctioned.Replace("} private", "await Send(Json(Body(n, teamId)), HttpMethod.Post); } private"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
 
         // And the two kinds stay apart: a policy seed's sanctioned shape is not a CustomerConfiguration one, nor the reverse.
         Assert.NotEmpty(TeamConfigurationProblems(sanctioned, "Seeded.cs", "Body", none, RestrictedContentShape));
@@ -1188,6 +1243,330 @@ public class RecordOwnerAssignmentCensusTests
                 || memberCall.IsMatch(statement) || ownerLocals.Any(local => local.IsMatch(statement)))
                 yield return $"{fileName}: a PATCH carries an owner (`{statement.Trim()}`); an existing row is never re-owned";
         }
+
+        foreach (var problem in TeamValueProblems(code, fileName, member, team.Groups["name"].Value, shape))
+            yield return problem;
+
+        foreach (var problem in SendShapeProblems(code, fileName, shape))
+            yield return problem;
+    }
+
+    /// <summary>The InterStepState team-id properties of the team-owned configuration kinds: a file of one kind never reads another's.</summary>
+    private static readonly string[] TeamConfigurationProperties = { "RestrictedContentOwnerTeamId", "CustomerConfigurationOwnerTeamId" };
+
+    /// <summary>
+    /// #2429 review: the team id reaches the owner value by VALUE, within the file (see the section comment): bound once by the kind's own
+    /// parse, never reassigned, the other kind's property never read, and every call of a member that declares a parameter named like
+    /// the parsed local passes exactly that local there.
+    /// </summary>
+    private static IEnumerable<string> TeamValueProblems(string code, string fileName, string member, string teamLocal, TeamConfigurationShape shape)
+    {
+        foreach (var other in TeamConfigurationProperties.Where(p => p != shape.TeamProperty))
+        {
+            if (Regex.IsMatch(code, @"\b" + Regex.Escape(other) + @"\b"))
+                yield return $"{fileName}: reads {other}, another kind's team id; a {shape.Kind} file reads only {shape.TeamProperty}";
+        }
+
+        var local = Regex.Escape(teamLocal);
+        if (Regex.Matches(code, @"\bout\s+(?:var\s+|Guid\s+)?" + local + @"\b").Count != 1)
+            yield return $"{fileName}: binds `{teamLocal}` more than once; it is bound only by the parse of {shape.TeamProperty}";
+
+        foreach (Match assignment in Regex.Matches(code, @"(?<![\w.])" + local + @"\s*(?:=(?![=>])|\?\?=)"))
+            yield return $"{fileName}: assigns `{teamLocal}` (line {SourceScan.LineOf(code, assignment.Index)}); the team id parsed from {shape.TeamProperty} is never replaced";
+
+        var declarations = CallableDeclarations(code);
+        if (declarations.Any(d => d.Name == member && d.TeamIndex(teamLocal) >= 0)
+            && !CallsOf(code, member).Any(call => !IsDeclaration(call.Args, teamLocal)))
+            yield return $"{fileName}.{member}: takes `{teamLocal}` but is never called in this file, so the value it receives is not checked";
+
+        foreach (var name in declarations.Where(d => d.TeamIndex(teamLocal) >= 0).Select(d => d.Name).Distinct(StringComparer.Ordinal))
+        {
+            var overloads = declarations.Where(d => d.Name == name).ToList();
+            foreach (var call in CallsOf(code, name))
+            {
+                if (IsDeclaration(call.Args, teamLocal))
+                    continue;
+
+                var candidates = overloads.Where(d => d.Required <= call.Args.Count && call.Args.Count <= d.Parameters.Count).ToList();
+                if (candidates.Count > 0 && candidates.All(d => d.TeamIndex(teamLocal) < 0))
+                    continue; // another overload, which takes no team id
+
+                var index = candidates.Select(d => d.TeamIndex(teamLocal)).FirstOrDefault(i => i >= 0, overloads.First(d => d.TeamIndex(teamLocal) >= 0).TeamIndex(teamLocal));
+                var value = TeamArgument(call.Args, teamLocal, index);
+                if (value != teamLocal)
+                    yield return $"{fileName}: {name}(…) at line {SourceScan.LineOf(code, call.Index)} passes `{value ?? "(nothing)"}` as `{teamLocal}`; " +
+                                 $"every call passes the team id parsed from {shape.TeamProperty}";
+            }
+        }
+    }
+
+    /// <summary>The value a call passes for the parameter <paramref name="name"/>: its named argument, else the one at <paramref name="index"/>.</summary>
+    private static string? TeamArgument(IReadOnlyList<string> args, string name, int index)
+    {
+        var named = new Regex(@"^" + Regex.Escape(name) + @"\s*:(?!:)\s*(?<value>.+)$", RegexOptions.Singleline);
+        foreach (var arg in args)
+        {
+            if (named.Match(arg) is { Success: true } m)
+                return m.Groups["value"].Value.Trim();
+        }
+
+        return index < args.Count && !NamedArgument.IsMatch(args[index]) ? args[index] : null;
+    }
+
+    private static readonly Regex NamedArgument = new(@"^[A-Za-z_]\w*\s*:(?!:)", RegexOptions.Compiled);
+
+    /// <summary>A parameter declaration: an optional modifier, a type, the name, an optional default.</summary>
+    private static Regex ParameterNamed(string name) => new(
+        @"^(?:\[[^\]]*\]\s*)?(?:(?:this|params|in|scoped)\s+)?(?<type>[A-Za-z_][\w.]*(?:<.*>)?\??(?:\[\])?)\s+" + Regex.Escape(name) + @"(?:\s*=.*)?$",
+        RegexOptions.Singleline);
+
+    private static bool IsDeclaration(IReadOnlyList<string> args, string teamLocal)
+        => args.Any(a => ParameterNamed(teamLocal).Match(a) is { Success: true } m && m.Groups["type"].Value is not ("out" or "ref" or "var" or "return" or "await" or "new"));
+
+    private sealed record CallableDeclaration(string Name, IReadOnlyList<string> Parameters, int Required)
+    {
+        public int TeamIndex(string teamLocal)
+        {
+            for (var i = 0; i < Parameters.Count; i++)
+            {
+                if (ParameterNamed(teamLocal).Match(Parameters[i]) is { Success: true } m && m.Groups["type"].Value is not ("out" or "ref" or "var"))
+                    return i;
+            }
+
+            return -1;
+        }
+    }
+
+    private static readonly Regex CallableOpen = new(@"(?<![\w.])(?<name>[A-Za-z_]\w*)\s*(?:<[^<>();]*>)?\s*\(", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> NotCallables = new(StringComparer.Ordinal)
+    {
+        "if", "while", "for", "foreach", "switch", "catch", "using", "lock", "return", "nameof", "typeof", "sizeof", "default", "when", "new",
+        "await", "throw", "checked", "unchecked", "fixed",
+    };
+
+    /// <summary>Every member (method, local function, constructor, primary constructor) whose parameter list declares a typed parameter.</summary>
+    private static List<CallableDeclaration> CallableDeclarations(string code)
+    {
+        var result = new List<CallableDeclaration>();
+        foreach (Match open in CallableOpen.Matches(code))
+        {
+            var name = open.Groups["name"].Value;
+            if (NotCallables.Contains(name) || ArgumentsAt(code, open.Index + open.Length - 1) is not { } parsed)
+                continue;
+
+            var parameters = parsed.Args;
+            if (parameters.Count == 0 || !parameters.All(p => Regex.IsMatch(p, @"^(?:\[[^\]]*\]\s*)?(?:(?:this|params|in|out|ref|scoped)\s+)?[A-Za-z_][\w.]*(?:<.*>)?\??(?:\[\])?\s+[A-Za-z_]\w*(?:\s*=.*)?$", RegexOptions.Singleline))
+                || parameters.Any(p => Regex.IsMatch(p, @"^(?:out|ref)\s+var\s")))
+                continue;
+
+            result.Add(new CallableDeclaration(name, parameters, parameters.Count(p => !p.Contains('=', StringComparison.Ordinal))));
+        }
+
+        return result;
+    }
+
+    /// <summary>Every call (or declaration) of <paramref name="name"/>: its index and its top-level arguments.</summary>
+    private static IEnumerable<(int Index, List<string> Args)> CallsOf(string code, string name)
+    {
+        foreach (Match open in new Regex(@"(?<![\w])" + Regex.Escape(name) + @"\s*(?:<[^<>();]*>)?\s*\(").Matches(code))
+        {
+            if (ArgumentsAt(code, open.Index + open.Length - 1) is { } parsed)
+                yield return (open.Index, parsed.Args);
+        }
+    }
+
+    /// <summary>
+    /// The top-level, trimmed arguments of the parenthesised list that opens at <paramref name="open"/>, skipping string and char literals
+    /// (interpolation holes included) and splitting only at depth 0; a <c>&lt;</c> right after an identifier opens a generic argument
+    /// list. Null when the list does not close.
+    /// </summary>
+    private static (List<string> Args, int Close)? ArgumentsAt(string code, int open)
+    {
+        var args = new List<string>();
+        var depth = 0;
+        var angle = 0;
+        var start = open + 1;
+        var i = open + 1;
+        while (i < code.Length)
+        {
+            var c = code[i];
+            if (c is '"' or '\'')
+            {
+                i = SkipLiteral(code, i);
+                continue;
+            }
+
+            if (c is '(' or '[' or '{')
+            {
+                depth++;
+            }
+            else if (c == '<' && i > 0 && (char.IsLetterOrDigit(code[i - 1]) || code[i - 1] == '_'))
+            {
+                angle++;
+            }
+            else if (c == '>' && angle > 0 && code[i - 1] != '=')
+            {
+                angle--;
+            }
+            else if (c is ')' or ']' or '}')
+            {
+                if (depth == 0)
+                {
+                    if (c != ')')
+                        return null;
+                    var last = code[start..i].Trim();
+                    if (last.Length > 0 || args.Count > 0)
+                        args.Add(last);
+                    return (args, i);
+                }
+
+                depth--;
+            }
+            else if (c == ',' && depth == 0 && angle == 0)
+            {
+                args.Add(code[start..i].Trim());
+                start = i + 1;
+            }
+            else if (c == ';' && depth == 0)
+            {
+                return null;
+            }
+
+            i++;
+        }
+
+        return null;
+    }
+
+    /// <summary>The index after the string or char literal that starts at <paramref name="i"/>. A non-verbatim literal ends at a line
+    /// break too (the comment stripping can cut one short), so a damaged literal never swallows the rest of the file.</summary>
+    private static int SkipLiteral(string code, int i)
+    {
+        if (code[i] == '\'')
+        {
+            i++;
+            while (i < code.Length && code[i] != '\'' && code[i] != '\n')
+                i += code[i] == '\\' ? 2 : 1;
+            return Math.Min(i + 1, code.Length);
+        }
+
+        var verbatim = false;
+        var interpolated = false;
+        for (var j = i - 1; j >= 0 && code[j] is '@' or '$'; j--)
+        {
+            verbatim |= code[j] == '@';
+            interpolated |= code[j] == '$';
+        }
+
+        i++;
+        while (i < code.Length)
+        {
+            var c = code[i];
+            if (!verbatim && c == '\n')
+                return i;
+            if (!verbatim && c == '\\')
+            {
+                i += 2;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                if (verbatim && i + 1 < code.Length && code[i + 1] == '"')
+                {
+                    i += 2;
+                    continue;
+                }
+
+                return i + 1;
+            }
+
+            if (interpolated && c == '{')
+            {
+                if (i + 1 < code.Length && code[i + 1] == '{')
+                {
+                    i += 2;
+                    continue;
+                }
+
+                var holeDepth = 1;
+                i++;
+                while (i < code.Length && holeDepth > 0)
+                {
+                    if (code[i] is '"' or '\'')
+                    {
+                        i = SkipLiteral(code, i);
+                        continue;
+                    }
+
+                    if (code[i] == '{')
+                        holeDepth++;
+                    else if (code[i] == '}')
+                        holeDepth--;
+                    i++;
+                }
+
+                continue;
+            }
+
+            i++;
+        }
+
+        return code.Length;
+    }
+
+    private static readonly Regex HttpMethodToken = new(@"\bHttpMethod\b", RegexOptions.Compiled);
+
+    private static readonly Regex HttpMethodLiteral = new(@"^HttpMethod\.(?:Get|Post|Put|Patch|Delete|Head|Options)\b(?!\s*\()", RegexOptions.Compiled);
+
+    private static readonly Regex HttpMethodParameter = new(@"^HttpMethod\s+[A-Za-z_]\w*\s*[,)]", RegexOptions.Compiled);
+
+    private static readonly Regex HelperSend = new(@"\b\w*(?:Post|Put|Patch)(?:AsJson)?Async\s*\(", RegexOptions.Compiled);
+
+    /// <summary>
+    /// #2429 review: every request's method is a literal argument, or a parameter forwarded unchanged, so the literal-POST check sees every
+    /// create (see the section comment).
+    /// </summary>
+    private static IEnumerable<string> SendShapeProblems(string code, string fileName, TeamConfigurationShape shape)
+    {
+        foreach (Match send in HelperSend.Matches(code))
+            yield return $"{fileName}: sends through {send.Value.TrimEnd('(', ' ')} (line {SourceScan.LineOf(code, send.Index)}); a {shape.Kind} " +
+                         "file sends only requests whose method is a literal HttpMethod argument";
+
+        var literalPosts = 0;
+        foreach (Match token in HttpMethodToken.Matches(code))
+        {
+            var before = code[..token.Index].TrimEnd();
+            var rest = code[token.Index..];
+            var argumentPosition = before.EndsWith('(') || before.EndsWith(',');
+            var comparison = before.EndsWith("==", StringComparison.Ordinal) || before.EndsWith("!=", StringComparison.Ordinal);
+            if (HttpMethodLiteral.Match(rest) is { Success: true } literal)
+            {
+                var after = rest[literal.Length..].TrimStart();
+                if (comparison)
+                    continue;
+                if (argumentPosition && (after.StartsWith(',') || after.StartsWith(')')))
+                {
+                    if (literal.Value == "HttpMethod.Post")
+                        literalPosts++;
+                    continue;
+                }
+            }
+            else if (argumentPosition && HttpMethodParameter.IsMatch(rest))
+            {
+                continue; // a parameter of a forwarding helper
+            }
+
+            var end = rest.IndexOfAny(new[] { ';', '\n' });
+            var snippet = (end > 0 ? rest[..end] : rest).Trim();
+            yield return $"{fileName}: an HTTP method that is not a literal argument (line {SourceScan.LineOf(code, token.Index)}: `{snippet}`); " +
+                         $"a {shape.Kind} file's sends name HttpMethod.Get/Post/Patch/... directly or forward a parameter";
+        }
+
+        if (literalPosts != PostEntitySet.Matches(code).Count)
+            yield return $"{fileName}: an HttpMethod.Post is not followed by its entity set ({literalPosts} POST(s), " +
+                         $"{PostEntitySet.Matches(code).Count} with an entity set); a {shape.Kind} file's creates name their table next to the method";
     }
 
     /// <summary>

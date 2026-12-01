@@ -183,7 +183,7 @@ public sealed class DagAdvancer : IDagAdvancer
             [HandlerH10] = new[] { HandlerH3, HandlerH5 },
             [HandlerH11] = new[] { HandlerH10, HandlerH7 },
             [HandlerH12a] = new[] { HandlerH11 },
-            [HandlerH12b] = new[] { HandlerH11 },                             // Parallel with H12a.
+            [HandlerH12b] = new[] { HandlerH11, HandlerH7c },                 // Parallel with H12a. #2429 review: + H7c — H12b's policy and field-mapping seeds own their new rows by H7c's two teams (InterStepState RestrictedContentOwnerTeamId / CustomerConfigurationOwnerTeamId) and fail closed without them; named directly, like H13's edge, because a run in flight across the deploy that added H7c already has H9 and H11 completed, so the path through H9 does not hold it back.
             [HandlerH12c] = new[] { HandlerH12a, HandlerH12b, HandlerH2a },   // Join per task 072 + H14 handler code.
             [HandlerH14] = new[] { HandlerH12c },                             // ISS-019: H14b/H14c (the webhook wiring) were removed; their H9 edge (BffApiUrl) went with them. H9 still precedes H14 transitively (H12c <- H12a <- H11 <- H7 <- H9), so H13 still sees BffApiUrl.
             [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c },      // T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.

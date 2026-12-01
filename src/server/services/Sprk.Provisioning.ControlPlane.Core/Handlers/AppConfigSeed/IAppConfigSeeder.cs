@@ -101,16 +101,7 @@ public interface IAppConfigSeeder
 /// <param name="CustomerConfigurationOwnerTeamId">
 /// #2429 / field-mapping design §13.3a FR-39: the customer's configuration owner team
 /// (<c>InterStepState.CustomerConfigurationOwnerTeamId</c>, written by H7c, which runs before H12b). Read only by the field-mapping
-/// and search-index catalog seeders, which own the rows they create by it and refuse to write without it; <c>null</c> when the
-/// caller does not have one.
-/// </param>
-/// <param name="AiSearchEndpoint">
-/// The stamp's own Azure AI Search endpoint (<c>InterStepState.AiSearchEndpoint</c>, H2a). Read only by the search-index catalog
-/// seeder (each row's <c>sprk_endpoint</c>); <c>null</c> when the caller does not have one.
-/// </param>
-/// <param name="AiSearchIndexNames">
-/// The indexes H2b built and verified on that service (<c>InterStepState.AiSearchIndexNames</c>, canonical-catalog order). Read only
-/// by the search-index catalog seeder, which writes one row per name; <c>null</c> when the caller does not have them.
+/// seeder, which owns the rows it creates by it and refuses to write without it; <c>null</c> when the caller does not have one.
 /// </param>
 public sealed record AppConfigSeedInput(
     string CustomerId,
@@ -118,9 +109,7 @@ public sealed record AppConfigSeedInput(
     string TargetDataverseUrl,
     string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack,
     string? RestrictedContentOwnerTeamId = null,
-    string? CustomerConfigurationOwnerTeamId = null,
-    string? AiSearchEndpoint = null,
-    IReadOnlyList<string>? AiSearchIndexNames = null);
+    string? CustomerConfigurationOwnerTeamId = null);
 
 /// <summary>
 /// Well-known scope names used by <see cref="IAppConfigSeeder.ScopeName"/>.
@@ -181,13 +170,6 @@ public static class AppConfigSeedScopes
     /// FR-39 (#2429): rows it creates are owned by the Customer Configuration Owners team.
     /// </summary>
     public const string FieldMapping = "field-mapping";
-
-    /// <summary>
-    /// The search-index catalog (<c>sprk_aisearchindex</c>, #2429, owner decision 2026-10-29 (B)): one row per index H2b verified,
-    /// owned by the Customer Configuration Owners team. Read by the BFF's allow-list and the Semantic Search index picker.
-    /// Seeded by <see cref="DataverseWebApiSearchIndexCatalogSeeder"/>: create-if-missing, drift reported, never overwritten.
-    /// </summary>
-    public const string SearchIndexCatalog = "search-index-catalog";
 
     /// <summary>
     /// Chart definitions (<c>sprk_chartdefinition</c>). Seeded by the
