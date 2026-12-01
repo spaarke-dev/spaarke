@@ -98,7 +98,14 @@ function page(names: string[], metadata: Record<string, unknown>) {
 let searchQueue: ({ payload: unknown } | { error: Error })[] = [];
 
 /** The JSON bodies POSTed to /api/ai/search, in order. */
-function sentBodies(): Record<string, any>[] {
+interface SentBody {
+  scope?: string;
+  entityType?: string;
+  associatedOnly?: boolean;
+  options: { offset?: number; cursor?: string };
+}
+
+function sentBodies(): SentBody[] {
   return mockAuthenticatedFetch.mock.calls
     .filter(([url]) => String(url).endsWith('/api/ai/search'))
     .map(([, init]) => JSON.parse((init as RequestInit).body as string));

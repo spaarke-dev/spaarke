@@ -50,13 +50,13 @@ const createMockResponse = (
 
 // A promise the test settles by hand, to hold one request in flight while something else happens.
 function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
+  let settle!: (value: T) => void;
+  let fail!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolve, reject) => {
+    settle = resolve;
+    fail = reject;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve: settle, reject: fail };
 }
 
 // Default empty filters
@@ -464,6 +464,53 @@ describe('useSemanticSearch paging (#3439)', () => {
     expect(sentOptions(2)).toEqual(expect.objectContaining({ offset: 0, cursor: 'cursor-1' }));
     expect(result.current.loadMoreError).toBeNull();
     expect(result.current.results).toHaveLength(13);
+  });
+
+  it('a new search or reset clears a load-more failure', async () => {
+    mockSearch.mockResolvedValueOnce(createMockResponse(10, 10, 0, { nextOffset: 10 }));
+    mockSearch.mockRejectedValueOnce({ message: 'Unavailable', code: 'HTTP_503', retryable: true });
+    mockSearch.mockResolvedValueOnce(createMockResponse(10, 10, 0, { nextOffset: 10 }));
+    mockSearch.mockRejectedValueOnce({ message: 'Unavailable', code: 'HTTP_503', retryable: true });
+    const { result } = renderHook(() => useSemanticSearch(mockApiService, 'matter', 'matter-1'));
+
+    await doSearch(result);
+    await doLoadMore(result);
+    expect(result.current.loadMoreError).not.toBeNull();
+    await doSearch(result);
+    expect(result.current.loadMoreError).toBeNull();
+
+    await doLoadMore(result);
+    expect(result.current.loadMoreError).not.toBeNull();
+    act(() => result.current.reset());
+    expect(result.current.loadMoreError).toBeNull();
+  });
+
+  it('a load-more from a render before a new search started asks for nothing (no old page start on the new search)', async () => {
+    mockSearch.mockResolvedValueOnce(createMockResponse(10, 10, 0, { nextOffset: 40 }));
+    const fresh = deferred<SearchResponse>();
+    mockSearch.mockReturnValueOnce(fresh.promise);
+    const { result } = renderHook(() => useSemanticSearch(mockApiService, 'matter', 'matter-1'));
+
+    await doSearch(result);
+    // The sentinel's callback as it was before the new search, still holding that render's state.
+    const loadMoreFromOldRender = result.current.loadMore;
+    let searching: Promise<void> = Promise.resolve();
+    act(() => {
+      searching = result.current.search('another query', emptyFilters);
+    });
+    await act(async () => {
+      await loadMoreFromOldRender();
+    });
+
+    expect(mockSearch).toHaveBeenCalledTimes(2);
+    expect(mockSearch.mock.calls[1][0].query).toBe('another query');
+    expect(sentOptions(1).offset).toBe(0);
+
+    await act(async () => {
+      fresh.resolve(createMockResponse(2, 2, 100, { nextOffset: null }));
+      await searching;
+    });
+    expect(result.current.results.map(r => r.documentId)).toEqual(['doc-100', 'doc-101']);
   });
 
   it('a page that finishes after a new search started does not touch the new search (late success)', async () => {

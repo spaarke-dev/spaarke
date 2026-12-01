@@ -201,6 +201,16 @@ export function useSemanticSearch(
   const [nextPage, setNextPage] = useState<PageStart | null>(null);
   const hasMore = nextPage !== null;
 
+  // The rows loaded so far and where the next page starts, kept in step with the state above but written at once.
+  // loadMore reads these, not its render's copies: a loadMore from a render before search() or reset() then sees
+  // nothing more to load, instead of asking for the new search with the old search's page start.
+  const loadedRef = useRef<{ rows: SearchResult[]; next: PageStart | null }>({ rows: [], next: null });
+  const setLoaded = useCallback((rows: SearchResult[], next: PageStart | null) => {
+    loadedRef.current = { rows, next };
+    setResults(rows);
+    setNextPage(next);
+  }, []);
+
   // Derived loading states
   const isLoading = state === 'loading';
   const isLoadingMore = state === 'loadingMore';
@@ -234,9 +244,8 @@ export function useSemanticSearch(
       setLoadMoreError(null);
 
       // Clear previous results
-      setResults([]);
+      setLoaded([], null);
       setTotalCount(0);
-      setNextPage(null);
 
       try {
         // Single source of truth is the AI Search index: the wizard pipeline + "Send to Index" ribbon populate it with
@@ -255,9 +264,8 @@ export function useSemanticSearch(
         );
         if (generation !== generationRef.current) return;
 
-        setResults(response.results);
+        setLoaded(response.results, settleNextPage(response, response.results.length));
         setTotalCount(Math.max(response.results.length, response.totalCount));
-        setNextPage(settleNextPage(response, response.results.length));
         setState('success');
       } catch (err) {
         if (generation !== generationRef.current) return;
@@ -267,7 +275,7 @@ export function useSemanticSearch(
         setState('error');
       }
     },
-    [apiService, scope, scopeId, searchIndexName, settleNextPage]
+    [apiService, scope, scopeId, searchIndexName, settleNextPage, setLoaded]
   );
 
   /**
@@ -277,7 +285,8 @@ export function useSemanticSearch(
   const loadMore = useCallback(async (): Promise<void> => {
     // Don't load more if already loading or no more results
     const target = targetRef.current;
-    if (state === 'loading' || state === 'loadingMore' || nextPage === null || target === null) {
+    const pageStart = loadedRef.current.next;
+    if (state === 'loading' || state === 'loadingMore' || pageStart === null || target === null) {
       return;
     }
     if (loadMoreInFlightRef.current) return;
@@ -298,7 +307,7 @@ export function useSemanticSearch(
           filters: target.filters,
           // #3439: continue where the server said the last page stopped (its next offset, or an all-records
           // search's cursor) — not at the number of results shown.
-          options: optionsFrom(nextPage),
+          options: optionsFrom(pageStart),
         },
         // FR-PCF-02 (Wave 9 wiring) — the index the search used, so every page routes to the same index.
         target.searchIndexName ?? undefined
@@ -307,23 +316,23 @@ export function useSemanticSearch(
 
       // Append new results to existing. A text query can return one document on two pages; it is shown once, from
       // the first page it arrived on.
-      const seen = new Set(results.map(r => r.documentId));
+      const loaded = loadedRef.current.rows;
+      const seen = new Set(loaded.map(r => r.documentId));
       const fresh = response.results.filter(r => {
         if (seen.has(r.documentId)) return false;
         seen.add(r.documentId);
         return true;
       });
-      setResults([...results, ...fresh]);
+      setLoaded([...loaded, ...fresh], settleNextPage(response, fresh.length));
       // The server's total is the whole result set on a search within a record, else the count on the returned
       // page; the count shown is at least what is loaded.
-      setTotalCount(Math.max(results.length + fresh.length, response.totalCount));
-      setNextPage(settleNextPage(response, fresh.length));
+      setTotalCount(Math.max(loaded.length + fresh.length, response.totalCount));
       setState('success');
     } catch (err) {
       if (generation !== generationRef.current) return;
       // A cursor expires after a while: keep what is shown and load no more, rather than showing an error.
       if (isCursorRefused(err)) {
-        setNextPage(null);
+        setLoaded(loadedRef.current.rows, null);
         setState('success');
         return;
       }
@@ -335,7 +344,7 @@ export function useSemanticSearch(
       // A newer search() or reset() has already cleared the flag for its own requests; leave it.
       if (generation === generationRef.current) loadMoreInFlightRef.current = false;
     }
-  }, [apiService, results, state, nextPage, settleNextPage]);
+  }, [apiService, state, settleNextPage, setLoaded]);
 
   /**
    * Clear all results and reset state
@@ -345,14 +354,13 @@ export function useSemanticSearch(
     loadMoreInFlightRef.current = false;
     emptyStreakRef.current = 0;
     targetRef.current = null;
-    setResults([]);
+    setLoaded([], null);
     setTotalCount(0);
-    setNextPage(null);
     setState('idle');
     setError(null);
     setLoadMoreError(null);
     setQuery('');
-  }, []);
+  }, [setLoaded]);
 
   return {
     results,
