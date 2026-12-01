@@ -595,7 +595,7 @@ public sealed class H4bBulkAppSettingsHandlerTests
         writer.Settings!["Ebilling__Enabled"].Should().Be("true");
     }
 
-    public static TheoryData<string> CuFailures => new() { "failed", "differs", "refused", "throws" };
+    public static TheoryData<string> CuFailures => new() { "failed", "differs", "refused", "throws", "timeout" };
 
     [Theory]
     [MemberData(nameof(CuFailures))]
@@ -608,6 +608,8 @@ public sealed class H4bBulkAppSettingsHandlerTests
             "failed" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Failed("PATCH defaults returned HTTP 403")),
             "differs" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Differs("'sprk_invoice_v2' differs")),
             "refused" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Refused("host 'evil.example.com' is not the stamp's account")),
+            // An HttpClient timeout surfaces as TaskCanceledException while the caller's token is not cancelled.
+            "timeout" => FakeContentUnderstandingDeployer.Throws(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout")),
             _ => FakeContentUnderstandingDeployer.Throws(new HttpRequestException("403 from Content Understanding")),
         };
         var writer = FakeSettingsWriter.Succeeds();

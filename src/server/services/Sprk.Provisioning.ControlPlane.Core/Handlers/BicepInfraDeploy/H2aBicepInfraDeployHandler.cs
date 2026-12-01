@@ -339,9 +339,12 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         //       lose it. When the stamp already has its Content Understanding account, the operator must say which they
         //       mean. An explicit 'false' proceeds (turning eBilling off deliberately). Checked before any deploy;
         //       an ARM fault fails closed.
+        //       Model 1 only: EbillingIntakeRule refuses ebillingEnabled on a Model 2 stamp, which can never have the
+        //       account, so a Model 2 run makes no ARM lookup.
         var isRunAgainstExistingStamp = TryGetNonEmpty(parameters, ProvisionedOnParameterKey, out _)
             || TryGetNonEmpty(parameters, IntakeParameterCatalog.UpgradeOfProvisionedOn, out _);
-        if (isRunAgainstExistingStamp && !ebillingSent)
+        if (tenancyModel == Sprk.Provisioning.ControlPlane.Core.Models.TenancyModel.Model1
+            && isRunAgainstExistingStamp && !ebillingSent)
         {
             var cuAccountName = Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstandingAccount
                 .Name(envelope.CustomerId, environmentName);
@@ -365,7 +368,9 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                     $"Could not check whether the stamp has its eBilling Content Understanding account '{cuAccountName}' " +
                     $"in resource group '{stampResourceGroup}': {ex.GetType().Name}: {ex.Message}. This run does not send " +
                     $"'{EbillingEnabledParameterKey}', and deploying without knowing could remove eBilling from the stamp. " +
-                    "Nothing has been deployed. Resume once ARM is reachable.",
+                    "Nothing has been deployed. Resume once ARM is reachable and the control-plane (L2) identity can read " +
+                    $"the stamp: an HTTP 403 means it lacks Reader access on resource group '{stampResourceGroup}' " +
+                    "(a stamp's Owner grant on the subscription covers it).",
                     cancellationToken).ConfigureAwait(false);
             }
             if (stampHasEbilling)
@@ -700,7 +705,8 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             checks.Add(new(ResourceNameKind.StorageAccount, TruncateTo(
                 $"{baseName}bill".ToLowerInvariant().Replace("-", string.Empty, StringComparison.Ordinal),
                 24)));
-            checks.Add(new(ResourceNameKind.CognitiveServicesSubdomain, $"sprk-{customerId}-{environmentName}-cu"));
+            checks.Add(new(ResourceNameKind.CognitiveServicesSubdomain,
+                Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstandingAccount.Name(customerId, environmentName)));
         }
         return checks;
     }

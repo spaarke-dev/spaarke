@@ -1056,7 +1056,28 @@ public sealed class H2aBicepInfraDeployHandlerTests
         failure.Class.Should().Be(FailureClass.Resumable);
         failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.EbillingUpgradeCheckFailed);
         failure.Diagnostic.Should().Contain("ARM unreachable");
+        failure.Diagnostic.Should().Contain("Reader").And.Contain("403").And.Contain("rg-spaarke-acme-prod",
+            "a 403 is the other cause besides an unreachable ARM, and the operator needs the group to fix");
         runner.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Ebilling_FlagAbsentOnAModel2RunAgainstAStamp_MakesNoArmLookup()
+    {
+        // A Model 2 stamp can never have the Content Understanding account (ebillingEnabled=true is refused for it).
+        var run = BuildRun(tenancyModel: "Model2", includeProvisionedOn: true);
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistingNames.Add(StampCuAccount);
+        nameProbe.ExistsFault = new InvalidOperationException("must not be reached");
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-m2"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        runner.CallCount.Should().Be(1);
+        nameProbe.ExistsCalls.Should().BeEmpty();
     }
 
     [Theory]

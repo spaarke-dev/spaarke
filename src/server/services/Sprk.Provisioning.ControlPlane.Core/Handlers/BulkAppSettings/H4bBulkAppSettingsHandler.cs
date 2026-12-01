@@ -700,8 +700,9 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
             outcome = await _contentUnderstanding.SetUpAsync(
                 cuEndpoint, ContentUnderstandingAccount.Name(envelope.CustomerId, environmentName), cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // An HttpClient timeout surfaces as TaskCanceledException without caller cancellation: still a Resumable fault.
             _logger.LogError(ex,
                 "H4b Content Understanding setup fault: runId={RunId} customerId={CustomerId}",
                 envelope.RunId, envelope.CustomerId);
