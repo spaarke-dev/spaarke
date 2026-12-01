@@ -6,7 +6,7 @@
 - None. 050 done (guards + baseline; rule 4 narrowed to embedded wizards; thin-scrollbar cap 33 with burn-down #3455 / DI-005).
 - Waiting on the owner's go: 045 deploy; spikes 003/004 (unblock 040/041, 051, 060-065). 051 also needs the "Enforced by" rows citing the 050 rule ids.
 - intake-pipeline-r1 task 018 modal review sent (decisions.md 2026-11-30): RecordDecisions goes on task 061's inventory; the PR merging second deletes the DecisionItemWizard line from `scripts/quality/theme-guards.baseline.txt`.
-- Hide-until-hover scrollbar branch `claude/auto-hide-scrollbar` (decisions.md 2026-11-30): the PR merging second deletes the ThreadList `thin-scrollbar` baseline line.
+- Hide-until-hover scrollbar PR #3461 (branch `claude/auto-hide-scrollbar`, decisions.md 2026-11-30): the PR merging second deletes the ThreadList `thin-scrollbar` baseline line.
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
