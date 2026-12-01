@@ -386,6 +386,18 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.AiContent.associations.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
 
+    <!-- eBilling (#1915 / ebilling-r1 DEF-001): the invoice analyzers H12a creates on an eBilling stamp's Content
+         Understanding account (RestApiContentUnderstandingAnalyzerDeployer). Linked from infrastructure/, never copied.
+         The set Deploy-Analyzers.ps1 deploys by default: v2 (GA) and v2p (preview, the BFF's primary); not legacy v1. -->
+    <EmbeddedResource Include="..\..\..\..\infrastructure\content-understanding\sprk-invoice-v2.json"
+                       Link="Handlers\AiSeedChain\ContentUnderstanding\sprk-invoice-v2.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstanding.sprk-invoice-v2.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\infrastructure\content-understanding\sprk-invoice-v2p.json"
+                       Link="Handlers\AiSeedChain\ContentUnderstanding\sprk-invoice-v2p.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstanding.sprk-invoice-v2p.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- Task 151 (Wave G-5 Batch G-5A, parallel with task 150) — H12b
          DataGrid + workspace-layout DV-REST ports. Same single-source-of-
          truth embedding pattern as the task 124/126/150 entries above: the

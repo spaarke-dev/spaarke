@@ -483,14 +483,123 @@ public sealed class H12aAiSeedChainHandlerTests
             .Should().NotBe(H12aAiSeedChainHandler.BuildIdempotencyKey(CustomerId, ManifestHash, "b"));
     }
 
+    // ---------- eBilling (#1915): the Content Understanding setup ----------
+
+    private const string CuEndpoint = "https://sprk-acme-prod-cu.services.ai.azure.com/";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task Ebilling_NotDeployed_SkipsTheContentUnderstandingSetup(bool? deployed)
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = deployed;
+        var repo = new FakeRepository(run, etag: "etag-cu-off");
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("must not run"));
+        var handler = BuildHandler(repo, FakeSeedManifestReader.CleanWithHash(ManifestHash), FakeSeedManifestRunner.Success("ok"), contentUnderstanding: cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        cu.CallCount.Should().Be(0);
+        repo.LastWrittenRun!.ErrorDetail.Should().NotContain("must not run");
+    }
+
+    [Fact]
+    public async Task Ebilling_Deployed_SetsUpContentUnderstandingFirst_AndRecordsItsSummary()
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = true;
+        run.InterStepState.ContentUnderstandingEndpoint = CuEndpoint;
+        var repo = new FakeRepository(run, etag: "etag-cu-on");
+        var calls = new List<string>();
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("Content Understanding x: defaults set"), calls);
+        var handler = BuildHandler(repo, FakeSeedManifestReader.CleanWithHash(ManifestHash), FakeSeedManifestRunner.Success("manifest OK", calls),
+            FakeAiContentSeeder.Succeeds("AI content OK", calls), cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        cu.LastEndpoint.Should().Be(CuEndpoint);
+        calls.Should().Equal("cu", "content", "manifest");
+        repo.LastWrittenRun!.ErrorDetail.Should().Contain("Content Understanding x: defaults set");
+    }
+
+    [Fact]
+    public async Task Ebilling_DeployedWithoutAnEndpoint_FailsResumable_BeforeAnyWrite()
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = true;
+        var repo = new FakeRepository(run, etag: "etag-cu-noep");
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("must not run"));
+        var content = FakeAiContentSeeder.Succeeds();
+        var handler = BuildHandler(repo, FakeSeedManifestReader.CleanWithHash(ManifestHash), FakeSeedManifestRunner.Success("ok"), content, cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(AiSeedChainRejectionCodes.ContentUnderstandingEndpointMissing);
+        cu.CallCount.Should().Be(0);
+        content.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Ebilling_AnalyzerDiffers_FailsResumable_AndNothingElseRuns()
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = true;
+        run.InterStepState.ContentUnderstandingEndpoint = CuEndpoint;
+        var repo = new FakeRepository(run, etag: "etag-cu-diff");
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Differs("'sprk_invoice_v2' differs"));
+        var content = FakeAiContentSeeder.Succeeds();
+        var runner = FakeSeedManifestRunner.Success("must not run");
+        var handler = BuildHandler(repo, FakeSeedManifestReader.CleanWithHash(ManifestHash), runner, content, cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(AiSeedChainRejectionCodes.ContentUnderstandingAnalyzerDiffers);
+        failure.Diagnostic.Should().Contain("sprk_invoice_v2");
+        content.CallCount.Should().Be(0);
+        runner.CallCount.Should().Be(0);
+        repo.LastWrittenRun!.CompletedPhases.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ebilling_SetupFails_FailsResumable(bool throws)
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = true;
+        run.InterStepState.ContentUnderstandingEndpoint = CuEndpoint;
+        var repo = new FakeRepository(run, etag: "etag-cu-fail");
+        var cu = throws
+            ? FakeContentUnderstandingDeployer.Throws(new HttpRequestException("403 from Content Understanding"))
+            : FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Failed("PATCH defaults returned HTTP 403"));
+        var handler = BuildHandler(repo, FakeSeedManifestReader.CleanWithHash(ManifestHash), FakeSeedManifestRunner.Success("ok"), contentUnderstanding: cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(AiSeedChainRejectionCodes.ContentUnderstandingSetupFailed);
+        failure.Diagnostic.Should().Contain("403");
+    }
+
     // ---------- helpers ----------
 
     private static H12aAiSeedChainHandler BuildHandler(
         FakeRepository repo,
         FakeSeedManifestReader reader,
         FakeSeedManifestRunner runner,
-        FakeAiContentSeeder? content = null)
-        => new(repo, reader, runner, content ?? FakeAiContentSeeder.Succeeds(), NullLogger<H12aAiSeedChainHandler>.Instance);
+        FakeAiContentSeeder? content = null,
+        FakeContentUnderstandingDeployer? contentUnderstanding = null)
+        => new(repo, reader, runner, content ?? FakeAiContentSeeder.Succeeds(),
+            contentUnderstanding ?? FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("cu OK")),
+            NullLogger<H12aAiSeedChainHandler>.Instance);
 
     private static HandlerEnvelope BuildEnvelope() => new()
     {
@@ -658,6 +767,38 @@ public sealed class H12aAiSeedChainHandlerTests
             CallCount++;
             LastRequest = request;
             _calls?.Add("content");
+            if (_throw is not null) throw _throw;
+            return Task.FromResult(_outcome!);
+        }
+    }
+
+    /// <summary>Content Understanding deployer fake (eBilling): canned outcome or exception, optional shared call log.</summary>
+    private sealed class FakeContentUnderstandingDeployer : IContentUnderstandingAnalyzerDeployer
+    {
+        private readonly ContentUnderstandingSetupOutcome? _outcome;
+        private readonly Exception? _throw;
+        private readonly List<string>? _calls;
+
+        private FakeContentUnderstandingDeployer(ContentUnderstandingSetupOutcome? outcome, Exception? ex, List<string>? calls)
+        {
+            _outcome = outcome;
+            _throw = ex;
+            _calls = calls;
+        }
+
+        public int CallCount { get; private set; }
+        public string? LastEndpoint { get; private set; }
+
+        public static FakeContentUnderstandingDeployer Returns(ContentUnderstandingSetupOutcome outcome, List<string>? calls = null)
+            => new(outcome, null, calls);
+
+        public static FakeContentUnderstandingDeployer Throws(Exception ex) => new(null, ex, null);
+
+        public Task<ContentUnderstandingSetupOutcome> SetUpAsync(string endpoint, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            LastEndpoint = endpoint;
+            _calls?.Add("cu");
             if (_throw is not null) throw _throw;
             return Task.FromResult(_outcome!);
         }

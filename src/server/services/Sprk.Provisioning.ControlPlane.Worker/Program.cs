@@ -599,6 +599,10 @@ builder.Services.AddHttpClient<ISeedManifestRunner, DataverseWebApiSeedWriter>()
 // L56 / W2: the AI content set (fixed primary keys, create-if-missing), run by H12a before the manifest writer.
 builder.Services.AddHttpClient<IAiContentSeeder, DataverseWebApiAiContentSeeder>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
+// eBilling (#1915): the Content Understanding defaults + invoice analyzers on an eBilling stamp, as the L2 identity (the
+// shared UAMI-pinned TokenCredential, which holds Content Understanding Contributor on the account). Retries its own
+// 429/503 like Deploy-Analyzers.ps1, so no TransientHttpRetryHandler.
+builder.Services.AddHttpClient<IContentUnderstandingAnalyzerDeployer, RestApiContentUnderstandingAnalyzerDeployer>();
 builder.Services.AddScoped<H12aAiSeedChainHandler>();
 
 // Task 071: H12b app-config seed handler + four IAppConfigSeeder registrations.
