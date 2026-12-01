@@ -77,6 +77,11 @@ export default defineConfig({
         find: /^@fluentui\/react-components$/,
         replacement: path.resolve(__dirname, 'node_modules/@fluentui/react-components'),
       },
+      // SprkModal (shared source) imports react-tabster; mapping it keeps the ONE copy react-components already uses.
+      {
+        find: /^@fluentui\/react-tabster$/,
+        replacement: path.resolve(__dirname, 'node_modules/@fluentui/react-tabster'),
+      },
     ],
     // One React for the widget and the shared source (react-versioning constraint).
     dedupe: ['react', 'react-dom'],

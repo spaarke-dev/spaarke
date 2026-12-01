@@ -86,6 +86,7 @@ export function parseRecordSummary(raw: string | null | undefined): IParsedRecor
           generatedAt: isoOrNull(parsed.generatedAt),
         };
       }
+      // eslint-disable-next-line no-restricted-syntax -- malformed JSON is a legacy plain-text summary, shown as text below
     } catch {
       // Malformed JSON: fall through and show it as the plain text it is.
     }
