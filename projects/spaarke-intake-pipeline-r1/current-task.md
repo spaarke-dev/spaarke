@@ -6,7 +6,7 @@
 ## Quick Recovery
 | Field | Value |
 |---|---|
-| **Active** | Wave P1-E done (2026-12-01). Next: 015b via task-execute (opus/high), in its own worktree cut manually from the project branch tip (never Agent `isolation: worktree`). |
+| **Active** | Task 015b, FULL, opus/high. Parts 1 (engine), 2 (facade), 4 (approval item) merged into `agent/015b-refused-repair` (worktree `C:\code_files\spaarke-wt-agent-015b-repair`). Part 3 was split again: 3a step model (`agent/015b-stepmodel`, sonnet) and 3b fixtures (`agent/015b-fixtures`, python) RUNNING in parallel in their own worktrees; 3c harness + seam tests (opus) follows, design in `notes/015b-3c-design.md` on the 015b branch. NEXT: merge 3a + 3b into the 015b branch → launch 3c → one adversarial review (opus) → fixes → merge to project branch, build, tests, ArchTests, publish size → ✅; tell acclerator-r1 and ontology-r1. |
 | **015 (015a)** | ✅ merged `9795b6cc60` + follow-up merge (re-check F3/K fixes `e52c516830`). Publish size +0.01 MB (41.96 → 41.97, 194 files). Filed #3498 (analysis routes refuse a service-request analysis; fix must keep it hidden from the requester until return; with uac-r2). Schema script `scripts/Add-IntakeSourceStandardColumns.ps1` NOT run: every NDA Persist fails until it is (owner OK needed). Agent worktree removed. |
 | **024** | ✅ merged `296ee787ec` (pushed). AccessTableReaderScanTests lists sprk_processingjob as not access (runs read per request after the caller-scoped request check, both routes; uac-r2 accepts on that condition and verifies in the diff). PR must: send uac-r2 the access diff vs merge base, state the route depends on #2393 off dev (403 fail closed), and answer how the internal route is guarded (IntakeRunStatusAuthorizationFilter, caller OBO Read on the request). Worktree removed.
 | **020** | ✅ merged `0f5fe458a7`, completion `c4808a1fa0`. Worktree removed.
@@ -24,7 +24,7 @@
 3. Copilot-door default for send-email-updates (now OFF).
 4. Read-only dev check that the claimer column is unsecured (025 guard).
 5. PR of 019+025+018+020+024+015 with master merged in, on the owner's go.
-7. 015b: should edits refused by the facade's exact-match pre-check get the same one AI rewrite as engine refusals (the facade does not return their content today)?
+7. Seed the new `agreement-edit-replan` Action row and Binding on dev (`Ensure-ActionRow.ps1` + Binding seed) before the BFF with 015b reaches dev; otherwise the catalog health check reports Degraded.
 6. Older: staging retention on stamps (7-day soft delete); 006 live threaded-reply test send.
 
 ## Decisions this session (2026-12-01, all in notes/decisions.md)
