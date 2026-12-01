@@ -707,6 +707,122 @@ public sealed class DailyBriefingCollectorTests
         eventCalls.Should().OnlyContain(c => c.Query.Contains("sprk_description") && !c.Query.Contains("sprk_eventdescription"));
     }
 
+    [Fact]
+    public async Task CollectHighPriorityAsync_ProjectQuery_ReadsTheProjectDescription()
+    {
+        // The projects spec selected "sprk_description", which does not exist on sprk_project (the column is
+        // "sprk_projectdescription"). Dataverse rejected every flagged-projects read, so projects were always FAILED,
+        // which the briefing showed as "Monitored records could not be loaded", and no flagged project ever appeared.
+        var query = new FakeCallerQuery();
+        query.Add("sprk_projects", FlaggedRow("sprk_projectid", "sprk_projectname", ProjectId1, "Flagged project",
+            ("sprk_projectdescription", "What the project is about")), ProjectId1);
+
+        var result = await Sut(query, PeopleResolver(new Dictionary<string, Guid[]> { ["sprk_project"] = new[] { ProjectId1 } }))
+            .CollectHighPriorityAsync(SystemUserId, CancellationToken.None);
+
+        result.Items.Should().ContainSingle(i => i.EntityId == ProjectId1.ToString())
+            .Which.Description.Should().Be("What the project is about");
+    }
+
+    /// <summary>
+    /// Every column the collector names in a <c>$select</c> or <c>$filter</c> on a Spaarke table must exist on that table
+    /// in the solution source (<c>src/dataverse/solutions/SpaarkeMaster/Entities/{table}/Entity.xml</c>). An unknown column
+    /// makes Dataverse reject the whole read, and the fake query above accepts any column, so without this check the
+    /// mistake only shows on a live environment (sprk_eventdescription in #1032, sprk_description on projects here).
+    /// </summary>
+    [Fact]
+    public async Task EveryColumnTheCollectorQueries_ExistsOnItsTableInTheSolutionSource()
+    {
+        var everyEntity = new[]
+        {
+            "sprk_matter", "sprk_project", "sprk_invoice", "sprk_document", "sprk_workassignment", "sprk_event", "sprk_todo",
+        };
+        var sets = everyEntity.ToDictionary(e => e, _ => new[] { Guid.NewGuid() });
+        var query = new FakeCallerQuery();
+        var sut = Sut(query, PeopleResolver(sets));
+
+        await sut.CollectHighPriorityAsync(SystemUserId, CancellationToken.None);
+        await sut.CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+
+        var spaarkeCalls = query.Calls.Where(c => c.EntitySet.StartsWith("sprk_", StringComparison.Ordinal)).ToList();
+        spaarkeCalls.Select(c => c.EntitySet).Distinct().Should().Contain(everyEntity.Select(e => e + "s"),
+            "the check must see the flagged-records read of every table, or it proves nothing about the ones it missed");
+
+        var problems = new List<string>();
+        foreach (var call in spaarkeCalls)
+        {
+            var table = call.EntitySet[..^1];
+            var known = SolutionColumns(table);
+            foreach (var column in QueriedColumns(call.Query).Where(c => !known.Contains(c)))
+            {
+                problems.Add($"{call.EntitySet}: {column}");
+            }
+        }
+
+        problems.Distinct().Should().BeEmpty("every queried column must exist on its table in the SpaarkeMaster solution source");
+    }
+
+    /// <summary>Column names in <c>$select</c> plus every property compared in <c>$filter</c>; a lookup's
+    /// <c>_x_value</c> form is reported as its attribute <c>x</c>.</summary>
+    private static IEnumerable<string> QueriedColumns(string odata)
+    {
+        var parts = odata.Split('&').Select(p => p.Split('=', 2)).Where(p => p.Length == 2)
+            .ToDictionary(p => p[0], p => p[1], StringComparer.Ordinal);
+
+        var columns = new List<string>();
+        if (parts.TryGetValue("$select", out var select))
+        {
+            columns.AddRange(select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+        if (parts.TryGetValue("$filter", out var filter))
+        {
+            columns.AddRange(System.Text.RegularExpressions.Regex
+                .Matches(filter, @"([A-Za-z_][A-Za-z0-9_]*)\s+(?:eq|ne|gt|ge|lt|le)\s")
+                .Select(m => m.Groups[1].Value));
+        }
+        if (parts.TryGetValue("$orderby", out var orderBy))
+        {
+            columns.AddRange(orderBy.Split(',').Select(o => o.Trim().Split(' ')[0]).Where(o => o.Length > 0));
+        }
+
+        return columns.Select(c => c.StartsWith('_') && c.EndsWith("_value", StringComparison.Ordinal) ? c[1..^"_value".Length] : c)
+            .Select(c => c.ToLowerInvariant())
+            .Distinct();
+    }
+
+    private static HashSet<string> SolutionColumns(string table)
+    {
+        var entities = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities");
+        var folder = Directory.GetDirectories(entities)
+            .SingleOrDefault(d => string.Equals(Path.GetFileName(d), table, StringComparison.OrdinalIgnoreCase));
+        folder.Should().NotBeNull($"{table} must have a folder in the SpaarkeMaster solution source");
+
+        return System.Xml.Linq.XDocument.Load(Path.Combine(folder!, "Entity.xml"))
+            .Descendants("attribute")
+            .Select(a => (string?)a.Element("LogicalName"))
+            .Where(n => !string.IsNullOrEmpty(n))
+            .Select(n => n!.ToLowerInvariant())
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            // `.git` is a FILE in a git worktree.
+            var git = Path.Combine(dir, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+            {
+                return dir;
+            }
+
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root (.git) not found above " + AppContext.BaseDirectory);
+    }
+
     private static int CountOf(string haystack, string needle)
     {
         var count = 0;
