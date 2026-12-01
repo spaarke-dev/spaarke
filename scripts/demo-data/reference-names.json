@@ -1,5 +1,5 @@
 {
-  "$comment": "The reference values demo-records.json depends on that NO seed file carries: the record types and the choice labels (SpaarkeMaster metadata as read from spaarkedev1 on 2026-11-25; English / 1033 labels). The taxonomy names and event types are NOT copied here any more: Get-DemoSeedReference (scripts/demo-data/DemoDataLib.ps1) reads them from the seed files themselves - the D4 'legal-standard' pack (scripts/seed-data/reference/packs/legal-standard/<table>.json, name column per file) and scripts/seed-data/reference/sprk_eventtype_ref.json - so they cannot drift. The loader validates the dataset against them and resolves the same names on the TARGET stamp, listing every missing value before it writes anything. Update this file in the same PR as any dataset change that needs a new choice label.",
+  "$comment": "The reference values demo-records.json depends on that NO seed file carries: the record types and the choice labels (SpaarkeMaster metadata as read from spaarkedev1 on 2026-11-25, the two sprk_budget choices from spaarke-acme on 2026-11-30; English / 1033 labels). The taxonomy names and event types are NOT copied here any more: Get-DemoSeedReference (scripts/demo-data/DemoDataLib.ps1) reads them from the seed files themselves - the D4 'legal-standard' pack (scripts/seed-data/reference/packs/legal-standard/<table>.json, name column per file) and scripts/seed-data/reference/sprk_eventtype_ref.json - so they cannot drift. The loader validates the dataset against them and resolves the same names on the TARGET stamp, listing every missing value before it writes anything. Update this file in the same PR as any dataset change that needs a new choice label.",
   "snapshotDate": "2026-11-25",
   "recordTypes": ["sprk_matter", "sprk_project"],
   "options": {
@@ -24,6 +24,8 @@
       "Non-Disclosure Agreement",
       "Other"
     ],
+    "sprk_budget.sprk_budgetstatus": ["Draft", "Pending", "Open", "Completed", "Closed", "On Hold", "Cancelled", "Archived"],
+    "sprk_budget.sprk_budgetperiod": ["Annual", "Quarter 1", "Quarter 2", "Quarter 3", "Quarter 4"],
     "sprk_document.sprk_documentstatus": [
       "Draft",
       "Working",

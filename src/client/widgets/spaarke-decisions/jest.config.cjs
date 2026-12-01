@@ -24,6 +24,7 @@ module.exports = {
     '^@spaarke/ui-components/(.*)$': '<rootDir>/../../shared/Spaarke.UI.Components/src/$1',
     '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
     '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons',
+    '^@fluentui/react-tabster$': '<rootDir>/node_modules/@fluentui/react-tabster',
     // One lexical for every package that imports it (see `modulePaths`).
     '^lexical$': '<rootDir>/node_modules/lexical',
     '^react$': '<rootDir>/node_modules/react',

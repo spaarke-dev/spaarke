@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
@@ -113,6 +114,7 @@ public static class SemanticSearchEndpoints
         ISemanticSearchService searchService,
         AuthorizationService authorizationService,
         Sprk.Bff.Api.Services.Ai.PublicContracts.IRetrievalAccessTrim accessTrim,
+        IDataProtectionProvider dataProtection,
         HttpContext httpContext,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -143,6 +145,13 @@ public static class SemanticSearchEndpoints
             return filtersValidation;
         }
 
+        // Validate page options (GitHub #3440)
+        var optionsValidation = ValidateOptions(request);
+        if (optionsValidation != null)
+        {
+            return optionsValidation;
+        }
+
         // The filter's decision. Absent = the filter did not run: refuse rather than serve unfiltered.
         if (httpContext.Items[SemanticSearchAuthorization.HttpContextItemsKey]
             is not SemanticSearchAuthorization authorization)
@@ -157,6 +166,29 @@ public static class SemanticSearchEndpoints
                 detail: "Authorization context not available.");
         }
 
+        // GitHub #3422: a cross-record page is continued only by the cursor the previous page returned; the caller does
+        // not choose where in the index it starts. Other scopes page by offset and take no cursor.
+        var now = (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        IDataProtector? cursorProtector = null;
+        var pageRequest = request;
+        if (authorization.RequiresPerRowParentAuthorization)
+        {
+            cursorProtector = dataProtection.CreateProtector(SemanticSearchCursor.Purpose);
+            if (SemanticSearchCursor.StartOf(cursorProtector, request, tenantId, ExtractCallerObjectId(httpContext), now) is not { } start)
+            {
+                return request.Options?.Cursor is null ? CrossRecordOffsetRefused() : InvalidCursor();
+            }
+
+            pageRequest = request with
+            {
+                Options = (request.Options ?? new SearchOptions()) with { Offset = start, Cursor = null },
+            };
+        }
+        else if (request.Options?.Cursor is not null)
+        {
+            return InvalidCursor();
+        }
+
         try
         {
             logger.LogDebug(
@@ -168,7 +200,7 @@ public static class SemanticSearchEndpoints
             // scope=all draws a deeper candidate pool so that row-level authorization can still fill a
             // page when the caller's readable records rank below the page boundary. Every other scope
             // was already constrained by the filter and is fetched exactly as asked.
-            var searchRequest = NarrowToAuthorized(request, authorization);
+            var searchRequest = NarrowToAuthorized(pageRequest, authorization);
             if (authorization.RequiresPerRowParentAuthorization)
             {
                 searchRequest = WithCrossRecordCandidatePool(searchRequest, callerLimit);
@@ -197,7 +229,7 @@ public static class SemanticSearchEndpoints
                 }
 
                 response = await AuthorizeRowsByParentAsync(
-                    response, callerLimit, callerObjectId, callerToken,
+                    response, callerLimit, searchRequest.Options?.Offset ?? 0, callerObjectId, callerToken,
                     authorizationService, logger, cancellationToken);
             }
             else
@@ -211,6 +243,22 @@ public static class SemanticSearchEndpoints
             // page). Fail closed: a failed check returns no rows.
             response = await TrimToReadableDocumentsAsync(
                 response, accessTrim, ExtractCallerObjectId(httpContext), logger, cancellationToken);
+
+            if (cursorProtector is not null)
+            {
+                // GitHub #3422: where the next cross-record page starts is returned only as an opaque cursor.
+                var callerObjectId = ExtractCallerObjectId(httpContext);
+                response = response with
+                {
+                    Metadata = response.Metadata with
+                    {
+                        NextCursor = response.Metadata.NextOffset is { } next && !string.IsNullOrEmpty(callerObjectId)
+                            ? SemanticSearchCursor.Issue(cursorProtector, request, tenantId, callerObjectId, next, now)
+                            : null,
+                        NextOffset = null,
+                    }
+                };
+            }
 
             logger.LogInformation(
                 "Semantic search completed for tenant {TenantId}: {ReturnedResults}/{TotalResults} results in {DurationMs}ms",
@@ -227,6 +275,12 @@ public static class SemanticSearchEndpoints
             // `INDEX_NOT_ALLOWED` (statusCode 400) into a 500 response — breaking
             // NFR-08 (rejected index name MUST surface as ProblemDetails 400).
             throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away (the Console aborts a superseded search): not a server error (GitHub #3488).
+            logger.LogInformation("Semantic search for tenant {TenantId} was cancelled by the caller", tenantId);
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         catch (Exception ex)
         {
@@ -272,6 +326,9 @@ public static class SemanticSearchEndpoints
             {
                 TotalResults = Math.Max(0, response.Metadata.TotalResults - removed),
                 ReturnedResults = trim.Rows.Count,
+                // GitHub #3422: when the check could not run, no next page is offered, so a client never pages past
+                // rows it was not shown.
+                NextOffset = trim.Withheld ? null : response.Metadata.NextOffset,
             }
         };
     }
@@ -379,6 +436,12 @@ public static class SemanticSearchEndpoints
             // global `UseExceptionHandler` middleware renders the canonical
             // ProblemDetails JSON per ADR-019 (e.g., 400 INDEX_NOT_ALLOWED).
             throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away: not a server error (GitHub #3488).
+            logger.LogInformation("Semantic search count for tenant {TenantId} was cancelled by the caller", tenantId);
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         catch (Exception ex)
         {
@@ -514,9 +577,9 @@ public static class SemanticSearchEndpoints
     /// work with. See <see cref="CrossRecordOverFetchFactor"/> for why this is necessary and bounded.
     /// </summary>
     /// <remarks>
-    /// The DTO's <c>[Range(1, 50)]</c> on <see cref="SearchOptions.Limit"/> has already been enforced
-    /// against the CALLER's value by model validation; this is a server-computed internal value that
-    /// deliberately exceeds it, and it is never echoed back to the caller.
+    /// The CALLER's <see cref="SearchOptions.Limit"/> has already been checked against 1..<see cref="SearchOptions.MaxLimit"/>
+    /// by <see cref="ValidateOptions"/>; this is a server-computed internal value that deliberately exceeds it, and it
+    /// is never echoed back to the caller.
     /// </remarks>
     private static SemanticSearchRequest WithCrossRecordCandidatePool(
         SemanticSearchRequest request, int callerLimit)
@@ -566,6 +629,7 @@ public static class SemanticSearchEndpoints
     private static async Task<SemanticSearchResponse> AuthorizeRowsByParentAsync(
         SemanticSearchResponse response,
         int callerLimit,
+        int requestOffset,
         string callerObjectId,
         string callerToken,
         AuthorizationService authorizationService,
@@ -580,10 +644,25 @@ public static class SemanticSearchEndpoints
         var unresolvableParents = 0;
         var budgetExhausted = false;
 
-        foreach (var row in response.Results)
+        // GitHub #3422: rows are checked in INDEX order, so "where this page stopped" is a position in the index and the
+        // next page can start exactly there. Score order can disagree with index order (the semantic ranker reranks only
+        // the top rows, and scores are normalised and clamped), and walking it could leave earlier rows unchecked behind
+        // a next offset that never moves forward. The page is still shown best score first (below). Rows with no recorded
+        // position keep the order they came in.
+        var inIndexOrder = response.Results
+            .OrderBy(r => r.IndexPosition ?? int.MaxValue)
+            .ToList();
+
+        // The first row (in index order) this page did not get to, if it stopped early. The next page starts there.
+        int? firstUnexamined = null;
+
+        for (var i = 0; i < inIndexOrder.Count; i++)
         {
+            var row = inIndexOrder[i];
+
             if (permitted.Count >= callerLimit)
             {
+                firstUnexamined = i;
                 break;
             }
 
@@ -603,9 +682,10 @@ public static class SemanticSearchEndpoints
             {
                 if (checksSpent >= MaxParentAuthorizationChecks)
                 {
-                    // Stop spending. Everything not yet evaluated stays unserved.
+                    // Stop spending. Everything not yet evaluated stays unserved on this page.
                     budgetExhausted = true;
                     examined--;
+                    firstUnexamined = i;
                     break;
                 }
 
@@ -626,7 +706,9 @@ public static class SemanticSearchEndpoints
 
         // Pointers stripped for the same reason as every other scope: under the broker-only decision no
         // client needs driveId/speFileId, and returning them invites clients to address SPE directly.
+        // Shown best score first, as the service ranks them; equal scores keep index order (a stable sort).
         var sanitized = permitted
+            .OrderByDescending(r => r.CombinedScore)
             .Select(r => r with { DriveId = null, SpeFileId = null })
             .ToList();
 
@@ -686,9 +768,34 @@ public static class SemanticSearchEndpoints
                 // never sees. What the caller can actually reach is exactly what is returned.
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
-                Warnings = warnings.Count > 0 ? warnings : null
+                Warnings = warnings.Count > 0 ? warnings : null,
+                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset),
+                // GitHub #3422: nothing on this page because checking stopped before any result the caller can open
+                // was found. The client may stop rather than keep fetching empty pages.
+                StoppedEarly = budgetExhausted && sanitized.Count == 0,
             }
         };
+    }
+
+    /// <summary>
+    /// Where the next cross-record page starts in the index (GitHub #3422).
+    /// </summary>
+    /// <remarks>
+    /// This page was filled from a window of up to <see cref="CrossRecordOverFetchFactor"/> pages of index rows, so the
+    /// caller's <c>offset + limit</c> would land inside the window and repeat documents. If every fetched row was
+    /// examined, the next page starts after the window: the service's own next offset, which is null when the index had
+    /// no more. If the page stopped early, it starts at the first row (in index order) not examined, so no row is
+    /// skipped. A row with no recorded position stops paging rather than guessing, and a next offset that would not move
+    /// past the request's own offset is never offered, so a client following it cannot loop.
+    /// </remarks>
+    private static int? CrossRecordNextOffset(
+        SemanticSearchResponse response, IReadOnlyList<SearchResult> inIndexOrder, int? firstUnexamined, int requestOffset)
+    {
+        int? next = firstUnexamined is { } first
+            ? inIndexOrder[first].IndexPosition is { } position ? SemanticSearchService.NextOffsetWithinLimit(position) : null
+            : response.Metadata.NextOffset;
+
+        return next > requestOffset ? next : null;
     }
 
     /// <summary>
@@ -723,6 +830,27 @@ public static class SemanticSearchEndpoints
         return httpContext.User.FindFirst(TidClaim)?.Value
             ?? httpContext.User.FindFirst(AltTidClaim)?.Value;
     }
+
+    /// <summary>GitHub #3422: the cursor cannot continue this search (malformed, expired, or for another caller or search).</summary>
+    private static IResult InvalidCursor() =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Cursor",
+            Detail = "This search cannot be continued from that point. Run the search again from the first page.",
+            Status = 400,
+            Extensions = { ["code"] = SearchErrorCodes.InvalidCursor }
+        });
+
+    /// <summary>GitHub #3422: a cross-record search does not take an offset; it is continued by cursor.</summary>
+    private static IResult CrossRecordOffsetRefused() =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Offset",
+            Detail = "A cross-record search (scope=all) is continued with options.cursor set to the previous response's "
+                     + "metadata.nextCursor; options.offset must be 0.",
+            Status = 400,
+            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset, ["option"] = "offset" }
+        });
 
     /// <summary>
     /// Validate request scope.
@@ -786,7 +914,7 @@ public static class SemanticSearchEndpoints
     }
 
     /// <summary>
-    /// Validate request filters (entityTypes values).
+    /// Validate request filters: entityTypes values, the matterTypes cap and the dateRange field.
     /// </summary>
     internal static IResult? ValidateFilters(SemanticSearchRequest request)
     {
@@ -818,8 +946,67 @@ public static class SemanticSearchEndpoints
             return TooManyMatterTypesProblem();
         }
 
+        // A date range filters on a known date field only (createdAt or updatedAt); no field sent means createdAt.
+        if (request.Filters?.DateRange is { Field: not null } dateRange && !DateRangeField.IsValid(dateRange.Field))
+        {
+            return Results.Problem(new ProblemDetails
+            {
+                Title = "Invalid Date Range Field",
+                Detail = $"filters.dateRange.field must be one of: {string.Join(", ", DateRangeField.ValidFields)}.",
+                Status = 400,
+                Extensions =
+                {
+                    ["code"] = SearchErrorCodes.InvalidDateRangeField,
+                    ["validValues"] = DateRangeField.ValidFields
+                }
+            });
+        }
+
         return null; // Validation passed
     }
+
+    /// <summary>
+    /// Validate the page options against their documented ranges (GitHub #3440). The <c>[Range]</c> attributes on
+    /// <see cref="SearchOptions"/> describe these ranges, but a minimal-API endpoint does not run attribute validation,
+    /// so the endpoint checks them here: a value outside its range is refused, never searched as sent.
+    /// </summary>
+    internal static IResult? ValidateOptions(SemanticSearchRequest request)
+    {
+        if (request.Options is not { } options)
+        {
+            return null;
+        }
+
+        if (options.Limit is < 1 or > SearchOptions.MaxLimit)
+        {
+            return OptionOutOfRange("limit", SearchErrorCodes.InvalidLimit, $"between 1 and {SearchOptions.MaxLimit}");
+        }
+
+        // A cross-record search takes no offset at all; its own refusal (CrossRecordOffsetRefused) answers that request
+        // after the authorization decision, with the accurate message.
+        if (options.Offset is < 0 or > SearchOptions.MaxOffset
+            && !string.Equals(request.Scope, SearchScope.All, StringComparison.OrdinalIgnoreCase))
+        {
+            return OptionOutOfRange("offset", SearchErrorCodes.InvalidOffset, $"between 0 and {SearchOptions.MaxOffset}");
+        }
+
+        // Written so that NaN is refused too.
+        if (!(options.MinScore >= 0.0 && options.MinScore <= 1.0))
+        {
+            return OptionOutOfRange("minScore", SearchErrorCodes.InvalidMinScore, "between 0.0 and 1.0");
+        }
+
+        return null;
+    }
+
+    private static IResult OptionOutOfRange(string option, string code, string range) =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Search Option",
+            Detail = $"options.{option} must be {range}.",
+            Status = 400,
+            Extensions = { ["code"] = code, ["option"] = option }
+        });
 
     internal static IResult TooManyMatterTypesProblem() =>
         Results.Problem(new ProblemDetails

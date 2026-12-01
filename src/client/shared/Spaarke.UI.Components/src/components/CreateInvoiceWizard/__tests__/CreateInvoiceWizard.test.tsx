@@ -9,7 +9,7 @@ import * as React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { CreateInvoiceWizard, INTERNAL_PROCESSING_NOTE } from '../CreateInvoiceWizard';
+import { CreateInvoiceWizard, INTERNAL_FIRM_CHOICE_INTRO, INTERNAL_PROCESSING_NOTE } from '../CreateInvoiceWizard';
 
 // The status poll of the held screen runs on its 2 s default.
 jest.setTimeout(30000);
@@ -225,6 +225,9 @@ describe('CreateInvoiceWizard — the internal submission', () => {
     });
     const t = mount(server);
     expect(await screen.findByText(/Choose the firm this invoice is from/)).toBeInTheDocument();
+    // Owner 2026-11-30: an internal user is told the firms are the record's, never the firm portal's "Your account belongs to…".
+    expect(screen.getByText(INTERNAL_FIRM_CHOICE_INTRO)).toBeInTheDocument();
+    expect(screen.queryByText(/your account/i)).not.toBeInTheDocument();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.getByRole('radio', { name: /Alpha LLP/ })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Beta LLP/ })).toBeInTheDocument();

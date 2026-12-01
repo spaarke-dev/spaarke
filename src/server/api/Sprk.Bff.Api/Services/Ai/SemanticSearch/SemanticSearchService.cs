@@ -38,6 +38,21 @@ public sealed class SemanticSearchService : ISemanticSearchService
     private readonly IDocumentDataverseService _documentService;
     private readonly ILogger<SemanticSearchService> _logger;
 
+    // GitHub #3488: the time limit for ONE Dataverse enrichment read. The shared Dataverse client waits up to 4 minutes, and the
+    // reads run one after another, so a single hung read held the whole search (and the caller) for that long.
+    internal static readonly TimeSpan DefaultEnrichmentReadTimeout = TimeSpan.FromSeconds(5);
+
+    // GitHub #3488: the time limit for ALL enrichment reads of one search. A page holds up to 150 rows (scope=all draws a deeper
+    // pool), so a per-read limit alone still allows minutes when many reads hang. Rows left when it is spent keep their search
+    // result without the Dataverse details; the endpoint's caller-scoped document trim still decides whether each row is returned.
+    internal static readonly TimeSpan DefaultEnrichmentBudget = TimeSpan.FromSeconds(15);
+
+    private readonly TimeSpan _enrichmentReadTimeout;
+    private readonly TimeSpan _enrichmentBudget;
+
+    /// <summary>Test seam: the limits this instance applies, so a test can pin what the public constructor wires.</summary>
+    internal (TimeSpan PerRead, TimeSpan Total) EnrichmentLimits => (_enrichmentReadTimeout, _enrichmentBudget);
+
     // Semantic configuration name from the index definition
     private const string SemanticConfigurationName = "knowledge-semantic-config";
 
@@ -59,7 +74,28 @@ public sealed class SemanticSearchService : ISemanticSearchService
         IResultPostprocessor resultPostprocessor,
         IDocumentDataverseService documentService,
         ILogger<SemanticSearchService> logger)
+        : this(deploymentService, openAiClient, embeddingCache, queryPreprocessor, resultPostprocessor,
+            documentService, logger, DefaultEnrichmentReadTimeout, DefaultEnrichmentBudget)
     {
+    }
+
+    /// <summary>
+    /// Test seam: the same service with its own time limits for each Dataverse enrichment read and for all of them. Not
+    /// public, so dependency injection keeps using the public constructor.
+    /// </summary>
+    internal SemanticSearchService(
+        IKnowledgeDeploymentService deploymentService,
+        IOpenAiClient openAiClient,
+        IEmbeddingCache embeddingCache,
+        IQueryPreprocessor queryPreprocessor,
+        IResultPostprocessor resultPostprocessor,
+        IDocumentDataverseService documentService,
+        ILogger<SemanticSearchService> logger,
+        TimeSpan enrichmentReadTimeout,
+        TimeSpan enrichmentBudget)
+    {
+        _enrichmentReadTimeout = enrichmentReadTimeout;
+        _enrichmentBudget = enrichmentBudget;
         _deploymentService = deploymentService;
         _openAiClient = openAiClient;
         _embeddingCache = embeddingCache;
@@ -180,23 +216,44 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 limit,
                 offset,
                 includeHighlights,
-                matchAll);
+                hasQueryText);
 
             // Step 6: Execute search
             var searchText = !matchAll && hybridMode != HybridSearchMode.VectorOnly && !string.IsNullOrWhiteSpace(processedRequest.Query)
                 ? processedRequest.Query
                 : "*";
 
-            var response = await searchClient.SearchAsync<KnowledgeDocument>(
-                searchText, searchOptions, cancellationToken);
+            Response<SearchResults<KnowledgeDocument>> response;
+            try
+            {
+                response = await searchClient.SearchAsync<KnowledgeDocument>(
+                    searchText, searchOptions, cancellationToken);
+            }
+            catch (RequestFailedException ex) when (ex.Status == 400 && searchOptions.OrderBy.Count > 0)
+            {
+                // GitHub #3422: an index created before documentId was made sortable refuses the sort. Search without
+                // it rather than fail every search with no query text; paging such an index can then repeat or skip
+                // documents, which the warning names so the index can be rebuilt.
+                _logger.LogWarning(ex,
+                    "Index {IndexName} refused a sort by document id; searched without it. Rebuild the index with a sortable documentId field for stable paging.",
+                    searchClient.IndexName);
+                searchOptions.OrderBy.Clear();
+                response = await searchClient.SearchAsync<KnowledgeDocument>(
+                    searchText, searchOptions, cancellationToken);
+            }
             var searchResults = response.Value;
             searchStopwatch.Stop();
 
             // Step 7: Process results
-            var results = await ProcessSearchResultsAsync(
+            var (results, rowsRead) = await ProcessSearchResultsAsync(
                 searchResults,
                 includeHighlights,
+                offset,
                 cancellationToken);
+
+            // GitHub #3422: where the next page starts. The index returned every row asked for, so more may follow
+            // right after the last one read. A short read is the end of the results.
+            int? nextOffset = rowsRead > 0 && rowsRead >= limit ? NextOffsetWithinLimit(offset + rowsRead) : null;
 
             // The raw count from Azure AI Search is the number of CHUNKS matching the
             // filter (RAG-indexed docs are split into multiple chunks). After
@@ -237,6 +294,12 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 var beforeCount = results.Count;
                 results = results.Where(r => r.CombinedScore >= minScore).ToList();
                 totalResults = results.Count;
+
+                // Rows come back best score first, so once one falls below the threshold every later row does too.
+                if (results.Count < beforeCount)
+                {
+                    nextOffset = null;
+                }
                 _logger.LogDebug(
                     "Applied MinScore={MinScore} filter: {Before} → {After} results",
                     minScore, beforeCount, results.Count);
@@ -263,7 +326,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
                     EmbeddingDurationMs = embeddingStopwatch.ElapsedMilliseconds,
                     ExecutedMode = embeddingFailed ? HybridSearchMode.KeywordOnly : hybridMode,
                     AppliedFilters = appliedFilters,
-                    Warnings = warnings.Count > 0 ? warnings : null
+                    Warnings = warnings.Count > 0 ? warnings : null,
+                    NextOffset = nextOffset
                 }
             };
 
@@ -387,7 +451,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
         int limit,
         int offset,
         bool includeHighlights,
-        bool matchAll)
+        bool hasQueryText)
     {
         var searchOptions = new Azure.Search.Documents.SearchOptions
         {
@@ -396,6 +460,14 @@ public sealed class SemanticSearchService : ISemanticSearchService
             Skip = offset,
             IncludeTotalCount = true
         };
+
+        // GitHub #3422: with no query text every row scores the same, and the index does not promise to return equal
+        // scores in the same order every time. Paging needs the same order on every request, so sort by document id
+        // (one row per document on this path, #3306, so the order is total).
+        if (!hasQueryText)
+        {
+            searchOptions.OrderBy.Add("documentId asc");
+        }
 
         // Configure based on mode
         var useVector = hybridMode != HybridSearchMode.KeywordOnly && queryEmbedding.Length > 0;
@@ -426,8 +498,10 @@ public sealed class SemanticSearchService : ISemanticSearchService
             }
         }
 
-        // Enable semantic ranking for hybrid and keyword modes (not for a match-all "*": nothing for the ranker to rank)
-        if (useKeyword && !matchAll)
+        // Enable semantic ranking for hybrid and keyword modes, only when there is query text: with none (empty or "*")
+        // there is nothing for the ranker to rank, and the sort above may not be combined with semantic ranking (the
+        // index answers 400; GitHub #3422 review).
+        if (useKeyword && hasQueryText)
         {
             searchOptions.QueryType = SearchQueryType.Semantic;
             searchOptions.SemanticSearch = new SemanticSearchOptions
@@ -439,8 +513,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
         // Enable highlighting — only when a keyword query runs. A vector-only request is sent with the match-all text "*",
         // i.e. a pure vector query, and Azure AI Search rejects highlighting on those (400).
-        // A match-all has no terms to mark.
-        if (includeHighlights && useKeyword && !matchAll)
+        // A search with no query text has no terms to mark.
+        if (includeHighlights && useKeyword && hasQueryText)
         {
             searchOptions.HighlightFields.Add("content");
         }
@@ -452,17 +526,24 @@ public sealed class SemanticSearchService : ISemanticSearchService
     /// Processes search results into response format.
     /// Deduplicates by documentId, keeping only the highest-scoring chunk per document.
     /// Normalizes semantic reranker scores from 0-4 range to 0-1 range.
+    /// Also returns how many index rows were read, and records on each result the index row where its document first
+    /// appeared (<paramref name="offset"/> + row number), so a caller can say where the next page starts (GitHub #3422).
     /// </summary>
-    private async Task<IReadOnlyList<SearchResult>> ProcessSearchResultsAsync(
+    private async Task<(IReadOnlyList<SearchResult> Results, int RowsRead)> ProcessSearchResultsAsync(
         SearchResults<KnowledgeDocument> searchResults,
         bool includeHighlights,
+        int offset,
         CancellationToken cancellationToken)
     {
         // Dictionary to track best result per document (by documentId)
         var documentResults = new Dictionary<string, SearchResult>(StringComparer.OrdinalIgnoreCase);
+        var rowsRead = 0;
 
         await foreach (var result in searchResults.GetResultsAsync().WithCancellation(cancellationToken))
         {
+            var indexPosition = offset + rowsRead;
+            rowsRead++;
+
             if (result.Document == null) continue;
 
             var doc = result.Document;
@@ -487,7 +568,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 // Keep the higher scoring result
                 if (normalizedScore > existingResult.CombinedScore)
                 {
-                    documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null);
+                    documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null)
+                        with
+                    { IndexPosition = existingResult.IndexPosition };
                 }
                 // Optionally merge highlights from multiple chunks
                 else if (includeHighlights && existingResult.Highlights != null)
@@ -508,15 +591,26 @@ public sealed class SemanticSearchService : ISemanticSearchService
             else
             {
                 // First result for this document
-                documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null);
+                documentResults[documentId] = CreateSearchResult(doc, normalizedScore, includeHighlights ? GetHighlights(result) : null)
+                    with
+                { IndexPosition = indexPosition };
             }
         }
 
-        // Return results sorted by score descending
-        return documentResults.Values
+        // Return results sorted by score descending; equal scores keep the index's order.
+        var ordered = documentResults.Values
             .OrderByDescending(r => r.CombinedScore)
+            .ThenBy(r => r.IndexPosition)
             .ToList();
+
+        return (ordered, rowsRead);
     }
+
+    /// <summary>
+    /// A next-page offset, or null when it is past the largest offset a request may send (GitHub #3422).
+    /// </summary>
+    internal static int? NextOffsetWithinLimit(int nextOffset) =>
+        nextOffset <= Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchOptions.MaxOffset ? nextOffset : null;
 
     /// <summary>
     /// Creates a SearchResult from a KnowledgeDocument.
@@ -585,18 +679,35 @@ public sealed class SemanticSearchService : ISemanticSearchService
         if (results.Count == 0) return results;
 
         var enriched = new List<SearchResult>(results.Count);
+        var elapsed = Stopwatch.StartNew();
+        var rowsLeftUnread = 0;
 
         foreach (var result in results)
         {
+            // The caller gave up (GitHub #3488): stop at the first row, with no read and no warning for the rows after it.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (string.IsNullOrEmpty(result.DocumentId))
             {
                 enriched.Add(result);
                 continue;
             }
 
+            // GitHub #3488: once the budget for this search is spent, the remaining rows are not read. They keep their
+            // search result without the Dataverse details (one summary warning below).
+            var remaining = _enrichmentBudget - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                rowsLeftUnread++;
+                enriched.Add(result);
+                continue;
+            }
+
+            var readLimit = remaining < _enrichmentReadTimeout ? remaining : _enrichmentReadTimeout;
+
             try
             {
-                var doc = await _documentService.GetDocumentAsync(result.DocumentId, cancellationToken);
+                var doc = await ReadDocumentWithTimeLimitAsync(result.DocumentId, readLimit, cancellationToken);
                 if (doc != null)
                 {
                     enriched.Add(result with
@@ -625,6 +736,20 @@ public sealed class SemanticSearchService : ISemanticSearchService
                     _logger.LogDebug("Dropped search result for document {DocumentId}: it no longer exists in Dataverse", result.DocumentId);
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The caller gave up: the request ends. This is not a slow read, and it is not swallowed as one.
+                throw;
+            }
+            catch (EnrichmentReadTimedOutException)
+            {
+                // The row keeps its search result without the Dataverse details, as for any failed read. Any later per-row
+                // authorization still applies to it. Only the document id is logged.
+                _logger.LogWarning(
+                    "Dataverse metadata read for document {DocumentId} timed out after {TimeoutMs} ms; returning the result without it",
+                    result.DocumentId, (long)readLimit.TotalMilliseconds);
+                enriched.Add(result);
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to enrich result {DocumentId} with Dataverse metadata", result.DocumentId);
@@ -632,7 +757,57 @@ public sealed class SemanticSearchService : ISemanticSearchService
             }
         }
 
+        if (rowsLeftUnread > 0)
+        {
+            _logger.LogWarning(
+                "Dataverse metadata enrichment stopped after {BudgetMs} ms; {RowCount} results are returned without it",
+                (long)_enrichmentBudget.TotalMilliseconds, rowsLeftUnread);
+        }
+
         return enriched;
+    }
+
+    /// <summary>
+    /// One enrichment read with its own time limit. The token handed to the read is cancelled at the limit, and the wait is
+    /// bounded as well, because the Dataverse SDK call may never observe its token. On a timeout the read is abandoned: its
+    /// token is cancelled so it stops at its next check, and its later fault (if any) is observed. The caller's own
+    /// cancellation is kept separate: it surfaces as an <see cref="OperationCanceledException"/> on the caller's token.
+    /// </summary>
+    private async Task<DocumentEntity?> ReadDocumentWithTimeLimitAsync(
+        string documentId, TimeSpan readLimit, CancellationToken cancellationToken)
+    {
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readCts.CancelAfter(readLimit);
+
+        // Same pattern as InvoiceSubmissionService.PrecheckHoldWarningAsync.
+        var read = _documentService.GetDocumentAsync(documentId, readCts.Token);
+        try
+        {
+            return await read.WaitAsync(readLimit, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            readCts.Cancel();
+            _ = read.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw new EnrichmentReadTimedOutException();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller gave up while the read was pending: the linked token has cancelled the read; observe its fault.
+            _ = read.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The read observed the per-row limit before the wait did.
+            throw new EnrichmentReadTimedOutException();
+        }
+    }
+
+    private sealed class EnrichmentReadTimedOutException : Exception
+    {
     }
 
     /// <summary>
@@ -763,6 +938,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
             {
                 TotalResults = sortedAll.Count,
                 ReturnedResults = pageResults.Count,
+                NextOffset = offset + pageResults.Count < sortedAll.Count
+                    ? NextOffsetWithinLimit(offset + pageResults.Count)
+                    : null,
                 SearchDurationMs = queryStopwatch.ElapsedMilliseconds,
                 EmbeddingDurationMs = 0,
                 ExecutedMode = "associatedOnly",

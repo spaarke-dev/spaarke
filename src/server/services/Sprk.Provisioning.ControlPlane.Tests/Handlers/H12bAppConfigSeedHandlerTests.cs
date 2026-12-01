@@ -360,6 +360,31 @@ public sealed class H12bAppConfigSeedHandlerTests
         seeder.LastInput!.TargetDataverseUrl.Should().Be(DataverseUrl);
     }
 
+    [Fact]
+    public async Task SeederInput_CarriesInterStepStateRestrictedContentOwnerTeamId()
+    {
+        // #2300: H7c's restricted-content owner team reaches the policies seeder through the seeder input.
+        var run = BuildRun();
+        run.InterStepState.RestrictedContentOwnerTeamId = "11111111-aaaa-4aaa-8aaa-111111111111";
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().Be("11111111-aaaa-4aaa-8aaa-111111111111");
+    }
+
+    [Fact]
+    public async Task SeederInput_WithoutAnH7cTeam_CarriesNull_SoTheSeederFailsClosed()
+    {
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().BeNull();
+    }
+
     // ---------- Defensive: Run not found ----------
 
     [Fact]

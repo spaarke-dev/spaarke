@@ -109,6 +109,7 @@ Use `OAuthPluginVault` (pattern in `declarative-agent-foodbank-mcp/appPackage/`)
 - TypeSpec source (`.tsp`) compiled with `tsp compile` — pattern in `knowledge/m365-copilot/copilot-camp-path-e/RepairServiceAgent/`
 - DA app package built and packaged for upload via the M365 Agents Toolkit (formerly Teams Toolkit — renamed; see `knowledge/declarative-agents/SOURCE.md` for the rename note)
 - Instruction file: `instruction.txt`, plain markdown body, no fenced code blocks
+- Before anything goes into the dev tenant, follow `.claude/constraints/copilot-tenant.md` (rules R1–R8). Run `python scripts/quality/check-copilot-packages.py --package <built package>`, record the register row first, and leave the upload to the owner
 
 ## Resources
 

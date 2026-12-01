@@ -7,6 +7,25 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-11-30 — Copilot registration rules R1–R8 become binding (dev tenant)
+
+`copilot-platform-coordination` (Issue #3006). The owner approved the rules on 2026-11-30 for the dev tenant only, not customer tenants.
+
+- **`.claude/constraints/copilot-tenant.md`** (new; INDEX row): the eight rules and what enforces each one.
+- **Root `CLAUDE.md` §17**: one trigger row ("Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant"). +226 bytes, +1 line (22,741 → 22,967 bytes; 219 → 220 lines). That is over the 200-line budget; the owner OK'd it on 2026-11-30 ("Yes, OK it").
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-tenant-admin-browse.py` on `mcp__.*(navigate|preview_start)`. It asks the human before a browser tool opens a tenant admin portal (R6). It never denies, and it fails open.
+- **Guard** `scripts/quality/check-copilot-packages.py` (CI Tier 2, ratcheted). It checks R4 (app id in the tenant register), R1/R2 (no package connector to a Spaarke MCP URL) and R3 (naming, test markers). The controls are in `scripts/quality/tests/`.
+
+###### 2026-11-30 — The canonical scrollbar is hidden until hover (ADR-051 Amendment A1)
+
+- **`.claude/adr/ADR-051-infinite-scroll-lists.md`** + **`INDEX.md`**: A1 makes `thinScrollbarStyle` / `thinScrollbarDescendantStyle` (`@spaarke/ui-components` `theme/scrollbar.ts`) hidden until hover or focus-within, solution-wide, lists included; mirrors (Office add-ins, `SpeAdminApp`) change in the same PR; removing a scrollbar entirely needs a stated reason.
+- **`.claude/patterns/ui/thin-scrollbar.md`**: the look, keyboard and mirror rules; raw-CSS snippet updated; browser note corrected — Chromium 121+ uses the standard `scrollbar-*` properties and ignores `::-webkit-scrollbar*` once they are set. Same rule in `src/client/shared/CLAUDE.md` "Scrollable Lists" and `docs/standards/UI-SCROLLBARS.md`.
+
+###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py`**: each scan totals the memory every open session holds (its `claude.exe` and every process whose nearest session it is; a nested session counts for itself). The report shows the total and lists sessions idle 4 h or longer by the app's session title (the last `custom-title` record in the transcript's tail, else the folder) with idle time and memory. The SessionStart banner lists them too, even with nothing flagged, leaving out the session it is shown in (from the hook's `session_id` on stdin). Listing only: sessions are never flagged or stopped.
+- **`.claude/FAILURE-MODES.md`**: G-26 rule bullet for idle sessions.
+
 ###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
 
 - **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.

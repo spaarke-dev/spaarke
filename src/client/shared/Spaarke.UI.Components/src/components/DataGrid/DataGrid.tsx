@@ -82,7 +82,11 @@ import {
   type HostFilterCondition,
 } from './fetchXmlOverlay';
 import type { MembershipResolver } from '../../services/membership';
-import { CommandBar as DataGridCommandBar, type DataGridHostCommand } from './commandBar/CommandBar';
+import {
+  CommandBar as DataGridCommandBar,
+  commandBarHasItems,
+  type DataGridHostCommand,
+} from './commandBar/CommandBar';
 import type { ExportCellText } from './commandBar/csvExport';
 import { objectCellText } from './objectCellText';
 import { discoverChips, augmentFetchXmlWithChips, type ChipDescriptor, type ChipState } from './filterChips';
@@ -654,6 +658,9 @@ const useStyles = makeStyles({
 
 /** What the grid says when its configuration could not be loaded (the detail goes to the console, not the page). */
 const CONFIG_LOAD_FAILED_TEXT = 'This list could not be loaded. Try again later.';
+
+/** What the grid says when a FetchXML page of rows could not be loaded (the detail goes to the console, not the page). */
+const FETCHXML_LOAD_FAILED_TEXT = 'The rows could not be loaded. Try again.';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper — pretty-print arbitrary cell value into a string
@@ -1388,6 +1395,16 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   const resetLazyLoad = hostRowsActive ? hostRows.reset : lazy.reset;
   const effectiveTruncateWithTooltip = truncateWithTooltipProp ?? resolved?.display.truncateWithTooltip ?? false;
 
+  // D-24 (#2939): a failed FetchXML page's technical reason (a server detail, a token error, a principal id) goes to the
+  // console, once per failure; the banner says only FETCHXML_LOAD_FAILED_TEXT. A host row source's own error text is the
+  // host's to word, so it is not logged or replaced here.
+  const fetchXmlError = hostRowsActive ? null : lazy.error;
+  React.useEffect(() => {
+    if (!fetchXmlError) return;
+    // eslint-disable-next-line no-console
+    console.error(`[DataGrid] rows did not load (configId=${configId}):`, fetchXmlError);
+  }, [fetchXmlError, configId]);
+
   // Selection — preserved across pages per FR-DG-12.
   const [selectedRowIds, setSelectedRowIds] = React.useState<Set<TableRowId>>(new Set());
 
@@ -1927,14 +1944,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     entityMetadata: loadState.entityMetadata,
   };
 
-  // Task 023a: host row-source states. Always false/null on the FetchXML path.
+  // Task 023a: host row-source states (`hostRowsTruncated` is always false on the FetchXML path).
   const hostRowsError = hostRowsActive ? hostRows.error : null;
   const hostRowsTruncated = hostRowsActive && hostRows.truncated;
   const rowNounOne = rowNoun?.one || 'row';
   const rowNounOther = rowNoun?.other || 'rows';
   // An incomplete list with no rows, or a failed load, is not "no records": the notice / banner says so instead.
   // (loadState.isLoading is always false here: the configuration-loading state returned above.)
-  const isEmpty = !isLoadingRows && records.length === 0 && !hostRowsError && !hostRowsTruncated;
+  const isEmpty = !isLoadingRows && records.length === 0 && !hostRowsError && !fetchXmlError && !hostRowsTruncated;
   const rowsSelectable = resolved.behavior.selectionMode !== 'none';
   const selectedCount = selectedRowIds.size;
   const totalCount = records.length;
@@ -1965,54 +1982,63 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           (loadState.availableViews.find(v => v.name === loadState.savedQuery?.name)?.id ?? '__active__')
         : '');
 
+  // D-32 (#3009): the header card holds the view selector and the command bar. A host that shows no selector and
+  // whose command bar has no items (every default off, no host commands) would otherwise get an empty rounded band.
+  const hasViewSelector =
+    showViewSelector && ((externalViews !== undefined && externalViews.views.length > 0) || selectorViews.length > 0);
+  const showHeaderCard =
+    hasViewSelector || commandBarHasItems(resolved.commandBar, hostCommands, hiddenBuiltInCommands);
+
   return (
     <DataGridContextProvider value={contextValue}>
       <div className={mergeClasses(styles.root, className)} aria-label={contextValue.currentView}>
-        <div className={styles.headerCard}>
-          <div className={styles.headerLeft}>
-            {showViewSelector && externalViews && externalViews.views.length > 0 ? (
-              // Host-owned views (e.g. reconciliation grid configs) rendered in the
-              // native toolbar position, bypassing the saved-query selector (item 2).
-              <ViewSelector
-                views={externalViews.views}
-                activeViewId={externalViews.activeViewId}
-                onViewChange={externalViews.onViewChange}
-                onBack={onBack}
-                theme={theme}
-              />
-            ) : showViewSelector && selectorViews.length > 0 ? (
-              <ViewSelector
-                views={selectorViews}
-                activeViewId={currentViewId}
-                onViewChange={setActiveSavedQueryId}
-                onBack={onBack}
-                theme={theme}
-              />
-            ) : (
-              <span aria-hidden="true" />
-            )}
+        {showHeaderCard && (
+          <div className={styles.headerCard}>
+            <div className={styles.headerLeft}>
+              {showViewSelector && externalViews && externalViews.views.length > 0 ? (
+                // Host-owned views (e.g. reconciliation grid configs) rendered in the
+                // native toolbar position, bypassing the saved-query selector (item 2).
+                <ViewSelector
+                  views={externalViews.views}
+                  activeViewId={externalViews.activeViewId}
+                  onViewChange={externalViews.onViewChange}
+                  onBack={onBack}
+                  theme={theme}
+                />
+              ) : showViewSelector && selectorViews.length > 0 ? (
+                <ViewSelector
+                  views={selectorViews}
+                  activeViewId={currentViewId}
+                  onViewChange={setActiveSavedQueryId}
+                  onBack={onBack}
+                  theme={theme}
+                />
+              ) : (
+                <span aria-hidden="true" />
+              )}
+            </div>
+            <DataGridCommandBar
+              config={resolved.commandBar}
+              entityName={resolved.entityName}
+              selectedIds={Array.from(selectedRowIds).map(String)}
+              records={records}
+              columns={visibleColumns}
+              exportCellText={exportCellText}
+              currentView={contextValue.currentView}
+              refresh={refresh}
+              theme={theme}
+              // OOB pattern: top 3 actions (Refresh, Delete, View Switcher caret)
+              // stay inline; the rest live in the `⋯` overflow menu. The header
+              // card has `overflow: hidden` to clip safely if the dialog is too
+              // narrow to fit all 3.
+              inlineLimit={3}
+              onCommandInvoke={handleCommandInvoke}
+              onCreateNew={onCreateNew}
+              hostCommands={hostCommands}
+              hiddenBuiltInCommands={hiddenBuiltInCommands}
+            />
           </div>
-          <DataGridCommandBar
-            config={resolved.commandBar}
-            entityName={resolved.entityName}
-            selectedIds={Array.from(selectedRowIds).map(String)}
-            records={records}
-            columns={visibleColumns}
-            exportCellText={exportCellText}
-            currentView={contextValue.currentView}
-            refresh={refresh}
-            theme={theme}
-            // OOB pattern: top 3 actions (Refresh, Delete, View Switcher caret)
-            // stay inline; the rest live in the `⋯` overflow menu. The header
-            // card has `overflow: hidden` to clip safely if the dialog is too
-            // narrow to fit all 3.
-            inlineLimit={3}
-            onCommandInvoke={handleCommandInvoke}
-            onCreateNew={onCreateNew}
-            hostCommands={hostCommands}
-            hiddenBuiltInCommands={hiddenBuiltInCommands}
-          />
-        </div>
+        )}
 
         <div className={styles.innerCard}>
           {/*
@@ -2028,6 +2054,20 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           {hostRowsError && (
             <div className={mergeClasses(styles.errorBanner, styles.hostRowsBanner)} role="alert">
               <Text size={300}>{hostRowsError.message || 'The rows could not be loaded.'}</Text>
+            </div>
+          )}
+          {/* D-24 (#2939): a failed FetchXML page: one fixed sentence and Try again (the lazy loader's reset: page 1, error
+              cleared), the same shape as the configuration-error banner. Try again also restarts a list a failed
+              mid-list page stopped. */}
+          {fetchXmlError && (
+            <div
+              className={mergeClasses(styles.errorBanner, styles.errorBannerWithAction, styles.hostRowsBanner)}
+              role="alert"
+            >
+              <Text size={300}>{FETCHXML_LOAD_FAILED_TEXT}</Text>
+              <Button size="small" appearance="secondary" onClick={resetLazyLoad}>
+                Try again
+              </Button>
             </div>
           )}
           {hostRowsTruncated && (

@@ -156,8 +156,8 @@ public class SemanticSearchAuthorizationFilter : IEndpointFilter
 
     /// <summary>
     /// Upper bound on <c>scope=documentIds</c> list length. Deliberately the SAME 100 the
-    /// <c>[MaxLength]</c> on <see cref="SemanticSearchRequest.DocumentIds"/> already enforces, so this
-    /// filter rejects nothing that was previously valid — a stricter authorization-side cap would break
+    /// <c>[MaxLength]</c> on <see cref="SemanticSearchRequest.DocumentIds"/> declares (this filter is what enforces
+    /// it: a minimal-API endpoint does not apply the attribute), so it rejects nothing the API documents as valid — a stricter authorization-side cap would break
     /// legitimate callers, and a broken caller gets the endpoint reverted, which reopens the hole.
     /// Over-cap requests are refused rather than truncated: truncation would present a partial list as
     /// though it were the complete set the caller may see.

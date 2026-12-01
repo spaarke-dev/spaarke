@@ -363,6 +363,19 @@ function buildEffectiveItems(
   return [...hostItems, ...configured];
 }
 
+/**
+ * Whether the bar would draw anything: at least one configured / built-in / host command survives the same rules the
+ * bar applies. A grid whose host turns every default command off and supplies none has an empty bar; the grid then
+ * omits its header card instead of drawing an empty rounded band (D-32, #3009).
+ */
+export function commandBarHasItems(
+  config: CommandBarConfig,
+  hostCommands?: ReadonlyArray<DataGridHostCommand>,
+  hiddenBuiltInCommands?: ReadonlyArray<CommandBarAction>
+): boolean {
+  return buildEffectiveItems(config, hostCommands, hiddenBuiltInCommands).length > 0;
+}
+
 function buildConfiguredItems(config: CommandBarConfig): CommandBarItem[] {
   const explicitItems: CommandBarItem[] = [...(config.primary ?? []), ...(config.secondary ?? [])];
 
