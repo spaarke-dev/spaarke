@@ -13,7 +13,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
 | **Active work** | **Dev BFF 95a90cd362 GATE PASS** (owner go here "Go 95a90cd362"; t0 10:17:34Z; window to 10:54Z). 156 req (6 external, 0 ext errors); the only 5xx is the catalog 503; 15 4xx = doc-twins test probes; all 16 exceptions at 10:25:48Z = tail of the #3488 hung search (per-row cancel caught and logged; sent to doc-twins for the #3488 fix); DLL match; secure-child jobs OK; assigned-access = #3391. GATE notices sent to all 11. |
-| **Next action** | Idle until a peer PR or an owner ask. Open reviews: #3490 (PASS, await merge SHA), #3488 PR (doc-twins), #3491 auth fix (theme; touches @spaarke/auth, review before merge). |
+| **Next action** | Idle until a peer PR or an owner ask. Reviews PASSED, awaiting merge SHA + patch check, then next candidate: #3490 (c5066c9751, briefing column), #3493 (05cfa5e6e5, #3488 enrichment time limits). Still to come: #3491 auth fix (theme; touches @spaarke/auth, review before merge), intake 024 PR (depends on #2393 off dev). |
 
 ## Dev state
 - **BFF (CURRENT): `95a90cd362`** from `C:/wtdep45` = spike fbe263eda5 (= spike 0f4c830dbc + master 569cfe88f8; merge-tree = tip tree, patch-id 6a4d371e5f4a) + mcp-r2 probe cherry-pick (range-diff 1=1, patch-id 570cc08044cb). issecured 0. 42.61 MB, 4 critical files hash-match, healthz 200. Live DLL BAFBD146…7FC7 = local. Smoke = usual (catalog 503, spike 404, preview-url unknown id 403, bogus route 404, MCP 10 tools, decisions widget sha 8A2D8B4E… = dist).
