@@ -90,6 +90,7 @@ param(
     [string]$EbillingMalwareScanningEnabled = '',
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet('false')]
     [string]$EbillingStoredFileReconcileEnabled = '',
 
     [Parameter(Mandatory = $true)]

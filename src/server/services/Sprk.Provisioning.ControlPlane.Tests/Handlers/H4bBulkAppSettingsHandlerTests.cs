@@ -1468,6 +1468,19 @@ public sealed class H4bBulkAppSettingsHandlerTests
             "T254: the optional spend limit is written only when the run carries it");
     }
 
+    [Fact]
+    public void GeneratedConfigureScript_StoredFileReconcileParameter_AcceptsOnlyFalse()
+    {
+        // DEF-044: the reconcile job deletes blobs — the operator script must refuse any value but "false".
+        var path = LocateRepoFile(Path.Combine(
+            "scripts", "canonical-secret-catalog", "generated", "Configure-AppServiceSettings.generated.ps1"));
+        var lines = File.ReadAllLines(path).Select(l => l.Trim()).ToList();
+        var index = lines.FindIndex(l => l.StartsWith("[string]$EbillingStoredFileReconcileEnabled", StringComparison.Ordinal));
+
+        index.Should().BeGreaterThan(0, "the generated script declares the parameter");
+        lines[index - 1].Should().Be("[ValidateSet('false')]");
+    }
+
     // ---------- T258 (204e F5–F8): the startup keys a stamp BFF demands, with stamp-correct values ----------
 
     [Fact]

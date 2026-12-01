@@ -847,6 +847,9 @@ function New-ConfigureArtifact {
     $optionalLines = [System.Collections.Generic.List[pscustomobject]]::new()
     # Task 255: indexed entries — one `for` line each, appending {key}__{i}; their keys are owned whole (stale removed).
     $listLines = [System.Collections.Generic.List[pscustomobject]]::new()
+    # DEF-044 (eBilling): the stored-file reconcile job deletes blobs, so its switch may only ever be written "false".
+    # The generated parameter refuses any other value; H4b's source (PerEnvSourceCatalog) only ever resolves "false".
+    $allowedValuesBySource = @{ 'ebilling_stored_file_reconcile_enabled' = @('false') }
 
     # Compose the parameter block. Fixed params (RG / AppService / VaultName /
     # IncludeSlots) plus one per unique per-env source.
@@ -866,6 +869,10 @@ function New-ConfigureArtifact {
             [void]$paramLines.Add("    [string[]]`$$($src.PsVarName),")
         } elseif ($src.Optional) {
             [void]$paramLines.Add("    [Parameter(Mandatory = `$false)]")
+            if ($allowedValuesBySource.ContainsKey($src.SourceKey)) {
+                $allowed = @($allowedValuesBySource[$src.SourceKey] | ForEach-Object { "'$_'" }) -join ', '
+                [void]$paramLines.Add("    [ValidateSet($allowed)]")
+            }
             [void]$paramLines.Add("    [string]`$$($src.PsVarName) = '',")
         } else {
             [void]$paramLines.Add("    [Parameter(Mandatory = `$true)]")
