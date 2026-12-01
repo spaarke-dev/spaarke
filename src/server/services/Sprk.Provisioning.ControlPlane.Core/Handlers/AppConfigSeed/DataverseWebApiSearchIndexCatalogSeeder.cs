@@ -37,9 +37,12 @@
 //     default; then it is created with sprk_isdefault=false and the diagnostic says so (never two defaults; the administrator's
 //     row is never touched).
 //   - OWNER: each created row is owned on the create (ownerid@odata.bind -> the Customer Configuration Owners team), never
-//     create-then-assign, and read back (owner and managed columns). An owner that is not the team deletes every row this run
-//     created (newest first; a 404 counts as removed) and fails the scope, so a resume re-creates them under the team; when a
-//     delete fails, the failure names the rows left, which an operator must delete or re-own before resuming.
+//     create-then-assign, and read back (owner and managed columns). A read-back that does not verify the row (an owner that is
+//     not the team, a managed column that differs, a missing row, a GET that fails or throws) deletes every row this run created
+//     (newest first; a 404 counts as removed) and fails the scope, so a resume re-creates them under the team; when a delete
+//     fails, the failure names the rows left, which an operator must delete or re-own before resuming.
+//     Known limit: a cancellation of the run (its token) propagates without deleting; a row created just before it is
+//     unverified, and a resume finds it as an existing row (its owner and columns are still judged and reported).
 //   - The bearer token is a parameter of every request; nothing holds it.
 //
 // WHY A NEW SEEDER (CLAUDE.md section 11):
@@ -277,7 +280,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
                     $"(report only; re-owning live rows needs the owner's go): {string.Join("; ", foreignOwned)}.";
             }
 
-            return AppConfigSeederResult.Ok(text, BuildEvidence(run.CreatedLabels, unchanged, drift, foreignOwned));
+            return AppConfigSeederResult.Ok(text, BuildEvidence(run.Labels(), unchanged, drift, foreignOwned));
         }
         catch (SeedFailure failure)
         {
@@ -367,9 +370,9 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Creates one missing row owned by the team, then reads it back. Null when it reads back as written. An owner that is not the
-    /// team deletes every row this run created (see <see cref="RemoveCreatedRowsAsync"/>) and fails; a managed column that differs
-    /// fails and leaves the row (it is the team's, and a resume reports it as drift).
+    /// Creates one missing row owned by the team, then reads it back. Null when it reads back as written. Any other read-back (an
+    /// owner that is not the team, a managed column that differs, a missing row, a GET that fails or throws) deletes every row this
+    /// run created (see <see cref="RemoveCreatedRowsAsync"/>) and fails, so a resume never finds an unverified row as an existing one.
     /// </summary>
     private async Task<AppConfigSeederResult?> CreateAndReadBackAsync(
         Uri envUri, string bearerToken, CatalogRow row, Guid teamId, SeedRun run, CancellationToken cancellationToken)
@@ -397,40 +400,57 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
         }
 
         var (id, _) = run.Created[^1];
-        var readBack = await RowByIdAsync(envUri, bearerToken, id, cancellationToken).ConfigureAwait(false);
-        if (readBack is null)
+        string problem;
+        var ownerMismatch = false;
+        try
         {
-            throw new SeedFailure($"read-back: the {row.Seed.Label} row {id:D} this run created is absent.");
-        }
-
-        if (!IsOwnedBy(readBack.Value, teamId))
-        {
-            var mismatch = $"the {row.Seed.Label} row {id:D} this run created is owned by '{Text(readBack.Value, "_ownerid_value") ?? "(unreadable)"}', " +
-                $"not the {OwnerTeamLabel} {teamId:D} (FR-39).";
-            var (removed, left) = await RemoveCreatedRowsAsync(envUri, bearerToken, run, cancellationToken).ConfigureAwait(false);
-            if (left.Count == 0)
+            var readBack = await RowByIdAsync(envUri, bearerToken, id, cancellationToken).ConfigureAwait(false);
+            if (readBack is null)
             {
-                return AppConfigSeederResult.Failed(
-                    $"search-index catalog seed FAILED: {mismatch} The {removed.Count} row(s) this run created were deleted " +
-                    $"({string.Join(", ", removed)}), so a resume re-creates them under the team. The seeder does not retry under another " +
-                    "owner: check that the team holds the Customer Configuration Owner role (H7c) and resume.");
+                problem = $"read-back: the {row.Seed.Label} row {id:D} this run created is absent.";
             }
-
-            return AppConfigSeederResult.Failed(
-                $"search-index catalog seed FAILED: {mismatch} {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. " +
-                "A resume would find them as existing rows and only report their owner, so an operator must delete them or re-own them to " +
-                $"the {OwnerTeamLabel} {teamId:D} before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
+            else if (!IsOwnedBy(readBack.Value, teamId))
+            {
+                ownerMismatch = true;
+                problem = $"the {row.Seed.Label} row {id:D} this run created is owned by '{Text(readBack.Value, "_ownerid_value") ?? "(unreadable)"}', " +
+                    $"not the {OwnerTeamLabel} {teamId:D} (FR-39).";
+            }
+            else if (Differences(row, readBack.Value).ToList() is { Count: > 0 } differences)
+            {
+                problem = $"the {row.Seed.Label} row {id:D} this run created reads back differently from what was written: {string.Join(", ", differences)}.";
+            }
+            else
+            {
+                return null;
+            }
         }
-
-        var problems = Differences(row, readBack.Value).ToList();
-        if (problems.Count > 0)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw new SeedFailure(
-                $"the {row.Seed.Label} row {id:D} this run created reads back differently from what was written: {string.Join(", ", problems)}.");
+            throw;
+        }
+        catch (Exception ex) when (ex is SeedFailure or HttpRequestException or TaskCanceledException or JsonException)
+        {
+            problem = ex is SeedFailure
+                ? $"read-back of the {row.Seed.Label} row {id:D} this run created failed: {ex.Message}"
+                : $"read-back of the {row.Seed.Label} row {id:D} this run created failed: {ex.GetType().Name}: {ex.Message}";
         }
 
-        run.CreatedLabels.Add($"{row.Seed.Label} ({id:D})");
-        return null;
+        // A row this run created that is not verified is never left for a resume to find as an existing row.
+        var (removed, left) = await RemoveCreatedRowsAsync(envUri, bearerToken, run, cancellationToken).ConfigureAwait(false);
+        if (left.Count == 0)
+        {
+            return AppConfigSeederResult.Failed(
+                $"search-index catalog seed FAILED: {problem} The {removed.Count} row(s) this run created were deleted " +
+                $"({string.Join(", ", removed)}), so a resume re-creates them under the team." +
+                (ownerMismatch
+                    ? " The seeder does not retry under another owner: check that the team holds the Customer Configuration Owner role (H7c) and resume."
+                    : string.Empty));
+        }
+
+        return AppConfigSeederResult.Failed(
+            $"search-index catalog seed FAILED: {problem} {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. " +
+            "A resume would find them as existing rows and only report them, so an operator must delete them or re-own them to " +
+            $"the {OwnerTeamLabel} {teamId:D} before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
     }
 
     /// <summary>
@@ -471,7 +491,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
 
         if (left.Count > 0)
         {
-            _logger.LogWarning("H12b search-index catalog seeder could not remove {Count} mis-owned row(s) it created: {Rows}", left.Count, string.Join("; ", left));
+            _logger.LogWarning("H12b search-index catalog seeder could not remove {Count} unverified row(s) it created: {Rows}", left.Count, string.Join("; ", left));
         }
 
         return (removed, left);
@@ -578,11 +598,14 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
         }
     }
 
-    /// <summary>The rows this run created and kept, appended to a failure so an operator sees them.</summary>
+    /// <summary>
+    /// The rows this run created (every POST that returned an id), appended to a failure so an operator sees them. A row reaches
+    /// this text only verified: a read-back failure deletes the run's rows and returns its own failure.
+    /// </summary>
     private static string CreatedSoFar(SeedRun run)
-        => run.CreatedLabels.Count == 0
+        => run.Created.Count == 0
             ? " Every key is find-then-create-if-missing, so a resume is safe."
-            : $" Created before the failure (owned by the team and read back): {string.Join(", ", run.CreatedLabels)}; a resume creates only the missing keys.";
+            : $" Created before the failure (owned by the team and read back): {string.Join(", ", run.Labels())}; a resume creates only the missing keys.";
 
     private static JsonElement BuildEvidence(IReadOnlyList<string> created, int unchanged, IReadOnlyList<string> drift, IReadOnlyList<string> foreignOwned)
     {
@@ -619,7 +642,8 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
     {
         public List<(Guid Id, string Label)> Created { get; } = new();
 
-        public List<string> CreatedLabels { get; } = new();
+        /// <summary>The created rows as the diagnostics name them.</summary>
+        public List<string> Labels() => Created.Select(c => $"{c.Label} ({c.Id:D})").ToList();
     }
 
     /// <summary>A refusal the seed reports as <see cref="AppConfigSeederStatus.Failed"/> with this message.</summary>

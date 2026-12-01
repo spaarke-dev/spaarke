@@ -5,8 +5,9 @@
 // Document, the default; records: Matter, Project, Invoice), keyed by (index name, target entity type), owned on the create by the
 // Customer Configuration Owners team (FR-39) and read back. Covered: a fresh stamp; a re-run (no writes); drift and foreign owners
 // reported on every matched row, never written; another default keeps the files row non-default; every precondition fails closed
-// with no request; a mis-owned create deletes the run's rows (and names them when the delete fails); a resume after a partial create
-// creates only the missing keys.
+// with no request; a create that does not read back as written (another owner, another column value, a read-back GET that fails or
+// throws) deletes the run's rows (and names them when the delete fails); a resume after a partial create creates only the missing
+// keys.
 //
 // ADR-038: a real HttpClient over a hand-rolled stateful fake Dataverse (no Mock<HttpMessageHandler>), which applies the POSTs and
 // DELETEs it receives so the seeder's read-back sees what it wrote.
@@ -299,15 +300,52 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
     }
 
     [Fact]
-    public async Task SeedAsync_CreatedRowReadsBackWithAnotherColumnValue_Fails()
+    public async Task SeedAsync_CreatedRowReadsBackWithAnotherColumnValue_DeletesTheRow_AndFails()
     {
         var fake = new FakeDataverse { DisplayNameOnCreate = "Something else" };
 
         var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Failed);
-        result.Diagnostic.Should().Contain("reads back differently").And.Contain("sprk_displayname live='Something else' seed='Files'");
+        result.Diagnostic.Should().Contain("reads back differently").And.Contain("sprk_displayname live='Something else' seed='Files'")
+            .And.Contain("1 row(s) this run created were deleted").And.NotContain("safe");
         fake.Posts.Should().HaveCount(1);
+        fake.Rows.Should().BeEmpty("an unverified row left behind would pass a resume as an existing row");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeedAsync_ReadBackFailsOrThrows_DeletesTheRowsThisRunCreated_AndClaimsNoSafeResume(bool throws)
+    {
+        // The first read-back succeeds; the second answers 503 (or throws), so the second row is unverified.
+        var fake = new FakeDataverse { FailReadBackFrom = 2, ReadBackThrows = throws };
+
+        var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain(throws ? "HttpRequestException" : "503")
+            .And.Contain("2 row(s) this run created were deleted").And.Contain("a resume re-creates them")
+            .And.Contain(fake.CreatedIds[0].ToString("D")).And.Contain(fake.CreatedIds[1].ToString("D"))
+            .And.NotContain("safe");
+        fake.Rows.Should().BeEmpty("an unverified row left behind would pass a resume as an existing row");
+        var deletes = fake.Requests.Where(r => r.Method == HttpMethod.Delete).Select(r => r.Uri.AbsolutePath).ToList();
+        deletes.Should().HaveCount(2);
+        deletes[0].Should().Contain(fake.CreatedIds[1].ToString("D"), "newest first");
+        fake.Posts.Should().HaveCount(2, "the scope stops at the first unverified row");
+    }
+
+    [Fact]
+    public async Task SeedAsync_ReadBackFails_AndTheDeleteFails_FailsNamingTheRowsLeftForAnOperator()
+    {
+        var fake = new FakeDataverse { FailReadBackFrom = 1, FailDelete = HttpStatusCode.Forbidden };
+
+        var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        var leftId = fake.Rows.Should().ContainSingle().Which["sprk_aisearchindexid"]!.GetValue<string>();
+        result.Diagnostic.Should().Contain("503").And.Contain("could not be removed").And.Contain($"sprk_aisearchindexes {leftId}")
+            .And.Contain("an operator must delete them or re-own them").And.NotContain("safe");
     }
 
     [Fact]
@@ -417,6 +455,13 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
 
         public string? NextLink { get; set; }
 
+        /// <summary>From this read-back by id on (1-based), the GET answers 503 (or throws, see <see cref="ReadBackThrows"/>).</summary>
+        public int? FailReadBackFrom { get; set; }
+
+        public bool ReadBackThrows { get; set; }
+
+        private int _readBacks;
+
         public List<(HttpMethod Method, Uri Uri, string? Body)> Requests { get; } = new();
 
         public List<(HttpMethod Method, Uri Uri, string? Body)> Posts => Requests.Where(r => r.Method == HttpMethod.Post).ToList();
@@ -452,6 +497,13 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
             if (request.Method == HttpMethod.Get)
             {
                 var idFilter = IdFilter().Match(Uri.UnescapeDataString(request.RequestUri.Query));
+                if (idFilter.Success && FailReadBackFrom is { } failReadBackFrom && ++_readBacks >= failReadBackFrom)
+                {
+                    return ReadBackThrows
+                        ? throw new HttpRequestException("connection reset")
+                        : Json(HttpStatusCode.ServiceUnavailable, "{\"error\":{\"message\":\"unavailable\"}}");
+                }
+
                 var rows = Rows.Where(r => !idFilter.Success || r["sprk_aisearchindexid"]!.GetValue<string>() == idFilter.Groups[1].Value)
                     .Select(r => (JsonNode)r.DeepClone()).ToArray();
                 var page = new JsonObject { ["value"] = new JsonArray(rows) };
