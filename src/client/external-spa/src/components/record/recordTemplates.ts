@@ -6,7 +6,8 @@
  *
  * | Type             | Left (66%)                       | Right (34%)              | Toolbar                                  | Section actions                                           |
  * |------------------|----------------------------------|--------------------------|------------------------------------------|-----------------------------------------------------------|
- * | Matter, Project  | Information, Documents, Invoices | Messages, Events         | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
+ * | Matter           | Information, Documents, Invoices | Messages, Events         | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
+ * | Project (D-53)   | Information, Documents, Invoices, Contacts | Messages, Events | Refresh, Copy link               | As a Matter, plus Contacts: Invite user (Collaborate and Full Access only) |
  * | Work assignment  | Information, Documents           | Messages, Events         | Refresh, Submit invoice, Copy link       | Documents: Upload; Messages: New message; Events: Add event |
  * | Invoice          | Information, Outcome, Files      | Messages                 | Refresh, Copy link                       | Messages: New message (Files is read-only)                |
  * | Service request  | Information, Documents           | Messages                 | Refresh, Copy link, Delete request       | Documents: Upload; Messages: New message                  |
@@ -54,10 +55,11 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
       { attribute: 'statuscode', label: 'Status' },
       { attribute: 'modifiedon', label: 'Last modified', kind: 'date' },
     ],
-    left: ['information', 'documents', 'invoices'],
+    // D-53 (#3469): Contacts replaces the retired Project page's Contacts tab (contacts, the access the caller issued, Invite user).
+    left: ['information', 'documents', 'invoices', 'contacts'],
     right: ['messages', 'tasksEvents'],
     toolbar: INVOICING_ROOT_TOOLBAR,
-    sectionActions: INVOICING_ROOT_SECTION_ACTIONS,
+    sectionActions: { ...INVOICING_ROOT_SECTION_ACTIONS, contacts: ['invite'] },
   },
   sprk_matter: {
     entity: 'sprk_matter',
@@ -187,6 +189,8 @@ export const RECORD_ACTION_TEXT: Readonly<Record<RecordToolbarActionId, { label:
   send: { label: 'Send', tooltip: 'Send' },
   edit: { label: 'Edit', tooltip: 'Edit event' },
   changeStatus: { label: 'Change status', tooltip: 'Change status' },
+  // R4 D-53 (#3469): the project's Contacts section header (Collaborate and Full Access callers only).
+  invite: { label: 'Invite user', tooltip: 'Invite user' },
 };
 
 /**

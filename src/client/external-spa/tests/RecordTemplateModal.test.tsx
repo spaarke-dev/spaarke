@@ -197,12 +197,13 @@ describe('RECORD_TEMPLATES', () => {
       ])
     );
     expect(shape).toEqual({
+      // D-53 (#3469): the Project also has Contacts (contacts, issued grants) with Invite user in its header; no other type does.
       sprk_project: {
         label: 'Project',
-        left: ['information', 'documents', 'invoices'],
+        left: ['information', 'documents', 'invoices', 'contacts'],
         right: ['messages', 'tasksEvents'],
         toolbar: root,
-        sectionActions: invoicingSections,
+        sectionActions: { ...invoicingSections, contacts: ['invite'] },
       },
       sprk_matter: {
         label: 'Matter',
@@ -250,7 +251,7 @@ describe('RECORD_TEMPLATES', () => {
     });
     // No create action is left in any record header, and no section action names a section the record does not show.
     for (const c of Object.values(RECORD_TEMPLATES)) {
-      for (const id of ['upload', 'newMessage', 'addEvent']) expect(c.toolbar).not.toContain(id);
+      for (const id of ['upload', 'newMessage', 'addEvent', 'invite']) expect(c.toolbar).not.toContain(id);
       // Task 012: Task is an event type, not an action: no template offers an Add task.
       expect(c.toolbar).not.toContain('addTask');
       for (const ids of Object.values(c.sectionActions ?? {})) expect(ids).not.toContain('addTask');
@@ -260,6 +261,17 @@ describe('RECORD_TEMPLATES', () => {
         expect(c.sectionActions?.invoices).toEqual(['submitInvoice']);
       }
       for (const section of Object.keys(c.sectionActions ?? {})) expect([...c.left, ...c.right]).toContain(section);
+    }
+    // D-53: only a project lists Contacts or Invite user.
+    for (const [entity, c] of Object.entries(RECORD_TEMPLATES)) {
+      expect({ entity, contacts: [...c.left, ...c.right].includes('contacts') }).toEqual({
+        entity,
+        contacts: entity === 'sprk_project',
+      });
+      expect({ entity, invite: recordActionIdsOf(c).includes('invite') }).toEqual({
+        entity,
+        invite: entity === 'sprk_project',
+      });
     }
     // Tabs are off by default for every type (owner 2026-11-08).
     for (const c of Object.values(RECORD_TEMPLATES)) expect(c.tabs).toBeUndefined();
