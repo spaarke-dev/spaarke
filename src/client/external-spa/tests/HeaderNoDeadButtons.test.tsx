@@ -1,29 +1,22 @@
 /**
- * R4 D-15 (#2810): the project page header and the dashboard header draw no button that does nothing ("hide, don't
- * disable"). The project header's Send email / Tasks / Notifications / AI Assistant icons and the dashboard's Tasks icon had
- * no handler; R4 removed To Do from the SPA, so there is no Tasks destination.
+ * R4 D-15 (#2810): the dashboard header draws no button that does nothing ("hide, don't disable"). The dashboard's Tasks
+ * icon had no handler; R4 removed To Do from the SPA, so there is no Tasks destination. (The project page's half of this
+ * test went with the page, D-53 #3469; the record view's header carries none of those controls.)
  *
- * Must-fire (fails on the old code): neither page offers a button named for one of the dead controls.
- * Must-not-fire: the working controls stay: the project page's tabs, and the dashboard's working Notifications bell.
+ * Must-fire (fails on the old code): the page offers no button named Tasks.
+ * Must-not-fire: the dashboard's working Notifications bell stays.
  *
- * Rendered for real: the pages. Substituted: the network seams (project read, `/me` hook, event / document reads).
+ * Rendered for real: the page. Substituted: the network seams (`/me` hook, project / event / document reads).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter } from 'react-router-dom';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 vi.mock('../src/api/web-api-client', async () => {
   const actual = await vi.importActual<typeof import('../src/api/web-api-client')>('../src/api/web-api-client');
   return {
     ...actual,
-    getProjectById: vi.fn().mockResolvedValue({
-      sprk_projectid: 'p-hdr',
-      sprk_name: 'Project Header',
-      sprk_referencenumber: 'PRJ-HDR',
-      sprk_status: 1,
-      sprk_issecure: false,
-    }),
     getProjects: vi.fn().mockResolvedValue({ items: [], truncated: false }),
     getEvents: vi.fn().mockResolvedValue({ items: [], truncated: false }),
     getDocuments: vi.fn().mockResolvedValue({ items: [], truncated: false }),
@@ -45,34 +38,9 @@ vi.mock('../src/hooks/useExternalContext', () => ({
 
 vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
-import { ProjectPage } from '../src/pages/ProjectPage';
 import { OutsideCounselDashboard } from '../src/pages/OutsideCounselDashboard';
 
-const DEAD_CONTROLS = ['Send email', 'Tasks', 'Notifications', 'AI Assistant'];
-
 afterEach(cleanup);
-
-describe('ProjectPage header', () => {
-  it('draws no Send email / Tasks / Notifications / AI Assistant button (they did nothing)', async () => {
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <MemoryRouter initialEntries={['/project/p-hdr']}>
-          <Routes>
-            <Route path="/project/:id" element={<ProjectPage />} />
-          </Routes>
-        </MemoryRouter>
-      </FluentProvider>
-    );
-    // The page has loaded once the project's reference number is the title.
-    expect(await screen.findByRole('heading', { level: 1, name: 'PRJ-HDR' })).toBeTruthy();
-    for (const name of DEAD_CONTROLS) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    }
-    // Must-not-fire: the working controls are still there.
-    expect(screen.getByRole('tab', { name: 'Overview' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Calendar' })).toBeTruthy();
-  });
-});
 
 describe('OutsideCounselDashboard header', () => {
   it('draws no Tasks button, and keeps the working Notifications bell', async () => {

@@ -606,4 +606,13 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** Partners still reach the standalone page through emailed `/project/{id}` links, the upload page's back link and the dashboard's project click, and are told a project has no type or practice area when it has one.
 
-**Fix.** Read the three values the record view already shows, or route `/project/{id}` to the record template (R4's single record view) and retire the standalone page. Owner choice. Hours, or about a day for the route change with link tests. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3469 (board Type=Bug).
+**Fix.** Read the three values the record view already shows, or route `/project/{id}` to the record template (R4's single record view) and retire the standalone page. Owner choice. Hours, or about a day for the route change with link tests. Issue: https://github.com/spaarke-dev/spaarke/issues/3469 (board Type=Bug).
+
+**Owner choice (2026-12-01): "the best technical solution for the product, not the quick fix".** `/project/{id}` redirects to `/?record=project:{id}` (other query parameters kept; a non-GUID id shows the 404 view), so a project opens in the record view; `ProjectPage.tsx` and its tests are removed. Regression inventory: the page's Contacts tab was the only place with Invite User and the caller's issued grants with Revoke, so the project record gains a Contacts section with an "Invite user" section action (contact callers with a known Collaborate/Full Access `/me` level only; never internal staff, whom the grant routes refuse). The invite dialog is now a SprkModal child. Also fixed: the record view retries a sign-in fault (FR-28) as the page did; old `/project/{GUID}` Teams sub-page links are restored. Accepted loss: the "Secure Project" badge (every external project is secure; showing it needs a new allow-listed column). Unverified (K): the grant route checks the caller's direct grant on Secure/Limited projects, so a caller whose `/me` level is inherited could still be refused. **Status: Done.** Merged in #3484 (`690006cb04`). Deployed to dev 2026-12-01 on the owner's go: run 46625887389, tag `external-spa-dev-690006cb04`, headSha checked. The build also carried other projects' shared-UI changes (#3461 auto-hide scrollbar; #3466/#3467 upload file types). Dev check, partner session:
+- `/project/{PRJ-000046 id}` opens the record view and leaves `/`;
+- the Contacts section shows the intro line, "Access you granted", contacts and organisations;
+- Invite user opens the SprkModal child, Cancel closes only that child, and focus returns to Invite user (no grant was made);
+- `/project/not-a-guid` shows the 404 view;
+- no console errors.
+
+#3469 closed.

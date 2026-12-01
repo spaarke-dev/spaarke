@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{d1f2a11a-59e8-f111-84ea-7ced8dda31f8}</WebResourceId>
+  <Name>sprk_invoicereviewpage</Name>
+  <DisplayName>Invoice Review</DisplayName>
+  <WebResourceType>1</WebResourceType>
+  <IntroducedVersion>1.0</IntroducedVersion>
+  <IsEnabledForMobileClient>0</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_invoicereviewpageD1F2A11A-59E8-F111-84EA-7CED8DDA31F8</FileName>
+</WebResource>
