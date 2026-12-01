@@ -298,9 +298,13 @@ public static class HandlerRunInputs
                 // #2300: the policies scope owns the rows it creates by the restricted-content owner team H7c recorded (H12b <- H7c, a
                 // direct edge since the #2429 review; also H12b <- H11 <- H7 <- H9 <- H7c).
                 RunInput.Output(nameof(InterStepState.RestrictedContentOwnerTeamId)),
-                // #2429 (FR-39): the field-mapping scope owns the rows it creates by the customer configuration owner team H7c recorded
-                // (same edges as above).
+                // #2429 (FR-39): the field-mapping and search-index catalog scopes own the rows they create by the customer configuration
+                // owner team H7c recorded (same edges as above).
                 RunInput.Output(nameof(InterStepState.CustomerConfigurationOwnerTeamId)),
+                // #3515: the catalog rows name the stamp's own search service (H2a) and indexes H2b verified there
+                // (H12b <- H11 <- H7 <- H9 <- H4b <- H2b <- H2a).
+                RunInput.Output(nameof(InterStepState.AiSearchEndpoint)),
+                RunInput.Output(nameof(InterStepState.AiSearchIndexNames)),
             ],
             [HandlerIds.H12c] =
             [

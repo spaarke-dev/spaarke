@@ -604,8 +604,9 @@ public class RecordOwnerAssignmentCensusTests
         RestrictedContentConfiguration,
 
         /// <summary>
-        /// #2429 (H12b field-mapping seed), field-mapping-server-write-path-r1 design §13.3a FR-39: a NEW <c>sprk_fieldmappingprofile</c>
-        /// or <c>sprk_fieldmappingrule</c> row that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
+        /// #2429 (H12b field-mapping seed), field-mapping-server-write-path-r1 design §13.3a FR-39, and #3515 (H12b search-index catalog
+        /// seed, owner decision 2026-10-29 (B)): a NEW <c>sprk_fieldmappingprofile</c>, <c>sprk_fieldmappingrule</c> or
+        /// <c>sprk_aisearchindex</c> row that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
         /// Customer Configuration Owners" team in its top business unit (customer configuration belongs there, never the root: UAC
         /// round 136). H7c creates and verifies the team and hands its id to H12b through
         /// <c>InterStepState.CustomerConfigurationOwnerTeamId</c>; the seeds never resolve it themselves. Why the resolver does not
@@ -613,7 +614,7 @@ public class RecordOwnerAssignmentCensusTests
         /// else is re-owned to the team (design §13.3a; owner decision 2026-12-01) through an owner-only member, so nothing else of it
         /// is written. The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
         /// (<see cref="EveryCustomerConfigurationWriteIsNarrow"/>): the member's owner value is the team id parsed from
-        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those two tables, and a PATCH carries an owner only through an owner-only member.
+        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those three tables, and a PATCH carries an owner only through an owner-only member.
         /// </summary>
         CustomerConfiguration,
 
@@ -858,6 +859,13 @@ public class RecordOwnerAssignmentCensusTests
             + "decision 2026-12-01): an EXISTING profile or rule owned by anyone else (pre-FR-39 rows are root-owned by the control-plane "
             + "identity, which users of the customer's business units cannot read, #2399) is re-owned to the same Customer Configuration "
             + "Owners team by a conditional PATCH (If-Match: *) whose body is this owner bind alone; the owner is read back."),
+        // #3515; owner decision 2026-10-29 (B) (provisioning seeds the sprk_aisearchindex picker rows, owned by the same team, design
+        // §13.3a). The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
+        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "IndexRowCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b search-index catalog seed (#3515, owner decision 2026-10-29 (B)): a NEW sprk_aisearchindex picker row (files: Document; "
+            + "records: Matter, Project, Invoice) is created owned by the Customer Configuration Owners team (design §13.3a: whatever "
+            + "creates these rows follows FR-39's rules); read back (a mis-owned run's rows are deleted); an existing row is never "
+            + "re-owned or overwritten."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -1097,14 +1105,14 @@ public class RecordOwnerAssignmentCensusTests
 
     // #2429 / FR-39: a CustomerConfiguration owner write has the same narrow shape as a RestrictedContentConfiguration one, with its own
     // team and tables: the owner value is the team id the file parsed from CustomerConfigurationOwnerTeamId (H7c's Customer Configuration
-    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping tables only, and a PATCH
-    // carries an owner only through an OWNER-ONLY member (design §13.3a re-own, owner decision 2026-12-01): its body writes the owner
-    // key and nothing else, so re-owning an existing row never writes another column of it.
+    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping and search-index catalog
+    // tables only, and a PATCH carries an owner only through an OWNER-ONLY member (design §13.3a re-own, owner decision 2026-12-01): its
+    // body writes the owner key and nothing else, so re-owning an existing row never writes another column of it.
     private static readonly Regex CustomerConfigurationTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bCustomerConfigurationOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
     private static readonly string[] CustomerConfigurationSets =
-        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"" };
+        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"", "\"sprk_aisearchindexes\"" };
 
     /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, the only tables it creates, and
     /// whether an existing row may be re-owned to the team through an owner-only member.</summary>
@@ -1262,7 +1270,7 @@ public class RecordOwnerAssignmentCensusTests
         var files = ServerFiles();
         var globalKeys = GlobalOwnerKeys(files);
         var entries = OwnerWrites.Where(e => e.Kind == OwnerWriteKind.CustomerConfiguration).ToList();
-        Assert.NotEmpty(entries); // the H12b field-mapping seed is censused
+        Assert.NotEmpty(entries); // the H12b field-mapping and search-index catalog seeds are censused
         var problems = entries
             .SelectMany(e => CodeOf(files, e.FileName) is { } code
                 ? TeamConfigurationProblems(code, e.FileName, e.Member, globalKeys, CustomerConfigurationShape)
@@ -1273,7 +1281,7 @@ public class RecordOwnerAssignmentCensusTests
             "CustomerConfiguration owner writes outside their narrow shape (#2429, FR-39):" + Environment.NewLine +
             string.Join(Environment.NewLine, problems));
 
-        // Must-not-fire controls: the sanctioned shape, for each of the two tables.
+        // Must-not-fire controls: the sanctioned shape, for each of the three tables.
         const string parse = "if (!Guid.TryParse(input.CustomerConfigurationOwnerTeamId, out var teamId)) return; ";
         const string member = "private static Dictionary<string, object?> Body(string n, Guid teamId) => new() { [\"sprk_name\"] = n, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
         static string Sanctioned(string set) =>
