@@ -321,7 +321,7 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
 
-## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): PR #3454 open, not yet on dev
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): MERGED (#3454, master fa7ece12a7); Console deploy from 2aa4d01cc4 running; page waits on uac-r2
 
 Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (owner go there). The Console's Invoice Review modal shows this page, so it changes there too.
 
@@ -330,7 +330,7 @@ Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (o
 - [ ] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered.
 - [ ] **Scrollbars:** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Owner 2026-11-30: keep the ADR-051 rule and the thin scrollbar (path C); "hidden until hover" is liked as a possible later rule change, not built.
 
-## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): committed locally, PR after #3454 merges
+## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): MERGED (#3460, master fa7ece12a7); Console deploy from 2aa4d01cc4 running; form launch page waits on uac-r2
 
 Needs: a master PR (owner go), then the Console (auto on master push) and uac-r2's `sprk_createinvoicewizard` redeploy (owner go there).
 
