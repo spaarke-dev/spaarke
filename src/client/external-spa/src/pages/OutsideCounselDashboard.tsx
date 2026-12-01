@@ -71,6 +71,7 @@ import { PageContainer } from '../components/PageContainer';
 import { SectionCard } from '../components/SectionCard';
 import { TruncatedListNotice } from '../components/TruncatedListNotice';
 import { ACCESS_LEVEL_LABELS } from '../components/record/recordAccess';
+import { recordPathFor } from '../components/detail/record-targets';
 import { AccessLevel } from '../types';
 
 // ---------------------------------------------------------------------------
@@ -907,7 +908,8 @@ export const OutsideCounselDashboard: React.FC = () => {
     };
   }, [context]);
 
-  const handleProjectClick = (projectId: string) => navigate(`/project/${projectId}`);
+  // D-53: the standalone project page is retired; a project opens in the record view on the workspace.
+  const handleProjectClick = (projectId: string) => navigate(recordPathFor('sprk_project', projectId) ?? '/');
 
   if (contextError) {
     return (

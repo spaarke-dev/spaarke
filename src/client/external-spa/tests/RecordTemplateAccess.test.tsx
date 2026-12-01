@@ -583,7 +583,10 @@ describe('project: "Your access" is the /me level; a create needs the level and 
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(ALL_CREATE));
+      // D-53 (#3469): a Collaborate caller on a project is also offered Invite user (Contacts header), in page order.
+      await waitFor(() =>
+        expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage', 'addEvent'])
+      );
       expect(yourAccess(dialog)).toBe('Collaborate');
     },
     SLOW
@@ -640,7 +643,7 @@ describe('project: "Your access" is the /me level; a create needs the level and 
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'newMessage']));
+      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage']));
       // The events list has answered once its line is there (no fixed wait). The caller holds Collaborate, so the line
       // must not say "needs Collaborate access": the list's "no" is not the level's (fix round 1 B).
       await waitFor(() => expect(noteOf(dialog, 'tasksEvents')).toBe('You can view these events, but not add one.'));

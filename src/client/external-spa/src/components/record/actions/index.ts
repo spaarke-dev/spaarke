@@ -14,6 +14,7 @@ import type { RecordActionHostContext, RecordToolbarActionId } from '../recordTe
 import { DocumentDownloadAction } from './DocumentDownloadAction';
 import { EventEditAction } from './EventEditAction';
 import { EventStatusAction } from './EventStatusAction';
+import { InviteUserAction } from './InviteUserAction';
 import { RecordDeleteActionHost } from './RecordDeleteAction';
 import { SubmitInvoiceAction } from './SubmitInvoiceAction';
 
@@ -26,4 +27,6 @@ export const RECORD_ACTION_HOSTS: Readonly<Partial<Record<RecordToolbarActionId,
     // Task 015 (FR-36): the Event record's Edit and Change status; each is offered only on the BFF's own per-event answer.
     edit: EventEditAction,
     changeStatus: EventStatusAction,
+    // D-53 (#3469): the project's Contacts section header; offered only on a known Collaborate or Full Access level.
+    invite: InviteUserAction,
   };

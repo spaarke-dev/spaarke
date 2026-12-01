@@ -39,7 +39,7 @@ import type { InvoiceCoreRecordKind } from '@spaarke/ui-components/components/In
 import type { InvoiceFirmRecordsResponse } from '../../api/web-api-client';
 import type { BackendPlane } from '../../auth/backend-selection';
 import type { ExternalUserContextResponse } from '../../auth/bff-client';
-import { canCreate as levelCanCreate, mapAccessLevelString } from '../../hooks/useAccessLevel';
+import { canCreate as levelCanCreate, canInvite, mapAccessLevelString } from '../../hooks/useAccessLevel';
 import { AccessLevel } from '../../types';
 import type { RecordHostAction, RecordSectionId, RecordToolbarActionId } from './recordTemplate.types';
 
@@ -260,6 +260,30 @@ export function recordAccessFactsOf(
   const levelGuessed =
     callerContext !== null && level === undefined && decidingLevelOf(root, recordId, callerContext) !== undefined;
   return { callerContext, level, levelGuessed };
+}
+
+/**
+ * The caller's `/me` level on this PROJECT when it lets them invite colleagues (Collaborate or Full Access; owner C4), else
+ * `undefined` (R4 D-53, #3469: the Contacts section's "Invite user" and the caller's issued grants).
+ *
+ * Fails closed and shows nothing it does not know: a level is returned only when `/me` has answered AND names a recognised
+ * level for THIS project (`recordLevelOf`: no entry, an unrecognised label and an unknown or failed `/me` are all
+ * `undefined`, never View Only by guess). Only a project (`root` `projects`) qualifies: the grant route is the project's.
+ * It is the retired Project page's rule (`canInvite(useAccessLevel(id))`) with one addition: a caller `/me` identifies as a
+ * workforce systemuser (`systemUserId` set, whether or not it also has a linked contact and a `writeAccessPerRecord`
+ * level) is never offered it. The grant, list and revoke routes (`ContactGrantorAuthorizationFilter`) are for contact
+ * principals only and answer a workforce caller 403 `use_manage_access`. A contact caller with `writeAccessPerRecord` and
+ * a level for the project still qualifies. The server re-checks the caller's effective level on every grant.
+ */
+export function inviteLevelOf(
+  root: string | undefined,
+  recordId: string,
+  callerContext: ExternalUserContextResponse | null
+): AccessLevel | undefined {
+  if (root !== 'projects') return undefined;
+  if (typeof callerContext?.systemUserId === 'string' && callerContext.systemUserId !== '') return undefined;
+  const level = recordLevelOf(root, recordId, callerContext);
+  return level !== undefined && canInvite(level) ? level : undefined;
 }
 
 /** The rights a project caller's `/me` level gates (the message thread is not one: it follows the thread alone). */
