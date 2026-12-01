@@ -276,6 +276,12 @@ public static class SemanticSearchEndpoints
             // NFR-08 (rejected index name MUST surface as ProblemDetails 400).
             throw;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away (the Console aborts a superseded search): not a server error (GitHub #3488).
+            logger.LogInformation("Semantic search for tenant {TenantId} was cancelled by the caller", tenantId);
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Semantic search failed for tenant {TenantId}", tenantId);
@@ -430,6 +436,12 @@ public static class SemanticSearchEndpoints
             // global `UseExceptionHandler` middleware renders the canonical
             // ProblemDetails JSON per ADR-019 (e.g., 400 INDEX_NOT_ALLOWED).
             throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away: not a server error (GitHub #3488).
+            logger.LogInformation("Semantic search count for tenant {TenantId} was cancelled by the caller", tenantId);
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         catch (Exception ex)
         {
