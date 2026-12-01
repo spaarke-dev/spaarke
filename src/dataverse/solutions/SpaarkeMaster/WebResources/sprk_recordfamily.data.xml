@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <WebResourceId>{c06d17cd-f074-40c8-842f-b64871efebd8}</WebResourceId>
+  <WebResourceId>{7c105261-b8da-f111-84e8-00224820fd20}</WebResourceId>
   <Name>sprk_recordfamily</Name>
   <DisplayName>Record Family</DisplayName>
   <WebResourceType>1</WebResourceType>
@@ -10,5 +10,5 @@
   <IsCustomizable>1</IsCustomizable>
   <CanBeDeleted>1</CanBeDeleted>
   <IsHidden>0</IsHidden>
-  <FileName>/WebResources/sprk_recordfamilyC06D17CD-F074-40C8-842F-B64871EFEBD8</FileName>
+  <FileName>/WebResources/sprk_recordfamily7C105261-B8DA-F111-84E8-00224820FD20</FileName>
 </WebResource>
