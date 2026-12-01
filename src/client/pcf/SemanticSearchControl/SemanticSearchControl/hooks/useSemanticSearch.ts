@@ -22,18 +22,24 @@ import { SemanticSearchApiService } from '../services';
 /**
  * Default search options.
  *
- * v1.1.49 — `limit` raised from 8 → 25 to power the lazy-load infinite scroll
- * (Item 9). The PCF requests 25 docs per page on initial load AND each
- * `loadMore` call; the sentinel-driven hook in the parent fires `loadMore`
- * as the user scrolls. The BFF already supports `offset`/`count` on the
- * /api/ai/search endpoint (SemanticSearchEndpoints → BuildSearchOptions
- * passes `Skip = offset`, `Size = limit`).
+ * `limit` is the page size: the control requests 25 documents on the first search AND on each `loadMore` call, and
+ * the lazy-load sentinel in the parent fires `loadMore` as the user scrolls. Where a page starts is not an option
+ * set here: the first page starts at offset 0, and each further page starts where the server said the last one
+ * stopped (`metadata.nextOffset`, or `metadata.nextCursor` for an all-records search; see {@link PageStart}).
  */
 const DEFAULT_OPTIONS: SearchOptions = {
   limit: 25,
   offset: 0,
   includeHighlights: true,
 };
+
+/**
+ * How many pages in a row, across the first search and every load-more, may add no new row before the hook stops
+ * loading. A page can add nothing while the server still offers more (every row on it was already shown, or was one
+ * the user cannot open), and an empty page leaves the list's lazy-load sentinel in view, so the control would
+ * request the next page at once; this bounds that chain.
+ */
+const MAX_EMPTY_PAGES_IN_A_ROW = 3;
 
 /**
  * Where a page starts, as the server last said (#3439): an offset for a search within a record or document set, an
@@ -67,6 +73,15 @@ function isCursorRefused(err: unknown): boolean {
   return (err as SearchError | null)?.code === 'INVALID_CURSOR';
 }
 
+/** What a search was asked, kept so every further page asks the same thing (even if the props change meanwhile). */
+interface SearchTarget {
+  query: string;
+  filters: SearchFilters;
+  scope: SearchScope;
+  scopeId: string | null;
+  searchIndexName: string | null | undefined;
+}
+
 /**
  * Return type for useSemanticSearch hook
  */
@@ -74,7 +89,10 @@ interface UseSemanticSearchResult {
   /** Current search results */
   results: SearchResult[];
 
-  /** Total count of results from API */
+  /**
+   * Total count of results from API. At least the number loaded; the server's own total where it reports the whole
+   * result set (a search within a record), otherwise the count on the last page it returned.
+   */
   totalCount: number;
 
   /** Current search state */
@@ -86,8 +104,14 @@ interface UseSemanticSearchResult {
   /** Whether currently loading more results */
   isLoadingMore: boolean;
 
-  /** Current error, if any */
+  /** Current error of a search (replaces the list), if any */
   error: SearchError | null;
+
+  /**
+   * Error of the last load-more, if it failed. The loaded results are kept; calling `loadMore` again asks for the
+   * same page and clears this. Cleared by the next search or reset.
+   */
+  loadMoreError: SearchError | null;
 
   /** Whether more results are available */
   hasMore: boolean;
@@ -137,7 +161,7 @@ export function useSemanticSearch(
   scopeId: string | null,
   /**
    * FR-PCF-02 (Wave 9 wiring) — Azure AI Search index name forwarded into
-   * every search/searchUnion/loadMore call. Sourced from the PCF manifest's
+   * every search/loadMore call. Sourced from the PCF manifest's
    * `searchIndexName` bound property (task 030) which itself binds to the
    * scope record's `sprk_searchindexname` Dataverse field.
    *
@@ -146,6 +170,8 @@ export function useSemanticSearch(
    * - `null` / `undefined` / empty / whitespace → service omits the field
    *   entirely (per `SemanticSearchApiService.transformRequest`) and the
    *   BFF falls through to its tenant default index chain (FR-BFF-04).
+   *
+   * Captured when `search` runs; every further page of that search uses the same index.
    */
   searchIndexName?: string | null
 ): UseSemanticSearchResult {
@@ -154,18 +180,21 @@ export function useSemanticSearch(
   const [totalCount, setTotalCount] = useState(0);
   const [state, setState] = useState<SearchState>('idle');
   const [error, setError] = useState<SearchError | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<SearchError | null>(null);
   const [query, setQuery] = useState('');
 
-  // Track current filters to use in loadMore
-  const filtersRef = useRef<SearchFilters>({
-    documentTypes: [],
-    matterTypes: [],
-    dateRange: null,
-    fileTypes: [],
-    threshold: 50,
-    searchMode: 'hybrid',
-    associatedOnly: true,
-  });
+  // What the current search was asked (query, filters, scope, index), read by loadMore.
+  const targetRef = useRef<SearchTarget | null>(null);
+
+  // Bumped by every search() and reset(). A response that arrives after the generation moved on belongs to a search
+  // that is no longer shown; it is dropped, so it can never overwrite the newer search's results or state.
+  const generationRef = useRef(0);
+
+  // True while a loadMore request is in flight, so two calls from the same render (a sentinel firing twice) send one.
+  const loadMoreInFlightRef = useRef(false);
+
+  // Pages in a row, across search() and loadMore(), that added no new row.
+  const emptyStreakRef = useRef(0);
 
   // Where the next page starts, as the server reported it (#3439). Null means there is nothing more to load. The old
   // test (shown < total) never held: the server's total is the count on the returned page.
@@ -177,16 +206,32 @@ export function useSemanticSearch(
   const isLoadingMore = state === 'loadingMore';
 
   /**
+   * The next page to offer after a page that added `added` new rows: what the server said, unless this is the
+   * MAX_EMPTY_PAGES_IN_A_ROW-th page in a row that added nothing, which ends the loading.
+   */
+  const settleNextPage = useCallback((response: SearchResponse, added: number): PageStart | null => {
+    emptyStreakRef.current = added > 0 ? 0 : emptyStreakRef.current + 1;
+    const next = nextPageOf(response);
+    return emptyStreakRef.current >= MAX_EMPTY_PAGES_IN_A_ROW ? null : next;
+  }, []);
+
+  /**
    * Execute a new search (clears previous results).
    * Empty query is supported — returns all documents in scope ordered by date.
    */
   const search = useCallback(
     async (searchQuery: string, filters: SearchFilters): Promise<void> => {
+      const generation = ++generationRef.current;
+      loadMoreInFlightRef.current = false;
+      emptyStreakRef.current = 0;
+      const target: SearchTarget = { query: searchQuery, filters, scope, scopeId, searchIndexName };
+      targetRef.current = target;
+
       // Update state
       setQuery(searchQuery);
-      filtersRef.current = filters;
       setState('loading');
       setError(null);
+      setLoadMoreError(null);
 
       // Clear previous results
       setResults([]);
@@ -194,14 +239,9 @@ export function useSemanticSearch(
       setNextPage(null);
 
       try {
-        // multi-container-multi-index-r1 (post-Phase D UAT): single source-of-truth
-        // is now the AI Search index. The wizard pipeline + "Send to Index" ribbon
-        // reliably populate `spaarke-files-index` with parentEntityType/parentEntityId
-        // on every chunk, so the semantic search (filtered by parent) returns the
-        // complete set. The previous `searchUnion` (semantic + Dataverse-associated
-        // merged client-side) was an indexing-reliability workaround and is retired
-        // — it caused the PCF and Code Page surfaces to drift since the Code Page
-        // never had the union. Both surfaces now query the same path identically.
+        // Single source of truth is the AI Search index: the wizard pipeline + "Send to Index" ribbon populate it with
+        // parentEntityType/parentEntityId on every chunk, so one semantic search (filtered by parent) returns the
+        // complete set. Both this control and the Code Page query the same path.
         const response = await apiService.search(
           {
             query: searchQuery,
@@ -213,58 +253,60 @@ export function useSemanticSearch(
           // FR-PCF-02 (Wave 9 wiring) — forward manifest-bound index name.
           searchIndexName ?? undefined
         );
+        if (generation !== generationRef.current) return;
 
         setResults(response.results);
         setTotalCount(Math.max(response.results.length, response.totalCount));
-        setNextPage(nextPageOf(response));
+        setNextPage(settleNextPage(response, response.results.length));
         setState('success');
       } catch (err) {
+        if (generation !== generationRef.current) return;
         const searchError = err as SearchError;
         console.error('[useSemanticSearch] Search error:', searchError);
         setError(searchError);
         setState('error');
       }
     },
-    [apiService, scope, scopeId, searchIndexName]
+    [apiService, scope, scopeId, searchIndexName, settleNextPage]
   );
 
   /**
-   * Load more results (pagination)
+   * Load more results (pagination). A failure keeps the loaded results and is reported in `loadMoreError`; calling
+   * this again asks for the same page.
    */
   const loadMore = useCallback(async (): Promise<void> => {
     // Don't load more if already loading or no more results
-    if (state === 'loading' || state === 'loadingMore' || nextPage === null) {
+    const target = targetRef.current;
+    if (state === 'loading' || state === 'loadingMore' || nextPage === null || target === null) {
       return;
     }
+    if (loadMoreInFlightRef.current) return;
+    loadMoreInFlightRef.current = true;
+    const generation = generationRef.current;
 
+    setLoadMoreError(null);
     setState('loadingMore');
 
     try {
-      // v1.1.49 — loadMore uses plain `search()` (NOT searchUnion). The
-      // initial union returns up to N (semantic) + M (associated) docs at
-      // offset=0; subsequent pages continue paginating the SEMANTIC path
-      // only — the Dataverse-associated path returns its full small N up
-      // front and has no meaningful "next page". Newly appended semantic
-      // docs are deduped by id below so the union remains coherent.
+      // Further pages continue the same search: plain `search()` with the page start the server gave. The query,
+      // filters, scope and index are the ones the search used, not whatever the props are now.
       const response = await apiService.search(
         {
-          query,
-          scope,
-          scopeId,
-          filters: filtersRef.current,
+          query: target.query,
+          scope: target.scope,
+          scopeId: target.scopeId,
+          filters: target.filters,
           // #3439: continue where the server said the last page stopped (its next offset, or an all-records
           // search's cursor) — not at the number of results shown.
           options: optionsFrom(nextPage),
         },
-        // FR-PCF-02 (Wave 9 wiring) — forward manifest-bound index name on
-        // the paginated semantic path too, so subsequent pages route to the
-        // same index as the initial union.
-        searchIndexName ?? undefined
+        // FR-PCF-02 (Wave 9 wiring) — the index the search used, so every page routes to the same index.
+        target.searchIndexName ?? undefined
       );
+      if (generation !== generationRef.current) return;
 
-      // Append new results to existing, defensive-deduping by documentId so
-      // any overlap with the initial associated-only page is collapsed.
-      // A text query can return one document on two pages; it is shown once, from the first page it arrived on.
+      // Append new results to existing. A text query can return one document on two pages; it is shown once, from
+      // the first page it arrived on.
       const seen = new Set(results.map(r => r.documentId));
       const fresh = response.results.filter(r => {
         if (seen.has(r.documentId)) return false;
@@ -272,41 +314,44 @@ export function useSemanticSearch(
         return true;
       });
       setResults([...results, ...fresh]);
-      // The server's total is the count on the returned page; the count shown is at least what is loaded.
+      // The server's total is the whole result set on a search within a record, else the count on the returned
+      // page; the count shown is at least what is loaded.
       setTotalCount(Math.max(results.length + fresh.length, response.totalCount));
-      setNextPage(nextPageOf(response));
+      setNextPage(settleNextPage(response, fresh.length));
       setState('success');
     } catch (err) {
+      if (generation !== generationRef.current) return;
       // A cursor expires after a while: keep what is shown and load no more, rather than showing an error.
       if (isCursorRefused(err)) {
         setNextPage(null);
         setState('success');
         return;
       }
-      const searchError = err as SearchError;
-      setError(searchError);
-      setState('error');
+      // Keep the loaded list; the page that failed stays next, so a retry asks for it again.
+      console.error('[useSemanticSearch] Load more error:', err);
+      setLoadMoreError(err as SearchError);
+      setState('success');
+    } finally {
+      // A newer search() or reset() has already cleared the flag for its own requests; leave it.
+      if (generation === generationRef.current) loadMoreInFlightRef.current = false;
     }
-  }, [apiService, scope, scopeId, query, results, state, nextPage, searchIndexName]);
+  }, [apiService, results, state, nextPage, settleNextPage]);
 
   /**
    * Clear all results and reset state
    */
   const reset = useCallback(() => {
+    generationRef.current++;
+    loadMoreInFlightRef.current = false;
+    emptyStreakRef.current = 0;
+    targetRef.current = null;
     setResults([]);
     setTotalCount(0);
     setNextPage(null);
     setState('idle');
     setError(null);
+    setLoadMoreError(null);
     setQuery('');
-    filtersRef.current = {
-      documentTypes: [],
-      matterTypes: [],
-      dateRange: null,
-      fileTypes: [],
-      threshold: 0,
-      searchMode: 'hybrid',
-    };
   }, []);
 
   return {
@@ -316,6 +361,7 @@ export function useSemanticSearch(
     isLoading,
     isLoadingMore,
     error,
+    loadMoreError,
     hasMore,
     query,
     search,

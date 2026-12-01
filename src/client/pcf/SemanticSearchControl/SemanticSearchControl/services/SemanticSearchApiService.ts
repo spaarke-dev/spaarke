@@ -44,6 +44,20 @@ export interface PreviewUrlResponse {
 }
 
 /**
+ * Whether the "associated documents only" setting means anything for a scope: it narrows a search within one
+ * record, so it applies to every scope except an all-records ('all') or document-set ('custom') search. The server
+ * refuses `scope: 'all'` together with `associatedOnly`.
+ */
+export function supportsAssociatedOnly(scope: string): boolean {
+  return scope !== 'all' && scope !== 'custom';
+}
+
+/** The effective associatedOnly of a request: the filter's value, where the scope supports it, else false. */
+export function isAssociatedOnly(request: SearchRequest): boolean {
+  return supportsAssociatedOnly(request.scope) && request.filters?.associatedOnly === true;
+}
+
+/**
  * Service for semantic search API calls.
  *
  * MIGRATION NOTE: This service now uses authenticatedFetch() from @spaarke/auth
@@ -63,6 +77,9 @@ export class SemanticSearchApiService {
 
   /**
    * v1.1.49 (Item 8 Part B) — "All Documents" client-side merge.
+   *
+   * No production caller: the control pages through `search()` alone (the union was retired from the hook,
+   * multi-container-multi-index-r1). Kept as public service API and covered by the service tests.
    *
    * Investigation (see SemanticSearchService.cs Step 4 BuildFilter + line 96
    * SearchAssociatedOnlyAsync): the BFF treats `associatedOnly` as TWO
@@ -227,8 +244,7 @@ export class SemanticSearchApiService {
     // every result is 'associated'. Otherwise the BFF returned semantic
     // (AI-Search) results. Note: `searchUnion` overrides this tagging on
     // its dedupe step (associated wins on conflict) — see above.
-    const relationshipTag: 'associated' | 'semantic' =
-      request.filters?.associatedOnly === true ? 'associated' : 'semantic';
+    const relationshipTag: 'associated' | 'semantic' = isAssociatedOnly(request) ? 'associated' : 'semantic';
 
     try {
       // Transform PCF request format to API format
@@ -593,8 +609,9 @@ export class SemanticSearchApiService {
       entityType,
       entityId,
       // Pass associatedOnly to the BFF so it can branch to the Dataverse-direct path.
-      // The BFF requires scope=entity + entityType + entityId when this is true.
-      associatedOnly: request.filters?.associatedOnly ?? false,
+      // The BFF requires scope=entity + entityType + entityId when this is true, so it is only sent for a search
+      // within a record: an all-records or document-set search sends false, whatever the filter still says.
+      associatedOnly: isAssociatedOnly(request),
       ...indexField,
       filters: request.filters
         ? {

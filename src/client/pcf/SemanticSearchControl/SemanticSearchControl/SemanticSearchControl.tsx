@@ -54,7 +54,12 @@ import {
   type ListSortDirection,
 } from './components';
 import { useSemanticSearch, useFilters, useFilterOptions, useDocumentListPrefs } from './hooks';
-import { SemanticSearchApiService, NavigationService, DataverseMetadataService } from './services';
+import {
+  SemanticSearchApiService,
+  NavigationService,
+  DataverseMetadataService,
+  supportsAssociatedOnly,
+} from './services';
 import { resolveSearchIndexNameAsync } from './services/SearchIndexResolver';
 import {
   bulkDownloadFailureForStatus,
@@ -175,6 +180,16 @@ const useStyles = makeStyles({
     ...shorthands.padding(tokens.spacingHorizontalS),
     backgroundColor: tokens.colorNeutralBackground2,
     ...shorthands.borderTop(tokens.strokeWidthThin, 'solid', tokens.colorNeutralStroke1),
+  },
+
+  // Inline note at the end of the list when loading a further page failed: the rows stay, this offers a retry.
+  loadMoreError: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: tokens.spacingHorizontalM,
+    ...shorthands.padding(tokens.spacingVerticalS, tokens.spacingHorizontalM),
+    ...shorthands.borderTop(tokens.strokeWidthThin, 'solid', tokens.colorNeutralStroke2),
   },
 
   // Centered content container for states
@@ -569,8 +584,30 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
   const boundSearchIndexName = resolvedSearchIndexName;
 
   // Search state management — declared BEFORE auth effects so useEffect can reference search
-  const { results, totalCount, isLoading, isLoadingMore, error, hasMore, query, search, loadMore, reset } =
-    useSemanticSearch(apiService, searchScope, scopeId, boundSearchIndexName);
+  const {
+    results,
+    totalCount,
+    isLoading,
+    isLoadingMore,
+    error,
+    loadMoreError,
+    hasMore,
+    query,
+    search,
+    loadMore,
+    reset,
+  } = useSemanticSearch(apiService, searchScope, scopeId, boundSearchIndexName);
+
+  // The associated-only toggle is a setting for a search within a record. An all-records or document-set search
+  // has no such toggle, so whatever `filters.associatedOnly` still holds is not in effect there (the service sends
+  // false). Everything below that branches on 'associated only' uses this effective value.
+  const associatedOnlyApplies = supportsAssociatedOnly(searchScope);
+  const associatedOnlyActive = associatedOnlyApplies && filters.associatedOnly === true;
+
+  // The lazy-load sentinel's callback: attached when there is more to load, nothing is loading, and no failed page
+  // is waiting for the user's retry (otherwise the sentinel, still in view, would request the failed page again in
+  // a loop).
+  const loadMoreOnSentinel = hasMore && !isLoadingMore && !loadMoreError ? loadMore : undefined;
 
   // Auto-load all documents once auth is ready (shows documents without requiring a search query).
   // search and filters intentionally omitted from deps — we only want to fire once on auth ready.
@@ -651,11 +688,10 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     setSelectedTags([]);
   }, [filters, setFilters]);
 
-  // Handle retry after error
+  // Handle retry after error. An empty query is a search too (it lists every document in scope), so this always
+  // searches again, like handleReload.
   const handleRetry = useCallback(() => {
-    if (query.trim()) {
-      void search(query, filters);
-    }
+    void search(query || '', filters);
   }, [query, filters, search]);
 
   // Handle result click
@@ -813,7 +849,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         // PCF surfaces tag filtering via `selectedTags` (FR-DOC-05/07); the
         // code-page parser supports `tags` so we forward it for parity.
         tags: selectedTags,
-        associatedOnly: filters.associatedOnly,
+        associatedOnly: associatedOnlyActive,
       },
       boundSearchIndexName ?? undefined
     );
@@ -825,6 +861,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     scopeId,
     isDarkMode,
     filters,
+    associatedOnlyActive,
     selectedTags,
     boundSearchIndexName,
   ]);
@@ -1632,8 +1669,9 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
               // v1.1.50 (Item 1) — Lazy-load sentinel parity with the
               // card view. Same gating as ResultsList: only attach when
               // there's more to load AND we're not already loading.
-              onLoadMoreSentinel={!filters.associatedOnly && hasMore && !isLoadingMore ? loadMore : undefined}
+              onLoadMoreSentinel={loadMoreOnSentinel}
             />
+            {renderLoadMoreError()}
           </>
         );
       }
@@ -1649,7 +1687,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
             results={filteredResults}
             isLoading={isLoading}
             isLoadingMore={isLoadingMore}
-            hasMore={!filters.associatedOnly && hasMore}
+            hasMore={hasMore}
             totalCount={filteredTotalCount}
             threshold={filters.threshold}
             onLoadMore={loadMore}
@@ -1679,9 +1717,10 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
             hideToolbar
             // v1.1.49 — Item 9: lazy-load sentinel — fires loadMore when the
             // bottom of the card grid enters the viewport.
-            onLoadMoreSentinel={!filters.associatedOnly && hasMore && !isLoadingMore ? loadMore : undefined}
+            onLoadMoreSentinel={loadMoreOnSentinel}
             compactMode={compactMode}
           />
+          {renderLoadMoreError()}
         </>
       );
     }
@@ -1695,6 +1734,22 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
           <Text>Enter a search query to find documents</Text>
         </div>
       </>
+    );
+  };
+
+  // A page that failed to load: the rows stay, and this says so at the end of the list with a retry (the same page
+  // is asked for again). Null when there is no failure.
+  const renderLoadMoreError = () => {
+    if (!loadMoreError) {
+      return null;
+    }
+    return (
+      <div className={styles.loadMoreError} role="alert">
+        <Text size={200}>More results could not be loaded.</Text>
+        <Button appearance="subtle" size="small" onClick={() => void loadMore()}>
+          Try again
+        </Button>
+      </div>
     );
   };
 
@@ -1786,8 +1841,8 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         </div>
         {hasSearched && !isLoading && totalCount > 0 && (
           <Text size={200} style={{ color: tokens.colorNeutralForeground3, marginTop: '4px' }}>
-            {filters.associatedOnly
-              ? `${filteredResults?.length ?? 0} associated document${(filteredResults?.length ?? 0) !== 1 ? 's' : ''}`
+            {associatedOnlyActive
+              ? `${totalCount} associated document${totalCount !== 1 ? 's' : ''}`
               : `${totalCount} document${totalCount !== 1 ? 's' : ''} found`}
           </Text>
         )}
@@ -1810,7 +1865,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         <CommandBar
           filters={filters}
           onFiltersChange={handleFiltersChange}
-          showAssociatedOnly={searchScope !== 'all' && searchScope !== 'custom'}
+          showAssociatedOnly={associatedOnlyApplies}
           fileTypeOptions={fileTypeOptions}
           tagOptions={tagOptions}
           optionsLoading={filterOptionsLoading}

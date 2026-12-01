@@ -218,6 +218,58 @@ describe('SemanticSearchApiService.search() — FR-PCF-02 searchIndexName forwar
   });
 });
 
+describe('SemanticSearchApiService.search() — associatedOnly is a record-scope setting (#3439 review)', () => {
+  beforeEach(() => {
+    mockAuthenticatedFetch.mockReset();
+  });
+
+  const associatedFilters: SearchFilters = { ...baseFilters, associatedOnly: true };
+
+  it('sends associatedOnly true for a search within a record', async () => {
+    mockSuccessResponse();
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    await service.search({ ...baseRequest, filters: associatedFilters });
+
+    expect(readSentBody().associatedOnly).toBe(true);
+  });
+
+  it('sends associatedOnly false for an all-records search, whatever the filter still says (the server refuses scope all with associatedOnly)', async () => {
+    mockSuccessResponse();
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    await service.search({ ...baseRequest, scope: 'all', scopeId: null, filters: associatedFilters });
+
+    const body = readSentBody();
+    expect(body.scope).toBe('all');
+    expect(body.associatedOnly).toBe(false);
+  });
+
+  it('sends associatedOnly false for a document-set search', async () => {
+    mockSuccessResponse();
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    await service.search({ ...baseRequest, scope: 'custom', scopeId: null, filters: associatedFilters });
+
+    expect(readSentBody().associatedOnly).toBe(false);
+  });
+
+  it('tags rows of an all-records search as semantic, not associated, when the filter still says associatedOnly', async () => {
+    mockAuthenticatedFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        results: [{ documentId: 'd1', name: 'D1' }],
+        metadata: { totalResults: 1, searchDurationMs: 1 },
+      }),
+    });
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    const response = await service.search({ ...baseRequest, scope: 'all', scopeId: null, filters: associatedFilters });
+
+    expect(response.results[0].relationship).toBe('semantic');
+  });
+});
 describe('SemanticSearchApiService.search() — paging cursor (#3439)', () => {
   beforeEach(() => {
     mockAuthenticatedFetch.mockReset();
