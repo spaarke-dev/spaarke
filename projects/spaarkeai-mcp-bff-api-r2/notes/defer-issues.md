@@ -384,3 +384,13 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-01, while merging master into r2 before the #3259 merge. It fails on a clean master (2 of 2 cases), so the r2 merge did not cause it.
 - **Cause:** `WorklistItemSummary.From` now writes the title only as a fallback. The test's seed has a rule name and a subject, so the title is null.
 - **Fix:** test only, prove the seed through `SubjectName`. The file is not r2's, so the fix is filed, not made here.
+
+## D-merge-2 — master's PlanAndLookupToolTests host lacks the worklist-refresh services → #3510
+- **Found:** 2026-12-01, full Sprk.Bff.Api.Tests run before the #3259 merge. 21 of 22 fail on a clean master 2e81b4f844 too.
+- **Cause:** 06a06a5307 added `hostOptions`, `store`, `cache` and `IScheduledJobLease admissionLock` to the worklist-refresh handler in `SignalReadEndpoints.cs`; the test host maps `MapSignalReadEndpoints()` without registering them ("Failure to infer one or more parameters").
+- **Fix:** test only, register those services in the host. Filed, not fixed here (not caused by r2).
+
+## D-merge-3 — ContactAadObjectIdColumnGuardTests trips on a provisioning comment → #3511
+- **Found:** 2026-12-01, same run; fails on clean master too.
+- **Cause:** the comment on `Sprk.Provisioning.ControlPlane.Core/Reconciler/HandlerRunInputs.cs:259` names `azureactivedirectoryobjectid` (a systemuser column, T266).
+- **Fix:** reword the comment or teach the guard to skip comments, with a must-not-fire control. customer-provisioning-orchestration-r1's line.
