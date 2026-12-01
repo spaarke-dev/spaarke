@@ -146,7 +146,11 @@ function fileReducer(state: IFileState, action: FileAction): IFileState {
         case "ADD_FILES": {
             // A re-picked file is ignored; a different file with a selected file's name is refused
             // (every row, retry and result below is keyed by name — task 128 review K1).
-            const { selectedFiles, validationErrors } = addSelectedFiles(state.selectedFiles, action.files);
+            const { selectedFiles, validationErrors } = addSelectedFiles(
+                state.selectedFiles,
+                action.files,
+                action.rejected,
+            );
             return { ...state, selectedFiles, validationErrors };
         }
         case "REMOVE_FILE":
@@ -325,7 +329,8 @@ export function DocumentUploadWizardDialog({
 
     // ── File handler callbacks ──────────────────────────────────────────────
     const handleFilesAdded = useCallback(
-        (files: IUploadedFile[]) => fileDispatch({ type: "ADD_FILES", files }),
+        (files: IUploadedFile[], rejected?: IFileValidationError[]) =>
+            fileDispatch({ type: "ADD_FILES", files, ...(rejected ? { rejected } : {}) }),
         []
     );
 
@@ -559,6 +564,7 @@ export function DocumentUploadWizardDialog({
                     <AddFilesStep
                         files={fileState.selectedFiles}
                         onFilesAdded={handleFilesAdded}
+                        onValidationErrors={handleValidationErrors}
                         onFileRemoved={handleFileRemoved}
                         parentEntityName={effectiveParentEntityName}
                         parentEntityType={effectiveParentEntityType}
@@ -667,6 +673,7 @@ export function DocumentUploadWizardDialog({
             effectiveParentEntityId,
             effectiveIsUnassociated,
             handleFilesAdded,
+            handleValidationErrors,
             handleFileRemoved,
             handleClearErrors,
             // Both are read by the Processing step's progress pane: without them the retry buttons

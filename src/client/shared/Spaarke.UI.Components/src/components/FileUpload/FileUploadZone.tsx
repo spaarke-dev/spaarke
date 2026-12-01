@@ -7,6 +7,8 @@
  *
  * Consumers can override defaults via the `validationConfig` prop, including
  * accepted extensions, max file size, and a custom validator callback.
+ * Recognized extensions: .pdf .docx .xlsx .pptx .txt .msg .eml — a file of any other
+ * type is rejected through `onValidationErrors`, even when listed in `acceptedExtensions`.
  *
  * Provides visual feedback (border highlight) on dragover.
  * Zero hardcoded colors — all styling via Fluent v9 semantic tokens.
@@ -35,13 +37,26 @@ const MIME_TO_FILE_TYPE: ReadonlyMap<AcceptedMimeType, UploadedFileType> = new M
   ['application/pdf', 'pdf'],
   ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
   ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'],
+  ['text/plain', 'txt'],
+  ['application/vnd.ms-outlook', 'msg'],
+  ['message/rfc822', 'eml'],
 ]);
 
 const EXTENSION_TO_FILE_TYPE: ReadonlyMap<string, UploadedFileType> = new Map([
   ['.pdf', 'pdf'],
   ['.docx', 'docx'],
   ['.xlsx', 'xlsx'],
+  ['.pptx', 'pptx'],
+  ['.txt', 'txt'],
+  ['.msg', 'msg'],
+  ['.eml', 'eml'],
 ]);
+
+/** The extension a file type is configured by (the reverse of EXTENSION_TO_FILE_TYPE). */
+const FILE_TYPE_TO_EXTENSION: ReadonlyMap<UploadedFileType, string> = new Map(
+  Array.from(EXTENSION_TO_FILE_TYPE, ([ext, type]) => [type, ext] as [UploadedFileType, string])
+);
 
 const DEFAULT_INPUT_ACCEPT =
   '.pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -175,8 +190,12 @@ function validateFile(
   const acceptedExtensions = getAcceptedExtensions(config);
   const maxSize = config?.maxFileSizeBytes ?? DEFAULT_MAX_FILE_SIZE_BYTES;
 
-  // Validate by MIME type and extension
-  const mimeValid = MIME_TO_FILE_TYPE.has(mimeType as AcceptedMimeType);
+  // Validate by MIME type and extension. A recognized MIME type admits the file only when the caller
+  // accepts that type's extension — otherwise a configured-out type (e.g. text/plain on a PDF-only
+  // zone) would slip past the allow-list.
+  const mimeFileType = MIME_TO_FILE_TYPE.get(mimeType as AcceptedMimeType);
+  const mimeValid =
+    mimeFileType !== undefined && acceptedExtensions.has(FILE_TYPE_TO_EXTENSION.get(mimeFileType) ?? '');
   const extValid = acceptedExtensions.has(ext);
 
   if (!mimeValid && !extValid) {

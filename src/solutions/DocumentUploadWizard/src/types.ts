@@ -51,7 +51,9 @@ export interface IFileState {
 
 /** Discriminated union of actions for the file state reducer. */
 export type FileAction =
-    | { type: "ADD_FILES"; files: IUploadedFile[] }
+    // `rejected`: files the drop zone refused in the same selection (type or size) — kept beside
+    // the name-collision errors so a mixed selection still tells the user what was left out.
+    | { type: "ADD_FILES"; files: IUploadedFile[]; rejected?: IFileValidationError[] }
     | { type: "REMOVE_FILE"; fileId: string }
     | { type: "SET_VALIDATION_ERRORS"; errors: IFileValidationError[] }
     | { type: "CLEAR_VALIDATION_ERRORS" }
@@ -141,8 +143,14 @@ export interface IResolvedParentContext {
 export interface IAddFilesStepProps {
     /** Currently selected files. */
     files: IUploadedFile[];
-    /** Callback when new files are accepted via drag-and-drop or browse. */
-    onFilesAdded: (files: IUploadedFile[]) => void;
+    /**
+     * Callback when new files are accepted via drag-and-drop or browse. `rejected` carries the files
+     * the same selection was refused (wrong type, too large), so they are not lost when accepted
+     * files arrive in the same batch.
+     */
+    onFilesAdded: (files: IUploadedFile[], rejected?: IFileValidationError[]) => void;
+    /** Callback when a selection contains files the drop zone refused (wrong type, too large). */
+    onValidationErrors: (errors: IFileValidationError[]) => void;
     /** Callback when a file is removed from the list. */
     onFileRemoved: (fileId: string) => void;
     /** Display name of the parent entity (shown in "Related To" info bar). */
