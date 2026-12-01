@@ -93,10 +93,13 @@
 //   - The owner is set ON THE CREATE (ownerid@odata.bind -> /teams(<id>)); never create-then-assign, so no row is ever owned by
 //     the provisioning identity.
 //   - A missing or non-GUID team id fails the scope closed before anything is read or written.
-//   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner). Before failing,
-//     the seeder DELETES every row this run created (rules before their profile): a resume would otherwise find the mis-owned
-//     row as an existing one, only report it and pass. When a delete fails, the scope fails naming the rows left, which an
-//     operator must delete or re-own before resuming (fail closed).
+//   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner). Any read-back
+//     that does not verify the row (another owner, an unreadable owner, a missing row, a GET that fails or throws) DELETES every
+//     row this run created (rules before their profile) before failing: a resume would otherwise find the unverified row as an
+//     existing one, only report it and pass. When a delete fails, the scope fails naming the rows left, which an operator must
+//     delete or re-own before resuming (fail closed).
+//     Known limit: a cancellation of the run (its token) propagates without deleting; a row created just before it is
+//     unverified, and a resume finds it as an existing row (its owner is still reported).
 //   - An existing row owned by anyone else is NOT re-owned: it is named in the result text (report only, the policies scope's
 //     rule; re-owning live rows is an owner-approved action, §13.2 (b)). Every row the lookup matches is checked, not only the
 //     first.
@@ -329,7 +332,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                     (processed.Count > 0
                         ? $"({processed.Count} profile(s) already processed this invocation: {string.Join(", ", processed)}.) "
                         : string.Empty) +
-                    (run.RowsLeftBehind
+                    (run.ReadBackFailed
                         ? string.Empty
                         : "Every upsert is find-by-name -> create-if-missing (skip if present), so a full retry is safe.");
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
@@ -675,15 +678,16 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
     /// <summary>
     /// FR-39 read-back: a row this run created must be owned by the team. Anything else (another owner, an unreadable owner, a
-    /// missing row) fails the scope; the seeder never retries under another owner. On an owner that is not the team, every row
-    /// this run created is deleted first, so the failure survives a resume (see <see cref="RemoveCreatedRowsAsync"/>).
+    /// missing row, a GET that fails or throws) fails the scope; the seeder never retries under another owner. Before failing,
+    /// every row this run created is deleted, so the failure survives a resume (see <see cref="RemoveCreatedRowsAsync"/>).
     /// </summary>
     private async Task<AppConfigSeederResult?> ReadBackOwnerAsync(
         Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, SeedRun run, CancellationToken cancellationToken)
     {
         var getUri = new Uri(envUri,
             $"{Api}{entitySet}?$filter={Uri.EscapeDataString($"{idColumn} eq {id:D}")}&$select={idColumn},_ownerid_value");
-        string? owner;
+        string problem;
+        var ownerMismatch = false;
         try
         {
             using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
@@ -691,48 +695,55 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!getResponse.IsSuccessStatusCode)
             {
-                return AppConfigSeederResult.Failed(
-                    $"owner read-back GET {entitySet} {id:D} returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. Body: {Truncate(text, 400)}");
+                problem = $"owner read-back GET {entitySet} {id:D} returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. Body: {Truncate(text, 400)}";
             }
-
-            using var doc = JsonDocument.Parse(text);
-            var values = doc.RootElement.GetProperty("value");
-            if (values.GetArrayLength() == 0)
+            else
             {
-                return AppConfigSeederResult.Failed($"owner read-back: the {entitySet} row {id:D} this run created is absent.");
-            }
+                using var doc = JsonDocument.Parse(text);
+                var values = doc.RootElement.GetProperty("value");
+                if (values.GetArrayLength() == 0)
+                {
+                    problem = $"owner read-back: the {entitySet} row {id:D} this run created is absent.";
+                }
+                else
+                {
+                    var owner = OwnerOf(values[0]);
+                    if (Guid.TryParse(owner, out var ownerId) && ownerId == teamId)
+                    {
+                        return null;
+                    }
 
-            owner = OwnerOf(values[0]);
+                    ownerMismatch = true;
+                    problem = $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
+                        "(FR-39).";
+                }
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            return AppConfigSeederResult.Failed($"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}");
+            problem = $"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}";
         }
 
-        if (Guid.TryParse(owner, out var ownerId) && ownerId == teamId)
-        {
-            return null;
-        }
-
-        var mismatch = $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
-            "(FR-39).";
+        // A row this run created that is not verified is never left for a resume to find as an existing row.
+        run.ReadBackFailed = true;
         var (removed, left) = await RemoveCreatedRowsAsync(envUri, bearerToken, run, cancellationToken).ConfigureAwait(false);
         if (left.Count == 0)
         {
             return AppConfigSeederResult.Failed(
-                mismatch + $" The {removed.Count} row(s) this run created were deleted ({string.Join(", ", removed)}), so a resume re-creates " +
-                "them under the team. The seeder does not retry under another owner: check that the team holds the Customer Configuration " +
-                "Owner role (H7c) and resume.");
+                problem + $" The {removed.Count} row(s) this run created were deleted ({string.Join(", ", removed)}), so a resume re-creates " +
+                "them under the team." +
+                (ownerMismatch
+                    ? " The seeder does not retry under another owner: check that the team holds the Customer Configuration Owner role (H7c) and resume."
+                    : string.Empty));
         }
 
-        run.RowsLeftBehind = true;
         return AppConfigSeederResult.Failed(
-            mismatch + $" {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. A resume would find them as " +
-            $"existing rows and only report their owner, so an operator must delete them or re-own them to the {OwnerTeamLabel} {teamId:D} " +
+            problem + $" {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. A resume would find them as " +
+            $"existing rows and only report them, so an operator must delete them or re-own them to the {OwnerTeamLabel} {teamId:D} " +
             "before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
     }
 
@@ -774,7 +785,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         if (left.Count > 0)
         {
-            _logger.LogWarning("H12b field-mapping seeder could not remove {Count} mis-owned row(s) it created: {Rows}", left.Count, string.Join("; ", left));
+            _logger.LogWarning("H12b field-mapping seeder could not remove {Count} unverified row(s) it created: {Rows}", left.Count, string.Join("; ", left));
         }
 
         return (removed, left);
@@ -844,8 +855,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         public List<(string EntitySet, Guid Id)> Created { get; } = new();
 
-        /// <summary>A mis-owned run could not remove every row it created: a plain retry is no longer safe.</summary>
-        public bool RowsLeftBehind { get; set; }
+        /// <summary>
+        /// A read-back did not verify a row this run created, so the run's rows were deleted or named as left: the failure says what
+        /// a resume does, and no "retry is safe" text is added.
+        /// </summary>
+        public bool ReadBackFailed { get; set; }
     }
 
     /// <summary>One default field-mapping profile this seeder maintains. Exposed <c>internal</c> so tests can construct fixtures directly.</summary>

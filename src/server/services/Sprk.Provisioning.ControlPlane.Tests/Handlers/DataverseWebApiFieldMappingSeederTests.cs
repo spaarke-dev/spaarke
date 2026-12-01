@@ -28,9 +28,10 @@
 //       `new DeferredAppConfigSeeder(` call sites (acceptance criterion #1).
 //   FR-39 (#2429, design §13.3a): every created profile and rule is owned ON THE CREATE by the Customer Configuration Owners
 //       team and read back; a missing team id fails closed with no request; an existing row owned by anyone else is reported,
-//       never re-owned or written (every matching row is checked, not only the first); a read-back owner that is not the team
-//       fails the scope after deleting the rows the run created, so a resume re-creates them under the team (when a delete fails,
-//       the failure names the rows an operator must remove).
+//       never re-owned or written (every matching row is checked, not only the first); a read-back that does not verify the row
+//       (an owner that is not the team, a GET that fails or throws) fails the scope after deleting the rows the run created, so a
+//       resume re-creates them under the team and no "retry is safe" claim is made (when a delete fails, the failure names the
+//       rows an operator must remove).
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -321,6 +322,48 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             .And.NotContain("a full retry is safe", "a resume would report the left rows as existing and pass");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeedAsync_CreatedRowReadBackFailsOrThrows_DeletesTheRowsThisRunCreated_AndClaimsNoSafeRetry(bool throws)
+    {
+        // The profile reads back owned by the team; the read-back of its first rule answers 503 (or throws), so that rule is unverified.
+        var fake = new FakeDataverse { FailReadBackOf = "sprk_fieldmappingrules", ReadBackThrows = throws };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain(throws ? "HttpRequestException" : "503")
+            .And.Contain("2 row(s) this run created were deleted")
+            .And.Contain("a resume re-creates them")
+            .And.NotContain("safe");
+        fake.Profiles.Should().BeEmpty("the profile this run created is removed with the unverified rule");
+        fake.Rules.Should().BeEmpty("an unverified rule left behind would pass a resume as an existing row");
+        var deletes = fake.Requests.Where(r => r.Method == HttpMethod.Delete).Select(r => r.Uri.AbsolutePath).ToList();
+        deletes.Should().HaveCount(2);
+        deletes[0].Should().Contain("/sprk_fieldmappingrules(", "rules are removed before the profile they are bound to");
+        deletes[1].Should().Contain("/sprk_fieldmappingprofiles(");
+        fake.Posts("sprk_fieldmappingrules").Should().HaveCount(1, "the scope stops at the first unverified row");
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatedRowReadBackFails_AndTheDeleteFails_FailsNamingTheRowsLeftForAnOperator()
+    {
+        var fake = new FakeDataverse { FailReadBackOf = "sprk_fieldmappingrules", FailDelete = HttpStatusCode.Forbidden };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        var ruleId = fake.Rules.Should().ContainSingle().Which["sprk_fieldmappingruleid"]!.GetValue<string>();
+        var profileId = fake.Profiles.Should().ContainSingle().Which["sprk_fieldmappingprofileid"]!.GetValue<string>();
+        result.Diagnostic.Should().Contain("503")
+            .And.Contain("could not be removed")
+            .And.Contain($"sprk_fieldmappingrules {ruleId}")
+            .And.Contain($"sprk_fieldmappingprofiles {profileId}")
+            .And.Contain("an operator must delete them or re-own them")
+            .And.NotContain("safe");
+    }
+
     [Fact]
     public async Task SeedAsync_SeveralExistingRowsMatchOneSeedRow_EveryForeignOwnedMatchIsNamed()
     {
@@ -531,6 +574,11 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
 
         public HttpStatusCode? FailRecordTypeGet { get; set; }
 
+        /// <summary>When set, every read-back by id of this table answers 503 (or throws, see <see cref="ReadBackThrows"/>).</summary>
+        public string? FailReadBackOf { get; set; }
+
+        public bool ReadBackThrows { get; set; }
+
         public List<(HttpMethod Method, Uri Uri, string? Body)> Requests { get; } = new();
 
         public List<(HttpMethod Method, Uri Uri, string? Body)> Posts(string entitySet)
@@ -582,6 +630,14 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
 
         private HttpResponseMessage Get(string path, string query)
         {
+            if (FailReadBackOf is { } failTable && path.EndsWith("/" + failTable, StringComparison.Ordinal)
+                && IdFilter(failTable == "sprk_fieldmappingrules" ? "sprk_fieldmappingruleid" : "sprk_fieldmappingprofileid", query) is not null)
+            {
+                return ReadBackThrows
+                    ? throw new HttpRequestException("connection reset")
+                    : Json(HttpStatusCode.ServiceUnavailable, "{\"error\":{\"message\":\"unavailable\"}}");
+            }
+
             if (path.EndsWith("/sprk_recordtype_refs", StringComparison.Ordinal))
             {
                 if (FailRecordTypeGet is { } status)
