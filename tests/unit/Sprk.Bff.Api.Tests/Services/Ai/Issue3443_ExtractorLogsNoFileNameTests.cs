@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
@@ -92,18 +93,108 @@ public class Issue3443_ExtractorLogsNoFileNameTests
         result.Success.Should().BeFalse();
         logger.ShouldNotContain(NamePart);
         logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("(other)"));
+        result.ErrorMessage.Should().NotContainEquivalentOf(NamePart, "callers log the result's message");
+    }
+
+    [Fact]
+    public async Task A_document_intelligence_failure_logs_no_file_name()
+    {
+        var logger = new CapturingLogger();
+        var service = new TextExtractorService(
+            ManagedIdentityOnlyOptions(), logger, NoOpCache(), managedIdentityCredential: new RejectingTokenCredential());
+        using var stream = Text("small");
+
+        var result = await service.ExtractAsync(stream, $"{NamePart}.pdf");
+
+        result.Success.Should().BeFalse();
+        logger.Entries.Should().Contain(e => e.Level == LogLevel.Error, "the rejected credential is logged");
+        logger.ShouldNotContain(NamePart);
+    }
+
+    [Fact]
+    public async Task A_layout_extraction_failure_logs_no_file_name()
+    {
+        var logger = new CapturingLogger();
+        var service = new TextExtractorService(
+            ManagedIdentityOnlyOptions(), logger, NoOpCache(), managedIdentityCredential: new RejectingTokenCredential());
+        using var stream = Text("small");
+
+        var result = await service.ExtractLayoutAsync(stream, $"{NamePart}.pdf");
+
+        result.Success.Should().BeFalse();
+        logger.Entries.Should().Contain(e => e.Level == LogLevel.Error);
+        logger.ShouldNotContain(NamePart);
+    }
+
+    /// <summary>
+    /// The Document Intelligence success lines cannot be reached without the service, so the source is checked too: no
+    /// log call in the extractor names the file other than through <c>FileKind</c>.
+    /// </summary>
+    [Fact]
+    public void No_log_call_in_the_extractor_names_the_file()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services", "Ai", "TextExtractorService.cs"));
+        var logCalls = Regex.Matches(source, @"_logger\.Log\w+\((?:[^;]|;(?!\s*$))*?\);", RegexOptions.Multiline)
+            .Select(m => m.Value)
+            .ToList();
+
+        logCalls.Should().HaveCountGreaterThan(30, "the scan must find the extractor's log calls");
+        logCalls.Should().NotContain(c => c.Contains("{FileName}"), "a log template names the file");
+        logCalls.Should().NotContain(
+            c => Regex.IsMatch(c.Replace("FileKind(fileName)", string.Empty), @"(?<![\w.])fileName(?!\w)"),
+            "a log call passes the file name");
     }
 
     [Theory]
     [InlineData("Contract.PDF", ".pdf")]
     [InlineData("notes.md", ".md")]
+    [InlineData("archive.zip", ".zip")]
     [InlineData("no-extension", "(none)")]
+    [InlineData("trailing.", "(none)")]
     [InlineData(null, "(none)")]
     [InlineData("scan.Client Name", "(other)")]
     [InlineData("archive.verylongext", "(other)")]
-    public void FileKind_gives_a_short_extension_or_a_placeholder(string? fileName, string expected)
+    [InlineData("Letter to Mr.Brown", "(other)")]
+    [InlineData("Smith v.Jones", "(other)")]
+    [InlineData("Invoice No.12345", "(other)")]
+    public void FileKind_names_a_known_file_type_or_a_placeholder(string? fileName, string expected)
     {
         TextExtractorService.FileKind(fileName).Should().Be(expected);
+    }
+
+    private static IOptions<DocumentIntelligenceOptions> ManagedIdentityOnlyOptions() =>
+        Options.Create(new DocumentIntelligenceOptions
+        {
+            DocIntelEndpoint = "https://test.cognitiveservices.azure.com/",
+            MaxFileSizeBytes = 100,
+        });
+
+    /// <summary>A managed identity whose token request fails the way Azure.Identity reports it (no network).</summary>
+    private sealed class RejectingTokenCredential : Azure.Core.TokenCredential
+    {
+        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => throw new Azure.Identity.AuthenticationFailedException("ManagedIdentityCredential authentication failed.");
+
+        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => throw new Azure.Identity.AuthenticationFailedException("ManagedIdentityCredential authentication failed.");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            var git = Path.Combine(dir, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+            {
+                return dir;
+            }
+
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root (.git) not found above " + AppContext.BaseDirectory);
     }
 
     private sealed class CapturingLogger : ILogger<TextExtractorService>
@@ -121,7 +212,7 @@ public class Issue3443_ExtractorLogsNoFileNameTests
                 : string.Empty;
             lock (Entries)
             {
-                Entries.Add((logLevel, formatter(state, exception), values));
+                Entries.Add((logLevel, formatter(state, exception) + " " + exception, values));
             }
         }
 

@@ -197,13 +197,14 @@ public class TextExtractorService : ITextExtractor
         if (!_options.SupportedFileTypes.TryGetValue(extension, out var fileTypeConfig))
         {
             _logger.LogWarning("File type {FileExtension} is not supported", FileKind(fileName));
-            return TextExtractionResult.NotSupported(extension);
+            // The result's message reaches callers' logs too, so it names the type the same way.
+            return TextExtractionResult.NotSupported(FileKind(fileName));
         }
 
-        // Check if file type is enabled
+        // Check if file type is enabled. The extension is a configured key here, never free text.
         if (!fileTypeConfig.Enabled)
         {
-            _logger.LogWarning("File type {Extension} is disabled", extension);
+            _logger.LogWarning("File type {FileExtension} is disabled", extension);
             return TextExtractionResult.Disabled(extension);
         }
 
@@ -1234,23 +1235,36 @@ public class TextExtractorService : ITextExtractor
         };
 
     /// <summary>
-    /// What a log line says about a file: its extension, never its name (GitHub #3443). Files reach this extractor from
-    /// uploads that are otherwise kept out of the logs. An extension that is not a short run of letters and digits is
-    /// user-chosen text rather than a file type, so it is logged as "(other)".
+    /// What a log line or an unsupported-type result says about a file: its type, never its name (GitHub #3443). Files
+    /// reach this extractor from uploads that are otherwise kept out of the logs. Only a known file type is named
+    /// (<see cref="KnownFileTypes"/>); anything else after the last dot can be part of the name ("Letter to Mr.Brown"),
+    /// so it is "(other)". A name with no extension is "(none)".
     /// </summary>
     internal static string FileKind(string? fileName)
     {
         var extension = Path.GetExtension(fileName ?? string.Empty);
-        if (string.IsNullOrEmpty(extension))
+        if (string.IsNullOrEmpty(extension) || extension == ".")
         {
             return "(none)";
         }
 
-        var type = extension[1..];
-        return type.Length is > 0 and <= 8 && type.All(char.IsAsciiLetterOrDigit)
-            ? extension.ToLowerInvariant()
-            : "(other)";
+        return KnownFileTypes.Contains(extension) ? extension.ToLowerInvariant() : "(other)";
     }
+
+    /// <summary>
+    /// File types a log line may name: the extractor's default types (<see cref="DocumentIntelligenceOptions.SupportedFileTypes"/>)
+    /// and other common document, image, email and archive types, so an unsupported but ordinary file is still recognisable.
+    /// </summary>
+    private static readonly HashSet<string> KnownFileTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".json", ".csv", ".tsv", ".xml", ".html", ".htm", ".rtf", ".odt", ".ods", ".odp",
+        ".pdf", ".doc", ".docx", ".docm", ".dot", ".dotx", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm",
+        ".vsd", ".vsdx", ".one", ".pages", ".numbers", ".key",
+        ".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp", ".heic", ".svg",
+        ".eml", ".msg", ".ics", ".vcf",
+        ".zip", ".7z", ".rar", ".gz", ".tar",
+        ".mp3", ".mp4", ".wav", ".mov",
+    };
 
     /// <summary>
     /// Check if a file extension is supported for extraction.
