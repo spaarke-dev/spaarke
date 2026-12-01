@@ -898,8 +898,17 @@ public partial class RagService : IRagService
             deletedCount += deleteResult.Results.Count(r => r.Succeeded);
         }
 
-        _logger.LogInformation("Deleted {DeletedCount}/{TotalCount} chunks for source document {SourceDocumentId}",
-            deletedCount, idsToDelete.Count, sourceDocumentId);
+        if (deletedCount < idsToDelete.Count)
+        {
+            // The index refused some deletes: those chunks are still in the index.
+            _logger.LogWarning("Deleted only {DeletedCount} of {TotalCount} chunks for source document {SourceDocumentId}",
+                deletedCount, idsToDelete.Count, sourceDocumentId);
+        }
+        else
+        {
+            _logger.LogInformation("Deleted {DeletedCount}/{TotalCount} chunks for source document {SourceDocumentId}",
+                deletedCount, idsToDelete.Count, sourceDocumentId);
+        }
 
         return deletedCount;
     }
