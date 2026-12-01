@@ -12,7 +12,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
-| **Active work** | (2026-12-01 ~02:15Z) **Dev BFF a2ae130777 LIVE (t0 02:09:27Z, owner go here "Go a2ae130777"); live checks pass; BEFORE+LIVE sent; 30-min gate running in background → gate44.log (scratchpad). Next: GATE notices + checkpoint.** Previous: f4b5cfdc04 gate pass 01:05Z.
+| **Active work** | (2026-12-01 ~02:50Z) **Dev BFF a2ae130777 GATE PASS** (t0 02:09:27Z, owner go here "Go a2ae130777"). 61 req, 0 5xx, 4 4xx; DLL match; pages unchanged; secure-child jobs OK; assigned-access flagsUnreadable=5 = #3391. New: 5 logging BadImageFormatException 02:10:49–56Z (deploy window) → filed #3483. GATE notices sent. Waiting: ontology's budget inquiry result. PR #3481 (doc-twins date-range) reviewed PASS (behaviour only); goes in a later candidate. Previous: f4b5cfdc04 gate pass 01:05Z.
   - 168 requests; the only 5xx is the catalog 503.
   - 8 exceptions at 00:33/00:36Z: socket cancellations in `LookupDataverseUserIdAsync`, failing closed. The oid-in-Warning was added to #3265.
   - doc-twins browser checks pass; text-search duplicates across pages filed as #3462 (pre-existing).
