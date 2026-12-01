@@ -2,7 +2,7 @@
 
 > **Status**: Accepted (2026-09-13) — owner-approved direction 2026-09-12 (D1–D7) and identity wording 2026-09-13; lands with `unified-access-control-r2` (PR #950)
 > **Domain**: Background, scheduled and event-driven work; hosting
-> **Last Updated**: 2026-11-26 (ACCEPTED: detached caller run for a user-started JPS playbook run, D-030-run-model; owner security sign-off 2026-11-26 (row 1a) and 2026-11-30 (row 1b), confirmation pending; lands with spaarkeai-mcp-bff-api-r2 task 030) · 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
+> **Last Updated**: 2026-11-26 (ACCEPTED: detached caller run for a user-started JPS playbook run, D-030-run-model; owner security sign-off 2026-11-26 (1a) and 2026-11-30 (1b), confirmed 2026-12-01; uac-r2 reviewed the text 2026-12-01; lands with spaarkeai-mcp-bff-api-r2 task 030) · 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
 > **Supersedes**: ADR-001's Functions / Durable provisions · ADR-004's Durable prohibition · **Amends**: ADR-013, ADR-036
 
 > **This ADR is the only place the placement rule is stated in full.** Other documents link here.
@@ -54,7 +54,7 @@ provisioning + CI/CD); Flex cost and limits.
 
 - **MUST NOT** host user-facing BFF API endpoints in Azure Functions
 - **MUST NOT** let the caller's **token** (OBO, user tokens) leave the BFF request that holds it. Acting for a user outside that request is only the conditional impersonation in the Identity row below (ADR-028 A5). **One exception, the detached caller run (2026-11-26 amendment, full ADR):**
-  - **Which work:** a playbook run the user started may finish in the **same BFF process** after its request answers, carrying that user's token. Only the amendment's rows: 1a a JPS engine run (`spaarke_run_playbook`); 1b a Binding's composite capability on one record the caller may read and write (`spaarke_get_matter_summary`, 2026-11-30). Any other work needs a new row and the owner's approval.
+  - **Which work:** a playbook run the user started may finish in the **same BFF process** after its request answers, carrying that user's token. Only the amendment's rows: 1a a JPS engine run (`spaarke_run_playbook`); 1b a Binding's composite capability on one record the caller may read and write (`spaarke_get_matter_summary`, 2026-11-30); its stored output is shared, built from the generating user's view (owner D-032-internal, -internal-gaps, -finance-shared). Access is checked once at start, so a revoke can take up to the 50-minute cap to apply. Any other work needs a new row and the owner's approval.
   - **One helper:** only through the shared detached-run helper. A detached `HttpContext` is built nowhere else (ArchTest; ratchet baseline `ComposeProfileDispatcher`, `DecisionRouteCores`, `AssignTaskNotifier`).
   - **Memory only:** never stored, logged, queued or handed to another host.
   - **No leak back:** `ExecutionContext` flow is suppressed, so the original request's accessor is untouched.

@@ -21,9 +21,9 @@
 > **Path**: CLAUDE.md §6.5 **path B**. **Source**: owner decision D-030-run-model
 > (`projects/spaarkeai-mcp-bff-api-r2/notes/decisions.md`), 2026-11-26.
 > **Status**: **accepted.** The owner approved the approach (Option A) and gave security sign-off on 2026-11-26 (row 1a)
-> and 2026-11-30 (row 1b, D-032-adr052); the owner's confirmation of the final text of both rows is pending (2026-12-01).
-> `unified-access-control-r2` reviewed the task 030 caller-path code; its review of this text is recorded with the
-> owner's confirmation. It lands with `spaarkeai-mcp-bff-api-r2` task 030 and takes effect when that merges.
+> and 2026-11-30 (row 1b, D-032-adr052). The owner confirmed both rows on 2026-12-01, with the 50-minute revoke limit
+> and row 1b's shared-output limit. `unified-access-control-r2` reviewed the task 030 caller-path code, and on
+> 2026-12-01 this text. It lands with `spaarkeai-mcp-bff-api-r2` task 030 and takes effect when that merges.
 > **Scope**: one narrow exception to §5's token rule and to B1. The placement decision is **unchanged**, and so is
 > §6's impersonation.
 
@@ -53,6 +53,14 @@ so every read is still limited to what the user may see. Every one of these cond
 
    Both rows go through the same helper under the same seven conditions, caps and ArchTests. Row 1b is recorded on
    the run record as a coded run that regards its record.
+   **Row 1b known limit (owner decisions D-032-internal, D-032-internal-gaps, D-032-finance-shared):** row 1b's output
+   is stored on the record, so it is shared, not caller-scoped. The matter summary is built from what the generating
+   user can see, including the matter's spend and documents narrower than the matter. Every internal user with Read on
+   the matter can read it, including one without `finance.read`. External users don't reach it, because no surface
+   shows it to them. A future row whose output is stored on a record states its own rule for whose view the output may
+   carry.
+   **Both rows:** access is checked once, at start. A revoke during a run can take up to the 50-minute cap to apply
+   (the run's app-only SPE broker reads don't see it). The owner confirmed this on 2026-12-01.
 2. **One helper.** The run goes through the BFF's one shared detached-run helper, added by task 030.
    - No other production code may build a detached `HttpContext` or copy the caller's `Authorization` header out
      of a request.
