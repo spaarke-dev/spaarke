@@ -532,28 +532,41 @@ public sealed class NdaIntakeHarnessSeamTests
     [InlineData("another-request")]
     [InlineData("another-drive")]
     [InlineData("an-item-this-run-did-not-upload")]
+    [InlineData("an-item-with-the-wrong-name")]
+    [InlineData("an-item-uploaded-by-a-person")]
+    [InlineData("not-restricted")]
+    [InlineData("restricted-without-its-own-narrowing-record")]
     public async Task ADocumentPlantedAtAnOutputsIdHoldsTheRun_NothingIsFiled(string planted)
     {
         var bed = new NdaBed(Nda01);
         var runId = await bed.RunToRedlineAsync();
         await bed.CompleteRedlineAsync(runId, check: "passed");
-        var id = NdaIntakeHarness.DeterministicId(runId, "document:" + NdaIntakeHarness.ExternalRole);
-        bed.Run.Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, id)
+        var id = PlantExternalOutput(
+            bed, runId, restricted: planted != "not-restricted", record: planted != "restricted-without-its-own-narrowing-record",
+            createdBy: planted == "created-by-a-person" ? NdaBed.PersonUserId : NdaBed.BffUserId,
+            request: planted == "another-request" ? Guid.Parse("01500000-0000-4000-8000-0000000000e7") : IntakeRunTestBed.RequestId,
+            drive: planted == "another-drive" ? "drive:" + NdaBed.OtherContainer : NdaBed.DraftDrive);
+        var uploadName = $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx";
+        switch (planted)
         {
-            ["createdby"] = new EntityReference("systemuser", planted == "created-by-a-person" ? NdaBed.PersonUserId : NdaBed.BffUserId),
-            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity,
-                planted == "another-request" ? Guid.Parse("01500000-0000-4000-8000-0000000000e7") : IntakeRunTestBed.RequestId),
-            ["sprk_graphdriveid"] = planted == "another-drive" ? "drive:" + NdaBed.OtherContainer : NdaBed.DraftDrive,
-            ["sprk_graphitemid"] = "item:planted",
-        });
-        if (planted != "an-item-this-run-did-not-upload")
-        {
-            // Every other case points at an item that IS this run's upload for the role, so only the named difference refuses.
-            bed.Uploads.Add((NdaBed.DraftDrive, $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx", "item:planted", Array.Empty<byte>()));
-            if (planted == "another-drive")
-            {
-                bed.Uploads.Add(("drive:" + NdaBed.OtherContainer, $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx", "item:planted", Array.Empty<byte>()));
-            }
+            case "an-item-this-run-did-not-upload":
+                break; // no item at all
+            case "an-item-with-the-wrong-name":
+                bed.Uploads.Add((NdaBed.DraftDrive, "not-this-runs-name.docx", PlantedItem, Array.Empty<byte>()));
+                break;
+            case "an-item-uploaded-by-a-person":
+                bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
+                bed.ItemsUploadedByAPerson.Add(PlantedItem);
+                break;
+            default:
+                // Every other case points at an item that IS this run's upload for the role, so only the named difference refuses.
+                bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
+                if (planted == "another-drive")
+                {
+                    bed.Uploads.Add(("drive:" + NdaBed.OtherContainer, uploadName, PlantedItem, Array.Empty<byte>()));
+                }
+
+                break;
         }
 
         var uploads = bed.Uploads.Count;
@@ -562,6 +575,94 @@ public sealed class NdaIntakeHarnessSeamTests
         bed.Run.Run(runId).State.Held!.Code.Should().Be(NdaIntakeCodes.ExistingRecordRefused);
         bed.Uploads.Should().HaveCount(uploads, "nothing is uploaded");
         bed.Run.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.DocumentEntity || w.Entity == NdaIntakeHarness.AnalysisEntity);
+        bed.Run.Dataverse.Get(IntakeRunStore.DocumentEntity, id).Contains("sprk_hasfile").Should().BeFalse("the planted row is left as it is");
+    }
+
+    [Theory]
+    [InlineData("an-item-with-the-wrong-name")]
+    [InlineData("an-item-uploaded-by-a-person")]
+    [InlineData("not-restricted")]
+    public async Task ADocumentPlantedAfterTheOutputsStepWithoutProvenance_IsNotAdoptedOrUpdatedByPersist(string planted)
+    {
+        var bed = new NdaBed(Nda01);
+        var runId = await bed.RunToRedlineAsync();
+        await bed.CompleteRedlineAsync(runId, check: "passed");
+        bed.Run.Dataverse.CrashAfter(state => state.Steps.ContainsKey(NdaIntakeHarness.OutputsStep));
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed, "the delivery crashed right after the outputs step was stored");
+        var id = PlantExternalOutput(bed, runId, restricted: planted != "not-restricted");
+        var uploadName = planted == "an-item-with-the-wrong-name" ? "not-this-runs-name.docx" : $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx";
+        bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
+        if (planted == "an-item-uploaded-by-a-person")
+        {
+            bed.ItemsUploadedByAPerson.Add(PlantedItem);
+        }
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed, "Persist refuses the row and the delivery fails (retried, then held)");
+
+        bed.Run.Run(runId).State.Outputs.Should().BeNull();
+        bed.Run.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.DocumentEntity && w.Id == id, "the row is not updated");
+        bed.Run.Dataverse.Get(IntakeRunStore.DocumentEntity, id).Contains("sprk_hasfile").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ADocumentThisRunCreatedWhoseFileStepWasInterrupted_IsAdoptedAndUpdated_NotCreatedASecondTime_AndStaysRestricted()
+    {
+        var bed = new NdaBed(Nda01);
+        var runId = await bed.RunToRedlineAsync();
+        await bed.CompleteRedlineAsync(runId, check: "passed");
+        // What an interrupted earlier delivery leaves: this run's row at the id (BFF-created, this request, the decided drive, its own
+        // upload), Restricted, with no file metadata yet.
+        var id = PlantExternalOutput(bed, runId);
+        bed.Uploads.Add((NdaBed.DraftDrive, $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx", PlantedItem, Array.Empty<byte>()));
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+
+        var outputs = bed.Run.Run(runId).State.Outputs!;
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+        outputs.DocumentIdsByRole[NdaIntakeHarness.ExternalRole].Should().Be(id, "the row at the deterministic id is the output");
+        CreatesOf(bed, IntakeRunStore.DocumentEntity).Should().BeEquivalentTo(
+            outputs.DocumentIdsByRole.Where(r => r.Key != NdaIntakeHarness.ExternalRole).Select(r => r.Value),
+            "the other two are created once; the adopted row is not created a second time");
+        bed.Run.Dataverse.Writes.Where(w => w.Entity == IntakeRunStore.DocumentEntity && w.Id == id).Should().ContainSingle()
+            .Which.Fields["sprk_hasfile"].Should().Be(true, "the adopted row gets its file metadata in one update");
+        bed.Uploads.Count(u => u.Path.EndsWith($"_{NdaIntakeHarness.ExternalRole}.docx", StringComparison.Ordinal))
+            .Should().Be(1, "no second item is uploaded for the adopted row");
+
+        var row = bed.Run.Dataverse.Get(IntakeRunStore.DocumentEntity, id);
+        row.GetAttributeValue<bool>("sprk_hasfile").Should().BeTrue();
+        row.GetAttributeValue<OptionSetValue>("sprk_accesspermission").Value.Should().Be(InheritedAccessPermission.Restricted);
+        (await ExternalReasonAsync(row)).Should().Be(DocumentNarrowingReason.OwnRestricted, "the adopted output is still hidden from the requester");
+    }
+
+    private const string PlantedItem = "item:planted";
+
+    /// <summary>
+    /// Seeds a document row at the external output's deterministic id as an earlier delivery of this run leaves it (BFF-created, this
+    /// request, the decided drive, Restricted with its own-narrowing record, no file metadata), or as the named difference makes it.
+    /// </summary>
+    private static Guid PlantExternalOutput(
+        NdaBed bed, Guid runId, bool restricted = true, bool record = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
+    {
+        var id = NdaIntakeHarness.DeterministicId(runId, "document:" + NdaIntakeHarness.ExternalRole);
+        var row = new Entity(IntakeRunStore.DocumentEntity, id)
+        {
+            ["createdby"] = new EntityReference("systemuser", createdBy ?? NdaBed.BffUserId),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, request ?? IntakeRunTestBed.RequestId),
+            ["sprk_graphdriveid"] = drive ?? NdaBed.DraftDrive,
+            ["sprk_graphitemid"] = PlantedItem,
+        };
+        if (restricted)
+        {
+            row["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
+            if (record)
+            {
+                row["sprk_accessinheritance"] =
+                    Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
+            }
+        }
+
+        bed.Run.Dataverse.Seed(row);
+        return id;
     }
 
     [Theory]
@@ -948,7 +1049,9 @@ internal sealed class NdaBed
         Spe.Setup(s => s.GetItemCreatorAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string drive, string item, CancellationToken _) =>
                 Uploads.FindLast(u => u.DriveId == drive && u.ItemId == item) is { Path: { } path }
-                    ? new SpeItemCreator(path, null, BffAppId.ToString()) // uploaded app-only by the BFF identity
+                    ? ItemsUploadedByAPerson.Contains(item)
+                        ? new SpeItemCreator(path, PersonUserId.ToString(), null) // uploaded by a person
+                        : new SpeItemCreator(path, null, BffAppId.ToString()) // uploaded app-only by the BFF identity
                     : null);
 
         Documents.Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
@@ -1045,6 +1148,9 @@ internal sealed class NdaBed
 
     public List<AgreementEditPlanRequest> EditPlanRequests { get; } = new();
     public List<(string DriveId, string Path, string ItemId, byte[] Bytes)> Uploads { get; } = new();
+
+    /// <summary>Item ids whose creator the SPE double answers as a person (a user object id, no application) instead of the BFF identity.</summary>
+    public HashSet<string> ItemsUploadedByAPerson { get; } = new(StringComparer.Ordinal);
     public IReadOnlyList<(JobContract Job, string Queue)> Requests => _requests;
 
     public byte[] Fixture(string name) =>

@@ -119,7 +119,8 @@ public class NdaIntakeHarness : IIntakeHarness
     private const string HasFileColumn = "sprk_hasfile";
 
     private static readonly string[] DocumentProvenanceColumns =
-        [CreatedByColumn, IntakeRunStore.DocumentRequest, GraphDriveColumn, GraphItemColumn, HasFileColumn];
+        [CreatedByColumn, IntakeRunStore.DocumentRequest, GraphDriveColumn, GraphItemColumn, HasFileColumn,
+         InheritedAccessPermission.Column, Sprk.Bff.Api.Services.Access.AccessInheritance.Column];
 
     private static readonly string[] AnalysisProvenanceColumns = [CreatedByColumn, AnalysisRegardingRequest, AnalysisDocument];
 
@@ -1108,13 +1109,15 @@ public class NdaIntakeHarness : IIntakeHarness
 
     /// <summary>
     /// Provenance of a document found at an output's id: created by the BFF identity, filed on this request, on the decided drive, and
-    /// its item this run's upload for <paramref name="role"/> (named <see cref="UploadName"/>, uploaded app-only by the BFF identity).
+    /// its item this run's upload for <paramref name="role"/> (named <see cref="UploadName"/>, uploaded app-only by the BFF identity),
+    /// and still as this harness created it: Restricted with its own, non-provisional narrowing record (<see cref="RestrictUntilReturn"/>).
     /// </summary>
     private async Task<bool> IsOurDocumentAsync(Entity row, IntakeHarnessRequest request, NdaTarget target, string role, CancellationToken ct)
     {
         if (row.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != request.RequestId
             || !string.Equals(row.GetAttributeValue<string>(GraphDriveColumn), target.OutputDriveId, StringComparison.Ordinal)
             || row.GetAttributeValue<string>(GraphItemColumn) is not { Length: > 0 } itemId
+            || !IsRestrictedOwnNarrowing(row)
             || !await _containers.IsRowCreatedByTheBffIdentityAsync(row, ct).ConfigureAwait(false))
         {
             return false;
@@ -1124,6 +1127,22 @@ public class NdaIntakeHarness : IIntakeHarness
         return item is not null
             && string.Equals(item.Name, UploadName(request.RunId, role), StringComparison.Ordinal)
             && _containers.IsUploadedByTheBffIdentity(item);
+    }
+
+    /// <summary>
+    /// True when the row's Access Permission is Restricted and its record holds a non-provisional own narrowing of Restricted: the one
+    /// shape <see cref="RestrictUntilReturn"/> writes. A row at an output's id in any other state is not adopted.
+    /// </summary>
+    private static bool IsRestrictedOwnNarrowing(Entity row)
+    {
+        if (row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value != InheritedAccessPermission.Restricted)
+        {
+            return false;
+        }
+
+        var (record, unreadable) = Sprk.Bff.Api.Services.Access.AccessInheritance.Parse(
+            row.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        return !unreadable && record is { OwnPermission: InheritedAccessPermission.Restricted, OwnProvisional: false };
     }
 
     /// <summary>Provenance of an analysis found at the run's id: created by the BFF identity, regarding this request, of this draft.</summary>
