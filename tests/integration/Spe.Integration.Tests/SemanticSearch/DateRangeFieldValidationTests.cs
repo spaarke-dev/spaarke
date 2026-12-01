@@ -36,8 +36,13 @@ public sealed class DateRangeFieldValidationTests : IClassFixture<Issue3422_Cros
     [Theory]
     [InlineData("/api/ai/search", "fileName")]
     [InlineData("/api/ai/search", "")]
+    [InlineData("/api/ai/search", "   ")]
+    [InlineData("/api/ai/search", " createdAt ")]
     [InlineData("/api/ai/search", "createdAt desc")]
     [InlineData("/api/ai/search/count", "fileName")]
+    [InlineData("/api/ai/search/count", "")]
+    [InlineData("/api/ai/search/count", "   ")]
+    [InlineData("/api/ai/search/count", " createdAt ")]
     [InlineData("/api/ai/search/count", "createdAt desc")]
     public async Task AnUnknownDateRangeField_IsRefusedWith400_AndNeverSearched(string route, string field)
     {
@@ -69,6 +74,9 @@ public sealed class DateRangeFieldValidationTests : IClassFixture<Issue3422_Cros
 
     [Theory]
     [InlineData("fileName")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(" createdAt ")]
     [InlineData("createdAt desc")]
     public void TheFilterBuilder_NeverWritesAnUnknownField(string field)
     {

@@ -895,7 +895,7 @@ public static class SemanticSearchEndpoints
     }
 
     /// <summary>
-    /// Validate request filters (entityTypes values).
+    /// Validate request filters: entityTypes values, the matterTypes cap and the dateRange field.
     /// </summary>
     internal static IResult? ValidateFilters(SemanticSearchRequest request)
     {
