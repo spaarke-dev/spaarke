@@ -70,7 +70,9 @@ public class EmailChannelSenderSendOutcomeTests
 
         var failure = await SendAndFail(transport, userMode);
 
-        transport.SendMailRequests.Should().Be(1);
+        // Task 243, fix round 4: a settled 400 on a tagged send is sent once more without the tag (it may be the tag Graph refused); a
+        // 400 on that one too is today's failure.
+        transport.SendMailRequests.Should().Be(2);
         failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeNotSent);
     }
 
@@ -90,7 +92,7 @@ public class EmailChannelSenderSendOutcomeTests
         var factory = new Mock<IGraphClientFactory>();
         factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("no token"));
-        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
 
         var act = () => sender.SendAsync(Request(userMode: true));
 
@@ -121,7 +123,7 @@ public class EmailChannelSenderSendOutcomeTests
             factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(client);
         else
             factory.Setup(f => f.ForApp()).Returns(client);
-        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
     }
 
     private static ChannelSendRequest Request(bool userMode) => new()

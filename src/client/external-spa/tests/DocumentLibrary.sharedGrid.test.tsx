@@ -155,7 +155,8 @@ describe('column sizing and truncation (replaces the D-12 width classes)', () =>
     canDownload = true
   ): Promise<HTMLElement> {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => containerWidth });
-    // A writer (canCreate: true), so a caller's Delete is on offer: it is the third action button.
+    // A writer (canCreate: true) the delete route admits (canDelete: true), so a caller's Delete is on offer: it is the third
+    // action button.
     listReturns({
       value: [
         row(1, NAME_COL, {
@@ -165,6 +166,7 @@ describe('column sizing and truncation (replaces the D-12 width classes)', () =>
         }),
       ],
       canCreate: true,
+      canDelete: true,
     });
     renderLibrary({ caller, canUpload: true, canDownload });
     const body = await documentRow(NAME_COL);
@@ -483,9 +485,9 @@ describe('row actions follow the caller (hide, never disable)', () => {
   );
 
   it(
-    'must-not-fire pair: a caller who may create (canCreate: true) sees Delete on the row they created, and only that row',
+    'must-not-fire pair: a caller who may create (canCreate: true) and delete (canDelete: true) sees Delete on the row they created, and only that row',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ caller: asContact });
 
       const mine = await documentRow('Mine.pdf');
@@ -500,7 +502,11 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'a caller who may create but is not the creator of the row (a document someone else created) sees no Delete on it',
     async () => {
-      listReturns({ value: [row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE })], canCreate: true });
+      listReturns({
+        value: [row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE })],
+        canCreate: true,
+        canDelete: true,
+      });
       renderLibrary({ caller: asContact });
 
       const theirs = await documentRow('Theirs.pdf');
@@ -514,7 +520,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'no caller identity: no Delete on any row, whatever the list says',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ canUpload: true, caller: null });
 
       const mine = await documentRow('Mine.pdf');
@@ -527,7 +533,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'a writer sees Delete only on the rows they created, and a file-less row has neither Download nor Version history',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ canUpload: true, caller: asContact });
 
       const mine = await documentRow('Mine.pdf');

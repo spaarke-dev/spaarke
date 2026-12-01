@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Text;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -29,7 +30,9 @@ public sealed record InquiryEmailExtras(string? RecordLabel, IReadOnlyList<strin
 /// <see cref="ContactBindingDecision.DecideLicensedUserEmail"/>); a recipient it cannot answer for is treated as external (Warning).</para>
 /// <para><b>Who may see the record's name (uac-r2 review F1).</b> The footer names the record to EVERY recipient, so the label is
 /// internal-only: it is returned only when the record is positively Standard (<c>sprk_accesspermission</c> is exactly Standard; a
-/// Restricted, Limited, blank or unreadable value gets no label) AND every recipient is internal. For the label a recipient is internal
+/// Restricted, Limited, blank or unreadable value gets no label), positively NOT secure (<c>sprk_issecure</c> is exactly the boolean
+/// false; a secure matter is visible only to its secure family, so an internal recipient outside it must not learn the name, which can
+/// be a sensitive codename: D-33, D-123; true, blank, unreadable or any other value gets no label) AND every recipient is internal. For the label a recipient is internal
 /// only when an enabled systemuser matches the address and is not flagged <c>sprk_isexternal</c>
 /// (<see cref="ISystemUserIdentityResolver.IsExternalAsync"/>); a contact, an unknown address, a flagged systemuser, no recipients, or a
 /// check that failed or ran past the deadline means no label, and the caller-approved subject names the inquiry instead. This test is
@@ -50,6 +53,14 @@ public class InquiryRecordFacts
 
     /// <summary>One deadline for the whole read (the label and every recipient). Settable by the tests only.</summary>
     internal TimeSpan ReadDeadline { get; init; } = TimeSpan.FromSeconds(10);
+
+    // Why the record's name is left out of the footer: the ONE reason logged per send (DI-185). Fixed words: no address, name or id.
+    private const string ReasonLabelRead = "label read null";
+    private const string ReasonNotStandard = "record not Standard";
+    private const string ReasonSecure = "record is secure";
+    private const string ReasonSecureUnknown = "secure flag not confirmed";
+    private const string ReasonRecipient = "recipient not confirmed internal";
+    private const string ReasonDeadline = "deadline";
 
     private static readonly Regex LogicalName = new("^[a-z][a-z0-9_]*$", RegexOptions.CultureInvariant);
 
@@ -207,6 +218,12 @@ public class InquiryRecordFacts
     /// recipient not classified by the deadline stays <see cref="LicensedUserEmailOutcome.Unknown"/> (external, the portal link), as
     /// a failed read already does; the label stays null. The label is also null unless EVERY recipient was positively found internal
     /// (an enabled systemuser, not flagged external) within the same gate and deadline; see the class remarks.
+    /// <para>DI-185: a label that is left out says why in exactly ONE Warning per send (<see cref="ReasonLabelRead"/>,
+    /// <see cref="ReasonNotStandard"/>, <see cref="ReasonSecure"/>, <see cref="ReasonSecureUnknown"/>, <see cref="ReasonRecipient"/> or
+    /// <see cref="ReasonDeadline"/>), naming the core record's type and
+    /// id and, when a read threw, that exception's TYPE name (<c>Fault</c>: never its message, which can carry Dataverse's own text), so
+    /// a failed read does not read as a genuinely external recipient; the faults themselves are logged at Debug. A core type with no
+    /// label columns was never going to be named, so it logs nothing above Debug (except a deadline).</para>
     /// </summary>
     private async Task<(string? Label, LicensedUserEmailOutcome[] Outcomes)> ReadAsync(
         string coreLogicalName, Guid coreId, string[] addresses, CancellationToken ct)
@@ -218,10 +235,11 @@ public class InquiryRecordFacts
         var outcomes = new LicensedUserEmailOutcome[addresses.Length];
         Array.Fill(outcomes, LicensedUserEmailOutcome.Unknown);
         var internalOnly = new bool[addresses.Length]; // false until the recipient is positively internal (the label's test)
-        string? label = null;
+        (string? Label, string? Gap, string? Fault) labelRead = (null, null, null);
+        string? recipientFault = null; // the type name of the FIRST externality fault (Interlocked.CompareExchange: the checks run concurrently)
         var gate = new SemaphoreSlim(MaxConcurrentChecks);
 
-        async Task LabelAsync() => label = await ReadLabelAsync(coreLogicalName, coreId, token).ConfigureAwait(false);
+        async Task LabelAsync() => labelRead = await ReadLabelAsync(coreLogicalName, coreId, token).ConfigureAwait(false);
 
         async Task CheckAsync(int index)
         {
@@ -239,7 +257,10 @@ public class InquiryRecordFacts
                 var (outcome, matched) = await ClassifyAsync(addresses[index], token).ConfigureAwait(false);
                 // The link outcome is final here: the externality check below only ever decides the label.
                 outcomes[index] = outcome;
-                internalOnly[index] = await AllInternalAsync(matched, token).ConfigureAwait(false);
+                var (isInternal, fault) = await AllInternalAsync(matched, token).ConfigureAwait(false);
+                internalOnly[index] = isInternal;
+                if (fault is not null)
+                    Interlocked.CompareExchange(ref recipientFault, fault, null);
             }
             finally
             {
@@ -248,6 +269,7 @@ public class InquiryRecordFacts
         }
 
         var all = Task.WhenAll(addresses.Select((_, i) => CheckAsync(i)).Append(LabelAsync()));
+        var timedOut = false;
         try
         {
             // WaitAsync abandons the wait at the deadline even for a read that ignores its token.
@@ -255,8 +277,7 @@ public class InquiryRecordFacts
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Budget inquiry: the record and recipient reads did not finish within {Seconds:0.#} s; the email goes with what was read.",
-                ReadDeadline.TotalSeconds);
+            timedOut = true;
             // Whatever finished late must not fault unobserved.
             _ = all.ContinueWith(static t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
@@ -267,54 +288,136 @@ public class InquiryRecordFacts
             throw;
         }
 
+        // A deadline that raced the completion of the reads still counts: the reads it cancelled return as "not found" and must not
+        // read as a recipient or a record that was checked (fail closed).
+        timedOut |= deadline.IsCancellationRequested && !ct.IsCancellationRequested;
+
         // Copies: a read that finishes after the deadline must not change what this email was decided on.
         var decided = outcomes.ToArray();
+        var read = labelRead;
+        var firstFault = Volatile.Read(ref recipientFault);
         var allInternal = addresses.Length > 0 && internalOnly.ToArray().All(i => i);
-        var shown = allInternal ? label : null;
-        if (label is not null && shown is null)
+        // A read that did not finish within the deadline never names the record, whatever it had found by then (fail closed).
+        var shown = !timedOut && allInternal ? read.Label : null;
+        if (shown is null)
         {
-            _logger.LogInformation("Budget inquiry: the record's name is left out of the footer (a recipient is not confirmed internal).");
+            LogNameLeftOut(coreLogicalName, coreId, timedOut, read, allInternal, firstFault);
         }
 
         return (shown, decided);
     }
 
-    private async Task<string?> ReadLabelAsync(string coreLogicalName, Guid coreId, CancellationToken ct)
+    /// <summary>
+    /// The one Warning per send that says why the record's name is not in the footer (DI-185). It names the core record's type and id,
+    /// a fixed reason and, when a read threw, the exception's type name (<c>Fault</c>); never an address, a user, a name or an exception
+    /// message (those go to Debug where they happen). The reason is the first that holds: the deadline, the record read, the record's
+    /// access permission, a recipient not confirmed internal; the fault shown is the one behind that reason. A core type with no label
+    /// columns was never going to be named, so it logs at Debug (after the deadline branch, which it shares).
+    /// </summary>
+    private void LogNameLeftOut(
+        string coreLogicalName, Guid coreId, bool timedOut, (string? Label, string? Gap, string? Fault) label, bool allInternal,
+        string? recipientFault)
+    {
+        if (timedOut)
+        {
+            _logger.LogWarning(
+                "Budget inquiry: the record's name is left out of the footer for {CoreType} {CoreId}: {Reason}. The record and recipient " +
+                "reads did not finish within {Seconds:0.#} s; the email goes with what was read.",
+                coreLogicalName, coreId, ReasonDeadline, ReadDeadline.TotalSeconds);
+            return;
+        }
+
+        var reason = label.Gap ?? (allInternal ? null : ReasonRecipient);
+        if (reason is null || !LabelColumns.ContainsKey(coreLogicalName))
+        {
+            _logger.LogDebug("Budget inquiry: {CoreType} has no record label to show; the footer names the inquiry.", coreLogicalName);
+            return;
+        }
+
+        var fault = label.Gap is not null ? label.Fault : recipientFault;
+        if (fault is null)
+        {
+            _logger.LogWarning(
+                "Budget inquiry: the record's name is left out of the footer for {CoreType} {CoreId}: {Reason}.",
+                coreLogicalName, coreId, reason);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Budget inquiry: the record's name is left out of the footer for {CoreType} {CoreId}: {Reason}. Read fault: {Fault}.",
+            coreLogicalName, coreId, reason, fault);
+    }
+
+    /// <summary>The label and, when there is none, why: <see cref="ReasonLabelRead"/> (the read failed, found no row, or the row has
+    /// no name or number), <see cref="ReasonNotStandard"/>, <see cref="ReasonSecure"/> (<c>sprk_issecure</c> is true) or
+    /// <see cref="ReasonSecureUnknown"/> (it is null, missing, unreadable or not a boolean); and, when the read threw, the exception's
+    /// type name (never its message).
+    /// A null reason with no label is a core type with no label columns, or a read cancelled at the deadline (which
+    /// <see cref="ReadAsync"/> reports itself).</summary>
+    private async Task<(string? Label, string? Gap, string? Fault)> ReadLabelAsync(string coreLogicalName, Guid coreId, CancellationToken ct)
     {
         if (!LabelColumns.TryGetValue(coreLogicalName, out var columns))
-            return null;
+            return (null, null, null);
 
         try
         {
-            // The access permission is read in the same call as the name, so the name is never read without it.
+            // The access permission and the secure flag are read in the same call as the name, so the name is never read without them.
             var row = await _appOnly.RetrieveRecordFieldsAsync(
-                coreLogicalName, coreId, [columns.Name, columns.Number, InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+                coreLogicalName, coreId,
+                [columns.Name, columns.Number, InheritedAccessPermission.Column, SecurableEntityRegistry.SecureFlagAttribute], ct)
+                .ConfigureAwait(false);
+            if (row.Count == 0)
+            {
+                // The service answers a row that does not exist with an empty row.
+                return (null, ReasonLabelRead, null);
+            }
+
             if (!IsStandard(row.GetValueOrDefault(InheritedAccessPermission.Column)))
             {
                 // Fail closed: only a positively Standard record is named in the footer.
-                return null;
+                return (null, ReasonNotStandard, null);
             }
 
-            return RecordLabel(row.GetValueOrDefault(columns.Name) as string, row.GetValueOrDefault(columns.Number) as string);
+            // DI-185 round 2 (uac-r2 access review): a secure matter at Standard is visible only to its secure family, and the footer
+            // reaches every recipient, so only a matter that is positively NOT secure is named. The reader hands a two-option back as a
+            // bool (DataverseWebApiService.ConvertJsonElementToObject: JsonValueKind.True/False); a null (never set, or masked by
+            // field-level security), a missing key or any other type is "not confirmed", never "not secure".
+            if (row.GetValueOrDefault(SecurableEntityRegistry.SecureFlagAttribute) is not bool secure)
+                return (null, ReasonSecureUnknown, null);
+
+            if (secure)
+                return (null, ReasonSecure, null);
+
+            var label = RecordLabel(row.GetValueOrDefault(columns.Name) as string, row.GetValueOrDefault(columns.Number) as string);
+            return label is null ? (null, ReasonLabelRead, null) : (label, null, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return null;
+            return (null, null, null);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Budget inquiry: the name of {CoreType} {CoreId} could not be read; the footer names the inquiry instead.",
-                coreLogicalName, coreId);
-            return null;
+            // The fault is detail (it can carry Dataverse's own text), so it goes to Debug; the one Warning is ReadAsync's and names
+            // the fault's type only.
+            _logger.LogDebug(ex, "Budget inquiry: the name of {CoreType} {CoreId} could not be read.", coreLogicalName, coreId);
+            return (null, ReasonLabelRead, ex.GetType().Name);
         }
     }
 
-    /// <summary>True only for exactly Standard. A null, blank, Limited, Restricted or unrecognised value is not (the record-access
-    /// rules elsewhere read a null as Standard; the footer's label does not).</summary>
+    /// <summary>
+    /// True only for exactly Standard. A null, blank, Limited, Restricted or unrecognised value is not (the record-access rules
+    /// elsewhere read a null as Standard; the footer's label does not).
+    /// <para>DI-185: <see cref="IFieldMappingDataverseService.RetrieveRecordFieldsAsync"/> hands a choice back as a <see cref="double"/>.
+    /// <c>DataverseWebApiService.ConvertJsonElementToObject</c> writes <c>TryGetInt64(out l) ? l : GetDouble()</c>, and the type of that
+    /// conditional is <c>double</c>, so EVERY whole JSON number is boxed as a double, never a long. This test used to match only
+    /// <see cref="int"/> and <see cref="long"/>, so on a real Dataverse no record was ever Standard and the name was always left out.
+    /// The three numeric shapes are all read; the comparison is exact, so 100000000.5 or a string is still not Standard.</para>
+    /// </summary>
     private static bool IsStandard(object? value) => value switch
     {
         int i => i == InheritedAccessPermission.Standard,
         long l => l == InheritedAccessPermission.Standard,
+        double d => d == InheritedAccessPermission.Standard,
         _ => false,
     };
 
@@ -342,31 +445,35 @@ public class InquiryRecordFacts
     /// <summary>
     /// True only when the address matched at least one enabled systemuser and NONE of them is flagged <c>sprk_isexternal</c>.
     /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/> answers true for a flagged user, an empty id or a missing row, and
-    /// throws when its read fails; a throw (or the deadline) is "not internal", never an exception.
+    /// throws when its read fails; a throw (or the deadline) is "not internal", never an exception. Logs nothing above Debug: the one
+    /// Warning per send is <see cref="ReadAsync"/>'s, which carries the fault's TYPE name returned here so a failed read does not read
+    /// as an external recipient (the identity resolver logs nothing itself).
     /// </summary>
-    private async Task<bool> AllInternalAsync(IReadOnlyList<Guid> matched, CancellationToken ct)
+    private async Task<(bool Internal, string? Fault)> AllInternalAsync(IReadOnlyList<Guid> matched, CancellationToken ct)
     {
         if (matched.Count == 0)
-            return false;
+            return (false, null);
 
         try
         {
             foreach (var id in matched)
             {
                 if (await _externality.IsExternalAsync(id, ct).ConfigureAwait(false))
-                    return false;
+                    return (false, null);
             }
 
-            return true;
+            return (true, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return false;
+            return (false, null);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Budget inquiry: a recipient's externality could not be checked; the footer leaves the record's name out.");
-            return false;
+            // Not internal, so ReadAsync's one Warning says "recipient not confirmed internal" and names this fault's type; the fault
+            // itself (it can carry Dataverse's own text) is detail, at Debug.
+            _logger.LogDebug(ex, "Budget inquiry: a recipient's externality could not be checked.");
+            return (false, ex.GetType().Name);
         }
     }
 }

@@ -60,6 +60,9 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
       '@spaarke/ui-components': sharedUiSrc,
       '@fluentui/react-components': path.resolve(__dirname, 'node_modules/@fluentui/react-components'),
+      '@fluentui/react-icons': path.resolve(__dirname, 'node_modules/@fluentui/react-icons'),
+      // SprkModal (shared source) imports react-tabster; mapping it keeps the ONE copy react-components already uses.
+      '@fluentui/react-tabster': path.resolve(__dirname, 'node_modules/@fluentui/react-tabster'),
     },
     // One React for the widget and the shared source (react-versioning constraint).
     dedupe: ['react', 'react-dom'],

@@ -721,6 +721,152 @@ describe('focus return when the control that opened a dialog is gone', () => {
 });
 
 // ---------------------------------------------------------------------------
+// D-50 (#3371): a dialog opened from an item of a portalled menu (the phone "More actions" overflow)
+// ---------------------------------------------------------------------------
+
+describe('focus return when the opener is an item of a portalled menu (D-50)', () => {
+  /** A record dialog with a menu button, and its open menu portalled outside the dialog (as Fluent renders it). */
+  function renderOpenMenu(triggerExpanded: boolean): { record: HTMLElement; more: HTMLElement; item: HTMLElement } {
+    render(
+      <div>
+        <div role="dialog" aria-label="Record" data-testid="record">
+          <button aria-haspopup="menu" aria-expanded={triggerExpanded ? 'true' : 'false'}>
+            More actions
+          </button>
+          <button>Refresh</button>
+        </div>
+        <div role="menu" aria-label="More actions" data-testid="portal-menu">
+          <div role="menuitem" tabIndex={-1}>
+            Delete request
+          </div>
+        </div>
+      </div>
+    );
+    return {
+      record: screen.getByTestId('record'),
+      more: screen.getByRole('button', { name: 'More actions' }),
+      item: screen.getByRole('menuitem', { name: 'Delete request' }),
+    };
+  }
+
+  it('must fire: the target is the open menu button in the record, and focus goes back to it after the menu has gone', async () => {
+    const { record, more, item } = renderOpenMenu(true);
+    item.focus();
+    const target = currentFocusTarget();
+    expect(target?.element).toBe(more);
+    expect(target?.dialog).toBe(record);
+
+    // The menu closes (its item leaves the page) and focus falls to the body, as it does when the child dialog unmounts.
+    screen.getByTestId('portal-menu').remove();
+    expect(document.activeElement).toBe(document.body);
+    restoreFocusTo(target);
+    await waitFor(() => expect(document.activeElement).toBe(more));
+  });
+
+  it('with no open menu button found, focus still lands in the topmost dialog, not on the page body', async () => {
+    const { record, item } = renderOpenMenu(false);
+    item.focus();
+    const target = currentFocusTarget();
+    expect(target?.element).toBe(item);
+    expect(target?.dialog).toBe(record);
+
+    screen.getByTestId('portal-menu').remove();
+    restoreFocusTo(target);
+    await waitFor(() => expect(document.activeElement).toBe(record));
+  });
+
+  it('an expanded submenu item (gone once the menu closes) is never taken for the menu button', () => {
+    const { record, more } = renderOpenMenu(true);
+    const menu = screen.getByTestId('portal-menu');
+    const parentItem = document.createElement('div');
+    parentItem.setAttribute('role', 'menuitem');
+    parentItem.setAttribute('aria-haspopup', 'menu');
+    parentItem.setAttribute('aria-expanded', 'true');
+    parentItem.textContent = 'More options';
+    menu.appendChild(parentItem);
+    // Later in document order than the real trigger, so a selector without the menuitem exclusion would pick it.
+    screen.getByRole('menuitem', { name: 'Delete request' }).focus();
+    const target = currentFocusTarget();
+    expect(target?.element).toBe(more);
+    expect(target?.dialog).toBe(record);
+  });
+
+  it('must not fire: a control inside the dialog stays the target even while a menu button there is expanded', () => {
+    const { record } = renderOpenMenu(true);
+    const refresh = within(record).getByRole('button', { name: 'Refresh' });
+    refresh.focus();
+    const target = currentFocusTarget();
+    expect(target?.element).toBe(refresh);
+    expect(target?.dialog).toBe(record);
+  });
+
+  it('must not fire: a control on the page (no dialog, no menu) stays the target with no dialog', () => {
+    render(<button>On the page</button>);
+    const button = screen.getByRole('button', { name: 'On the page' });
+    button.focus();
+    expect(currentFocusTarget()).toEqual({ element: button, dialog: null });
+  });
+});
+
+describe('Delete request from the phone "More actions" menu (D-50)', () => {
+  /** `useIsPhoneWidth` reads the phone query through `window.matchMedia`; jsdom has none, so it answers `phone`. */
+  function stubPhoneViewport(): void {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(max-width: 480px)',
+        media: query,
+        onchange: null,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        dispatchEvent: () => false,
+      }))
+    );
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it(
+    'Cancel returns focus to "More actions" inside the record (not the page body); Esc then closes the record',
+    async () => {
+      stubPhoneViewport();
+      installNet({ documents: [], messages: [] });
+      const onClose = vi.fn();
+      const parent = await openRecord(onClose);
+      const bar = within(parent).getByTestId('record-command-bar');
+      // At phone width Delete request is in the overflow, not inline.
+      expect(within(bar).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      const more = within(bar).getByRole('button', { name: 'More actions' });
+      more.focus();
+      fireEvent.click(more);
+
+      const item = await screen.findByRole('menuitem', { name: 'Delete request' });
+      // The menu is portalled outside the record dialog: the case that lost focus.
+      expect(parent.contains(item)).toBe(false);
+      item.focus();
+      fireEvent.click(item);
+
+      const child = await screen.findByRole('alertdialog', { name: 'Delete service request' });
+      await settle(350);
+      fireEvent.click(within(child).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete service request' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(more));
+      expect(parent.contains(document.activeElement)).toBe(true);
+      expectRecordOpen(parent, onClose);
+      expect(callsOf('DELETE', /./)).toHaveLength(0);
+
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    },
+    SLOW
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Confirm dialog opened from the record header (Delete request)
 // ---------------------------------------------------------------------------
 

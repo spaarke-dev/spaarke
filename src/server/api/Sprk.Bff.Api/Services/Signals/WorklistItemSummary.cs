@@ -59,21 +59,31 @@ public sealed record WorklistItemSummary(
     /// <summary>Byte budgets (as default-encoded JSON, the worst case: every non-ASCII character is a six-byte escape) of the clipped
     /// members. With every other member present, a billing item's <c>invoiceReview</c> included, they leave the row at most
     /// <see cref="MaxJsonBytes"/> (pinned by <c>WorklistItemSummaryTests</c>). <see cref="CoreRecordId"/>'s 54 bytes came out of them
-    /// (015 review: 48/56/32 before); the subject name, the widget's headline, keeps the most.</summary>
-    internal const int TitleBytes = 28;
+    /// (015 review: 48/56/32 before).
+    /// <para>Every reader uses the title only as a fallback: the row's first line is the finding (<c>ruleShortName ?? title ?? subjectName</c>,
+    /// D-227) and its second the headline (<c>subjectName ?? title</c>); <c>DecisionsTextSummary</c> reads it the same way. So the title is
+    /// written only when the rule name or the subject is missing, and then takes that member's budget. That leaves the finding, the row's
+    /// most important text, room for an ordinary rule name: at 18 bytes an ellipsis (a six-byte escape) left about 12 characters, so
+    /// "Matter has no active budget" showed as "Matter has n…" (task 090 review, F1).</para></summary>
     internal const int SubjectNameBytes = 36;
-    internal const int RuleShortNameBytes = 18;
+    internal const int RuleShortNameBytes = 46;
+
+    /// <summary>The title's budget: that of the member it stands in for (the rule name when that is missing, else the subject).</summary>
+    internal const int TitleBytes = RuleShortNameBytes;
 
     /// <summary>The slim row for <paramref name="row"/> in the group of <paramref name="core"/>, with the given privilege flag.</summary>
     internal static WorklistItemSummary From(WorklistItemRow row, WorklistCoreRecord? core, bool privilegeFlagged)
     {
         ArgumentNullException.ThrowIfNull(row);
+        var hasRule = !string.IsNullOrWhiteSpace(row.RuleShortName);
+        var hasSubject = !string.IsNullOrWhiteSpace(row.SubjectName);
+        var title = hasRule && hasSubject ? null : Clip(row.Title, hasRule ? SubjectNameBytes : TitleBytes);
         return new WorklistItemSummary(
             row.SignalId,
             core?.RecordId,
             row.Lane,
             row.Status,
-            Clip(row.Title, TitleBytes),
+            title,
             Clip(row.SubjectName, SubjectNameBytes),
             Clip(row.RuleShortName, RuleShortNameBytes),
             row.WorkType,

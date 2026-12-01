@@ -2,7 +2,7 @@
  * The Decide lane after the wizard (task 032): the four fixes the task 031 reviews handed over, and the lane read again in place.
  *
  *  (a) `reloadToken`: a change reads the lane again WITHOUT the loading state, so a recorded decision leaves the lane and the count drops
- *      by one while the rows, the filter, the notice and the review under way stay where they were
+ *      by one while the lane, the filter, the notice and the review under way (a wizard walk or an invoice walk) stay where they were
  *  (b) a billing link still opening when the `service` changes does not put its failure notice on the new lane
  *  (c) the same notice twice is announced twice (a new alert, not the same one left standing)
  *  (d) a new `service` is a new read, so the card filter goes back to All
@@ -16,7 +16,7 @@ import {
   type WorklistData,
   type WorklistService,
 } from '@spaarke/ui-components/components/Worklist/worklistService';
-import { DecideLane, WIZARD_OPEN_NOTICE, type DecideLaneProps } from '../lane/DecideLane';
+import { DecideLane, INVOICE_LINK_UNAVAILABLE, WIZARD_OPEN_NOTICE, type DecideLaneProps } from '../lane/DecideLane';
 import { createDecideLaneFetch } from '../lane/decideLaneFetch';
 import type { CallServerTool } from '../mcp/mcpFetch';
 import {
@@ -35,15 +35,7 @@ import {
 installResponseStandIn();
 
 const TODAY = new Date(2026, 9, 9, 10, 30);
-const LANE_OPEN_KEY = 'spaarke.worklist.laneOpen';
 const A = MATTERS.a.id;
-
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
-
-const NOTHING_TO_REVIEW = 'Nothing in this view can be reviewed here. Invoice decisions are decided in Invoice Review.';
 
 /** Items 1-2 ask outside counsel, 3 is a billing item, 4-5 chase a reply. */
 const fiveItems = (): SlimRow[] => [
@@ -95,15 +87,13 @@ function mountLane(rows: SlimRow[], props: Partial<DecideLaneProps> = {}) {
 
 const lane = () => screen.getByTestId('worklist-lane-Decide');
 const ready = () => screen.findByTestId('decide-lane');
-const lineIds = () =>
-  within(lane())
-    .getAllByTestId('issue-line')
-    .map(l => l.getAttribute('data-signal-id'));
+const position = () => screen.getByTestId('decide-review-position');
+const startReview = () => fireEvent.click(screen.getByTestId('lane-start-Decide'));
 const count = () => screen.getByTestId('lane-count-Decide');
 const card = (label: string) => within(lane()).getByRole('button', { name: new RegExp(`^${label},`) });
 
 describe('(a) reloadToken: the lane is read again in place', () => {
-  it('a change reads the lane again with no loading state; the recorded row leaves and the count drops by one', async () => {
+  it('a change reads the lane again with no loading state; the recorded item leaves and the count drops by one', async () => {
     const rows = fiveItems();
     const { host, service, ui, view, onData } = mountLane(rows);
     await ready();
@@ -113,12 +103,11 @@ describe('(a) reloadToken: the lane is read again in place', () => {
     rows.splice(1, 1); // item 2 was recorded: the server no longer lists it
     view.rerender(ui(service, { reloadToken: 1 }));
 
-    // At once: the lane is still on screen, with the old rows, while the read is in flight.
+    // At once: the lane is still on screen, with the old count, while the read is in flight.
     expect(screen.queryByTestId('decide-lane-loading')).toBeNull();
-    expect(lineIds()).toHaveLength(4); // the 5th row is the billing item: a Finding row, not an issue line
+    expect(count()).toHaveTextContent('5');
 
     await waitFor(() => expect(count()).toHaveTextContent('4'));
-    expect(lineIds()).not.toContain(guid('5', 2));
     expect(host.calls.length).toBeGreaterThan(readsBefore);
     // The wizard is told the lane it can open on, and was not told "no lane" during an in-place read.
     expect(onData.mock.calls.map(c => c[0] === null)).toEqual([true, false, false]);
@@ -138,19 +127,20 @@ describe('(a) reloadToken: the lane is read again in place', () => {
 
   it('keeps the card filter and a notice that was showing', async () => {
     const rows = fiveItems();
-    const { service, ui, view } = mountLane(rows);
+    const { service, ui, view } = mountLane(rows, { canOpenWizard: () => false });
     await ready();
 
-    fireEvent.click(card('Invoice decisions'));
-    fireEvent.click(screen.getByTestId('lane-start-Decide'));
-    expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent(NOTHING_TO_REVIEW);
+    fireEvent.click(card('Ask outside counsel'));
+    startReview();
+    // A decision is already open (the host says so), so the lane puts a notice up.
+    expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent(WIZARD_OPEN_NOTICE);
 
     rows.splice(3, 1); // item 4 (not in this view) is recorded
     view.rerender(ui(service, { reloadToken: 1 }));
     await waitFor(() => expect(screen.getByTestId('lane-count-Decide')).toHaveTextContent('4'));
 
-    expect(card('Invoice decisions')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('decide-lane-notice')).toHaveTextContent(NOTHING_TO_REVIEW);
+    expect(card('Ask outside counsel')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('decide-lane-notice')).toHaveTextContent(WIZARD_OPEN_NOTICE);
   });
 
   it('a review under way keeps its place among the items still in the lane', async () => {
@@ -167,7 +157,71 @@ describe('(a) reloadToken: the lane is read again in place', () => {
     view.rerender(ui(service, { reloadToken: 1 }));
 
     await waitFor(() => expect(screen.getByTestId('decide-review-position')).toHaveTextContent('2 of 3'));
-    expect(lineIds()).not.toContain(guid('5', 2));
+  });
+
+  describe('an invoice walk (a view of billing items only) is trimmed to the invoices still in the lane', () => {
+    const I2 = guid('b', 2);
+    const I3 = guid('b', 3);
+    const invoiceRows = (): SlimRow[] => [
+      row(1, { core: A, workType: 'chaseReply' }),
+      row(2, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
+      row(3, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: I2 } }),
+      row(4, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: I3 } }),
+    ];
+
+    it('keeps its place among the invoices that are still there', async () => {
+      const rows = invoiceRows();
+      const { service, ui, view, openLink } = mountLane(rows);
+      await ready();
+      fireEvent.click(card('Invoice decisions'));
+      startReview();
+      fireEvent.click(screen.getByTestId('decide-review-next'));
+      await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+      expect(position()).toHaveTextContent('2 of 3');
+
+      rows.splice(2, 1); // the invoice being reviewed (I2) is decided in Invoice Review: the server no longer lists it
+      view.rerender(ui(service, { reloadToken: 1 }));
+
+      // I2 is gone: the walk keeps I1 and I3, and stays at the place I2 held (now I3). Nothing is opened by the trim itself.
+      await waitFor(() => expect(position()).toHaveTextContent('2 of 2'));
+      expect(card('Invoice decisions')).toHaveAttribute('aria-pressed', 'true');
+      expect(openLink).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('decide-review-next')).toBeDisabled();
+    });
+
+    it('keeps the current invoice when an earlier one has gone', async () => {
+      const rows = invoiceRows();
+      const { service, ui, view, openLink } = mountLane(rows);
+      await ready();
+      fireEvent.click(card('Invoice decisions'));
+      startReview();
+      fireEvent.click(screen.getByTestId('decide-review-next'));
+      fireEvent.click(screen.getByTestId('decide-review-next'));
+      await waitFor(() => expect(openLink).toHaveBeenCalledTimes(3));
+      expect(position()).toHaveTextContent('3 of 3');
+
+      rows.splice(1, 1); // the first invoice (INVOICE) is decided
+      view.rerender(ui(service, { reloadToken: 1 }));
+
+      await waitFor(() => expect(position()).toHaveTextContent('2 of 2')); // still I3, now second of two
+      fireEvent.click(screen.getByTestId('decide-review-previous'));
+      await waitFor(() => expect(openLink).toHaveBeenCalledTimes(4));
+      expect(openLink.mock.calls[3][0]).toContain(`invoiceId%3D${I2}`);
+    });
+
+    it('ends when no invoice it was walking is left', async () => {
+      const rows = invoiceRows();
+      const { service, ui, view } = mountLane(rows);
+      await ready();
+      fireEvent.click(card('Invoice decisions'));
+      startReview();
+      expect(position()).toHaveTextContent('1 of 3');
+
+      rows.splice(1, 3); // every billing item is decided
+      view.rerender(ui(service, { reloadToken: 1 }));
+      await waitFor(() => expect(count()).toHaveTextContent('1'));
+      expect(screen.queryByTestId('decide-review-bar')).toBeNull();
+    });
   });
 
   it('the review ends when nothing it was walking is left', async () => {
@@ -223,7 +277,8 @@ describe('(b) a billing link still opening when the service changes', () => {
     const link = deferredLink();
     mountLane(fiveItems(), { openLink: link.openLink });
     await ready();
-    fireEvent.click(screen.getByTestId('billing-finding-link'));
+    fireEvent.click(card('Invoice decisions'));
+    startReview(); // the invoice walk opens the first invoice's page through the host
     await link.settle(false);
     expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent(INVOICE_REVIEW_FAILED);
   });
@@ -232,7 +287,8 @@ describe('(b) a billing link still opening when the service changes', () => {
     const link = deferredLink();
     const { newService, ui, view } = mountLane(fiveItems(), { openLink: link.openLink });
     await ready();
-    fireEvent.click(screen.getByTestId('billing-finding-link'));
+    fireEvent.click(card('Invoice decisions'));
+    startReview();
 
     view.rerender(ui(newService(), { openLink: link.openLink }));
     await ready();
@@ -245,25 +301,26 @@ describe('(b) a billing link still opening when the service changes', () => {
     const link = deferredLink();
     mountLane(fiveItems(), { openLink: link.openLink });
     await ready();
-    fireEvent.click(screen.getByTestId('billing-finding-link'));
+    fireEvent.click(card('Invoice decisions'));
+    startReview();
     await link.settle(true);
     expect(screen.queryByTestId('decide-lane-notice')).toBeNull();
   });
 });
 
 describe('(c) the same notice twice is announced twice', () => {
-  it('starting a review with nothing to review, again, shows a new alert rather than the one already standing', async () => {
-    mountLane(fiveItems());
+  it('starting an invoice review with no link, again, shows a new alert rather than the one already standing', async () => {
+    mountLane(fiveItems(), { consoleBaseUrl: null });
     await ready();
     fireEvent.click(card('Invoice decisions'));
 
     fireEvent.click(screen.getByTestId('lane-start-Decide'));
     const first = await screen.findByTestId('decide-lane-notice');
-    expect(first).toHaveTextContent(NOTHING_TO_REVIEW);
+    expect(first).toHaveTextContent(INVOICE_LINK_UNAVAILABLE);
 
     fireEvent.click(screen.getByTestId('lane-start-Decide'));
     const second = await screen.findByTestId('decide-lane-notice');
-    expect(second).toHaveTextContent(NOTHING_TO_REVIEW);
+    expect(second).toHaveTextContent(INVOICE_LINK_UNAVAILABLE);
     expect(second).not.toBe(first); // a new element: the live region announces it again
     expect(first.isConnected).toBe(false);
   });
@@ -274,29 +331,20 @@ describe('(d) a new service is a new read: the card filter goes back to All', ()
     const { newService, ui, view } = mountLane(fiveItems());
     await ready();
     fireEvent.click(card('Ask outside counsel'));
-    expect(lineIds()).toEqual([guid('5', 1), guid('5', 2)]);
+    startReview();
+    expect(position()).toHaveTextContent('1 of 2');
     expect(card('Ask outside counsel')).toHaveAttribute('aria-pressed', 'true');
 
     view.rerender(ui(newService()));
     await ready();
 
     expect(card('All')).toHaveAttribute('aria-pressed', 'true');
-    expect(lineIds()).toHaveLength(4); // every non-billing item; the billing item is a Finding row
+    startReview();
+    expect(position()).toHaveTextContent('1 of 4'); // every non-billing item; the billing item is not a wizard stop
   });
 });
 
 describe('one decision at a time (canOpenWizard)', () => {
-  const row1 = () => within(lane()).getAllByTestId('issue-line')[0];
-
-  it('while a decision is open a row is not opened, the lane says why, and nothing is raised', async () => {
-    const onOpenWizard = jest.fn();
-    mountLane(fiveItems(), { onOpenWizard, canOpenWizard: () => false });
-    await ready();
-    fireEvent.click(row1());
-    expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent(WIZARD_OPEN_NOTICE);
-    expect(onOpenWizard).not.toHaveBeenCalled();
-  });
-
   it('a review step is refused too, and the review keeps naming the item that is in front of the user', async () => {
     const onOpenWizard = jest.fn();
     let open = true;
@@ -331,7 +379,7 @@ describe('one decision at a time (canOpenWizard)', () => {
 
     mountLane(fiveItems(), { onOpenWizard });
     await ready();
-    fireEvent.click(row1());
+    fireEvent.click(screen.getByTestId('lane-start-Decide'));
     expect(onOpenWizard).toHaveBeenCalledTimes(1);
   });
 });

@@ -285,8 +285,8 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
     /// <summary>
     /// Upper bound on <c>scope=documentIds</c> list length. Deliberately the SAME 100 the
-    /// <c>[MaxLength]</c> on <see cref="SemanticSearchRequest.DocumentIds"/> already enforces, so this
-    /// filter rejects nothing that was previously valid — a stricter authorization-side cap would break
+    /// <c>[MaxLength]</c> on <see cref="SemanticSearchRequest.DocumentIds"/> declares (this filter is what enforces
+    /// it: a minimal-API endpoint does not apply the attribute), so it rejects nothing the API documents as valid — a stricter authorization-side cap would break
     /// legitimate callers, and a broken caller gets the endpoint reverted, which reopens the hole.
     /// Over-cap requests are refused rather than truncated: truncation would present a partial list as
     /// though it were the complete set the caller may see.
@@ -1011,7 +1011,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             }
 
             response = await AuthorizeRowsByParentAsync(
-                response, callerLimit, callerObjectId, callerToken,
+                response, callerLimit, searchRequest.Options?.Offset ?? 0, callerObjectId, callerToken,
                 authorizationService, logger, cancellationToken);
         }
         else
@@ -1099,6 +1099,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             {
                 TotalResults = Math.Max(0, response.Metadata.TotalResults - removed),
                 ReturnedResults = trim.Rows.Count,
+                // GitHub #3422: when the check could not run, no next page is offered, so a client never pages past
+                // rows it was not shown.
+                NextOffset = trim.Withheld ? null : response.Metadata.NextOffset,
             }
         };
     }
@@ -1228,9 +1231,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// work with. See <see cref="CrossRecordOverFetchFactor"/> for why this is necessary and bounded.
     /// </summary>
     /// <remarks>
-    /// The DTO's <c>[Range(1, 50)]</c> on <see cref="SearchOptions.Limit"/> has already been enforced
-    /// against the CALLER's value by model validation; this is a server-computed internal value that
-    /// deliberately exceeds it, and it is never echoed back to the caller.
+    /// The CALLER's <see cref="SearchOptions.Limit"/> has already been checked against 1..<see cref="SearchOptions.MaxLimit"/>
+    /// by each host (<c>SemanticSearchEndpoints.ValidateOptions</c>, GitHub #3440; the MCP tool's own argument bounds); this is
+    /// a server-computed internal value that deliberately exceeds it, and it is never echoed back to the caller.
     /// </remarks>
     private static SemanticSearchRequest WithCrossRecordCandidatePool(
         SemanticSearchRequest request, int callerLimit)
@@ -1280,6 +1283,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     private static async Task<SemanticSearchResponse> AuthorizeRowsByParentAsync(
         SemanticSearchResponse response,
         int callerLimit,
+        int requestOffset,
         string callerObjectId,
         string callerToken,
         AuthorizationService authorizationService,
@@ -1294,10 +1298,25 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         var unresolvableParents = 0;
         var budgetExhausted = false;
 
-        foreach (var row in response.Results)
+        // GitHub #3422: rows are checked in INDEX order, so "where this page stopped" is a position in the index and the
+        // next page can start exactly there. Score order can disagree with index order (the semantic ranker reranks only
+        // the top rows, and scores are normalised and clamped), and walking it could leave earlier rows unchecked behind
+        // a next offset that never moves forward. The page is still shown best score first (below). Rows with no recorded
+        // position keep the order they came in.
+        var inIndexOrder = response.Results
+            .OrderBy(r => r.IndexPosition ?? int.MaxValue)
+            .ToList();
+
+        // The first row (in index order) this page did not get to, if it stopped early. The next page starts there.
+        int? firstUnexamined = null;
+
+        for (var i = 0; i < inIndexOrder.Count; i++)
         {
+            var row = inIndexOrder[i];
+
             if (permitted.Count >= callerLimit)
             {
+                firstUnexamined = i;
                 break;
             }
 
@@ -1317,9 +1336,10 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             {
                 if (checksSpent >= MaxParentAuthorizationChecks)
                 {
-                    // Stop spending. Everything not yet evaluated stays unserved.
+                    // Stop spending. Everything not yet evaluated stays unserved on this page.
                     budgetExhausted = true;
                     examined--;
+                    firstUnexamined = i;
                     break;
                 }
 
@@ -1340,7 +1360,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
         // Pointers stripped for the same reason as every other scope: under the broker-only decision no
         // client needs driveId/speFileId, and returning them invites clients to address SPE directly.
+        // Shown best score first, as the service ranks them; equal scores keep index order (a stable sort).
         var sanitized = permitted
+            .OrderByDescending(r => r.CombinedScore)
             .Select(r => r with { DriveId = null, SpeFileId = null })
             .ToList();
 
@@ -1400,9 +1422,34 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 // never sees. What the caller can actually reach is exactly what is returned.
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
-                Warnings = warnings.Count > 0 ? warnings : null
+                Warnings = warnings.Count > 0 ? warnings : null,
+                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset),
+                // GitHub #3422: nothing on this page because checking stopped before any result the caller can open
+                // was found. The client may stop rather than keep fetching empty pages.
+                StoppedEarly = budgetExhausted && sanitized.Count == 0,
             }
         };
+    }
+
+    /// <summary>
+    /// Where the next cross-record page starts in the index (GitHub #3422).
+    /// </summary>
+    /// <remarks>
+    /// This page was filled from a window of up to <see cref="CrossRecordOverFetchFactor"/> pages of index rows, so the
+    /// caller's <c>offset + limit</c> would land inside the window and repeat documents. If every fetched row was
+    /// examined, the next page starts after the window: the service's own next offset, which is null when the index had
+    /// no more. If the page stopped early, it starts at the first row (in index order) not examined, so no row is
+    /// skipped. A row with no recorded position stops paging rather than guessing, and a next offset that would not move
+    /// past the request's own offset is never offered, so a client following it cannot loop.
+    /// </remarks>
+    private static int? CrossRecordNextOffset(
+        SemanticSearchResponse response, IReadOnlyList<SearchResult> inIndexOrder, int? firstUnexamined, int requestOffset)
+    {
+        int? next = firstUnexamined is { } first
+            ? inIndexOrder[first].IndexPosition is { } position ? SemanticSearchService.NextOffsetWithinLimit(position) : null
+            : response.Metadata.NextOffset;
+
+        return next > requestOffset ? next : null;
     }
 
 }

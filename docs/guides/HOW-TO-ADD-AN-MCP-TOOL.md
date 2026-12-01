@@ -1,6 +1,6 @@
 # How to Add an MCP Tool or Area
 
-> **Last Updated**: 2026-11-25
+> **Last Updated**: 2026-11-30 (the area chain includes `.RequireMcpOriginCheck()`)
 > **Purpose**: Add a tool to the `legal-operations` area of Spaarke's MCP server, or add a new area (`/mcp/{area}`), with the tests each needs.
 > **Audience**: A developer changing `Sprk.Bff.Api`.
 
@@ -94,7 +94,7 @@ Then the contract, regression and data-mutation MCP tests you touched. Per §10,
 A new area is a new route on the same host, for example `/mcp/billing-review`. Do not create a second MCP server, host or service: that would need its own auth, deploy and registration (ADR-013 placement).
 
 1. **Name it.** Lower-case, hyphenated; never "core" (it means core record). One connector per product area, not per function. Check the naming rows in `projects/spaarke-ontology-platform-r1/notes/ontology-component-model.md` §1.1.
-2. **Add the route.** In `McpEndpoints.cs` add constants beside `LegalOperationsRoute` and `LegalOperationsArea`, and one more `app.MapMcp(...)` statement with the same chain: `.RequireAuthorization()` (no named policy), `.RequireMcpConnectorToken()`, `.RequireRateLimiting("mcp")` (keep the policy name a literal), the `RequestSizeLimitAttribute`, `new McpAreaMetadata(<area>)`, response buffering off, then `.RequireMcpEnabled()`. Leave the order as it is.
+2. **Add the route.** In `McpEndpoints.cs` add constants beside `LegalOperationsRoute` and `LegalOperationsArea`, and one more `app.MapMcp(...)` statement with the same chain: `.RequireAuthorization()` (no named policy), `.RequireMcpConnectorToken()`, `.RequireMcpOriginCheck()` (the Host/Origin check, see [`SPAARKE-MCP-SERVER-ARCHITECTURE.md`](../architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md#hostorigin-check)), `.RequireRateLimiting("mcp")` (keep the policy name a literal), the `RequestSizeLimitAttribute`, `new McpAreaMetadata(<area>)`, response buffering off, then `.RequireMcpEnabled()`. Leave the order as it is.
 3. **Tag its tools** `[McpArea(McpEndpoints.{Area}Area)]` and put them under `Api/Mcp/{Area}/{Group}/`. The catalog and `McpModule` pick the route's tools up by area with no other change. Tool names must be unique across areas.
 4. **If the area has a widget:** add a `{Widget}WidgetResource` class like `DecisionsWidgetResource.cs` (static, empty CSP, no request or caller data), a widget source folder under `src/client/widgets/`, an `EmbeddedResource` line in `Sprk.Bff.Api.csproj` and a step in `.github/workflows/publish-bff-artifact.yml`, and an `if (area == …)` branch in the `ConfigureSessionOptions` of `Infrastructure/DI/McpModule.cs` that sets `ResourceCollection`. That is the only sanctioned place a resource is registered.
 5. **Add the route to the ledger.** In `RouteAuthorizationGuardTests.Mcp.cs` add an `McpRoute("POST /mcp/{area}", "{area}", "<reason>")` to `McpRoutes`. `UnlistedMapMcpRoutes` fails on any `MapMcp` not listed. Never credit an MCP route with a waiver. Then add each tool's `McpTools` entry (Step 3 above). If the area's tools do not fit an existing ledger partial, add `RouteAuthorizationGuardTests.Mcp.{Area}.cs` and its line in `McpToolPartials` in `RouteAuthorizationGuardTests.Mcp.cs`.

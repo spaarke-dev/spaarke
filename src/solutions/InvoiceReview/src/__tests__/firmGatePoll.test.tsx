@@ -48,7 +48,7 @@ describe('InvoiceReview: the firm gate poll (ISS-014)', () => {
     decision.getApproval.mockImplementation(async () => ok(FIRM_NEEDED()));
     const { api } = await renderPage(decision);
     expect(screen.getByTestId('firm-first-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
     const afterLoad = decision.getApproval.mock.calls.length;
     expect(afterLoad).toBe(1);
 
@@ -61,28 +61,28 @@ describe('InvoiceReview: the firm gate poll (ISS-014)', () => {
 
     // Still firmNeeded: the review is not re-read by the poll, the actions stay disabled.
     expect(api.getReview).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
-    expect(screen.getByTestId('add-line')).toBeDisabled();
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('add-line')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('(b) when the re-read says the firm is no longer needed, the poll stops, the review is re-read once and the actions enable', async () => {
     const decision = mockDecisionApi();
     decision.getApproval.mockResolvedValueOnce(ok(FIRM_NEEDED())).mockResolvedValueOnce(ok(FIRM_NEEDED())).mockResolvedValue(ok(approval()));
     const { api } = await renderPage(decision);
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
 
     await tick(); // second read: still needed
     expect(decision.getApproval).toHaveBeenCalledTimes(2);
     expect(api.getReview).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
 
     await tick(); // third read: the firm was set elsewhere
     expect(decision.getApproval).toHaveBeenCalledTimes(3);
     expect(api.getReview).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('firm-first-notice')).not.toBeInTheDocument();
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
-    expect(screen.getByTestId('add-line')).toBeEnabled();
-    expect(screen.getByTestId('accept-clean')).toBeEnabled();
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('add-line')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('accept-clean')).not.toHaveAttribute('aria-disabled', 'true');
 
     // Stopped: no further approval or review reads, however long the page stays open.
     await tick(INTERVAL * 5);
@@ -150,12 +150,12 @@ describe('InvoiceReview: the firm gate poll (ISS-014)', () => {
     expect(decision.getApproval).toHaveBeenCalledTimes(3);
     expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
     expect(screen.queryByTestId('awaiting-retry')).not.toBeInTheDocument();
-    expect(screen.getByTestId('correct-header')).toBeDisabled();
+    expect(screen.getByTestId('correct-header')).toHaveAttribute('aria-disabled', 'true');
     expect(api.getReview).toHaveBeenCalledTimes(1);
 
     await tick();
     expect(decision.getApproval).toHaveBeenCalledTimes(4);
     expect(api.getReview).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('correct-header')).toBeEnabled();
+    expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
   });
 });

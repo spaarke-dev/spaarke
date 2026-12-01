@@ -653,6 +653,11 @@ public partial class RouteAuthorizationGuardTests
             return "no .RequireMcpConnectorToken() (the ADR-028 A10 token rule)";
         }
 
+        if (!route.Forms.Contains("RequireMcpOriginCheck"))
+        {
+            return "no .RequireMcpOriginCheck() (ISS-007 Host/Origin check, MCP transport DNS-rebinding guard)";
+        }
+
         if (waivers.Any(w => w.Route == route.Key))
         {
             return "it also carries a waiver; an MCP route is declared by McpRoutes alone";
@@ -743,17 +748,22 @@ public partial class RouteAuthorizationGuardTests
     [Fact(DisplayName = "task 021 controls: the MCP route credit holds only for MapMcp + RequireAuthorization() + RequireMcpConnectorToken, no named policy, no waiver, clean tools")]
     public void McpRouteCredit_Controls()
     {
-        const string sanctioned = ".RequireAuthorization().RequireMcpConnectorToken().AddEndpointFilter(DisableResponseBufferingAsync)";
+        const string sanctioned = ".RequireAuthorization().RequireMcpConnectorToken().RequireMcpOriginCheck().AddEndpointFilter(DisableResponseBufferingAsync)";
 
         // MUST NOT FIRE: the real chain shape, listed, clean tools, no waiver.
         Assert.Null(McpRouteCreditProblem(McpFixtureRoute(sanctioned), McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
 
         // MUST FIRE, one cause each.
         Assert.Equal("not in McpRoutes", McpRouteCreditProblem(McpFixtureRoute(sanctioned), Array.Empty<McpRoute>(), 0, Array.Empty<Waiver>()));
-        Assert.StartsWith("no .RequireAuthorization()", McpRouteCreditProblem(McpFixtureRoute(".RequireMcpConnectorToken()"), McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
-        Assert.StartsWith("no .RequireMcpConnectorToken()", McpRouteCreditProblem(McpFixtureRoute(".RequireAuthorization()"), McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
+        Assert.StartsWith("no .RequireAuthorization()", McpRouteCreditProblem(McpFixtureRoute(".RequireMcpConnectorToken().RequireMcpOriginCheck()"), McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
+        Assert.StartsWith("no .RequireMcpConnectorToken()", McpRouteCreditProblem(McpFixtureRoute(".RequireAuthorization().RequireMcpOriginCheck()"), McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
+        // ISS-007 (#2835): a MapMcp chain without the Host/Origin check is refused (must fire); the sanctioned chain above carries it (must not fire).
+        Assert.Equal(
+            "no .RequireMcpOriginCheck() (ISS-007 Host/Origin check, MCP transport DNS-rebinding guard)",
+            McpRouteCreditProblem(McpFixtureRoute(".RequireAuthorization().RequireMcpConnectorToken().AddEndpointFilter(DisableResponseBufferingAsync)"),
+                McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
         Assert.StartsWith("a named policy", McpRouteCreditProblem(
-            McpFixtureRoute(".RequireAuthorization(\"ExternalCollaboration\").RequireAuthorization().RequireMcpConnectorToken()"),
+            McpFixtureRoute(".RequireAuthorization(\"ExternalCollaboration\").RequireAuthorization().RequireMcpConnectorToken().RequireMcpOriginCheck()"),
             McpRouteFixtureLedger, 0, Array.Empty<Waiver>()));
         Assert.StartsWith("it also carries a waiver", McpRouteCreditProblem(McpFixtureRoute(sanctioned), McpRouteFixtureLedger, 0,
             new[] { Pending(McpRouteFixtureKey, "UNOWNED-NEW", Gap.NoDecision, "Seeded by McpRouteCredit_Controls: a waiver beside the MCP ledger entry.") }));
@@ -766,11 +776,12 @@ public partial class RouteAuthorizationGuardTests
         Assert.Equal(Credit.None, McpFixtureRoute(sanctioned).Credit);
     }
 
-    [Fact(DisplayName = "task 021 seeding proof: removing either gate from the REAL McpEndpoints.cs chain makes the MCP credit fail")]
+    [Fact(DisplayName = "task 021 seeding proof: removing any of the three gates from the REAL McpEndpoints.cs chain makes the MCP credit fail")]
     public void McpRouteCredit_SeedingProof_OnTheRealSource()
     {
         var raw = ReadRepoFile("src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs")!;
         Assert.Contains(".RequireMcpConnectorToken()", raw, StringComparison.Ordinal);
+        Assert.Contains(".RequireMcpOriginCheck()", raw, StringComparison.Ordinal);
 
         string? ProblemFor(string source)
         {
@@ -782,6 +793,7 @@ public partial class RouteAuthorizationGuardTests
 
         Assert.Null(ProblemFor(raw));
         Assert.StartsWith("no .RequireMcpConnectorToken()", ProblemFor(raw.Replace(".RequireMcpConnectorToken()", string.Empty, StringComparison.Ordinal)));
+        Assert.StartsWith("no .RequireMcpOriginCheck()", ProblemFor(raw.Replace(".RequireMcpOriginCheck()", string.Empty, StringComparison.Ordinal)));
         Assert.StartsWith("no .RequireAuthorization()", ProblemFor(Regex.Replace(raw, @"\.RequireAuthorization\(\)\s*", string.Empty)));
     }
 

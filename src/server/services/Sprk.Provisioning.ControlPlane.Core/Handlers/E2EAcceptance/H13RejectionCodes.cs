@@ -129,6 +129,35 @@ public static class H13Rejections
     /// <summary>Task 263: the customer mailbox check reached no verdict (missing input, sidecar or Dataverse unreachable). Resumable.</summary>
     public const string CustomerMailboxInconclusive = "h13-customer-mailbox-inconclusive";
 
+    /// <summary>
+    /// ISS-050 (#3379): the ontology worklist row (sprk_gridconfiguration ...5010) is absent, inactive or differs from
+    /// config/worklist.gridconfiguration.json, so the Console Worklist fails for every user. QuarantineRequired.
+    /// </summary>
+    public const string WorklistConfigurationFailed = "h13-worklist-configuration-failed";
+
+    /// <summary>ISS-050: the worklist row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string WorklistConfigurationInconclusive = "h13-worklist-configuration-inconclusive";
+
+    /// <summary>
+    /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
+    /// another role, its role assigned elsewhere, a privilege missing, at another depth or outside its file — or the customer
+    /// unit is refused. QuarantineRequired.
+    /// </summary>
+    public const string CustomerOwnerTeamsFailed = "h13-customer-owner-teams-failed";
+
+    /// <summary>#2429: the customer owner teams check reached no verdict (missing input, Dataverse unreachable). Resumable.</summary>
+    public const string CustomerOwnerTeamsInconclusive = "h13-customer-owner-teams-inconclusive";
+
+    /// <summary>
+    /// #2300: an ontology policy or policy version H12b seeded is absent, inactive or differs from its definition (a managed column, the
+    /// current-version pointer, an immutable version column, sprk_inforceto), or an option label of a definition is not on the live column,
+    /// so the nightly evaluator has no rules and the Decide and Do lanes stay empty. QuarantineRequired.
+    /// </summary>
+    public const string PolicyConfigurationFailed = "h13-policy-configuration-failed";
+
+    /// <summary>#2300: the policy check reached no verdict (missing input, token or Dataverse read failure, or a row without a column the compare needs). Resumable.</summary>
+    public const string PolicyConfigurationInconclusive = "h13-policy-configuration-inconclusive";
+
     // ---- Keyless stamp (task 230b, owner D13) ----
 
     /// <summary>
@@ -233,6 +262,15 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when the customer's shared mailbox and its verified account row are in place (task 263).</summary>
     public const string CustomerMailboxVerified = "h13-customer-mailbox";
+
+    /// <summary>Flips to Verified when the ontology worklist row is present, active and in sync (ISS-050).</summary>
+    public const string WorklistConfigurationVerified = "h13-worklist-configuration";
+
+    /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
+    public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";
+
+    /// <summary>Flips to Verified when every ontology policy and version H12b seeded is present, active and in sync (#2300).</summary>
+    public const string PolicyConfigurationVerified = "h13-policy-configuration";
 
     /// <summary>Flips to Verified when ALL 7 §4B T1–T7 trap re-verifications pass (SC #6).</summary>
     public const string TrapCatalogVerified = "h13-trap-catalog";

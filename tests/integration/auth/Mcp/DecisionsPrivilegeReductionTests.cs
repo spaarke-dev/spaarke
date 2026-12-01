@@ -148,7 +148,7 @@ public sealed class DecisionsPrivilegeReductionTests
         flagged.Should().HaveCount(DecideLaneSeed.PrivilegedOnPageOne);
         flagged.Should().AllSatisfy(i =>
         {
-            i.GetProperty("title").GetString().Should().StartWith(DecideLaneSeed.Marker);
+            i.TryGetProperty("title", out _).Should().BeFalse("the title is only a fallback, and the rule name and subject are both present");
             i.GetProperty("subjectName").GetString().Should().StartWith(DecideLaneSeed.Marker);
             i.GetProperty("ruleShortName").GetString().Should().StartWith(DecideLaneSeed.Marker);
         });

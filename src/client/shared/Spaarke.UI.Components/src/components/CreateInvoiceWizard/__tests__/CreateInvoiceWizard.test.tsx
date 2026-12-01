@@ -9,7 +9,7 @@ import * as React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { CreateInvoiceWizard } from '../CreateInvoiceWizard';
+import { CreateInvoiceWizard, INTERNAL_FIRM_CHOICE_INTRO, INTERNAL_PROCESSING_NOTE } from '../CreateInvoiceWizard';
 
 // The status poll of the held screen runs on its 2 s default.
 jest.setTimeout(30000);
@@ -176,6 +176,32 @@ describe('CreateInvoiceWizard — the internal submission', () => {
     expect(screen.queryByTestId('blocked-submission-panel')).not.toBeInTheDocument();
   });
 
+  it('ISS-062: while it processes the button reads "Close" and the caption names the notification; Close closes at once', async () => {
+    const server = makeServer({
+      statuses: [
+        { submissionId: SUBMISSION_ID, status: 'Processing', trackingNumber: 'INV-9.1', firmInvoiceNumber: 'INV-9' },
+      ],
+    });
+    const t = mount(server);
+    await fillAndSubmit(t.container);
+
+    const note = await screen.findByTestId('invoice-submission-processing-note');
+    expect(note).toHaveTextContent(INTERNAL_PROCESSING_NOTE);
+    expect(note).toHaveTextContent(/notification/i);
+    const close = screen.getByTestId('invoice-result-close');
+    expect(close).toHaveTextContent(/^Close$/);
+    fireEvent.click(close);
+    expect(t.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ISS-062: with a final status the button reads "Done" and there is no processing caption', async () => {
+    const t = mount(makeServer());
+    await fillAndSubmit(t.container);
+    await screen.findByText(/The invoice was accepted/i);
+    expect(screen.getByTestId('invoice-result-close')).toHaveTextContent(/^Done$/);
+    expect(screen.queryByTestId('invoice-submission-processing-note')).not.toBeInTheDocument();
+  });
+
   it('the firm invoice number is required before the submit button works (D-91)', async () => {
     const server = makeServer();
     const t = mount(server);
@@ -199,6 +225,9 @@ describe('CreateInvoiceWizard — the internal submission', () => {
     });
     const t = mount(server);
     expect(await screen.findByText(/Choose the firm this invoice is from/)).toBeInTheDocument();
+    // Owner 2026-11-30: an internal user is told the firms are the record's, never the firm portal's "Your account belongs to…".
+    expect(screen.getByText(INTERNAL_FIRM_CHOICE_INTRO)).toBeInTheDocument();
+    expect(screen.queryByText(/your account/i)).not.toBeInTheDocument();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.getByRole('radio', { name: /Alpha LLP/ })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Beta LLP/ })).toBeInTheDocument();

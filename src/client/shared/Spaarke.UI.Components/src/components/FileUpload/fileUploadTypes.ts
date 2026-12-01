@@ -10,14 +10,22 @@
 // File classification
 // ---------------------------------------------------------------------------
 
-/** MIME types recognized by the default file upload validation. */
+/**
+ * MIME types FileUploadZone can classify. The extension decides acceptance; a MIME type is used only
+ * for a file with no extension, and then only when its file type's extension is in the configured
+ * `acceptedExtensions` (the default set stays PDF, DOCX, XLSX).
+ */
 export type AcceptedMimeType =
   | 'application/pdf'
   | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  | 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  | 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  | 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  | 'text/plain'
+  | 'application/vnd.ms-outlook'
+  | 'message/rfc822';
 
 /** Category derived from accepted file type — drives icon selection. */
-export type UploadedFileType = 'pdf' | 'docx' | 'xlsx';
+export type UploadedFileType = 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'txt' | 'msg' | 'eml';
 
 // ---------------------------------------------------------------------------
 // Data models
@@ -56,9 +64,15 @@ export interface IFileValidationError {
 export interface IFileValidationConfig {
   /** Maximum file size in bytes. Defaults to 10 MB. */
   maxFileSizeBytes?: number;
-  /** Allowed file extensions (with leading dot, lower-cased). Defaults to ['.pdf', '.docx', '.xlsx']. */
+  /**
+   * Allowed file extensions (with leading dot, lower-cased). Defaults to ['.pdf', '.docx', '.xlsx'].
+   * Recognized: .pdf .docx .xlsx .pptx .txt .msg .eml. A file is accepted only when its type is one of these.
+   */
   acceptedExtensions?: string[];
-  /** HTML accept attribute value for the file input. Derived from acceptedExtensions if not provided. */
+  /**
+   * HTML accept attribute value for the file input. When omitted it is the `acceptedExtensions`
+   * (comma-separated), or the default list when those are omitted too.
+   */
   inputAccept?: string;
   /**
    * Custom validation function applied after built-in checks pass.

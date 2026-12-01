@@ -28,6 +28,7 @@ import { parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import type { DocumentRoot } from '../../api/web-api-client';
 import { eventRegardingLink, readEventRecord } from '../events/eventDetail';
 import { childRecordAttributesOf } from '../record/childRecord';
+import { PHONE_MEDIA } from '../phoneLayout';
 import { REVIEW_DETAIL_COLUMN, reviewDetailFieldDisplay } from '../record/reviewDetail';
 
 // ---------------------------------------------------------------------------
@@ -385,6 +386,9 @@ const useStyles = makeStyles({
     columnGap: tokens.spacingHorizontalL,
     rowGap: tokens.spacingVerticalS,
     margin: 0,
+    // D-49: at phone width a linked value is a 44px-high button with its text centred; aligning each row on the first
+    // baseline keeps the label level with that text (and with plain values).
+    [PHONE_MEDIA]: { alignItems: 'baseline' },
   },
   term: {
     margin: 0,

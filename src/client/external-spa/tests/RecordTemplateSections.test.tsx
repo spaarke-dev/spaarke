@@ -1250,7 +1250,8 @@ describe('negative cases', () => {
 
 describe('FR-01 template sections', () => {
   const LAYOUT: Record<string, { left: string[]; right: string[] }> = {
-    sprk_project: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
+    // D-53 (#3469): the Project also shows Contacts (the retired Project page's Contacts tab).
+    sprk_project: { left: ['information', 'documents', 'invoices', 'contacts'], right: ['messages', 'tasksEvents'] },
     sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
     sprk_workassignment: { left: ['information', 'documents'], right: ['messages', 'tasksEvents'] },
     sprk_invoice: { left: ['information', 'outcome', 'files'], right: ['messages'] },

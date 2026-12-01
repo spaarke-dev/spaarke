@@ -254,7 +254,7 @@ const submitButton = (dialog: HTMLElement): HTMLElement | null =>
 
 /** The reads this opening makes have been made and answered, and the toolbar has had time to react. */
 async function settledAfterReads(expectedFirmReads: number): Promise<void> {
-  await waitFor(() => expect(firmRecordReads()).toHaveLength(expectedFirmReads), SLOW);
+  await waitFor(() => expect(firmRecordReads()).toHaveLength(expectedFirmReads), WAIT);
   await settle();
 }
 
@@ -269,7 +269,7 @@ describe('Submit invoice: offered', () => {
       install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
       const dialog = await openRecord({ entity, ids: [id] });
 
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       // Exactly one button, in exactly one place: the Invoices header (a matter, a project) or the record header (a work
       // assignment, which has no Invoices section). The config lists it once.
       expect(within(dialog).getAllByRole('button', { name: /submit invoice/i })).toHaveLength(1);
@@ -295,7 +295,7 @@ describe('Submit invoice: offered', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id.toUpperCase()] } },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -309,7 +309,7 @@ describe('Submit invoice: offered', () => {
       });
       const dialog = await openRecord();
 
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       expect([...firmRecordReads()].sort()).toEqual([FIRM_A.firmId, FIRM_B.firmId].sort());
     },
     SLOW
@@ -323,7 +323,7 @@ describe('Submit invoice: offered', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id], partial: true, truncated: true } },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -345,7 +345,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       // The record IS listed for a firm: only /me's answer is withheld, so nothing but the /me rule can hide it.
       install({ me, firmRecords: { [FIRM_A.firmId]: listing('matters', MATTER.id) } });
       const dialog = await openRecord();
-      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), SLOW);
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
       await settle();
 
       expect(submitButton(dialog)).toBeNull();
@@ -369,7 +369,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       try {
         install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
         const dialog = await openRecord({ entity, ids: [id] });
-        await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), SLOW);
+        await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
         await settle();
 
         expect(submitButton(dialog)).toBeNull();
@@ -422,7 +422,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
         firmRecords: { [FIRM_A.firmId]: 'fail', [FIRM_B.firmId]: listing('matters', MATTER.id) },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -465,7 +465,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       const everywhere = { matters: [id], projects: [id], workAssignments: [id] };
       install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: everywhere } });
       const dialog = await openRecord({ entity, ids: [id] });
-      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), SLOW);
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
       await settle();
 
       expect(recordActionIdsOf(RECORD_TEMPLATES[entity])).not.toContain('submitInvoice');
@@ -540,7 +540,7 @@ async function openWizard(
   install(net);
   const onClose = vi.fn();
   const dialog = await openRecord({ onClose, entity: record.entity, ids: [record.id] });
-  await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+  await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
   // tabster's aria-hidden pass over the record settles first (project gotcha, D-8 #2704).
   await settle(350);
   if (opts.wizardAnswer !== undefined) net.firmRecords[FIRM_A.firmId] = opts.wizardAnswer;
@@ -553,10 +553,10 @@ async function openWizard(
 
 /** File, Next, the firm invoice number, Submit: until the wizard shows its result. */
 async function submitThroughWizard(child: HTMLElement): Promise<void> {
-  await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+  await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
   fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
   const next = await within(child).findByRole('button', { name: /^next$/i });
-  await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+  await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
   fireEvent.click(next);
   fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
   fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
@@ -602,10 +602,10 @@ describe('Submit invoice: a Rejected result in the modal wizard (ebilling-r1 134
         /\/ebilling\/submissions\/[^/]+\/outcome$/.test(path) ? REJECTED_OUTCOME : base(path, options)
       );
 
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
       const next = await within(child).findByRole('button', { name: /^next$/i });
-      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
       fireEvent.click(next);
       fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
       fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
@@ -630,7 +630,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
       installWizard();
       const { dialog, child, onClose } = await openWizard();
 
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).getByText('Step 1 of 2')).toBeTruthy();
       expect(within(child).queryByText('Choose the record this invoice is for')).toBeNull();
       expect(within(child).queryByRole('radiogroup', { name: 'Records' })).toBeNull();
@@ -685,7 +685,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
       installWizard({ records: { records: [OTHER_MATTER], truncated: true } });
       const { child } = await openWizard();
 
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).queryByTestId('records-truncated')).toBeNull();
       expect(within(child).queryByTestId('locked-record-missing')).toBeNull();
       expect(h.listInvoiceCoreRecords).not.toHaveBeenCalled();
@@ -716,7 +716,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
     async () => {
       installWizard();
       const { child } = await openWizard({ wizardAnswer: { matters: [MATTER.id], truncated: true, partial: true } });
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).queryByTestId('records-truncated')).toBeNull();
     },
     SLOW
@@ -727,10 +727,10 @@ describe('Submit invoice: the click opens a modal over the record', () => {
     async () => {
       installWizard({ firms: null });
       const { child } = await openWizard();
-      await waitFor(() => expect(h.listInvoiceCoreRecords).toHaveBeenCalledTimes(1), SLOW);
+      await waitFor(() => expect(h.listInvoiceCoreRecords).toHaveBeenCalledTimes(1), WAIT);
       expect(h.listInvoiceCoreRecords).toHaveBeenCalledWith({});
       // The core list offers the matter, so the wizard goes on.
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -771,8 +771,8 @@ describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
 
       fireEvent.click(await within(child).findByRole('button', { name: 'Open matter' }, WAIT));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
       await settle();
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
       expect(recordReadsOf('sprk_matter')).toHaveLength(matterReads);
@@ -791,10 +791,12 @@ describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
 
       fireEvent.click(await within(child).findByRole('button', { name: 'Open invoice' }, WAIT));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), SLOW);
-      await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(2), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), WAIT);
+      // The record dialog goes aria-hidden under the invoice a moment after it opens, so count every dialog on the page:
+      // counting only accessible ones sees 2 for that moment alone, and a slower step before this one missed it (11-29).
+      await waitFor(() => expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(2), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
     SLOW
@@ -811,19 +813,19 @@ describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
       await submitThroughWizard(child);
 
       fireEvent.click(await within(child).findByRole('button', { name: 'Open invoice' }, WAIT));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       // The record dialog goes aria-hidden under the invoice, so count every dialog on the page.
       const otherDialogs = (): HTMLElement[] =>
         screen.queryAllByRole('dialog', { hidden: true }).filter(d => d !== dialog);
-      await waitFor(() => expect(otherDialogs()).toHaveLength(1), SLOW);
+      await waitFor(() => expect(otherDialogs()).toHaveLength(1), WAIT);
       await settle();
       const invoice = otherDialogs()[0];
-      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), SLOW);
+      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), WAIT);
       // The Submit dialog's own focus restore ran before the invoice opened: focus is not left behind the invoice.
       expect(invoice.contains(document.activeElement)).toBe(true);
 
       fireEvent.click(within(invoice).getAllByRole('button', { name: 'Close', hidden: true })[0]);
-      await waitFor(() => expect(otherDialogs()).toHaveLength(0), SLOW);
+      await waitFor(() => expect(otherDialogs()).toHaveLength(0), WAIT);
       await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
       await settle(350);
       expect(document.activeElement).toBe(button);
@@ -840,10 +842,10 @@ describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
       h.bffApiCall.mockImplementation(async (path: string, options?: RequestInit) =>
         /\/ebilling\/submissions\/[^/]+\/outcome$/.test(path) ? REJECTED_OUTCOME : base(path, options)
       );
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
       const next = await within(child).findByRole('button', { name: /^next$/i });
-      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
       fireEvent.click(next);
       fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
       fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
@@ -872,8 +874,8 @@ describe('Submit invoice: closing the modal', () => {
       expect(signalOf(dialog)).toBe(before);
       fireEvent.click(within(child).getByRole('button', { name: /^done$/i }));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
       await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
@@ -890,8 +892,8 @@ describe('Submit invoice: closing the modal', () => {
       await submitThroughWizard(child);
       fireEvent.click(within(child).getByRole('button', { name: /^close$/i }));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
     },
     SLOW
   );
@@ -902,19 +904,19 @@ describe('Submit invoice: closing the modal', () => {
       installWizard();
       const { dialog, button, child } = await openWizard();
       const before = signalOf(dialog);
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
 
       fireEvent.click(within(child).getByRole('button', { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
 
       // Reopen: a clean wizard, and the x closes it the same way.
       button.focus();
       fireEvent.click(button);
       const again = await screen.findByRole('dialog', { name: 'Submit invoice' });
-      await waitFor(() => expect(fileInputOf(again)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(again)).not.toBeNull(), WAIT);
       fireEvent.click(within(again).getByRole('button', { name: /^close$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
 
       await settle();
       expect(signalOf(dialog)).toBe(before);
@@ -928,7 +930,7 @@ describe('Submit invoice: closing the modal', () => {
     async () => {
       installWizard();
       const { dialog, child, onClose } = await openWizard();
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
 
       expect(child.contains(document.activeElement)).toBe(true);
       fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
@@ -939,7 +941,7 @@ describe('Submit invoice: closing the modal', () => {
       expect(onClose).not.toHaveBeenCalled();
 
       fireEvent.click(within(child).getByRole('button', { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
     SLOW
@@ -947,14 +949,14 @@ describe('Submit invoice: closing the modal', () => {
 
   /** File, Next, the firm invoice number, Submit: stops while the submit request is in flight (nothing settled yet). */
   async function startSubmit(child: HTMLElement): Promise<void> {
-    await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+    await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
     fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
     const next = await within(child).findByRole('button', { name: /^next$/i });
-    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
     fireEvent.click(next);
     fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
     fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
-    await waitFor(() => expect(h.submitInvoice).toHaveBeenCalledTimes(1), SLOW);
+    await waitFor(() => expect(h.submitInvoice).toHaveBeenCalledTimes(1), WAIT);
   }
 
   it(
@@ -988,7 +990,7 @@ describe('Submit invoice: closing the modal', () => {
 
       // Once settled, the x closes it again.
       fireEvent.click(within(child).getByRole('button', { name: /^close$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       expect(signalOf(dialog)).toBe(before);
     },
     SLOW
@@ -1013,8 +1015,8 @@ describe('Submit invoice: closing the modal', () => {
       await within(child).findByText('Invoice accepted', undefined, { timeout: 20000 });
       expect(signalOf(dialog)).toBe(before);
       fireEvent.click(within(child).getByRole('button', { name: /^done$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
     },
     SLOW
   );
@@ -1033,13 +1035,13 @@ describe('Submit invoice: reads', () => {
         },
       });
       const dialog = await openRecord({ ids: [MATTER.id, second] });
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       await settledAfterReads(2);
 
       // Page to the next record of the same opening: the action is offered for it from the same answers.
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
-      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), SLOW);
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), WAIT);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       await settle();
 
       expect([...firmRecordReads()].sort()).toEqual([FIRM_A.firmId, FIRM_B.firmId].sort());
@@ -1056,10 +1058,10 @@ describe('Submit invoice: reads', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id] } },
       });
       const dialog = await openRecord({ ids: [MATTER.id, unlisted] });
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
-      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), SLOW);
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), WAIT);
       await within(dialog).findByTestId('record-template-columns');
       await settle();
 

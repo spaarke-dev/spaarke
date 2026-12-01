@@ -18,7 +18,6 @@ vi.mock('../src/components/AuthGuard', () => ({
   AuthGuard: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('../src/pages/WorkspaceHomePage', () => ({ WorkspaceHomePage: () => null }));
-vi.mock('../src/pages/ProjectPage', () => ({ ProjectPage: () => null }));
 vi.mock('../src/pages/DocumentUploadPage', () => ({ DocumentUploadPage: () => null }));
 vi.mock('../src/pages/SettingsPage', () => ({ SettingsPage: () => null }));
 vi.mock('../src/components/shell/NotificationBell', async () => {
