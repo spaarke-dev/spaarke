@@ -116,7 +116,7 @@ Open: (1) non-billing seed for the test user; (2) whether the run was signed in 
 | "Because" reason reaches the Decision Record | Entered in Run 5. The decided view does not show it, so it is not read back in the widget. |
 | Billing item offers only Invoice Review; FR-04 marker | Pass: Runs 4 and 6 (billing); Run 4 shows the privileged count wording live. |
 | NFR-01 p95 over 50 calls per tool | **Waived by the owner.** Small samples only: Run 5's table and Run 3's timings. show (max 3.7 s) and plan (3.1 s) are just over 3 s; complete 7.1 s against 15 s. |
-| Runbook exists, no secret; second admin or clean re-run reproduces it | Runbook exists (task 052 notes). **The re-run was not done** (success criterion 11). |
+| Runbook exists, no secret; second admin or clean re-run reproduces it | Runbook exists (task 052 notes). **The re-run was not done** (success criterion 11). Owner 2026-12-01: it still has to be tested, later; the runbook was reviewed against the latest project findings the same day. |
 | Console smoke after the runs | Pass: Run 3 (owner) and Run 6. |
 
 Still open from these runs: save 1's missing App Insights telemetry (Run 5).
