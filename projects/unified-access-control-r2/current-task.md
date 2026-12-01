@@ -20,7 +20,8 @@
 **2026-12-01 01:27Z: the deploy of 39f197151f (owner go "Go 39f197151f + pages") ABORTED at build 1/4; nothing was published, and dev is still f4b5cfdc04.**
   - Cause: #3445 bb315fbadd added an `@fluentui/react-tabster` import to the shared SprkModal, and the decisions widget has no tsconfig `paths` / vite `alias` entry for it (fresh-worktree TS2307). Filed #3463.
   - Notices sent: code-reuse, ontology, ebilling, specialist, word-add-in.
-  - Pages NOT deployed. OWNER DECISION PENDING: (a) my fix PR for #3463 (mapping in widget tsconfig + vite) → merge → new candidate → new SHA go; and/or (b) the pages now, on their own.
+  - **Owner (2026-12-01 ~01:35Z, here): "We need to fix the deploy blocking issue. And deploy pages separately."** #3463 fix: ontology-r1 owns it (implementer + guard test); waiting on its merge SHA, then build a new candidate and ask the owner for the exact SHA here.
+  - **Invoice pages LIVE 01:37Z** from 2aa4d01cc4 (`C:/wtpg43`). Read-back = build: sprk_invoicereviewpage 2,113,189 B d7154426…9594; sprk_createinvoicewizard 1,032,064 B 42b2263a…d2de. Rollback = `C:/wtpg39` (9bf61cb93d). ebilling told.
 
 **Was the NEXT candidate: 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
   - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
@@ -77,7 +78,7 @@
 - Quality alerts #1906, #2067, #2866: mention only.
 
 ## Scratch
-- Keep: `C:\wtdep42` (live f4b5cfdc04), `C:\wtdep41` (BFF rollback 78c2de884c), `C:\wtdep43` (39f197151f, aborted, not deployed), `C:\wtpg43` (invoice pages built, not deployed), `C:\wtpg42` (semanticsearch page), `C:\wtpg39` (live invoice pages = page rollback), `C:\wtfix3428` (PR #3435). Older `C:\wtdep33..40`, `C:\wtpg35..38`, `C:\wtdep8..32`, `C:\wtirp*`, `C:\wt3120`, `C:\wt3317` can go, only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Keep: `C:\wtdep42` (live f4b5cfdc04), `C:\wtdep41` (BFF rollback 78c2de884c), `C:\wtdep43` (39f197151f, aborted, not deployed), `C:\wtpg43` (live invoice pages), `C:\wtpg42` (semanticsearch page), `C:\wtpg39` (invoice page rollback), `C:\wtfix3428` (PR #3435). Older `C:\wtdep33..40`, `C:\wtpg35..38`, `C:\wtdep8..32`, `C:\wtirp*`, `C:\wt3120`, `C:\wt3317` can go, only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
 - Scratchpad (session dir): `livecheck.ps1 -LocalDll <deploy/api-publish/Sprk.Bff.Api.dll>`, `after30.ps1`, `gate-now.ps1 <t0>`, `gate5xx.ps1 <t0>`, `gatesdap.ps1 <t0>`, `issecured.ps1`, `wrhash.ps1 -Name <wr> -LocalFile <f>`, `fm065*.ps1`.
 - The untracked 0-byte `tests/integration/data-mutation/ExternalAccess/DirectMessageParticipantSharesTests.cs`: leave it alone.
 - Peer pipes: ebilling `cc-msg-c8f5bbc4…`, mcp-r1 `cc-msg-6ad27070…`, word-add-in `cc-msg-6723e836…`, field-mapping `cc-msg-833ddee7…`, ontology `cc-msg-c1a1d83c…`, intake `cc-msg-db5f17bc…`, mcp-r2 `cc-msg-fb73a77b…`, search `cc-msg-a716f66a…`; spa-r4 = session `local_32df59f7-3d57-49c9-9808-75fb87513600`; specialist-legal-agents-r1 by name.
