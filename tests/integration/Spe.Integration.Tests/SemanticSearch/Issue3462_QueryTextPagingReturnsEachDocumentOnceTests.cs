@@ -179,6 +179,8 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
 
         index.Calls.Select(c => (c.Options.Skip, c.Options.Size)).Should().Equal(
             (0, 1000), (1000, 1000), (2000, 500), (2500, 20));
+        index.Calls.Select(c => c.Options.SessionId).Distinct().Should().ContainSingle()
+            .Which.Should().NotBeNullOrEmpty("every prefix chunk and the page ask for the same replica");
     }
 
     [Fact]

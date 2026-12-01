@@ -226,7 +226,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
             // GitHub #3462 review: an index with more than one replica may rank and break ties differently on each, so the
             // pages of one ranked search, and the prefix read below, ask for the same replica. The session id is derived
             // from the search itself, so every page of the same search carries the same one.
-            var sessionId = hasQueryText ? RankedSearchSessionId(searchText, indexFilter, hybridMode, limit) : null;
+            var sessionId = hasQueryText ? RankedSearchSessionId(processedRequest.Query!, indexFilter, hybridMode, limit) : null;
             searchOptions.SessionId = sessionId;
 
             // GitHub #3462: a ranked search pages by index row (chunk), and a document has several chunks with different
