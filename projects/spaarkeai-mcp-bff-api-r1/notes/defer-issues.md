@@ -39,6 +39,35 @@ Owner decides: (a) `closedToday` per category on `spaarke_show_decisions` (Servi
 
 ---
 
+### DEF-002 — Copilot connector runbook: follow it from scratch (second admin or clean re-run)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-01 |
+| **Source** | Task 042 close (`live-e2e-results.md` "Close"); success criterion 11; owner 2026-12-01: "we do need to test it - but I can't do it now" |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3509 |
+
+**Description**
+
+`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` was written from the dev registration and reviewed against the latest findings on 2026-12-01 (PR #3508), but nobody has followed it from scratch. 042 closed without that test. Failure mode: a missed step or a changed portal screen shows up only when someone relies on the guide, at the next tenant setup or secret rotation.
+
+**Entry-points**
+
+- `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` (Steps 1–5, Users, Verification)
+- `.claude/constraints/copilot-tenant.md` (R1–R8; register a new artifact before creating it)
+
+**Suggested fix**
+
+A second admin, or the owner in a clean pass, follows the guide end to end with a fresh app id and `test` names, so nothing collides with the live connector (R1, R3). Fix what was wrong in the same change, then remove the test artifacts. Or count the first real tenant setup that follows the guide as the test.
+
+**Estimated effort**: about half a day of admin time, plus fixes to the guide.
+**Blockers**: owner time (every portal step is the owner's, R6).
+**Related**: PR #3508, task 042. Needs an owning project before this project is archived (like #3240, #3261).
+
+---
+
 ### ISS-001 — April 2026 Copilot agent code: an unregistered handler, two services nothing resolves, and a package the csproj calls "USED"
 
 | Field | Value |
