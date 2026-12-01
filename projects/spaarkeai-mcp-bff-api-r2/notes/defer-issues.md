@@ -379,3 +379,8 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Status**: filed as #3386 (https://github.com/spaarke-dev/spaarke/issues/3386). Pre-existing, outside r2's scope.
 - **Where**: `Services/Ai/Insights/Playbooks/matter-health-single.playbook.json:248` and `scripts/seed-data/ai-content/sprk_playbooknode.json` use `{{run.startedAtIso}}`; `PlaybookTemplateContextBuilder` sets only `run.startedAt` and `run.completedAtUtc`.
 - **Fix**: use `{{run.startedAt}}`, then redeploy the node row.
+
+## D-merge-1 — master's DecideLanePagingTests privilege seeding proof reads `item.Title`, which 10ee14ebe2 no longer writes → #3497
+- **Found:** 2026-12-01, while merging master into r2 before the #3259 merge. It fails on a clean master (2 of 2 cases), so the r2 merge did not cause it.
+- **Cause:** `WorklistItemSummary.From` now writes the title only as a fallback. The test's seed has a rule name and a subject, so the title is null.
+- **Fix:** test only, prove the seed through `SubjectName`. The file is not r2's, so the fix is filed, not made here.
