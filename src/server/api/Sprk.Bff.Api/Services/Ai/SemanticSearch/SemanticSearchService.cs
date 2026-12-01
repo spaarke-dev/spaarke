@@ -223,6 +223,36 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 ? processedRequest.Query
                 : "*";
 
+            // GitHub #3462 review: an index with more than one replica may rank and break ties differently on each, so the
+            // pages of one ranked search, and the prefix read below, ask for the same replica. The session id is derived
+            // from the search itself, so every page of the same search carries the same one.
+            var sessionId = hasQueryText ? RankedSearchSessionId(processedRequest.Query!, indexFilter, hybridMode, limit) : null;
+            searchOptions.SessionId = sessionId;
+
+            // GitHub #3462: a ranked search pages by index row (chunk), and a document has several chunks with different
+            // scores, so its chunks fall into different pages and the document came back on more than one. Before a page
+            // after the first, read which documents the rows before it hold (keys only), and skip those documents on this
+            // page. This relies on the same stable-order assumption as offset paging (#3422): the same search returns the
+            // same rows in the same order. A failed read fails the request, as a failed page query does; a page that may
+            // repeat is never returned instead.
+            IReadOnlySet<string>? alreadyPaged = null;
+            if (hasQueryText && offset > 0)
+            {
+                alreadyPaged = await ReadDocumentKeysBeforeAsync(
+                    searchClient,
+                    searchText,
+                    (skip, size) =>
+                    {
+                        var prefixOptions = BuildSearchOptions(
+                            hybridMode, queryEmbedding, indexFilter, limit, skip, includeHighlights, hasQueryText,
+                            size, keysOnly: true);
+                        prefixOptions.SessionId = sessionId;
+                        return prefixOptions;
+                    },
+                    offset,
+                    cancellationToken);
+            }
+
             Response<SearchResults<KnowledgeDocument>> response;
             try
             {
@@ -249,6 +279,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 searchResults,
                 includeHighlights,
                 offset,
+                alreadyPaged,
                 cancellationToken);
 
             // GitHub #3422: where the next page starts. The index returned every row asked for, so more may follow
@@ -257,8 +288,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
             // The raw count from Azure AI Search is the number of CHUNKS matching the
             // filter (RAG-indexed docs are split into multiple chunks). After
-            // ProcessSearchResultsAsync dedupes by documentId, the meaningful count is
-            // the number of UNIQUE documents — that's what the UI should display.
+            // ProcessSearchResultsAsync dedupes by documentId (within the page, and against the
+            // documents of earlier pages, #3462), the meaningful count is the number of UNIQUE
+            // documents on THIS page — that's what the UI should display.
             // (Previously: var totalResults = searchResults.TotalCount ?? results.Count
             //  which reported chunk count and caused "12 found / 2 shown" mismatches.)
             var totalResults = results.Count;
@@ -442,8 +474,25 @@ public sealed class SemanticSearchService : ISemanticSearchService
     }
 
     /// <summary>
+    /// The Azure AI Search session id for a ranked search (GitHub #3462 review): the same for every page of the same search,
+    /// so its pages and prefix reads go to the same replica. A hex digest, so it never starts with "_" (reserved).
+    /// </summary>
+    internal static string RankedSearchSessionId(string searchText, string filter, string hybridMode, int limit)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(string.Join('\n', searchText, filter, hybridMode, limit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes), 0, 16);
+    }
+
+    /// <summary>
     /// Builds Azure AI Search options based on hybrid mode and parameters.
     /// </summary>
+    /// <remarks>
+    /// The page query and the key-only prefix query of GitHub #3462 are both built here, so they cannot drift apart: the same
+    /// filter, search fields, query type, semantic configuration and vector query. <paramref name="limit"/> alone sets the
+    /// vector query's neighbour count, so a prefix of any <paramref name="size"/> ranks the same rows as the page query.
+    /// <paramref name="size"/> defaults to <paramref name="limit"/>. <paramref name="keysOnly"/> asks for no total, no
+    /// highlights, no captions and only the fields that identify a document.
+    /// </remarks>
     private static Azure.Search.Documents.SearchOptions BuildSearchOptions(
         string hybridMode,
         ReadOnlyMemory<float> queryEmbedding,
@@ -451,15 +500,23 @@ public sealed class SemanticSearchService : ISemanticSearchService
         int limit,
         int offset,
         bool includeHighlights,
-        bool hasQueryText)
+        bool hasQueryText,
+        int? size = null,
+        bool keysOnly = false)
     {
         var searchOptions = new Azure.Search.Documents.SearchOptions
         {
             Filter = filter,
-            Size = limit,
+            Size = size ?? limit,
             Skip = offset,
-            IncludeTotalCount = true
+            IncludeTotalCount = !keysOnly
         };
+
+        if (keysOnly)
+        {
+            searchOptions.Select.Add("documentId");
+            searchOptions.Select.Add("speFileId");
+        }
 
         // GitHub #3422: with no query text every row scores the same, and the index does not promise to return equal
         // scores in the same order every time. Paging needs the same order on every request, so sort by document id
@@ -507,14 +564,14 @@ public sealed class SemanticSearchService : ISemanticSearchService
             searchOptions.SemanticSearch = new SemanticSearchOptions
             {
                 SemanticConfigurationName = SemanticConfigurationName,
-                QueryCaption = new QueryCaption(QueryCaptionType.Extractive)
+                QueryCaption = keysOnly ? null : new QueryCaption(QueryCaptionType.Extractive)
             };
         }
 
         // Enable highlighting — only when a keyword query runs. A vector-only request is sent with the match-all text "*",
         // i.e. a pure vector query, and Azure AI Search rejects highlighting on those (400).
         // A search with no query text has no terms to mark.
-        if (includeHighlights && useKeyword && hasQueryText)
+        if (includeHighlights && useKeyword && hasQueryText && !keysOnly)
         {
             searchOptions.HighlightFields.Add("content");
         }
@@ -528,11 +585,14 @@ public sealed class SemanticSearchService : ISemanticSearchService
     /// Normalizes semantic reranker scores from 0-4 range to 0-1 range.
     /// Also returns how many index rows were read, and records on each result the index row where its document first
     /// appeared (<paramref name="offset"/> + row number), so a caller can say where the next page starts (GitHub #3422).
+    /// A row of a document in <paramref name="alreadyPaged"/> (one on an earlier page, #3462) is read and counted but not
+    /// returned.
     /// </summary>
     private async Task<(IReadOnlyList<SearchResult> Results, int RowsRead)> ProcessSearchResultsAsync(
         SearchResults<KnowledgeDocument> searchResults,
         bool includeHighlights,
         int offset,
+        IReadOnlySet<string>? alreadyPaged,
         CancellationToken cancellationToken)
     {
         // Dictionary to track best result per document (by documentId)
@@ -547,6 +607,12 @@ public sealed class SemanticSearchService : ISemanticSearchService
             if (result.Document == null) continue;
 
             var doc = result.Document;
+
+            // GitHub #3462: this document was on an earlier page. The row still counts toward rowsRead and the index
+            // positions above, so the next offset means the same as before.
+            var pagedKey = DocumentKeyOrNull(doc);
+            if (pagedKey is not null && alreadyPaged?.Contains(pagedKey) == true) continue;
+
             var rawScore = result.Score ?? 0;
 
             // Use semantic reranker score if available (0-4 range)
@@ -560,7 +626,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
             // Clamp to ensure we stay within 0-1 bounds
             var normalizedScore = Math.Clamp(rawScore / 4.0, 0.0, 1.0);
 
-            var documentId = doc.DocumentId ?? doc.SpeFileId ?? Guid.NewGuid().ToString();
+            var documentId = DocumentKeyOrNull(doc) ?? Guid.NewGuid().ToString();
 
             // Check if we already have a result for this document
             if (documentResults.TryGetValue(documentId, out var existingResult))
@@ -604,6 +670,56 @@ public sealed class SemanticSearchService : ISemanticSearchService
             .ToList();
 
         return (ordered, rowsRead);
+    }
+
+    /// <summary>The key a document is deduplicated by (documentId, else speFileId), or null when a row has neither.</summary>
+    private static string? DocumentKeyOrNull(KnowledgeDocument doc) => doc.DocumentId ?? doc.SpeFileId;
+
+    // The most rows one Azure AI Search request may return (its $top ceiling).
+    private const int MaxRowsPerSearchRequest = 1000;
+
+    /// <summary>
+    /// The documents held by the first <paramref name="rowCount"/> rows of a ranked search: the documents of every earlier
+    /// page (GitHub #3462). Only keys are read; the rows are never enriched or returned.
+    /// </summary>
+    /// <param name="buildOptions">The same options as the page query, for a skip and a size (see <see cref="BuildSearchOptions"/>).</param>
+    /// <remarks>
+    /// A request for 1000 or fewer rows is one query; more are read in chunks of at most 1000 (the largest offset a request
+    /// may send is 1000, so this is a safety margin). A row with no key is ignored: it never matches a page row, which
+    /// takes a random key. A failure propagates to the caller, so a page that may repeat is never served.
+    /// </remarks>
+    private static async Task<IReadOnlySet<string>> ReadDocumentKeysBeforeAsync(
+        SearchClient searchClient,
+        string searchText,
+        Func<int, int, Azure.Search.Documents.SearchOptions> buildOptions,
+        int rowCount,
+        CancellationToken cancellationToken)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var read = 0;
+
+        while (read < rowCount)
+        {
+            var size = Math.Min(MaxRowsPerSearchRequest, rowCount - read);
+            var response = await searchClient.SearchAsync<KnowledgeDocument>(
+                searchText, buildOptions(read, size), cancellationToken);
+
+            var rows = 0;
+            await foreach (var row in response.Value.GetResultsAsync().WithCancellation(cancellationToken))
+            {
+                rows++;
+                if (row.Document is { } doc && DocumentKeyOrNull(doc) is { } key)
+                {
+                    keys.Add(key);
+                }
+            }
+
+            // A short read is the end of the results.
+            if (rows < size) break;
+            read += rows;
+        }
+
+        return keys;
     }
 
     /// <summary>
