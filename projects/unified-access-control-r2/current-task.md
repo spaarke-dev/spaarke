@@ -12,7 +12,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
-| **Active work** | (2026-12-01 ~01:15Z) **Dev BFF f4b5cfdc04 (#3441) GATE PASS 01:05Z, notices sent.**
+| **Active work** | (2026-12-01 ~02:15Z) **Dev BFF a2ae130777 LIVE (t0 02:09:27Z, owner go here "Go a2ae130777"); live checks pass; BEFORE+LIVE sent; 30-min gate running in background → gate44.log (scratchpad). Next: GATE notices + checkpoint.** Previous: f4b5cfdc04 gate pass 01:05Z.
   - 168 requests; the only 5xx is the catalog 503.
   - 8 exceptions at 00:33/00:36Z: socket cancellations in `LookupDataverseUserIdAsync`, failing closed. The oid-in-Warning was added to #3265.
   - doc-twins browser checks pass; text-search duplicates across pages filed as #3462 (pre-existing).
@@ -23,7 +23,7 @@
   - **Owner (2026-12-01 ~01:35Z, here): "We need to fix the deploy blocking issue. And deploy pages separately."** #3463 fix: ontology-r1 owns it (implementer + guard test); waiting on its merge SHA, then build a new candidate and ask the owner for the exact SHA here.
   - **Invoice pages LIVE 01:37Z** from 2aa4d01cc4 (`C:/wtpg43`). Read-back = build: sprk_invoicereviewpage 2,113,189 B d7154426…9594; sprk_createinvoicewizard 1,032,064 B 42b2263a…d2de. Rollback = `C:/wtpg39` (9bf61cb93d). ebilling told.
 
-**NEXT candidate: a2ae130777** in `C:/wtdep44` = master 66ffa8f3ef (#3464 fix) + spike 0f4c830dbc + probe. Spike merge-tree = tip tree cc2bb2cf, patch-id 6a4d371e5f4a; probe 1=1, 570cc08044cb. No src/server change since 2aa4d01cc4 (#3437 SPA/DataGrid, #3464 widget config). Widget build pre-run in wtdep44: pass, 1,634,198 B, widgetSurface 42/42. BFF delta vs live = #3430, #3431, #3457 (reviewed). Waiting on owner exact-SHA go HERE. Specialist holds G1-NDA pilot sends during restart: send BEFORE + LIVE. After LIVE ontology runs budget inquiry check.
+**DEPLOYED: a2ae130777** in `C:/wtdep44` = master 66ffa8f3ef (#3464 fix) + spike 0f4c830dbc + probe. Spike merge-tree = tip tree cc2bb2cf, patch-id 6a4d371e5f4a; probe 1=1, 570cc08044cb. No src/server change since 2aa4d01cc4 (#3437 SPA/DataGrid, #3464 widget config). Widget build pre-run in wtdep44: pass, 1,634,198 B, widgetSurface 42/42. BFF delta vs live = #3430, #3431, #3457 (reviewed). Waiting on owner exact-SHA go HERE. Specialist holds G1-NDA pilot sends during restart: send BEFORE + LIVE. After LIVE ontology runs budget inquiry check.
 
 **Superseded candidate (aborted): 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
   - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
@@ -40,7 +40,7 @@
 **Peer reviews (all PASS):** intake 025 F4 2f2190c5fb; #3430 (K: #3446/#3447); #3431 F1 fixed; #3452 filed; #3421 (K accepted); #3457 (no access change).
 **Still coming:** mcp-r2 task 019 (the /api/agent removal: route census + HandoffUrlBuilder signing).
 **My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run; #3444 part 1 (RI outbox targets team ownerid, resolve a person; part 2 Graph denied is not ours). |
-| **Dev BFF (CURRENT)** | **`f4b5cfdc04`** = master 227a632987 (#3441 merge, merge-tree = tree, head 0a2166e51c = reviewed) + spike 599f34d8cb + probe; owner go HERE "Go f4b5cfdc04 + page".
+| **Dev BFF (CURRENT)** | **`a2ae130777`** (2026-12-01 02:09Z; master 66ffa8f3ef + spike 0f4c830dbc + probe; served DLL D6F126F9…; rollback f4b5cfdc04 in C:/wtdep42). Previous: **`f4b5cfdc04`** = master 227a632987 (#3441 merge, merge-tree = tree, head 0a2166e51c = reviewed) + spike 599f34d8cb + probe; owner go HERE "Go f4b5cfdc04 + page".
   - issecured 0. From `C:/wtdep42`: 42.61 MB, live DLL FA95168A…AA31 = local, smoke usual. t0 00:26Z.
   - **Page** `sprk_semanticsearch` from `C:/wtpg42` (227a632987), published 00:33Z; read-back 1,289,387 B sha256 6599d46d… = build = doc-twins build. Page rollback: f894cb52… (1,287,451 B, 2026-11-27; doc-twins holds the content).
   - **BFF rollback:** 78c2de884c (`C:/wtdep41`, GATE PASS 22:26Z: 287 req, 0 5xx, 0 exc). Older: ab23e2aaec (`C:/wtdep40`).
