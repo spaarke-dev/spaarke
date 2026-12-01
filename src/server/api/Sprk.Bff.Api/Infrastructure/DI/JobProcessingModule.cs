@@ -64,6 +64,9 @@ public static class JobProcessingModule
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
         // Door returns plug in as IIntakeDoorReturn (none yet: Front Door 021, Console 022, email 043, Copilot 044).
         services.Configure<IntakePipelineOptions>(configuration.GetSection(IntakePipelineOptions.SectionName));
+        // Task 020 (FR-12): the requester status email. Called only by IntakeRunStore (the one owner of the request stage). Off until
+        // IntakePipeline:StatusEmails:Enabled is true (ADR-032); it sends through CommunicationService, shared mailbox, app-only.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeStatusNotifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStore>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeContentTextReader>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();

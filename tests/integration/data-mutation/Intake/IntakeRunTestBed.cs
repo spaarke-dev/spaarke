@@ -102,6 +102,7 @@ internal sealed class IntakeRunTestBed
             .Callback(() => Interlocked.Increment(ref ClassifyCalls))
             .ReturnsAsync(Classified(confidence));
 
+        Status = new IntakeStatusTestRig(Dataverse, Options);
         var entities = Dataverse.Object;
         TextReader = new Mock<IntakeContentTextReader>(
             entities,
@@ -123,7 +124,10 @@ internal sealed class IntakeRunTestBed
         Reasoning = SecretReasoning,
     };
 
-    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Time, Logs.CreateLogger<IntakeRunStore>());
+    /// <summary>Task 020: the status email arrangement (the real notifier over a recording mail channel). Off until <see cref="IntakeStatusTestRig.Enable"/>.</summary>
+    public IntakeStatusTestRig Status { get; }
+
+    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Status.Notifier, Time, Logs.CreateLogger<IntakeRunStore>());
 
     /// <summary>Creates the run as a door does, through the production create (deterministic id, lookups as references).</summary>
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
@@ -468,7 +472,7 @@ internal sealed class InMemoryDataverse
             return false;
         }
 
-        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute];
+        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute] is EntityReference reference ? reference.Id : row[attribute];
         return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
     }
 

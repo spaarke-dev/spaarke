@@ -1367,6 +1367,9 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
+        // spaarke-intake-pipeline-r1 task 020: the status email's admin-attention text, on the run only.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordStatusEmailAttentionAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the two error columns (code and text, ids and codes only), under the row version read.",
         // spaarke-intake-pipeline-r1 task 017: the claim write, conditional on the row version read. (Approve, reject and, since the
         // task 016 review, complete-triage write the run and the request as one conditional transaction, not through the generic update.)
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ClaimRequestAsync"] =
