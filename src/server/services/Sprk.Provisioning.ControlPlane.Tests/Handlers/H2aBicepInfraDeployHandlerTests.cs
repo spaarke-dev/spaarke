@@ -1062,6 +1062,26 @@ public sealed class H2aBicepInfraDeployHandlerTests
     }
 
     [Fact]
+    public async Task Ebilling_UpgradeCheckArmTimeout_FailsClosedAsResumable_NotAHandlerException()
+    {
+        // An HTTP timeout surfaces as TaskCanceledException (an OperationCanceledException) while the run's own
+        // token is NOT cancelled; it must fail the same way as any other ARM fault.
+        var run = BuildRunAgainstExistingStamp(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, null);
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistsFault = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout");
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-timeout"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.EbillingUpgradeCheckFailed);
+        runner.CallCount.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Ebilling_FlagAbsentOnAModel2RunAgainstAStamp_MakesNoArmLookup()
     {
         // A Model 2 stamp can never have the Content Understanding account (ebillingEnabled=true is refused for it).

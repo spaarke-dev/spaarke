@@ -358,10 +358,11 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                         cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                // An HTTP timeout is a TaskCanceledException while the run's token is live: an ARM fault, not a shutdown.
                 _logger.LogWarning(ex,
-                    "H2a eBilling upgrade check could not read ARM: runId={RunId} customerId={CustomerId} account={Account}",
+                    "H2a eBilling upgrade check could not read ARM:runId={RunId} customerId={CustomerId} account={Account}",
                     envelope.RunId, envelope.CustomerId, cuAccountName);
                 return await FailAsync(run, etag, FailureClass.Resumable,
                     BicepDeployRejectionCodes.EbillingUpgradeCheckFailed,
