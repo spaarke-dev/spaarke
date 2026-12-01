@@ -1,5 +1,21 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-12-01 05:03Z — Tasks 242 + 243 budget inquiry run on dev BFF `a2ae130777`: 243 PASS, 242 fail-closed as designed (positive case still to run)
+
+- **Run:** the owner sent a budget inquiry from the Console Decide lane on MAT-34929-0040 (Signal raised 02:15Z by zz- test data). Recipients: To one internal user; Cc one outside address, which the owner added. `POST /api/v1/signals/{id}/decision` returned 200 (13.3 s). The email arrived.
+- **243 (Internet-Message-Id): PASS.**
+  - sendMail (/me) returned 202 at 05:03:46.0Z.
+  - The first Sent Items lookup (+0.2 s) missed and the second (+1.3 s) hit: "found in Sent Items after 2 lookups". The id was stamped on the outgoing `sprk_communication`.
+  - Added wait about 1.3 s, under the 3 s cap. No "not found in Sent Items" and no "tag refused".
+  - Not exercised: shared-mailbox mode, which an inquiry cannot reach.
+- **242 (footer label): fail-closed, correct under D-181.**
+  - One Warning: "the record's name is left out of the footer … recipient not confirmed internal". That is caused by the outside Cc.
+  - The footer and `sprk_regardingrecordname` hold the subject.
+  - No "secure flag not confirmed" and no "record is secure".
+  - The positive case ("{name} ({number})" with internal-only recipients) still has to be run. The item stays open by design (until the budget is revised or the variance approved), so the same item can be reused.
+- **Also written:** the .eml was archived to SPE and RAG-indexed; it was saved as a Document and as a Message.
+- **Noise:** a Key Vault 401 at 05:03:45.1Z looks like the SDK's normal first challenge, not a failure.
+
 ## 2026-11-29 14:06Z — Wizard code pages (task 239 "Generate with AI") to dev from master `e8ed55895f`
 
 - **Owner go:** "Yes deploy them now" (2026-11-29, ontology session), for `sprk_createprojectwizard`, `sprk_creatematterwizard` and `sprk_summarizefileswizard`.
