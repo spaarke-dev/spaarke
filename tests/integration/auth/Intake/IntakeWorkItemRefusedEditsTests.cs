@@ -22,7 +22,7 @@ public sealed class IntakeWorkItemRefusedEditsTests
     private static readonly IntakeRefusedEdit[] Two =
     [
         new(IntakeRefusedEdit.Sources.Engine, 19, "not_found", "nda.oral-disclosure"),
-        new(IntakeRefusedEdit.Sources.Precheck, 4, "edit_invalid", string.Empty),
+        new(IntakeRefusedEdit.Sources.Precheck, 20, "edit_invalid", string.Empty),
     ];
 
     private static Task<WorkItemRefusedEditsRead> ReadAsync(IntakeApprovalTestBed bed) =>
@@ -41,7 +41,7 @@ public sealed class IntakeWorkItemRefusedEditsTests
         read.Answered.Should().BeTrue();
         read.Edits!.Count.Should().Be(2);
         read.Edits.Shown.Should().Be(2);
-        read.Edits.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(4, "edit_invalid"));
+        read.Edits.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(20, "edit_invalid"));
     }
 
     [Fact]

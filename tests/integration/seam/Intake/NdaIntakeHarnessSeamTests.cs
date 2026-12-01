@@ -24,6 +24,7 @@ using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Intake.Harnesses.Nda;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.Seam.Finance;
@@ -173,8 +174,16 @@ public sealed class NdaIntakeHarnessSeamTests
     {
         var bed = new NdaBed(Nda02);
         var runId = await bed.RunToApprovalAsync();
-        var outputs = bed.Run.Run(runId).State.Outputs!;
 
+        AssertPriorMarkupKept(bed, bed.Run.Run(runId).State.Outputs!);
+    }
+
+    /// <summary>
+    /// Every prior revision and comment of the draft is in the filed redline and external redline, the reviewer's new revisions are the
+    /// same in both (the external copy loses none and accepts none), and the clean copy has no revision.
+    /// </summary>
+    private static void AssertPriorMarkupKept(NdaBed bed, IntakePersistedOutputs outputs)
+    {
         var source = Markup.Of(bed.Draft);
         source.Revisions.Should().NotBeEmpty("the synthetic draft carries counterparty revisions");
         source.Comments.Should().NotBeEmpty("and a counterparty comment");
@@ -219,7 +228,7 @@ public sealed class NdaIntakeHarnessSeamTests
         outputs.RefusedEditCount.Should().Be(2);
         outputs.RefusedEdits.Should().BeEquivalentTo(new[]
         {
-            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 7, AgreementRefusalCodes.NotUnique, "term"),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, AgreementRefusalCodes.NotUnique, "term"),
             new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, refusedIndex, "not_found", refusedTopic),
         });
 
@@ -970,6 +979,7 @@ public sealed class NdaIntakeHarnessSeamTests
         bed.Run.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
         run.State.Steps[NdaIntakeHarness.RepairPlanStep].Reference.Should().Be(token);
         bed.ReplanRequests.Should().ContainSingle("the answer is recorded, never asked again");
+        run.State.Steps[NdaIntakeHarness.RepairStep].Kind.Should().Be(NdaIntakeHarness.RepairNotNeededKind, "redline.repair completes without a dispatch");
         bed.UploadedBytes(run.State.Outputs!, NdaIntakeHarness.RedlineRole).Should().Equal(bed.Fixture("redline-internal.docx"), "the first-pass outputs stand");
         bed.Requests.Count(r => r.Job.JobType == IntakeEngineJobTypes.Request).Should().Be(2, "segment and redline only; no repair pass");
     }
@@ -1002,6 +1012,167 @@ public sealed class NdaIntakeHarnessSeamTests
 
         bed.ReplanRequests.Should().BeEmpty();
         bed.Run.Run(runId).State.Steps[NdaIntakeHarness.RepairPlanStep].Reference.Should().Be("none");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Task 015b: the one repair pass (redline.repair) and the final state
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Nda02_AnEngineRefusalWhoseRewritePlaces_IsInTheFinalOutputs_WithNoManualRow_FromOneRepairPassOnTheOriginalDraft()
+    {
+        var bed = new NdaBed(Nda02) { FirstPass = "note-first", PrecheckRefused = [NoteRefusal(Nda02, "note-first", 3)] };
+        bed.Replan = request => Rewritten(bed, "repair-placed", request, 19);
+
+        var runId = await bed.RunThroughRepairAsync("repair-placed");
+
+        // The pre-check refusal travels as a note from the first pass; one rewrite call covers both refused edits.
+        JsonNode.DeepEquals(bed.StagedRedlinePlan(runId, 1), JsonNode.Parse(bed.Fixture("note-first", "plan.json"))).Should().BeTrue();
+        bed.ReplanRequests.Should().ContainSingle().Which.RefusedEdits.Select(r => r.Index).Should().Equal(19, 20);
+
+        // One repair pass: attempt 2, the merged plan plus the note for the edit still refused, on the draft as submitted.
+        JsonNode.DeepEquals(bed.StagedRedlinePlan(runId, 2), JsonNode.Parse(bed.Fixture("repair-placed", "plan.json"))).Should().BeTrue();
+        bed.EngineRuns().Should().Equal(("segment", 1), ("redline", 1), ("redline", 2));
+        bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source.docx")!.Content.Should().Equal(bed.Draft, "the repair pass runs on the ORIGINAL draft");
+
+        // The repair pass's outputs are filed, byte for byte.
+        var outputs = bed.Run.Run(runId).State.Outputs!;
+        foreach (var (role, file, _) in NdaIntakeHarness.Outputs)
+        {
+            bed.UploadedBytes(outputs, role).Should().Equal(bed.Fixture("repair-placed", file), $"the {role} output is the repair pass's");
+        }
+
+        // The rewritten edit placed: no manual row for it. The pre-check refusal whose rewrite did not pass stays manual, numbered Nf + 0.
+        outputs.RefusedEdits.Should().Equal(new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, AgreementRefusalCodes.NotFound, "nda.housekeeping"));
+        var table = ClauseTable(bed, outputs);
+        table["rows"]!.AsArray().Select(r => r!["status"]!.GetValue<string>()).Should().HaveCount(20).And.OnlyContain(s => s == "applied");
+        table["precheckRefused"]!.AsArray().Should().ContainSingle().Which!["edit"]!.GetValue<int>().Should().Be(20);
+        table["repair"]!.GetValue<string>().Should().Be("repair_pass");
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+        bed.Run.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+    }
+
+    [Fact]
+    public async Task Nda01_APrecheckRefusalTakesTheSamePath_OneRewriteThenTheRepairPass_AndWhenItPlacesNothingIsLeftByHand()
+    {
+        var bed = new NdaBed(Nda01) { FirstPass = "precheck-first", PrecheckRefused = [NoteRefusal(Nda01, "precheck-first", 4)] };
+        bed.Replan = request => Rewritten(bed, "precheck-repair", request, 19);
+
+        var runId = await bed.RunThroughRepairAsync("precheck-repair");
+
+        bed.ReplanRequests.Should().ContainSingle().Which.RefusedEdits.Should().ContainSingle().Which.Index.Should().Be(19);
+        JsonNode.DeepEquals(bed.StagedRedlinePlan(runId, 2), JsonNode.Parse(bed.Fixture("precheck-repair", "plan.json")))
+            .Should().BeTrue("the rewrite is merged into the plan; no note is left");
+        var state = bed.Run.Run(runId).State;
+        state.Outputs!.RefusedEditCount.Should().Be(0);
+        bed.UploadedBytes(state.Outputs, NdaIntakeHarness.RedlineRole).Should().Equal(bed.Fixture("precheck-repair", "redline-internal.docx"));
+        IntakeRefusedEditsView.From(state).Should().BeNull("the approval item shows no by-hand list");
+    }
+
+    [Fact]
+    public async Task Nda02_AnEditStillRefusedAfterTheRepair_IsAByHandCommentInTheInternalRedlineOnly_AndAManualRow_AndTheItemListsIt()
+    {
+        var bed = new NdaBed(Nda02) { FirstPass = "note-first", PrecheckRefused = [NoteRefusal(Nda02, "note-first", 3)] };
+        bed.Replan = request => Rewritten(bed, "repair-refused", request, 19);
+
+        var runId = await bed.RunThroughRepairAsync("repair-refused");
+
+        var state = bed.Run.Run(runId).State;
+        state.Held.Should().BeNull("a refused edit never fails or holds the run");
+        bed.Run.RunStatus(runId).Should().NotBe((int)ProcessingJobStatus.Failed);
+        var outputs = state.Outputs!;
+        var topic = bed.PlanEdits[19]!["topic"]!.GetValue<string>();
+        outputs.RefusedEdits.Should().Equal(
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 19, "not_found", topic),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, AgreementRefusalCodes.NotFound, "nda.housekeeping"));
+        var table = ClauseTable(bed, outputs);
+        table["rows"]![19]!["status"]!.GetValue<string>().Should().Be("manual");
+        table["rows"]![19]!["code"]!.GetValue<string>().Should().Be("not_found");
+        table["precheckRefused"]!.AsArray().Should().ContainSingle().Which!["edit"]!.GetValue<int>().Should().Be(20);
+
+        // The by-hand comments (the still-refused rewrite and the note) are in the internal redline, and in no other copy.
+        Markup.ByHandComments(bed.UploadedBytes(outputs, NdaIntakeHarness.RedlineRole)).Should().Be(2);
+        Markup.ByHandComments(bed.UploadedBytes(outputs, NdaIntakeHarness.ExternalRole)).Should().Be(0, "the external copy never carries one");
+        Markup.ByHandComments(bed.UploadedBytes(outputs, NdaIntakeHarness.CleanRole)).Should().Be(0, "the clean copy never carries one");
+
+        // The approval item shows the final list: index, code and topic only, by index.
+        var item = IntakeRefusedEditsView.From(state)!;
+        item.Count.Should().Be(2);
+        item.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", topic), new DecisionPlanRefusedEdit(20, AgreementRefusalCodes.NotFound, "nda.housekeeping"));
+
+        // No clause, plan or note text in the logs, the run state or the clause table (ADR-015).
+        var secrets = new[] { "repair-refused", "note-first" }
+            .SelectMany(folder =>
+            {
+                var plan = JsonNode.Parse(bed.Fixture(folder, "plan.json"))!;
+                return plan["edits"]!.AsArray().Concat(plan["notes"]!.AsArray())
+                    .SelectMany(e => new[] { "para", "find", "after", "old", "replace", "insert", "comment" }.Select(k => e![k]?.GetValue<string>()));
+            })
+            .OfType<string>().Where(s => s.Length >= 16).Distinct().ToList();
+        secrets.Should().NotBeEmpty();
+        var logs = bed.Run.Logs.AllText();
+        var stateText = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<string>(IntakeRunStore.RunState);
+        var tableText = table.ToJsonString();
+        foreach (var secret in secrets)
+        {
+            logs.Should().NotContain(secret);
+            stateText.Should().NotContain(secret);
+            tableText.Should().NotContain(secret);
+        }
+    }
+
+    [Fact]
+    public async Task Nda02_PriorMarkupIsStillPreservedInTheRedlineAndExternalAfterTheRepairPass()
+    {
+        var bed = new NdaBed(Nda02) { FirstPass = "note-first", PrecheckRefused = [NoteRefusal(Nda02, "note-first", 3)] };
+        bed.Replan = request => Rewritten(bed, "repair-placed", request, 19);
+
+        var runId = await bed.RunThroughRepairAsync("repair-placed");
+
+        var outputs = bed.Run.Run(runId).State.Outputs!;
+        bed.UploadedBytes(outputs, NdaIntakeHarness.ExternalRole).Should().Equal(bed.Fixture("repair-placed", "redline-external.docx"));
+        AssertPriorMarkupKept(bed, outputs);
+    }
+
+    [Fact]
+    public async Task NoSecondRepairPass_ARedeliveredOrResumedRepairStepMakesNoAiCallAndNoSecondDispatch()
+    {
+        var bed = new NdaBed(Nda02) { FirstPass = "note-first", PrecheckRefused = [NoteRefusal(Nda02, "note-first", 3)] };
+        bed.Replan = request => Rewritten(bed, "repair-placed", request, 19);
+        var runId = await bed.RunToRedlineAsync();
+        await bed.CompleteRedlineAsync(runId, check: "passed");
+
+        // The repair is dispatched; redeliveries while it runs wait for it, they do not send it again.
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Run.Run(runId).State.Awaiting!.Step.Should().Be(NdaIntakeHarness.RepairStep);
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.EngineRuns().Should().Equal(("segment", 1), ("redline", 1), ("redline", 2));
+
+        // Its completion continues the run; a duplicate completion and further deliveries change nothing.
+        await bed.CompleteRedlineAsync(runId, check: "passed", attempt: 2, folder: "repair-placed");
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        await bed.CompleteRedlineAsync(runId, check: "passed", attempt: 2, folder: "repair-placed");
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Run.Run(runId).State.Outputs.Should().NotBeNull();
+        bed.ReplanRequests.Should().ContainSingle("exactly one rewrite");
+        bed.EngineRuns().Should().Equal(new[] { ("segment", 1), ("redline", 1), ("redline", 2) }, "exactly one repair pass, never a loop");
+    }
+
+    [Fact]
+    public async Task AFailedCheckOnTheRepairPassHoldsTheRun_FilesNothing()
+    {
+        var bed = new NdaBed(Nda02) { FirstPass = "note-first", PrecheckRefused = [NoteRefusal(Nda02, "note-first", 3)] };
+        bed.Replan = request => Rewritten(bed, "repair-placed", request, 19);
+        var runId = await bed.RunToRedlineAsync();
+        await bed.CompleteRedlineAsync(runId, check: "passed");
+        await bed.Advance(runId);
+
+        await bed.CompleteRedlineAsync(runId, check: "failed", attempt: 2, folder: "repair-placed");
+
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.CheckFailed);
+        bed.Uploads.Should().BeEmpty();
     }
 
     /// <summary>A pre-check refusal carrying the fixture folder's note: its para, comment and topic, and a synthetic find.</summary>
@@ -1053,7 +1224,8 @@ public sealed class NdaIntakeHarnessSeamTests
 
         harness.Key.Should().Be("nda");
         harness.Steps.Select(s => (s.Name, s.External)).Should().Equal(
-            ("target", false), ("segment", true), ("edit-plan", false), ("redline", true), ("repair-plan", false), ("outputs", false));
+            ("target", false), ("segment", true), ("edit-plan", false), ("redline", true), ("repair-plan", false), ("redline.repair", true),
+            ("outputs", false));
         harness.CanHandle(new IntakeHarnessRoute("nda", null)).Should().BeTrue();
         harness.CanHandle(new IntakeHarnessRoute("nda", "nda")).Should().BeTrue();
         harness.CanHandle(new IntakeHarnessRoute("nda", "msa")).Should().BeFalse("a classified non-NDA goes to manual triage (FR-10)");
@@ -1099,6 +1271,14 @@ internal sealed record Markup(IReadOnlyDictionary<string, int> Revisions, IReadO
             .GroupBy(e => (string?)e.Attribute(W + "author") ?? string.Empty)
             .ToDictionary(g => g.Key, g => g.Count());
         return new Markup(revisions, comments);
+    }
+
+    /// <summary>The engine's by-hand comments (task 015b-1: text starting "Change to make by hand: ") in a .docx.</summary>
+    public static int ByHandComments(byte[] docx)
+    {
+        using var zip = new ZipArchive(new MemoryStream(docx), ZipArchiveMode.Read);
+        return (Part(zip, "word/comments.xml")?.Descendants(W + "comment") ?? Enumerable.Empty<XElement>())
+            .Count(c => string.Concat(c.Descendants(W + "t").Select(t => t.Value)).StartsWith("Change to make by hand: ", StringComparison.Ordinal));
     }
 
     public static string Text(byte[] docx)
@@ -1415,6 +1595,29 @@ internal sealed class NdaBed
         Run.Run(runId).State.Awaiting!.Step.Should().Be(IntakeEngineOperations.Redline);
         return runId;
     }
+
+    /// <summary>
+    /// The whole run with a repair pass: the first redline passes, the repair plan is written and the repair dispatched (attempt 2), the
+    /// repair pass's outputs (the <paramref name="repairFolder"/> fixture) pass, and the run ends waiting for approval.
+    /// </summary>
+    public async Task<Guid> RunThroughRepairAsync(string repairFolder)
+    {
+        var runId = await RunToRedlineAsync();
+        await CompleteRedlineAsync(runId, check: "passed");
+        (await Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        Run.Run(runId).State.Awaiting!.Step.Should().Be(NdaIntakeHarness.RepairStep);
+        await CompleteRedlineAsync(runId, check: "passed", attempt: 2, folder: repairFolder);
+        (await Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        Run.Run(runId).State.Held.Should().BeNull();
+        return runId;
+    }
+
+    /// <summary>The engine dispatches requested, as (operation, attempt), in order.</summary>
+    public IReadOnlyList<(string Operation, int Attempt)> EngineRuns() =>
+        _requests.Where(r => r.Job.JobType == IntakeEngineJobTypes.Request)
+            .Select(r => r.Job.Payload!.RootElement)
+            .Select(p => (p.GetProperty("operation").GetString()!, p.GetProperty("dispatchAttempt").GetInt32()))
+            .ToList();
 
     /// <summary>The whole run with a passed check: it ends waiting for approval.</summary>
     public async Task<Guid> RunToApprovalAsync()

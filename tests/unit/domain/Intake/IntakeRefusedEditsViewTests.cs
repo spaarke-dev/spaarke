@@ -36,19 +36,35 @@ public sealed class IntakeRefusedEditsViewTests
     {
         var state = StateWith(2,
             new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 19, "not_found", "nda.oral-disclosure"),
-            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 3, "edit_invalid", string.Empty));
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, "edit_invalid", string.Empty));
 
         var shown = IntakeRefusedEditsView.From(state)!;
 
         shown.Count.Should().Be(2);
         shown.Shown.Should().Be(2);
-        shown.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(3, "edit_invalid"));
+        shown.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(20, "edit_invalid"));
 
         // Only index, code and topic id leave the run: the member names are the closed set (the source is not one of them).
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(shown, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         json.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("count", "shown", "edits");
         json.RootElement.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId");
         json.RootElement.GetProperty("edits")[1].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code");
+    }
+
+    [Fact]
+    public void From_ShowsTheListByIndex_AndARepeatedIndexOnce()
+    {
+        // Task 015b: one index space (the final plan's edits, then the edits outside it as Nf + i), so the index alone names an edit.
+        var state = StateWith(3,
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, "not_found", "nda.housekeeping"),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 4, "not_unique", "nda.term"),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 20, "not_found", "nda.housekeeping"));
+
+        var shown = IntakeRefusedEditsView.From(state)!;
+
+        shown.Edits.Should().Equal(new DecisionPlanRefusedEdit(4, "not_unique", "nda.term"), new DecisionPlanRefusedEdit(20, "not_found", "nda.housekeeping"));
+        shown.Shown.Should().Be(2);
+        shown.Count.Should().Be(3, "the count is the run's own");
     }
 
     [Fact]

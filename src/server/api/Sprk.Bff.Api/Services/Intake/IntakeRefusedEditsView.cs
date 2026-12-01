@@ -38,9 +38,13 @@ internal static class IntakeRefusedEditsView
             return null;
         }
 
+        // The harness numbers every refused edit in one index space (task 015b: the final plan's edits, then the edits outside it as
+        // Nf + i), so the index alone names an edit: the list is shown by index, and a repeated index (never written) is shown once.
         var stored = outputs.RefusedEdits ?? [];
         var edits = stored
             .Take(IntakePersistedOutputs.MaxStoredRefusedEdits)
+            .OrderBy(e => e.Edit)
+            .DistinctBy(e => e.Edit)
             .Select(e => new DecisionPlanRefusedEdit(e.Edit, ShapeCode(e.Code), ShapeTopic(e.TopicId)))
             .ToList();
 

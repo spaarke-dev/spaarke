@@ -174,10 +174,13 @@ public sealed record IntakeRefusedEdit(string Source, int Edit, string Code, str
     /// <summary>The closed set of <see cref="Source"/> values.</summary>
     public static class Sources
     {
-        /// <summary>The BFF's exact-match pre-check refused it before the plan went to the engine; <see cref="Edit"/> is the model's index.</summary>
+        /// <summary>
+        /// Not in the plan the final engine pass ran: refused by the BFF's exact-match pre-check (first, or after its one rewrite), or a
+        /// refused edit with no accepted rewrite (task 015b). <see cref="Edit"/> is numbered after that plan's edits (Nf + i).
+        /// </summary>
         public const string Precheck = "precheck";
 
-        /// <summary>The engine refused it in skip-and-report mode; <see cref="Edit"/> is the index in the plan the engine ran.</summary>
+        /// <summary>The final engine pass refused it in skip-and-report mode; <see cref="Edit"/> is its index in the plan that pass ran.</summary>
         public const string Engine = "engine";
     }
 }
