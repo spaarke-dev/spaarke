@@ -24,6 +24,9 @@ import { browsePlaybooks } from "./browsePlaybooks";
 import { setRuntimeConfig } from "./config/runtimeConfig";
 import { ensureAuthInitialized } from "./services/authInit";
 
+/** How long the page waits for the auth bootstrap before showing the error bar. */
+const AUTH_BOOTSTRAP_TIMEOUT_MS = 30_000;
+
 /**
  * Bootstrap auth (config + MSAL + tenant ID). Called from inside the component
  * tree; `Root` mounts the app only after it resolves.
@@ -58,17 +61,25 @@ function Root() {
   const [authState, setAuthState] = React.useState<"pending" | "ready" | "failed">("pending");
   React.useEffect(() => {
     let cancelled = false;
+    // A bootstrap that never settles must not leave the spinner up for good; a late success still recovers.
+    const timer = window.setTimeout(() => {
+      console.error(`[DailyBriefing] Auth bootstrap has not finished after ${AUTH_BOOTSTRAP_TIMEOUT_MS} ms.`);
+      if (!cancelled) setAuthState((s) => (s === "pending" ? "failed" : s));
+    }, AUTH_BOOTSTRAP_TIMEOUT_MS);
     bootstrapAuth().then(
       () => {
+        window.clearTimeout(timer);
         if (!cancelled) setAuthState("ready");
       },
       (err) => {
+        window.clearTimeout(timer);
         console.error("[DailyBriefing] Auth bootstrap failed; the briefing cannot load:", err);
         if (!cancelled) setAuthState("failed");
       }
     );
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
