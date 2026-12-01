@@ -398,7 +398,21 @@ Suggested order (owner's call): C (small, low risk) -> A3 -> A1 -> A2 -> B. The 
 - SemanticSearchControl was renumbered 1.1.95 -> 1.1.96 (version collision with master's own 1.1.95).
 - Held, each with its reason in section 10: office-addins (not built, pipeline env vars), external-spa (SWA route), UpdateRelatedButton (no `pack.ps1`), `sprk_recordprocedures`, `sprk_invoicefiles` and the three event dialogs (absent on dev; an upload would create them).
 - Commits `73db582cc8` (batch B log and refreshed `Solution/Controls` bundles) and `9689a36915` (two stale baseline lines) were made with `--no-verify`, which the standing rule allows only for master-merge commits. The theme guard was run by hand before `9689a36915` (187/187 pass).
-- Open for this task: the smoke ui-tests (each deployed surface loads with no console errors) have not been run. 045 stays in progress until they pass.
+- Smoke pass, part 1 (owner: "Yes run the check", 2026-12-01 ~10:20Z): run, results below. Part 2 (Dark-mode ui-test) not run yet, because switching the theme writes the user preference.
+
+### Smoke pass (ui-test "Deployed surface loads"), dev, 2026-12-01 ~10:20Z to 10:55Z
+
+Method: each code page opened as `main.aspx?appid=<Matter Management>&pagetype=webresource&webresourceName=<name>`. A script read the page frame's text and the frame's failed requests (`responseStatus >= 400`), and the console was searched for errors whose stack names `webresources`. Platform noise that appears on every page is not counted: UCI `me-control-container`, blob `ERR_FILE_NOT_FOUND`, 404s from cross-origin platform frames, UCI `[storage] ... Does Not Exist` for deleted records, and the Copilot row-summary 500.
+
+| Surface | Result |
+|---|---|
+| 36 code pages (all of A1, A2, A3 plus SemanticSearch/upload wizard) | All open with content; no failed request in our frames; no console error from our web resources. Pages that need launch data show their own message, as designed: RecordFamily, Notepad, InvoiceReview, ApExport, DocumentRelationshipViewer, EventDetailSidePane. Reporting shows "Access required" (this account has no Reporting Access role). |
+| `sprk_dailyupdate` (Daily Briefing) | Opens, but shows "Sign-in required" (the 401/403 or `AuthError` branch of `fetchBriefingLive`); no BFF request seen in the frame. Branch changes to DailyBriefing do not touch auth or the briefing service (diff against master). uac-r2 told, since its BFF deploy ran at the same time. **Open.** |
+| PCFs on forms | Matter: RecordHeader 1.1.14, SemanticSearch 1.1.96, TrackingFieldTrio 1.0.70, CommunicationConversationPanel 1.18.9, VisualHost renders. Document: SpeDocumentViewer 1.0.31, RelatedDocumentCount renders. Message: RegardingResolver 1.6.8, CommunicationTimeline 1.0.7, CommunicationMessageActions shows its placement notice. No console error from our bundles. |
+| PCFs not on a dev form | MatterHeader (hidden section on the Matter form); CommunicationActions, CommunicationAttachments, CommunicationConnections, CommunicationTimelineRegarding, DocumentRelationshipViewer, ScopeConfigEditor (on no active or inactive dev form). Version checked server-side only. |
+| Batch C scripts | `sprk_ThemeMenu.js` loads and initialises on the Matter form (console log). `sprk_subgrid_commands` / `sprk_todo_hide_tabnav`: no console error on the forms opened. |
+
+Defects found in passing (not caused by this branch), filed: #3486 (DataGrid shows logical names and raw ISO dates: metadata requested without an attribute list), #3487 (Email page archive lookup queries `_sprk_communication_value` on `sprk_document`), #3489 (dev Matter form RecordHeader `layoutJson` names table names).
 
 ## 10. Escalations and observations
 
