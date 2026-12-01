@@ -137,3 +137,15 @@ Known limits added (K3):
 - A repair timeout that fires while the run awaits but has not yet dispatched the repair retries until it dead-letters (the #3353 behaviour); the orchestrator re-send normally resolves it.
 - A transient staging read failure on the repair outputs at `outputs` falls back to the first pass for good (safe; the repair is lost).
 - `RecordExternalStepResultAsync` ignores a live claim where `StopAwaitedStepAsync` returns Busy; unchanged from the completion path.
+
+## Publish size (2026-12-01)
+
+`dotnet publish -c Release`, zipped at Optimal, in fresh worktrees:
+
+| Build | Files | Zip |
+|---|---|---|
+| origin/master `db2d87e156` | 186 | 41.71 MB |
+| project branch after 015b `17cfb77e58` | 194 | 42.00 MB |
+| project branch after 015a `9795b6cc60` (same master base as that run) | 194 | 41.97 MB |
+
+015b adds +0.03 MB over 015a (same 194 files): well under the +5 MB gate and the 55 MB review line. The branch-vs-master gap (+0.29 MB, 8 more files) is not comparable: the branch is ~340 commits behind master, so the number for the PR is taken after master is merged in.
