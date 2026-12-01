@@ -421,7 +421,7 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             {
                 var nameCheckRequest = new ResourceNameAvailabilityRequest(
                     SubscriptionId: subscriptionId,
-                    Names: BuildGloballyNamespacedNameChecks(envelope.CustomerId, environmentName),
+                    Names: BuildGloballyNamespacedNameChecks(envelope.CustomerId, environmentName, ebillingEnabled),
                     ResourceGroupName: StampResourceGroupName(envelope.CustomerId, environmentName));
                 var nameResult = await _nameAvailabilityProbe
                     .CheckAvailabilityAsync(nameCheckRequest, cancellationToken).ConfigureAwait(false);
@@ -613,6 +613,12 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     ///     because F10 found Azure reserves names ending in <c>-sb</c>. Until task
     ///     245a this check probed <c>sprk-{customerId}-{env}-sb</c> — a name the
     ///     template never creates, so it verified nothing.)
+    /// When <paramref name="ebillingEnabled"/> is true (customer.bicep <c>deployEbilling</c>), two
+    /// more names, mirroring PRQ-C-03 and customer.bicep exactly:
+    ///   - eBilling storage: <c>take(toLower(replace('sprk{customerId}{env}bill', '-', '')), 24)</c>
+    ///     (customer.bicep <c>ebillingStorageAccountName</c>)
+    ///   - Content Understanding subdomain: <c>sprk-{customerId}-{env}-cu</c>
+    ///     (customer.bicep <c>contentUnderstandingName</c>; the account's custom subdomain)
     /// Key Vault is omitted for now (see <see cref="ResourceNameKind.KeyVault"/>
     /// enum comment — Azure.ResourceManager.KeyVault not currently a project
     /// dependency). Exposed <c>internal</c> so unit tests can validate the
@@ -620,7 +626,8 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     /// </summary>
     internal static IReadOnlyList<ResourceNameCheckEntry> BuildGloballyNamespacedNameChecks(
         string customerId,
-        string environmentName)
+        string environmentName,
+        bool ebillingEnabled = false)
     {
         var baseName = $"sprk{customerId}{environmentName}";
         // Storage: lowercase + no hyphens + 24-char cap (customer.bicep line 141).
@@ -631,11 +638,19 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         // ('spaarke-${customerId}-${environmentName}-sbus'); 50-char cap per ARM
         // is well within the customerId (≤8) + env-name budget.
         var sbName = $"spaarke-{customerId}-{environmentName}-sbus";
-        return new[]
+        var checks = new List<ResourceNameCheckEntry>
         {
-            new ResourceNameCheckEntry(ResourceNameKind.StorageAccount, storageName),
-            new ResourceNameCheckEntry(ResourceNameKind.ServiceBusNamespace, sbName),
+            new(ResourceNameKind.StorageAccount, storageName),
+            new(ResourceNameKind.ServiceBusNamespace, sbName),
         };
+        if (ebillingEnabled)
+        {
+            checks.Add(new(ResourceNameKind.StorageAccount, TruncateTo(
+                $"{baseName}bill".ToLowerInvariant().Replace("-", string.Empty, StringComparison.Ordinal),
+                24)));
+            checks.Add(new(ResourceNameKind.CognitiveServicesSubdomain, $"sprk-{customerId}-{environmentName}-cu"));
+        }
+        return checks;
     }
 
     /// <summary>The stamp's resource group — exactly customer.bicep's <c>resourceGroupName</c> (<c>rg-spaarke-{customerId}-{env}</c>).</summary>

@@ -106,6 +106,14 @@ public enum ResourceNameKind
     /// list so the probe's "unknown kind" branch never fires in production.
     /// </summary>
     KeyVault = 3,
+
+    /// <summary>
+    /// Cognitive Services account custom subdomain — Microsoft.CognitiveServices/accounts
+    /// (globally unique in Azure; checked with checkDomainAvailability). Used for the
+    /// eBilling Content Understanding account <c>sprk-{customerId}-{env}-cu</c>, whose
+    /// subdomain equals its account name.
+    /// </summary>
+    CognitiveServicesSubdomain = 4,
 }
 
 /// <summary>Result of one <see cref="IResourceNameAvailabilityProbe.CheckAvailabilityAsync"/> invocation.</summary>

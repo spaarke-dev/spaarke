@@ -408,6 +408,32 @@ public sealed class H2aBicepInfraDeployHandlerTests
     }
 
     [Fact]
+    public void Handler05_BuildGloballyNamespacedNameChecks_EbillingAddsBillStorageAndCuSubdomain()
+    {
+        // customer.bicep: ebillingStorageAccountName = take(toLower(replace('${baseName}bill', '-', '')), 24)
+        //                  contentUnderstandingName   = 'sprk-${customerId}-${environmentName}-cu'
+        // PRQ-C-03 checks the same two names (bill=... / kind cu).
+        var checks = H2aBicepInfraDeployHandler.BuildGloballyNamespacedNameChecks("acme", "prod", ebillingEnabled: true);
+
+        checks.Select(c => (c.Kind, c.RequestedName)).Should().Equal(
+            (ResourceNameKind.StorageAccount, "sprkacmeprodsa"),
+            (ResourceNameKind.ServiceBusNamespace, "spaarke-acme-prod-sbus"),
+            (ResourceNameKind.StorageAccount, "sprkacmeprodbill"),
+            (ResourceNameKind.CognitiveServicesSubdomain, "sprk-acme-prod-cu"));
+
+        var longChecks = H2aBicepInfraDeployHandler.BuildGloballyNamespacedNameChecks(
+            "verylongcustomerid", "staging", ebillingEnabled: true);
+        longChecks[2].RequestedName.Should().Be("sprkverylongcustomeridst", "take(..., 24) of 'sprkverylongcustomeridstagingbill'");
+    }
+
+    [Fact]
+    public void Handler05_BuildGloballyNamespacedNameChecks_EbillingOff_ChecksOnlyTheBaseNames()
+    {
+        H2aBicepInfraDeployHandler.BuildGloballyNamespacedNameChecks("acme", "prod", ebillingEnabled: false)
+            .Should().HaveCount(2);
+    }
+
+    [Fact]
     public void Handler05_BuildGloballyNamespacedNameChecks_StorageNameTruncatedTo24Chars()
     {
         // Long customerId should trigger the 24-char cap on the storage name
@@ -833,6 +859,53 @@ public sealed class H2aBicepInfraDeployHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         runner.LastRequest!.EbillingEnabled.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ebilling_FreshRun_NameCheckIncludesTheBillStorageAndCuSubdomain_OnlyWhenEnabled(bool enabled)
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = enabled ? "true" : "false";
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-names"),
+            FakeBicepDeployRunner.Success(BuildOutputs(ebillingDeployed: enabled)), FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var names = nameProbe.LastRequest!.Names.Select(n => (n.Kind, n.RequestedName)).ToList();
+        if (enabled)
+        {
+            names.Should().Contain((ResourceNameKind.StorageAccount, "sprkacmeprodbill"));
+            names.Should().Contain((ResourceNameKind.CognitiveServicesSubdomain, "sprk-acme-prod-cu"));
+        }
+        else
+        {
+            names.Should().NotContain(n => n.RequestedName == "sprkacmeprodbill" || n.RequestedName == "sprk-acme-prod-cu");
+        }
+    }
+
+    [Fact]
+    public async Task Ebilling_FreshRun_CuSubdomainTakenElsewhere_FailsResourceNameTaken_BeforeTheDeploy()
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = "true";
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs(ebillingDeployed: true));
+        var nameProbe = FakeResourceNameAvailabilityProbe.Conflict(
+            ResourceNameKind.CognitiveServicesSubdomain, "sprk-acme-prod-cu", "SubdomainUnavailable: already in use");
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-cu-taken"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.ResourceNameTaken);
+        failure.Diagnostic.Should().Contain("sprk-acme-prod-cu").And.Contain("CognitiveServicesSubdomain");
+        runner.CallCount.Should().Be(0);
     }
 
     [Fact]
