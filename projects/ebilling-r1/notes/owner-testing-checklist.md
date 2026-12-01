@@ -321,18 +321,16 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
 
-## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): MERGED (#3454, master fa7ece12a7); Console deploy from 2aa4d01cc4 running; page waits on uac-r2
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ALL LIVE, ready to check. Merged #3454 (master fa7ece12a7). Console deployed from 2aa4d01cc4 (later 9340a84008). Page `sprk_invoicereviewpage` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash). A cached old page: reopen the tab or add a cache-busting reload.
 
-Needs: a master PR (owner go), then uac-r2 redeploys `sprk_invoicereviewpage` (owner go there). The Console's Invoice Review modal shows this page, so it changes there too.
 
 - [ ] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice.
 - [ ] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there.
 - [ ] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered.
 - [ ] **Scrollbars:** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Owner 2026-11-30: keep the ADR-051 rule and the thin scrollbar (path C); "hidden until hover" is liked as a possible later rule change, not built.
 
-## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): MERGED (#3460, master fa7ece12a7); Console deploy from 2aa4d01cc4 running; form launch page waits on uac-r2
+## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): ALL LIVE, ready to check. Merged #3460 (master fa7ece12a7). Console deployed from 2aa4d01cc4; form launch `sprk_createinvoicewizard` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash).
 
-Needs: a master PR (owner go), then the Console (auto on master push) and uac-r2's `sprk_createinvoicewizard` redeploy (owner go there).
 
 - [ ] **Wording:** on a matter with two or more law firms, Create Invoice's Firm step says "This record has more than one law firm. Pick the one that issued this invoice." It no longer says "Your account belongs to more than one firm".
 - [ ] **Firm list:** a list of two firms shows no scrollbar. A long list scrolls down only, with the thin grey scrollbar.
