@@ -36,7 +36,7 @@
 
 **Peer reviews (all PASS):** intake 025 F4 2f2190c5fb; #3430 (K: #3446/#3447); #3431 F1 fixed; #3452 filed; #3421 (K accepted); #3457 (no access change).
 **Still coming:** mcp-r2 task 019 (the /api/agent removal: route census + HandoffUrlBuilder signing).
-**My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run. |
+**My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run; #3444 part 1 (RI outbox targets team ownerid, resolve a person; part 2 Graph denied is not ours). |
 | **Dev BFF (CURRENT)** | **`f4b5cfdc04`** = master 227a632987 (#3441 merge, merge-tree = tree, head 0a2166e51c = reviewed) + spike 599f34d8cb + probe; owner go HERE "Go f4b5cfdc04 + page".
   - issecured 0. From `C:/wtdep42`: 42.61 MB, live DLL FA95168A…AA31 = local, smoke usual. t0 00:26Z.
   - **Page** `sprk_semanticsearch` from `C:/wtpg42` (227a632987), published 00:33Z; read-back 1,289,387 B sha256 6599d46d… = build = doc-twins build. Page rollback: f894cb52… (1,287,451 B, 2026-11-27; doc-twins holds the content).
