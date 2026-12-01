@@ -127,3 +127,13 @@ Counts: `Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Intake|FullyQualifiedNa
 
 - (Fixed in the fix round, finding 4.) `tests/integration/contract/Api/Signals/Baselines/plan.200.intake-approval.refused-edits.json` used a hand-scripted example (indexes 19 then 4) that the view cannot produce; it is now built through `IntakeRefusedEditsView.From`.
 - In the still-refused scenario the first-pass and repair-pass refused lists coincide (19 and 20), so that test alone cannot tell which pass was filed; the placed scenarios can (the "first pass's outputs" mutation fails 3 other tests).
+
+## Scoped re-check of the fix round (2026-12-01, sonnet, read-only)
+
+No F-class findings. Verified: only the timeout handler passes `acceptUnrecordedExecution`, and only for the awaited repair step's own operation and attempt; a stale `redline` attempt-1 message changes nothing; repair outputs that fail validation are never kept, and the first pass's outputs, plan, notes, refused list and count are used together; a completion and a timeout cannot both continue the run (row-version fence, fixed continuation idempotency key); `IsFinalDelivery` matches the `Exhausted` rule; the first-pass `redline` still holds on its own failures; renumbering touches only edits with a summary. Full ArchTests on the branch: 2,924 passed.
+
+Known limits added (K3):
+- No negative test drives `acceptUnrecordedExecution: true` with a forged execution id, or a stale `redline` attempt-1 timeout/completion while the run awaits `redline.repair`; the logic is correct by reading.
+- A repair timeout that fires while the run awaits but has not yet dispatched the repair retries until it dead-letters (the #3353 behaviour); the orchestrator re-send normally resolves it.
+- A transient staging read failure on the repair outputs at `outputs` falls back to the first pass for good (safe; the repair is lost).
+- `RecordExternalStepResultAsync` ignores a live claim where `StopAwaitedStepAsync` returns Busy; unchanged from the completion path.
