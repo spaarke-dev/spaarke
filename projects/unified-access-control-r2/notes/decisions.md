@@ -353,3 +353,14 @@ Not covered, owner ruling open (#3323): the other AppendTo-only name copies (thr
 **Condition on 1b:** the stored matter summary (`sprk_matter.sprk_recordsummary`) may hold only what every matter reader may see. The uac-r2 access review of r2 (b68b97edba) found that the summary is built from the generating caller's finance access and from documents narrowed for that caller, then stored where any matter reader can see it. That is a blocker; mcp-r2 is fixing it before the #3259 merge.
 
 uac-r2 read the amendment text on 2026-12-01 and has no other access objection. Before that, uac-r2 had reviewed only the task 030 caller path.
+
+## Stored matter summary: who may read it (owner ruling in uac-r2, 2026-12-01)
+
+**Owner, 2026-12-01:** "the summary is only on the model driven app form and therefore only accessible to licensed users; if the user has access to the record then they have access to read the summary including content from any fields / documents related to the record."
+
+- **Ruling:** `sprk_matter.sprk_recordsummary` may carry content from the generating user's view, including spend and narrowed documents. Anyone with Read on the matter may read it. This replaces the 1b condition recorded above (stored output limited to what every matter reader may see); the uac-r2 blocker on r2 (b68b97edba) is withdrawn. It agrees with mcp-r2's D-032-finance-shared.
+- **Facts checked before the ruling (r2 at b68b97edba):**
+  - The external plane does not expose the column: it is not on the matters module's ReadableColumns, and fetch and record refuse or strip it.
+  - CIAM identities are refused by MCP.
+  - A same-tenant B2B guest with Dataverse Read on the matter can read the summary via the MCP tool or directly in Dataverse. Under this ruling that is intended: record access means summary access.
+- **Wording:** the ADR-052 row 1b known limit should state the owner's rule ("readable by anyone with Read on the matter"), not "external users excluded by surface", which no code enforces.

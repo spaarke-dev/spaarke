@@ -35,7 +35,7 @@
 ## Waiting on others
 - **mcp-r2 (#3259, merge HELD by me):** access reviews of merge b68b97edba done (Opus ×2).
   - Search port PASS-with-nits; items being fixed: MCP refuses scope=all offset>0; StubTrim withheld/throw facts; REST scope=all cancel-during-parent-check 499 fact; MCP offset refusal fact.
-  - Rest of server diff PASS except **BLOCKER**: MatterSummaryWorkflow stores caller-narrowed finance + documents in `sprk_matter.sprk_recordsummary`, readable by any matter reader. Fix: store only what every matter reader may see, plus a must-not-leak test (user A generates, user B with matter Read only gets neither spend nor the narrowed doc).
+  - Rest of server diff PASS. Matter-summary finding CLOSED by owner ruling here 2026-12-01 (record access = summary access; see notes/decisions.md). Pending: re-check mcp-r2 fix SHA (search-port items + CopilotAudience removal), then merge go.
   - Low, asked in r2: `AgentToken:CopilotAudience` still set in the template (:430) and merged into the default audiences (AuthorizationModule:131).
   - K: ListDocumentsTool lists by matter, not per document.
   - #3497 (2 Signals DecideLanePaging tests fail on master; test-only) is not r2's.
