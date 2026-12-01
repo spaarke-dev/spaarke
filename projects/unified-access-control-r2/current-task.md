@@ -12,27 +12,26 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
-| **Active work** | (2026-11-30 ~21:55Z) **Dev BFF 78c2de884c GATE PASS (22:26Z, notices sent: 287 req, 0 5xx, 0 exceptions; secure-child success=True; assigned-access flagsUnreadable=5 = #3391). Worklist refresh verified on DEV by its session. NEXT: #3441 candidate f4b5cfdc04 (master 227a632987 + spike 599f34d8cb [merge-tree=tip, pid 6a4d371e5f4a] + probe [1=1, 570cc08044cb]) in C:/wtdep42, then sprk_semanticsearch page from C:/wtpg42 (build sha256 6599d46d... = doc-twins build; contains INVALID_CURSOR/nextCursor). Waiting on owner exact-SHA go + page confirm HERE. PCF and old page: no 400 (page 2 never requested on scope=all; no dev form uses all/custom).**
+| **Active work** | (2026-12-01 ~01:15Z) **Dev BFF f4b5cfdc04 (#3441) GATE PASS 01:05Z, notices sent.**
+  - 168 requests; the only 5xx is the catalog 503.
+  - 8 exceptions at 00:33/00:36Z: socket cancellations in `LookupDataverseUserIdAsync`, failing closed. The oid-in-Warning was added to #3265.
+  - doc-twins browser checks pass; text-search duplicates across pages filed as #3462 (pre-existing).
 
-**Peer reviews:**
-- Intake 025: F4 fix 2f2190c5fb PASS; K1 guard present; clear for their PR.
-- #3430 (ontology 243): PASS; K1/K2 filed as #3446/#3447.
-- #3431 (ontology 242 footer): F1 fixed at 1c39d64580, PASS. After it is deployed, watch for "secure flag not confirmed" on a non-secure Standard matter.
-- #3452 (dormant `core.Name`) filed by ontology.
-- #3421 (Worklist refresh): PASS. K: any default-scheme user (incl. a flagged guest) can trigger the run, once per 5 min. Accepted.
-- #3457 (word-add-in 146): no access change; waits for the owner's merge go there.
-- #3454 (ebilling Invoice Review pane, UI only): needs a `sprk_invoicereviewpage` redeploy on the owner's go after it merges.
+**NEXT candidate 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
+  - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
+  - BFF delta: #3430 edf884bd49, #3431 8ef546682c (squash patch-ids = reviewed), #3457 8403dd5ce6 (merge-tree = tree, head 057c768ff4).
+  - Waiting on the owner's exact-SHA go HERE.
+  - Pages to propose with it: `sprk_invoicereviewpage` (#3454) + `sprk_createinvoicewizard` (#3460), from master >= fa7ece12a7. ebilling asks to PROPOSE only; tell ebilling the deployed sha (checklist AF/AG).
+  - After LIVE: ontology runs the budget inquiry check (zz- data; owner go there). Watch for "secure flag not confirmed".
 
-**Next candidate:** #3430 + #3431 once merged (spike re-merge by specialist, then probe, then exact-SHA ask).
-**Still coming:** mcp-r2 task 019 (the /api/agent removal: route census + HandoffUrlBuilder signing); #3441 awaits an owner decision.
-**My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run. DR-1248 deleted. |
-| **Dev BFF (CURRENT)** | **`78c2de884c`** = master c21023c9f7 (adds #3421 f1e8ef6bdb, #3435 bfc8347957, #3428, #3424 [off], #3438, #3402/#3409 over 93dee771f2)
-  - spike re-merge 590156d307 by specialist: merge-tree = tip tree d8faca78; spike patch-id 6a4d371e5f4a unchanged.
-  - probe cherry-pick: range-diff 1=1, patch-id 570cc08044cb.
-  - issecured 0. From `C:/wtdep41`: 42.61 MB, 4/4 SHA-256, live DLL 4CCA5690…5BDD = local, healthz 200, CORS 2/2. Smoke usual (catalog 503, preview 403, bogus 404, spike 404, mcp 200, tools 10, widget 47D67731… = dist). GET /api/v1/signals/worklist/refresh 200 idle.
-  - BEFORE + LIVE sent.
-  - Rollback **ab23e2aaec** (`C:/wtdep40`, GATE PASS 19:32Z). Older: e3f9a78279 (`C:/wtdep39`).
-  - Settings unchanged. PAGES LIVE from 9bf61cb93d (C:/wtpg39). |
+**Peer reviews (all PASS):** intake 025 F4 2f2190c5fb; #3430 (K: #3446/#3447); #3431 F1 fixed; #3452 filed; #3421 (K accepted); #3457 (no access change).
+**Still coming:** mcp-r2 task 019 (the /api/agent removal: route census + HandoffUrlBuilder signing).
+**My next fix round:** #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run. |
+| **Dev BFF (CURRENT)** | **`f4b5cfdc04`** = master 227a632987 (#3441 merge, merge-tree = tree, head 0a2166e51c = reviewed) + spike 599f34d8cb + probe; owner go HERE "Go f4b5cfdc04 + page".
+  - issecured 0. From `C:/wtdep42`: 42.61 MB, live DLL FA95168A…AA31 = local, smoke usual. t0 00:26Z.
+  - **Page** `sprk_semanticsearch` from `C:/wtpg42` (227a632987), published 00:33Z; read-back 1,289,387 B sha256 6599d46d… = build = doc-twins build. Page rollback: f894cb52… (1,287,451 B, 2026-11-27; doc-twins holds the content).
+  - **BFF rollback:** 78c2de884c (`C:/wtdep41`, GATE PASS 22:26Z: 287 req, 0 5xx, 0 exc). Older: ab23e2aaec (`C:/wtdep40`).
+  - Settings unchanged. Invoice pages live from 9bf61cb93d (`C:/wtpg39`). |
 | **Dev SPA** | b5caaae5c3 (spa-r4 task 048 phone layout, deployed by R4 on the owner's go, run 46281195427 at 15:57:57Z 2026-11-29; pairs with BFF 5fb5cfb389, no BFF change; rollback tag external-spa-dev-c438119bca). Previous: c438119bca. Invoice Review page: sha256 00fb8d16…ba1d from c55b9812d8 (21:44Z). |
 | **Agents running** | None. |
 
