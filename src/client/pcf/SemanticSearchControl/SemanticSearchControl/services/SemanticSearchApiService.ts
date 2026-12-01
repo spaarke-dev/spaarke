@@ -611,6 +611,8 @@ export class SemanticSearchApiService {
       options: {
         limit: request.options?.limit,
         offset: request.options?.offset,
+        // #3439: the next page of an all-records search is asked for by cursor (sent with offset 0).
+        ...(request.options?.cursor ? { cursor: request.options.cursor } : {}),
         includeHighlights: request.options?.includeHighlights,
         minScore,
         // Pass search mode (hybrid, vectorOnly, keywordOnly) to BFF

@@ -218,6 +218,52 @@ describe('SemanticSearchApiService.search() — FR-PCF-02 searchIndexName forwar
   });
 });
 
+describe('SemanticSearchApiService.search() — paging cursor (#3439)', () => {
+  beforeEach(() => {
+    mockAuthenticatedFetch.mockReset();
+  });
+
+  it('forwards options.cursor, with offset 0, for the next page of an all-records search', async () => {
+    mockSuccessResponse();
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    await service.search({
+      ...baseRequest,
+      scope: 'all',
+      scopeId: null,
+      options: { ...baseRequest.options, cursor: 'opaque-1' },
+    });
+
+    const body = readSentBody();
+    expect(body.options).toEqual(expect.objectContaining({ offset: 0, cursor: 'opaque-1' }));
+  });
+
+  it('sends no cursor key when there is none', async () => {
+    mockSuccessResponse();
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    await service.search(baseRequest);
+
+    const body = readSentBody();
+    expect(body.options).not.toHaveProperty('cursor');
+  });
+
+  it('passes the response paging metadata through', async () => {
+    mockAuthenticatedFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        results: [],
+        metadata: { totalResults: 0, searchDurationMs: 1, nextCursor: 'c9', stoppedEarly: true },
+      }),
+    });
+    const service = new SemanticSearchApiService('https://api.example.com');
+
+    const response = await service.search({ ...baseRequest, scope: 'all', scopeId: null });
+
+    expect(response.metadata).toEqual(expect.objectContaining({ nextCursor: 'c9', stoppedEarly: true }));
+  });
+});
 describe('SemanticSearchApiService.searchUnion() — FR-PCF-02 forwarding to sub-paths', () => {
   beforeEach(() => {
     mockAuthenticatedFetch.mockReset();

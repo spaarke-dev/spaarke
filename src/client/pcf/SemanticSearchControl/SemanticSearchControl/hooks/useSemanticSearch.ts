@@ -8,7 +8,15 @@
  */
 
 import { useState, useCallback, useRef } from 'react';
-import { SearchResult, SearchFilters, SearchScope, SearchState, SearchError, SearchOptions } from '../types';
+import {
+  SearchResult,
+  SearchFilters,
+  SearchScope,
+  SearchState,
+  SearchError,
+  SearchOptions,
+  SearchResponse,
+} from '../types';
 import { SemanticSearchApiService } from '../services';
 
 /**
@@ -26,6 +34,38 @@ const DEFAULT_OPTIONS: SearchOptions = {
   offset: 0,
   includeHighlights: true,
 };
+
+/**
+ * Where a page starts, as the server last said (#3439): an offset for a search within a record or document set, an
+ * opaque cursor for an all-records search. The number of results shown is no guide: the server may read further than
+ * one page to fill a page.
+ */
+type PageStart = { offset: number } | { cursor: string };
+
+const FIRST_PAGE: PageStart = { offset: 0 };
+
+/**
+ * The next page's start from a response, or null when there is nothing more to load: the server has no next page, or
+ * says it stopped checking for readable results (stoppedEarly).
+ */
+function nextPageOf(response: SearchResponse): PageStart | null {
+  const metadata = response.metadata;
+  if (metadata?.stoppedEarly === true) return null;
+  if (metadata?.nextCursor) return { cursor: metadata.nextCursor };
+  return typeof metadata?.nextOffset === 'number' ? { offset: metadata.nextOffset } : null;
+}
+
+/** The request options for a page starting at start. A cursor is sent with offset 0. */
+function optionsFrom(start: PageStart): SearchOptions {
+  return 'cursor' in start
+    ? { ...DEFAULT_OPTIONS, offset: 0, cursor: start.cursor }
+    : { ...DEFAULT_OPTIONS, offset: start.offset };
+}
+
+/** The server could not continue from the cursor (it expired, or the server restarted). */
+function isCursorRefused(err: unknown): boolean {
+  return (err as SearchError | null)?.code === 'INVALID_CURSOR';
+}
 
 /**
  * Return type for useSemanticSearch hook
@@ -127,8 +167,10 @@ export function useSemanticSearch(
     associatedOnly: true,
   });
 
-  // Calculate if more results available
-  const hasMore = results.length < totalCount;
+  // Where the next page starts, as the server reported it (#3439). Null means there is nothing more to load. The old
+  // test (shown < total) never held: the server's total is the count on the returned page.
+  const [nextPage, setNextPage] = useState<PageStart | null>(null);
+  const hasMore = nextPage !== null;
 
   // Derived loading states
   const isLoading = state === 'loading';
@@ -149,6 +191,7 @@ export function useSemanticSearch(
       // Clear previous results
       setResults([]);
       setTotalCount(0);
+      setNextPage(null);
 
       try {
         // multi-container-multi-index-r1 (post-Phase D UAT): single source-of-truth
@@ -165,17 +208,15 @@ export function useSemanticSearch(
             scope,
             scopeId,
             filters,
-            options: {
-              ...DEFAULT_OPTIONS,
-              offset: 0,
-            },
+            options: optionsFrom(FIRST_PAGE),
           },
           // FR-PCF-02 (Wave 9 wiring) — forward manifest-bound index name.
           searchIndexName ?? undefined
         );
 
         setResults(response.results);
-        setTotalCount(response.totalCount);
+        setTotalCount(Math.max(response.results.length, response.totalCount));
+        setNextPage(nextPageOf(response));
         setState('success');
       } catch (err) {
         const searchError = err as SearchError;
@@ -192,7 +233,7 @@ export function useSemanticSearch(
    */
   const loadMore = useCallback(async (): Promise<void> => {
     // Don't load more if already loading or no more results
-    if (state === 'loading' || state === 'loadingMore' || !hasMore) {
+    if (state === 'loading' || state === 'loadingMore' || nextPage === null) {
       return;
     }
 
@@ -211,10 +252,9 @@ export function useSemanticSearch(
           scope,
           scopeId,
           filters: filtersRef.current,
-          options: {
-            ...DEFAULT_OPTIONS,
-            offset: results.length,
-          },
+          // #3439: continue where the server said the last page stopped (its next offset, or an all-records
+          // search's cursor) — not at the number of results shown.
+          options: optionsFrom(nextPage),
         },
         // FR-PCF-02 (Wave 9 wiring) — forward manifest-bound index name on
         // the paginated semantic path too, so subsequent pages route to the
@@ -224,19 +264,30 @@ export function useSemanticSearch(
 
       // Append new results to existing, defensive-deduping by documentId so
       // any overlap with the initial associated-only page is collapsed.
-      setResults(prev => {
-        const seen = new Set(prev.map(r => r.documentId));
-        const fresh = response.results.filter(r => !seen.has(r.documentId));
-        return [...prev, ...fresh];
+      // A text query can return one document on two pages; it is shown once, from the first page it arrived on.
+      const seen = new Set(results.map(r => r.documentId));
+      const fresh = response.results.filter(r => {
+        if (seen.has(r.documentId)) return false;
+        seen.add(r.documentId);
+        return true;
       });
-      setTotalCount(response.totalCount);
+      setResults([...results, ...fresh]);
+      // The server's total is the count on the returned page; the count shown is at least what is loaded.
+      setTotalCount(Math.max(results.length + fresh.length, response.totalCount));
+      setNextPage(nextPageOf(response));
       setState('success');
     } catch (err) {
+      // A cursor expires after a while: keep what is shown and load no more, rather than showing an error.
+      if (isCursorRefused(err)) {
+        setNextPage(null);
+        setState('success');
+        return;
+      }
       const searchError = err as SearchError;
       setError(searchError);
       setState('error');
     }
-  }, [apiService, scope, scopeId, query, results.length, state, hasMore, searchIndexName]);
+  }, [apiService, scope, scopeId, query, results, state, nextPage, searchIndexName]);
 
   /**
    * Clear all results and reset state
@@ -244,6 +295,7 @@ export function useSemanticSearch(
   const reset = useCallback(() => {
     setResults([]);
     setTotalCount(0);
+    setNextPage(null);
     setState('idle');
     setError(null);
     setQuery('');
