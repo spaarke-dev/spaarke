@@ -1,58 +1,34 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-11-30 (task 032 complete; Phase 2 code complete)
-> **Phase**: Phase 0 code complete except the 012 live check. Phase 1 code complete. **Phase 2 code complete** (030–038). Every remaining task is a deploy, a live run or depends on one: the critical path waits on the owner (019 / runbook E1, then per-SHA deploy gos).
+> **Last Updated**: 2026-12-01 (merging r2 to master: PR #3259, owner go)
+> **Phase**: Phase 0–2 code complete. The owner said "Merge now" (2026-12-01) so r2 goes into a dev BFF candidate. The merge is held until uac-r2 passes it. 019/029/039/040–043/049/090 continue on this branch after the merge.
 
 ## Quick Recovery
 | Field | Value |
 |---|---|
-| **Active task** | None. **032 done** (`notes/032-decisions.md` completion record; owner decisions D-032-adr052, D-032-internal, D-032-internal-gaps, D-NFR05-oid in `notes/decisions.md`). |
-| **Next (exact)** | (1) Runbook E1 DONE (owner 2026-11-30: "i removed Spaarke AI , auth/app reg"; Azure Bot resource not confirmed). 019 now needs only the owner's per-SHA go through uac-r2. CopilotAgent folder: deletion stands (specialist-legal-agents-r1 agreed 2026-11-30; it reads the checklist from history at 1d397422ab, its commit 77ea2903d6). Then 029 → 039 (deploys, routing-eval runs), 040 (email, opus, after 039), 041, 049, 042/043, 090. (2) 032 data: steps a+b DONE on dev 2026-11-30 (owner go; rows SUM-MATTER@v1 d5d9887e…, SUM-MATTER-NARRATE@v1 4f9cdb7a…). **After r2 BFF is live on dev:** re-run `scripts/dataverse/Set-MatterSummaryCapability.ps1 -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` (prompt + Binding retarget; **changes the Console "summarize this document and save to the matter" into a whole-matter summary**), then `Export-AiContent.ps1` and commit; deploy MatterHeader 1.0.23 / RecordHeader 1.1.14. (3) 012 live check is still owed. |
-| **090 close list** | Test diet: remove `tests/unit/domain/Mcp/DecideLaneCategoriesParityTests.cs` `Corpus_HasCases` (B10, an empty theory already fails); keep McpAuthTests `ValidateTool_AuthorizedReadOnlyTitledTool_IsAccepted` (allow-path control) and McpCallerPathTests Test5 (FR-10 pin). Fix "1 privileged items" singular in `Api/Mcp/.../DecisionsTextSummary.cs:51` + one-line FR-04 spec note (ours, mcp-r1 confirmed). Close #3181; merge PR says "Closes #3181" and "Closes #2575"; decide #3320. PR limits section cites D-032-internal and D-032-internal-gaps (uac-r2 asked). |
-| **Dev BFF / probe** | Dev is **95a90cd362** (master 569cfe88f8 + spike + probe fe9df633b4), live 10:17:34Z 2026-12-01, gate PASS (156 requests; only 5xx is the known catalog 503). The owner keeps the probe on dev candidates: for each new candidate uac-r2 sends, cherry-pick the probe in `C:\tmp\wtprobe`, check the two pinned tool-list files and master's new guards, build, run the Mcp filter + ArchTests, push, send SHA + range-diff. |
-| **Branch state** | Head = the 032 completion commit (after c3414e7af7), pushed. Master last merged at f043150ec9 (37f1c49c71). |
-| **PRs elsewhere** | #3448 (r1 ISS-013, Decide lane cards-only in Copilot + invoice walk): r2 widget side APPROVED 2026-11-30 (PR comment; same-account approval impossible), focus fix d73040f6d4; owner merges. #3410 (ISS-007 #2835: conformance host Enforce + route guard requires `.RequireMcpOriginCheck()`) open; mcp-r1 reviewed (no blockers) and asked the owner to merge; carry into r2 at the next master merge. A leftover `lint-staged automatic backup` stash (cfc415984e) from that PR's agent sits in the shared stack: same three files as the PR, safe to drop, needs the owner's yes. |
-| **Side session** | [Fix the 4 failing nightly quality checks](local_75154080-cc48-465a-b6e5-ac4beb48c0d1): PRs #3383, #3402, #3409, #3412 open; still verifying the Worklist/SprkModal focus-restore flake. |
-
-## Status (TASK-INDEX is authoritative)
-- ✅ **Phase 0:** 001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011. 012: the registry PATCH is applied; the live check is still owed.
-- ✅ **Phase 1 code:** 020, 021, 022, 023, 024, 025, 026, 027. 029 (deploy) waits on 019 and the owner's go.
-- ✅ **Phase 2 done:** 030, 031, 033, 034, 035, 037, 038.
-- ✅ 036, 032 (2026-11-30). 040 waits on 039.
+| **Active work** | Merge r2 to master through PR #3259 (draft). Master was merged into r2 at **b68b97edba**, resolving the conflicts: the #3422/#3440/#3488 search fixes are ported into `SemanticSearchAuthorizationFilter.SearchAndAuthorizeResultsAsync`; the endpoint keeps the cursor, ValidateOptions and 499; master's Origin-check doc rows are kept. Pushed after that: 3adb76c48e (MCP scope=all offset>0 refused, plus tests for withheld/throwing trim and REST cancel during the parent check, as uac-r2 asked), ba1872acf6 (#3497 defer), 30ff7af004 (D-032-finance-shared; ADR-052 header and row 1b). |
+| **Uncommitted (in progress)** | Removal of the legacy `AgentToken:CopilotAudience` merge (owner: "Remove the merge"). An implementer agent stopped mid-way (auth expiry). Its edits are in the working tree: `AuthorizationModule.cs`, `appsettings.template.json`, `appsettings.tokens.md`, comments in `KeylessProofAuthorizationFilter.cs` and `McpToolAuthorization.cs`, and tests in `tests/integration/auth/ExternalAccess/AuthorizationModule{Ciam,CopilotAudience,WorkforceHome}Tests.cs` and `ExternalWorkforceLinkEndpointsTests.cs`. `tests/integration/auth/Mcp/McpAuthTests.cs` is not yet checked. **Next:** review that diff, finish it, build (Release; Debug was locked earlier), run the AuthorizationModule/ExternalWorkforceLink/McpAuth tests, then the full Sprk.Bff.Api.Tests, the ArchTests (build it separately; it is not in the sln) and Spe.Integration.Tests. Commit, push, and send uac-r2 the SHA. |
+| **uac-r2 gate on #3259** | Search port: PASS with nits (the nits are done in 3adb76c48e). Rest of the server diff: PASS except F1, the matter summary is shared. **The owner said "Keep as decided" twice here** (D-032-finance-shared). uac-r2 is checking that external users can't reach `sprk_recordsummary` (MCP B2B guest; external dataverse fetch/record routes), then takes the conflict to the owner in its own session. Hold the merge until uac-r2 gives the go. |
+| **After the go** | Fill the test counts into the PR body draft (scratchpad `pr3259-body.md`; publish size and CVE already filled: −256,968 bytes vs master 2e81b4f844, 186 vs 194 files = 8 Agents SDK/AdaptiveCards dlls; no vulnerable packages). Add D-032-finance-shared and #3497 to it. `gh pr edit 3259 --body-file`, `gh pr ready 3259`, check CI, merge, send uac-r2 the master SHA. Then remove the temp worktrees C:\wt2m and C:\wt2b with `scripts/worktree/Remove-WorktreeSafe.ps1`. |
+| **Test results so far (b68b97edba)** | Spaarke.sln build: 0 errors. Spe.Integration.Tests: 413 pass, 23 skip. Sprk.Bff.Api.IntegrationTests: 331 pass, 2 fail. Both failures are Signals DecideLanePagingTests, failing on master too: #3497, filed, not r2's. Sprk.Bff.Api.Tests and ArchTests: NOT yet run on the merge (the first run hung and was stopped). |
+| **Dev BFF** | f796f0f763 (master 2e81b4f844 + spike + probe fe9df633b4, no r2), gate PASS 14:01Z. The probe stays on every dev candidate (cherry-pick in `C:\tmp\wtprobe`). |
+| **After r2 is live on dev** | Re-run `scripts/dataverse/Set-MatterSummaryCapability.ps1 -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` (owner go; it retargets the Binding), then `Export-AiContent.ps1` and commit; deploy MatterHeader 1.0.23 and RecordHeader 1.1.14; 012 live check. |
+| **090 close list** | Test diet: remove `DecideLaneCategoriesParityTests.Corpus_HasCases`; keep McpAuthTests `ValidateTool_AuthorizedReadOnlyTitledTool_IsAccepted` and McpCallerPathTests Test5. Fix the "1 privileged items" singular in `DecisionsTextSummary.cs:51`, plus an FR-04 note. Decide #3320. #3496 (a withheld trim reads as "no match") is ours after #3259. |
 
 ## Open owner questions
-Answered: notes/decisions.md D-owner-answers-2026-11-26, D-NFR05-oid, D-032-adr052, D-032-internal, D-032-internal-gaps. Still open:
-1. **019 / runbook E1:** not done. The owner does E1 (both "Spaarke AI" Registry rows: uninstall, then delete), then gives a go for the SHA through uac-r2. #3186 is a code follow-up.
-2. **Stray-process prevention:** a watchdog plus a Bash pre-check (proposal sent to the owner).
-
-## Issues filed this wave
-#3317 #3302 #3303 #3285 #3268 #3281 #3234 #3235 #3205 #3206 #3207 #3208 #3209 #3212 #3215 #3218 #3219 #3220 #3221 #3224 #3226 #3227 #3228 #3229 #3230 (plus earlier: #3173 #3178 #3179 #3181 #3182 #3185 #3186 #3196 #3198).
+1. The matter summary conflict, which uac-r2 is taking to the owner (above).
+2. Stray-process prevention proposal (watchdog + Bash pre-check).
 
 ## Peer coordination
-- **mcp-r1 (2026-11-26):** r1 builds ISS-007 #2835 (Origin/Host filter on /mcp/legal-operations, own file + one wiring line, from master) and DEF-001 #2832 (closedToday on spaarke_show_decisions); r2 reviews both and is messaged before each PR opens and merges.
-- **mcp-r1:** #3199 merged and brought into this branch. #2575 (r1 ISS-001, the legacy Copilot agent code) was handed to us 2026-11-26: task 001 (8a92da8751) removes it, so the merge PR body must say "Closes #2575". r1 owns the ISS-010 files and the Decision wizard heading files; message r1 before editing them.
-- **specialist-legal-agents-r1:**
-  - Run record decided. One shared writer (`PlaybookRunRecordStore`) is agreed; their Phase 1 adds the profile-version and gate columns to it and may later need a "required" write mode.
-  - Docs PR #3213 is checked and matches 005.
-  - When #3213 merges, fold our CAPABILITY-INDEX row 35 into theirs and renumber ours from 36.
-
-## Decided
-- D-r1-gate.
-- D-3268-user-focus (2026-11-26): the owner approved one prompt-builder edit (ADR-039 Path C); see notes/decisions.md.
-- D-030-adr039 (2026-11-26): 030 passes the ADR-039 check as Path C; see notes/decisions.md.
-- D-run-record-decided, which replaces D-run-record-hold.
-- D-024-extract.
-- Task 027 added.
-- D-023-preview, D-023-names and the neutral empty-list text.
-- Earlier owner decisions: see notes/decisions.md.
+- **uac-r2:** reviews every caller-path diff and gates the #3259 merge; dev deploys go through it with the owner's go per SHA.
+- **mcp-r1:** owns ISS-010 files and the Decision wizard heading files; message it before editing them. #2575 is closed by #3259.
+- **specialist-legal-agents-r1:** shared `PlaybookRunRecordStore`; fold our CAPABILITY-INDEX row 35 when #3213 merges.
+- **Side session** [Fix the 4 failing nightly quality checks](local_75154080-cc48-465a-b6e5-ac4beb48c0d1): finished a turn.
 
 ## Standing directives
-- Never `git stash`. Never `python`/`python3` in Bash. Every Agent launch names a model.
+- Never `git stash`. Never `python`/`python3` in Bash. Every Agent launch names a model. Brief reviewers not to check out in this worktree.
 - Don't edit other projects' worktrees; coordinate by message.
 - Dev BFF deploys go through uac-r2 with the owner's go per SHA. Tenant and admin actions are the owner's.
-- Commits: run `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"` first; end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `--no-verify` only on merge commits.
-- `[blocked]` in TASK-INDEX means blocked-shipped; owner-gated work stays 🔄 `[wip]`.
-- Wave agents don't edit `.claude/`, TASK-INDEX or current-task.md, and don't launch reviewers.
-- New tools add their rows to the two tool-set pins:
-  - `IsExactlyThePinnedTools` in McpHostContractTests;
-  - `TheStaticSchemaTools` in McpCallerPathTests (strict host order).
+- Commits: `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"` in the same command; end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `--no-verify` only on merge commits.
+- ArchTests is not in Spaarke.sln: build it explicitly before running it.
+- New tools add rows to `IsExactlyThePinnedTools` (McpHostContractTests) and `TheStaticSchemaTools` (McpCallerPathTests).
