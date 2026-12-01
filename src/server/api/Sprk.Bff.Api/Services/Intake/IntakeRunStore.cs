@@ -845,7 +845,8 @@ public class IntakeRunStore
     /// <remarks>
     /// <para><b>Status email (task 020, FR-12).</b> A write that landed, and a stage the request already holds for this run (a redelivery
     /// after a crash between the write and the email), tells the requester through <see cref="NotifyStageChangedAsync"/>: one email at most,
-    /// the marker keyed by <paramref name="cycleKey"/> (an <see cref="IntakeStatusCycles"/> name) makes the repeat a no-op.</para>
+    /// the marker keyed by <paramref name="cycleKey"/> (an <see cref="IntakeStatusCycles"/> name) makes the repeat a no-op. A write that left
+    /// the stage as it was (the request already showed <paramref name="stage"/>, so the requester was told) only claims the marker.</para>
     /// </remarks>
     /// <param name="cycleKey">Names this entry into <paramref name="stage"/> within the run (<see cref="IntakeStatusCycles"/>).</param>
     /// <returns>False when nothing was written (not the current run, or not an intake request).</returns>
@@ -870,7 +871,7 @@ public class IntakeRunStore
 
             if (request.IntakeStage == stage && isCurrent)
             {
-                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, ct).ConfigureAwait(false);
+                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: false, ct).ConfigureAwait(false);
                 return true;
             }
 
@@ -895,7 +896,7 @@ public class IntakeRunStore
                 continue;
             }
 
-            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, ct).ConfigureAwait(false);
+            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: request.IntakeStage == stage, ct).ConfigureAwait(false);
             return true;
         }
     }
@@ -903,14 +904,25 @@ public class IntakeRunStore
     /// <summary>
     /// The ONE place a stage change tells the requester (task 020, FR-12; ADR-002: this store owns every request-stage write, so it is the
     /// only caller of <see cref="IntakeStatusNotifier"/>). Called after a write landed, never inside a transaction, never throws: a
-    /// status email that could not be sent leaves admin-attention text on the run and the stage write stands.
+    /// status email that could not be sent leaves a failure entry in the run's state and the stage write stands.
     /// </summary>
-    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, CancellationToken ct)
+    /// <param name="stageUnchanged">
+    /// True when the request already held <paramref name="stage"/> before the write (a new run's Receive writing In review over the In review
+    /// a rejection already told the requester about): the marker is claimed WITHOUT sending, so neither the write nor its redelivery emails.
+    /// </param>
+    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
     {
+        var change = new IntakeStageChange(requestId, runId, stage, cycleKey);
+        if (stageUnchanged)
+        {
+            await _statusEmails.SuppressAsync(change, ct).ConfigureAwait(false);
+            return;
+        }
+
         (IntakeStatusEmailOutcome Outcome, string? FailureCode) result;
         try
         {
-            result = await _statusEmails.OnStageChangedAsync(new IntakeStageChange(requestId, runId, stage, cycleKey), ct).ConfigureAwait(false);
+            result = await _statusEmails.OnStageChangedAsync(change, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -920,35 +932,38 @@ public class IntakeRunStore
 
         if (result.Outcome == IntakeStatusEmailOutcome.Failed && result.FailureCode is { } code)
         {
-            await RecordStatusEmailAttentionAsync(runId, stage, code, ct).ConfigureAwait(false);
+            await RecordStatusEmailFailureAsync(runId, stage, code, ct).ConfigureAwait(false);
         }
     }
 
+    /// <summary>The state key of a failed status email: <c>status-email-failed:{stage}</c>.</summary>
+    internal static string StatusEmailFailureKey(int stage) => $"status-email-failed:{stage}";
+
     /// <summary>
-    /// Admin-attention text for a status email that was not sent: ONLY <c>sprk_errorcode</c> and <c>sprk_errormessage</c>, conditional on the
-    /// row version read, never the state, claim or status. A held run keeps its own text (a hold is the more urgent). Best effort: a failed
-    /// write is logged, never thrown (the stage write stands). Ids and codes only (ADR-015).
+    /// Records a status email that was not sent as an entry of the run's STATE (<see cref="IntakeRunState.StatusEmailFailures"/>): the state
+    /// column alone, conditional on the row version read, never the claim, status or error columns. Unlike <c>sprk_errorcode</c> it survives the
+    /// run's terminal write, and a held run keeps its own error text while still showing this entry; the admin read (task 023) lists it.
+    /// Best effort: a failed write is logged, never thrown (the stage write stands). Codes only (ADR-015).
     /// </summary>
-    private async Task RecordStatusEmailAttentionAsync(Guid runId, int stage, string code, CancellationToken ct)
+    private async Task RecordStatusEmailFailureAsync(Guid runId, int stage, string code, CancellationToken ct)
     {
         try
         {
             for (var attempt = 1; ; attempt++)
             {
                 var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-                if (run is null || run.RowVersion is null || run.State.Held is not null)
+                if (run is null || run.RowVersion is null)
                 {
                     return;
                 }
 
+                var state = run.State;
+                state.StatusEmailFailures ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                state.StatusEmailFailures[StatusEmailFailureKey(stage)] = code;
                 try
                 {
                     await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                        new Dictionary<string, object>
-                        {
-                            [RunErrorCode] = code,
-                            [RunErrorMessage] = $"The status email for the request's stage {stage} was not sent ({code}). The stage change stands; the email is not retried.",
-                        }, ct).ConfigureAwait(false);
+                        new Dictionary<string, object> { [RunState] = Serialize(state) }, ct).ConfigureAwait(false);
                     return;
                 }
                 catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -958,7 +973,7 @@ public class IntakeRunStore
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Intake run {RunId}: the status email's attention text could not be written ({ExceptionType})", runId, ex.GetType().Name);
+            _logger.LogWarning("Intake run {RunId}: the status email's failure entry could not be written ({ExceptionType})", runId, ex.GetType().Name);
         }
     }
 
@@ -1071,7 +1086,7 @@ public class IntakeRunStore
         if (written == IntakeApprovalWriteResult.Written)
         {
             // Task 020: the review's key separates this entry into In review from the run's first (Receive). After the transaction, never in it.
-            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, reviewKey, ct).ConfigureAwait(false);
+            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, reviewKey, stageUnchanged: false, ct).ConfigureAwait(false);
         }
 
         return written;
@@ -1134,7 +1149,7 @@ public class IntakeRunStore
         if (written == IntakeApprovalWriteResult.Written)
         {
             // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
-            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, ct).ConfigureAwait(false);
+            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
         }
 
         return written;

@@ -292,6 +292,12 @@ internal sealed class InMemoryDataverse
     public Func<Task>? RunReadGate { get; set; }
 
     /// <summary>
+    /// The columns a table really has, by table (task 020 review F1-1): a read of any other column of a listed table faults the way
+    /// Dataverse does (a column that does not exist), so a read of a missing column cannot pass in a test. An unlisted table is not checked.
+    /// </summary>
+    public Dictionary<string, IReadOnlySet<string>> ColumnAllowList { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Runs inside every run-row update, before it is applied, with the state the write would store and its fields. A returned
     /// exception is thrown instead of applying the write (a transient Dataverse fault). Lets a test watch, or refuse, one
     /// delivery's claim heartbeats (a heartbeat writes the state column alone).
@@ -303,8 +309,14 @@ internal sealed class InMemoryDataverse
     public InMemoryDataverse()
     {
         Mock.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string table, Guid id, string[] _, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
             {
+                if (ColumnAllowList.TryGetValue(table, out var known) && columns.FirstOrDefault(c => !known.Contains(c)) is { } missing)
+                {
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147217149 }, $"Entity '{table}' does not contain attribute with Name = '{missing}'");
+                }
+
                 Entity copy;
                 lock (_gate)
                 {

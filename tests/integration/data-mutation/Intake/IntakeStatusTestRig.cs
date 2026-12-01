@@ -27,7 +27,16 @@ internal sealed class IntakeStatusTestRig
     public const string Mailbox = "legal@example.test";
     public const string RequesterAddress = "requester@example.test";
     public static readonly Guid ContactId = Guid.Parse("02000000-0000-4000-8000-0000000000c1");
-    public static readonly Guid CreatorUserId = Guid.Parse("02000000-0000-4000-8000-0000000000a1");
+
+    /// <summary>
+    /// The columns of <c>sprk_servicerequest</c> the intake code reads (F1-1). <c>sprk_requestedby</c> and <c>sprk_servicerequestnumber</c> are in
+    /// SpaarkeMaster Entity.xml; the intake columns are in docs/data-model/sprk_servicerequest.md and scripts/Add-ServiceRequestIntakeColumns.ps1.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> RequestColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_intakestage", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
+        "sprk_requestedby", "sprk_servicerequestnumber", "sprk_assignedtointernal", "ownerid", "versionnumber", "sprk_name",
+    };
 
     public RecordingMailChannel Channel { get; } = new();
     public AtomicMarkerStore Markers { get; } = new();
@@ -58,7 +67,12 @@ internal sealed class IntakeStatusTestRig
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             NullLogger<CommunicationService>.Instance);
 
-        Notifier = new IntakeStatusNotifier(dataverse.Object, communications, Markers, options, NullLogger<IntakeStatusNotifier>.Instance);
+        Notifier = new IntakeStatusNotifier(dataverse.Object, communications, senderValidator, Markers, options, NullLogger<IntakeStatusNotifier>.Instance);
+
+        // F1-1 (task 020 review): the in-memory table answers a read of a column the real table lacks with the fault Dataverse gives, so a
+        // read of a column that does not exist can never pass here. The list is the columns of sprk_servicerequest this code reads, each
+        // checked against SpaarkeMaster Entity.xml / docs/data-model/sprk_servicerequest.md (there is NO sprk_createdbyperson on it).
+        dataverse.ColumnAllowList[IntakeRunStore.RequestEntity] = RequestColumns;
     }
 
     /// <summary>Turns the status emails on (the kill switch, ADR-032) and gives the Console a link template.</summary>
@@ -95,6 +109,9 @@ internal sealed class IntakeStatusTestRig
 
         public Func<Exception?>? Fault { get; set; }
 
+        /// <summary>When set, the send reports no provider message id (the Sent Items read-back found nothing).</summary>
+        public bool WithoutMessageIds { get; set; }
+
         public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default)
         {
             if (Fault?.Invoke() is { } fault)
@@ -106,7 +123,7 @@ internal sealed class IntakeStatusTestRig
             {
                 Sent.Add(request);
                 // The message id the Sent Items read-back would return; the send stamps it on the communication row (thread continuity).
-                return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = $"<status-{++_providerIds}@example.test>" });
+                return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = WithoutMessageIds ? null : $"<status-{++_providerIds}@example.test>" });
             }
         }
     }
