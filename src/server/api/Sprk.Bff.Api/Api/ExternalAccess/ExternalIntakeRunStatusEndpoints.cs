@@ -10,7 +10,10 @@
 // with the invoice rule for an invoice-linked request. App-only reads; no OBO on this plane (unified-access-control-r2 task 036 C).
 // Another contact, no contact, an unknown id, a refusal that could not be decided and any read fault are all the same 404
 // INTAKE_REQUEST_NOT_FOUND with no data. The handler is the internal route's (IntakeRunStatusEndpoints.ReadAsync): the same closed DTO,
-// 503 INTAKE_STATUS_UNAVAILABLE for a read fault after authorization.
+// 503 INTAKE_STATUS_UNAVAILABLE for a read fault after authorization. Output document ids are only those the requester's own
+// GET /servicerequests/{id}/documents would list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync; uac-r2 ruling item 3).
+//
+// Workforce ceiling (uac-r2 ruling (a)): ReadServiceRequestRuns, Read on sprk_servicerequest and on sprk_processingjob, this route only.
 //
 // Component Justification (CLAUDE.md §11): (1) Existing — the message routes' requester scope and the internal status route. (2) Extension
 // — the scope is called, not copied, and the handler is shared; this file adds the route and its filter only. (3) Cost of doing nothing —
@@ -34,7 +37,7 @@ public static class ExternalIntakeRunStatusEndpoints
     {
         externalGroup.MapGet("/servicerequests/{id:guid}/runs", GetRunsAsync)
             .WithName("GetExternalServiceRequestRuns")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequests)
+            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestRuns)
             .AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>()
             .RequireRateLimiting("dataverse-query")
             .WithSummary("The intake runs of the caller's own service request, with their stages and statuses")
@@ -56,9 +59,34 @@ public static class ExternalIntakeRunStatusEndpoints
         Guid id,
         HttpContext httpContext,
         IntakeRunStatusService service,
+        ExternalDataService data,
+        ExternalModuleRegistry modules,
+        [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<IntakeRunStatusService> logger,
-        CancellationToken ct) =>
-        IntakeRunStatusEndpoints.ReadAsync(id, httpContext, service, logger, ct);
+        CancellationToken ct)
+    {
+        // The route's filter admitted this principal; without one, the one 404.
+        if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal principal)
+        {
+            return Task.FromResult(IntakeRunStatusEndpoints.NotFound(httpContext));
+        }
+
+        return IntakeRunStatusEndpoints.ReadAsync(id, httpContext, service, logger, ct,
+            (requestId, _, token) => ListedOutputsAsync(requestId, principal, data, modules, hideInvoices, token));
+    }
+
+    /// <summary>
+    /// uac-r2 ruling item 3: the output ids a requester may see are the ids their own <c>GET /servicerequests/{id}/documents</c> would list
+    /// (<see cref="ExternalProjectDataEndpoints.ListedDocumentIdsAsync"/>: that route's parent check, query and invoice rule). A check that
+    /// could not be made throws, so the route answers 503 rather than a partial list.
+    /// </summary>
+    private static async Task<IReadOnlySet<Guid>> ListedOutputsAsync(
+        Guid requestId, CallerPrincipal principal, ExternalDataService data, ExternalModuleRegistry modules,
+        ExternalInvoiceHiding? hideInvoices, CancellationToken ct) =>
+        await ExternalProjectDataEndpoints.ListedDocumentIdsAsync(
+                ExternalDataService.DocumentParentKind.ServiceRequest, requestId, principal, data, modules, hideInvoices, data.Logger, ct)
+            .ConfigureAwait(false)
+        ?? throw new ExternalDataService.DataverseUnavailableException("The request's documents could not be checked.");
 
     /// <summary>
     /// Whether <paramref name="principal"/> is the requester of service request <paramref name="id"/>: Read from the servicerequests

@@ -145,10 +145,19 @@ public sealed class IntakeRunStatusEndpointsContractTests
         query.ColumnSet.Columns.Should().NotContain([IntakeRunStore.RunErrorCode, IntakeRunStore.RunErrorMessage]);
     }
 
+    /// <summary>Seeds the output document's row: active (statecode 0) and filed on <paramref name="requestId"/>.</summary>
+    private static void SeedOutputDocument(IntakeApprovalTestBed bed, Guid requestId, int stateCode = 0) =>
+        bed.Run.Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, IntakeRunTestBed.OutputDocumentId)
+        {
+            ["statecode"] = new OptionSetValue(stateCode),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, requestId),
+        });
+
     [Fact]
     public async Task GetRuns_OnceApproved_AndOnceReturned_GivesTheOutputIds()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        SeedOutputDocument(bed, IntakeRunTestBed.RequestId);
 
         bed.Run.Approve(bed.RunId); // approved, its continuation not run yet
         var (_, approvedBody, _) = await GetAsync(bed, Alice);
@@ -164,6 +173,70 @@ public sealed class IntakeRunStatusEndpointsContractTests
         returned["completedOn"].Should().NotBeNull();
         StageStatus(returned, IntakeRunStage.Return).Should().Be(IntakeStageStatuses.Completed);
         OutputIds(returned).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+    }
+
+    // uac-r2 ruling item 3 (internal): an output id is shown only when its document is active and filed on THIS request; the approved
+    // test above (the document filed on the request) is the must-not-fire control.
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("another-request")]
+    [InlineData("inactive")]
+    public async Task GetRuns_OnceApproved_AnOutputNotFiledOnThisRequest_IsDropped(string kind)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        switch (kind)
+        {
+            case "another-request":
+                SeedOutputDocument(bed, Guid.Parse("02400000-0000-4000-8000-0000000000a9"));
+                break;
+            case "inactive":
+                SeedOutputDocument(bed, IntakeRunTestBed.RequestId, stateCode: 1);
+                break;
+        }
+
+        bed.Run.Approve(bed.RunId);
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        StageStatus(OnlyRun(body!), IntakeRunStage.Approve).Should().Be(IntakeStageStatuses.Completed, "the run IS approved");
+        OutputIds(OnlyRun(body!)).Should().BeEmpty();
+        text.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+    }
+
+    // uac-r2 ruling item 4: the run query names its columns explicitly, and only the status columns.
+    private static readonly string[] StatusColumns =
+    [
+        IntakeRunStore.RunRequest, IntakeRunStore.RunJobType, IntakeRunStore.RunStatus, IntakeRunStore.RunCurrentStage, IntakeRunStore.RunState,
+        IntakeRunStore.RunCreatedOn, IntakeRunStore.RunStarted, IntakeRunStore.RunCompleted,
+    ];
+
+    /// <summary>What is wrong with a run query's column list: every column, or any column outside <see cref="StatusColumns"/>.</summary>
+    private static IReadOnlyList<string> ColumnViolations(ColumnSet columns) =>
+        columns.AllColumns
+            ? ["AllColumns"]
+            : columns.Columns.Where(c => !StatusColumns.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
+
+    [Fact]
+    public async Task GetRuns_TheRunQuery_SelectsExactlyTheStatusColumns()
+    {
+        // The check's own controls: it fires on every column and on one admin-attention column, and not on the status list.
+        ColumnViolations(new ColumnSet(true)).Should().NotBeEmpty("must fire: every column");
+        ColumnViolations(new ColumnSet([.. StatusColumns, IntakeRunStore.RunErrorMessage])).Should().Equal(IntakeRunStore.RunErrorMessage);
+        ColumnViolations(new ColumnSet([.. StatusColumns, IntakeRunStore.RunHarnessKey])).Should().Equal(IntakeRunStore.RunHarnessKey);
+        ColumnViolations(new ColumnSet(StatusColumns)).Should().BeEmpty("must not fire: the status columns");
+
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Dataverse.Mock.Invocations.Clear();
+
+        var (status, _, _) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        var query = bed.Run.Dataverse.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0]).Should().ContainSingle().Subject;
+        query.EntityName.Should().Be(IntakeRunStore.RunEntity);
+        ColumnViolations(query.ColumnSet).Should().BeEmpty();
+        query.ColumnSet.Columns.Should().BeEquivalentTo(StatusColumns);
     }
 
     // Beyond the stated contract (one line): a REJECTED run is neither approved nor returned, so its outputs must stay withheld (FR-11).

@@ -669,10 +669,7 @@ public static class ExternalProjectDataEndpoints
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return DenyDocumentParent(parentKind);
 
-        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
-        // is hidden, even when it is also filed under this record (one seam call per page).
-        var documents = await HideInvoiceLinkedAsync(
-            await dataService.GetDocumentsAsync(parentKind, parentId, callerContext, ct), callerContext, hideInvoices, logger, "documents", ct);
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, callerContext, dataService, hideInvoices, logger, ct);
         return Results.Ok(new ExternalDocumentListResponse
         {
             Value = documents.Value,
@@ -684,6 +681,43 @@ public static class ExternalProjectDataEndpoints
             CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
         });
+    }
+
+    /// <summary>
+    /// The documents the list route returns for a parent the caller already holds Read on: the parent's documents
+    /// (<see cref="ExternalDataService.GetDocumentsAsync"/>, with its root rule and narrowing) minus those of an invoice the caller may
+    /// not see.
+    /// </summary>
+    private static async Task<ExternalCollectionResponse<ExternalDocumentDto>> VisibleDocumentsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct) =>
+        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
+        // is hidden, even when it is also filed under this record (one seam call per page).
+        await HideInvoiceLinkedAsync(
+            await dataService.GetDocumentsAsync(parentKind, parentId, caller, ct), caller, hideInvoices, logger, "documents", ct);
+
+    /// <summary>
+    /// The ids of the documents the caller's own <c>GET /{parent}/{id}/documents</c> would list (spaarke-intake-pipeline-r1 task 024, for
+    /// the run-status route's output ids): the list route's Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only,
+    /// as the download route asks it) and its query and invoice rule (<see cref="VisibleDocumentsAsync"/>). No Read is the empty set;
+    /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// </summary>
+    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalModuleRegistry modules, ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct)
+    {
+        var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
+            caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
+        if (upstreamFault is not null)
+            return null;
+        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+            return new HashSet<Guid>();
+
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
+        return documents.Value
+            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
     }
 
     /// <summary>The workforce ceiling the upload route of a document parent kind declares (its <c>RequireWorkforceCeiling</c>).</summary>

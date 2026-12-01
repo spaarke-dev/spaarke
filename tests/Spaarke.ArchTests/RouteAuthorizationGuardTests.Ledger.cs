@@ -683,7 +683,11 @@ public partial class RouteAuthorizationGuardTests
             + "AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>: the servicerequests requester scope of the message routes "
             + "(ExternalMessageEndpoints.GetRecordRightsDecisionAsync: sprk_requestedby = the caller's contact through the service-requests "
             + "module, the invoice rule for a linked request), app-only, no OBO. Another contact, no contact, an unknown id, an undecided "
-            + "refusal and any fault are one 404 with no data; a read fault after authorization is 503."),
+            + "refusal and any fault are one 404 with no data; a read fault after authorization is 503. Workforce ceiling (uac-r2 ruling "
+            + "(a)): RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestRuns), Read on sprk_servicerequest and on "
+            + "sprk_processingjob, this route only; the group's filter refuses a workforce contact whose role lacks either (403) before "
+            + "the requester check. Output document ids are only those the requester's own GET /servicerequests/{id}/documents would "
+            + "list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync)."),
         new GovernedFile("Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs", Scope.GroupGated,
             "POST /api/v1/external/{matters|projects|workassignments}/{id}/invoice-submissions, GET /api/v1/external/invoice-submissions"
             + "/{id} and GET /api/v1/external/invoice-submissions (ebilling-r1 task 044, FR-17 SPA channel, NFR-10) on the COLLABORATION "
@@ -1508,15 +1512,15 @@ public partial class RouteAuthorizationGuardTests
             + "caller issued (one 404, :253); an unmapped request type is denied (:146-151)."),
         new CreditedForm("AddEndpointFilter<IntakeRunStatusAuthorizationFilter>", "Api/Intake/IntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller's rights on the route's sprk_servicerequest, asked AS THE CALLER through "
-            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:122), which asks "
+            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:125), which asks "
             + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:118) and answers None for no "
-            + "token, an empty id and any fault (:113, :124); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:123); "
-            + "a refusal, a missing service or an unparsable id is the one 404 (:119, :125)."),
+            + "token, an empty id and any fault (:113, :124); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:126); "
+            + "a refusal, a missing service or an unparsable id is the one 404 (:122, :128)."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
             + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
-            + "ExternalIntakeRunStatusEndpoints.cs:81), requiring Read in AccessRights (:85); an undecided refusal and any fault deny (:90); "
-            + "a missing principal, an unparsable id or a missing reader is the one 404 (:106-113, :120). App-only, no OBO."),
+            + "ExternalIntakeRunStatusEndpoints.cs:109), requiring Read in AccessRights (:113); an undecided refusal and any fault deny (:118); "
+            + "a missing principal, an unparsable id or a missing reader is the one 404 (:134-141, :148). App-only, no OBO."),
         new CreditedForm("AddExternalInvoiceSubmissionAuthorizationFilter", "Api/ExternalAccess/ExternalInvoiceSubmissionAuthorizationFilter.cs",
             "ebilling-r1 task 044: a submit needs Read and Create on the route's core record from the evaluator's post-veto rights "
             + "(principal.RightsOn, ExternalInvoiceSubmissionAuthorizationFilter.cs:153) and a firm among the caller contact's conferring "

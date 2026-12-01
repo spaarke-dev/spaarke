@@ -61,15 +61,18 @@ public static class IntakeRunStatusEndpoints
 
     /// <summary>
     /// The handler both routes share, reached only after the route's filter allowed the caller: the status, 404 for a request that is gone or
-    /// is not an intake request, 503 for a read fault.
+    /// is not an intake request, 503 for a read fault (the output-id check's included).
     /// </summary>
+    /// <param name="keepOutputs">The route's output-id rule (<see cref="IntakeRunStatusService.GetAsync"/>); null on the internal route,
+    /// which keeps only the documents filed on the request.</param>
     internal static async Task<IResult> ReadAsync(
-        Guid requestId, HttpContext http, IntakeRunStatusService service, ILogger logger, CancellationToken ct)
+        Guid requestId, HttpContext http, IntakeRunStatusService service, ILogger logger, CancellationToken ct,
+        IntakeOutputDocumentFilter? keepOutputs = null)
     {
         IntakeRequestRunStatusDto? status;
         try
         {
-            status = await service.GetAsync(requestId, ct).ConfigureAwait(false);
+            status = await service.GetAsync(requestId, ct, keepOutputs).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

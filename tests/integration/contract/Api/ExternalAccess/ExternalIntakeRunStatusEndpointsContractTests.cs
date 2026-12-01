@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Azure.Core;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -16,10 +18,13 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
+using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Api.Intake;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Xunit;
@@ -42,6 +47,15 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
     private static readonly Guid Requester = Guid.Parse("02400000-0000-4000-8000-00000000c0a1");
 
     private readonly Mock<IDataverseService> _rows = new();
+
+    /// <summary>The request's document list as <c>GET /servicerequests/{id}/documents</c> reads it (its requester, links and rows).</summary>
+    private readonly RunStatusDocumentData _data = new() { Requester = Requester };
+
+    /// <summary>The Workforce role the group's ceiling filter reads; by default every privilege the external routes need.</summary>
+    private readonly WorkforceCeilingDouble _ceiling = new();
+
+    /// <summary>The invoice (a') predicate, when a test needs one; none is registered otherwise.</summary>
+    private ExternalInvoiceHiding? _hideInvoices;
 
     public ExternalIntakeRunStatusEndpointsContractTests()
     {
@@ -99,7 +113,13 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
             opt.AddPolicy("dataverse-query", _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("dataverse-query-test")));
         builder.Services.AddSingleton(ProductionRegistry(partnerSwitch));
         builder.Services.AddSingleton(new RecordService(_rows.Object, NullLogger<RecordService>.Instance));
-        builder.Services.AddSingleton<ExternalDataService>(new InMemoryServiceRequestData());
+        builder.Services.AddSingleton<ExternalDataService>(_data);
+        builder.Services.AddSingleton<IDataversePrivilegeChecker>(_ceiling);
+        if (_hideInvoices is not null)
+        {
+            builder.Services.AddSingleton(_hideInvoices);
+        }
+
         builder.Services.AddSingleton(new IntakeRunStatusService(bed.Run.Store, bed.Probe.Object, bed.Run.Logs.CreateLogger<IntakeRunStatusService>()));
         builder.WebHost.UseTestServer();
 
@@ -120,6 +140,7 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
 
             return await next(context);
         });
+        externalGroup.AddWorkforceCeilingFilter(); // the REAL group's ceiling filter, after the principal, as ExternalAccessEndpoints adds it
         externalGroup.MapExternalIntakeRunStatusEndpoints();
         await app.StartAsync();
 
@@ -164,7 +185,136 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
 
         // The external plane never asks the caller-token (OBO) question.
         bed.Probe.Invocations.Should().BeEmpty();
+        _data.DocumentListCalls.Should().Be(0, "no run has released outputs, so the document list is not asked");
     }
+
+    // uac-r2 ruling item 3: the output ids are only those the requester's own GET /servicerequests/{id}/documents would list.
+    [Fact]
+    public async Task GetRuns_OnceApproved_GivesOnlyTheOutputIds_TheRequestersDocumentListWouldReturn()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Approve(bed.RunId);
+
+        // Must-not-fire: the output document is in the requester's list.
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId), Document(IntakeRunTestBed.DocumentId)];
+        var (listedStatus, listedBody, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        // Must-fire: the list does not return it (not filed on the request, withheld by the list's rules, or hidden by its invoice).
+        _data.Documents = [Document(IntakeRunTestBed.DocumentId)];
+        var (unlistedStatus, unlistedBody, unlistedText) = await GetAsync(bed, WorkforceContact(Requester));
+
+        // Must-fire: the list returns it, but it belongs to an invoice the caller may not see (the list's invoice rule).
+        var hiddenInvoice = Guid.Parse("02400000-0000-4000-8000-0000000000c9");
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId, hiddenInvoice)];
+        _hideInvoices = HidingAllInvoices;
+        var (hiddenStatus, hiddenBody, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        new[] { listedStatus, unlistedStatus, hiddenStatus }.Should().OnlyContain(s => s == HttpStatusCode.OK);
+        OutputIds(listedBody!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        OutputIds(unlistedBody!).Should().BeEmpty();
+        unlistedText.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+        OutputIds(hiddenBody!).Should().BeEmpty();
+        _data.DocumentListCalls.Should().Be(3);
+        _data.ListedParents.Should().OnlyContain(p =>
+            p.Kind == ExternalDataService.DocumentParentKind.ServiceRequest && p.Id == IntakeRunTestBed.RequestId);
+    }
+
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListCheckCannotBeMade_Is503_WithNoPartialAnswer()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Approve(bed.RunId);
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+        _data.RequesterReadFault = new ExternalDataService.DataverseUnavailableException("SECRET-REQUESTER-READ");
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.StatusUnavailableCode);
+        text.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString()).And.NotContain("SECRET-REQUESTER-READ");
+    }
+
+    // uac-r2 check 1: a request the requester scope VETOES (linked to an invoice the caller may not see) is the same 404 as an unknown id.
+    [Fact]
+    public async Task GetRuns_ARequestVetoedByItsInvoice_IsTheSame404_AsAnUnknownId_WithNoRunRead()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var (unknownStatus, unknownBody, _) = await GetAsync(bed, WorkforceContact(Requester), id: Guid.Parse("02400000-0000-4000-8000-0000000000ee"));
+
+        var linkColumn = InvoiceLinks.LinkColumnsOf(IntakeRunStore.RequestEntity).Should().NotBeEmpty().And.Subject.First();
+        var invoice = Guid.Parse("02400000-0000-4000-8000-0000000000c8");
+        _rows.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string entity, Guid id, string[] _, CancellationToken _) =>
+                entity == IntakeRunStore.RequestEntity && id == IntakeRunTestBed.RequestId
+                    ? Task.FromResult(new Entity(entity, id)
+                    {
+                        ["sprk_requestedby"] = new EntityReference("contact", Requester),
+                        [linkColumn] = new EntityReference("sprk_invoice", invoice),
+                    })
+                    : throw new InvalidOperationException("Record Does Not Exist"));
+        _hideInvoices = HidingAllInvoices;
+        bed.Run.Dataverse.Mock.Invocations.Clear();
+
+        var (vetoedStatus, vetoedBody, vetoedText) = await GetAsync(bed, WorkforceContact(Requester));
+
+        // Must-not-fire control: the same request with its invoice visible is the requester's 200.
+        _hideInvoices = ShowingAllInvoices;
+        var (visibleStatus, _, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        unknownStatus.Should().Be(HttpStatusCode.NotFound);
+        vetoedStatus.Should().Be(HttpStatusCode.NotFound);
+        WithoutCorrelation(vetoedBody!).Should().Be(WithoutCorrelation(unknownBody!));
+        vetoedText.Should().NotContain(bed.RunId.ToString());
+        visibleStatus.Should().Be(HttpStatusCode.OK);
+    }
+
+    // uac-r2 ruling (a), item 6: the route's workforce ceiling is ReadServiceRequestRuns, decided before the requester check.
+    [Fact]
+    public async Task GetRuns_AWorkforceContact_WhoseRoleHoldsBothPrivileges_Is200()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        _ceiling.Ceiling = WorkforceRoleCeiling.Available(new Dictionary<string, AccessRights>
+        {
+            [IntakeRunStore.RequestEntity] = AccessRights.Read,
+            [IntakeRunStore.RunEntity] = AccessRights.Read,
+        });
+
+        var (status, _, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        _ceiling.Reads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetRuns_AWorkforceContact_WhoseRoleLacksProcessingJobRead_Is403_PrivilegeMissing_BeforeAnyRead()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        _ceiling.Ceiling = WorkforceRoleCeiling.Available(new Dictionary<string, AccessRights>
+        {
+            [IntakeRunStore.RequestEntity] = AccessRights.Read | AccessRights.Create | AccessRights.AppendTo,
+            [IntakeRunStore.RunEntity] = AccessRights.Create | AccessRights.Write, // everything but Read
+        });
+        bed.Run.Dataverse.Mock.Invocations.Clear();
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body!["reasonCode"]!.GetValue<string>().Should().Be(WorkforceRoleCeilingGate.DenyBaselinePrivilegeMissing);
+        text.Should().NotContain(bed.RunId.ToString());
+        _rows.Invocations.Should().BeEmpty("the ceiling refuses before the requester check reads the request");
+        RunsWereRead(bed).Should().BeFalse();
+    }
+
+    private static Guid[] OutputIds(JsonObject body) =>
+        body["runs"]!.AsArray().Should().ContainSingle().Subject!["outputDocumentIds"]!.AsArray().Select(n => n!.GetValue<Guid>()).ToArray();
+
+    private static ExternalDocumentDto Document(Guid id, params Guid[] invoiceLinks) =>
+        new() { SprkDocumentid = id.ToString(), SprkName = "document", InvoiceLinks = invoiceLinks };
+
+    private static readonly ExternalInvoiceHiding HidingAllInvoices = (_, asked, _) => Task.FromResult(
+        new InvoiceVisibilityResult(asked, asked.ToDictionary(id => id, _ => InvoiceHiddenReason.SourceHidden), faulted: false));
+
+    private static readonly ExternalInvoiceHiding ShowingAllInvoices = (_, asked, _) => Task.FromResult(InvoiceVisibilityResult.NotHidden(asked));
 
     [Fact]
     public async Task GetRuns_AnotherContact_NoContact_AnUnknownId_OrAReadFault_IsOne404_WithNoData()
@@ -227,5 +377,57 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
         body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.StatusUnavailableCode);
         body["correlationId"].Should().NotBeNull();
         text.Should().NotContain("SECRET-QUERY-DETAIL");
+    }
+}
+
+/// <summary>
+/// The service-request document list in memory, as <c>GET /servicerequests/{id}/documents</c> reads it through <see cref="ExternalDataService"/>:
+/// the request's requester (the list's parent check), its invoice links and the rows the list query returns. Counts the list reads.
+/// </summary>
+internal sealed class RunStatusDocumentData : ExternalDataService
+{
+    private int _documentListCalls;
+
+    public RunStatusDocumentData()
+        : base(new HttpClient(), new ConfigurationBuilder().Build(), new NoCredential(), NullLogger<ExternalDataService>.Instance)
+    {
+    }
+
+    /// <summary>The requester contact of the test request; null: no such request.</summary>
+    public Guid? Requester { get; set; }
+
+    /// <summary>When set, the requester read throws it (the list's 503).</summary>
+    public Exception? RequesterReadFault { get; set; }
+
+    /// <summary>The rows the list query returns for the request.</summary>
+    public IReadOnlyList<ExternalDocumentDto> Documents { get; set; } = [];
+
+    public int DocumentListCalls => Volatile.Read(ref _documentListCalls);
+
+    public ConcurrentQueue<(DocumentParentKind Kind, Guid Id)> ListedParents { get; } = new();
+
+    public override Task<Guid?> GetServiceRequestRequesterAsync(Guid serviceRequestId, CancellationToken ct = default) =>
+        RequesterReadFault is { } fault
+            ? Task.FromException<Guid?>(fault)
+            : Task.FromResult(serviceRequestId == IntakeRunTestBed.RequestId ? Requester : null);
+
+    public override Task<Guid[]> GetServiceRequestInvoiceLinksAsync(Guid serviceRequestId, CancellationToken ct = default) =>
+        Task.FromResult(Array.Empty<Guid>());
+
+    public override Task<ExternalCollectionResponse<ExternalDocumentDto>> GetDocumentsAsync(
+        DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _documentListCalls);
+        ListedParents.Enqueue((parentKind, parentId));
+        return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto> { Value = Documents });
+    }
+
+    private sealed class NoCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The in-memory store never acquires a token.");
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The in-memory store never acquires a token.");
     }
 }

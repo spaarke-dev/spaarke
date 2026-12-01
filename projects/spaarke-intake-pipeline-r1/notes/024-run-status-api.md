@@ -69,17 +69,27 @@ FR-16 (with FR-06b, FR-13, NFR-02). There are two GET routes, and both return th
 - **K2.** `IntakeRunStatusService.GetCallerRightsAsync` returns the caller's rights (None for no token, an empty id or a fault). The filter tests Read. `CanCallerReadAsync` stays as a wrapper.
 - **Line endings.** The six files that showed as modified had no content change and were restored.
 
-## Access-control ruling (uac-r2): open
+## Access-control ruling (uac-r2): implemented; role source pending #2393
 
-Ruling (a): a new named workforce ceiling set, `ReadServiceRequestRuns` (Read on `sprk_servicerequest` and Read on `sprk_processingjob`), used only by the internal route. The ruling also asks for:
+Ruling (a): a new named workforce ceiling set, `ReadServiceRequestRuns` (Read on `sprk_servicerequest` and Read on `sprk_processingjob`), used only by the run-status route. The workforce ceiling applies on the external plane, so that route is `GET /api/v1/external/servicerequests/{id}/runs`.
 
-1. The external filter calls the same requester-check method, and an unknown id, a non-requester and a vetoed caller give one answer (a vetoed-case test).
-2. Run rows are chosen on the server by request id and job type only.
-3. Output document ids: on the external route, only documents filed under the request that the caller could list (the request-documents listing's check); on the internal route, at least only documents regarding the request.
-4. A test of the run query's column list, with must-fire and must-not-fire controls.
-5. The ledger row reflects the new set.
-6. Ceiling tests: the role holds both privileges, 200; it lacks the processing-job Read, 403 `baseline_privilege_missing`.
+- **Role source pending #2393.** The workforce role is not yet in the solution source; #2393 sources it and already lists the processing-job Read. Until #2393 lands, any environment whose role lacks that privilege refuses the route with 403 `workforce_baseline_privilege_missing` (fail closed). The role was not edited here and the table was not excused.
 
-**Not implemented: stopped on the ruling's precondition.** The ruling says to check, first, that the workforce role's definition in the solution source carries the processing-job Read. The role has no definition in the solution source: `docs/data-model/package-scope.json` excludes it until UAC task 186 closes, and `scripts/ebilling/Grant-EbillingWorkforceSubmissionPrivileges.ps1` says it has no solution source yet. As instructed, the role was not edited and the table was not excused. Items 3 to 6 wait for the coordinator's decision. Items 1 and 2 already hold in code (the external filter calls `ExternalMessageEndpoints.GetRecordRightsDecisionAsync`; the query's only conditions are the request id and the job type), but the vetoed-case test of item 1 is not written yet.
+How each item is met:
+
+1. **Same requester check.** The external filter calls `ExternalMessageEndpoints.GetRecordRightsDecisionAsync` (not a copy). A new test shows a request vetoed by its invoice gives the same 404 body as an unknown id, with no run read; its control (the invoice visible) is 200.
+2. **Server-side row choice.** The run query's only conditions are the request id and the intake-run job type.
+3. **Output document ids.**
+   - External: only the ids the requester's own `GET /servicerequests/{id}/documents` would list. `ExternalProjectDataEndpoints.ListedDocumentIdsAsync` runs that route's parent check, query and invoice rule; the list route now calls the same `VisibleDocumentsAsync`. A check that cannot be made is 503, never a partial list.
+   - Internal: only documents that exist, are active and are filed on the request (`IntakeRunStore.IsRequestContentAsync`, the check the run applies to its inputs). This is the default of `IntakeRunStatusService.GetAsync`, so the MCP status tool gets it too.
+   - Asked only when a run has released outputs.
+4. **Column list.** A test pins the run query to exactly the eight status columns. Its check fires on every-column and on an added admin column, and not on the status list.
+5. **Ledger.** The `GovernedFile` row of the external route names the set and the output rule.
+6. **Ceiling tests.**
+   - Contract tests: a role holding both privileges is 200; a role without the processing-job Read is 403 `workforce_baseline_privilege_missing`, before the requester check or any run read.
+   - The route-family theory has the route's two rows.
+   - The owner-prerequisite table in the test fixture gains the processing-job Read.
+
+Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed).
 
 rework: none task 024

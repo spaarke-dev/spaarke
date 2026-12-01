@@ -37,6 +37,12 @@ public sealed record IntakeRunStatusDto(
     DateTimeOffset? CompletedOn,
     IReadOnlyList<Guid> OutputDocumentIds);
 
+/// <summary>
+/// Which of a request's released output document ids the caller may see (task 024, uac-r2 ruling item 3): the subset of
+/// <paramref name="documentIds"/> to keep. A fault propagates (the route's 503).
+/// </summary>
+public delegate Task<IReadOnlySet<Guid>> IntakeOutputDocumentFilter(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct);
+
 /// <summary>One stage of a run: its name, its status and, when known, when it reached that status.</summary>
 public sealed record IntakeRunStageStatusDto(string Name, string Status, DateTimeOffset? At);
 
@@ -72,7 +78,9 @@ public static class IntakeStageStatuses
 /// so an Office job never appears, and the admin-attention columns are never selected.</para>
 /// <para><b>Outputs (FR-11, ADR-015).</b> Output document ids are given only for a run that is approved (approved by a person, or its approval
 /// stage completed because the harness needs none) or returned, and never for a rejected run; the set is the one the approval covers
-/// (<see cref="IntakeApprovalService"/>): the documents by role and the output document. No document text or AI output is read.</para>
+/// (<see cref="IntakeApprovalService"/>): the documents by role and the output document, narrowed to the documents the caller can reach
+/// through the request (<see cref="GetAsync"/>'s <c>keepOutputs</c>; by default those filed on the request). No document text or AI output
+/// is read.</para>
 /// </remarks>
 public class IntakeRunStatusService
 {
@@ -129,7 +137,10 @@ public class IntakeRunStatusService
     /// The request's run status, or null when the request is gone or is not an intake request. Call only after the caller was authorized.
     /// A read fault propagates (the route's 503).
     /// </summary>
-    public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, CancellationToken ct)
+    /// <param name="keepOutputs">Which released output document ids the caller may see (the external route: the ids its own document list of
+    /// the request would return). Null: only the documents filed on this request (<see cref="RegardingRequestAsync"/>). Asked only when a
+    /// run has released outputs; an id it does not return is dropped.</param>
+    public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, CancellationToken ct, IntakeOutputDocumentFilter? keepOutputs = null)
     {
         var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
         if (request?.IntakeStage is not { } stage)
@@ -137,8 +148,32 @@ public class IntakeRunStatusService
             return null;
         }
 
-        var runs = await _store.ListRequestRunsAsync(requestId, ct).ConfigureAwait(false);
-        return new IntakeRequestRunStatusDto(requestId, RequestStageName(stage), runs.Select(ToRun).ToList());
+        var runs = (await _store.ListRequestRunsAsync(requestId, ct).ConfigureAwait(false)).Select(ToRun).ToList();
+        var released = runs.SelectMany(r => r.OutputDocumentIds).Distinct().ToList();
+        if (released.Count > 0)
+        {
+            // uac-r2 ruling, item 3: a run's state names its outputs, but only a document the caller could reach through the request is shown.
+            var keep = await (keepOutputs ?? RegardingRequestAsync)(requestId, released, ct).ConfigureAwait(false);
+            runs = runs.Select(r => r with { OutputDocumentIds = r.OutputDocumentIds.Where(keep.Contains).ToList() }).ToList();
+        }
+
+        return new IntakeRequestRunStatusDto(requestId, RequestStageName(stage), runs);
+    }
+
+    /// <summary>The ids among <paramref name="documentIds"/> whose document exists, is active and is filed on the request
+    /// (<see cref="IntakeRunStore.IsRequestContentAsync"/>, the check the run itself applies to its inputs). A read fault propagates.</summary>
+    internal async Task<IReadOnlySet<Guid>> RegardingRequestAsync(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        var keep = new HashSet<Guid>();
+        foreach (var documentId in documentIds)
+        {
+            if (await _store.IsRequestContentAsync(requestId, documentId, ct).ConfigureAwait(false))
+            {
+                keep.Add(documentId);
+            }
+        }
+
+        return keep;
     }
 
     internal static string RequestStageName(int stage) => stage switch
