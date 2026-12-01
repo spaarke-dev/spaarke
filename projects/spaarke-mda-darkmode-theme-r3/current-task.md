@@ -1,12 +1,14 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: no task active; 050 committed (2026-11-30)
+## Status: 045 in progress; all go-approved deploys done (2026-12-01 ~10:17Z)
 
 ## Active
-- None. 050 done (guards + baseline; rule 4 narrowed to embedded wizards; thin-scrollbar cap 33 with burn-down #3455 / DI-005).
-- Waiting on the owner's go: 045 deploy; spikes 003/004 (unblock 040/041, 051, 060-065). 051 also needs the "Enforced by" rows citing the 050 rule ids.
+- 045: every batch is on dev and byte-checked (C, A3, A1, A2, B, then SemanticSearch 1.1.96 + `sprk_documentuploadwizard`). Log and deviations: `notes/rebuild-list.md` "Deploy log". **Next action**: the smoke ui-tests (each deployed surface loads, no console errors), then mark 045 done (TASK-INDEX, POML `completed`, drift check, board Tasks Completed 21).
+- Held in 045, owner to decide (rebuild-list section 10): office-addins, external-spa, UpdateRelatedButton (no `pack.ps1`), `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs.
+- uac-r2 holds its SemanticSearch and upload-wizard deploys until master carries 1.1.96 (our PR); it deploys only the BFF.
+- Waiting on the owner: spikes 003/004 (unblock 040/041, 051, 060-065). 051 also needs the "Enforced by" rows citing the 050 rule ids.
 - intake-pipeline-r1 task 018 modal review sent (decisions.md 2026-11-30): RecordDecisions goes on task 061's inventory; the PR merging second deletes the DecisionItemWizard line from `scripts/quality/theme-guards.baseline.txt`.
-- Hide-until-hover scrollbar PR #3461 (branch `claude/auto-hide-scrollbar`, decisions.md 2026-11-30): the PR merging second deletes the ThreadList `thin-scrollbar` baseline line.
+- #3461 (hide-until-hover scrollbar) is on master and merged here; its ThreadList, PdfHighlightViewer and InvoiceSubmissionWizard baseline lines are already removed (`9689a36915`).
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
 
 ## State
@@ -16,8 +18,8 @@
 - Wave 3: 031 `57dbfe9135`, 030 `0ca86f25fb`, 032 `c46599aa5d`, 021 `d170bb802b`.
 - Serial: 022 `0b7a1fd14a`, 023 `64decb0ef9`, 025 `0cf90990c5`, 042 `a56769d10a` (023: detectors deleted, storage guarded, ribbon storage guarded). ThemeEnforcer retirement filed as DI-004 / #3418 (after 041 + 046). Task 046 must confirm live: comma `flags` separator, `/main.aspx` top path.
 - 042 also rebuilds `sprk_communicationspage`, `sprk_invoicespage`, `sprk_kpiassessmentspage` at deploy (shared `DataGridPageShell`). Task 046 must diff the live sitemap against `notes/custom-page-list.md`.
-- 014 (email bodies readable in dark mode) `ac8bfe212d`: 045 also rebuilds EmailPage, CommunicationReconciliation, SpaarkeAi, LegalWorkspace, sprk_communicationconversationpage and the CommunicationTimeline, CommunicationTimelineRegarding and CommunicationConversationPanel PCFs (list in `notes/task-014-notes.md`). Board Task Count field still says 33: run /devops-project-sync.
-- Nothing deployed. Deploy lists for task 045 are in each `notes/task-0NN-notes.md` (PCF versions, web resources, code pages).
+- 014 (email bodies readable in dark mode) `ac8bfe212d`: 045 also rebuilds EmailPage, CommunicationReconciliation, SpaarkeAi, LegalWorkspace, sprk_communicationconversationpage and the CommunicationTimeline, CommunicationTimelineRegarding and CommunicationConversationPanel PCFs (list in `notes/task-014-notes.md`). Board Task Count field still says 33: fix to 34.
+- Dev carries the 045 deploys; batches C, A1, A2, A3, B were built from merge `276df22730`, the last two items from `9689a36915`.
 - 020 and 024 must merge in the same PR (ADR-006 revision 2.2 carries the theme-menu allowance).
 - 020 changed one ebilling-r1 test (Worklist invoice review: dark URL flag with nothing stored now expects light). Tell ebilling-r1 in the PR.
 - 021 fixed the preference table name everywhere (real table `sprk_userpreferences`, set `sprk_userpreferenceses`); #684 commented, the PR closes it. Decision: `decisions.md#pref-table`.
