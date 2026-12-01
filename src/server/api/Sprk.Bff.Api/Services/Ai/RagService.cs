@@ -823,33 +823,51 @@ public partial class RagService : IRagService
 
         var searchClient = await _deploymentService.GetSearchClientAsync(tenantId, cancellationToken);
 
-        // First, find all chunk IDs for this source document
-        var searchOptions = new SearchOptions
-        {
-            Filter = $"documentId eq '{EscapeFilterValue(sourceDocumentId)}' and tenantId eq '{EscapeFilterValue(tenantId)}'",
-            Size = 1000,
-            Select = { "id" }
-        };
-
-        SearchResults<KnowledgeDocument> searchResults;
-        if (_resilientClient != null)
-        {
-            searchResults = await _resilientClient.SearchAsync<KnowledgeDocument>(
-                searchClient, "*", searchOptions, cancellationToken);
-        }
-        else
-        {
-            var response = await searchClient.SearchAsync<KnowledgeDocument>(
-                "*", searchOptions, cancellationToken);
-            searchResults = response.Value;
-        }
-
+        // First, find ALL chunk IDs for this source document. Collect every id before deleting any: paging with Skip
+        // over a set being deleted from would step over rows. A document can hold more than one page of chunks.
+        const int pageSize = 1000;
+        var filter = $"documentId eq '{EscapeFilterValue(sourceDocumentId)}' and tenantId eq '{EscapeFilterValue(tenantId)}'";
         var idsToDelete = new List<string>();
-        await foreach (var result in searchResults.GetResultsAsync().WithCancellation(cancellationToken))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var skip = 0; ; skip += pageSize)
         {
-            if (result.Document?.Id != null)
+            var searchOptions = new SearchOptions
             {
-                idsToDelete.Add(result.Document.Id);
+                Filter = filter,
+                Size = pageSize,
+                Skip = skip,
+                Select = { "id" }
+            };
+
+            SearchResults<KnowledgeDocument> searchResults;
+            if (_resilientClient != null)
+            {
+                searchResults = await _resilientClient.SearchAsync<KnowledgeDocument>(
+                    searchClient, "*", searchOptions, cancellationToken);
+            }
+            else
+            {
+                var response = await searchClient.SearchAsync<KnowledgeDocument>(
+                    "*", searchOptions, cancellationToken);
+                searchResults = response.Value;
+            }
+
+            var returned = 0;
+            var added = 0;
+            await foreach (var result in searchResults.GetResultsAsync().WithCancellation(cancellationToken))
+            {
+                returned++;
+                if (result.Document?.Id != null && seen.Add(result.Document.Id))
+                {
+                    idsToDelete.Add(result.Document.Id);
+                    added++;
+                }
+            }
+
+            // Last page, or a page that added nothing new (the index returned rows already collected): stop.
+            if (returned < pageSize || added == 0)
+            {
+                break;
             }
         }
 
@@ -859,20 +877,26 @@ public partial class RagService : IRagService
             return 0;
         }
 
-        // Delete all found chunks (with optional resilience)
-        IndexDocumentsResult deleteResult;
-        if (_resilientClient != null)
+        // Delete all found chunks (with optional resilience), at most pageSize actions per request —
+        // the index refuses a larger batch.
+        var deletedCount = 0;
+        foreach (var batch in idsToDelete.Chunk(pageSize))
         {
-            deleteResult = await _resilientClient.DeleteDocumentsAsync(
-                searchClient, "id", idsToDelete, cancellationToken);
+            IndexDocumentsResult deleteResult;
+            if (_resilientClient != null)
+            {
+                deleteResult = await _resilientClient.DeleteDocumentsAsync(
+                    searchClient, "id", batch, cancellationToken);
+            }
+            else
+            {
+                var deleteResponse = await searchClient.DeleteDocumentsAsync(
+                    "id", batch, cancellationToken: cancellationToken);
+                deleteResult = deleteResponse.Value;
+            }
+
+            deletedCount += deleteResult.Results.Count(r => r.Succeeded);
         }
-        else
-        {
-            var deleteResponse = await searchClient.DeleteDocumentsAsync(
-                "id", idsToDelete, cancellationToken: cancellationToken);
-            deleteResult = deleteResponse.Value;
-        }
-        var deletedCount = deleteResult.Results.Count(r => r.Succeeded);
 
         _logger.LogInformation("Deleted {DeletedCount}/{TotalCount} chunks for source document {SourceDocumentId}",
             deletedCount, idsToDelete.Count, sourceDocumentId);
