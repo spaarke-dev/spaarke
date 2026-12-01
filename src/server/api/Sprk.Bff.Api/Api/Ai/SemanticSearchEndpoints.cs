@@ -927,6 +927,22 @@ public static class SemanticSearchEndpoints
             return TooManyMatterTypesProblem();
         }
 
+        // A date range filters on a known date field only (createdAt or updatedAt); no field sent means createdAt.
+        if (request.Filters?.DateRange is { Field: not null } dateRange && !DateRangeField.IsValid(dateRange.Field))
+        {
+            return Results.Problem(new ProblemDetails
+            {
+                Title = "Invalid Date Range Field",
+                Detail = $"filters.dateRange.field must be one of: {string.Join(", ", DateRangeField.ValidFields)}.",
+                Status = 400,
+                Extensions =
+                {
+                    ["code"] = SearchErrorCodes.InvalidDateRangeField,
+                    ["validValues"] = DateRangeField.ValidFields
+                }
+            });
+        }
+
         return null; // Validation passed
     }
 
