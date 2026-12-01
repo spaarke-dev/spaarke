@@ -1,3 +1,4 @@
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Services.Intake;
 
@@ -12,7 +13,7 @@ namespace Sprk.Bff.Api.Api.Intake;
 /// <remarks>
 /// <para><b>Authorization (ADR-008, ADR-034).</b> The group requires an authenticated caller (401 without a token). The route's
 /// <see cref="IntakeRunStatusAuthorizationFilter"/> runs before the handler: the caller must hold Read on the <c>sprk_servicerequest</c>,
-/// asked as the caller (<see cref="IntakeRunStatusService.CanCallerReadAsync"/>). No Read, an unknown id and a fault are all the same
+/// asked as the caller (<see cref="IntakeRunStatusService.GetCallerRightsAsync"/>). No Read, an unknown id and a fault are all the same
 /// 404 <c>INTAKE_REQUEST_NOT_FOUND</c>, with no data.</para>
 /// <para><b>Errors (ADR-019).</b> Every non-2xx is a ProblemDetails with <c>errorCode</c> and <c>correlationId</c>. A read fault after
 /// authorization is 503 <c>INTAKE_STATUS_UNAVAILABLE</c>; a request that is gone or is not an intake request is the 404.</para>
@@ -101,8 +102,9 @@ public static class IntakeRunStatusEndpoints
 }
 
 /// <summary>
-/// The internal run-status route's authorization (ADR-008, ADR-034): Read on the request, as the caller, through
-/// <see cref="IntakeRunStatusService.CanCallerReadAsync"/>. Anything else is the route's one 404; the handler is not reached.
+/// The internal run-status route's authorization (ADR-008, ADR-034): the caller's rights on the request, asked as the caller through
+/// <see cref="IntakeRunStatusService.GetCallerRightsAsync"/> (None for no token and any fault), must include Read. Anything else is the
+/// route's one 404; the handler is not reached.
 /// </summary>
 public sealed class IntakeRunStatusAuthorizationFilter : IEndpointFilter
 {
@@ -112,8 +114,13 @@ public sealed class IntakeRunStatusAuthorizationFilter : IEndpointFilter
         var service = http.RequestServices.GetService<IntakeRunStatusService>();
         if (service is null
             || !http.Request.RouteValues.TryGetValue("requestId", out var raw)
-            || !Guid.TryParse(raw?.ToString(), out var requestId)
-            || !await service.CanCallerReadAsync(TokenHelper.ExtractBearerTokenOrNull(http), requestId, http.RequestAborted).ConfigureAwait(false))
+            || !Guid.TryParse(raw?.ToString(), out var requestId))
+        {
+            return IntakeRunStatusEndpoints.NotFound(http);
+        }
+
+        var rights = await service.GetCallerRightsAsync(TokenHelper.ExtractBearerTokenOrNull(http), requestId, http.RequestAborted).ConfigureAwait(false);
+        if (!rights.HasFlag(AccessRights.Read))
         {
             return IntakeRunStatusEndpoints.NotFound(http);
         }

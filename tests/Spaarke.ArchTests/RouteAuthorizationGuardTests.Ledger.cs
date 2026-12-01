@@ -1507,11 +1507,11 @@ public partial class RouteAuthorizationGuardTests
             + "post-veto rights (principal.RightsOn, ContactGrantorAuthorizationFilter.cs:182, :272); a revoke needs a row the "
             + "caller issued (one 404, :253); an unmapped request type is denied (:146-151)."),
         new CreditedForm("AddEndpointFilter<IntakeRunStatusAuthorizationFilter>", "Api/Intake/IntakeRunStatusEndpoints.cs",
-            "spaarke-intake-pipeline-r1 task 024: Read on the route's sprk_servicerequest AS THE CALLER through "
-            + "IntakeRunStatusService.CanCallerReadAsync (IntakeRunStatusEndpoints.cs:116), which asks "
-            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:111) and requires Read (:113); "
-            + "no token, an empty id and any fault deny (:106, :118); a refusal, a missing service or an unparsable id is the one 404 (:118 "
-            + "of the endpoints file)."),
+            "spaarke-intake-pipeline-r1 task 024: the caller's rights on the route's sprk_servicerequest, asked AS THE CALLER through "
+            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:122), which asks "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:118) and answers None for no "
+            + "token, an empty id and any fault (:113, :124); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:123); "
+            + "a refusal, a missing service or an unparsable id is the one 404 (:119, :125)."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
             + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
@@ -2854,8 +2854,6 @@ public partial class RouteAuthorizationGuardTests
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
         "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
-        "IntakeRunStatusService",        // spaarke-intake-pipeline-r1 task 024: CanCallerReadAsync asks CallerRecordAccessProbe (Read on the
-                                         // request, as the caller, IntakeRunStatusService.cs:111-113); no token and every fault deny (:106, :118)
     };
 
     /// <summary>

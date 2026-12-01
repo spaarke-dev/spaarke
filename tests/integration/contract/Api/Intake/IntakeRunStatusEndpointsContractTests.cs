@@ -229,8 +229,14 @@ public sealed class IntakeRunStatusEndpointsContractTests
     [Fact]
     public async Task GetRuns_NoRead_UnknownId_AFault_OrNotAnIntakeRequest_IsOne404_WhoseBodyDiffersOnlyByCorrelationId()
     {
+        // The probe double answers per record (review 1, K4): Dataverse gives the caller no rights on a row that does not exist, so the
+        // FILTER refuses the unknown id and nothing is read; the shared bed's default answers every id, which would let the handler decide.
+        var unknownId = Guid.Parse("02400000-0000-4000-8000-0000000000ee");
         var unknown = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
-        var (unknownStatus, unknownBody, _) = await GetAsync(unknown, Alice, Guid.Parse("02400000-0000-4000-8000-0000000000ee"));
+        unknown.Probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), unknownId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.None);
+        unknown.Run.Dataverse.Mock.Invocations.Clear();
+        var (unknownStatus, unknownBody, _) = await GetAsync(unknown, Alice, unknownId);
 
         var noRead = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         noRead.Rights[Alice.Token] = AccessRights.Write; // Write without Read is no read
@@ -254,9 +260,12 @@ public sealed class IntakeRunStatusEndpointsContractTests
         WithoutCorrelation(notIntakeBody!).Should().Be(WithoutCorrelation(unknownBody));
         noReadText.Should().NotContain(noRead.RunId.ToString());
 
-        // A refused caller never reaches the run read.
-        noRead.Run.Dataverse.Mock.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync));
-        fault.Run.Dataverse.Mock.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync));
+        // A refused caller never reaches the handler: neither the request read nor the run read happens.
+        foreach (var refused in new[] { unknown, noRead, fault })
+        {
+            refused.Run.Dataverse.Mock.Invocations.Should().NotContain(i =>
+                i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync) || i.Method.Name == nameof(IGenericEntityService.RetrieveAsync));
+        }
     }
 
     [Fact]

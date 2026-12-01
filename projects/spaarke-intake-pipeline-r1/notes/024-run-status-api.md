@@ -44,7 +44,7 @@ FR-16 (with FR-06b, FR-13, NFR-02). There are two GET routes, and both return th
 - **ArchTest ledger.**
   - Two `GovernedFile` entries and two `CreditedForm` entries.
   - The census count goes from 159 to 161.
-  - `IntakeRunStatusService` is added to `DecisionServices`. Rule B needs this, because the internal filter's decision path is that service.
+  - No `DecisionServices` entry: the internal filter tests `AccessRights.Read` itself (review 1, K2).
 - **Shared handler.** The external handler calls the internal file's `IntakeRunStatusEndpoints.ReadAsync`, so the 404/503 shape is defined once. `ExternalPlaneNoOboGuardTests` follows route statements only, and the shared handler is app-only: it never calls `CanCallerReadAsync`.
 - **Test bed.** `IntakeRunTestBed.InMemoryDataverse.Matches` now compares an `EntityReference` condition by its id, as Dataverse does. The run-by-request query needs this.
 
@@ -59,6 +59,27 @@ FR-16 (with FR-06b, FR-13, NFR-02). There are two GET routes, and both return th
 
 - **Seeding proof, external.** With the Read check in `ExternalIntakeRunStatusEndpoints.IsRequesterAsync` replaced by `true`, 2 of 5 external contract tests failed: another contact / no contact / unknown id / fault, and the CIAM switch-off case. Restored, 5 pass.
 - **Seeding proof, internal.** With the Read check in `IntakeRunStatusService.CanCallerReadAsync` replaced by `true`, 3 tests failed: the uniform-404 contract test, and the Write-only and None cases of the authorization theory. Restored, all pass.
+- **Seeding proof, internal (after review 1).** With the filter's own Read check disabled, the uniform-404 contract test failed (1 of 14). Restored, all pass.
 - Publish-size measurement: skipped here. The main session measures it at PR time.
+- After review 1: `IntakeRunStatus|OfficeJobStatusIntakeRun` 20 pass, 0 fail; `RouteAuthorizationGuard|AuthenticationSchemeCensus|ExternalPlaneNoObo` 138 pass, 0 fail.
+
+## Review 1 follow-ups
+
+- **K4.** The unknown-id case now gets the probe's answer for that id only. The test also asserts that no run read happens for the unknown id, the no-Read caller or the fault.
+- **K2.** `IntakeRunStatusService.GetCallerRightsAsync` returns the caller's rights (None for no token, an empty id or a fault). The filter tests Read. `CanCallerReadAsync` stays as a wrapper.
+- **Line endings.** The six files that showed as modified had no content change and were restored.
+
+## Access-control ruling (uac-r2): open
+
+Ruling (a): a new named workforce ceiling set, `ReadServiceRequestRuns` (Read on `sprk_servicerequest` and Read on `sprk_processingjob`), used only by the internal route. The ruling also asks for:
+
+1. The external filter calls the same requester-check method, and an unknown id, a non-requester and a vetoed caller give one answer (a vetoed-case test).
+2. Run rows are chosen on the server by request id and job type only.
+3. Output document ids: on the external route, only documents filed under the request that the caller could list (the request-documents listing's check); on the internal route, at least only documents regarding the request.
+4. A test of the run query's column list, with must-fire and must-not-fire controls.
+5. The ledger row reflects the new set.
+6. Ceiling tests: the role holds both privileges, 200; it lacks the processing-job Read, 403 `baseline_privilege_missing`.
+
+**Not implemented: stopped on the ruling's precondition.** The ruling says to check, first, that the workforce role's definition in the solution source carries the processing-job Read. The role has no definition in the solution source: `docs/data-model/package-scope.json` excludes it until UAC task 186 closes, and `scripts/ebilling/Grant-EbillingWorkforceSubmissionPrivileges.ps1` says it has no solution source yet. As instructed, the role was not edited and the table was not excused. Items 3 to 6 wait for the coordinator's decision. Items 1 and 2 already hold in code (the external filter calls `ExternalMessageEndpoints.GetRecordRightsDecisionAsync`; the query's only conditions are the request id and the job type), but the vetoed-case test of item 1 is not written yet.
 
 rework: none task 024

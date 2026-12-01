@@ -94,28 +94,34 @@ public class IntakeRunStatusService
     }
 
     /// <summary>
-    /// Whether an internal caller may read the request's run status: Read on the <c>sprk_servicerequest</c>, asked as the caller through the
-    /// equalised gate question (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>). No token, an empty id, no
-    /// Read and any fault are all false (ADR-034 fail closed).
+    /// Whether an internal caller may read the request's run status: Read in <see cref="GetCallerRightsAsync"/>. No token, an empty id, no
+    /// Read and any fault are all false (ADR-034 fail closed). The MCP status tool (task 044) calls this with its own caller's token.
     /// </summary>
     /// <param name="bearerToken">The caller's own bearer token (the route's <c>Authorization</c> header, or the MCP caller's).</param>
-    public virtual async Task<bool> CanCallerReadAsync(string? bearerToken, Guid requestId, CancellationToken ct)
+    public virtual async Task<bool> CanCallerReadAsync(string? bearerToken, Guid requestId, CancellationToken ct) =>
+        (await GetCallerRightsAsync(bearerToken, requestId, ct).ConfigureAwait(false)).HasFlag(AccessRights.Read);
+
+    /// <summary>
+    /// The caller's rights on the <c>sprk_servicerequest</c>, asked as the caller through the equalised gate question
+    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>). No token, an empty id and any fault are
+    /// <see cref="AccessRights.None"/> (ADR-034 fail closed); only the caller's own cancellation propagates.
+    /// </summary>
+    public virtual async Task<AccessRights> GetCallerRightsAsync(string? bearerToken, Guid requestId, CancellationToken ct)
     {
         if (requestId == Guid.Empty || string.IsNullOrWhiteSpace(bearerToken))
         {
-            return false;
+            return AccessRights.None;
         }
 
         try
         {
-            var rights = await _probe.GetCallerRightsForAuthorizationGateAsync(bearerToken, IntakeApprovalService.RequestEntitySet, requestId, ct)
+            return await _probe.GetCallerRightsForAuthorizationGateAsync(bearerToken, IntakeApprovalService.RequestEntitySet, requestId, ct)
                 .ConfigureAwait(false);
-            return rights.HasFlag(AccessRights.Read);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake run status: the record check of request {RequestId} faulted ({ExceptionType}); denying", requestId, ex.GetType().Name);
-            return false;
+            return AccessRights.None;
         }
     }
 
