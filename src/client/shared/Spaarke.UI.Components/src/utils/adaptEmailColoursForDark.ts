@@ -57,7 +57,8 @@ interface Rgba {
 }
 
 /** CSS named colours understood by the parser (the 16 basic names, orange, the gray/grey variants, `windowtext` as black). */
-const NAMED_COLOURS: Record<string, [number, number, number]> = {
+// Partial: an unknown colour name is a miss, so a lookup can return undefined.
+const NAMED_COLOURS: Partial<Record<string, [number, number, number]>> = {
   black: [0, 0, 0],
   silver: [192, 192, 192],
   gray: [128, 128, 128],
