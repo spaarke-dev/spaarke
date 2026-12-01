@@ -66,6 +66,7 @@ import { createBffTokenProvider } from "./services/codePageTokenProvider";
 import { createCodePageDataverseClient } from "./services/codePageDataverseClient";
 import {
     orchestrateUpload,
+    checkUploadParent,
     defaultEntityConfigResolver,
 } from "./services/uploadOrchestrator";
 import type {
@@ -268,6 +269,45 @@ export function DocumentUploadWizardDialog({
     const effectiveParentEntityId = isStandaloneMode ? (resolvedParent?.parentEntityId ?? "") : parentEntityId;
     const effectiveParentEntityName = isStandaloneMode ? (resolvedParent?.parentEntityName ?? "") : parentEntityName;
     const effectiveIsUnassociated = isStandaloneMode && (resolvedParent === null || resolvedParent?.isUnassociated === true);
+
+    // ── Parent preflight (#3355) ────────────────────────────────────────────
+    // When a parent record is named, resolve its document lookup BEFORE any file is stored; a parent type
+    // `sprk_document` has no lookup to is refused on the Add Files step. Only a definite "unsupported" blocks:
+    // a transient failure to ask does not (the orchestrator re-checks before uploading and reports it then).
+    const [unsupportedParentMessage, setUnsupportedParentMessage] = useState<string | null>(null);
+    const unsupportedParentMessageRef = useRef(unsupportedParentMessage);
+    unsupportedParentMessageRef.current = unsupportedParentMessage;
+    useEffect(() => {
+        setUnsupportedParentMessage(null);
+        if (!effectiveParentEntityType || !effectiveParentEntityId) return;
+        let cancelled = false;
+        void checkUploadParent({
+            bffBaseUrl,
+            bffTokenProvider,
+            entityConfigResolver: defaultEntityConfigResolver,
+            parentContext: {
+                parentEntityName: effectiveParentEntityType,
+                parentRecordId: effectiveParentEntityId,
+                parentDisplayName: effectiveParentEntityName,
+            },
+            onUnauthorized: () => {
+                try {
+                    getAuthProvider().clearCache();
+                } catch {
+                    // Ignore if auth not initialized
+                }
+            },
+        }).then((check) => {
+            if (!cancelled && !check.ok && check.reason === "unsupported") {
+                setUnsupportedParentMessage(check.message);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+        // effectiveParentEntityName is display-only; the check depends on the type and id.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [effectiveParentEntityType, effectiveParentEntityId, bffBaseUrl, bffTokenProvider]);
 
     // ── File state (useReducer) ─────────────────────────────────────────────
     const [fileState, fileDispatch] = useReducer(fileReducer, INITIAL_FILE_STATE);
@@ -554,9 +594,11 @@ export function DocumentUploadWizardDialog({
             steps.push({
                 id: "add-files",
                 label: "Add Files",
-                canAdvance: () => fileStateRef.current.selectedFiles.length > 0,
+                canAdvance: () =>
+                    fileStateRef.current.selectedFiles.length > 0 && unsupportedParentMessageRef.current === null,
                 renderContent: (_handle: IWizardShellHandle) => (
                     <AddFilesStep
+                        parentError={unsupportedParentMessage ?? undefined}
                         files={fileState.selectedFiles}
                         onFilesAdded={handleFilesAdded}
                         onFileRemoved={handleFileRemoved}
@@ -666,6 +708,7 @@ export function DocumentUploadWizardDialog({
             effectiveParentEntityType,
             effectiveParentEntityId,
             effectiveIsUnassociated,
+            unsupportedParentMessage,
             handleFilesAdded,
             handleFileRemoved,
             handleClearErrors,
