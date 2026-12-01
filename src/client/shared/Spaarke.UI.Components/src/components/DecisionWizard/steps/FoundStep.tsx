@@ -38,6 +38,7 @@ import { cleanGuid } from '../../../utils/guid';
 import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import { useDecisionItem } from '../decisionItemContext';
+import { refusedEditLabel } from '../refusedEditLabels';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalL },
@@ -54,6 +55,17 @@ const useStyles = makeStyles({
   formal: { fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 },
   otherList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
   lineLink: { alignSelf: 'flex-start' },
+  // The edits left to make by hand (intake approval item, task 015b): a count, a short list, and the cap note.
+  byHand: {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: tokens.spacingVerticalXS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  byHandList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
   // The claim prerequisite (task 025): a prompt, one button and the answer.
   claim: {
     display: 'flex',
@@ -84,6 +96,8 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
 
 export const FoundStep: React.FC = () => {
   const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, claim } = useDecisionItem();
+  // Task 015b: the edits left to make by hand (an intake approval item); none, nothing shows.
+  const refusedEdits = plan.refusedEdits && plan.refusedEdits.count > 0 ? plan.refusedEdits : null;
   // Items closed in this session (recorded here, or resolved by Also resolve) are no longer open.
   const otherOpen = item.otherOpenItems.filter(o => !closedIds.has(o.signalId));
   const styles = useStyles();
@@ -186,6 +200,35 @@ export const FoundStep: React.FC = () => {
             <MessageBar intent="error" role="status" data-testid="claim-failure">
               <MessageBarBody>{claim.failure}</MessageBarBody>
             </MessageBar>
+          ) : null}
+        </div>
+      ) : null}
+
+      {refusedEdits && !closed ? (
+        <div className={styles.byHand} data-testid="by-hand">
+          <Text weight="semibold" data-testid="by-hand-heading">
+            Changes to make by hand ({refusedEdits.count})
+          </Text>
+          <Caption1 className={styles.meta}>
+            These changes could not be placed in the document, so the copy you approve does not contain them.
+          </Caption1>
+          <ul className={styles.byHandList}>
+            {refusedEdits.edits.map((edit, i) => (
+              <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
+                <Body1>
+                  {edit.topicId ? edit.topicId : 'Topic not named'}
+                  {' - '}
+                  {refusedEditLabel(edit.code)}
+                </Body1>
+                <Caption1 className={styles.meta}> Edit {edit.index}</Caption1>
+              </li>
+            ))}
+          </ul>
+          {refusedEdits.shown < refusedEdits.count ? (
+            <Caption1 className={styles.meta} data-testid="by-hand-capped" role="status">
+              Showing {refusedEdits.shown} of {refusedEdits.count}. The clause table filed with the outputs lists every
+              one.
+            </Caption1>
           ) : null}
         </div>
       ) : null}

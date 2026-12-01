@@ -28,6 +28,18 @@ public sealed class ScriptedWorkItemClaimHandler(string coreTable) : IWorkItemCl
             Claims is null ? null : Claims.Where(kv => coreIds.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value));
     }
 
+    /// <summary>Task 015b: what <see cref="ReadRefusedEditsAsync"/> answers (default: nothing to show).</summary>
+    public WorkItemRefusedEditsRead RefusedEdits { get; set; } = WorkItemRefusedEditsRead.None;
+
+    /// <summary>Each refused-edits read's core id, in order.</summary>
+    public List<Guid> RefusedAsked { get; } = new();
+
+    public Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct)
+    {
+        RefusedAsked.Add(coreId);
+        return Task.FromResult(RefusedEdits);
+    }
+
     public Task<WorkItemClaimResult> ClaimAsync(HttpContext http, Guid coreId, CancellationToken ct) =>
         throw new InvalidOperationException("A reader of the claim fact never claims.");
 }

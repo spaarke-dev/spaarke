@@ -117,6 +117,8 @@ public static class DecisionPlanEndpoints
 /// <param name="Prerequisites">spaarke-intake-pipeline-r1 task 025: what the caller must do before the plan's actions can be taken
 /// (today only a claim, <see cref="DecisionPlanPrerequisite.ClaimKind"/>), from the same server fact as the worklist row's <c>claim</c>.
 /// Null, and not serialized, when there is none, so every other plan serializes exactly as before.</param>
+/// <param name="RefusedEdits">spaarke-intake-pipeline-r1 task 015b (FR-09f): the edits left for the attorney to make by hand on an intake
+/// approval item (count, how many are listed, then index, reason code and topic id of each). Null, and not serialized, when there are none.</param>
 public sealed record DecisionPlanResponse(
     Guid SignalId,
     string Lane,
@@ -127,7 +129,9 @@ public sealed record DecisionPlanResponse(
     RuleDescription? RuleDescription,
     UnfinishedDecision? Unfinished = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<DecisionPlanPrerequisite>? Prerequisites = null)
+    IReadOnlyList<DecisionPlanPrerequisite>? Prerequisites = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DecisionPlanRefusedEdits? RefusedEdits = null)
 {
     /// <param name="inquiryRecipient">Task 160 (D-179): the To pre-fill of <c>send-budget-inquiry</c> only; null leaves To empty.</param>
     /// <param name="parameterFacts">Task 167 (D-193): the resolved option lists and starting values of the parameters that name a source; null adds none.</param>
@@ -136,7 +140,7 @@ public sealed record DecisionPlanResponse(
     internal static DecisionPlanResponse From(
         Guid signalId, DecisionLane lane, Guid policyVersionId, ResolvedDecisionPlan plan, RuleDescription? ruleDescription = null,
         OutsideFirmContact? inquiryRecipient = null, DecisionParameterFacts? parameterFacts = null, UnfinishedDecision? unfinished = null,
-        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null) =>
+        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null, DecisionPlanRefusedEdits? refusedEdits = null) =>
         new(signalId,
             lane.ToString(),
             policyVersionId,
@@ -149,7 +153,8 @@ public sealed record DecisionPlanResponse(
             plan.DismissalReasons.Select(r => new DismissalReasonDto(r.Code, r.Label, r.CountsTowardSuppression, r.RequiresDetail)).ToList(),
             ruleDescription,
             unfinished,
-            prerequisites);
+            prerequisites,
+            refusedEdits);
 }
 
 public sealed record DecisionActionDto(

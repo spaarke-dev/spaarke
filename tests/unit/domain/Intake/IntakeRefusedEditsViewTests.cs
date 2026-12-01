@@ -1,0 +1,96 @@
+using System.Text.Json;
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
+using Sprk.Bff.Api.Services.Signals;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Intake;
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 015b (FR-09f): <see cref="IntakeRefusedEditsView"/> turns the run's stored refused edits into what the
+/// intake approval item shows: index, closed reason code and topic id, an exact count, and nothing else (ADR-015). Pure.
+/// </summary>
+public sealed class IntakeRefusedEditsViewTests
+{
+    private static IntakeRunState StateWith(int count, params IntakeRefusedEdit[] edits) => new()
+    {
+        Outputs = new IntakePersistedOutputs(
+            new Dictionary<string, Guid>(), new Dictionary<string, Guid>(), null, true, ["external"],
+            RefusedEditCount: count, RefusedEdits: edits),
+    };
+
+    [Theory]
+    [InlineData(false)] // no outputs yet
+    [InlineData(true)]  // outputs with no refused edit
+    public void From_ARunWithNothingLeftByHand_ShowsNoSection(bool withOutputs)
+    {
+        var state = withOutputs ? StateWith(0) : new IntakeRunState();
+
+        IntakeRefusedEditsView.From(state).Should().BeNull();
+        IntakeRefusedEditsView.From(null).Should().BeNull();
+    }
+
+    [Fact]
+    public void From_ListsIndexCodeAndTopicOnly_FromBothSources_AndTheCountIsExact()
+    {
+        var state = StateWith(2,
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 19, "not_found", "nda.oral-disclosure"),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 3, "edit_invalid", string.Empty));
+
+        var shown = IntakeRefusedEditsView.From(state)!;
+
+        shown.Count.Should().Be(2);
+        shown.Shown.Should().Be(2);
+        shown.Edits.Should().Equal(new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(3, "edit_invalid"));
+
+        // Only index, code and topic id leave the run: the member names are the closed set (the source is not one of them).
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(shown, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        json.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("count", "shown", "edits");
+        json.RootElement.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId");
+        json.RootElement.GetProperty("edits")[1].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code");
+    }
+
+    [Fact]
+    public void From_TheRunCapsTheStoredList_ButTheCountStaysExact_AndShownSaysSo()
+    {
+        var stored = Enumerable.Range(0, IntakePersistedOutputs.MaxStoredRefusedEdits)
+            .Select(i => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, i, "not_unique", $"nda.topic-{i}"))
+            .ToArray();
+
+        var shown = IntakeRefusedEditsView.From(StateWith(40, stored))!;
+
+        shown.Count.Should().Be(40, "the run's count is exact even though the list is capped");
+        shown.Shown.Should().Be(IntakePersistedOutputs.MaxStoredRefusedEdits);
+        shown.Edits.Should().HaveCount(IntakePersistedOutputs.MaxStoredRefusedEdits);
+    }
+
+    [Fact]
+    public void From_ACountSmallerThanTheList_NeverHidesAListedEdit()
+    {
+        var shown = IntakeRefusedEditsView.From(StateWith(0, new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 1, "not_found", "nda.a")))!;
+
+        shown.Count.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("the clause says the parties agree to keep this secret")]
+    [InlineData("Not_Found")]
+    [InlineData("")]
+    public void From_AStoredCodeOutsideTheClosedShape_IsShownAsUnknown_NeverAsText(string code)
+    {
+        var shown = IntakeRefusedEditsView.From(StateWith(1, new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 0, code, "nda.a")))!;
+
+        shown.Edits.Single().Code.Should().Be(IntakeRefusedEditsView.UnknownCode);
+    }
+
+    [Theory]
+    [InlineData("The company shall not disclose the plan to anyone")]
+    [InlineData("")]
+    public void From_AStoredTopicThatIsNotAnIdentifier_IsDropped(string topic)
+    {
+        var shown = IntakeRefusedEditsView.From(StateWith(1, new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 0, "not_found", topic)))!;
+
+        shown.Edits.Single().TopicId.Should().BeNull();
+    }
+}
