@@ -210,8 +210,8 @@ public sealed class InterStepState
 
     /// <summary>
     /// Whether H2a deployed the stamp's eBilling resources (ARM output <c>ebillingDeployed</c>; intake <c>ebillingEnabled</c>,
-    /// #2232 / #1915). Null on a run whose H2a predates eBilling. H4b writes the eBilling settings and H12a sets up the
-    /// Content Understanding analyzers only when true.
+    /// #2232 / #1915). Null on a run whose H2a predates eBilling. Only when true does H4b set up the Content Understanding
+    /// analyzers and then write the eBilling settings.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, 2026-12-01).</remarks>
     [JsonPropertyName("ebillingDeployed")]
@@ -232,7 +232,7 @@ public sealed class InterStepState
 
     /// <summary>
     /// The stamp's Azure Content Understanding endpoint (H2a output — ARM output <c>contentUnderstandingEndpoint</c>), set
-    /// ONLY when eBilling was deployed. H12a sets the model defaults and creates the analyzers on it; H4b sets it as the
+    /// ONLY when eBilling was deployed. H4b sets the model defaults and creates the analyzers on it, then sets it as the
     /// BFF's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, #1915 / ebilling-r1 DEF-001).</remarks>

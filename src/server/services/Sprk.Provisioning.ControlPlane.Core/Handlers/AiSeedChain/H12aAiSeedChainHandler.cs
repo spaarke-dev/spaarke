@@ -81,19 +81,9 @@
 //   │ (L56 / W2; nothing written)         │ any Dataverse call)       │
 //   │ AI content seed Dataverse failure   │ Resumable (create-if-     │
 //   │                                     │ missing; resume continues)│
-//   │ eBilling: Content Understanding     │ Resumable (nothing written│
-//   │ analyzer differs from its file      │ — operator corrects it)   │
-//   │ eBilling: Content Understanding     │ Resumable (defaults merge;│
-//   │ call failed / endpoint missing      │ create-if-missing)        │
 //   │ Concurrent Cosmos writer conflict   │ Resumable                 │
 //   │ Run row deleted mid-flight          │ Resumable                 │
 //   └─────────────────────────────────────┴───────────────────────────┘
-//
-// CONTENT UNDERSTANDING (eBilling, closes #1915 / ebilling-r1 DEF-001): on a run whose H2a deployed eBilling
-//   (InterStepState.EbillingDeployed), IContentUnderstandingAnalyzerDeployer sets the account's model defaults and
-//   creates the invoice analyzers (create-if-missing; a differing analyzer refuses). It runs first — it touches no
-//   Dataverse row — and is skipped, with a log line, on a stamp without eBilling. H12a is its home because it is the
-//   AI-content seeder that already runs after H2a on every run, upgrade runs included.
 //
 // IDEMPOTENCY (3-level per ADR-004 / design.md §4.1):
 //   Level 1 (Service Bus MessageId dedup): the reconciler computes
@@ -141,7 +131,6 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
     private readonly ISeedManifestReader _manifestReader;
     private readonly ISeedManifestRunner _seedRunner;
     private readonly IAiContentSeeder _aiContentSeeder;
-    private readonly IContentUnderstandingAnalyzerDeployer _contentUnderstanding;
     private readonly ILogger<H12aAiSeedChainHandler> _logger;
 
     /// <inheritdoc/>
@@ -157,21 +146,18 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
         ISeedManifestReader manifestReader,
         ISeedManifestRunner seedRunner,
         IAiContentSeeder aiContentSeeder,
-        IContentUnderstandingAnalyzerDeployer contentUnderstanding,
         ILogger<H12aAiSeedChainHandler> logger)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(manifestReader);
         ArgumentNullException.ThrowIfNull(seedRunner);
         ArgumentNullException.ThrowIfNull(aiContentSeeder);
-        ArgumentNullException.ThrowIfNull(contentUnderstanding);
         ArgumentNullException.ThrowIfNull(logger);
 
         _repository = repository;
         _manifestReader = manifestReader;
         _seedRunner = seedRunner;
         _aiContentSeeder = aiContentSeeder;
-        _contentUnderstanding = contentUnderstanding;
         _logger = logger;
     }
 
@@ -302,55 +288,6 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
             return new HandlerResult.Success(idempotencyKey);
         }
 
-        // (5b) eBilling (#1915): the Content Understanding defaults + analyzers, only when H2a deployed eBilling.
-        string? contentUnderstandingSummary = null;
-        if (run.InterStepState.EbillingDeployed == true)
-        {
-            var cuEndpoint = run.InterStepState.ContentUnderstandingEndpoint;
-            if (string.IsNullOrWhiteSpace(cuEndpoint))
-            {
-                return await FailAsync(run, etag, FailureClass.Resumable, AiSeedChainRejectionCodes.ContentUnderstandingEndpointMissing,
-                    "H2a recorded eBilling as deployed but no Content Understanding endpoint " +
-                    "(interStepState.contentUnderstandingEndpoint). Re-run H2a, then resume.", cancellationToken).ConfigureAwait(false);
-            }
-
-            ContentUnderstandingSetupOutcome cuOutcome;
-            try
-            {
-                var cuAccount = ContentUnderstandingAccount.Name(
-                    envelope.CustomerId, IntakeParameterCatalog.ResolveEnvironmentName(parameters));
-                cuOutcome = await _contentUnderstanding.SetUpAsync(cuEndpoint, cuAccount, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex,
-                    "H12a Content Understanding setup fault: runId={RunId} customerId={CustomerId}",
-                    envelope.RunId, envelope.CustomerId);
-                cuOutcome = new ContentUnderstandingSetupOutcome.Failed(
-                    $"Content Understanding setup error: {ex.GetType().Name}: {ex.Message}");
-            }
-
-            switch (cuOutcome)
-            {
-                case ContentUnderstandingSetupOutcome.Differs differs:
-                    return await FailAsync(run, etag, FailureClass.Resumable,
-                        AiSeedChainRejectionCodes.ContentUnderstandingAnalyzerDiffers, differs.Diagnostic, cancellationToken).ConfigureAwait(false);
-                case ContentUnderstandingSetupOutcome.Refused refusedEndpoint:
-                    return await FailAsync(run, etag, FailureClass.Resumable,
-                        AiSeedChainRejectionCodes.ContentUnderstandingEndpointRefused, refusedEndpoint.Diagnostic, cancellationToken).ConfigureAwait(false);
-                case ContentUnderstandingSetupOutcome.Failed cuFailed:
-                    return await FailAsync(run, etag, FailureClass.Resumable,
-                        AiSeedChainRejectionCodes.ContentUnderstandingSetupFailed, cuFailed.Diagnostic, cancellationToken).ConfigureAwait(false);
-            }
-            contentUnderstandingSummary = ((ContentUnderstandingSetupOutcome.Success)cuOutcome).Summary;
-        }
-        else
-        {
-            _logger.LogInformation(
-                "H12a Content Understanding setup skipped — eBilling not deployed on this stamp: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
-        }
-
         // (6) Invoke the seed runner. Long-running (up to 20 min per manifest
         //     scope) — reconciler owns keeping the ambient Service Bus lock
         //     alive per FR-22 / R20.
@@ -427,9 +364,7 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
             "H12a AI seed chain succeeded: runId={RunId} customerId={CustomerId} durationMs={DurationMs}",
             envelope.RunId, envelope.CustomerId, stopwatch.ElapsedMilliseconds);
 
-        var summary = $"{contentSummary} | manifest: {success.StdoutSummary}";
-        if (contentUnderstandingSummary is not null) summary += $" | {contentUnderstandingSummary}";
-        return await MarkCompleteAsync(run, etag, idempotencyKey, summary, envelope, cancellationToken)
+        return await MarkCompleteAsync(run, etag, idempotencyKey, $"{contentSummary} | manifest: {success.StdoutSummary}", envelope, cancellationToken)
             .ConfigureAwait(false);
     }
 

@@ -34,6 +34,13 @@
 //       The customer workforce tenant list (task 255, INCOMING-141) is
 //       re-validated with CustomerWorkforceTenantsRule in step (2) — the rule
 //       POST /api/runs applied — before anything is written.
+//   (5b) eBilling (InterStepState.EbillingDeployed): set the stamp's Content
+//       Understanding model defaults and create its invoice analyzers
+//       (IContentUnderstandingAnalyzerDeployer, as the L2 identity) BEFORE any
+//       setting is written. This write is what turns Ebilling__Enabled on — and on
+//       an upgrade run it restarts the live BFF — so the analyzers must exist
+//       first; a failed setup fails H4b with nothing written. (It ran in H12a,
+//       after H9 had already made the BFF live with eBilling on.)
 //   (6) Merge the settings into the production site and the staging slot
 //       (IAppServiceSettingsWriter — merge, never replace; no write when a slot
 //       already matches). An ARM refusal = Resumable.
@@ -55,6 +62,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Core.Models;
 using Sprk.Provisioning.ControlPlane.Enqueue;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
 
@@ -103,6 +111,7 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
     private readonly IAppServiceSettingsWriter _settingsWriter;
     private readonly IHealthzProbe _healthzProbe;
     private readonly IContainerLogFetcher _logFetcher;
+    private readonly IContentUnderstandingAnalyzerDeployer _contentUnderstanding;
     private readonly BulkAppSettingsOptions _options;
     private readonly IOptions<ReservedTenantsOptions> _reservedTenants;
     private readonly ILogger<H4bBulkAppSettingsHandler> _logger;
@@ -117,6 +126,7 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         IAppServiceSettingsWriter settingsWriter,
         IHealthzProbe healthzProbe,
         IContainerLogFetcher logFetcher,
+        IContentUnderstandingAnalyzerDeployer contentUnderstanding,
         IOptions<BulkAppSettingsOptions> options,
         IOptions<ReservedTenantsOptions> reservedTenants,
         ILogger<H4bBulkAppSettingsHandler> logger)
@@ -126,6 +136,7 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(settingsWriter);
         ArgumentNullException.ThrowIfNull(healthzProbe);
         ArgumentNullException.ThrowIfNull(logFetcher);
+        ArgumentNullException.ThrowIfNull(contentUnderstanding);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(reservedTenants);
         ArgumentNullException.ThrowIfNull(logger);
@@ -135,6 +146,7 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         _settingsWriter = settingsWriter;
         _healthzProbe = healthzProbe;
         _logFetcher = logFetcher;
+        _contentUnderstanding = contentUnderstanding;
         _options = options.Value;
         _reservedTenants = reservedTenants;   // read per run: validated at Worker start (ValidateOnStart)
         _logger = logger;
@@ -353,6 +365,18 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
                     .ConfigureAwait(false);
             }
             resolvedPerEnv[sourceKey] = value;
+        }
+
+        // (5b) eBilling: the stamp's Content Understanding defaults + invoice analyzers, BEFORE any setting is written.
+        //      This write turns Ebilling__Enabled on (and, on an upgrade run, restarts the live BFF with it), so the
+        //      analyzers the BFF calls must exist first; a failed setup fails H4b with nothing written to the site.
+        if (run.InterStepState.EbillingDeployed == true)
+        {
+            var cuFailure = await SetUpContentUnderstandingAsync(run, etag, envelope, environmentName, cancellationToken).ConfigureAwait(false);
+            if (cuFailure is not null)
+            {
+                return cuFailure;
+            }
         }
 
         // (6) Build the full settings set — exactly what the generated Configure script wrote — and merge it
@@ -648,6 +672,61 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         }
 
         return new HandlerResult.Failure(failureClass, rejectionCode, diagnostic);
+    }
+
+    /// <summary>
+    /// Step (5b): sets the Content Understanding defaults and creates the analyzers (create-if-missing). Returns null on
+    /// success, else the failure H4b returns — before it writes any setting.
+    /// </summary>
+    private async Task<HandlerResult?> SetUpContentUnderstandingAsync(
+        ProvisioningRun run,
+        string etag,
+        HandlerEnvelope envelope,
+        string environmentName,
+        CancellationToken cancellationToken)
+    {
+        var cuEndpoint = run.InterStepState.ContentUnderstandingEndpoint;
+        if (string.IsNullOrWhiteSpace(cuEndpoint))
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, BulkAppSettingsRejectionCodes.ContentUnderstandingEndpointMissing,
+                "H2a recorded eBilling as deployed but no Content Understanding endpoint " +
+                "(interStepState.contentUnderstandingEndpoint). A resume does not re-run a completed H2a: start a new run. " +
+                "No setting was written.", cancellationToken).ConfigureAwait(false);
+        }
+
+        ContentUnderstandingSetupOutcome outcome;
+        try
+        {
+            outcome = await _contentUnderstanding.SetUpAsync(
+                cuEndpoint, ContentUnderstandingAccount.Name(envelope.CustomerId, environmentName), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex,
+                "H4b Content Understanding setup fault: runId={RunId} customerId={CustomerId}",
+                envelope.RunId, envelope.CustomerId);
+            outcome = new ContentUnderstandingSetupOutcome.Failed($"Content Understanding setup error: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        switch (outcome)
+        {
+            case ContentUnderstandingSetupOutcome.Success success:
+                _logger.LogInformation(
+                    "H4b Content Understanding ready before the eBilling settings: runId={RunId} customerId={CustomerId} {Summary}",
+                    envelope.RunId, envelope.CustomerId, success.Summary);
+                return null;
+            case ContentUnderstandingSetupOutcome.Differs differs:
+                return await FailAsync(run, etag, FailureClass.Resumable, BulkAppSettingsRejectionCodes.ContentUnderstandingAnalyzerDiffers,
+                    $"{differs.Diagnostic} No setting was written.", cancellationToken).ConfigureAwait(false);
+            case ContentUnderstandingSetupOutcome.Refused refused:
+                return await FailAsync(run, etag, FailureClass.Resumable, BulkAppSettingsRejectionCodes.ContentUnderstandingEndpointRefused,
+                    $"{refused.Diagnostic} The endpoint is H2a's recorded output and a resume refuses it the same way: cancel this " +
+                    "run and start a new one. No setting was written.", cancellationToken).ConfigureAwait(false);
+            default:
+                var failed = (ContentUnderstandingSetupOutcome.Failed)outcome;
+                return await FailAsync(run, etag, FailureClass.Resumable, BulkAppSettingsRejectionCodes.ContentUnderstandingSetupFailed,
+                    $"{failed.Diagnostic} No setting was written; resume to continue.", cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task<HandlerResult> MarkCompleteAsync(

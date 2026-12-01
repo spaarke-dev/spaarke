@@ -90,7 +90,8 @@ public static class PerEnvSourceCatalog
             r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName)),
         // eBilling (#2232 / #1915): every eBilling source resolves ONLY when H2a deployed eBilling (InterStepState.EbillingDeployed)
         // and is null otherwise; the manifest entries are `required: false`, so a stamp without eBilling writes none of them
-        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false.
+        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. On an eBilling stamp H4b
+        // writes them only after its step (5b) has set up the Content Understanding defaults and analyzers in the same run.
         new("from-h2a-output:ebilling_file_store_blob_endpoint", "ebilling_file_store_blob_endpoint", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.EbillingFileStoreBlobEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
             r => EbillingSettings.WhenDeployed(r, r.InterStepState.EbillingFileStoreBlobEndpoint)),

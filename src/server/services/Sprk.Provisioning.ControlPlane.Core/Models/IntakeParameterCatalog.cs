@@ -65,7 +65,7 @@ public static class IntakeParameterCatalog
 
     /// <summary>
     /// OPTIONAL eBilling opt-in (closes #2232 / #1915): <c>true</c> makes H2a deploy the stamp's eBilling file store and
-    /// Content Understanding account (customer.bicep <c>deployEbilling</c>), H12a set up the analyzers and H4b write the
+    /// Content Understanding account (customer.bicep <c>deployEbilling</c>), H4b set up the analyzers and then write the
     /// eBilling settings. <c>false</c> or absent = no eBilling (the default). Exact lower case; Model 1 only. Rule:
     /// <see cref="Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule"/>, applied at POST /api/runs and by H2a.
     /// </summary>
@@ -231,7 +231,7 @@ public static class IntakeParameterCatalog
         new(ReferenceDataPack, "Starter taxonomy pack H12b seeds into the reference tables (matter, practice-area, project, document, contact and organization types, and the UTBMS billing code sets and codes with the default code set of the matter and practice-area types): legal-standard | none. Absent → 'legal-standard' stored at CreateRun (data-setup plan D4, owner decision B); 'none' for a customer who brings its own taxonomy. Existing rows are never changed. Validated at POST /api/runs; H12b."),
         new("location", "Primary Azure region for customer.bicep (H2a; default westus2)."),
         new("signalrEnabled", "Deploy SignalR (H2a; default false)."),
-        new(EbillingEnabled, "OPTIONAL eBilling opt-in: 'true' | 'false' (exact lower case; absent = false). True deploys the eBilling file-store storage account and the Content Understanding account (H2a, customer.bicep deployEbilling), sets up the Content Understanding analyzers (H12a) and writes the eBilling BFF settings (H4b). Model 1 only: POST /api/runs refuses true for Model 2 (EbillingIntakeRule)."),
+        new(EbillingEnabled, "OPTIONAL eBilling opt-in: 'true' | 'false' (exact lower case; absent = false). True deploys the eBilling file-store storage account and the Content Understanding account (H2a, customer.bicep deployEbilling), sets up the Content Understanding analyzers and then writes the eBilling BFF settings (H4b). Model 1 only: POST /api/runs refuses true for Model 2 (EbillingIntakeRule)."),
         new("requestedIndexes", "Subset of AI Search indexes to create (H2b; default all)."),
         new("speContainerDisplayName", "SPE root container display name (H8)."),
         new("healthCheckPath", "BFF health probe path (H9; default /healthz)."),

@@ -14,7 +14,7 @@
 //     conflict with HTTP 409 RequestConflict).
 //   - Role assignments:
 //       * stamp UAMI -> Cognitive Services Content Understanding Reader (analyze + read only; the BFF's runtime role).
-//       * L2 control-plane identity -> Cognitive Services Content Understanding Contributor (H12a PUTs the analyzers
+//       * L2 control-plane identity -> Cognitive Services Content Understanding Contributor (H4b PUTs the analyzers
 //         and PATCHes the defaults). Model 1 only: customer.bicep receives controlPlaneUamiPrincipalId for Model 1
 //         stamps only; empty skips the grant (Model 2 is refused at intake while eBilling has no Model 2 path).
 //

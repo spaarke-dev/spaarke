@@ -130,7 +130,7 @@ public sealed class BicepDeployOutputs
     /// <summary>
     /// The stamp's Azure Content Understanding endpoint (ARM output <c>contentUnderstandingEndpoint</c>) — blank unless
     /// <see cref="EbillingDeployed"/>. Persisted to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.ContentUnderstandingEndpoint"/>
-    /// for H12a's analyzer setup and H4b's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
+    /// for H4b's analyzer setup (step 5b) and H4b's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
     /// </summary>
     public string ContentUnderstandingEndpoint { get; init; } = string.Empty;
 

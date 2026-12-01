@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // ContentUnderstandingAnalyzerSet.cs
 //
-// The invoice analyzer definitions H12a creates on an eBilling stamp's Content Understanding account: the files under
+// The invoice analyzer definitions H4b creates on an eBilling stamp's Content Understanding account: the files under
 // infrastructure/content-understanding/, linked into this assembly as embedded resources (never copied; the Worker
 // publish has no repository checkout). The set is the one Deploy-Analyzers.ps1 deploys by default — sprk_invoice_v2
 // (GA 2025-11-01) and sprk_invoice_v2p (2026-06-01-preview, the BFF's primary) — not the legacy v1 file.

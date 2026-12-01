@@ -158,7 +158,8 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.StorageBlobEndpoint)),   // T186 follow-up: SessionFileStore__BlobEndpoint
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId)),   // T266: Ontology__Writer__ManagedIdentityClientId
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
-                // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed.
+                // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
+                // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
                 RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
                 RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
                 RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
@@ -285,9 +286,6 @@ public static class HandlerRunInputs
             [
                 Tenant,
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
-                // eBilling (#1915): the Content Understanding defaults + analyzers — skipped when not deployed.
-                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
-                RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
             ],
             [HandlerIds.H12b] =
             [

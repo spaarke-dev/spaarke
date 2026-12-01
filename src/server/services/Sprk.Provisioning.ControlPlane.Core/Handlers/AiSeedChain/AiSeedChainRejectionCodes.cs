@@ -101,29 +101,6 @@ public static class AiSeedChainRejectionCodes
     /// </summary>
     public const string AiContentSeedFailed = "ai-content-seed-failed";
 
-    /// <summary>
-    /// eBilling (#1915): H2a recorded eBilling as deployed but no Content Understanding endpoint. Resumable (re-run H2a).
-    /// </summary>
-    public const string ContentUnderstandingEndpointMissing = "content-understanding-endpoint-missing";
-
-    /// <summary>
-    /// eBilling (#1915): a deployed analyzer differs from its definition file. Nothing was written. Resumable once the
-    /// operator corrects the analyzer on purpose (Deploy-Analyzers.ps1 -Replace) or ships a new analyzer version.
-    /// </summary>
-    public const string ContentUnderstandingAnalyzerDiffers = "content-understanding-analyzer-differs";
-
-    /// <summary>
-    /// eBilling (#1915): a Content Understanding call failed (defaults PATCH, analyzer PUT, operation or verification).
-    /// The defaults are a merge and analyzers are create-if-missing, so a resume continues: Resumable.
-    /// </summary>
-    public const string ContentUnderstandingSetupFailed = "content-understanding-setup-failed";
-
-    /// <summary>
-    /// eBilling: the recorded Content Understanding endpoint is not the stamp's account host (or not https). No token was
-    /// requested. Run inputs are fixed, so a resume refuses the same way: cancel the run and start a new one.
-    /// </summary>
-    public const string ContentUnderstandingEndpointRefused = "content-understanding-endpoint-refused";
-
     /// <summary>Race with a concurrent Cosmos writer — reconciler will observe winning state.</summary>
     public const string ConcurrentWriteConflict = "concurrent-write-conflict";
 

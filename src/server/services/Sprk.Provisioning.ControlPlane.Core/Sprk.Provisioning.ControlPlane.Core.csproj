@@ -386,7 +386,7 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.AiContent.associations.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
 
-    <!-- eBilling (#1915 / ebilling-r1 DEF-001): the invoice analyzers H12a creates on an eBilling stamp's Content
+    <!-- eBilling (#1915 / ebilling-r1 DEF-001): the invoice analyzers H4b creates on an eBilling stamp's Content
          Understanding account (RestApiContentUnderstandingAnalyzerDeployer). Linked from infrastructure/, never copied.
          The set Deploy-Analyzers.ps1 deploys by default: v2 (GA) and v2p (preview, the BFF's primary); not legacy v1. -->
     <EmbeddedResource Include="..\..\..\..\infrastructure\content-understanding\sprk-invoice-v2.json"

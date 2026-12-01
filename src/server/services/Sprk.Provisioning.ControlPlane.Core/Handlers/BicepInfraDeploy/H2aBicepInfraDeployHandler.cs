@@ -718,7 +718,7 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         Check(outputs.OntologyWriterObjectId, nameof(BicepDeployOutputs.OntologyWriterObjectId));
         // ISS-022: required only when SignalR was deployed — H4b's keyless connection string needs the host.
         if (outputs.SignalRDeployed) Check(outputs.SignalRHostName, nameof(BicepDeployOutputs.SignalRHostName));
-        // eBilling: required only when deployed — H12a needs the Content Understanding endpoint, H4b the file store's.
+        // eBilling: required only when deployed — H4b needs the Content Understanding endpoint, H4b the file store's.
         if (outputs.EbillingDeployed)
         {
             Check(outputs.EbillingFileStoreBlobEndpoint, nameof(BicepDeployOutputs.EbillingFileStoreBlobEndpoint));
@@ -837,7 +837,7 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         // ISS-022: set only when SignalR was deployed; null otherwise, so H4b writes no SignalR setting.
         run.InterStepState.SignalRHostName = outputs.SignalRDeployed ? outputs.SignalRHostName : null;
         // eBilling (#2232 / #1915): the flag always; the endpoints only when deployed (null otherwise), so H4b writes no
-        // eBilling setting and H12a skips the Content Understanding setup on a stamp without eBilling.
+        // eBilling setting and H4b skips the Content Understanding setup on a stamp without eBilling.
         run.InterStepState.EbillingDeployed = outputs.EbillingDeployed;
         run.InterStepState.EbillingFileStoreBlobEndpoint = outputs.EbillingDeployed ? outputs.EbillingFileStoreBlobEndpoint : null;
         run.InterStepState.ContentUnderstandingEndpoint = outputs.EbillingDeployed ? outputs.ContentUnderstandingEndpoint : null;

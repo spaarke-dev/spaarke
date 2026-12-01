@@ -561,7 +561,7 @@ module contentSafety 'modules/content-safety.bicep' = {
 // The storage module is passed the same soft-delete retention the file-store module writes on the same blob service.
 //
 // Content Understanding: modules/content-understanding.bicep (AIServices, keyless, gpt-5.2 + text-embedding-3-large).
-// The stamp UAMI gets Content Understanding Reader; the L2 identity (Model 1 only) gets Contributor for H12a, which
+// The stamp UAMI gets Content Understanding Reader; the L2 identity (Model 1 only) gets Contributor for H4b, which
 // sets the model defaults and creates the analyzers over the data plane after this deployment.
 // ============================================================================
 
@@ -1054,7 +1054,7 @@ output contentSafetyName string = contentSafety.outputs.contentSafetyName
 
 // --- eBilling (deployEbilling) — always declared, empty when off. ArmDeploymentRunner.MapOutputs reads them into
 // BicepDeployOutputs -> InterStepState (H4b's Finance__FileStore__BlobEndpoint / ContentUnderstanding__Endpoint and
-// H12a's Content Understanding data-plane step). No key output: both resources are keyless. ---
+// H4b's Content Understanding data-plane step). No key output: both resources are keyless. ---
 output ebillingDeployed bool = deployEbilling
 output ebillingFileStoreBlobEndpoint string = ebillingFileStore.?outputs.blobEndpoint ?? ''
 output contentUnderstandingEndpoint string = contentUnderstanding.?outputs.contentUnderstandingEndpoint ?? ''
