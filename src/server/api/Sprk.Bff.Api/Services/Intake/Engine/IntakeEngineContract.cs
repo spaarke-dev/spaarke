@@ -21,6 +21,27 @@ public static class IntakeEngineOperations
 
     public static bool IsKnown(string? operation) => operation is Segment or Redline;
 
+    /// <summary>
+    /// The engine operation a run step runs (task 015b-3a): the step's own name when it is an operation, or the part before the
+    /// first <c>.</c> of <c>operation.suffix</c> when that part is a known operation (<c>redline.repair</c> runs <c>redline</c>: a
+    /// repair step NAMES its operation, the way a step named <c>redline</c> does). Anything else is no engine operation (null).
+    /// </summary>
+    public static string? OperationOfStep(string? step)
+    {
+        if (string.IsNullOrEmpty(step))
+        {
+            return null;
+        }
+
+        if (IsKnown(step))
+        {
+            return step;
+        }
+
+        var dot = step.IndexOf('.');
+        return dot > 0 && dot < step.Length - 1 && IsKnown(step[..dot]) ? step[..dot] : null;
+    }
+
     /// <summary>The order the NDA harness dispatches them in; a dispatch later in this order is "ahead of" an earlier one.</summary>
     internal static int Order(string operation) => operation == Segment ? 1 : 2;
 
