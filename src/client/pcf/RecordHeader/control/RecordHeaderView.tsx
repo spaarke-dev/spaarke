@@ -96,6 +96,7 @@ import {
   RECORDSUMMARY_FIELD,
   RECORD_SUMMARY_EMPTY_TEXT,
 } from '@spaarke/ui-components/dist/hooks/toolbarLaunchDefaults';
+import { parseRecordSummary } from '@spaarke/ui-components/dist/utils/recordSummary';
 import { CONTROL_VERSION } from './version';
 import { useHeaderFormMetadata } from './useHeaderFormMetadata';
 
@@ -165,7 +166,7 @@ export function toCellSpan(span: number): 1 | 2 | 3 {
  * @param summaryField Effective summary attribute, or `null` when it is absent
  *                     from metadata and MUST NOT be selected.
  */
-export function buildSelectFields(fields: ReadonlyArray<ResolvedHeaderField>, summaryField?: string | null): string[] {
+export function buildSelectFields(fields: readonly ResolvedHeaderField[], summaryField?: string | null): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   const push = (key: string): void => {
@@ -201,7 +202,7 @@ export function buildSelectFields(fields: ReadonlyArray<ResolvedHeaderField>, su
  * never contain it, the existence gate would fail on every entity, and the
  * sparkle would be invisible everywhere with no error to explain why.
  */
-export function buildMetadataAttributeNames(configuredNames: ReadonlyArray<string>): string[] {
+export function buildMetadataAttributeNames(configuredNames: readonly string[]): string[] {
   const names = [...configuredNames];
   if (!names.includes(RECORDSUMMARY_FIELD)) names.push(RECORDSUMMARY_FIELD);
   return names;
@@ -331,11 +332,12 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
 
   // Unconditional hook — only the SPREAD below is conditional, so the hook
   // order is identical on every render whichever branch the gate takes.
+  // The column holds a WorkProductEnvelope JSON string once a summary has been
+  // generated, or legacy plain text. `parseRecordSummary` yields the text to
+  // show (and the generation date) without ever surfacing raw JSON.
   const fetchSummary = React.useCallback(
-    async (): Promise<{ summary: string | null; tldr: string | null }> => ({
-      summary: summaryValue,
-      tldr: null,
-    }),
+    async (): Promise<{ summary: string | null; tldr: string | null; generatedAt: string | null }> =>
+      parseRecordSummary(summaryValue),
     [summaryValue]
   );
 

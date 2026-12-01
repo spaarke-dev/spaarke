@@ -32,6 +32,20 @@ import { Sparkle20Filled, CopyRegular } from '@fluentui/react-icons';
 export interface ISummaryData {
   summary: string | null;
   tldr: string | null;
+  /**
+   * When the summary was generated (ISO-8601). Optional: callers that omit it
+   * render exactly as before. When present and parseable, a small caption
+   * ("Generated <date>") is shown under the text.
+   */
+  generatedAt?: string | null;
+}
+
+/** The caption text for a generated-at timestamp, or `null` when absent or unparseable. */
+function formatGeneratedCaption(generatedAt: string | null | undefined): string | null {
+  if (!generatedAt) return null;
+  const date = new Date(generatedAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return `Generated ${date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
 }
 
 /**
@@ -94,6 +108,9 @@ const useStyles = makeStyles({
     fontWeight: tokens.fontWeightSemibold,
     fontSize: tokens.fontSizeBase400,
   },
+  caption: {
+    color: tokens.colorNeutralForeground3,
+  },
   centered: {
     display: 'flex',
     alignItems: 'center',
@@ -120,6 +137,8 @@ export const AiSummaryPopover: React.FC<IAiSummaryPopoverProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const generatedCaption = formatGeneratedCaption(data?.generatedAt);
 
   const handleCopy = useCallback(() => {
     if (!data) return;
@@ -185,7 +204,7 @@ export const AiSummaryPopover: React.FC<IAiSummaryPopoverProps> = ({
           // `null`/`undefined` — that is deliberate (r2 FR-17).
           <React.Fragment>
             {data.tldr && (
-              <Text weight="semibold" data-testid="sparkle-popover-tldr">
+              <Text weight="semibold" style={{ whiteSpace: 'pre-wrap' }} data-testid="sparkle-popover-tldr">
                 {data.tldr}
               </Text>
             )}
@@ -195,6 +214,11 @@ export const AiSummaryPopover: React.FC<IAiSummaryPopoverProps> = ({
               </Text>
             )}
             {!data.summary && !data.tldr && <Text data-testid="sparkle-popover-empty">{emptyText}</Text>}
+            {(data.summary || data.tldr) && generatedCaption && (
+              <Text size={200} className={styles.caption} data-testid="sparkle-popover-generated">
+                {generatedCaption}
+              </Text>
+            )}
           </React.Fragment>
         )}
       </PopoverSurface>

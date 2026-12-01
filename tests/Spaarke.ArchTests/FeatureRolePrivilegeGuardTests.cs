@@ -75,8 +75,8 @@ public class FeatureRolePrivilegeGuardTests
     private const string Bff = "src/server/api/Sprk.Bff.Api/";
     private const string ChildCreate = Bff + "Api/ChildRecordEndpoints.cs:70-85,279-286; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90";
 
-    /// <summary>The typed event route's regarding check: AppendTo (event.attach_regarding) on the record the body names, which is one
-    /// of the eight regarding types.</summary>
+    /// <summary>The typed event route's regarding check: Read and AppendTo (event.attach_regarding; Read since #3181, because the create
+    /// copies the record's name and number) on the record the body names, which is one of the eight regarding types.</summary>
     private const string EventRegarding = Bff + "Api/Events/EventEndpoints.cs:131,378-405; src/server/shared/Spaarke.Dataverse/Models.cs:1439-1449; "
         + "src/server/shared/Spaarke.Core/Auth/OperationAccessPolicy.cs:255";
 
@@ -84,6 +84,13 @@ public class FeatureRolePrivilegeGuardTests
     [
         "prvAppendTosprk_Project", "prvAppendTosprk_Matter", "prvAppendTosprk_Invoice", "prvAppendTosprk_analysis", "prvAppendToAccount",
         "prvAppendToContact", "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_Budget",
+    ];
+
+    /// <summary>The Read half of the same check (#3181, owner D-3181), on the same eight tables.</summary>
+    private static readonly string[] EventRegardingRead =
+    [
+        "prvReadsprk_Project", "prvReadsprk_Matter", "prvReadsprk_Invoice", "prvReadsprk_analysis", "prvReadAccount",
+        "prvReadContact", "prvReadsprk_WorkAssignment", "prvReadsprk_Budget",
     ];
 
     /// <summary>The playbook Read (RetrievePrincipalAccess on the row, unless public) and the scope Reads (a Record-path Read on each
@@ -275,6 +282,9 @@ public class FeatureRolePrivilegeGuardTests
         // Office add-in path posts it, so both role sets the doc names are held to every type.
         .. For("Event (typed route)", [Core], "Deep", EventRegarding, EventRegardingAppendTo),
         .. For("Event (typed route, Office Add In User)", [Basic, Office], "Deep", EventRegarding, EventRegardingAppendTo),
+        // Read on the regarding record (#3181, owner D-3181): the create copies its name and number, so the check asks Read as well.
+        .. For("Event (typed route, regarding Read)", [Core], "Deep", EventRegarding, EventRegardingRead),
+        .. For("Event (typed route, Office Add In User, regarding Read)", [Basic, Office], "Deep", EventRegarding, EventRegardingRead),
 
         // Office add-in: save (POST /api/office/save) asks AppendTo on the target record; the document is created by the service.
         .. For("Office save", [Core], "Deep", Bff + "Api/Office/OfficeEndpoints.cs:185-194; " + Bff + "Api/Filters/EntityAccessFilter.cs:94,115-155,273-282",
@@ -2248,14 +2258,11 @@ public class FeatureRolePrivilegeGuardTests
 
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
-    /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list. Pending now:
-    /// ASSIGN-3245 (#3245, raised against 1.3.3.0).</summary>
+    /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. None now.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
-            // #3245 (owner 2026-11-26): the person roles' Assign with no product use, raised against 1.3.3.0. The next release's
-            // expectations file carries each entry in its role's absent list.
-            ["ASSIGN-3245"] = new Version(1, 3, 3, 0),
         };
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
@@ -2427,8 +2434,8 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) waits for the release after 1.3.3.0
-        Assert.Equal(new[] { "ASSIGN-3245" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. None pending now.
+        Assert.Equal(Array.Empty<string>(), PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
         var removals = allRemovals.Where(r => !PendingNextReleaseRemovalGaps.ContainsKey(r.Gap)).ToList();
@@ -2483,7 +2490,7 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (ASSIGN-3245 is pending, raised against the newest file)
+        // must-not-fire: the real files and list (no gap is pending; 1.3.4.0 carries ASSIGN-3245)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
         // The controls below replay ISS028's history, so they keep firing while no gap is pending: raised against 1.3.1.0, before
