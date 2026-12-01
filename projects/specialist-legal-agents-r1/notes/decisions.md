@@ -86,3 +86,4 @@
 | 2026-12-01 | uac-r2 LIVE: dev BFF `f4b5cfdc04` at 00:26Z (MCP 200, tools/list 10, DLL = local); rollback `78c2de884c`; gate ~00:56Z. G1-NDA pilot still paused on the owner (P1 no-calls) | `current-task.md` |
 | 2026-12-01 | uac-r2 request: spike re-merged on master `2aa4d01cc4` (#3430, #3431, #3457). New tip `0c87ed55dd`, pushed; patch-id `6a4d371e…` unchanged, 23 files +3156/-1, BFF build 0 errors. Sent to uac-r2 as the next candidate after the `f4b5cfdc04` gate (owner per-SHA go in uac-r2) | `current-task.md` |
 | 2026-12-01 | uac-r2 GATE PASS: dev BFF `f4b5cfdc04` (168 requests; only 5xx a catalog 503; no MCP-ORIGIN refusals). Next candidate `39f197151f` = spike `0c87ed55dd` + probe, waiting on the owner go in uac-r2 | `current-task.md` |
+| 2026-12-01 | uac-r2 BEFORE: dev BFF deploy of `39f197151f` (spike `0c87ed55dd` + probe) starting, owner go in uac-r2; rollback `f4b5cfdc04`. G1-NDA pilot paused, no runs in flight | `current-task.md` |
