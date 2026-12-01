@@ -2592,6 +2592,26 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "spaarke-intake-pipeline-r1 task 004 (FR-02)"
       }
+    },
+    {
+      "caseId": "GU-152",
+      "family": "agreement-edit-replan",
+      "ucId": "UC-D-3",
+      "channel": "event",
+      "utterance": "the intake NDA harness asks for one rewrite of the tracked-change edits that the exact-match pre-check or the redline engine refused (spaarke-intake-pipeline-r1 task 015b, FR-09f)",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementEditReplan constant (added by spaarke-intake-pipeline-r1 task 015b). A Linear AI Consumer, same shape as GU-151 agreement-edit-plan: invoked server-side through IAgreementAi.ReplanRefusedEditsAsync (the agreement-edit-replan Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage (one model call, the exact-match pre-check on every rewrite, no edit text in logs) lives in tests/integration/seam/Intake/AgreementAiEditReplanSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementEditReplanActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "intake-pipeline" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "agreement-edit-replan",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "spaarke-intake-pipeline-r1 task 015b (FR-09f)"
+      }
     }
   ]
 }
