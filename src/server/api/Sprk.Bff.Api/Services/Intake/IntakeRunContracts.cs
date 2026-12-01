@@ -94,12 +94,22 @@ public sealed record IntakeRouteDecision(string? RequestType, string? DocumentTy
 public sealed record IntakeAwaitingStep(string Step, DateTimeOffset Since, bool Dispatched = false);
 
 /// <summary>What the persist hook wrote (stage 7), by id.</summary>
+/// <param name="SourceStandard">Task 015 (NFR-09): the standard name and version the outputs were produced against; null when none.</param>
+/// <param name="RefusedEditCount">Task 015 (FR-09f): how many edits were left for the attorney to make by hand (exact).</param>
+/// <param name="RefusedEdits">Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column is 10 000 characters).</param>
 public sealed record IntakePersistedOutputs(
     IReadOnlyDictionary<string, Guid> DocumentIdsByRole,
     IReadOnlyDictionary<string, Guid> ResultIdsByKind,
     Guid? OutputDocumentId,
     bool ApprovalRequired,
-    IReadOnlyList<string> ReturnDocumentRoles);
+    IReadOnlyList<string> ReturnDocumentRoles,
+    string? SourceStandard = null,
+    int RefusedEditCount = 0,
+    IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
+{
+    /// <summary>The most refused edits stored on the run; <see cref="RefusedEditCount"/> stays exact beyond it.</summary>
+    public const int MaxStoredRefusedEdits = 25;
+}
 
 /// <summary>Why a run stopped for an administrator.</summary>
 public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);

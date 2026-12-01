@@ -435,7 +435,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
                     new Dictionary<string, Guid>(persisted.ResultIdsByKind, StringComparer.OrdinalIgnoreCase),
                     persisted.OutputDocumentId,
                     persisted.ApprovalRequired,
-                    persisted.ReturnPayload.DocumentRoles.ToList());
+                    persisted.ReturnPayload.DocumentRoles.ToList(),
+                    persisted.SourceStandard,
+                    persisted.RefusedEdits.Count,
+                    persisted.RefusedEdits.Take(IntakePersistedOutputs.MaxStoredRefusedEdits).ToList());
                 s.MarkCompleted(IntakeRunStage.Persist);
             }, ct, fields).ConfigureAwait(false);
         }
