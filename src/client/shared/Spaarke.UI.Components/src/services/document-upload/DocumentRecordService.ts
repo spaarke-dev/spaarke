@@ -73,6 +73,72 @@ function warningsOf(created: DataverseRecordRef): { warnings?: string[] } {
   return created.warnings && created.warnings.length > 0 ? { warnings: [...created.warnings] } : {};
 }
 
+/** Thrown by {@link resolveParentBinding} when no entity config exists for the parent type. */
+export class UnsupportedParentError extends Error {
+  readonly parentEntityName: string;
+
+  constructor(parentEntityName: string) {
+    super(`Unsupported entity type: ${parentEntityName}`);
+    this.name = 'UnsupportedParentError';
+    this.parentEntityName = parentEntityName;
+  }
+}
+
+/** The parent lookup a new `sprk_document` row is bound to: `{navigationPropertyName}@odata.bind = /{targetEntitySetName}(id)`. */
+export interface ParentBinding {
+  /** Case-sensitive single-valued navigation property on `sprk_document`. */
+  navigationPropertyName: string;
+  /** Entity set of the parent (the `@odata.bind` target collection). */
+  targetEntitySetName: string;
+}
+
+/**
+ * Resolve how a `sprk_document` row binds to its parent entity type, or throw when it cannot.
+ *
+ * This is the single place that decides whether a parent type is supported: the entity config must exist, and the
+ * navigation property must resolve via NavMap (`/api/navmap/sprk_document/{relationship}/lookup`) or, when NavMap
+ * fails, the config's hardcoded `navigationPropertyName`. `createDocuments` runs it per file; the upload wizard runs
+ * it BEFORE uploading anything, so a parent type `sprk_document` has no lookup to is refused while no file is stored.
+ * A NavMap failure with no hardcoded fallback rethrows the NavMap error (it carries `status`, e.g. 404).
+ */
+export async function resolveParentBinding(
+  navMapClient: NavMapClient,
+  getEntityConfig: EntityConfigResolver,
+  parentEntityName: string,
+  logger: ILogger = consoleLogger
+): Promise<ParentBinding> {
+  const config = getEntityConfig(parentEntityName);
+  if (!config) {
+    throw new UnsupportedParentError(parentEntityName);
+  }
+
+  // Query navigation property metadata dynamically via BFF API.
+  // Falls back to hardcoded config.navigationPropertyName if NavMap is unavailable.
+  logger.info('DocumentRecordService', `Querying navigation metadata for ${parentEntityName}`);
+
+  try {
+    const navMetadata = await navMapClient.getLookupNavigation('sprk_document', config.relationshipSchemaName);
+    logger.info(
+      'DocumentRecordService',
+      `Using navigation property: ${navMetadata.navigationPropertyName} (source: ${navMetadata.source})`
+    );
+    return {
+      navigationPropertyName: navMetadata.navigationPropertyName,
+      targetEntitySetName: navMetadata.targetEntity + 's',
+    };
+  } catch (navError) {
+    if (config.navigationPropertyName) {
+      logger.warn(
+        'DocumentRecordService',
+        `NavMap failed, using hardcoded fallback: ${config.navigationPropertyName}`,
+        navError
+      );
+      return { navigationPropertyName: config.navigationPropertyName, targetEntitySetName: config.entitySetName };
+    }
+    throw navError;
+  }
+}
+
 /**
  * Service for creating Document records in Dataverse.
  */
@@ -229,40 +295,13 @@ export class DocumentRecordService {
         };
       }
 
-      // Get entity configuration
-      const config = this.getEntityConfig(parentContext.parentEntityName);
-      if (!config) {
-        throw new Error(`Unsupported entity type: ${parentContext.parentEntityName}`);
-      }
-
-      // Query navigation property metadata dynamically via BFF API.
-      // Falls back to hardcoded config.navigationPropertyName if NavMap is unavailable.
-      this.logger.info('DocumentRecordService', `Querying navigation metadata for ${parentContext.parentEntityName}`);
-
-      let navigationPropertyName: string;
-      let targetEntitySetName: string;
-
-      try {
-        const navMetadata = await this.navMapClient.getLookupNavigation('sprk_document', config.relationshipSchemaName);
-        navigationPropertyName = navMetadata.navigationPropertyName;
-        targetEntitySetName = navMetadata.targetEntity + 's';
-        this.logger.info(
-          'DocumentRecordService',
-          `Using navigation property: ${navigationPropertyName} (source: ${navMetadata.source})`
-        );
-      } catch (navError) {
-        if (config.navigationPropertyName) {
-          navigationPropertyName = config.navigationPropertyName;
-          targetEntitySetName = config.entitySetName;
-          this.logger.warn(
-            'DocumentRecordService',
-            `NavMap failed, using hardcoded fallback: ${navigationPropertyName}`,
-            navError
-          );
-        } else {
-          throw navError;
-        }
-      }
+      // Resolve the parent lookup binding (the same resolution the upload preflight runs before any upload).
+      const { navigationPropertyName, targetEntitySetName } = await resolveParentBinding(
+        this.navMapClient,
+        this.getEntityConfig,
+        parentContext.parentEntityName,
+        this.logger
+      );
 
       // Build record payload with correct navigation property
       const payload = this.buildRecordPayload(

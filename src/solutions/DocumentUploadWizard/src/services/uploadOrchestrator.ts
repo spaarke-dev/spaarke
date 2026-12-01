@@ -35,6 +35,7 @@ import {
     MultiFileUploadService,
     NavMapClient,
     DocumentRecordService,
+    resolveParentBinding,
     withBffChildCreates,
     consoleLogger,
 } from "@spaarke/ui-components/services/document-upload";
@@ -165,6 +166,77 @@ export function resolveUploadTarget(parentContext: ParentContext): UploadTarget 
     return { kind: "record", entityLogicalName: entity, recordId };
 }
 
+// ---------------------------------------------------------------------------
+// Parent preflight (#3355)
+// ---------------------------------------------------------------------------
+
+/**
+ * Outcome of {@link checkUploadParent}. `unsupported` = the parent's type has no document lookup (the
+ * record can never be created); `unavailable` = the answer could not be obtained (network, auth, server),
+ * so the caller may retry.
+ */
+export type UploadParentCheck =
+    | { ok: true }
+    | { ok: false; reason: "unsupported" | "unavailable"; message: string };
+
+/** The error a failed parent lookup carries when the parent type is one `sprk_document` cannot bind to. */
+function isUnsupportedParentError(error: unknown): boolean {
+    const e = error as { name?: string; status?: number } | null;
+    return e?.name === "UnsupportedParentError" || e?.status === 404;
+}
+
+async function checkParentWith(
+    navMapClient: NavMapClient,
+    config: Pick<UploadOrchestratorConfig, "entityConfigResolver" | "parentContext" | "logger">,
+): Promise<UploadParentCheck> {
+    const target = resolveUploadTarget(config.parentContext);
+    if (target.kind === "no-record") {
+        // Unfiled upload: no lookup is bound, so there is no parent type to refuse.
+        return { ok: true };
+    }
+    try {
+        await resolveParentBinding(navMapClient, config.entityConfigResolver, target.entityLogicalName, config.logger ?? consoleLogger);
+        return { ok: true };
+    } catch (error) {
+        if (isUnsupportedParentError(error)) {
+            return {
+                ok: false,
+                reason: "unsupported",
+                message: `Documents can't be uploaded to a ${target.entityLogicalName} record. No files were uploaded.`,
+            };
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        return {
+            ok: false,
+            reason: "unavailable",
+            message: `Couldn't confirm that documents can be uploaded to this record, so no files were uploaded. ${detail}`,
+        };
+    }
+}
+
+/**
+ * Resolve the parent's document lookup WITHOUT uploading anything (#3355).
+ *
+ * The record-create step needs the parent's lookup navigation (`GET /api/navmap/sprk_document/{relationship}/lookup`).
+ * Before this check ran first, a parent type with no lookup (e.g. `contact`) only failed AFTER the bytes were stored,
+ * leaving a file with no document record. The wizard calls this when the parent is known (to refuse on the Add Files
+ * step) and {@link orchestrateUpload} calls it again before Phase 1, so no caller can store a file it cannot file.
+ */
+export async function checkUploadParent(
+    config: Pick<
+        UploadOrchestratorConfig,
+        "bffBaseUrl" | "bffTokenProvider" | "entityConfigResolver" | "parentContext" | "logger" | "onUnauthorized"
+    >,
+): Promise<UploadParentCheck> {
+    const navMapClient = new NavMapClient({
+        baseUrl: config.bffBaseUrl,
+        getAccessToken: config.bffTokenProvider,
+        logger: config.logger ?? consoleLogger,
+        onUnauthorized: config.onUnauthorized,
+    });
+    return checkParentWith(navMapClient, config);
+}
+
 // `CHUNKED_UPLOAD_THRESHOLD_BYTES = 4 MB` was DELETED here 2026-09-02. It had zero references —
 // no branch ever read it — but it was the third copy of a 4 MiB limit that no server ever enforced
 // (`PathValidator.SmallUploadMaxBytes`, deleted in `4044286a6`, was the same fiction). The simple
@@ -252,6 +324,32 @@ export async function orchestrateUpload(
             phase: "queued",
             uploadPercent: 0,
         });
+    }
+
+    // ── Preflight: the parent must be fileable BEFORE any byte is stored (#3355) ──
+    // A parent type `sprk_document` has no lookup to would upload fine and then fail Phase 2, leaving a stored
+    // file with no document record. Resolve the same lookup Phase 2 needs first; on failure nothing is uploaded.
+    const parentCheck = await checkParentWith(navMapClient, config);
+    if (!parentCheck.ok) {
+        logger.warn("UploadOrchestrator", `Parent preflight failed (${parentCheck.reason}); nothing uploaded`);
+        for (const file of files) {
+            onProgress?.({
+                fileName: file.name,
+                phase: "error",
+                uploadPercent: 0,
+                errorMessage: parentCheck.message,
+            });
+        }
+        for (const r of fileResults) {
+            r.errorMessage = parentCheck.message;
+        }
+        return {
+            success: false,
+            totalFiles: files.length,
+            successCount: 0,
+            failureCount: files.length,
+            fileResults,
+        };
     }
 
     // ── Phase 1: Upload files to SPE ────────────────────────────────────────

@@ -158,6 +158,7 @@ export function AddFilesStep({
     validationErrors = [],
     onClearErrors,
     isUnassociated = false,
+    parentError,
 }: IAddFilesStepProps): JSX.Element {
     const styles = useStyles();
 
@@ -237,6 +238,13 @@ export function AddFilesStep({
                         General Container (no parent record)
                     </Text>
                 </div>
+            )}
+
+            {/* Unsupported parent type (#3355): refused before anything is uploaded */}
+            {parentError && (
+                <MessageBar intent="error" className={styles.errorBar}>
+                    <MessageBarBody>{parentError}</MessageBarBody>
+                </MessageBar>
             )}
 
             {/* Validation errors */}

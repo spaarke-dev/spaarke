@@ -70,6 +70,8 @@ jest.mock(
             FileUploadService: class {},
             MultiFileUploadService,
             NavMapClient: class {},
+            // The parent preflight (#3355) resolves the lookup before any upload; these tests are about results, so it resolves.
+            resolveParentBinding: async () => ({ navigationPropertyName: "sprk_Matter", targetEntitySetName: "sprk_matters" }),
             DocumentRecordService,
             withBffChildCreates: (client: unknown, ...rest: unknown[]) => {
                 seen.withBffChildCreatesArgs.push([client, ...rest]);

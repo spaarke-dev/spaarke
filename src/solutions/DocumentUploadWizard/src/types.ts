@@ -155,4 +155,6 @@ export interface IAddFilesStepProps {
     onClearErrors?: () => void;
     /** Whether this is an unassociated upload (standalone mode, no parent). */
     isUnassociated?: boolean;
+    /** Set when the parent's type cannot hold documents (#3355): shown as an error; nothing is uploaded. */
+    parentError?: string;
 }
