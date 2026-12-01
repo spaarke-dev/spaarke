@@ -29,6 +29,8 @@ using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Ontology;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -364,8 +366,7 @@ public sealed partial class DecisionCommitServiceTests
         public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_ShowsTheExactCountTheListedCountAndEachEditsIndexCodeAndTopicOnly()
         {
             var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
-            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(
-                30, 2, [new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(4, "edit_invalid")]));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, RealisticRefusedEdits());
 
             var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
 
@@ -373,11 +374,36 @@ public sealed partial class DecisionCommitServiceTests
             var refused = JsonDocument.Parse(observed.Body).RootElement.GetProperty("refusedEdits");
             refused.EnumerateObject().Select(p => p.Name).Should().Equal("count", "shown", "edits");
             refused.GetProperty("count").GetInt32().Should().Be(30, "the count is exact even though the run lists fewer");
-            refused.GetProperty("shown").GetInt32().Should().Be(2);
+            refused.GetProperty("shown").GetInt32().Should().Be(25, "the run stores at most 25");
+            refused.GetProperty("edits").EnumerateArray().Select(e => e.GetProperty("index").GetInt32()).Should().BeInAscendingOrder("the view lists by index");
             refused.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId");
-            refused.GetProperty("edits")[1].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code");
+            refused.GetProperty("edits").EnumerateArray().Count(e => e.TryGetProperty("topicId", out var topic) && topic.ValueKind == JsonValueKind.String).Should().BeLessThan(25, "an edit with no pinned topic carries none");
             claims.RefusedAsked.Should().ContainSingle().Which.Should().Be(IntakeRequest);
             Verify("plan.200.intake-approval.refused-edits", observed, 200);
+        }
+
+        /// <summary>
+        /// What the harness really writes for a run with 30 edits left by hand, read through <see cref="IntakeRefusedEditsView"/> (the one place the
+        /// plan reads them): the engine's refusals of the final plan first (their plan index), then the edits outside it numbered after the
+        /// plan's 20 edits; the run stores the first 25 (<see cref="IntakePersistedOutputs.MaxStoredRefusedEdits"/>) and the exact count.
+        /// </summary>
+        private static DecisionPlanRefusedEdits RealisticRefusedEdits()
+        {
+            var all = new List<IntakeRefusedEdit>
+            {
+                new(IntakeRefusedEdit.Sources.Engine, 4, "not_found", "nda.term"),
+                new(IntakeRefusedEdit.Sources.Engine, 19, "not_unique", "nda.oral-disclosure"),
+            };
+            all.AddRange(Enumerable.Range(20, 27).Select(i => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, i, i % 5 == 0 ? "edit_invalid" : "not_found", i % 5 == 0 ? string.Empty : "nda.housekeeping")));
+            all.Add(new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 47, "para_not_found", "nda.assignment"));
+            all.Should().HaveCount(30);
+            var state = new IntakeRunState
+            {
+                Outputs = new IntakePersistedOutputs(
+                    new Dictionary<string, Guid>(), new Dictionary<string, Guid>(), null, true, ["external"],
+                    RefusedEditCount: all.Count, RefusedEdits: all.Take(IntakePersistedOutputs.MaxStoredRefusedEdits).ToList()),
+            };
+            return IntakeRefusedEditsView.From(state)!;
         }
 
         [Fact]
