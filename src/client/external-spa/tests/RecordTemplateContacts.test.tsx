@@ -54,6 +54,7 @@ import { RECORD_DETAIL_ENTITIES } from '../src/components/detail/RecordDetailFie
 import { RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
 import { RecordTemplateModal } from '../src/components/record/RecordTemplateModal';
 import { renderRecordSection } from '../src/components/record/sections';
+import { CONTACTS_INVITE_INTRO } from '../src/components/record/sections/ContactsSection';
 import type { RecordSectionId, RecordTemplateConfig } from '../src/components/record/recordTemplate.types';
 import { inviteLevelOf } from '../src/components/record/recordAccess';
 import { canInvite, grantableLevels } from '../src/hooks/useAccessLevel';
@@ -185,6 +186,9 @@ describe('Contacts section: who may invite (owner C4)', () => {
       const button = await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT);
       expect(button.closest('[data-testid="record-section-contacts"]')).not.toBeNull();
       expect(await within(dialog).findByText('Access you granted', undefined, WAIT)).toBeTruthy();
+      // The retired Contacts tab's explanatory line is shown to a caller who may invite.
+      expect(within(dialog).getByText(CONTACTS_INVITE_INTRO)).toBeTruthy();
+      expect(CONTACTS_INVITE_INTRO).toBe('Give colleagues from your organization access to this project.');
       expect(h.listContactGrants).toHaveBeenCalledWith('project', PROJECT);
       // The contacts and organisations are read for the project too.
       expect(h.getContacts).toHaveBeenCalledWith(PROJECT);
@@ -207,8 +211,43 @@ describe('Contacts section: who may invite (owner C4)', () => {
       expect(within(dialog).getByRole('region', { name: 'Contacts' })).toBeTruthy();
       expect(inviteButton(dialog)).toBeNull();
       expect(within(dialog).queryByText('Access you granted')).toBeNull();
+      expect(within(dialog).queryByText(CONTACTS_INVITE_INTRO)).toBeNull();
       expect(h.listContactGrants).not.toHaveBeenCalled();
       expect(h.getContacts).toHaveBeenCalledWith(PROJECT);
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire: a workforce caller (`/me` systemUserId set, even with a linked contact) at Collaborate gets no Invite user, no intro and no grants read (the server answers it 403 use_manage_access)',
+    async () => {
+      install(meOf('Collaborate', { systemUserId: guid(55) }));
+      const dialog = await openRecord();
+      await settledAfterReads();
+
+      expect(within(dialog).getByRole('region', { name: 'Contacts' })).toBeTruthy();
+      expect(inviteButton(dialog)).toBeNull();
+      expect(within(dialog).queryByText('Access you granted')).toBeNull();
+      expect(within(dialog).queryByText(CONTACTS_INVITE_INTRO)).toBeNull();
+      expect(h.listContactGrants).not.toHaveBeenCalled();
+      expect(h.getContacts).toHaveBeenCalledWith(PROJECT);
+    },
+    SLOW
+  );
+
+  it.each([
+    ['no systemUserId field', {}],
+    ['systemUserId null', { systemUserId: null }],
+    ['systemUserId empty', { systemUserId: '' }],
+  ])(
+    'must-not-fire: a contact caller (%s) at Collaborate still gets Invite user and the issued grants',
+    async (_label, extra) => {
+      install(meOf('Collaborate', extra));
+      const dialog = await openRecord();
+
+      expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
+      expect(await within(dialog).findByText('Access you granted', undefined, WAIT)).toBeTruthy();
+      expect(h.listContactGrants).toHaveBeenCalledWith('project', PROJECT);
     },
     SLOW
   );
@@ -278,6 +317,14 @@ describe('Contacts section: who may invite (owner C4)', () => {
     expect(inviteLevelOf('projects', PROJECT, null)).toBeUndefined();
     expect(inviteLevelOf('matters', PROJECT, ctx('FullAccess'))).toBeUndefined();
     expect(inviteLevelOf(undefined, PROJECT, ctx('FullAccess'))).toBeUndefined();
+    // A workforce systemuser is never offered it (the server's grantor filter refuses it), a contact with a per-record level still is.
+    const withExtra = (extra: Record<string, unknown>) => meOf('FullAccess', extra) as never;
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55) }))).toBeUndefined();
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55), writeAccessPerRecord: true }))).toBe(
+      undefined
+    );
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: null }))).toBe(AccessLevel.FullAccess);
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ writeAccessPerRecord: true }))).toBe(AccessLevel.FullAccess);
 
     expect(canInvite(AccessLevel.ViewOnly)).toBe(false);
     expect(canInvite(AccessLevel.Collaborate)).toBe(true);

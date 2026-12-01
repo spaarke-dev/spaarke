@@ -12,11 +12,23 @@
  * config lists one; this keeps a wrong config inert).
  */
 import * as React from 'react';
+import { Text, makeStyles, tokens } from '@fluentui/react-components';
 import { ContactsOrganizations } from '../../ContactsOrganizations';
 import { IssuedGrantsList } from '../../IssuedGrantsList';
 import { inviteLevelOf } from '../recordAccess';
 import type { RecordSectionContext } from '../recordTemplate.types';
 import { RecordSectionCard } from './RecordSectionCard';
+
+const useStyles = makeStyles({
+  intro: {
+    display: 'block',
+    marginBottom: tokens.spacingVerticalM,
+    color: tokens.colorNeutralForeground2,
+  },
+});
+
+/** The retired Contacts tab's line, shown only to a caller who may invite. */
+export const CONTACTS_INVITE_INTRO = 'Give colleagues from your organization access to this project.';
 
 export const ContactsSection: React.FC<RecordSectionContext> = ({
   detail,
@@ -25,11 +37,17 @@ export const ContactsSection: React.FC<RecordSectionContext> = ({
   refreshSignal,
   headerActions,
 }) => {
+  const styles = useStyles();
   if (detail.entity !== 'sprk_project') return null;
   const mayInvite = inviteLevelOf(detail.documentsRoot, recordId, callerContext) !== undefined;
   return (
     <RecordSectionCard id="contacts" actions={headerActions}>
       <div data-testid="record-detail-contacts" key={refreshSignal}>
+        {mayInvite && (
+          <Text size={200} className={styles.intro} data-testid="record-contacts-invite-intro">
+            {CONTACTS_INVITE_INTRO}
+          </Text>
+        )}
         {mayInvite && <IssuedGrantsList recordType="project" recordId={recordId} />}
         <ContactsOrganizations projectId={recordId} />
       </div>

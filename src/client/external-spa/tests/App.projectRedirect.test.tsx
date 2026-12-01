@@ -77,14 +77,23 @@ describe('/project/{id} redirects to the record view', () => {
   it('an existing `record` parameter is replaced, not added to', async () => {
     await visit(`/project/${ID}?record=matter:00000000-0000-4000-8000-000000000001&customer=acme`);
 
-    // The stray parameter may be seen once by the deep link before the redirect lands (the opener then replaces it); the
-    // record the app ends on, and the address, are the project's, with exactly one record parameter.
-    await waitFor(() =>
-      expect(h.openRecord.mock.lastCall?.[0]).toEqual({ entityName: 'sprk_project', recordId: ID.toLowerCase() })
-    );
+    // The deep link does nothing on `/project/{id}`: the stray matter is never opened, not even for a moment. The opener is
+    // called exactly once, with the project the redirect names.
+    await waitFor(() => expect(h.openRecord).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(h.openRecord).toHaveBeenCalledTimes(1);
+    expect(h.openRecord.mock.calls[0][0]).toEqual({ entityName: 'sprk_project', recordId: ID.toLowerCase() });
     const params = new URLSearchParams(window.location.search);
     expect(params.getAll('record')).toEqual([`project:${ID.toLowerCase()}`]);
     expect(params.get('customer')).toBe('acme');
+  });
+
+  it('must-not-fire: `?record=` on `/` still opens that record (the deep link is unchanged off the project route)', async () => {
+    const MATTER = '00000000-0000-4000-8000-000000000001';
+    await visit(`/?record=matter:${MATTER}&customer=acme`);
+
+    await waitFor(() => expect(h.openRecord).toHaveBeenCalledTimes(1));
+    expect(h.openRecord.mock.calls[0][0]).toEqual({ entityName: 'sprk_matter', recordId: MATTER });
   });
 
   it('must-not-fire: an id that is not a GUID shows the 404 view, opens nothing and calls no API', async () => {

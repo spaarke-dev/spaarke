@@ -269,8 +269,11 @@ export function recordAccessFactsOf(
  * Fails closed and shows nothing it does not know: a level is returned only when `/me` has answered AND names a recognised
  * level for THIS project (`recordLevelOf`: no entry, an unrecognised label and an unknown or failed `/me` are all
  * `undefined`, never View Only by guess). Only a project (`root` `projects`) qualifies: the grant route is the project's.
- * It is the retired Project page's rule (`canInvite(useAccessLevel(id))`), unchanged for every caller `/me` has a level
- * for, including a `writeAccessPerRecord` caller. The server re-checks the caller's effective level on every grant.
+ * It is the retired Project page's rule (`canInvite(useAccessLevel(id))`) with one addition: a caller `/me` identifies as a
+ * workforce systemuser (`systemUserId` set, whether or not it also has a linked contact and a `writeAccessPerRecord`
+ * level) is never offered it. The grant, list and revoke routes (`ContactGrantorAuthorizationFilter`) are for contact
+ * principals only and answer a workforce caller 403 `use_manage_access`. A contact caller with `writeAccessPerRecord` and
+ * a level for the project still qualifies. The server re-checks the caller's effective level on every grant.
  */
 export function inviteLevelOf(
   root: string | undefined,
@@ -278,6 +281,7 @@ export function inviteLevelOf(
   callerContext: ExternalUserContextResponse | null
 ): AccessLevel | undefined {
   if (root !== 'projects') return undefined;
+  if (typeof callerContext?.systemUserId === 'string' && callerContext.systemUserId !== '') return undefined;
   const level = recordLevelOf(root, recordId, callerContext);
   return level !== undefined && canInvite(level) ? level : undefined;
 }

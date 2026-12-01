@@ -147,6 +147,31 @@ export function searchOfPath(path: string): string {
   return q >= 0 ? noHash.slice(q) : '';
 }
 
+/** The pathname of a root-relative path (`/project/x?a=b#c` -> `/project/x`). */
+function pathnameOfPath(path: string): string {
+  const end = path.search(/[?#]/);
+  return end >= 0 ? path.slice(0, end) : path;
+}
+
+/**
+ * True for a pathname of the retired `/project/{segment}` route (any single segment, a trailing slash allowed). The route
+ * redirects to the record view (`ProjectLinkRedirect`), which owns the whole URL: the deep link does not act on it.
+ */
+export function isProjectRoutePath(pathname: string): boolean {
+  return /^\/project\/[^/]+\/?$/.test(pathname);
+}
+
+/**
+ * True for a root-relative path that is an old `/project/{GUID}` link, with or without a query (R4 D-53): the one route
+ * besides a `?record=` link that the Teams host restores, because navigating to it reaches `ProjectLinkRedirect`.
+ * A segment that is not a GUID is not a project link.
+ */
+export function isProjectLinkPath(path: string): boolean {
+  const pathname = pathnameOfPath(path);
+  if (!isProjectRoutePath(pathname)) return false;
+  return isGuid(pathname.split('/')[2]);
+}
+
 /** The record a feed item opens, or null when its `recordType` is not one of the five or its id is not a GUID. */
 export function recordTargetOfFeedItem(item: { recordType: string; recordId: string }): RecordTarget | null {
   const entityName = own(FEED_RECORD_TYPES, item.recordType);
