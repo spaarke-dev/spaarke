@@ -101,7 +101,8 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
                 ["minimum"] = SearchToolSupport.MinOffset,
                 ["maximum"] = SearchToolSupport.MaxOffset,
                 ["description"] = "Optional. How many documents to skip, to continue a list. It continues a list only inside one record "
-                    + "(entityType + entityId); without them each page is a fresh search and a later offset can repeat hits. Default: 0.",
+                    + "(entityType + entityId), and is accepted only with them: without them a search over every document you can open is "
+                    + "refused if offset is above 0. Default: 0.",
             },
         },
         ["required"] = new JsonArray(SearchToolSupport.QueryArgument),
@@ -121,7 +122,8 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
                     "Use for: finding Spaarke documents by what they say: a topic, clause, party or phrase. It returns the documents the signed-in "
                     + "user may open, best match first, each with its id, name, file type, the matter or project it is filed under, a short "
                     + "excerpt and a link to open it. Set entityType and entityId to search inside one matter, project or invoice; only there does "
-                    + "offset continue a list, and hasMore means the page came back full (false is not the end of the list). "
+                    + "offset continue a list (offset is accepted only with entityType + entityId), and hasMore means the page came back full "
+                    + "(false is not the end of the list). "
                     + "Not for: finding a matter, project or invoice itself by name or number (use spaarke_find_records); "
                     + "listing the documents of a matter (use spaarke_list_documents); opening one document (use spaarke_get_document); "
                     + "summarising or analysing a document.",
@@ -171,6 +173,20 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
         if (!TryReadScope(arguments!, http, out var entityType, out var entityId, out var scopeError))
         {
             return scopeError!;
+        }
+
+        // GitHub #3422 on the MCP route: over every record a caller-chosen offset is refused before any search, as POST /api/ai/search refuses
+        // it. With limit=1 a caller who can read almost nothing could otherwise binary-search the offset and read the index size off
+        // PARTIAL_RESULTS.
+        if (entityType is null && offset > 0)
+        {
+            return DocumentToolSupport.Failure(
+                new McpToolError(
+                    SearchToolSupport.InvalidOffsetReasonCode,
+                    $"'{SearchToolSupport.OffsetArgument}' continues a list only inside one record. To see more documents, search inside one matter, "
+                    + $"project or invoice ('{EntityTypeArgument}' + '{EntityIdArgument}'), or leave '{SearchToolSupport.OffsetArgument}' out.",
+                    StatusCodes.Status400BadRequest),
+                http);
         }
 
         var searchRequest = new SemanticSearchRequest

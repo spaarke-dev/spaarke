@@ -193,10 +193,11 @@ public sealed class SearchToolsPagingTests
     }
 
     [Fact]
-    public async Task SearchDocuments_OverEveryRecord_PageTwoWouldRepeatHits_SoItIsNeverAdvised()
+    public async Task SearchDocuments_OverEveryRecord_AnOffset_IsRefused_AndPageOneAdvisesNone()
     {
         // WHY the advice is withheld: rows under a parent the caller cannot read are skipped AFTER the index ranks them, so the first page
-        // consumes more candidate rows than it returns, and "offset + limit" starts inside what it already showed.
+        // consumes more candidate rows than it returns, and "offset + limit" starts inside what it already showed. A caller-chosen offset
+        // over every record is therefore refused (GitHub #3422, as POST /api/ai/search refuses it), not served with repeated hits.
         await using var host = await SearchToolsHost.StartAsync();
         var readable = Guid.NewGuid();
         var hidden = Guid.NewGuid();
@@ -205,13 +206,37 @@ public sealed class SearchToolsPagingTests
             Doc(readable, "A1"), Doc(hidden, "H1"), Doc(readable, "A2"), Doc(hidden, "H2"), Doc(readable, "A3"), Doc(readable, "A4"), Doc(readable, "A5"));
 
         var first = await host.CallToolAsync(DocumentsTool, new { query = "q", limit = 3 });
+        var requestsAfterPageOne = host.DocumentIndex.Requests.Count;
         var second = await host.CallToolAsync(DocumentsTool, new { query = "q", limit = 3, offset = 3 });
 
         Items(first).Select(i => i.GetProperty("name").GetString()).Should().Equal("A1", "A2", "A3");
-        Items(second).Select(i => i.GetProperty("name").GetString()).Should().Contain("A3", "offset 3 starts at the fourth ranked row, inside what page one consumed");
         NextOffset(first).Should().BeNull("so the tool does not send the model there");
         HasMore(first).Should().BeFalse();
         Text(first).Should().NotContain("offset 3");
+        IsError(second).Should().BeTrue(second.GetRawText());
+        Code(second).Should().Be(SearchToolSupport.InvalidOffsetReasonCode);
+        Status(second).Should().Be(400);
+        host.DocumentIndex.Requests.Should().HaveCount(requestsAfterPageOne, "the refused offset never reaches the index");
+    }
+
+    [Fact]
+    public async Task SearchDocuments_OverEveryRecord_OffsetAboveZero_IsRefusedBeforeAnySearch()
+    {
+        // The probe GitHub #3422 closes on the MCP route: limit 1 with a large offset over every record, to read the index size off PARTIAL_RESULTS.
+        await using var host = await SearchToolsHost.StartAsync();
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent), Doc(parent));
+
+        var result = await host.CallToolAsync(DocumentsTool, new { query = "q", limit = 1, offset = 5 });
+
+        IsError(result).Should().BeTrue(result.GetRawText());
+        Code(result).Should().Be(SearchToolSupport.InvalidOffsetReasonCode);
+        Status(result).Should().Be(400);
+        Text(result).Should().Contain("only inside one record").And.Contain("entityType");
+        host.DocumentIndex.Requests.Should().BeEmpty("the offset is refused before any search");
+        host.Access.Calls.Should().BeEmpty("no Dataverse access question runs for a refused offset");
+        host.Trim.Calls.Should().Be(0);
     }
 
     // ---- a page past the end ---------------------------------------------------------------------------------------
@@ -325,6 +350,7 @@ public sealed class SearchToolsPagingTests
         documents.GetProperty("description").GetString().Should().Contain("only there does offset continue a list").And.Contain("hasMore means the page came back full");
         documents.GetProperty("inputSchema").GetProperty("properties").GetProperty("offset").GetProperty("description").GetString()
             .Should().Contain("only inside one record");
+        documents.GetProperty("description").GetString()!.Length.Should().BeLessThanOrEqualTo(1024, "a tool description stays short for the model");
         var records = tools.Single(t => t.GetProperty("name").GetString() == RecordsTool);
         records.GetProperty("description").GetString().Should().Contain("hasMore means the page came back full");
     }

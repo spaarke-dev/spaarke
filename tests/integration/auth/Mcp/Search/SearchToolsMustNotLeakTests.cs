@@ -82,6 +82,55 @@ public sealed class SearchToolsMustNotLeakTests
         host.DocumentIndex.Requests.Should().BeEmpty("a refused scope never reaches the index");
     }
 
+    // ---- the document-access check cannot run: fail closed ----------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SearchDocuments_WhenTheDocumentAccessCheckIsWithheld_ReturnsNoRows_AndNoNextOffset(bool insideOneRecord)
+    {
+        await using var host = await SearchToolsHost.StartAsync();
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-WITHHELD-ONE"), Doc(parent, "SECRET-WITHHELD-TWO"));
+        host.Trim.Withhold = true;
+
+        var result = insideOneRecord
+            ? await host.CallToolAsync(DocumentsTool, new { query = "agreement", entityType = "matter", entityId = parent, limit = 2 })
+            : await host.CallToolAsync(DocumentsTool, new { query = "agreement", limit = 2 });
+
+        host.Trim.Calls.Should().BeGreaterThan(0, "the trim ran and withheld");
+        IsError(result).Should().BeFalse(result.GetRawText());
+        Items(result).Should().BeEmpty("a check that could not run returns no rows");
+        result.GetProperty("structuredContent").GetProperty("nextOffset").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+        result.GetProperty("structuredContent").GetProperty("hasMore").GetBoolean().Should().BeFalse();
+        Text(result).Should().NotContain("Showing", "the text must not claim documents were shown").And.NotContain("SECRET-WITHHELD");
+        // GitHub #3496: today a withheld read reads the same as "No documents you can open matched that search."; that message is tracked there
+        // and asserted here only as no rows and no next offset, not as final wording.
+    }
+
+    [Fact]
+    public async Task SearchDocuments_WhenTheDocumentAccessCheckThrows_IsASearchFailedFault_WithNoRows_AndNoExceptionText()
+    {
+        await using var host = await SearchToolsHost.StartAsync();
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-THROWN-NAME"));
+        host.Trim.Fault = new InvalidOperationException("SECRET-DATAVERSE-FAULT https://org.crm.dynamics.com/api/data");
+
+        var inRecord = await host.CallToolAsync(DocumentsTool, new { query = "q", entityType = "matter", entityId = parent });
+        var everywhere = await host.CallToolAsync(DocumentsTool, new { query = "q" });
+
+        foreach (var result in new[] { inRecord, everywhere })
+        {
+            IsError(result).Should().BeTrue(result.GetRawText());
+            Code(result).Should().Be(SearchErrorCodes.SemanticSearchFailed);
+            Status(result).Should().Be(500);
+            result.GetRawText().Should().NotContain("SECRET");
+            result.GetProperty("structuredContent").TryGetProperty("items", out _).Should().BeFalse("a faulted search carries no rows");
+        }
+    }
+
     // ---- a record the access decision removes never appears ---------------------------------------------------------
 
     [Fact]

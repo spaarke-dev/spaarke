@@ -373,12 +373,28 @@ internal sealed class StubTrim : IRetrievalAccessTrim
 
     public int Calls { get; private set; }
 
+    /// <summary>When true, a trim answers as a check that could not run: no rows, <see cref="RetrievalTrimOutcome.CheckFailed"/> (withheld).</summary>
+    public bool Withhold { get; set; }
+
+    /// <summary>When set, a trim throws it (the caller-scoped Dataverse read faulting).</summary>
+    public Exception? Fault { get; set; }
+
     public bool CanEvaluate(string? callerObjectId) => !string.IsNullOrEmpty(callerObjectId);
 
     public Task<RetrievalTrimResult<T>> TrimAsync<T>(
         IReadOnlyList<T> rows, Func<T, string?> documentIdOf, string? callerObjectId, CancellationToken cancellationToken = default)
     {
         Calls++;
+        if (Fault is { } fault)
+        {
+            throw fault;
+        }
+
+        if (Withhold)
+        {
+            return Task.FromResult(new RetrievalTrimResult<T>(Array.Empty<T>(), RetrievalTrimOutcome.CheckFailed, rows.Count));
+        }
+
         var kept = rows.Where(r => documentIdOf(r) is { } id && !Unreadable.Contains(id)).ToList();
         return Task.FromResult(new RetrievalTrimResult<T>(kept, RetrievalTrimOutcome.Evaluated, rows.Count - kept.Count));
     }
