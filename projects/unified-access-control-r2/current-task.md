@@ -21,7 +21,12 @@
   - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
   - BFF delta: #3430 edf884bd49, #3431 8ef546682c (squash patch-ids = reviewed), #3457 8403dd5ce6 (merge-tree = tree, head 057c768ff4).
   - Waiting on the owner's exact-SHA go HERE.
-  - Pages to propose with it: `sprk_invoicereviewpage` (#3454) + `sprk_createinvoicewizard` (#3460), from master >= fa7ece12a7. ebilling asks to PROPOSE only; tell ebilling the deployed sha (checklist AF/AG).
+  - Pages BUILT in `C:/wtpg43` (2aa4d01cc4; shared libs rebuilt, Vite cache cleared):
+    - `sprk_invoicereviewpage` (#3454): `InvoiceReview/dist/sprk_invoicereviewpage.html`, 2,113,189 B, sha d7154426581b3fae…
+    - `sprk_createinvoicewizard` (#3460, wording only): `CreateInvoiceWizard/dist/index.html`, 1,032,064 B, sha 42b2263add5a06af…
+    - Page rollback = live builds from 9bf61cb93d (`C:/wtpg39`): 0f87b8c3… (2,109,372 B) and 3a6e5da6… (1,031,300 B).
+    - Access read of #3460: wording and layout only.
+    - Ask owner: BFF 39f197151f + both pages. Tell ebilling the deployed sha (checklist AF/AG).
   - After LIVE: ontology runs the budget inquiry check (zz- data; owner go there). Watch for "secure flag not confirmed".
 
 **Peer reviews (all PASS):** intake 025 F4 2f2190c5fb; #3430 (K: #3446/#3447); #3431 F1 fixed; #3452 filed; #3421 (K accepted); #3457 (no access change).
