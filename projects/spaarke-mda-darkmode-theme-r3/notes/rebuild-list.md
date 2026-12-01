@@ -387,6 +387,7 @@ Suggested order (owner's call): C (small, low risk) -> A3 -> A1 -> A2 -> B. The 
 |---|---|---|---|
 | C: `sprk_ThemeMenu.js`, `sprk_subgrid_commands`, `sprk_todo_hide_tabnav` | "Go for batch C" (2026-12-01 ~00:25Z) | Updated and published, all three (modifiedon 00:25:30Z, 00:25:40Z, 00:25:47Z) | Read-only Web API read: deployed content byte-equal to source for all three |
 | A3: `Deploy-WizardCodePages.ps1` (14 wizard code pages + `sprk_wizard_commands`) | "Go for batch A3" (2026-12-01 ~04:10Z) | 15 of 15 UPDATE, one publish (modifiedon 04:10:36Z to 04:10:38Z) | Read-only Web API read: all 15 byte-equal to the merged-tree build output; bundles carry the task 011 `colorScheme` code |
+| A1: SpaarkeAi, DailyBriefing, CalendarSidePane, EventDetailSidePane, 4 DataGrid consumers, SmartTodo, SpeAdminApp, Reporting | "Go for batch A1" (2026-12-01 ~04:58Z) | 11 of 11 updated and published (04:58:57Z to 05:01:25Z). The DataGrid script first stopped at its `-Only` filter with no write (`pwsh -File` passes the comma list as one string); rerun with `pwsh -Command "& ./scripts/Deploy-AllDataGridConsumers.ps1 ... -Only A,B,C,D"`. Reporting's install rewrote its `package-lock.json`; restored | Read-only Web API read: all 11 byte-equal to the build output; all carry the task 011 `colorScheme` code |
 
 ## 10. Escalations and observations
 
