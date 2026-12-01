@@ -5,7 +5,7 @@
 > - **History:** git log of this file. **Earlier checkpoints:** `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md`.
 > - **NOTE:** master is ahead of this work branch on project files. Read master's TASK-INDEX and README for task status.
 
-> **Last Updated**: 2026-12-01 ~14:05Z (desktop session `uac-r2`). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
+> **Last Updated**: 2026-12-01 ~22:50Z (desktop session `uac-r2`). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -13,7 +13,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
 | **Active work** | **Dev BFF f796f0f763 GATE PASS.** Owner go here: "Go f796f0f763; confirm". t0 13:21:55Z, LIVE 13:28Z, gate to 14:01Z. 123 req, 0 5xx, 0 external, DLL 7607B49D…9A53 match, secure-child jobs OK. 8 4xx = anonymous platform probes. 1 transient Redis scheduler-lease renewal at 13:46Z; next runs succeeded. GATE notices sent to all 11 + provisioning-r1. ontology confirmed #3490 on dev; doc-twins confirmed #3488 (5 searches, no hang; slow-at-limit-50 filed #3500). |
-| **Next action** | #3259 access gate CLEARED (fix re-check of 3adb76c48e + 239ad5a20b PASS; ADR-052 wording condition met in 279e11efc6). mcp-r2 merges under its owner's go → I patch-check the master merge SHA. Intake 024 PR diff → access read. Theme merge SHA → one client batch (scrollbar, owner ruling "After theme merges") → exact-SHA go here. Next BFF candidate = master after those merge (ask the owner first). |
+| **Next action** | **DEPLOYING dev BFF 849ad73a4c** (owner go here "Go 849ad73a4c", 22:49Z) from `C:/wtdep47` = spike 999b061224 (master 07f33964d4 #3259 + specialist spike; 3 test-file conflicts resolved additions-only, verified) + rebased probe 849ad73a4c (mcp-r2; 5 probe files blob-identical to fe9df633b4). issecured 0. Rollback = f796f0f763 in `C:/wtdep46`. Steps: deploy (scratchpad deploy47.log) → t0-47 → livecheck + after47 → LIVE notices → gate47 (sleep 1860) → GATE notices + provisioning-r1. Then: #3513 master SHA patch check (code-reuse-r1); theme #3516 merge → client batch (scrollbar list incl. MatterHeader 1.0.24, RecordHeader 1.1.15) → exact-SHA go. |
 
 ## Dev state
 - **BFF (CURRENT): `f796f0f763`** from `C:/wtdep46` = spike 284ebedc6b (= fbe263eda5 + master 2e81b4f844; merge-tree = tip tree 9876d6e5…, patch-id 6a4d371e5f4a) + mcp-r2 probe (range-diff 1=1, patch-id 570cc08044cb). issecured 0. 42.62 MB, 4 critical files hash-match. Smoke = usual (catalog 503, spike 404, preview-url unknown id 403, bogus 404, MCP 10 tools, decisions widget sha 8A2D8B4E… = dist).
