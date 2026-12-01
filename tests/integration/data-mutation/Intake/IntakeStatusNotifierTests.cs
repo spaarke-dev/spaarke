@@ -419,12 +419,67 @@ public class IntakeStatusNotifierTests
             ["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Incoming),
             ["sprk_isinternalonly"] = false,
             ["sprk_to"] = IntakeStatusTestRig.Mailbox,
-            ["sprk_from"] = "someone@example.test",
+            ["sprk_from"] = IntakeStatusTestRig.RequesterAddress,
             ["sprk_internetmessageid"] = "<origin@example.test>",
             ["createdon"] = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
         };
         change(parent);
         bed.Dataverse.Seed(parent);
+    }
+
+    // ── uac-r2 access read of #3518: the parent must be a message the requester sent or received ──────────
+
+    [Fact]
+    public async Task AThreadBetweenTheMailboxAndAThirdPartyOnly_IsNeverAParent_TheFirstEmailGoesOutUnthreaded()
+    {
+        var bed = OptedIn();
+        SeedParent(bed, parent =>
+        {
+            parent["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Outgoing);
+            parent["sprk_from"] = IntakeStatusTestRig.Mailbox;
+            parent["sprk_to"] = "counsel@thirdparty.example.test";
+            parent["sprk_cc"] = "someone-else@thirdparty.example.test";
+        });
+
+        await RunAsync(bed);
+
+        var sent = Sent(bed);
+        sent.Should().HaveCount(2);
+        sent[0].Communication.InReplyToMessageId.Should().BeNull("the requester is on no line of that email");
+        sent[0].Communication.ReplyParentSetByServer.Should().BeFalse();
+        sent[1].Communication.InReplyToMessageId.Should().Be("<status-1@example.test>", "the first status email went To the requester");
+    }
+
+    [Fact]
+    public async Task AnEarlierThirdPartyEmail_IsSkipped_TheRequestersOwnLaterEmailIsTheParent()
+    {
+        var bed = OptedIn();
+        SeedParent(bed, parent =>
+        {
+            parent["sprk_from"] = "counsel@thirdparty.example.test";
+            parent["sprk_internetmessageid"] = "<third-party@example.test>";
+            parent["createdon"] = new DateTime(2026, 10, 30, 8, 0, 0, DateTimeKind.Utc);
+        });
+        SeedParent(bed, _ => { }); // the requester's own email, later
+
+        await RunAsync(bed);
+
+        Sent(bed).Should().HaveCount(2).And.OnlyContain(s => s.Communication.InReplyToMessageId == "<origin@example.test>");
+    }
+
+    [Fact]
+    public async Task ARequesterOnCcOnly_StillMakesTheEmailAParent()
+    {
+        var bed = OptedIn();
+        SeedParent(bed, parent =>
+        {
+            parent["sprk_from"] = "colleague@example.test";
+            parent["sprk_cc"] = "Requester@Example.Test"; // address case does not matter
+        });
+
+        await RunAsync(bed);
+
+        Sent(bed).Should().HaveCount(2).And.OnlyContain(s => s.Communication.InReplyToMessageId == "<origin@example.test>");
     }
 
     [Theory]

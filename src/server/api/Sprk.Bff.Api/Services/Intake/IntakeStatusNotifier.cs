@@ -186,7 +186,7 @@ public class IntakeStatusNotifier
                 // parent is judged against the same mailbox the email is sent as.
                 var sender = _senders.Resolve(null);
                 mailbox = sender.IsValid ? sender.Email : null;
-                parent = mailbox is null ? null : await ResolveThreadParentAsync(change.RequestId, mailbox, ct).ConfigureAwait(false);
+                parent = mailbox is null ? null : await ResolveThreadParentAsync(change.RequestId, mailbox, recipient, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -315,16 +315,19 @@ public class IntakeStatusNotifier
     /// The message the status email replies to: the Internet-Message-Id of the earliest communication regarding the request that is a USABLE
     /// parent, else null (the email is then sent unthreaded). Usable means all of: an Email; explicitly not internal-only (a reply quotes its
     /// parent to the requester, so a parent that is internal-only, or whose flag is unknown, is never one); sent or received by
-    /// <paramref name="mailbox"/> (the shared mailbox the status email goes out from, so the reply is a message that mailbox holds); and it has
+    /// <paramref name="mailbox"/> (the shared mailbox the status email goes out from, so the reply is a message that mailbox holds); the
+    /// requester (<paramref name="recipient"/>) sent it or received it (From, To or Cc), so the requester already holds the conversation the
+    /// reply joins and its topic (an email between the mailbox and a third party is never a parent: the status email would thread under it
+    /// and carry its conversation topic to the requester; an earlier status email qualifies, since it went To the requester); and it has
     /// an Internet-Message-Id. The Graph id is never used: a BFF send stores its correlation id there, not a message id.
     /// </summary>
-    private async Task<string?> ResolveThreadParentAsync(Guid requestId, string mailbox, CancellationToken ct)
+    private async Task<string?> ResolveThreadParentAsync(Guid requestId, string mailbox, string recipient, CancellationToken ct)
     {
         var query = new QueryExpression(CommunicationEntity)
         {
             ColumnSet = new ColumnSet(
                 "sprk_internetmessageid", "sprk_communicationtype", "sprk_isinternalonly", "sprk_direction", "sprk_from", "sprk_to",
-                "sprk_deliveredmailboxes", "createdon"),
+                "sprk_cc", "sprk_deliveredmailboxes", "createdon"),
             TopCount = MaxParentCandidates,
         };
         query.Criteria.AddCondition(CommunicationRegardingRequest, ConditionOperator.Equal, requestId);
@@ -335,7 +338,8 @@ public class IntakeStatusNotifier
             if (row.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value == (int)CommunicationType.Email
                 && row.GetAttributeValue<bool?>("sprk_isinternalonly") == false
                 && !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>("sprk_internetmessageid"))
-                && IsOfMailbox(row, mailbox))
+                && IsOfMailbox(row, mailbox)
+                && InvolvesRequester(row, recipient))
             {
                 return row.GetAttributeValue<string>("sprk_internetmessageid")!.Trim();
             }
@@ -344,16 +348,25 @@ public class IntakeStatusNotifier
         return null;
     }
 
+    private static IEnumerable<string> Addresses(string? list) =>
+        (list ?? string.Empty).Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     /// <summary>True when the row was sent by <paramref name="mailbox"/>, or sent to it, or delivered to it (a received copy).</summary>
     private static bool IsOfMailbox(Entity row, string mailbox)
     {
-        static IEnumerable<string> Addresses(string? list) =>
-            (list ?? string.Empty).Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
         bool Is(string address) => string.Equals(address, mailbox, StringComparison.OrdinalIgnoreCase);
         return Addresses(row.GetAttributeValue<string>("sprk_from")).Any(Is)
             || Addresses(row.GetAttributeValue<string>("sprk_to")).Any(Is)
             || Addresses(row.GetAttributeValue<string>("sprk_deliveredmailboxes")).Any(Is);
+    }
+
+    /// <summary>True when <paramref name="requester"/> sent the row or received it openly (From, To or Cc).</summary>
+    private static bool InvolvesRequester(Entity row, string requester)
+    {
+        bool Is(string address) => string.Equals(address, requester, StringComparison.OrdinalIgnoreCase);
+        return Addresses(row.GetAttributeValue<string>("sprk_from")).Any(Is)
+            || Addresses(row.GetAttributeValue<string>("sprk_to")).Any(Is)
+            || Addresses(row.GetAttributeValue<string>("sprk_cc")).Any(Is);
     }
 
     private static string? BuildLink(IntakeStatusEmailOptions settings, int? channel, Guid requestId)
