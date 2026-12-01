@@ -255,7 +255,7 @@ answered AND `canCreate` is not false. The status toggle is excluded (no server 
 
 **Fix shape.** Wire each control to its destination (Tasks after task 011) or hide it. Add a test.
 
-**Status.** Fixed 2026-11-30 (R4 closing fixes PR): the dead Mail, Tasks, Notifications and AI Assistant buttons are removed from `ProjectPage.tsx`, and the dead Tasks button from `OutsideCounselDashboard.tsx` (its bell works and stays). Test `tests/HeaderNoDeadButtons.test.tsx`. Not yet deployed. Issue: https://github.com/spaarke-dev/spaarke/issues/2810.
+**Status.** Fixed 2026-11-30 (R4 closing fixes PR): the dead Mail, Tasks, Notifications and AI Assistant buttons are removed from `ProjectPage.tsx`, and the dead Tasks button from `OutsideCounselDashboard.tsx` (its bell works and stays). Test `tests/HeaderNoDeadButtons.test.tsx`. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (run 46558381852), checked on desktop and at 375px. Issue: https://github.com/spaarke-dev/spaarke/issues/2810 (closed).
 
 ## D-16 — Shared DataGrid: failed command handler and failed bulk delete are silent (#2823)
 
@@ -353,7 +353,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** Every grid on the FetchXML path (34 consumers) tells a user whose load failed that there are no records, with no retry prompt.
 
-**Fix.** Reuse task 023a's row-error banner for the FetchXML path, with a must-fire / must-not-fire test pair. It was kept out of 023a because it changes visible behaviour for every existing grid. Status: Fixed 2026-11-30 (R4 closing fixes PR): a failed FetchXML load shows a fixed sentence with Try again (detail to the console only, review F1) instead of "No records"; a failed next page stops automatic paging until Try again or Refresh. Tests `DataGrid.fetchXmlLoadError.test.tsx`, `DataGrid.fetchXmlPagingError.test.tsx`. Not yet deployed.
+**Fix.** Reuse task 023a's row-error banner for the FetchXML path, with a must-fire / must-not-fire test pair. It was kept out of 023a because it changes visible behaviour for every existing grid. Status: Fixed 2026-11-30 (R4 closing fixes PR): a failed FetchXML load shows a fixed sentence with Try again (detail to the console only, review F1) instead of "No records"; a failed next page stops automatic paging until Try again or Refresh. Tests `DataGrid.fetchXmlLoadError.test.tsx`, `DataGrid.fetchXmlPagingError.test.tsx`. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (the failure path is covered by the tests, not forced live). Issue #2939 closed.
 
 ## D-25 — Move the record Invoices section, Events list and invoice Files onto the shared grid seams (#2960)
 
@@ -377,7 +377,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** An offered action answers 403, which breaks the R4 rule that no action the UI offers may answer 403 (FR-07).
 
-**Fix.** The documents list answers a ceiling-aware canDelete beside canCreate; the SPA shows Delete only when it is true. Needs UAC review (uac-r2). Status: Fixed 2026-11-30 on branch `fix/r4-d27-documents-candelete` (own PR; uac-r2 UAC review and a dev BFF deploy before the SPA): the list answers `canDelete` = Read on the parent + the delete route's workforce ceiling + Dataverse's document Delete privilege for a Dataverse-decided caller (review F4); the SPA shows Delete only when it is true. The delete route still enforces its ceiling (contract test). Per-row remainder: D-52 #3433. Issue: https://github.com/spaarke-dev/spaarke/issues/2962 (board Type=Bug).
+**Fix.** The documents list answers a ceiling-aware canDelete beside canCreate; the SPA shows Delete only when it is true. Needs UAC review (uac-r2). Status: Fixed 2026-11-30 on branch `fix/r4-d27-documents-candelete` (own PR; uac-r2 UAC review and a dev BFF deploy before the SPA): the list answers `canDelete` = Read on the parent + the delete route's workforce ceiling + Dataverse's document Delete privilege for a Dataverse-decided caller (review F4); the SPA shows Delete only when it is true. The delete route still enforces its ceiling (contract test). Merged in #3438 (uac-r2 UAC PASS); BFF live on dev from `78c2de884c` (GATE PASS); SPA deployed to dev 2026-12-01 in `9340a84008`. Dev check: a Collaborate partner sees Delete only on two of six rows of PRJ-000046 (Download and Version history on the rest); a no-delete workforce role is covered by the contract tests (dev has no such account). Per-row remainder: D-52 #3433. Issue: https://github.com/spaarke-dev/spaarke/issues/2962 (closed, board Type=Bug).
 
 ## D-28 — The external record Documents grid configuration is not applied by the release or provisioning path (#2963)
 
@@ -385,7 +385,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** In any environment where the row was not applied by hand (a newly provisioned customer), every record's Documents section shows a load error and no Upload.
 
-**Fix.** Add the apply + -Verify -RequireRow step to Deploy-Release.ps1 next to the worklist one, and to the customer provisioning run. Status: Fixed 2026-11-30 (R4 closing fixes PR) for the release path: Deploy-Release Phase 2b applies and verifies the Documents row after the worklist row; messages name the failed step (review F2). Provisioning (H12b) does not seed it: D-51 #3426. Issue: https://github.com/spaarke-dev/spaarke/issues/2963 (board Type=Bug).
+**Fix.** Add the apply + -Verify -RequireRow step to Deploy-Release.ps1 next to the worklist one, and to the customer provisioning run. Status: Fixed 2026-11-30 (R4 closing fixes PR) for the release path: Deploy-Release Phase 2b applies and verifies the Documents row after the worklist row; messages name the failed step (review F2). Provisioning (H12b) does not seed it: D-51 #3426. Merged in #3437 (release script; takes effect at the next release run). Issue: https://github.com/spaarke-dev/spaarke/issues/2963 (closed, board Type=Bug).
 
 ## D-29 — external-spa test suite: eight sign-in and Teams test files time out in a full run (#2964)
 
@@ -418,7 +418,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** It looks broken and wastes height in the record modal.
 
-**Fix.** Don't render the wrapper when it has no content, and add a test that nothing empty is drawn above the header. Status: Fixed 2026-11-30 (R4 closing fixes PR): the shared DataGrid omits the header card when there is no view selector and no command-bar item (`commandBarHasItems`). Test `DataGrid.emptyHeaderCard.test.tsx`. The live Documents grid now passes Clear all, so the band no longer showed there; the fix covers any host with the bar off. Issue: https://github.com/spaarke-dev/spaarke/issues/3009 (board Type=Bug).
+**Fix.** Don't render the wrapper when it has no content, and add a test that nothing empty is drawn above the header. Status: Fixed 2026-11-30 (R4 closing fixes PR): the shared DataGrid omits the header card when there is no view selector and no command-bar item (`commandBarHasItems`). Test `DataGrid.emptyHeaderCard.test.tsx`. The live Documents grid now passes Clear all, so the band no longer showed there; the fix covers any host with the bar off. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (the record Documents band shows Clear all, nothing empty). Issue: https://github.com/spaarke-dev/spaarke/issues/3009 (closed, board Type=Bug).
 
 ## D-33 — FetchService comment says the client normalizes SDK values; it does not (#3010)
 
@@ -597,3 +597,13 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 **Why it matters.** It breaks FR-07: no action the UI offers may answer 403.
 
 **Fix.** A per-row `canDelete` for Dataverse-decided callers (one probe per page, reusing the route's check), with a UAC review. About a day. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3433 (board Type=Bug).
+
+## D-53 — External project page shows placeholder dashes for Project Type, Matter Type and Practice Area (https://github.com/spaarke-dev/spaarke/issues/3469)
+
+**Found.** 2026-12-01, in the dev check of the SPA deploy of `9340a84008` (pre-existing).
+
+**What.** `src/client/external-spa/src/pages/ProjectPage.tsx` ~:221-229 renders `'—'` for Project Type, Matter Type and Practice Area on every project; nothing reads them. The record modal for the same project shows the real values (PRJ-000046: Litigation, Appellate).
+
+**Why it matters.** Partners still reach the standalone page through emailed `/project/{id}` links, the upload page's back link and the dashboard's project click, and are told a project has no type or practice area when it has one.
+
+**Fix.** Read the three values the record view already shows, or route `/project/{id}` to the record template (R4's single record view) and retire the standalone page. Owner choice. Hours, or about a day for the route change with link tests. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3469 (board Type=Bug).

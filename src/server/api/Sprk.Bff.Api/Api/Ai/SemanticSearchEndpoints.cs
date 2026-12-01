@@ -145,6 +145,13 @@ public static class SemanticSearchEndpoints
             return filtersValidation;
         }
 
+        // Validate page options (GitHub #3440)
+        var optionsValidation = ValidateOptions(request);
+        if (optionsValidation != null)
+        {
+            return optionsValidation;
+        }
+
         // The filter's decision. Absent = the filter did not run: refuse rather than serve unfiltered.
         if (httpContext.Items[SemanticSearchAuthorization.HttpContextItemsKey]
             is not SemanticSearchAuthorization authorization)
@@ -558,9 +565,9 @@ public static class SemanticSearchEndpoints
     /// work with. See <see cref="CrossRecordOverFetchFactor"/> for why this is necessary and bounded.
     /// </summary>
     /// <remarks>
-    /// The DTO's <c>[Range(1, 50)]</c> on <see cref="SearchOptions.Limit"/> has already been enforced
-    /// against the CALLER's value by model validation; this is a server-computed internal value that
-    /// deliberately exceeds it, and it is never echoed back to the caller.
+    /// The CALLER's <see cref="SearchOptions.Limit"/> has already been checked against 1..<see cref="SearchOptions.MaxLimit"/>
+    /// by <see cref="ValidateOptions"/>; this is a server-computed internal value that deliberately exceeds it, and it
+    /// is never echoed back to the caller.
     /// </remarks>
     private static SemanticSearchRequest WithCrossRecordCandidatePool(
         SemanticSearchRequest request, int callerLimit)
@@ -830,7 +837,7 @@ public static class SemanticSearchEndpoints
             Detail = "A cross-record search (scope=all) is continued with options.cursor set to the previous response's "
                      + "metadata.nextCursor; options.offset must be 0.",
             Status = 400,
-            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset }
+            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset, ["option"] = "offset" }
         });
 
     /// <summary>
@@ -895,7 +902,7 @@ public static class SemanticSearchEndpoints
     }
 
     /// <summary>
-    /// Validate request filters (entityTypes values).
+    /// Validate request filters: entityTypes values, the matterTypes cap and the dateRange field.
     /// </summary>
     internal static IResult? ValidateFilters(SemanticSearchRequest request)
     {
@@ -927,8 +934,67 @@ public static class SemanticSearchEndpoints
             return TooManyMatterTypesProblem();
         }
 
+        // A date range filters on a known date field only (createdAt or updatedAt); no field sent means createdAt.
+        if (request.Filters?.DateRange is { Field: not null } dateRange && !DateRangeField.IsValid(dateRange.Field))
+        {
+            return Results.Problem(new ProblemDetails
+            {
+                Title = "Invalid Date Range Field",
+                Detail = $"filters.dateRange.field must be one of: {string.Join(", ", DateRangeField.ValidFields)}.",
+                Status = 400,
+                Extensions =
+                {
+                    ["code"] = SearchErrorCodes.InvalidDateRangeField,
+                    ["validValues"] = DateRangeField.ValidFields
+                }
+            });
+        }
+
         return null; // Validation passed
     }
+
+    /// <summary>
+    /// Validate the page options against their documented ranges (GitHub #3440). The <c>[Range]</c> attributes on
+    /// <see cref="SearchOptions"/> describe these ranges, but a minimal-API endpoint does not run attribute validation,
+    /// so the endpoint checks them here: a value outside its range is refused, never searched as sent.
+    /// </summary>
+    internal static IResult? ValidateOptions(SemanticSearchRequest request)
+    {
+        if (request.Options is not { } options)
+        {
+            return null;
+        }
+
+        if (options.Limit is < 1 or > SearchOptions.MaxLimit)
+        {
+            return OptionOutOfRange("limit", SearchErrorCodes.InvalidLimit, $"between 1 and {SearchOptions.MaxLimit}");
+        }
+
+        // A cross-record search takes no offset at all; its own refusal (CrossRecordOffsetRefused) answers that request
+        // after the authorization decision, with the accurate message.
+        if (options.Offset is < 0 or > SearchOptions.MaxOffset
+            && !string.Equals(request.Scope, SearchScope.All, StringComparison.OrdinalIgnoreCase))
+        {
+            return OptionOutOfRange("offset", SearchErrorCodes.InvalidOffset, $"between 0 and {SearchOptions.MaxOffset}");
+        }
+
+        // Written so that NaN is refused too.
+        if (!(options.MinScore >= 0.0 && options.MinScore <= 1.0))
+        {
+            return OptionOutOfRange("minScore", SearchErrorCodes.InvalidMinScore, "between 0.0 and 1.0");
+        }
+
+        return null;
+    }
+
+    private static IResult OptionOutOfRange(string option, string code, string range) =>
+        Results.Problem(new ProblemDetails
+        {
+            Title = "Invalid Search Option",
+            Detail = $"options.{option} must be {range}.",
+            Status = 400,
+            Extensions = { ["code"] = code, ["option"] = option }
+        });
 
     internal static IResult TooManyMatterTypesProblem() =>
         Results.Problem(new ProblemDetails

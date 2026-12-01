@@ -317,6 +317,13 @@ public sealed class ScheduledJobHost : BackgroundService
                 persistedRunId = await _store
                     .RecordRunStartAsync(jobId, context.Trigger, context.CorrelationId, scheduledFireUtc: null, cancellationToken)
                     .ConfigureAwait(false);
+
+                // One run, one id (#3400): the id the store recorded is the one the admin API returns, so the handler
+                // and every log line of the run carry it too. The host's own id stays only as the in-flight tracking key.
+                if (persistedRunId != Guid.Empty)
+                {
+                    context = context with { RunId = persistedRunId };
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -776,6 +783,13 @@ public sealed class ScheduledJobHost : BackgroundService
                 persistedRunId = await _store
                     .RecordRunStartAsync(jobId, context.Trigger, context.CorrelationId, scheduledFireUtc, stoppingToken)
                     .ConfigureAwait(false);
+
+                // One run, one id (#3400): carry the stored id into the handler and every log line. If persistence
+                // fails (below) the run has no stored record, so it keeps the host's own id - nothing to mismatch.
+                if (persistedRunId != Guid.Empty)
+                {
+                    context = context with { RunId = persistedRunId };
+                }
             }
             catch (Exception ex)
             {
