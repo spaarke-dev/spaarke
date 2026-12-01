@@ -81,7 +81,7 @@ How each item is met:
 2. **Server-side row choice.** The run query's only conditions are the request id and the intake-run job type.
 3. **Output document ids.**
    - External: only the ids the requester's own `GET /servicerequests/{id}/documents` would list. `ExternalProjectDataEndpoints.ListedDocumentIdsAsync` runs that route's parent check, query and invoice rule; the list route now calls the same `VisibleDocumentsAsync`. A check that cannot be made is 503, never a partial list.
-   - Internal: only documents that exist, are active and are filed on the request (`IntakeRunStore.IsRequestContentAsync`, the check the run applies to its inputs). This is the default of `IntakeRunStatusService.GetAsync`, so the MCP status tool gets it too.
+   - Internal: only documents that exist, are active and are filed on the request (`IntakeRunStore.IsRequestContentAsync`, the check the run applies to its inputs), and, since review 2, readable as the caller (below).
    - Asked only when a run has released outputs.
 4. **Column list.** A test pins the run query to exactly the eight status columns. Its check fires on every-column and on an added admin column, and not on the status list.
 5. **Ledger.** The `GovernedFile` row of the external route names the set and the output rule.
@@ -91,5 +91,20 @@ How each item is met:
    - The owner-prerequisite table in the test fixture gains the processing-job Read.
 
 Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed).
+
+## Review 2 follow-ups
+
+- **F4, list ceiling.** The external output ids now also need the document list route's own workforce ceiling (Read on the request and on `sprk_document`).
+  - Without it, a role that passes the runs route but not the list route saw ids that the list itself refuses.
+  - `ExternalProjectDataEndpoints.ReadCeiling(kind)` is the one definition. The four document list routes declare it, and `ListedDocumentIdsAsync` checks it (`WorkforceRoleCeilingGate.AdmitsAsync`).
+  - A role without document Read sees no ids.
+- **K1, taken as a fix: internal outputs the caller cannot open.** Intake outputs are created Restricted, so Read on the request does not imply Read on them.
+  - The internal rule, `IntakeRunStatusService.CallerReadableOutputs(token)`, keeps an id only when its document is filed on the request and the caller's own rights on it include Read.
+  - The rights are asked as the caller, for the set at once.
+  - An answer Dataverse did not give is 503, never a partial list.
+  - `GetAsync` now requires an output rule, so the MCP status tool (044) must pass this one or another.
+- **F2, ledger.** The citations of the internal filter's credited form are corrected, and its governed-file row names `GetCallerRightsAsync`.
+- **K2, cost.** Once a run has released outputs, every external status call also runs the request's document list (its parent check, query and invoice rule). Internally, each status call makes one document read per released output and one set question for the caller's rights. Before release, neither happens.
+- **K3.** A fault in the filed-on-the-request read is now tested: 503.
 
 rework: none task 024

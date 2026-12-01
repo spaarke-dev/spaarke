@@ -361,9 +361,10 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Intake/IntakeRunStatusEndpoints.cs", Scope.RouteLevelGate,
             "GET /api/intake/requests/{requestId}/runs (spaarke-intake-pipeline-r1 task 024, FR-16) -- the Console's run status of an intake "
             + "request. The route carries the credited AddEndpointFilter<IntakeRunStatusAuthorizationFilter>: Read on the sprk_servicerequest "
-            + "AS THE CALLER through IntakeRunStatusService.CanCallerReadAsync (the equalised gate question); no Read, an unknown id and a "
+            + "AS THE CALLER through IntakeRunStatusService.GetCallerRightsAsync (the equalised gate question); no Read, an unknown id and a "
             + "fault are one 404 with no data. The read is app-only (IntakeRunStore, intake job type only, status columns only); a read "
-            + "fault after authorization is 503."),
+            + "fault after authorization is 503; an output document id is shown only when it is filed on the request and the caller can "
+            + "read it (IntakeRunStatusService.CallerReadableOutputs, asked as the caller; an unknown answer is 503)."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -687,7 +688,7 @@ public partial class RouteAuthorizationGuardTests
             + "(a)): RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestRuns), Read on sprk_servicerequest and on "
             + "sprk_processingjob, this route only; the group's filter refuses a workforce contact whose role lacks either (403) before "
             + "the requester check. Output document ids are only those the requester's own GET /servicerequests/{id}/documents would "
-            + "list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync)."),
+            + "list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync, that route's workforce ceiling included)."),
         new GovernedFile("Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs", Scope.GroupGated,
             "POST /api/v1/external/{matters|projects|workassignments}/{id}/invoice-submissions, GET /api/v1/external/invoice-submissions"
             + "/{id} and GET /api/v1/external/invoice-submissions (ebilling-r1 task 044, FR-17 SPA channel, NFR-10) on the COLLABORATION "
@@ -1512,15 +1513,15 @@ public partial class RouteAuthorizationGuardTests
             + "caller issued (one 404, :253); an unmapped request type is denied (:146-151)."),
         new CreditedForm("AddEndpointFilter<IntakeRunStatusAuthorizationFilter>", "Api/Intake/IntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller's rights on the route's sprk_servicerequest, asked AS THE CALLER through "
-            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:125), which asks "
-            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:118) and answers None for no "
-            + "token, an empty id and any fault (:113, :124); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:126); "
-            + "a refusal, a missing service or an unparsable id is the one 404 (:122, :128)."),
+            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:127), which asks "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:126) and answers None for no "
+            + "token, an empty id and any fault (:121, :132); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:128); "
+            + "a refusal, a missing service or an unparsable id is the one 404 (:124, :130)."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
             + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
-            + "ExternalIntakeRunStatusEndpoints.cs:109), requiring Read in AccessRights (:113); an undecided refusal and any fault deny (:118); "
-            + "a missing principal, an unparsable id or a missing reader is the one 404 (:134-141, :148). App-only, no OBO."),
+            + "ExternalIntakeRunStatusEndpoints.cs:111), requiring Read in AccessRights (:115); an undecided refusal and any fault deny (:120); "
+            + "a missing principal, an unparsable id or a missing reader is the one 404 (:136-143, :150). App-only, no OBO."),
         new CreditedForm("AddExternalInvoiceSubmissionAuthorizationFilter", "Api/ExternalAccess/ExternalInvoiceSubmissionAuthorizationFilter.cs",
             "ebilling-r1 task 044: a submit needs Read and Create on the route's core record from the evaluator's post-veto rights "
             + "(principal.RightsOn, ExternalInvoiceSubmissionAuthorizationFilter.cs:153) and a firm among the caller contact's conferring "

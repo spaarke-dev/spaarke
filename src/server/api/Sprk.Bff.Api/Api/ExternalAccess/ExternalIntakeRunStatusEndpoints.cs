@@ -22,6 +22,7 @@
 using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.ExternalAccess;
@@ -61,6 +62,7 @@ public static class ExternalIntakeRunStatusEndpoints
         IntakeRunStatusService service,
         ExternalDataService data,
         ExternalModuleRegistry modules,
+        IDataversePrivilegeChecker privileges,
         [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<IntakeRunStatusService> logger,
         CancellationToken ct)
@@ -72,19 +74,19 @@ public static class ExternalIntakeRunStatusEndpoints
         }
 
         return IntakeRunStatusEndpoints.ReadAsync(id, httpContext, service, logger, ct,
-            (requestId, _, token) => ListedOutputsAsync(requestId, principal, data, modules, hideInvoices, token));
+            (requestId, _, token) => ListedOutputsAsync(requestId, principal, data, modules, privileges, hideInvoices, token));
     }
 
     /// <summary>
     /// uac-r2 ruling item 3: the output ids a requester may see are the ids their own <c>GET /servicerequests/{id}/documents</c> would list
-    /// (<see cref="ExternalProjectDataEndpoints.ListedDocumentIdsAsync"/>: that route's parent check, query and invoice rule). A check that
+    /// (<see cref="ExternalProjectDataEndpoints.ListedDocumentIdsAsync"/>: that route's workforce ceiling, parent check, query and invoice rule). A check that
     /// could not be made throws, so the route answers 503 rather than a partial list.
     /// </summary>
     private static async Task<IReadOnlySet<Guid>> ListedOutputsAsync(
         Guid requestId, CallerPrincipal principal, ExternalDataService data, ExternalModuleRegistry modules,
-        ExternalInvoiceHiding? hideInvoices, CancellationToken ct) =>
+        IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, CancellationToken ct) =>
         await ExternalProjectDataEndpoints.ListedDocumentIdsAsync(
-                ExternalDataService.DocumentParentKind.ServiceRequest, requestId, principal, data, modules, hideInvoices, data.Logger, ct)
+                ExternalDataService.DocumentParentKind.ServiceRequest, requestId, principal, data, modules, privileges, hideInvoices, data.Logger, ct)
             .ConfigureAwait(false)
         ?? throw new ExternalDataService.DataverseUnavailableException("The request's documents could not be checked.");
 

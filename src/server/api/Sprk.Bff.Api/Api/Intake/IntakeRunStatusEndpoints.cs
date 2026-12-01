@@ -57,22 +57,24 @@ public static class IntakeRunStatusEndpoints
         IntakeRunStatusService service,
         ILogger<IntakeRunStatusService> logger,
         CancellationToken cancellationToken) =>
-        ReadAsync(requestId, http, service, logger, cancellationToken);
+        // The output ids this caller may open: filed on the request and readable AS THE CALLER (review 2).
+        ReadAsync(requestId, http, service, logger, cancellationToken,
+            service.CallerReadableOutputs(TokenHelper.ExtractBearerTokenOrNull(http)));
 
     /// <summary>
     /// The handler both routes share, reached only after the route's filter allowed the caller: the status, 404 for a request that is gone or
     /// is not an intake request, 503 for a read fault (the output-id check's included).
     /// </summary>
-    /// <param name="keepOutputs">The route's output-id rule (<see cref="IntakeRunStatusService.GetAsync"/>); null on the internal route,
-    /// which keeps only the documents filed on the request.</param>
+    /// <param name="keepOutputs">The route's output-id rule (<see cref="IntakeRunStatusService.GetAsync"/>): the caller's readable outputs
+    /// internally (<see cref="IntakeRunStatusService.CallerReadableOutputs"/>), the requester's own document list externally.</param>
     internal static async Task<IResult> ReadAsync(
         Guid requestId, HttpContext http, IntakeRunStatusService service, ILogger logger, CancellationToken ct,
-        IntakeOutputDocumentFilter? keepOutputs = null)
+        IntakeOutputDocumentFilter keepOutputs)
     {
         IntakeRequestRunStatusDto? status;
         try
         {
-            status = await service.GetAsync(requestId, ct, keepOutputs).ConfigureAwait(false);
+            status = await service.GetAsync(requestId, keepOutputs, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

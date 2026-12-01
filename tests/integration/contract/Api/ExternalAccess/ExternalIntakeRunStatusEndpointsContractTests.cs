@@ -219,6 +219,34 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
             p.Kind == ExternalDataService.DocumentParentKind.ServiceRequest && p.Id == IntakeRunTestBed.RequestId);
     }
 
+    // Review 2 F4: the document list's own workforce ceiling (Read on the request and on sprk_document) applies to the output ids too.
+    [Fact]
+    public async Task GetRuns_OnceApproved_AWorkforceRoleWithoutDocumentRead_SeesNoOutputIds()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Approve(bed.RunId);
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+        var runsOnly = new Dictionary<string, AccessRights>
+        {
+            [IntakeRunStore.RequestEntity] = AccessRights.Read,
+            [IntakeRunStore.RunEntity] = AccessRights.Read,
+        };
+
+        // Must-fire: the role passes the runs route's ceiling but not the document list's.
+        _ceiling.Ceiling = WorkforceRoleCeiling.Available(runsOnly);
+        var (withoutStatus, withoutBody, withoutText) = await GetAsync(bed, WorkforceContact(Requester));
+
+        // Must-not-fire: the same role with Read on sprk_document.
+        _ceiling.Ceiling = WorkforceRoleCeiling.Available(new Dictionary<string, AccessRights>(runsOnly) { ["sprk_document"] = AccessRights.Read });
+        var (withStatus, withBody, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        withoutStatus.Should().Be(HttpStatusCode.OK);
+        OutputIds(withoutBody!).Should().BeEmpty();
+        withoutText.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+        withStatus.Should().Be(HttpStatusCode.OK);
+        OutputIds(withBody!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+    }
+
     [Fact]
     public async Task GetRuns_OnceApproved_WhenTheDocumentListCheckCannotBeMade_Is503_WithNoPartialAnswer()
     {

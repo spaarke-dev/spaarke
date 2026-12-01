@@ -153,11 +153,31 @@ public sealed class IntakeRunStatusEndpointsContractTests
             [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, requestId),
         });
 
+    /// <summary>
+    /// The caller's own rights on each output document (the probe's set question): <paramref name="rights"/> for every one, where null is
+    /// "Dataverse gave no answer". Records the document ids asked.
+    /// </summary>
+    private static List<Guid> CallerRightsOnOutputs(IntakeApprovalTestBed bed, AccessRights? rights)
+    {
+        var asked = new List<Guid>();
+        bed.Probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
+                It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string? token, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
+            {
+                token.Should().Be(Alice.Token, "the rights are asked as the caller");
+                targets.Should().OnlyContain(t => t.EntitySet == "sprk_documents");
+                asked.AddRange(targets.Select(t => t.RecordId));
+                return targets.Select(_ => rights).ToList();
+            });
+        return asked;
+    }
+
     [Fact]
     public async Task GetRuns_OnceApproved_AndOnceReturned_GivesTheOutputIds()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         SeedOutputDocument(bed, IntakeRunTestBed.RequestId);
+        var asked = CallerRightsOnOutputs(bed, AccessRights.Read);
 
         bed.Run.Approve(bed.RunId); // approved, its continuation not run yet
         var (_, approvedBody, _) = await GetAsync(bed, Alice);
@@ -173,6 +193,57 @@ public sealed class IntakeRunStatusEndpointsContractTests
         returned["completedOn"].Should().NotBeNull();
         StageStatus(returned, IntakeRunStage.Return).Should().Be(IntakeStageStatuses.Completed);
         OutputIds(returned).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        asked.Should().OnlyContain(id => id == IntakeRunTestBed.OutputDocumentId);
+    }
+
+    // Review 2 (K1 taken as a fix): intake outputs are created Restricted, so Read on the request does not imply Read on them. An output the
+    // caller cannot open is not shown; a rights answer Dataverse did not give is 503, never a partial list. The test above is the control.
+    [Fact]
+    public async Task GetRuns_OnceApproved_AnOutputTheCallerCannotOpen_IsDropped()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        SeedOutputDocument(bed, IntakeRunTestBed.RequestId);
+        var asked = CallerRightsOnOutputs(bed, AccessRights.Write); // rights on it, but not Read
+        bed.Run.Approve(bed.RunId);
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(OnlyRun(body!)).Should().BeEmpty();
+        text.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+        asked.Should().Equal(IntakeRunTestBed.OutputDocumentId);
+    }
+
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheCallersRightsOnAnOutputAreUnanswered_Is503()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        SeedOutputDocument(bed, IntakeRunTestBed.RequestId);
+        CallerRightsOnOutputs(bed, rights: null);
+        bed.Run.Approve(bed.RunId);
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.StatusUnavailableCode);
+        text.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+    }
+
+    // Review 2 K3: the filed-on-the-request read faulting is 503 as well.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheOutputDocumentReadFaults_Is503()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        CallerRightsOnOutputs(bed, AccessRights.Read);
+        bed.Run.Approve(bed.RunId);
+        bed.Run.Dataverse.Mock.Setup(s => s.RetrieveAsync(IntakeRunStore.DocumentEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("SECRET-DOCUMENT-READ"));
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.StatusUnavailableCode);
+        text.Should().NotContain("SECRET-DOCUMENT-READ").And.NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
     }
 
     // uac-r2 ruling item 3 (internal): an output id is shown only when its document is active and filed on THIS request; the approved

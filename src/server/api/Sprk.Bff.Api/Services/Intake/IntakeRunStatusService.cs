@@ -79,8 +79,8 @@ public static class IntakeStageStatuses
 /// <para><b>Outputs (FR-11, ADR-015).</b> Output document ids are given only for a run that is approved (approved by a person, or its approval
 /// stage completed because the harness needs none) or returned, and never for a rejected run; the set is the one the approval covers
 /// (<see cref="IntakeApprovalService"/>): the documents by role and the output document, narrowed to the documents the caller can reach
-/// through the request (<see cref="GetAsync"/>'s <c>keepOutputs</c>; by default those filed on the request). No document text or AI output
-/// is read.</para>
+/// through the request and may open (<see cref="GetAsync"/>'s <c>keepOutputs</c>: <see cref="CallerReadableOutputs"/> internally, the
+/// requester's own document list externally). No document text or AI output is read.</para>
 /// </remarks>
 public class IntakeRunStatusService
 {
@@ -137,11 +137,12 @@ public class IntakeRunStatusService
     /// The request's run status, or null when the request is gone or is not an intake request. Call only after the caller was authorized.
     /// A read fault propagates (the route's 503).
     /// </summary>
-    /// <param name="keepOutputs">Which released output document ids the caller may see (the external route: the ids its own document list of
-    /// the request would return). Null: only the documents filed on this request (<see cref="RegardingRequestAsync"/>). Asked only when a
-    /// run has released outputs; an id it does not return is dropped.</param>
-    public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, CancellationToken ct, IntakeOutputDocumentFilter? keepOutputs = null)
+    /// <param name="keepOutputs">Which released output document ids the caller may see: an internal caller's
+    /// <see cref="CallerReadableOutputs"/>, the external route's own document list of the request. Required, so no caller can skip the
+    /// rule. Asked only when a run has released outputs; an id it does not return is dropped; a fault propagates (503).</param>
+    public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, IntakeOutputDocumentFilter keepOutputs, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(keepOutputs);
         var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
         if (request?.IntakeStage is not { } stage)
         {
@@ -153,16 +154,44 @@ public class IntakeRunStatusService
         if (released.Count > 0)
         {
             // uac-r2 ruling, item 3: a run's state names its outputs, but only a document the caller could reach through the request is shown.
-            var keep = await (keepOutputs ?? RegardingRequestAsync)(requestId, released, ct).ConfigureAwait(false);
+            var keep = await keepOutputs(requestId, released, ct).ConfigureAwait(false);
             runs = runs.Select(r => r with { OutputDocumentIds = r.OutputDocumentIds.Where(keep.Contains).ToList() }).ToList();
         }
 
         return new IntakeRequestRunStatusDto(requestId, RequestStageName(stage), runs);
     }
 
+    /// <summary>
+    /// The output rule of an INTERNAL caller (the Console route and the MCP status tool, task 044), asked with that caller's own token: an id is
+    /// kept only when its document exists, is active and is filed on the request (<see cref="RegardingRequestAsync"/>) AND the caller's own
+    /// rights on it include Read (review 2: intake outputs are created Restricted, so Read on the request does not imply Read on them). The
+    /// rights are asked as the caller, for the whole set at once (<see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>);
+    /// an answer Dataverse did not give (a fault, a throttle, no token) throws, so the route answers 503, never a partial list.
+    /// </summary>
+    public IntakeOutputDocumentFilter CallerReadableOutputs(string? bearerToken) => async (requestId, documentIds, ct) =>
+    {
+        var regarding = (await RegardingRequestAsync(requestId, documentIds, ct).ConfigureAwait(false)).ToList();
+        if (regarding.Count == 0)
+        {
+            return new HashSet<Guid>();
+        }
+
+        var rights = await _probe.GetCallerRightsForRecordsOrUnknownAsync(
+            bearerToken, regarding.Select(id => (DocumentEntitySet, id)).ToList(), ct).ConfigureAwait(false);
+        if (rights is null || rights.Count != regarding.Count || rights.Any(r => r is null))
+        {
+            throw new InvalidOperationException("The caller's rights on the request's output documents could not be read.");
+        }
+
+        return regarding.Where((_, i) => rights[i]!.Value.HasFlag(AccessRights.Read)).ToHashSet();
+    };
+
+    /// <summary>The Dataverse entity set of <c>sprk_document</c>, for the caller's rights on an output document.</summary>
+    internal const string DocumentEntitySet = "sprk_documents";
+
     /// <summary>The ids among <paramref name="documentIds"/> whose document exists, is active and is filed on the request
     /// (<see cref="IntakeRunStore.IsRequestContentAsync"/>, the check the run itself applies to its inputs). A read fault propagates.</summary>
-    internal async Task<IReadOnlySet<Guid>> RegardingRequestAsync(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    private async Task<IReadOnlySet<Guid>> RegardingRequestAsync(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
     {
         var keep = new HashSet<Guid>();
         foreach (var documentId in documentIds)
