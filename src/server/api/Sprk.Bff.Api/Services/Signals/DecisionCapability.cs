@@ -216,6 +216,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
         // claim handler describing the Signal's own core record, read as the caller). A read that cannot be answered offers nothing (503):
         // a plan that needs a claim is never shown without it.
         IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null;
+        DecisionPlanRefusedEdits? refusedEdits = null;
         if (WorkItemClaims.HandlerFor(_claimHandlers, lane, decision.CoreTable) is { } claims && decision.CoreId is { } claimedCore)
         {
             var claimFacts = await claims.DescribeAsync(_caller, [claimedCore], ct);
@@ -227,6 +228,18 @@ public sealed partial class DecisionCapability : IDecisionCapability
             if (claimFacts.TryGetValue(claimedCore, out var claimFact))
             {
                 prerequisites = [DecisionPlanPrerequisite.ForClaim(claimFact)];
+
+                // Task 015b (FR-09f): the edits left for the attorney to make by hand, shown before the decision. Read-only information on
+                // the same record the caller was just authorized to read, so it does not wait for a claim. Only for an item the handler
+                // described (an item that needs a claim is an intake item); a read that cannot be answered offers nothing (503), because
+                // a plan that hides refused edits would let the attorney approve a copy that lacks them without knowing it.
+                var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
+                if (!refused.Answered)
+                {
+                    return DecisionPlanReadResult.AccessUnavailable;
+                }
+
+                refusedEdits = refused.Edits;
             }
         }
 
@@ -262,7 +275,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
         var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, ct);
 
         return DecisionPlanReadResult.Ok(
-            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished, prerequisites));
+            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits));
     }
 
     /// <inheritdoc />

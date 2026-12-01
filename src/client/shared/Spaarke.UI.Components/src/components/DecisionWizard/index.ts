@@ -26,6 +26,8 @@ export type {
   DecisionParameter,
   DecisionPlan,
   DecisionPrerequisite,
+  DecisionRefusedEdit,
+  DecisionRefusedEdits,
   DecisionResolution,
   DecisionReview,
   DecisionWizardItem,

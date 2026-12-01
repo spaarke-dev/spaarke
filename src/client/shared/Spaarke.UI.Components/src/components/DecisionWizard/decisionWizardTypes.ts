@@ -119,6 +119,29 @@ export interface DecisionPlan {
    * `claim` today): the wizard reads `claim` and ignores any other kind as if it were absent. Absent: nothing is required, as before.
    */
   prerequisites?: DecisionPrerequisite[];
+  /**
+   * Intake pipeline task 015b (FR-09f): the edits the run left for the attorney to make by hand, shown on the first step before any
+   * action. Read-only information the server attaches to an intake approval item; absent for every other plan and when nothing was left
+   * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
+   */
+  refusedEdits?: DecisionRefusedEdits | null;
+}
+
+/**
+ * The edits an intake run left for the attorney to make by hand (task 015b). `count` is exact; `shown` is how many `edits` lists (the run
+ * caps its list), so `shown` can be smaller than `count`.
+ */
+export interface DecisionRefusedEdits {
+  count: number;
+  shown: number;
+  edits: DecisionRefusedEdit[];
+}
+
+/** One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). */
+export interface DecisionRefusedEdit {
+  index: number;
+  code: string;
+  topicId?: string | null;
 }
 
 /**

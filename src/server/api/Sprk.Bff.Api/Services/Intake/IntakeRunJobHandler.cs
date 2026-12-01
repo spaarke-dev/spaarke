@@ -324,6 +324,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
             Route = harnessRoute,
             Content = state.ContentDocumentIds.Select(id => new IntakeContentReference { DocumentId = id }).ToList(),
             CorrelationId = d.Job.CorrelationId,
+            IsFinalDelivery = d.Job.IsFinalDelivery,
         };
 
         // A step finished outside this loop (an engine completion, IntakeRunStore.RecordExternalStepResultAsync) stores its result but

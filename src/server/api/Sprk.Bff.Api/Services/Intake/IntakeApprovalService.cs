@@ -396,6 +396,32 @@ public class IntakeApprovalService
     /// <summary>The value of <see cref="IntakeRunStore.TriageCompletedMarker"/>: the review that completed the triage, and who completed it.</summary>
     internal static string TriageReviewKey(Guid reviewId, Guid contactId) => $"intake-triage-review:{reviewId:N}:{contactId:N}";
 
+    /// <summary>
+    /// Task 015b (FR-09f): the edits of the request's current run that were left for the attorney to make by hand, for the approval item
+    /// (read-only; the plan route has already authorized the caller on the Signal and the request). Only a request that is Awaiting approval
+    /// has any to show: a request in Needs triage has no outputs. The list comes through <see cref="IntakeRefusedEditsView"/>, the one place
+    /// that knows where the run keeps it. App-only reads (the run state is not a caller-readable record); a fault is unanswered, never a guess.
+    /// </summary>
+    public virtual async Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid requestId, CancellationToken ct)
+    {
+        try
+        {
+            var request = await _store.ReadApprovalRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request is not { IntakeStage: IntakeRequestStages.AwaitingApproval, CurrentRunId: { } runId })
+            {
+                return WorkItemRefusedEditsRead.None;
+            }
+
+            var run = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+            return new WorkItemRefusedEditsRead(true, IntakeRefusedEditsView.From(run?.State));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake approval: the refused edits of request {RequestId} could not be read ({ExceptionType})", requestId, ex.GetType().Name);
+            return WorkItemRefusedEditsRead.Unanswered;
+        }
+    }
+
     // ── The transitions ──────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>Claims the request for the caller (self-assignment only). A claim the caller already holds is Done with no write.</summary>

@@ -15,6 +15,9 @@ namespace Sprk.Bff.Api.Services.Signals;
 //     (SignalReadService.ApplyInvoiceReview) is the precedent for a server-set row member.
 //   Extension: this file adds ONE narrow interface resolved by the Signal's core table, with no registry or plugin mechanism: DI holds
 //     the implementations and WorkItemClaims.HandlerFor picks the one for a core table. The intake chain is its first implementation.
+//   Task 015b adds one more optional member to the same per-core-table interface (ReadRefusedEditsAsync, default: none) instead of a second
+//     interface: the intake approval item must show the edits left to make by hand, the plan route already asks this handler about the
+//     same record, and a new interface would add a DI registration (ADR-010) for one read.
 //   Cost of doing nothing: Claim stays host-wired, so the Console Worklist row cannot show it, the Record Decisions dialog and Copilot each
 //     need their own wiring, and no surface can show who holds an item, so a team queue cannot be worked.
 // =====================================================================================================================
@@ -69,6 +72,39 @@ public sealed record DecisionPlanPrerequisite(
         var other = claim.State == WorkItemClaimStates.Other;
         return new(ClaimKind, claim.State == WorkItemClaimStates.Mine, other ? claim.ClaimedByName : null, other);
     }
+}
+
+/// <summary>
+/// One edit left for the attorney to make by hand, as the decision plan shows it (task 015b, FR-09f): its index, the closed reason code
+/// and the pinned topic id. Never clause, plan or engine text (ADR-015); the client maps the code to a label from its own closed table.
+/// </summary>
+/// <param name="Index">The edit's 0-based index in the plan it was refused from.</param>
+/// <param name="Code">The closed reason code (the engine's <c>EDIT_REFUSAL_CODES</c>, or <c>edit_invalid</c>).</param>
+/// <param name="TopicId">The pinned standard's topic id; null, and not serialized, when the edit named none.</param>
+public sealed record DecisionPlanRefusedEdit(
+    int Index,
+    string Code,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TopicId = null);
+
+/// <summary>
+/// The edits of an intake request's run that were NOT applied, as the decision plan's <c>refusedEdits</c> member shows them before the
+/// attorney approves (task 015b). <see cref="Count"/> is exact; <see cref="Edits"/> is the stored list, which the run caps, so
+/// <see cref="Shown"/> can be smaller than <see cref="Count"/> (the clause table filed with the outputs has every row).
+/// </summary>
+/// <param name="Count">How many edits were left for the attorney to make by hand (exact).</param>
+/// <param name="Shown">How many of them <see cref="Edits"/> lists.</param>
+/// <param name="Edits">The listed edits.</param>
+public sealed record DecisionPlanRefusedEdits(int Count, int Shown, IReadOnlyList<DecisionPlanRefusedEdit> Edits);
+
+/// <summary>The answer of <see cref="IWorkItemClaimHandler.ReadRefusedEditsAsync"/>: whether the read was answered, and the edits (null
+/// when the item has none to show). An unanswered read is a fault: the plan route fails closed rather than show a plan without them.</summary>
+public sealed record WorkItemRefusedEditsRead(bool Answered, DecisionPlanRefusedEdits? Edits)
+{
+    /// <summary>The item has nothing to show.</summary>
+    public static readonly WorkItemRefusedEditsRead None = new(true, null);
+
+    /// <summary>The read could not be answered.</summary>
+    public static readonly WorkItemRefusedEditsRead Unanswered = new(false, null);
 }
 
 /// <summary>How a claim ended. Every value but <see cref="Claimed"/> wrote nothing.</summary>
@@ -130,6 +166,14 @@ public interface IWorkItemClaimHandler
     /// </summary>
     Task<IReadOnlyDictionary<Guid, WorklistClaim>?> DescribeAsync(
         IDataverseUserClient caller, IReadOnlyCollection<Guid> coreIds, CancellationToken ct);
+
+    /// <summary>
+    /// The edits left for the attorney to make by hand on the item whose core record is <paramref name="coreId"/>, for the decision plan
+    /// (task 015b). Called only after the plan route authorized the Signal and its core record as the caller AND <see cref="DescribeAsync"/>
+    /// described the record, so it is read-only information for any reader of the plan (no claim needed). Default: none. Never throws
+    /// except for the caller's own cancellation: a fault is <see cref="WorkItemRefusedEditsRead.Unanswered"/>.
+    /// </summary>
+    Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct) => Task.FromResult(WorkItemRefusedEditsRead.None);
 
     /// <summary>Claims <paramref name="coreId"/> for the caller of <paramref name="http"/>, running the handler's own checks as that
     /// caller first. Never throws for a refusal or a fault.</summary>

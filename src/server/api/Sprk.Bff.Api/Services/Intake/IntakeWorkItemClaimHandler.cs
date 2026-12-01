@@ -143,6 +143,10 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         return new WorklistClaim(WorkItemClaimStates.Other, string.IsNullOrWhiteSpace(claimerDisplayName) ? null : claimerDisplayName.Trim());
     }
 
+    /// <summary>Task 015b: the edits left to make by hand, from the request's current run (see <see cref="IntakeApprovalService.ReadRefusedEditsAsync"/>).</summary>
+    public Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct) =>
+        _approvals.ReadRefusedEditsAsync(coreId, ct);
+
     public async Task<WorkItemClaimResult> ClaimAsync(HttpContext http, Guid coreId, CancellationToken ct)
     {
         IntakeApprovalResult result;

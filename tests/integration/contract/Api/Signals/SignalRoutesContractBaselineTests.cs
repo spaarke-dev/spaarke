@@ -29,6 +29,8 @@ using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Ontology;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -356,6 +358,104 @@ public sealed partial class DecisionCommitServiceTests
             prerequisite.GetProperty("satisfied").GetBoolean().Should().Be(satisfied);
             prerequisite.TryGetProperty("claimedByName", out _).Should().BeFalse("only another person's claim is named");
             prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("not serialized unless someone else holds it");
+        }
+
+        // ── spaarke-intake-pipeline-r1 task 015b (FR-09f): the approval item's "changes to make by hand" ──────────────────────────────
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_ShowsTheExactCountTheListedCountAndEachEditsIndexCodeAndTopicOnly()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, RealisticRefusedEdits());
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var refused = JsonDocument.Parse(observed.Body).RootElement.GetProperty("refusedEdits");
+            refused.EnumerateObject().Select(p => p.Name).Should().Equal("count", "shown", "edits");
+            refused.GetProperty("count").GetInt32().Should().Be(30, "the count is exact even though the run lists fewer");
+            refused.GetProperty("shown").GetInt32().Should().Be(25, "the run stores at most 25");
+            refused.GetProperty("edits").EnumerateArray().Select(e => e.GetProperty("index").GetInt32()).Should().BeInAscendingOrder("the view lists by index");
+            refused.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId");
+            refused.GetProperty("edits").EnumerateArray().Count(e => e.TryGetProperty("topicId", out var topic) && topic.ValueKind == JsonValueKind.String).Should().BeLessThan(25, "an edit with no pinned topic carries none");
+            claims.RefusedAsked.Should().ContainSingle().Which.Should().Be(IntakeRequest);
+            Verify("plan.200.intake-approval.refused-edits", observed, 200);
+        }
+
+        /// <summary>
+        /// What the harness really writes for a run with 30 edits left by hand, read through <see cref="IntakeRefusedEditsView"/> (the one place the
+        /// plan reads them): the engine's refusals of the final plan first (their plan index), then the edits outside it numbered after the
+        /// plan's 20 edits; the run stores the first 25 (<see cref="IntakePersistedOutputs.MaxStoredRefusedEdits"/>) and the exact count.
+        /// </summary>
+        private static DecisionPlanRefusedEdits RealisticRefusedEdits()
+        {
+            var all = new List<IntakeRefusedEdit>
+            {
+                new(IntakeRefusedEdit.Sources.Engine, 4, "not_found", "nda.term"),
+                new(IntakeRefusedEdit.Sources.Engine, 19, "not_unique", "nda.oral-disclosure"),
+            };
+            all.AddRange(Enumerable.Range(20, 27).Select(i => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, i, i % 5 == 0 ? "edit_invalid" : "not_found", i % 5 == 0 ? string.Empty : "nda.housekeeping")));
+            all.Add(new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 47, "para_not_found", "nda.assignment"));
+            all.Should().HaveCount(30);
+            var state = new IntakeRunState
+            {
+                Outputs = new IntakePersistedOutputs(
+                    new Dictionary<string, Guid>(), new Dictionary<string, Guid>(), null, true, ["external"],
+                    RefusedEditCount: all.Count, RefusedEdits: all.Take(IntakePersistedOutputs.MaxStoredRefusedEdits).ToList()),
+            };
+            return IntakeRefusedEditsView.From(state)!;
+        }
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_IsTheSameForAReaderWhoCannotClaim()
+        {
+            // The list is read-only information on a record the reader was authorized to read: a masked holder (someone else has it) or an
+            // unclaimed item the caller cannot claim shows the same section. The plan route's existing rule is unchanged: it answers any
+            // reader of the Signal and its request; the claim only gates the actions.
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Other));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(2, "not_unique", "nda.a")]));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var root = JsonDocument.Parse(observed.Body).RootElement;
+            root.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Which.GetProperty("claimedByOther").GetBoolean().Should().BeTrue();
+            root.GetProperty("refusedEdits").GetProperty("count").GetInt32().Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithNoEditsLeftByHand_HasNoRefusedEditsMember_AndTheBaselineIsUnchanged()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Other, "Team Member B"));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("refusedEdits", out _).Should().BeFalse();
+            claims.RefusedAsked.Should().ContainSingle("the handler was asked and had nothing to show");
+            Verify("plan.200.intake-approval.claim-other", observed, 200);
+        }
+
+        [Fact]
+        public async Task Plan_200_ASignalOnACoreTableWithNoHandler_NeverAsksForRefusedEdits()
+        {
+            // Must-not-fire: an item whose core table has no claim handler (every non-intake plan) reads no refused edits.
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(0, "not_found")]));
+
+            var observed = await GetAsync(IntakeRig(), PlanRoute, claims: claims);
+
+            JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("refusedEdits", out _).Should().BeFalse();
+            claims.RefusedAsked.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Plan_503_TheRefusedEditsCannotBeRead_IsTheAccessUnavailableAnswer_NeverAPlanThatHidesThem()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = WorkItemRefusedEditsRead.Unanswered;
+
+            Verify("plan.503.access-unavailable", await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims), 503, "ontology.signal.access_unavailable");
         }
 
         [Fact]

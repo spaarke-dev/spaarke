@@ -9,7 +9,7 @@
     {
       "name": "refusals",
       "ok": true,
-      "detail": "1 edit(s) and 0 bookmark(s) refused; the edits are listed for the attorney"
+      "detail": "1 edit(s) and 0 bookmark(s) refused; the edits are listed for the attorney; 0 note(s) refused"
     },
     {
       "name": "package",
@@ -34,7 +34,7 @@
     {
       "name": "comments",
       "ok": true,
-      "detail": "new comments 13/13, text match True; dangling references []; unanchored comments []"
+      "detail": "new comments 14/14, text match True; dangling references []; unanchored comments []; by-hand comments 1 expected: all anchored"
     },
     {
       "name": "summary",

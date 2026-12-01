@@ -42,4 +42,22 @@ public interface IAgreementAi
     Task<AgreementEditPlan> BuildEditPlanAsync(
         AgreementEditPlanRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementEditReplan"/> ONCE over the edits that were refused (by the BFF anchor pre-check in
+    /// <see cref="BuildEditPlanAsync"/>, or by the redline engine) and returns at most one replacement per refused edit, on the same topic and
+    /// in the same plan edit shape. The model sees the closed <c>para_key</c> list, the kept edits and the refused edit with its reason code;
+    /// every replacement then goes through the SAME exact-match pre-check as a first-pass edit (against the clause as the kept edits leave it) and
+    /// is appended to the kept plan only if it fits. A replacement that does not fit is reported as still refused with its code. The facade
+    /// never asks twice and never repairs: the caller decides what a still-refused edit becomes (spaarke-intake-pipeline-r1 task 015b, FR-09f).
+    /// With nothing to rewrite no Action runs.
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation or the kept plan is malformed, or two refused edits share an index (a caller bug).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, the output does not meet its contract, or the merged plan is refused
+    /// (<see cref="AgreementAiException.PlanInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementReplanResult> ReplanRefusedEditsAsync(
+        AgreementReplanRequest request,
+        CancellationToken cancellationToken = default);
 }

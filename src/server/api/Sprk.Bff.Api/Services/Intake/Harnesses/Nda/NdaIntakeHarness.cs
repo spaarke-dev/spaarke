@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -34,7 +35,11 @@ namespace Sprk.Bff.Api.Services.Intake.Harnesses.Nda;
 /// read verifies it; a plan blob with no recorded hash is never used (the step runs again, through the facade).</item>
 /// <item><c>redline</c> (external): the engine applies the plan to the original draft and runs <c>check_outputs</c>; only a passed
 /// check stores a result (task 014), so a failed check holds the run and nothing reaches Persist or approval (FR-09c).</item>
-/// <item><c>outputs</c>: the check report and the refused-edit report are read back and checked against the plan, the output
+/// <item><c>repair-plan</c> (task 015b): the one AI rewrite of the refused edits; a content-addressed repair plan, or a token when no
+/// repair pass is needed.</item>
+/// <item><c>redline.repair</c> (external, operation <c>redline</c>, the next attempt): the one repair pass on the original draft, or
+/// completed without a dispatch when the repair plan is a token.</item>
+/// <item><c>outputs</c>: the final pass's check report and refused-edit report are read back and checked against the plan it ran, the output
 /// container is decided again, every output row's owner is resolved, and any row already at one of the run's deterministic ids is
 /// checked for provenance. Anything that does not hold up holds the run (Persist cannot hold).</item>
 /// </list>
@@ -59,9 +64,13 @@ namespace Sprk.Bff.Api.Services.Intake.Harnesses.Nda;
 /// <para><b>Prior markup and the .docx</b> (ADR-049 Path C): the harness never opens, edits or post-processes a .docx. It copies the
 /// engine's outputs byte for byte; preserving prior revisions and comments is the engine's contract, checked by its
 /// <c>check_outputs</c>.</para>
-/// <para><b>Refused edits</b> (owner 2026-12-01, task 015a): the engine runs in skip-and-report mode, so a single refused edit never
-/// fails the run; the edits that fit are applied. Engine refusals become the engine's "Changes to make by hand" rows; every refusal
-/// (pre-check and engine) is stamped on the run and in the clause table as codes and ids only. The AI rewrite pass is task 015b.</para>
+/// <para><b>Refused edits</b> (owner 2026-11-26 "A, with B as backup"; tasks 015a, 015b): the engine runs in skip-and-report mode with
+/// <c>--comment-refused</c>, so a single refused edit never fails the run; the edits that fit are applied. A pre-check refusal whose
+/// <c>para</c> is a key of the closed list travels as a comment-only note from the first pass. <c>repair-plan</c> gives every refused edit
+/// (engine and pre-check) exactly ONE AI rewrite in one call; when at least one rewrite passes the pre-check, <c>redline.repair</c> runs
+/// exactly ONE more engine pass on the ORIGINAL draft with the rewrites merged into the plan, and an edit still refused is a by-hand comment
+/// on its paragraph in the internal redline only (the engine's own; the external and clean copies never carry it) plus a manual row. The
+/// final pass's outputs are filed; every refusal is stamped on the run and in the clause table as index, code and topic only.</para>
 /// <para><b>Logging</b> (ADR-015): ids, codes and counts only — never clause text, plan text, file names or report details. The SPE
 /// upload path is the run and the role only; the display name is written to the row alone.</para>
 /// <para>§11: <i>Existing</i> - the task 012 harness contract, the task 014 dispatcher and staging, <see cref="IAgreementAi"/> (task 004),
@@ -76,10 +85,18 @@ public class NdaIntakeHarness : IIntakeHarness
 
     internal const string TargetStep = "target";
     internal const string EditPlanStep = "edit-plan";
+    internal const string RepairPlanStep = "repair-plan";
+
+    /// <summary>The repair pass: a step that names its engine operation (task 015b-3a), so it runs <c>redline</c> under the next attempt.</summary>
+    internal const string RepairStep = IntakeEngineOperations.Redline + ".repair";
     internal const string OutputsStep = "outputs";
 
     internal const string TargetKind = "nda-target";
     internal const string EditPlanKind = "nda-edit-plan";
+    internal const string RepairPlanKind = "nda-repair-plan";
+
+    /// <summary>The <see cref="RepairStep"/> result when no repair pass runs (its reference is the repair-plan token); nothing was dispatched.</summary>
+    internal const string RepairNotNeededKind = "nda-repair-not-needed";
     internal const string OutputsKind = "nda-outputs-verified";
 
     /// <summary>Document roles (keys of <see cref="IntakeHarnessPersistResult.DocumentIdsByRole"/>).</summary>
@@ -203,6 +220,8 @@ public class NdaIntakeHarness : IIntakeHarness
         new(IntakeEngineOperations.Segment, IntakeHarnessStage.Analyse, External: true),
         new(EditPlanStep, IntakeHarnessStage.Analyse),
         new(IntakeEngineOperations.Redline, IntakeHarnessStage.Build, External: true),
+        new(RepairPlanStep, IntakeHarnessStage.Build),
+        new(RepairStep, IntakeHarnessStage.Build, External: true),
         new(OutputsStep, IntakeHarnessStage.Build),
     ];
 
@@ -221,6 +240,8 @@ public class NdaIntakeHarness : IIntakeHarness
             IntakeEngineOperations.Segment => SegmentAsync(request, completedSteps, cancellationToken),
             EditPlanStep => EditPlanAsync(request, completedSteps, cancellationToken),
             IntakeEngineOperations.Redline => RedlineAsync(request, completedSteps, cancellationToken),
+            RepairPlanStep => RepairPlanAsync(request, completedSteps, cancellationToken),
+            RepairStep => RepairRedlineAsync(request, completedSteps, cancellationToken),
             OutputsStep => VerifyOutputsAsync(request, completedSteps, cancellationToken),
             _ => Task.FromResult(IntakeHarnessStepOutcome.Held(IntakeRunCodes.HarnessContract)),
         };
@@ -448,6 +469,10 @@ public class NdaIntakeHarness : IIntakeHarness
             return Hold(request, EditPlanStep, NdaIntakeCodes.StandardMissing);
         }
 
+        // Task 015b: an edit the pre-check refused whose para is a key of the closed list travels to the engine from this first pass as a
+        // comment-only note (exact para match by the engine; never an edit), so the first-pass internal redline already marks its
+        // paragraph. Its content is kept in this blob only, so the repair step can hand it to the one rewrite.
+        var paraKeys = ParaKeys(clauses);
         var staged = new NdaEditPlan(
             1,
             plan.StandardName,
@@ -455,24 +480,132 @@ public class NdaIntakeHarness : IIntakeHarness
             plan.EditCount,
             plan.RefusedEdits.Select(r => new NdaPrecheckRefusal(r.Index, r.Code, r.TopicId)).ToList(),
             plan.UnplaceableFindings.Select(f => new NdaUnplaceable(f.TopicId, f.SectionIndex)).ToList(),
-            plan.PlanJson);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(staged, Json);
-        var sha = Sha256Hex(bytes);
-        var blob = EditPlanBlob(request.RunId, sha);
-
-        // Content-addressed: a blob already at this name must be these bytes (a write that lost a race, or one planted there).
-        if (!await _staging.CreateIfAbsentAsync(blob, BinaryData.FromBytes(bytes), IntakeEngineStaging.JsonContentType, ct).ConfigureAwait(false)
-            && await _staging.ReadInputAsync(request.RunId, blob, ct).ConfigureAwait(false) is var existing
-            && (existing is null || Sha256Hex(existing.ToArray()) != sha))
+            plan.PlanJson,
+            NotesFor(plan.RefusedEdits, paraKeys),
+            plan.RefusedEdits.Where(r => r.Content is not null)
+                .Select(r => new NdaPrecheckContent(r.Index, r.Content!.Para, r.Content.EditJson)).ToList());
+        var blob = await StagePlanBlobAsync(request.RunId, EditPlanBlobName, staged, ct).ConfigureAwait(false);
+        if (blob is null)
         {
             return Hold(request, EditPlanStep, NdaIntakeCodes.PlanIntegrity);
         }
 
         _logger.LogInformation(
-            "Intake run {RunId}: edit plan staged ({EditCount} edits, {PrecheckRefused} refused by the pre-check, {Unplaceable} unplaceable findings)",
-            request.RunId, plan.EditCount, plan.RefusedEdits.Count, plan.UnplaceableFindings.Count);
+            "Intake run {RunId}: edit plan staged ({EditCount} edits, {PrecheckRefused} refused by the pre-check, {Notes} by-hand notes, {Unplaceable} unplaceable findings)",
+            request.RunId, plan.EditCount, plan.RefusedEdits.Count, staged.Notes!.Count, plan.UnplaceableFindings.Count);
         return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = EditPlanKind, Reference = blob });
     }
+
+    /// <summary>
+    /// Writes a plan blob content-addressed (its name carries the SHA-256 of its exact bytes) and returns the name; null when a blob already
+    /// at that name is not these bytes (a write that lost a race leaves the same bytes; anything else was planted there).
+    /// </summary>
+    private async Task<string?> StagePlanBlobAsync<T>(Guid runId, string name, T content, CancellationToken ct)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(content, Json);
+        var sha = Sha256Hex(bytes);
+        var blob = PlanBlob(runId, name, sha);
+        if (!await _staging.CreateIfAbsentAsync(blob, BinaryData.FromBytes(bytes), IntakeEngineStaging.JsonContentType, ct).ConfigureAwait(false)
+            && await _staging.ReadInputAsync(runId, blob, ct).ConfigureAwait(false) is var existing
+            && (existing is null || Sha256Hex(existing.ToArray()) != sha))
+        {
+            return null;
+        }
+
+        return blob;
+    }
+
+    /// <summary>
+    /// The by-hand notes for refused edits that are not in the plan the engine runs: one per edit whose kept content names a <c>para</c> of
+    /// the closed <c>para_key</c> list (exact, ordinal). The engine anchors it by the same exact match; an edit with no content or a
+    /// <c>para</c> outside the list gets the manual row only. Note text is the edit's own comment, else a fixed line; it goes to the staged
+    /// plan blob and the engine only.
+    /// </summary>
+    internal static IReadOnlyList<NdaNote> NotesFor(IEnumerable<AgreementRefusedEdit> refused, IReadOnlySet<string> paraKeys) =>
+        refused
+            .Where(r => r.Content is { } content && paraKeys.Contains(content.Para))
+            .Select(r => new NdaNote(r.Content!.Para, NoteComment(r.Content.EditJson), string.IsNullOrEmpty(r.TopicId) ? null : r.TopicId))
+            .ToList();
+
+    private static string NoteComment(string editJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(editJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(comment.GetString()))
+            {
+                return comment.GetString()!;
+            }
+        }
+        catch (JsonException)
+        {
+            // Falls back to the fixed line below.
+        }
+
+        return DefaultNoteComment;
+    }
+
+    internal const string DefaultNoteComment = "A change the review asked for in this paragraph could not be placed automatically.";
+
+    /// <summary>The closed <c>para_key</c> list of the engine's segmentation (non-null keys only).</summary>
+    internal static IReadOnlySet<string> ParaKeys(BinaryData clauses)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var doc = JsonDocument.Parse(clauses);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("sections", out var sections) && sections.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var section in sections.EnumerateArray())
+                {
+                    if (section.ValueKind == JsonValueKind.Object && section.TryGetProperty("para_key", out var key)
+                        && key.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(key.GetString()))
+                    {
+                        keys.Add(key.GetString()!);
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // No keys: every refused edit gets the manual row only.
+        }
+
+        return keys;
+    }
+
+    /// <summary>
+    /// The bytes the engine runs: the plan, plus its <c>notes</c> when there are any (the engine job always runs skip mode with
+    /// <c>--comment-refused</c>, which accepts them). With no notes the plan is sent exactly as written.
+    /// </summary>
+    internal static string EnginePlanJson(string planJson, IReadOnlyList<NdaNote>? notes)
+    {
+        if (notes is not { Count: > 0 })
+        {
+            return planJson;
+        }
+
+        var root = JsonNode.Parse(planJson)!.AsObject();
+        var array = new JsonArray();
+        foreach (var note in notes)
+        {
+            var item = new JsonObject { ["para"] = note.Para, ["comment"] = note.Comment };
+            if (!string.IsNullOrEmpty(note.Topic))
+            {
+                item["topic"] = note.Topic;
+            }
+
+            array.Add(item);
+        }
+
+        root["notes"] = array;
+        return root.ToJsonString(PlanWrite);
+    }
+
+    private static readonly JsonSerializerOptions PlanWrite = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // ── redline ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -491,7 +624,7 @@ public class NdaIntakeHarness : IIntakeHarness
             return Hold(request, IntakeEngineOperations.Redline, planCode!);
         }
 
-        var planBytes = Encoding.UTF8.GetBytes(plan.PlanJson);
+        var planBytes = Encoding.UTF8.GetBytes(EnginePlanJson(plan.PlanJson, plan.Notes));
         return await _dispatcher.DispatchAsync(new IntakeEngineDispatchRequest
         {
             RunId = request.RunId,
@@ -503,42 +636,385 @@ public class NdaIntakeHarness : IIntakeHarness
         }, ct).ConfigureAwait(false);
     }
 
-    // ── outputs ─────────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── repair-plan (task 015b) ─────────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<IntakeHarnessStepOutcome> VerifyOutputsAsync(
+    /// <summary>
+    /// The one AI rewrite of every refused edit (owner rule 2026-11-26, "A, with B as backup"): the edits the first-pass engine refused and
+    /// the ones the pre-check refused go to ONE <see cref="IAgreementAi.ReplanRefusedEditsAsync"/> call, in one index space (an engine
+    /// refusal keeps its plan index; the j-th pre-check refusal is N1 + j, N1 = the first plan's edit count). The result is stored and never
+    /// computed again (a stored step never runs again; the orchestrator skips it on a resume or a redelivery): a content-addressed repair
+    /// plan blob (the merged plan, the notes for the edits still refused, the still-refused list by code and topic) whose hash is the
+    /// recorded reference, or a token: <see cref="NdaRepairTokens.None"/> (nothing refused: no AI call), <see cref="NdaRepairTokens.NoRewrite"/>
+    /// (no rewrite passed the pre-check: no repair pass), <c>repair_skipped:{code}</c> (an AI answer a retry cannot change, an answer that
+    /// does not meet its contract (<c>output_invalid</c>), or a transient fault on the LAST delivery (<c>completion_failed</c>): the
+    /// first-pass outputs stand). A transient AI fault before the last delivery throws, so the delivery retries as any step does.
+    /// Refused edits never hold the run.
+    /// </summary>
+    private async Task<IntakeHarnessStepOutcome> RepairPlanAsync(
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
         var (plan, planCode) = await ReadEditPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
         if (plan is null)
         {
-            return Hold(request, OutputsStep, planCode!);
+            return Hold(request, RepairPlanStep, planCode!);
         }
 
         var redline = EngineDispatch(request.RunId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
         if (redline is null)
         {
-            return Hold(request, OutputsStep, IntakeRunCodes.HarnessContract);
+            return Hold(request, RepairPlanStep, IntakeRunCodes.HarnessContract);
         }
 
-        // The completion stored a result only for a passed check (task 014); the report is read back so a pass rests on the report the
-        // outputs came with, not on one field of the engine's message.
-        if (!ChecksPassed(await _staging.ReadOutputAsync(redline.Value, CheckReportFile, ct).ConfigureAwait(false)))
+        var engineRefused = ReadRefusedReport(await _staging.ReadOutputAsync(redline.Value, RefusedReportFile, ct).ConfigureAwait(false), plan);
+        if (engineRefused is null)
         {
-            return Hold(request, OutputsStep, IntakeEngineCodes.CheckFailed);
+            return Hold(request, RepairPlanStep, IntakeEngineCodes.ContractError);
         }
 
-        if (ReadRefusedReport(await _staging.ReadOutputAsync(redline.Value, RefusedReportFile, ct).ConfigureAwait(false), plan) is null)
+        var refused = RefusedForRewrite(plan, engineRefused);
+        if (refused.Count == 0)
         {
-            return Hold(request, OutputsStep, IntakeEngineCodes.ContractError);
+            return RepairToken(request, NdaRepairTokens.None);
         }
 
-        foreach (var (_, file, _) in Outputs)
+        var segment = EngineDispatch(request.RunId, completedSteps, IntakeEngineOperations.Segment, IntakeEngineResultKinds.Segment);
+        var clauses = segment is null ? null : await _staging.ReadOutputAsync(segment.Value, ClausesFile, ct).ConfigureAwait(false);
+        if (clauses is null)
         {
-            if (!await _staging.ExistsAsync(redline.Value.Output(file), ct).ConfigureAwait(false))
+            return Hold(request, RepairPlanStep, IntakeEngineCodes.ContractError);
+        }
+
+        AgreementReplanResult result;
+        try
+        {
+            result = await _ai.ReplanRefusedEditsAsync(new AgreementReplanRequest
             {
-                return Hold(request, OutputsStep, IntakeEngineCodes.ContractError);
+                SegmentationJson = clauses.ToString(),
+                KeptPlanJson = WithoutEdits(plan.PlanJson, engineRefused.Keys),
+                RefusedEdits = refused,
+                SubjectId = request.RunId,
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Sprk.Bff.Api.Configuration.FeatureDisabledException)
+        {
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.Disabled));
+        }
+        catch (AgreementAiException ai) when (ai.ReasonCode is AgreementAiException.BindingMissing or AgreementAiException.PlanInvalid)
+        {
+            return RepairToken(request, NdaRepairTokens.Skipped(ai.ReasonCode));
+        }
+        catch (ArgumentException)
+        {
+            // The facade refused the request before any model call (a harness bug); a retry would refuse it again. The message is not
+            // logged (it names an edit index and a code only, but nothing here needs it).
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.RequestInvalid));
+        }
+        catch (AgreementAiException ai) when (ai.ReasonCode == AgreementAiException.OutputInvalid)
+        {
+            // The model ANSWERED, and the answer does not meet its contract: a retry is another call that is never made (one rewrite per
+            // run), and the first-pass outputs are valid as they are.
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid));
+        }
+        catch (AgreementAiException ai) when (ai.ReasonCode == AgreementAiException.CompletionFailed && request.IsFinalDelivery)
+        {
+            // No answer. Until the last delivery the fault is thrown and the step retried (below: it propagates); the last delivery has no
+            // retry left, and a fault in an optional repair must not hold the run (owner rule 2026-12-01).
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.CompletionFailed));
+        }
+
+        if (result.Replacements.Count == 0)
+        {
+            return RepairToken(request, NdaRepairTokens.NoRewrite);
+        }
+
+        if (!ReplanResultHoldsUp(result, refused, PlanEditTopics(plan).Count - engineRefused.Count))
+        {
+            return RepairToken(request, NdaRepairTokens.Skipped(NdaRepairTokens.ResultInvalid));
+        }
+
+        var repair = new NdaRepairPlan(
+            1,
+            result.PlanJson,
+            NotesFor(result.StillRefused, ParaKeys(clauses)),
+            result.StillRefused.Select(r => new NdaPrecheckRefusal(r.Index, r.Code, r.TopicId)).OrderBy(r => r.Index).ToList(),
+            result.Replacements.Select(r => r.RefusedIndex).Order().ToList());
+        var blob = await StagePlanBlobAsync(request.RunId, RepairPlanBlobName, repair, ct).ConfigureAwait(false);
+        if (blob is null)
+        {
+            return Hold(request, RepairPlanStep, NdaIntakeCodes.PlanIntegrity);
+        }
+
+        _logger.LogInformation(
+            "Intake run {RunId}: repair plan staged ({Refused} refused edits, {Rewritten} rewritten, {StillRefused} still refused, {Notes} by-hand notes)",
+            request.RunId, refused.Count, repair.Replaced.Count, repair.StillRefused.Count, repair.Notes.Count);
+        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = RepairPlanKind, Reference = blob });
+    }
+
+    private IntakeHarnessStepOutcome RepairToken(IntakeHarnessRequest request, string token)
+    {
+        _logger.LogInformation("Intake run {RunId}: no repair plan ({Token})", request.RunId, token);
+        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = RepairPlanKind, Reference = token });
+    }
+
+    /// <summary>
+    /// The refused edits handed to the one rewrite, in one index space: every edit the first-pass engine refused (its plan index; content
+    /// from the plan edit), then every pre-check refusal (N1 + its position; content from the blob when the facade kept it).
+    /// </summary>
+    internal static IReadOnlyList<AgreementRefusedEdit> RefusedForRewrite(NdaEditPlan plan, IReadOnlyDictionary<int, string> engineRefused)
+    {
+        var list = new List<AgreementRefusedEdit>();
+        using (var doc = JsonDocument.Parse(plan.PlanJson))
+        {
+            var edits = doc.RootElement.GetProperty("edits");
+            foreach (var (index, code) in engineRefused.OrderBy(r => r.Key))
+            {
+                var edit = edits[index];
+                AgreementEditContent? content;
+                try
+                {
+                    content = AgreementEditContent.FromPlanEdit(edit);
+                }
+                catch (ArgumentException)
+                {
+                    content = null;
+                }
+
+                var topic = edit.TryGetProperty("topic", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? string.Empty : string.Empty;
+                list.Add(new AgreementRefusedEdit(index, code, topic) { Content = content });
             }
         }
+
+        var first = PlanEditTopics(plan).Count;
+        var contents = (plan.PrecheckContent ?? []).GroupBy(c => c.Index).ToDictionary(g => g.Key, g => g.First());
+        for (var j = 0; j < plan.PrecheckRefused.Count; j++)
+        {
+            var r = plan.PrecheckRefused[j];
+            list.Add(new AgreementRefusedEdit(first + j, r.Code, r.TopicId ?? string.Empty)
+            {
+                Content = contents.TryGetValue(r.Index, out var c) ? new AgreementEditContent(c.Para, c.EditJson) : null,
+            });
+        }
+
+        return list;
+    }
+
+    /// <summary>The plan with the edits at <paramref name="indexes"/> removed (the kept plan the rewrite is checked against).</summary>
+    internal static string WithoutEdits(string planJson, IEnumerable<int> indexes)
+    {
+        var drop = indexes.ToHashSet();
+        if (drop.Count == 0)
+        {
+            return planJson;
+        }
+
+        var root = JsonNode.Parse(planJson)!.AsObject();
+        var edits = root["edits"]!.AsArray();
+        var kept = new JsonArray();
+        for (var i = 0; i < edits.Count; i++)
+        {
+            if (!drop.Contains(i))
+            {
+                kept.Add(edits[i]?.DeepClone());
+            }
+        }
+
+        root["edits"] = kept;
+        return root.ToJsonString(PlanWrite);
+    }
+
+    /// <summary>
+    /// The facade's answer is used only when it is the shape its contract states: every refused index answered exactly once (rewritten or
+    /// still refused), and the merged plan holds the kept edits plus one edit per rewrite.
+    /// </summary>
+    private static bool ReplanResultHoldsUp(AgreementReplanResult result, IReadOnlyList<AgreementRefusedEdit> refused, int kept)
+    {
+        var asked = refused.Select(r => r.Index).ToHashSet();
+        var answered = result.Replacements.Select(r => r.RefusedIndex).Concat(result.StillRefused.Select(r => r.Index)).ToList();
+        if (answered.Count != asked.Count || !answered.ToHashSet().SetEquals(asked))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(result.PlanJson);
+            return doc.RootElement.TryGetProperty("edits", out var edits) && edits.ValueKind == JsonValueKind.Array
+                && edits.GetArrayLength() == kept + result.Replacements.Count && result.EditCount == edits.GetArrayLength();
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // ── redline.repair (task 015b) ──────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The one repair pass: when the stored repair plan is a blob (at least one rewrite passed the pre-check), ONE <c>redline</c> dispatch of
+    /// the merged plan plus its notes on the ORIGINAL draft (the BFF-recorded source, never a previous output), under the attempt the
+    /// orchestrator reserved for this step (the operation's highest + 1). When the repair plan is a token, the step completes without a
+    /// dispatch. A stored step never runs again and a dispatched one is waited on, so a redelivery or a resume never dispatches twice.
+    /// </summary>
+    private async Task<IntakeHarnessStepOutcome> RepairRedlineAsync(
+        IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        var (repair, token, code) = await ReadRepairPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        if (code is not null)
+        {
+            return Hold(request, RepairStep, code);
+        }
+
+        if (repair is null)
+        {
+            return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = RepairNotNeededKind, Reference = token! });
+        }
+
+        var (target, _, targetCode) = await ReadTargetAsync(request, completedSteps, ct).ConfigureAwait(false);
+        if (target is null)
+        {
+            return Hold(request, RepairStep, targetCode!);
+        }
+
+        var planBytes = Encoding.UTF8.GetBytes(EnginePlanJson(repair.PlanJson, repair.Notes));
+        return await _dispatcher.DispatchAsync(new IntakeEngineDispatchRequest
+        {
+            RunId = request.RunId,
+            Operation = IntakeEngineOperations.Redline,
+            DispatchAttempt = request.DispatchAttempt,
+            CorrelationId = request.CorrelationId,
+            OpenSource = t => OpenDraftAsync(target, t),
+            OpenPlan = _ => Task.FromResult<Stream>(new MemoryStream(planBytes, writable: false)),
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The stored repair plan: a token (no repair pass; <c>Plan</c> null), or this run's content-addressed repair plan blob whose bytes hash
+    /// to the recorded SHA-256. Anything else is a contract break or <see cref="NdaIntakeCodes.PlanIntegrity"/>.
+    /// </summary>
+    private async Task<(NdaRepairPlan? Plan, string? Token, string? Code)> ReadRepairPlanAsync(
+        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        if (!completedSteps.TryGetValue(RepairPlanStep, out var stored) || stored.Kind != RepairPlanKind)
+        {
+            return (null, null, IntakeRunCodes.HarnessContract);
+        }
+
+        if (NdaRepairTokens.IsToken(stored.Reference))
+        {
+            return (null, stored.Reference, null);
+        }
+
+        if (RecordedPlanHash(runId, RepairPlanBlobName, stored.Reference) is not { } sha)
+        {
+            return (null, null, IntakeRunCodes.HarnessContract);
+        }
+
+        var bytes = await _staging.ReadInputAsync(runId, stored.Reference, ct).ConfigureAwait(false);
+        if (bytes is null || Sha256Hex(bytes.ToArray()) != sha)
+        {
+            return (null, null, NdaIntakeCodes.PlanIntegrity);
+        }
+
+        var plan = Deserialize<NdaRepairPlan>(bytes);
+        return plan is { Version: 1, Notes: not null, StillRefused: not null, Replaced: not null } && !string.IsNullOrWhiteSpace(plan.PlanJson)
+            ? (plan, null, null)
+            : (null, null, NdaIntakeCodes.PlanIntegrity);
+    }
+
+    /// <summary>
+    /// The run's final state, the one both <c>outputs</c> and Persist read: the outputs of the repair pass when it ran (and the merged plan
+    /// and notes it was sent), else the first pass's; and the edits outside that final plan (pre-check refusals, and refused edits with no
+    /// accepted rewrite), in rewrite-index order, by code and topic.
+    /// </summary>
+    private async Task<(NdaFinalState? Final, string? Code)> ReadFinalStateAsync(
+        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        var (plan, planCode) = await ReadEditPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        if (plan is null)
+        {
+            return (null, planCode);
+        }
+
+        var (repair, token, repairCode) = await ReadRepairPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        if (repairCode is not null)
+        {
+            return (null, repairCode);
+        }
+
+        if (!completedSteps.TryGetValue(RepairStep, out var pass))
+        {
+            return (null, IntakeRunCodes.HarnessContract);
+        }
+
+        var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
+        if (repair is null)
+        {
+            // No repair pass: the step must say so with the same token, and the first pass's outputs are final.
+            return pass.Kind == RepairNotNeededKind && pass.Reference == token && first is not null
+                ? (FirstPassFinal(plan, first.Value, token!), null)
+                : (null, IntakeRunCodes.HarnessContract);
+        }
+
+        if (pass.Kind == IntakeEngineResultKinds.RepairSkipped)
+        {
+            // The repair pass ended without a passed check (a failed check, a plan that does not fit, a timeout, a broken contract):
+            // the engine plumbing stored the closed skip token, and the first pass's outputs stand.
+            return IntakeEngineRepairSkips.IsToken(pass.Reference) && first is not null
+                ? (FirstPassFinal(plan, first.Value, pass.Reference), null)
+                : (null, IntakeRunCodes.HarnessContract);
+        }
+
+        var repaired = EngineDispatch(runId, completedSteps, RepairStep, IntakeEngineResultKinds.RedlinePassed, IntakeEngineOperations.Redline);
+        if (repaired is null)
+        {
+            return (null, IntakeRunCodes.HarnessContract);
+        }
+
+        // The outputs step may have found the repair pass's outputs unusable and stored the first pass's prefix instead
+        // (VerifyOutputsAsync): then the first pass is final, for the outputs step's checks and for Persist alike.
+        if (first is not null && completedSteps.TryGetValue(OutputsStep, out var verified) && verified.Kind == OutputsKind
+            && verified.Reference == first.Value.OutPrefix && verified.Reference != repaired.Value.OutPrefix)
+        {
+            return (FirstPassFinal(plan, first.Value, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid)), null);
+        }
+
+        return (new NdaFinalState(plan, repair.PlanJson, repair.Notes.Count, repaired.Value, NdaFinalState.RepairPass, repair.StillRefused), null);
+    }
+
+    /// <summary>The first pass as the final state: its plan and notes, its outputs, the refusals of the pre-check, and why no repair stands.</summary>
+    private static NdaFinalState FirstPassFinal(NdaEditPlan plan, IntakeEngineDispatchId first, string repair) =>
+        new(plan, plan.PlanJson, plan.Notes?.Count ?? 0, first, repair, plan.PrecheckRefused);
+
+    // ── outputs ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private async Task<IntakeHarnessStepOutcome> VerifyOutputsAsync(
+        IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        // Task 015b: the final pass's outputs (the repair pass when it ran, else the first), checked against the plan that pass was sent.
+        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        if (final is null)
+        {
+            return Hold(request, OutputsStep, finalCode!);
+        }
+
+        var unusable = await CheckPassOutputsAsync(final, ct).ConfigureAwait(false);
+        if (unusable is not null && final.Repair == NdaFinalState.RepairPass
+            && await ReadFirstPassFinalAsync(request.RunId, completedSteps, ct).ConfigureAwait(false) is { } first)
+        {
+            // The repair pass's outputs do not hold up as untrusted input (task 015b): never accepted, and no hold. The first pass's outputs
+            // (checked when they were recorded, and checked again here) stand; the stored `outputs` reference says so for Persist.
+            _logger.LogWarning(
+                "Intake run {RunId}: the repair pass's outputs are not usable ({Code}); the first pass's outputs stand", request.RunId, unusable);
+            final = first;
+            unusable = await CheckPassOutputsAsync(final, ct).ConfigureAwait(false);
+        }
+
+        if (unusable is not null)
+        {
+            return Hold(request, OutputsStep, unusable);
+        }
+
+        var redline = final.Outputs;
 
         // Persist cannot hold, so everything it would refuse is checked here, before anything is filed: the draft, the container
         // (decided again: it may have changed since the target step), the owners, and the rows already at the run's ids.
@@ -580,7 +1056,46 @@ public class NdaIntakeHarness : IIntakeHarness
             return Hold(request, OutputsStep, NdaIntakeCodes.ExistingRecordRefused);
         }
 
-        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = OutputsKind, Reference = redline.Value.OutPrefix });
+        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = OutputsKind, Reference = redline.OutPrefix });
+    }
+
+    /// <summary>
+    /// What the pass of <paramref name="final"/> left, checked as untrusted input: the check report must show a pass (the completion stored
+    /// a result only for a passed check (task 014); the report is read back so a pass rests on the report the outputs came with, not on one
+    /// field of the engine's message), the refused-edit report must be the one the engine wrote for the plan it was sent, and the three
+    /// files must exist. Null when they do; else the closed code.
+    /// </summary>
+    private async Task<string?> CheckPassOutputsAsync(NdaFinalState final, CancellationToken ct)
+    {
+        var redline = final.Outputs;
+        if (!ChecksPassed(await _staging.ReadOutputAsync(redline, CheckReportFile, ct).ConfigureAwait(false)))
+        {
+            return IntakeEngineCodes.CheckFailed;
+        }
+
+        if (ReadRefusedReport(await _staging.ReadOutputAsync(redline, RefusedReportFile, ct).ConfigureAwait(false), final.EditCount, final.NoteCount) is null)
+        {
+            return IntakeEngineCodes.ContractError;
+        }
+
+        foreach (var (_, file, _) in Outputs)
+        {
+            if (!await _staging.ExistsAsync(redline.Output(file), ct).ConfigureAwait(false))
+            {
+                return IntakeEngineCodes.ContractError;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The first pass as the final state (its outputs are the ones the <c>redline</c> step recorded), or null when that is not recorded.</summary>
+    private async Task<NdaFinalState?> ReadFirstPassFinalAsync(
+        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+    {
+        var (plan, _) = await ReadEditPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
+        return plan is null || first is null ? null : FirstPassFinal(plan, first.Value, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid));
     }
 
     /// <summary>The table of the first row at one of the run's deterministic ids whose provenance does not hold, or null.</summary>
@@ -634,12 +1149,18 @@ public class NdaIntakeHarness : IIntakeHarness
         }
     }
 
+    /// <summary>The engine's refused edits for the first-pass plan (its edits and its notes); see the overload.</summary>
+    internal static IReadOnlyDictionary<int, string>? ReadRefusedReport(BinaryData? report, NdaEditPlan plan) =>
+        ReadRefusedReport(report, PlanEditTopics(plan.PlanJson).Count, plan.Notes?.Count ?? 0);
+
     /// <summary>
-    /// The engine's refused edits ({plan index → code}), or null when the report is not one <c>ooxml_redline.py</c> wrote for this plan
-    /// (the engine's own <c>read_refusals</c> rules: engine and version, totals against the plan, each index in range and listed once,
-    /// each code in the closed set, applied = total − refused).
+    /// The engine's refused edits ({plan index → code}), or null when the report is not one <c>ooxml_redline.py</c> wrote for the plan sent
+    /// (the engine's own <c>read_refusals</c> / <c>read_note_refusals</c> rules: engine and version, totals against the plan, each index in
+    /// range and listed once, each code in the closed set, applied = total − refused; <c>notes_total</c> equal to the notes sent and every
+    /// <c>notes_refused</c> entry a note index in range, listed once, with a no-paragraph code). The engine job always runs with
+    /// <c>--comment-refused</c>, so a report without the note keys is not one it wrote.
     /// </summary>
-    internal static IReadOnlyDictionary<int, string>? ReadRefusedReport(BinaryData? report, NdaEditPlan plan)
+    internal static IReadOnlyDictionary<int, string>? ReadRefusedReport(BinaryData? report, int total, int notes)
     {
         if (report is null)
         {
@@ -650,7 +1171,11 @@ public class NdaIntakeHarness : IIntakeHarness
         {
             using var doc = JsonDocument.Parse(report);
             var root = doc.RootElement;
-            var total = PlanEditTopics(plan).Count;
+            if (root.ValueKind != JsonValueKind.Object || !NoteRefusalsHoldUp(root, notes))
+            {
+                return null;
+            }
+
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("engine", out var engine) || engine.ValueKind != JsonValueKind.String || engine.GetString() != "ooxml_redline"
                 || !TryInt(root, "report_version", out var version) || version != 1
@@ -683,6 +1208,30 @@ public class NdaIntakeHarness : IIntakeHarness
         }
     }
 
+    /// <summary>The engine's codes for a note it could not anchor (<c>ooxml_redline.py</c>: a note's <c>para</c> found no or several paragraphs).</summary>
+    private static readonly IReadOnlySet<string> NoteRefusalCodes = new HashSet<string>(StringComparer.Ordinal) { "para_not_found", "para_not_unique" };
+
+    private static bool NoteRefusalsHoldUp(JsonElement root, int notes)
+    {
+        if (!TryInt(root, "notes_total", out var total) || total != notes
+            || !root.TryGetProperty("notes_refused", out var refused) || refused.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var seen = new HashSet<int>();
+        foreach (var item in refused.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !TryInt(item, "note", out var note) || note < 0 || note >= notes || !seen.Add(note)
+                || !item.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String || !NoteRefusalCodes.Contains(code.GetString()!))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool TryInt(JsonElement element, string name, out int value)
     {
         value = 0;
@@ -708,15 +1257,21 @@ public class NdaIntakeHarness : IIntakeHarness
             throw new InvalidOperationException($"Intake run {request.RunId}: the NDA target does not hold up ({targetCode}).");
         }
 
-        var (plan, planCode) = await ReadEditPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
-        if (plan is null)
+        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        if (final is null)
         {
-            throw new InvalidOperationException($"Intake run {request.RunId}: the NDA edit plan does not hold up ({planCode}).");
+            throw new InvalidOperationException($"Intake run {request.RunId}: the NDA edit plan does not hold up ({finalCode}).");
         }
 
+        var plan = final.FirstPlan;
         var outputs = EngineDispatch(request.RunId, completedSteps, OutputsStep, OutputsKind, IntakeEngineOperations.Redline)
             ?? throw new InvalidOperationException($"Intake run {request.RunId}: the verified NDA outputs are not stored.");
-        var engineRefused = ReadRefusedReport(await _staging.ReadOutputAsync(outputs, RefusedReportFile, ct).ConfigureAwait(false), plan)
+        if (outputs != final.Outputs)
+        {
+            throw new InvalidOperationException($"Intake run {request.RunId}: the verified NDA outputs are not the final pass's.");
+        }
+
+        var engineRefused = ReadRefusedReport(await _staging.ReadOutputAsync(outputs, RefusedReportFile, ct).ConfigureAwait(false), final.EditCount, final.NoteCount)
             ?? throw new InvalidOperationException($"Intake run {request.RunId}: the refused-edit report no longer matches the plan.");
 
         // The container is decided again here, as it is filed: it must still be the one the target step recorded.
@@ -739,13 +1294,16 @@ public class NdaIntakeHarness : IIntakeHarness
             documentIds[output.Role] = await FileOutputAsync(request, target, source!, outputs, output, stamp, owner, ct).ConfigureAwait(false);
         }
 
-        var topics = PlanEditTopics(plan);
-        var refusedEdits = plan.PrecheckRefused
-            .Select(r => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, r.Index, r.Code, r.TopicId ?? string.Empty))
-            .Concat(engineRefused.Select(r => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, r.Key, r.Value, topics[r.Key])))
+        // Task 015b: one index space for the final state. An edit of the final plan keeps its index there (the engine's refusals of the final
+        // pass); an edit outside it (refused by the pre-check, or with no accepted rewrite) is numbered after them: Nf + i.
+        var topics = PlanEditTopics(final.FinalPlanJson);
+        var outside = OutsideRows(final, topics.Count);
+        var refusedEdits = engineRefused.OrderBy(r => r.Key)
+            .Select(r => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, r.Key, r.Value, topics[r.Key]))
+            .Concat(outside.Select(r => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, r.Index, r.Code, r.TopicId ?? string.Empty)))
             .ToList();
 
-        var (analysisId, clauseTableId) = await RecordAnalysisAsync(request, target, plan, topics, engineRefused, documentIds, ct)
+        var (analysisId, clauseTableId) = await RecordAnalysisAsync(request, target, plan, topics, engineRefused, outside, final.Repair, documentIds, ct)
             .ConfigureAwait(false);
 
         _logger.LogInformation(
@@ -872,6 +1430,8 @@ public class NdaIntakeHarness : IIntakeHarness
         NdaEditPlan plan,
         IReadOnlyList<string> topics,
         IReadOnlyDictionary<int, string> engineRefused,
+        IReadOnlyList<NdaPrecheckRefusal> outside,
+        string repair,
         IReadOnlyDictionary<string, Guid> documentIds,
         CancellationToken ct)
     {
@@ -905,7 +1465,7 @@ public class NdaIntakeHarness : IIntakeHarness
             {
                 FixedId = clauseTableId,
                 Name = "NDA clause table",
-                Value = ClauseTableJson(plan, topics, engineRefused, documentIds),
+                Value = ClauseTableJson(plan, topics, engineRefused, outside, repair, documentIds),
                 AnalysisId = analysisId,
                 OwningTeamId = owner.OwningTeamId,
                 CreatedByPersonId = owner.CreatedByPerson,
@@ -915,17 +1475,34 @@ public class NdaIntakeHarness : IIntakeHarness
     }
 
     /// <summary>
-    /// The clause table as stored: the standard, one row per edit of the plan the engine ran (applied, or "manual" with the engine's
-    /// code), the pre-check refusals and the unplaceable findings by topic. Codes, ids and counts only (ADR-015).
+    /// The edits outside the final plan, numbered after its <paramref name="finalCount"/> edits (Nf + i, in rewrite-index order): the
+    /// unambiguous index the run list, the clause table and the approval item share.
+    /// </summary>
+    internal static IReadOnlyList<NdaPrecheckRefusal> OutsideRows(NdaFinalState final, int finalCount) =>
+        final.Outside.OrderBy(r => r.Index)
+            .Select((r, i) => new NdaPrecheckRefusal(finalCount + i, r.Code, r.TopicId))
+            .ToList();
+
+    /// <summary>
+    /// The clause table as stored: the standard, one row per edit of the plan the final engine pass ran (applied, or "manual" with the
+    /// engine's code), the edits outside that plan as "manual" rows (<c>precheckRefused</c>: refused by the pre-check, or refused with no
+    /// accepted rewrite; numbered Nf + i), the repair outcome (<c>repair_pass</c> or the repair-plan token) and the unplaceable findings by
+    /// topic. Codes, ids and counts only (ADR-015).
     /// </summary>
     internal static string ClauseTableJson(
-        NdaEditPlan plan, IReadOnlyList<string> topics, IReadOnlyDictionary<int, string> engineRefused, IReadOnlyDictionary<string, Guid> documentIds) =>
+        NdaEditPlan plan,
+        IReadOnlyList<string> topics,
+        IReadOnlyDictionary<int, string> engineRefused,
+        IReadOnlyList<NdaPrecheckRefusal> outside,
+        string repair,
+        IReadOnlyDictionary<string, Guid> documentIds) =>
         JsonSerializer.Serialize(new
         {
             schema = ClauseTableSchema,
             standard = new { name = plan.StandardName, version = plan.StandardVersion, stamp = plan.Stamp },
             editsPlanned = topics.Count,
             editsApplied = topics.Count - engineRefused.Count,
+            repair,
             rows = topics.Select((topic, index) => new
             {
                 edit = index,
@@ -933,15 +1510,21 @@ public class NdaIntakeHarness : IIntakeHarness
                 status = engineRefused.ContainsKey(index) ? "manual" : "applied",
                 code = engineRefused.TryGetValue(index, out var code) ? code : null,
             }),
-            precheckRefused = plan.PrecheckRefused.Select(r => new { edit = r.Index, topic = r.TopicId, status = "manual", code = r.Code }),
+            precheckRefused = outside.Select(r => new { edit = r.Index, topic = r.TopicId, status = "manual", code = r.Code }),
             unplaceable = plan.Unplaceable.Select(u => new { topic = u.TopicId, section = u.SectionIndex }),
             documents = documentIds,
         }, Json);
 
     // ── stored results ──────────────────────────────────────────────────────────────────────────────────────────────
 
+    internal const string EditPlanBlobName = "edit-plan";
+    internal const string RepairPlanBlobName = "repair-plan";
+
     /// <summary>The edit plan's staging blob: named by the run and the SHA-256 (lower-case hex) of its exact bytes.</summary>
-    internal static string EditPlanBlob(Guid runId, string sha256) => $"{runId:D}/in/nda/edit-plan-{sha256}.json";
+    internal static string EditPlanBlob(Guid runId, string sha256) => PlanBlob(runId, EditPlanBlobName, sha256);
+
+    /// <summary>A plan blob (<see cref="EditPlanBlobName"/> or <see cref="RepairPlanBlobName"/>): named by the run, the kind and the SHA-256 of its exact bytes.</summary>
+    internal static string PlanBlob(Guid runId, string name, string sha256) => $"{runId:D}/in/nda/{name}-{sha256}.json";
 
     /// <summary>The SPE upload name of one output: the run and the role only (never the requester's file name).</summary>
     internal static string UploadName(Guid runId, string role) => $"{runId:N}_{role}.docx";
@@ -1001,10 +1584,13 @@ public class NdaIntakeHarness : IIntakeHarness
             : (null, NdaIntakeCodes.PlanIntegrity);
     }
 
-    /// <summary>The SHA-256 a stored plan reference records, when it is exactly this run's plan blob name; otherwise null.</summary>
-    internal static string? RecordedPlanHash(Guid runId, string reference)
+    /// <summary>The SHA-256 a stored plan reference records, when it is exactly this run's edit plan blob name; otherwise null.</summary>
+    internal static string? RecordedPlanHash(Guid runId, string reference) => RecordedPlanHash(runId, EditPlanBlobName, reference);
+
+    /// <summary>The SHA-256 a stored reference records, when it is exactly this run's <paramref name="name"/> plan blob name; otherwise null.</summary>
+    internal static string? RecordedPlanHash(Guid runId, string name, string reference)
     {
-        var prefix = $"{runId:D}/in/nda/edit-plan-";
+        var prefix = $"{runId:D}/in/nda/{name}-";
         if (!reference.StartsWith(prefix, StringComparison.Ordinal) || !reference.EndsWith(".json", StringComparison.Ordinal))
         {
             return null;
@@ -1068,9 +1654,12 @@ public class NdaIntakeHarness : IIntakeHarness
     }
 
     /// <summary>The topic id of every edit of the plan the engine ran, by index (empty when an edit names none).</summary>
-    internal static IReadOnlyList<string> PlanEditTopics(NdaEditPlan plan)
+    internal static IReadOnlyList<string> PlanEditTopics(NdaEditPlan plan) => PlanEditTopics(plan.PlanJson);
+
+    /// <summary>The topic id of every edit of a plan, by index (empty when an edit names none).</summary>
+    internal static IReadOnlyList<string> PlanEditTopics(string planJson)
     {
-        using var doc = JsonDocument.Parse(plan.PlanJson);
+        using var doc = JsonDocument.Parse(planJson);
         if (!doc.RootElement.TryGetProperty("edits", out var edits) || edits.ValueKind != JsonValueKind.Array)
         {
             return Array.Empty<string>();
@@ -1289,7 +1878,11 @@ internal sealed record NdaTarget(Guid SourceDocumentId, string OutputDriveId, st
     }
 }
 
-/// <summary>The staged <c>edit-plan</c> result: the plan the engine runs, its standard, and what the pre-check refused (codes only).</summary>
+/// <summary>
+/// The staged <c>edit-plan</c> result: the plan the engine runs, its standard, and what the pre-check refused (codes only). Task 015b:
+/// <see cref="Notes"/> (the by-hand notes for pre-check refusals, sent to the engine with the plan; <see cref="PlanJson"/> stays notes-free)
+/// and <see cref="PrecheckContent"/> (the refused edits' own text, kept for the one rewrite). Both are document text: this blob only.
+/// </summary>
 internal sealed record NdaEditPlan(
     int Version,
     string StandardName,
@@ -1297,7 +1890,9 @@ internal sealed record NdaEditPlan(
     int EditCount,
     IReadOnlyList<NdaPrecheckRefusal> PrecheckRefused,
     IReadOnlyList<NdaUnplaceable> Unplaceable,
-    string PlanJson)
+    string PlanJson,
+    IReadOnlyList<NdaNote>? Notes = null,
+    IReadOnlyList<NdaPrecheckContent>? PrecheckContent = null)
 {
     /// <summary>The stamp written on the run and every output (NFR-09), e.g. "Spaarke NDA – Mutual v1.2".</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -1307,3 +1902,76 @@ internal sealed record NdaEditPlan(
 internal sealed record NdaPrecheckRefusal(int Index, string Code, string? TopicId);
 
 internal sealed record NdaUnplaceable(string TopicId, int SectionIndex);
+
+/// <summary>A comment-only by-hand note for the engine (<c>notes</c> plan key, <c>--comment-refused</c>): anchored by the exact <c>para</c> match.</summary>
+internal sealed record NdaNote(string Para, string Comment, string? Topic);
+
+/// <summary>A pre-check-refused edit's own text (by the model's index), kept for the one rewrite.</summary>
+internal sealed record NdaPrecheckContent(int Index, string Para, string EditJson);
+
+/// <summary>
+/// The staged <c>repair-plan</c> result (task 015b): the merged plan the repair pass runs (the first plan without the edits the engine
+/// refused, plus every accepted rewrite; notes-free), the notes for the edits still refused, the still-refused edits by their rewrite
+/// index (code and topic only) and the indexes that got a rewrite.
+/// </summary>
+internal sealed record NdaRepairPlan(
+    int Version,
+    string PlanJson,
+    IReadOnlyList<NdaNote> Notes,
+    IReadOnlyList<NdaPrecheckRefusal> StillRefused,
+    IReadOnlyList<int> Replaced);
+
+/// <summary>
+/// The final state of an NDA run (task 015b): the first plan (standard, unplaceable findings), the plan and note count the final engine pass
+/// was sent, that pass's outputs, the repair outcome, and the edits outside the final plan by their rewrite index (code and topic only).
+/// </summary>
+internal sealed record NdaFinalState(
+    NdaEditPlan FirstPlan,
+    string FinalPlanJson,
+    int NoteCount,
+    IntakeEngineDispatchId Outputs,
+    string Repair,
+    IReadOnlyList<NdaPrecheckRefusal> Outside)
+{
+    /// <summary>The clause table's <c>repair</c> value when the repair pass ran.</summary>
+    public const string RepairPass = "repair_pass";
+
+    public int EditCount => NdaIntakeHarness.PlanEditTopics(FinalPlanJson).Count;
+}
+
+/// <summary>The <c>repair-plan</c> step's references when no repair pass runs (a stored token; never recomputed).</summary>
+internal static class NdaRepairTokens
+{
+    /// <summary>Nothing was refused: no AI call, no repair pass.</summary>
+    public const string None = "none";
+
+    /// <summary>No rewrite passed the pre-check: no repair pass; the first-pass outputs stand.</summary>
+    public const string NoRewrite = "no_rewrite";
+
+    /// <summary>The prefix of a skipped rewrite: <c>repair_skipped:{code}</c>.</summary>
+    public const string SkippedPrefix = "repair_skipped:";
+
+    /// <summary>The AI kill switch was on.</summary>
+    public const string Disabled = "disabled";
+
+    /// <summary>The model's answer did not meet its output contract (a retry would be a second call).</summary>
+    public const string OutputInvalid = "output_invalid";
+
+    /// <summary>The model call failed on every delivery up to the last (no answer; the retries are spent).</summary>
+    public const string CompletionFailed = "completion_failed";
+
+    /// <summary>The facade refused the request before any model call.</summary>
+    public const string RequestInvalid = "request_invalid";
+
+    /// <summary>The facade's answer did not have the shape its contract states.</summary>
+    public const string ResultInvalid = "result_invalid";
+
+    public static string Skipped(string code) => SkippedPrefix + code;
+
+    /// <summary>True when <paramref name="reference"/> is one of the tokens (no repair plan blob).</summary>
+    public static bool IsToken(string reference) =>
+        reference is None or NoRewrite
+        || (reference.StartsWith(SkippedPrefix, StringComparison.Ordinal)
+            && reference[SkippedPrefix.Length..] is Disabled or RequestInvalid or ResultInvalid or OutputInvalid or CompletionFailed
+                or AgreementAiException.BindingMissing or AgreementAiException.PlanInvalid);
+}
