@@ -17,7 +17,12 @@
   - 8 exceptions at 00:33/00:36Z: socket cancellations in `LookupDataverseUserIdAsync`, failing closed. The oid-in-Warning was added to #3265.
   - doc-twins browser checks pass; text-search duplicates across pages filed as #3462 (pre-existing).
 
-**NEXT candidate 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
+**2026-12-01 01:27Z: the deploy of 39f197151f (owner go "Go 39f197151f + pages") ABORTED at build 1/4; nothing was published, and dev is still f4b5cfdc04.**
+  - Cause: #3445 bb315fbadd added an `@fluentui/react-tabster` import to the shared SprkModal, and the decisions widget has no tsconfig `paths` / vite `alias` entry for it (fresh-worktree TS2307). Filed #3463.
+  - Notices sent: code-reuse, ontology, ebilling, specialist, word-add-in.
+  - Pages NOT deployed. OWNER DECISION PENDING: (a) my fix PR for #3463 (mapping in widget tsconfig + vite) → merge → new candidate → new SHA go; and/or (b) the pages now, on their own.
+
+**Was the NEXT candidate: 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
   - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
   - BFF delta: #3430 edf884bd49, #3431 8ef546682c (squash patch-ids = reviewed), #3457 8403dd5ce6 (merge-tree = tree, head 057c768ff4).
   - Waiting on the owner's exact-SHA go HERE.
