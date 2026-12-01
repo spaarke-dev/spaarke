@@ -1,16 +1,16 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
 > **Last Updated**: 2026-12-01 (checkpoint during wave P1-E)
-> **Phase**: Phase 1. Done: 001–007, 009–014, 016, 017, 019, 020, 023, 025. 018 🔄 (only claim/approve live check left). Wave P1-E: 024 ✅ (296ee787ec); 015 (as 015a) fix round running. 015b written (open). 008 🔄 (BFF steps after master merge).
+> **Phase**: Phase 1. Done: 001–007, 009–017 (015 as 015a), 019, 020, 023, 024, 025. Wave P1-E complete. 018 🔄 (only claim/approve live check left). 008 🔄 (BFF steps after master merge). Next open: 015b (refused-edit repair, P1-E2), then the doors 021/022.
 
 ## Quick Recovery
 | Field | Value |
 |---|---|
-| **Active** | Wave P1-E via task-execute (multi-task). Each task runs in its OWN git worktree cut from the project branch (the Agent `isolation: worktree` option cuts from master and auto-removes unchanged worktrees: do not use it). |
-| **015 (015a)** | Worktree `C:\code_files\spaarke-wt-agent-015-nda`, branch `agent/015-nda-harness` (commits 6592bc39bc, 6ebe76b45f, 16dc6a13e2, 28d8d138ed). Opus review found 4 F1 + F2 + F4; FIX ROUND RUNNING (agent a0e45a83…): outputs Restricted until return; target ids + plan SHA-256 kept on the BFF-written step result, not engine-writable blobs; secure/different-container draft → hold `output_container_refused`; provenance check on existing rows at deterministic ids; analysis + clause table via canonical CreateAnalysisAsync/CreateAnalysisOutputAsync (extended with fixed id + service-request regarding); upload path `{run:N}_{role}.docx`; AgreementAiException classified; run /adr-check (ADR-049 Path C). NEXT: scoped sonnet re-check of the fix diff, then merge, then publish-size. Schema script `scripts/Add-IntakeSourceStandardColumns.ps1` NOT run (owner OK needed before any NDA run on dev). |
+| **Active** | Wave P1-E done (2026-12-01). Next: 015b via task-execute (opus/high), in its own worktree cut manually from the project branch tip (never Agent `isolation: worktree`). |
+| **015 (015a)** | ✅ merged `9795b6cc60` + follow-up merge (re-check F3/K fixes `e52c516830`). Publish size +0.01 MB (41.96 → 41.97, 194 files). Filed #3498 (analysis routes refuse a service-request analysis; fix must keep it hidden from the requester until return; with uac-r2). Schema script `scripts/Add-IntakeSourceStandardColumns.ps1` NOT run: every NDA Persist fails until it is (owner OK needed). Agent worktree removed. |
 | **024** | ✅ merged `296ee787ec` (pushed). AccessTableReaderScanTests lists sprk_processingjob as not access (runs read per request after the caller-scoped request check, both routes; uac-r2 accepts on that condition and verifies in the diff). PR must: send uac-r2 the access diff vs merge base, state the route depends on #2393 off dev (403 fail closed), and answer how the internal route is guarded (IntakeRunStatusAuthorizationFilter, caller OBO Read on the request). Worktree removed.
 | **020** | ✅ merged `0f5fe458a7`, completion `c4808a1fa0`. Worktree removed.
-| **Next action** | Wait for the two fix rounds → scoped re-checks → merge 024 and 015 into the project branch (expect small conflicts in JobProcessingModule.cs, IntakeRunStore.cs, IntakeRunTestBed.cs) → `dotnet build` + scoped Intake tests + ArchTests on the merged tree → mark 015/024 ✅ (POML notes with rework line, TASK-INDEX, drift check) → remove agent worktrees with Remove-WorktreeSafe → file the out-of-scope defect `AnalysisAuthorizationFilter.cs:217` (no access path for a service-request-regarding analysis → 404) via /project-defer-issue-tracking if the 015 fix round leaves it → ask the owner the open questions below → then PR (019+025+018+020+024+015) with master merged in, publish-size vs fresh master, uac-r2 access diff. |
+| **Next action** | Ask the owner the open questions below → 015b → PR (019+025+018+020+024+015) with master merged in on the owner's go: re-measure publish size vs fresh master, send uac-r2 the access diff vs merge base (they accept sprk_processingjob as not-access on condition: runs read only per request after the caller-scoped request check; both routes answered), PR states 024's dependency on #2393. |
 | **018** | Ribbon "Decisions" button renders on dev (2026-12-01 07:20Z 8/8 `-Verify`; real click opens the dialog, close refreshes the form). App reads its ribbon from `GetClientMetadata` (separate cache; check it if the button vanishes). Claim/approve live check needs 025 merged + deployed. Details `notes/018-record-decisions.md`. |
 | **Merge interaction** | mcp-r1 PR #3448 (`WizardDialog.tsx`): whichever merges second rebases, re-points `wizardClaim.test.tsx` `openItem`, keeps `claimElsewhere: true`. Theme guard: whichever merges second deletes the DecisionItemWizard line from `scripts/quality/theme-guards.baseline.txt`. Branch is ~340 commits behind master. |
 | **Merge / deploy path (uac-r2)** | For each merge: master into branch, CI green, access diff vs merge base to uac-r2, their answer, master merge on the owner's go, SHA to uac-r2. Dev BFF deploys only from a master SHA the owner names in the uac-r2 session. |
@@ -23,7 +23,8 @@
 2. OK to run `scripts/Add-IntakeSourceStandardColumns.ps1` on dev (`sprk_sourcestandard` on sprk_document + sprk_analysis)?
 3. Copilot-door default for send-email-updates (now OFF).
 4. Read-only dev check that the claimer column is unsecured (025 guard).
-5. PR of 019+025+018(+020, 024, 015) with master merged in, on the owner's go.
+5. PR of 019+025+018+020+024+015 with master merged in, on the owner's go.
+7. 015b: should edits refused by the facade's exact-match pre-check get the same one AI rewrite as engine refusals (the facade does not return their content today)?
 6. Older: staging retention on stamps (7-day soft delete); 006 live threaded-reply test send.
 
 ## Decisions this session (2026-12-01, all in notes/decisions.md)

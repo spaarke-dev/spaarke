@@ -125,9 +125,15 @@ Fails-before proof: the old harness cannot be compiled against the new tests (ne
 - **Upload before create.** A crash between them leaves an SPE item with no row; the redelivery replaces the same item and creates the row. An abandoned run leaves the item (no row points at it).
 - **First content item only** (deviation 7).
 
-## Out-of-scope defects (described, not filed)
+## Re-check follow-up and publish size (2026-12-01)
 
-- `src/server/api/Sprk.Bff.Api/Api/Filters/AnalysisAuthorizationFilter.cs:217`: `sprk_regardingservicerequest` is a record anchor whose type has no entity set in `EntityAccessFilter`, so a user who opens the NDA analysis through an analysis route is refused with a uniform 404 (fails closed). Re-checked after F2: unchanged, the canonical seam now writes that column, so the refusal still applies. The intake approval path does not use those routes; a Console or Work Item link to the analysis would. Reported to the coordinator, not fixed.
+- Scoped Sonnet re-check of the hardening commit `73fe451dd2`: no F1/F2/F4. It found two missing tests (F3) and one tightening (K). All fixed in `e52c516830`: the adopt-and-update branch is tested; wrong-name and person-uploaded items are refused; a row at an output id is adopted only if it is Restricted with its own non-provisional narrowing record (fails closed when the record is unreadable). With the check replaced by `false`, 3 tests fail.
+- Merged into the project branch as `9795b6cc60` plus the follow-up merge. Build clean; scoped Intake tests 859 passed; full ArchTests 2,924 passed on the first merge.
+- Publish size (fresh short-path worktrees, `dotnet publish -c Release`, `Compress-Archive` Optimal, PDBs included): master `67855ef5aa` 41.96 MB, branch `9795b6cc60` 41.97 MB, 194 files each. The branch is behind master, so the PR re-measures with master merged in.
+
+## Out-of-scope defects
+
+- `src/server/api/Sprk.Bff.Api/Api/Filters/AnalysisAuthorizationFilter.cs:217`: `sprk_regardingservicerequest` is a record anchor whose type has no entity set in `EntityAccessFilter`, so a user who opens the NDA analysis through an analysis route is refused with a uniform 404 (fails closed). Re-checked after F2: unchanged, the canonical seam now writes that column, so the refusal still applies. The intake approval path does not use those routes; a Console or Work Item link to the analysis would. Filed as #3498 (with the requirement that the requester must not see the analysis before return).
 
 ## Open owner questions
 
