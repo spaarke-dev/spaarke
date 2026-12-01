@@ -64,6 +64,7 @@ public sealed class McpAuthTests
     private const string CiamTenantId = "a0210003-0000-4000-8000-000000000003";
     private const string CiamAppId = "a0210004-0000-4000-8000-000000000004";
     private const string CustomerTenantId = "b0210001-0000-4000-8000-000000000001"; // an A9 home directory this stamp lists
+    // The retired Spaarke AI agent audience (AgentToken:CopilotAudience). The default scheme no longer accepts it (owner, 2026-12-01).
     private const string CopilotAudience = "api://auth-a0210006-0000-4000-8000-000000000006";
 
     private const string CiamIssuer = $"https://{CiamTenantId}.ciamlogin.com/{CiamTenantId}/v2.0";
@@ -124,11 +125,31 @@ public sealed class McpAuthTests
             "the control: the same token is a valid A9 token the external plane accepts, so the 401 is the MCP plane refusing it");
     }
 
+    [Fact]
+    public async Task OldCopilotAudienceToken_IsRefusedByTheDefaultScheme_OnEveryRoute()
+    {
+        // Owner 2026-12-01: the AgentToken:CopilotAudience merge into the default scheme is removed with the Spaarke AI agent.
+        // A token for that audience is now invalid everywhere, even when the setting is still present in configuration.
+        await using var host = await McpAuthHost.StartAsync(extraConfig: new Dictionary<string, string?>
+        {
+            ["AgentToken:CopilotAudience"] = CopilotAudience,
+        });
+        var token = SpaarkeToken(audience: CopilotAudience);
+
+        (await host.StatusAsync(WorkforceRoute, token)).Should().Be(HttpStatusCode.Unauthorized,
+            "the default workforce scheme no longer lists the retired agent audience");
+        using var response = await host.CallToolAsync("probe_a10_caller", token);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        host.Probe.CallerInvocations.Should().Be(0);
+        (await host.StatusAsync(WorkforceRoute, SpaarkeToken())).Should().Be(HttpStatusCode.OK,
+            "the control: the same host accepts a token for the BFF's own audience");
+    }
+
     // ───────────────────────────── the A10 rule beyond the default scheme ─────────────────────────────
 
     public static TheoryData<string, string> TokensTheWorkforceSchemeAcceptsButA10Refuses() => new()
     {
-        { "copilot-audience", McpToolAuthorization.Deny.AudienceNotBff },
         { "no-user-impersonation-scope", McpToolAuthorization.Deny.ScopeMissing },
         { "app-token", McpToolAuthorization.Deny.AppToken },
         // Fix round 1: a v1-issuer Spaarke token for the BFF (the workforce scheme accepts v1 and v2 issuers; A10 pins v2).
@@ -144,7 +165,6 @@ public sealed class McpAuthTests
         await using var host = await McpAuthHost.StartAsync();
         var token = shape switch
         {
-            "copilot-audience" => SpaarkeToken(audience: CopilotAudience),
             "no-user-impersonation-scope" => SpaarkeToken(edit: c => c["scp"] = "Files.Read"),
             "v1-issuer" => V1SpaarkeToken(),
             "app-token-without-idtyp" => SpaarkeToken(edit: c =>
@@ -290,6 +310,8 @@ public sealed class McpAuthTests
         { "oid-missing", McpToolAuthorization.Deny.ObjectIdMissing },
         { "oid-not-a-guid", McpToolAuthorization.Deny.ObjectIdMissing },
         { "workforce-home-scheme", McpToolAuthorization.Deny.ForeignScheme },
+        // The default scheme no longer accepts the retired agent audience (2026-12-01), so A10 is the second line: it still refuses it.
+        { "retired-copilot-audience", McpToolAuthorization.Deny.AudienceNotBff },
     };
 
     [Theory]
@@ -317,6 +339,7 @@ public sealed class McpAuthTests
             "oid-missing" => A10Principal(c => c.Remove("oid")),
             "oid-not-a-guid" => A10Principal(c => c["oid"] = "not-a-guid"),
             "workforce-home-scheme" => A10Principal(authenticationType: AuthSchemes.WorkforceHome),
+            "retired-copilot-audience" => A10Principal(c => c["aud"] = CopilotAudience),
             _ => throw new ArgumentOutOfRangeException(nameof(shape)),
         };
 
@@ -333,13 +356,14 @@ public sealed class McpAuthTests
     {
         await using var host = await McpAuthHost.StartAsync();
 
-        using var copilot = await host.SendAsync(new HttpMethod(method), SpaarkeToken(audience: CopilotAudience));
+        // A token the workforce scheme accepts but A10 refuses (no user_impersonation scope), and a valid A10 token.
+        using var refused = await host.SendAsync(new HttpMethod(method), SpaarkeToken(edit: c => c["scp"] = "Files.Read"));
         using var valid = await host.SendAsync(new HttpMethod(method), SpaarkeToken());
 
         // SDK 2.3.1 in stateless mode maps POST only: every other method is 405 from routing, for either token (recorded 2026-11-12).
-        copilot.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
+        refused.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
         valid.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
-        foreach (var response in new[] { copilot, valid })
+        foreach (var response in new[] { refused, valid })
         {
             response.Content.Headers.ContentType?.MediaType.Should().NotBe("text/event-stream");
         }
@@ -764,7 +788,7 @@ public sealed class McpAuthTests
             _logs.Entries.SelectMany(e => e.Properties.Select(p => p.Value?.ToString() ?? string.Empty).Prepend(e.Message)));
 
         /// <param name="toolTypes">The tool scan set; default <see cref="McpProbeTools.Served"/> (never the startup-refusal tools).</param>
-        public static async Task<McpAuthHost> StartAsync(IDecisionCapability? capability = null, IEnumerable<Type>? toolTypes = null, bool mcpEnabled = true)
+        public static async Task<McpAuthHost> StartAsync(IDecisionCapability? capability = null, IEnumerable<Type>? toolTypes = null, bool mcpEnabled = true, IDictionary<string, string?>? extraConfig = null)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.WebHost.UseTestServer();
@@ -776,12 +800,15 @@ public sealed class McpAuthTests
                 ["AzureAd:TenantId"] = SpaarkeTenantId,
                 ["AzureAd:ClientId"] = BffClientId,
                 ["AzureAd:Audience"] = "api://" + BffClientId,
-                ["AgentToken:CopilotAudience"] = CopilotAudience,
                 ["Ciam:Instance"] = $"https://{CiamTenantId}.ciamlogin.com/",
                 ["Ciam:TenantId"] = CiamTenantId,
                 ["Ciam:Audience"] = CiamAppId,
                 [$"{WorkforceIdentityOptions.SectionName}:CustomerTenantIds:0"] = CustomerTenantId,
             });
+            if (extraConfig is not null)
+            {
+                builder.Configuration.AddInMemoryCollection(extraConfig);
+            }
 
             var logs = new CapturingLoggerProvider();
             var probe = new McpAuthProbeState();

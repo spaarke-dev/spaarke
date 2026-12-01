@@ -282,15 +282,9 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
 
-### Copilot audience (`AgentToken:CopilotAudience`, legacy)
+### Retired agent settings (`AgentToken:*`)
 
-No options class binds this key; `AuthorizationModule` reads it directly from configuration.
-
-| Setting | Default | Location | Required | Description |
-|---------|---------|----------|----------|-------------|
-| `AgentToken:CopilotAudience` | -- | Env Var | No | Legacy. No surviving surface presents this audience since the legacy M365 Copilot agent / API plugin was removed (spaarkeai-mcp-bff-api-r2, 2026-11-25); the MCP connector refuses it (ADR-028 A10, `Api/Mcp/McpToolAuthorization.cs`). Do not set it; removal of the merge is tracked separately. |
-
-The other `AgentToken:*` keys (`TenantId`, `ClientId`, `AgentAppId`, `GraphScopes`, `DataverseEnvironmentUrl`, `CacheTtlMinutes`) configured only the removed agent gateway; nothing reads them.
+Nothing reads any `AgentToken:*` key. `AgentToken:CopilotAudience` was merged into the default scheme's valid audiences for the legacy M365 Copilot agent; that merge was removed on 2026-12-01 (spaarkeai-mcp-bff-api-r2, owner decision), so a token for that audience is refused even if the setting is still present. The other keys (`TenantId`, `ClientId`, `AgentAppId`, `GraphScopes`, `DataverseEnvironmentUrl`, `CacheTtlMinutes`) configured only the removed agent gateway. Remove them from App Service settings when convenient.
 
 ### LlamaParse (`LlamaParse`)
 

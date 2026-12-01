@@ -57,7 +57,6 @@ Tokens use the format `#{TOKEN_NAME}#` which is compatible with Azure DevOps and
 | `#{RECORD_MATCHING_ENABLED}#` | Enable record matching (boolean) | `true` or `false` |
 | `#{ANALYSIS_ENABLED}#` | Enable analysis features (boolean) | `true` or `false` |
 | `#{MULTI_DOCUMENT_ENABLED}#` | Enable multi-doc analysis (boolean) | `true` or `false` |
-| `#{COPILOT_SSO_PROVIDER_APP_ID}#` | M365 Copilot SSO provider app ID (Teams Developer Portal). Used in `AgentToken:CopilotAudience` as `api://#{COPILOT_SSO_PROVIDER_APP_ID}#/#{API_APP_ID}#`. | `auth-3e04ab58-8450-44d6-b95b-daca16b6cbdb` |
 
 ## Key Vault Secrets Required
 
@@ -139,12 +138,6 @@ CUSTOMER_TENANT_ID=null
 RECORD_MATCHING_ENABLED=false
 ANALYSIS_ENABLED=true
 MULTI_DOCUMENT_ENABLED=false
-COPILOT_SSO_PROVIDER_APP_ID=auth-3e04ab58-8450-44d6-b95b-daca16b6cbdb
 ```
 
 - **`DocumentIntelligence:FastModel` / `StandardModel` / `ReasoningModel`** — model-tier deployment routing (ADR-016; wired end-to-end by `ai-advanced-capabilities-nda-r1` task 010, `ReasoningModel` tokenized by task 013). `FastModel`/`StandardModel` reuse `#{AI_SUMMARIZE_MODEL}#` so existing environments see no behavior/cost change. `ReasoningModel` uses its own distinct token, `#{AI_REASONING_MODEL}#` — do NOT alias it to `AI_SUMMARIZE_MODEL` (it must be free to point at a different deployment/model family, e.g. `gpt-5`, once provisioned). Leave the token unset/empty in environments without a reasoning deployment; set `DocumentIntelligence__ReasoningModel` (or the `AI_REASONING_MODEL` CI/CD variable) once the reasoning-tier deployment exists — see `projects/ai-advanced-capabilities-nda-r1/notes/task-013-reasoning-provisioning.md` for the provisioning runbook and recommended model.
-
-## Notes
-
-- **`#{COPILOT_SSO_PROVIDER_APP_ID}#`** — Was hardcoded as `auth-3e04ab58-8450-44d6-b95b-daca16b6cbdb` in `appsettings.template.json` line 226 prior to task 047. This identifier is the Teams Developer Portal SSO bridge app ID owned by Microsoft. The same value is used by all current Spaarke deployments; the placeholder exists to enable cross-tenant re-pointing if Microsoft ships a successor provider app or per-deployment requirements differ. If `COPILOT_SSO_PROVIDER_APP_ID` is unset in CI/CD, use the default value shown above.
-

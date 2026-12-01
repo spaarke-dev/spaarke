@@ -14,8 +14,8 @@ namespace Sprk.Bff.Api.Api.Mcp;
 /// <remarks>
 /// <para><b>A10 token rule (<see cref="A10DenyReason"/>).</b> The route's <c>.RequireAuthorization()</c> runs the default
 /// (workforce) JwtBearer scheme, which already validates signature, lifetime, the Spaarke-tenant issuer and the BFF audience
-/// (and refuses CIAM tokens, FR-23). That scheme also serves other planes, so it accepts more than A10 allows: the Copilot
-/// audience (<c>AgentToken:CopilotAudience</c>, the April surface) and app-only tokens. A10 is narrower, and it is enforced
+/// (and refuses CIAM tokens, FR-23). That scheme also serves other planes, so it accepts more than A10 allows: app-only
+/// tokens (it no longer accepts the retired Copilot agent audience, whose merge was removed 2026-12-01). A10 is narrower, and it is enforced
 /// here, explicitly, rather than by relying on library issuer defaults: Spaarke tenant, exact v2 issuer, the BFF audience
 /// only, a delegated <c>user_impersonation</c> token for a user. The shared scheme is not changed (a change there would reach
 /// every workforce route).</para>
