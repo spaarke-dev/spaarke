@@ -385,7 +385,7 @@ Suggested order (owner's call): C (small, low risk) -> A3 -> A1 -> A2 -> B. The 
 
 | Batch / item | Owner go (quote, time) | Result | Post-deploy check |
 |---|---|---|---|
-| | | | |
+| C: `sprk_ThemeMenu.js`, `sprk_subgrid_commands`, `sprk_todo_hide_tabnav` | "Go for batch C" (2026-12-01 ~00:25Z) | Updated and published, all three (modifiedon 00:25:30Z, 00:25:40Z, 00:25:47Z) | Read-only Web API read: deployed content byte-equal to source for all three |
 
 ## 10. Escalations and observations
 
