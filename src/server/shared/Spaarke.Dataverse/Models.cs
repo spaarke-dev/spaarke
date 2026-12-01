@@ -158,6 +158,30 @@ public class CreateDocumentRequest
     /// </remarks>
     [JsonIgnore]
     public DocumentFilePointer? FilePointer { get; set; }
+
+    /// <summary>
+    /// The <c>sprk_servicerequest</c> the new document is filed on, written as <c>sprk_relatedservicerequest</c> IN the create
+    /// (spaarke-intake-pipeline-r1 task 015: the NDA harness files its outputs on the request they answer). Null for every other
+    /// caller.
+    /// </summary>
+    /// <remarks>
+    /// <para>A dedicated property rather than an entry of <see cref="DocumentAssociationMap"/>: the map is the closed set of
+    /// association types a CALLER may name (it is kept in lockstep with the access filter), and no caller names a service request.
+    /// The intake harness sets this from the run it is persisting, never from input.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen link would file a
+    /// document on a request the caller cannot see.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public Guid? RelatedServiceRequestId { get; set; }
+
+    /// <summary>
+    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.2", written as
+    /// <c>sprk_sourcestandard</c> IN the create (spaarke-intake-pipeline-r1 task 015, NFR-09: every output records the pinned
+    /// standard version). Null writes nothing. 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
+    /// </summary>
+    [JsonIgnore]
+    public string? SourceStandard { get; set; }
 }
 
 /// <summary>

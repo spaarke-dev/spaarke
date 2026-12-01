@@ -151,6 +151,35 @@ public sealed record IntakeHarnessPersistResult
 
     /// <summary>What to return through the door once approved (or immediately when no approval is required).</summary>
     public IntakeHarnessReturnPayload ReturnPayload { get; init; } = new();
+
+    /// <summary>
+    /// The standard the outputs were produced against, name and version (task 015, NFR-09: e.g. "Spaarke NDA – Mutual v1.2"),
+    /// stamped on the run. Null when the harness works against no standard.
+    /// </summary>
+    public string? SourceStandard { get; init; }
+
+    /// <summary>
+    /// Task 015 (FR-09f, skip-and-report): the edits that were NOT applied and are left for the attorney to make by hand, so the run
+    /// shows them before the external copy is approved. Codes and ids only, never clause text.
+    /// </summary>
+    public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; init; } = Array.Empty<IntakeRefusedEdit>();
+}
+
+/// <summary>
+/// One edit of a plan that was not applied (task 015): where it was refused (<see cref="Sources"/>), its 0-based index, the closed
+/// reason code, and its pinned topic id (empty when it named none). Never clause or plan text (ADR-015).
+/// </summary>
+public sealed record IntakeRefusedEdit(string Source, int Edit, string Code, string TopicId)
+{
+    /// <summary>The closed set of <see cref="Source"/> values.</summary>
+    public static class Sources
+    {
+        /// <summary>The BFF's exact-match pre-check refused it before the plan went to the engine; <see cref="Edit"/> is the model's index.</summary>
+        public const string Precheck = "precheck";
+
+        /// <summary>The engine refused it in skip-and-report mode; <see cref="Edit"/> is the index in the plan the engine ran.</summary>
+        public const string Engine = "engine";
+    }
 }
 
 /// <summary>Why the registry did or did not return a harness.</summary>

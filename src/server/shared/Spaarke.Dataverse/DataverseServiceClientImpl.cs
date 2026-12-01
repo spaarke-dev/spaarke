@@ -325,6 +325,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // Task 030b: the SPE file pointer, in this same write.
         StageDocumentFilePointer(document, request);
 
+        // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
+        StageDocumentIntakeFields(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
@@ -447,6 +450,37 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (!string.IsNullOrEmpty(pointer.WebUrl))
             document["sprk_filepath"] = pointer.WebUrl;
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedServiceRequestId"/> (<c>sprk_relatedservicerequest</c>, the lookup to
+    /// <c>sprk_servicerequest</c>) and <see cref="CreateDocumentRequest.SourceStandard"/> (<c>sprk_sourcestandard</c>) onto the
+    /// document <see cref="CreateDocumentAsync"/> creates, so an intake output is filed on its request and stamped in the ONE
+    /// create write (spaarke-intake-pipeline-r1 task 015). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentFilePointer"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An empty request id (refused before any write).</exception>
+    internal static void StageDocumentIntakeFields(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedServiceRequestId is { } requestId)
+        {
+            if (requestId == Guid.Empty)
+                throw new InvalidOperationException("A document is filed on a service request by that request's id (task 015).");
+
+            document[DocumentRelatedServiceRequestColumn] = new EntityReference(ServiceRequestEntityName, requestId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SourceStandard))
+            document[SourceStandardColumn] = request.SourceStandard;
+    }
+
+    // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
+    // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
+    private const string DocumentRelatedServiceRequestColumn = "sprk_relatedservicerequest";
+    private const string ServiceRequestEntityName = "sprk_servicerequest";
+    private const string SourceStandardColumn = "sprk_sourcestandard";
 
     // Task 130: sprk_document.sprk_relatedcommunication → sprk_communication (DocumentLinkFields), and the document's own
     // Access Permission (docs/data-model/child-access-permission.md). The SDK writes by LOGICAL name.
