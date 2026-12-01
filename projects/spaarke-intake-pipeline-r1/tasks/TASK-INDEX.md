@@ -21,16 +21,17 @@
 | 012 | `requestType` on RoutingContext + intake harness registry (FR-08) | 1 | ✅ [done] | 005 | P1-A | opus / high |
 | 013 | Orchestrator IJobHandler: stages, resume, atomic claim, terminal-last, kill switches (FR-07) | 1 | ✅ (22d2ff128d + Task 182 entry; dev ownership live; ArchTests 2845/2845; follow-up #3310) | 004, 010, 011, 012 | P1-B | opus / high |
 | 014 | Engine dispatch + completion: blob staging, ids-only dispatch, completion handler, timeout | 1 | ✅ [done] | 013, 001, 002 | P1-C | sonnet / xhigh |
-| 015 | NDA harness: outputs + clause table, check_outputs, version stamp, prior markup preserved (FR-09) | 1 | 🔲 [open] | 014, 004, 008 | P1-E | opus / high |
+| 015 | NDA harness: outputs + clause table, check_outputs, version stamp, prior markup preserved (FR-09; built as 015a, skip mode only) | 1 | 🔄 built on agent/015-nda-harness; review fix round | 014, 004, 008 | P1-E | opus / high |
+| 015b | FR-09f "B backup": one AI rewrite of each refused edit, one repair engine pass, internal-redline comment for still-refused edits, refused list on the approval item (owner split 2026-12-01) | 1 | 🔲 [open] | 015 | P1-E2 | opus / high |
 | 016 | Manual-triage path (FR-10; Decide-lane Signal + non-resolving `complete-triage`; review + re-check, ontology-r1 + uac-r2 OK; notes `notes/016-triage.md`) | 1 | ✅ [done] | 013 | P1-D | sonnet / high |
 | 017 | Approval on the Decide lane: intake Signal, claim, approve-intake / reject-intake, review Decision Record (FR-11; rewritten 2026-11-28; second-cycle defect #3340 before the doors) | 1 | ✅ [done] | 013, 010, 014 | P1-C | opus / high |
 | 018 | Reusable "Record Decisions" dialog over any model-driven form (thin ribbon navigateTo → code page → shared RecordDecisionsPanel + embedded DecisionWizard), first on `sprk_servicerequest` (FR-11; rewritten 2026-11-30 after an ADR-006 conflict; modal guidance from the theme/record-modal session; ontology-r1 reviews) | 1 | 🔄 built + reviewed (`1ab325587f`; ontology-r1 PASS, theme/record-modal approved); open: dev import + ui-tests (owner OK, deploy order in 029 step 6) | 017, 019, 025 | P1-D (after 025) | sonnet / high |
 | 019 | Console decides intake items in the shared Decision wizard: no-dismissal path, triage left-open note, Claim in the wizard AND on the Worklist row, intake work type (FR-11; revised 2026-11-30, no separate card; must land before either intake policy is enabled) | 1 | ✅ [done] | 017, 016 | P1-D | sonnet / high |
-| 020 | Stage status on every step + opt-in status emails (FR-12) | 1 | 🔲 [open] | 013, 010, 006 | P1-E | sonnet / high |
+| 020 | Stage status on every step + opt-in status emails (FR-12) | 1 | 🔄 built on agent/020-status-emails; fix re-check | 013, 010, 006 | P1-E | sonnet / high |
 | 021 | Front Door door: request + run on submit, Front Door return (FR-13) | 1 | 🔲 [open] | 013, 010 | P1-F | opus / high |
 | 022 | Console "Submit as a request" + POST /api/intake/requests (FR-14) | 1 | 🔲 [open] | 013, 010 | P1-G | sonnet / high |
 | 023 | Run admin endpoints + DLQ re-drive (FR-15, §10.1 item 3; 2 review passes, notes `notes/023-run-admin.md`) | 1 | ✅ [done] | 013, 011 | P1-D | sonnet / high |
-| 024 | Run status API, internal + external (FR-16) | 1 | 🔲 [open] | 013 | P1-E | opus / high |
+| 024 | Run status API, internal + external (FR-16) | 1 | 🔄 built on agent/024-run-status; review 2 of 2 | 013 | P1-E | opus / high |
 | 025 | Claim as a server-described capability of Decide-lane Work Items: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim` with a per-core-table handler; retires the intake claim route and 019's client Claim seams (FR-11; owner 2026-11-30; uac-r2 pins + ontology-r1 conditions in `notes/claim-capability-design.md`) | 1 | ✅ [done] | 017, 019 | P1-D (after 019) | opus / high |
 | 029 | Phase 1 dev deploy + end-to-end (owner OK per live action) | 1 | 🔲 [open] | 010–024 | P1-H | opus / high |
 | 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔲 [open] | 029 | P2-A | opus / high |

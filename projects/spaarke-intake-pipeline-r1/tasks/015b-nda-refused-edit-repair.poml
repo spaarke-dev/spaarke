@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015b" project="spaarke-intake-pipeline-r1">
+  <metadata>
+    <title>FR-09f "B backup": one AI rewrite of each refused NDA edit, one repair engine pass, a comment in the internal redline for edits still refused; the refused list shown on the approval item</title>
+    <phase>1 Pipeline core and first doors</phase>
+    <gate>after:015 (015a merged into the project branch)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes the orchestrator's step model (013/014), the AI facade (004), accelerator engine code and the Decide-lane approval surface; .cs, .py and .ts changes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to the run step model and the engine under untrusted-input rules; a wrong repair pass can lose or misplace an edit (plan Risk R1).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P1-E2</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>file-overlap with tasks 021/022 on IntakeRunJobHandler and the intake DI module, and with 015a's harness.</parallel-reason>
+    <deps>015</deps>
+    <tags>bff-api, ai, worker, unit-test, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Complete the owner's 2026-11-26 refused-edit rule ("Both: A, with B as backup") on top of task 015a, which ships skip mode only (owner split 2026-12-01). For every edit refused by the BFF anchor pre-check or by the engine's skip-and-report mode: give it exactly one AI rewrite through `IAgreementAi`, run exactly one more engine pass on the ORIGINAL draft with the repaired edits merged into the plan, and turn any edit still refused into a comment on its paragraph in the INTERNAL redline only plus the existing "manual" clause-table row. Show the refused count and the "make by hand" list on the intake approval item before the attorney approves.</prompt>
+  <role>SPAARKE platform developer. Expert in the intake orchestrator (task 013/014 step model), the agreement AI facade (task 004) and the accelerator's OOXML redline engine. Follow ADRs strictly.</role>
+  <goal>A new `IAgreementAi` method that re-plans only the refused edits (closed para_key list, verbatim quotes, the same BFF exact-match pre-check); a repair step in the run's step model that can dispatch the redline operation a second time under a distinct, operation-named step with a new, higher dispatch attempt; an engine change under `src/accelerators` that, in skip mode, can anchor a comment for a still-refused edit to its paragraph in the internal redline (never the external or clean copy); the approval item shows refused count + list; tests.</goal>
+
+  <context>
+    <background>Spec FR-09 (b, f), FR-11, NFR-09, NFR-10; `notes/decisions.md` rows 2026-11-26 (refused edits A + B; deterministic anchoring; this project changes accelerator code when it does not meet our requirements) and 2026-12-01 (015 split). Task 015a review (2026-12-01): refused edits carry only index, code and topic id (`AgreementAiContracts.cs:144`), the facade "never retries", a run holds one result per step (`IntakeRunJobHandler.cs:341`, `IntakeEngineCompletionJobHandler.cs:111`, `IntakeRunStore.cs:575`), and skip mode only adds a "Changes to make by hand" row and restores the paragraph unchanged (`notes/009-engine-changes.md`). Edits refused by the pre-check never reach the engine; they take the same path (owner rule: "Refused edits from the pre-check and from the engine take the same B path"). The orphaned requirement "show the refused list on the approval Work Item" (017/019 are done) lands here: the intake Decide item is server-described (task 025), so the plan or item payload carries it.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs and its implementation (task 004)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunJobHandler.cs, IntakeRunStore.cs, Engine/IntakeEngineCompletionJobHandler.cs (repair step)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs (task 015a)</file>
+      <file role="modify">src/accelerators/core/engines/ooxml_redline.py (+ tests under src/accelerators/core/engines/tests)</file>
+      <file role="modify">the intake approval item description/plan builder from tasks 017/025 (server-described Decide item)</file>
+      <file role="canonical-reference">projects/spaarke-intake-pipeline-r1/notes/015-nda-harness.md, notes/009-engine-changes.md, notes/014 decisions in the 014 POML notes</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="015" status="pending">015a harness merged into the project branch.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: repair. Exactly one AI rewrite per refused edit and exactly one repair engine pass per run; never a loop. The repair pass runs on the original draft (never on a previous output). An edit still refused after repair becomes a comment plus a manual row; the run never fails because of a refused edit.</constraint>
+    <constraint source="project">Scope: anchoring (owner 2026-11-26). The rewrite picks `para` only from the closed para_key list and quotes verbatim; the BFF exact-match pre-check runs on rewritten edits; no fuzzy, approximate or whole-document text search; the engine is the final authority.</constraint>
+    <constraint source="project">Scope: outputs. The comment for a still-refused edit appears only in the internal redline, never in the external or clean copy. Prior markup is preserved exactly as in 015a; the redline and external outputs lose no edit and accept none.</constraint>
+    <constraint source="project">Scope: engine code. Change the single copy under `src/accelerators` with tests; default behaviour for the accelerator's interactive skills unchanged; tell the accelerator session "acclerator-r1" what changed and why. Never post-process the .docx in the BFF.</constraint>
+    <constraint source="ADR-004">Scope: the repair step. Operation-named step with a new, higher dispatch attempt; ids-only messages; a redelivered or resumed repair never calls the AI again and never dispatches twice; completions are untrusted input.</constraint>
+    <constraint source="ADR-013">Scope: AI calls. Only through `IAgreementAi`; catalogued Actions only (ADR-039); app-only.</constraint>
+    <constraint source="ADR-015">Scope: logs, run state, approval item. Edit index, reason code and topic id only; no clause, plan or engine stderr text.</constraint>
+    <constraint source="project">Scope: tests and fixtures. Synthetic corpus only; never `answer-key/` or a real NDA (NFR-10).</constraint>
+    <constraint source="bff-extensions">Scope: the PR. Placement Justification, publish-size delta against a fresh master build (≤ 60 MB total), no new package, no new HIGH CVE.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-049-compose-shadow-document.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/ai/public-contracts-facade.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Harness contract" location="src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IIntakeHarness.cs">Extend the NDA harness steps; keep the contract.</pattern>
+      <pattern name="Engine skip mode" location="src/accelerators/core/engines/ooxml_redline.py">Extend skip mode with an internal-redline comment for refused edits.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 015a's notes and harness, the 009 engine notes and the 2026-11-26/2026-12-01 decision rows.</step>
+    <step order="2">Add the facade method that re-plans only the refused edits (input: the refused edits' para keys, topic ids and reason codes plus the segmentation; output: replacement edits under the same plan schema); run the BFF pre-check on them.</step>
+    <step order="3">Add the repair step to the run step model (distinct operation-named step, new dispatch attempt), merge repaired edits into the plan, dispatch one redline pass on the original draft, accept its completion as untrusted input.</step>
+    <step order="4">Engine: in skip mode, write a comment on the paragraph of each refused edit in the internal redline only; tests in src/accelerators/core/engines/tests; tell acclerator-r1.</step>
+    <step order="5">Show the refused count and "make by hand" list (index, code, topic only) on the intake approval item.</step>
+    <step order="6">Tests per the criteria; build; scoped tests; record deviations in notes/015b-nda-refused-edit-repair.md.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the repair pass would need the BFF to edit a .docx, or the comment cannot be placed without fuzzy text search, STOP and escalate.</trigger>
+    <trigger>If the redline or external output loses or accepts any prior or new edit, STOP and escalate (owner rule 2026-11-26).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>015a harness (skip mode); `IAgreementAi.BuildEditPlanAsync` (whole-draft plan only); the run step model holds one result per step; the engine's skip-and-report mode (task 009).</existing>
+    <extension>Yes: extends the facade with one method, the step model with one repair step and the engine's skip mode with a comment; no new service.</extension>
+    <cost-of-doing-nothing>Every edit the AI anchors imperfectly lands only as a by-hand row with no second attempt and no marker in the document, contrary to the owner's 2026-11-26 rule; the attorney cannot see the refused list on the approval item before approving the external copy.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF</tool>
+    <tool name="python">Engine tests under src/accelerators/core/engines/tests (python -I, never a heredoc)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">IAgreementAi repair method + implementation</output>
+    <output type="code">Repair step in the intake run step model</output>
+    <output type="code">src/accelerators/core/engines/ooxml_redline.py skip-mode comment + tests</output>
+    <output type="code">Refused list on the intake approval item</output>
+    <output type="test">tests/integration/seam/Intake/NdaIntakeHarnessSeamTests.cs (extended)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a plan with one edit refused by the engine, that edit gets exactly one AI rewrite and exactly one more engine pass on the original draft; if the rewrite places, the final outputs contain it and no manual row for it.</criterion>
+    <criterion testable="true">An edit refused by the BFF pre-check takes the same path (one rewrite, then the same repair pass).</criterion>
+    <criterion testable="true">An edit still refused after the repair becomes a comment on its paragraph in the internal redline only, plus a manual clause-table row; the external and clean copies carry no such comment.</criterion>
+    <criterion testable="true">Negative: no second rewrite, no second repair pass, and the run never fails because of refused edits; a redelivered or resumed repair step makes no AI call and no second dispatch.</criterion>
+    <criterion testable="true">Prior markup in nda-02 is still preserved in the redline and external outputs after the repair pass (seeding proof: remove one prior revision → test fails → restore).</criterion>
+    <criterion testable="true">The intake approval item shows the refused count and the by-hand list (index, code, topic only) before approve.</criterion>
+    <criterion testable="true">Engine change: accelerator interactive-skill default behaviour unchanged (existing engine tests pass); new engine tests cover the comment.</criterion>
+    <criterion testable="true">No clause, plan or stderr text in logs, run state or the approval item; synthetic corpus only.</criterion>
+    <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta. Test scope: the stated contract plus the negative cases above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-01 by the main session from the owner's "Split: 015a now, 015b next" and the task 015a adversarial review. Must land before task 029 (Phase 1 dev deploy).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute (FULL rigor).</protocol>
+  </execution>
+</task>
