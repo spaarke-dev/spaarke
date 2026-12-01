@@ -32,7 +32,7 @@
 
 ## Live on dev
 - SPA `690006cb04` (2026-12-01, owner "Yes deploy"; run 46625887389, tag `external-spa-dev-690006cb04`, headSha checked). Carries D-53 plus other projects' shared-UI changes (#3461 auto-hide scrollbar; #3466/#3467 upload file types). Dev check passed (partner session): `/project/{id}` opens the record view, Contacts + Invite user (Cancel only, no grant), non-GUID → 404, no console errors. Rollback: SPA `9340a84008` (tag `external-spa-dev-9340a84008`).
-- BFF on dev is `95a90cd362` (uac-r2, 2026-12-01).
+- BFF on dev is `95a90cd362` (uac-r2, 2026-12-01): GATE PASS, 0 external 4xx/5xx, paired with SPA `690006cb04`.
 - BFF: uac-r2 owns dev BFF deploys. `78c2de884c` (with #3438 canDelete) GATE PASS; later SHAs (`39f197151f`, then `a2ae130777` from master `66ffa8f3ef`) deployed by uac-r2 on the owner's go.
 - Teams package 1.2.0 (unchanged since R3).
 - Deploy rule: dispatch from tag `external-spa-dev-<sha>` and check the run's headSha. Tell the owner first when the build carries more than the approved change.
