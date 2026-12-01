@@ -550,7 +550,12 @@ public class SemanticSearchServiceTests
     private static readonly TimeSpan EnrichmentTestLimit = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan TestHangGuard = TimeSpan.FromSeconds(30);
 
-    private SemanticSearchService CreateServiceWithEnrichmentLimit() => new(
+    private static readonly TimeSpan EnrichmentTestBudget = TimeSpan.FromSeconds(10);
+
+    private SemanticSearchService CreateServiceWithEnrichmentLimit() =>
+        CreateServiceWithEnrichmentLimits(EnrichmentTestLimit, EnrichmentTestBudget);
+
+    private SemanticSearchService CreateServiceWithEnrichmentLimits(TimeSpan perRead, TimeSpan total) => new(
         _deploymentServiceMock.Object,
         _openAiClientMock.Object,
         _embeddingCacheMock.Object,
@@ -558,7 +563,96 @@ public class SemanticSearchServiceTests
         _resultPostprocessorMock.Object,
         _dataverseServiceMock.Object,
         _loggerMock.Object,
-        EnrichmentTestLimit);
+        perRead,
+        total);
+
+    private void VerifyWarning(Func<string, bool> message, Times times, string because) =>
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => message(state.ToString()!)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times,
+            because);
+
+    [Fact]
+    public void ThePublicConstructor_WiresTheDefaultEnrichmentLimits()
+    {
+        var service = CreateService();
+
+        service.EnrichmentLimits.Should().Be((TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)));
+    }
+
+    [Fact]
+    public async Task SearchAsync_ManyEnrichmentReadsThatNeverComplete_StopReadingWhenTheBudgetIsSpent()
+    {
+        // Arrange: ten rows, every read hangs. A per-read limit alone would take 10 x 100 ms; the budget stops it at 250 ms.
+        var ids = Enumerable.Range(1, 10).Select(i => $"doc-{i}").ToArray();
+        var service = CreateServiceWithEnrichmentLimits(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250));
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments(ids);
+        foreach (var id in ids)
+        {
+            SetupDocumentReadThatNeverCompletes(id);
+        }
+
+        // Act
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId).WaitAsync(TestHangGuard);
+
+        // Assert: every row is returned without its details, at most three reads were started, and the rest are one warning.
+        result.Results.Select(r => r.DocumentId).Should().Equal(ids);
+        // Three reads fill the budget (100 + 100 + 50 ms); one more is allowed for timer granularity.
+        _dataverseServiceMock.Invocations.Count(i => i.Method.Name == nameof(IDocumentDataverseService.GetDocumentAsync))
+            .Should().BeLessThanOrEqualTo(4);
+        VerifyWarning(m => m.Contains("enrichment stopped after 250 ms"), Times.Once(), "the unread rows are one summary warning");
+    }
+
+    [Fact]
+    public async Task SearchAsync_AnEnrichmentReadThatTimesOut_HasItsTokenCancelled()
+    {
+        // Arrange: the read never completes; the test keeps the token it was handed.
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-hang");
+        var readToken = CancellationToken.None;
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync("doc-hang", It.IsAny<CancellationToken>()))
+            .Returns((string _, CancellationToken ct) =>
+            {
+                readToken = ct;
+                return new TaskCompletionSource<DocumentEntity?>().Task;
+            });
+
+        // Act
+        await service.SearchAsync(CreateValidRequest(), TestTenantId).WaitAsync(TestHangGuard);
+
+        // Assert: the abandoned read is told to stop, so a read that checks its token frees its Dataverse slot.
+        readToken.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SearchAsync_AnEnrichmentReadThatEndsInItsOwnCancellation_KeepsTheRowAndEnrichesTheNext()
+    {
+        // Arrange: the read itself ends cancelled (not by the caller), e.g. an HTTP client's own timeout.
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-cancelled", "doc-next");
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync("doc-cancelled", It.IsAny<CancellationToken>()))
+            .Returns(Task.FromCanceled<DocumentEntity?>(new CancellationToken(canceled: true)));
+        SetupDocumentRead("doc-next", new DocumentEntity { Id = "doc-next", Name = "Next", Tldr = "tldr-next" });
+
+        // Act
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId).WaitAsync(TestHangGuard);
+
+        // Assert
+        result.Results.Select(r => r.DocumentId).Should().Equal("doc-cancelled", "doc-next");
+        result.Results.Single(r => r.DocumentId == "doc-next").Tldr.Should().Be("tldr-next");
+        VerifyWarning(m => m.Contains("doc-cancelled") && m.Contains("timed out"), Times.Once(),
+            "a read that ends cancelled without the caller is handled as a timed-out read");
+    }
 
     private void SetupDocumentReadThatNeverCompletes(string documentId)
     {
@@ -633,21 +727,18 @@ public class SemanticSearchServiceTests
     [Fact]
     public async Task SearchAsync_TheCallerCancellingDuringAHungEnrichmentRead_EndsTheSearchWithCancellation()
     {
-        // Arrange: the caller gives up well inside the per-read limit.
-        var service = new SemanticSearchService(
-            _deploymentServiceMock.Object,
-            _openAiClientMock.Object,
-            _embeddingCacheMock.Object,
-            _queryPreprocessorMock.Object,
-            _resultPostprocessorMock.Object,
-            _dataverseServiceMock.Object,
-            _loggerMock.Object,
-            TimeSpan.FromSeconds(20));
+        // Arrange: the caller gives up once the hung read has started, well inside the per-read limit.
+        var service = CreateServiceWithEnrichmentLimits(TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(25));
         SetupMockEmbedding();
         SetupMockSearchClientWithDocuments("doc-hang");
-        SetupDocumentReadThatNeverCompletes("doc-hang");
         using var callerCts = new CancellationTokenSource();
-        callerCts.CancelAfter(TimeSpan.FromMilliseconds(200));
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync("doc-hang", It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                callerCts.CancelAfter(TimeSpan.FromMilliseconds(50));
+                return new TaskCompletionSource<DocumentEntity?>().Task;
+            });
 
         // Act
         var act = async () => await service.SearchAsync(CreateValidRequest(), TestTenantId, callerCts.Token)
