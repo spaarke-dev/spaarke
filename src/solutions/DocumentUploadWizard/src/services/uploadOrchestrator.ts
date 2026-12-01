@@ -29,6 +29,7 @@ import type {
     EntityDocumentConfig,
     UploadFilesResult,
     UploadTarget,
+    ParentBinding,
 } from "@spaarke/ui-components/services/document-upload";
 import {
     FileUploadService,
@@ -45,6 +46,7 @@ import type { EntityConfigResolver } from "@spaarke/ui-components/services/docum
 // back into ui-components (services/sdap), so there is still exactly one, imported from the main barrel.
 import { cleanGuid, SdapApiClient, type ConflictBehaviorOption } from "@spaarke/ui-components";
 import { buildRagIndexFileBody } from "./ragIndexFileBody";
+import { labelWithArticle } from "../entityLabel";
 
 import { authenticatedFetch } from "@spaarke/auth";
 
@@ -176,13 +178,19 @@ export function resolveUploadTarget(parentContext: ParentContext): UploadTarget 
  * so the caller may retry.
  */
 export type UploadParentCheck =
-    | { ok: true }
+    | { ok: true; binding?: ParentBinding }
     | { ok: false; reason: "unsupported" | "unavailable"; message: string };
 
-/** The error a failed parent lookup carries when the parent type is one `sprk_document` cannot bind to. */
+/**
+ * True when a failed parent lookup means the parent type is one `sprk_document` cannot bind to: no entity config, or
+ * NavMap answering its own "relationship not found" 404 (`NavMapEndpoints`: "Lookup navigation not found for {child}.{relationship}",
+ * carried on `originalMessage`). Any other 404 (a wrong base URL, a proxy page) does not prove the type is unsupported, so
+ * it is reported as "unavailable"; the upload is refused either way (fail closed).
+ */
 function isUnsupportedParentError(error: unknown): boolean {
-    const e = error as { name?: string; status?: number } | null;
-    return e?.name === "UnsupportedParentError" || e?.status === 404;
+    const e = error as { name?: string; status?: number; originalMessage?: string } | null;
+    if (e?.name === "UnsupportedParentError") return true;
+    return e?.status === 404 && /^Lookup navigation not found for /.test(e.originalMessage ?? "");
 }
 
 async function checkParentWith(
@@ -195,21 +203,29 @@ async function checkParentWith(
         return { ok: true };
     }
     try {
-        await resolveParentBinding(navMapClient, config.entityConfigResolver, target.entityLogicalName, config.logger ?? consoleLogger);
-        return { ok: true };
+        const binding = await resolveParentBinding(
+            navMapClient,
+            config.entityConfigResolver,
+            target.entityLogicalName,
+            config.logger ?? consoleLogger,
+        );
+        return { ok: true, binding };
     } catch (error) {
         if (isUnsupportedParentError(error)) {
             return {
                 ok: false,
                 reason: "unsupported",
-                message: `Documents can't be uploaded to a ${target.entityLogicalName} record. No files were uploaded.`,
+                message: `Documents can't be uploaded to ${labelWithArticle(target.entityLogicalName)} record. No files were uploaded.`,
             };
         }
-        const detail = error instanceof Error ? error.message : String(error);
+        // The cause goes to the log; the user is told what to do (there is no in-wizard retry).
+        (config.logger ?? consoleLogger).warn("UploadOrchestrator", "Parent lookup could not be confirmed", error);
         return {
             ok: false,
             reason: "unavailable",
-            message: `Couldn't confirm that documents can be uploaded to this record, so no files were uploaded. ${detail}`,
+            message:
+                "Couldn't confirm that documents can be uploaded to this record, so no files were uploaded. " +
+                "Close the wizard and try again in a few minutes.",
         };
     }
 }
@@ -261,10 +277,19 @@ export async function checkUploadParent(
  */
 export async function orchestrateUpload(
     files: File[],
-    config: UploadOrchestratorConfig,
+    rawConfig: UploadOrchestratorConfig,
     onProgress?: (progress: OrchestratorFileProgress) => void,
     conflictBehavior?: ConflictBehaviorOption,
 ): Promise<OrchestratorResult> {
+    // Normalise the parent once (the entity name is trimmed) so the preflight, the upload target, the mapping source and the
+    // record create all read the same string.
+    const config: UploadOrchestratorConfig = {
+        ...rawConfig,
+        parentContext: {
+            ...rawConfig.parentContext,
+            parentEntityName: rawConfig.parentContext.parentEntityName?.trim() ?? "",
+        },
+    };
     const logger = config.logger ?? consoleLogger;
 
     logger.info("UploadOrchestrator", `Starting upload pipeline for ${files.length} files`);
@@ -461,6 +486,9 @@ export async function orchestrateUpload(
             successfulUploads,
             config.parentContext,
             formData,
+            // The binding the preflight resolved: record creation does not ask NavMap again, so a lookup that fails after
+            // the files are stored cannot leave a file without its record (#3355).
+            parentCheck.binding,
         );
 
         // Map creation results back to fileResults. `createDocuments` creates sequentially and

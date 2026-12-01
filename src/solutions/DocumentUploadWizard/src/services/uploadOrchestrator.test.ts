@@ -222,8 +222,9 @@ describe('orchestrateUpload — the document create carries no value the server 
         expect(parentContext).toMatchObject({ parentEntityName: 'sprk_matter', parentRecordId: 'rec-1' });
         // The user entered no name or description: the form is only the (empty) document name.
         expect(formData).toEqual({ documentName: '' });
-        // Negative: no fourth or fifth argument (the removed searchIndexName / searchIndexId).
-        expect(extra).toEqual([]);
+        // The one extra argument is the parent lookup binding the preflight resolved (#3355) — not the removed
+        // searchIndexName / searchIndexId, which must never come back.
+        expect(extra).toEqual([{ navigationPropertyName: 'sprk_Matter', targetEntitySetName: 'sprk_matters' }]);
     });
 
     it('names the filing parent as the mapping source on the BFF create, so the server maps from it', async () => {

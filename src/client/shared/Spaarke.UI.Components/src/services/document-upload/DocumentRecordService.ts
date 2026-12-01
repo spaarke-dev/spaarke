@@ -200,12 +200,16 @@ export class DocumentRecordService {
    * @param files - Array of uploaded file metadata from SPE
    * @param parentContext - Parent entity context
    * @param formData - Form data (document name, description)
+   * @param parentBinding - The parent lookup binding the caller already resolved (an upload preflight). When given it is
+   *   used for every file and NavMap is not asked again, so a failure after the files are stored cannot leave a file
+   *   without its record. Omitted: each file resolves it, as before.
    * @returns Array of creation results (success/error per file)
    */
   async createDocuments(
     files: SpeFileMetadata[],
     parentContext: ParentContext,
-    formData: DocumentFormData
+    formData: DocumentFormData,
+    parentBinding?: ParentBinding
   ): Promise<CreateResult[]> {
     this.logger.info('DocumentRecordService', `Creating ${files.length} Document records`);
 
@@ -213,7 +217,7 @@ export class DocumentRecordService {
 
     // Sequential creation
     for (const file of files) {
-      const result = await this.createSingleDocument(file, parentContext, formData);
+      const result = await this.createSingleDocument(file, parentContext, formData, parentBinding);
       results.push(result);
     }
 
@@ -267,7 +271,8 @@ export class DocumentRecordService {
   private async createSingleDocument(
     file: SpeFileMetadata,
     parentContext: ParentContext,
-    formData: DocumentFormData
+    formData: DocumentFormData,
+    parentBinding?: ParentBinding
   ): Promise<CreateResult> {
     try {
       // Unassociated mode: create document without parent lookup binding
@@ -296,12 +301,14 @@ export class DocumentRecordService {
       }
 
       // Resolve the parent lookup binding (the same resolution the upload preflight runs before any upload).
-      const { navigationPropertyName, targetEntitySetName } = await resolveParentBinding(
-        this.navMapClient,
-        this.getEntityConfig,
-        parentContext.parentEntityName,
-        this.logger
-      );
+      const { navigationPropertyName, targetEntitySetName } =
+        parentBinding ??
+        (await resolveParentBinding(
+          this.navMapClient,
+          this.getEntityConfig,
+          parentContext.parentEntityName,
+          this.logger
+        ));
 
       // Build record payload with correct navigation property
       const payload = this.buildRecordPayload(

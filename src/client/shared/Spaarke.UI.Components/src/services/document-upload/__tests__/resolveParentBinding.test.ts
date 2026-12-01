@@ -7,9 +7,9 @@
  * Classification (ADR-038 §7): MAINTAIN — shared upload contract.
  */
 
-import { resolveParentBinding, UnsupportedParentError } from '../DocumentRecordService';
+import { DocumentRecordService, resolveParentBinding, UnsupportedParentError } from '../DocumentRecordService';
 import type { NavMapClient } from '../NavMapClient';
-import type { EntityDocumentConfig, ILogger } from '../types';
+import type { EntityDocumentConfig, ILogger, ParentContext, SpeFileMetadata } from '../types';
 
 const silentLogger: ILogger = {
   info: () => undefined,
@@ -92,5 +92,59 @@ describe('resolveParentBinding', () => {
     const binding = await resolveParentBinding(client, resolver, 'sprk_matter', silentLogger);
 
     expect(binding).toEqual({ navigationPropertyName: 'sprk_Matter', targetEntitySetName: 'sprk_matters' });
+  });
+});
+
+describe('DocumentRecordService.createDocuments with a binding the caller already resolved (#3355)', () => {
+  const file = { id: 'item-1', name: 'a.docx', size: 1, driveId: 'drive-1' } as unknown as SpeFileMetadata;
+  const parent: ParentContext = { parentEntityName: 'sprk_matter', parentRecordId: 'rec-1', parentDisplayName: 'M' };
+  const binding = { navigationPropertyName: 'sprk_Matter', targetEntitySetName: 'sprk_matters' };
+
+  function service(navMapCalls: string[]) {
+    const created: Array<Record<string, unknown>> = [];
+    const svc = new DocumentRecordService({
+      dataverseClient: {
+        createRecord: async (_entity: string, data: Record<string, unknown>) => {
+          created.push(data);
+          return { id: `doc-${created.length}` };
+        },
+        updateRecord: async () => undefined,
+      },
+      attachFile: async () => undefined,
+      // NavMap is down for every call after the preflight.
+      navMapClient: navMap(async (_child, relationship) => {
+        navMapCalls.push(relationship);
+        throw Object.assign(new Error('Server error occurred while querying metadata.'), { status: 500 });
+      }),
+      getEntityConfig: (name: string) => ({ ...contactConfig, entityName: name }),
+      logger: silentLogger,
+    });
+    return { svc, created };
+  }
+
+  it('creates every record from the given binding and asks NavMap nothing', async () => {
+    const calls: string[] = [];
+    const { svc, created } = service(calls);
+
+    const results = await svc.createDocuments(
+      [file, { ...file, id: 'item-2', name: 'b.docx' }],
+      parent,
+      { documentName: '' },
+      binding
+    );
+
+    expect(results.map(r => r.success)).toEqual([true, true]);
+    expect(calls).toEqual([]);
+    expect(created.every(p => p['sprk_Matter@odata.bind'] === '/sprk_matters(rec-1)')).toBe(true);
+  });
+
+  it('without a binding still resolves per file (the previous behaviour): a NavMap failure fails the file', async () => {
+    const calls: string[] = [];
+    const { svc } = service(calls);
+
+    const [result] = await svc.createDocuments([file], parent, { documentName: '' });
+
+    expect(result.success).toBe(false);
+    expect(calls).toEqual(['contact_document']);
   });
 });

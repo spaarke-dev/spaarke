@@ -32,6 +32,7 @@ import type {
 } from "@spaarke/ui-components/components/FileUpload";
 
 import type { IAddFilesStepProps } from "../types";
+import { formatEntityTypeLabel } from "../entityLabel";
 
 // ---------------------------------------------------------------------------
 // Accepted file types — extended beyond shared defaults
@@ -129,21 +130,6 @@ const useStyles = makeStyles({
         overflowY: "auto",
     },
 });
-
-// ---------------------------------------------------------------------------
-// Helper: format entity type for display
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a Dataverse entity logical name to a human-readable label.
- * Example: "sprk_document" -> "Document", "sprk_matter" -> "Matter"
- */
-function formatEntityTypeLabel(entityType: string): string {
-    if (!entityType) return "Record";
-    // Strip common prefixes and capitalize
-    const stripped = entityType.replace(/^sprk_/, "").replace(/^new_/, "");
-    return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-}
 
 // ---------------------------------------------------------------------------
 // AddFilesStep component
