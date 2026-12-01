@@ -62,6 +62,11 @@ public static class SearchErrorCodes
     public const string InvalidOffset = "INVALID_OFFSET";
 
     /// <summary>
+    /// Invalid minScore value (must be 0.0-1.0).
+    /// </summary>
+    public const string InvalidMinScore = "INVALID_MIN_SCORE";
+
+    /// <summary>
     /// GitHub #3422: <c>options.cursor</c> cannot continue this search: it is malformed, expired, or was issued for a
     /// different caller or search. Start the search again from the first page.
     /// </summary>
