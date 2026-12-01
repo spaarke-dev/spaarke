@@ -4,9 +4,9 @@
 
 | Status | Count |
 |--------|-------|
-| Completed | 20 |
+| Completed | 21 (042: deployed to dev 2026-03-31; open gaps: spaarke-mda-darkmode-theme-r3) |
 | In Progress | 0 |
-| Pending | 1 (042 — ribbon deploy blocked by missing entity) |
+| Pending | 0 |
 
 ---
 
@@ -55,8 +55,8 @@
 |----|------|--------|-------------|-------|-----|
 | 040 | Create theme consistency protocol document | ✅ | 001 | **E** | 1h |
 | 041 | Integration testing — verify all surfaces | ✅ | Phase 2 complete | **E** | 2h |
-| 042 | Deploy to dev environment | ⚠️ | 041 | — | 1h |
-| 090 | Project wrap-up | ✅ | 042 | — | 30m |
+| 042 | Deploy to dev environment | ✅ [done] deployed to dev 2026-03-31; open gaps: spaarke-mda-darkmode-theme-r3 | 041 | — | 1h |
+| 090 | Project wrap-up | ✅ [done] | 042 | — | 30m |
 
 ---
 

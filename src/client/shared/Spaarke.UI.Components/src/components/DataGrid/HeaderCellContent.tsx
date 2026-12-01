@@ -94,6 +94,8 @@ import {
   ArrowDown20Regular,
 } from '@fluentui/react-icons';
 
+import { thinScrollbarStyle } from '../../theme/scrollbar';
+
 import { BoolFilterChip } from './chips/BoolFilterChip';
 import type { BoolFilterValue } from './chips/BoolFilterChip';
 
@@ -352,6 +354,7 @@ const useStyles = makeStyles({
     maxHeight: '240px',
     overflowY: 'auto',
     ...shorthands.padding(tokens.spacingVerticalXS, 0),
+    ...thinScrollbarStyle,
   },
 });
 

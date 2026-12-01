@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Capture Event wizard palette in both hosts</title>
+    <phase>0 Evidence and spikes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new evidence file (notes/spikes/event-wizard-palette.md); no code change; read-only dev access</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Read-only browser capture against a written procedure (findings F10); no design judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>e2e-test, fluent-ui, testing</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Capture, read-only on dev, the computed dark-mode palette of the Create Event wizard in its two hosts (Console Quick Start and the Matter command bar) plus the deployed sprk_createeventwizard modified date, and write the result with a cause to notes/spikes/event-wizard-palette.md. The verdict decides whether FR-22 (task 064, Fluent pin) is in scope.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 theming, browser DevTools and the Dataverse Web API (read-only).</role>
+  <goal>notes/spikes/event-wizard-palette.md exists and records, for each host, the computed --colorNeutralBackground1 and --colorBrandBackground in dark mode, the deployed web resource modified date, the bundled Fluent versions, a stated equal/different verdict with a cause, and whether FR-22 is in scope.</goal>
+
+  <context>
+    <background>Issue #3360 reports the Event wizard shows a different dark palette in each host. Findings F10 (notes/theme-review-findings-2026-11-29.md §10) shows both hosts mount the same shared component and resolve stock webDarkTheme, so the code does not explain it. Candidates, cheapest first: stale deployed bundle; Fluent version drift between bundles; the two hosts resolving different modes on "auto"; perception (dimmed backdrop vs light frame). Spec FR-01.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/theme-review-findings-2026-11-29.md (§10, capture procedure)</file>
+      <file role="canonical-reference">src/solutions/CreateEventWizard/src/main.tsx (record-launch host, navigateTo code page)</file>
+      <file role="canonical-reference">src/solutions/CreateEventWizard/package.json and package-lock.json (bundled Fluent version)</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/src/App.tsx (Console host: InAppWizardHost under scaleTheme)</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/package.json and package-lock.json (bundled Fluent version)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/useWizardPageBootstrap.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">This task is read-only on dev: browser inspection and Web API GETs only. No import, upload, form change, deploy or setting change in this task.</constraint>
+    <constraint source="project">This task changes no file under src/ or infrastructure/; its only output is the one notes file named in outputs.</constraint>
+    <constraint source="project">The repo is public: the note names no people, contains no tokens, cookies or user ids, and describes no security weakness.</constraint>
+    <constraint source="ADR-021">The comparison in this task uses Fluent v9 semantic token CSS variables (read via getComputedStyle on the .fui-FluentProvider element), not screenshots or colour pickers alone.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/theme-review-findings-2026-11-29.md</file>
+    </files>
+    <patterns>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">How surfaces resolve the stored theme; explains why both hosts should resolve the same webDarkTheme.</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Mapped by tag; reference only.</pattern>
+      <pattern name="Unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Mapped by tag; reference only (no tests in this task).</pattern>
+      <pattern name="Mocking patterns" location=".claude/patterns/testing/mocking-patterns.md">Mapped by tag; reference only.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Record static evidence: the resolved @fluentui/react-components version (and @fluentui/tokens if present) in src/solutions/CreateEventWizard/package-lock.json and src/solutions/SpaarkeAi/package-lock.json.</step>
+    <step order="2">Read-only GET on dev: webresourceset filtered to name sprk_createeventwizard, selecting name and modifiedon. Record the date and compare it with the last commit touching src/solutions/CreateEventWizard/ or the shared Event wizard components (git log -1 --format=%cI).</step>
+    <step order="3">Set the Spaarke theme to Dark (localStorage spaarke-theme = dark through the existing theme menu or ThemeToggle; this is a per-browser preference, not a dev write). Open the Event wizard from the Console Quick Start. In DevTools run getComputedStyle(document.querySelector('.fui-FluentProvider')).getPropertyValue for --colorNeutralBackground1 and --colorBrandBackground on the provider that wraps the wizard (inside the SprkModal). Record both values.</step>
+    <step order="4">Open the Event wizard from the Matter main form command bar (Create Event). Select the wizard iframe's document context in DevTools and run the same two reads. Record both values.</step>
+    <step order="5">Write notes/spikes/event-wizard-palette.md: a table of host x variable x value, the web resource date versus source, the two Fluent versions, a verdict line "EQUAL" or "DIFFERENT", the cause (one of the F10 candidates, or a new one with evidence), and a final line "FR-22 in scope: yes|no" (yes only when the values differ for a bundle or version reason).</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If sign-in to dev fails, the Web API GET is refused, or the Console or the Matter form cannot be opened, STOP and report the failure to the operator. Do not work around access (no other account, no token copied from elsewhere, no other environment).</trigger>
+    <trigger>If capturing a value would require a dev write (deploy, upload, setting change), STOP and escalate per root CLAUDE.md §6 instead of performing it.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Console host palette capture (dark)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={console-app-id}</url>
+      <steps>
+        <step>Set the Spaarke theme to Dark and reload</step>
+        <step>Open Quick Start, then Create Event</step>
+        <step>Read --colorNeutralBackground1 and --colorBrandBackground from the wizard's .fui-FluentProvider</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Two values recorded; no console errors attributable to the wizard</expected>
+    </test>
+    <test name="Matter command bar host palette capture (dark)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>With the theme still Dark, click Create Event on the Matter command bar</step>
+        <step>Switch DevTools context to the wizard iframe</step>
+        <step>Read the same two variables from its .fui-FluentProvider</step>
+      </steps>
+      <expected>Two values recorded for comparison with the Console host</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>In both hosts, verify the wizard body background is not white and its text is not black</step>
+        <step>Note whether the only light area is the platform navigateTo frame (known limit, D1)</step>
+      </steps>
+      <expected>Observation recorded in the note; no change made</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="browser">Chrome or the built-in browser with DevTools, through the ui-test skill</tool>
+    <tool name="terminal">git log; az account get-access-token for the read-only Web API GET</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/event-wizard-palette.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given dark mode, the note records --colorNeutralBackground1 and --colorBrandBackground for the Console Quick Start host and for the Matter command bar host (four values).</criterion>
+    <criterion testable="true">The note records the deployed sprk_createeventwizard modifiedon and whether it predates the latest source change.</criterion>
+    <criterion testable="true">The note records the resolved @fluentui/react-components version of each host bundle.</criterion>
+    <criterion testable="true">The note states EQUAL or DIFFERENT and names a cause backed by the recorded evidence.</criterion>
+    <criterion testable="true">The note ends with "FR-22 in scope: yes" only when the values differ for a bundle or version reason; otherwise "FR-22 in scope: no".</criterion>
+    <criterion testable="true">Negative: git status shows no change outside projects/spaarke-mda-darkmode-theme-r3/notes/ and TASK-INDEX.md, and no dev write was performed.</criterion>
+    <criterion testable="true">Negative: if access failed, the note or task notes record the failure and no value is guessed or copied from the findings file.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-01; findings F10. Task 064 (Fluent pin) is cancelled when this note says "FR-22 in scope: no". The "auto" candidate disappears once task 020 lands; record which stored value was in effect during capture. The Console applies scaleTheme, which leaves colours untouched (F10), so a difference cannot come from scaling.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

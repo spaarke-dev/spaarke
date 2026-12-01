@@ -63,7 +63,7 @@
 - [T191a flagged-external baseline](uac191a-flagged-external-dataverse-baseline-2026-10-21.md) — hierarchy off; matrix on; root default team
 - [Dataverse cascade delete](dataverse-cascade-delete-2026-10-18.md) — Delete opts Cascade/RemoveLink/Restrict
 - [Dataverse audit defaults](dataverse-audit-defaults-2026-10-16.md) — new-env default undocumented; retention 30
-- [navigateTo dialog chrome vs dark mode](navigateto-dialog-chrome-dark-mode-2026-10-05.md) — no hideHeader; MDA dark mode unsupported
+- [navigateTo dialog chrome vs dark mode](navigateto-dialog-chrome-dark-mode-2026-10-05.md) — no hideHeader; MDA dark mode unsupported (re-verified 2026-11-29)
 - [PP licensing](pp-licensing-multiplexing-isv-workforce-partners-2026-10-13.md) — no API-only SKU; non-licensed req pool
 - [PAYG + B2B guest Dataverse users](payg-b2b-guest-dataverse-user-provisioning-2026-10-07.md) — guests covered w/o licence
 - [Autonumber on existing col](dataverse-autonumber-existing-primary-name-2026-10-02.md) — text->autonumber documented; seed 1000

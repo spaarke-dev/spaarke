@@ -266,11 +266,17 @@
  *   DISPLAY-NAME group header are dropped for good - "not critical, cleaner
  *   without it". Do not add them back.
  *
- * 1.1.14 (2026-11-30) - the AI summary popover renders the WorkProductEnvelope the matter-summary
+ * 1.1.15 (2026-12-01) - one build carrying both 1.1.14 changes. spaarke-mda-darkmode-theme-r3 and
+ *   spaarkeai-mcp-bff-api-r2 each bumped to 1.1.14 independently; neither 1.1.14 build holds both.
+ *
+ * 1.1.14 (2026-11-30, theme-r3 build) - picks up the shared theme resolution (stored choice only, no OS
+ *   theme) from @spaarke/ui-components. No change to this control's behaviour.
+ *
+ * 1.1.14 (2026-11-30, r2 build) - the AI summary popover renders the WorkProductEnvelope the matter-summary
  *   Binding writes into sprk_recordsummary (spaarkeai-mcp-bff-api-r2 task 032d). Once a summary is
  *   generated the column holds envelope JSON, which the popover would have shown raw.
  *   `parseRecordSummary` (shared lib) yields the summary, the joined TL;DR bullets and the generated
  *   date; plain text and malformed JSON still show as text. `AiSummaryPopover` gained an optional
  *   `generatedAt` and shows it as a small "Generated <date>" caption.
  */
-export const CONTROL_VERSION = '1.1.14';
+export const CONTROL_VERSION = '1.1.15';

@@ -166,7 +166,7 @@ const useStyles = makeStyles({
 });
 
 // Control version - must match ControlManifest.Input.xml
-const CONTROL_VERSION = '1.0.39';
+const CONTROL_VERSION = '1.0.40';
 
 /**
  * RelationshipViewerModal - Full-screen modal for document relationship visualization

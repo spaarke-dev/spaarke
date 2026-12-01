@@ -1,0 +1,65 @@
+# Known violations of the theme source-scan guard, recorded 2026-11-30 (ratchet baseline).
+# Guard: src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts (spaarke-mda-darkmode-theme-r3 task 050).
+# A listed violation does not fail; a NEW violation fails; a listed entry that no longer violates fails until you delete its line.
+# Format: rule|repo-relative path|reason. Do not add a line for code written under spaarke-mda-darkmode-theme-r3 or later.
+#
+# hex-colour: the Fluent brand ramp.
+hex-colour|src/client/shared/Spaarke.UI.Components/src/theme/brand.ts|Spaarke brand ramp: Fluent BrandVariants takes hex values and the file is the one place the palette is defined; every surface reads it through tokens.
+#
+# local-theme-detector: per-PCF wrappers that only delegate to the shared themeStorage (spec Technical Notes, "per-PCF ThemeService wrappers").
+local-theme-detector|src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage; callers in the control still import it from here.
+local-theme-detector|src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/ThemeService.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage; callers in the control still import it from here.
+local-theme-detector|src/client/pcf/VisualHost/control/providers/ThemeProvider.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage and adds a debug log; callers in the control still import it from here.
+#
+# prefers-color-scheme: a mirror-only spike page.
+prefers-color-scheme|src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_sidepanespike.html|Pre-existing spike page with no source folder, so there is nothing to fix at source; kept open on purpose as DI-003 / issue #3401.
+#
+# step-subtitle-style: step files whose header already renders correctly (task 010 left them: not a mechanical swap to WizardStepHeader).
+step-subtitle-style|src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/CreateAnalysisWizardWidget.tsx|Pre-existing hand-copied step header outside task 010's UIC list (an AI.Widgets file, not a UIC step); not changed by this project.
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateRecordStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/AddFilesStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/AssignWorkStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/CreateFollowOnEventStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/EnterInfoStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/SelectWorkStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/DocumentEmailWizard/DocumentEmailWizard.tsx|Pre-existing step header (two pairs) that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeAnalysisStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx|The canonical visual reference (display block): matches the WizardStepHeader tokens but sat outside task 010's edit list (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummaryResultsStep.tsx|Pre-existing step header that renders correctly; edited by task 012 for the scrollbar only, header left as is (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/WizardFollowOns/FollowOnGrid.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/WizardFollowOns/steps/AssignWorkFollowOnStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/client/shared/Spaarke.UI.Components/src/components/WizardFollowOns/steps/SendEmailFollowOnStep.tsx|Pre-existing step header that renders correctly; not a mechanical swap to WizardStepHeader (task 010 notes).
+step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/AddFilesStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
+step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/AssociateToStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
+step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/NextStepsStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
+step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/SummaryStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
+#
+# thin-scrollbar: UIC slots with overflow auto|scroll that FR-07 / task 012 did not cover (task 012 notes: "task 050's baseline lists them").
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AccessGrantModal/AccessNotesBell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AiSummaryPopover/AiSummaryPopover.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AppErrorBoundary/AppErrorBoundary.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/CommunicationTimeline.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/subcomponents/MessageRow.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/ConversationView/subcomponents/MessageBubble.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/DiffCompareView/DiffCompareView.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/FilePreview/RichFilePreview.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/GetStartedCards/GetStartedCardsWidget.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/Kanban/KanbanBoard.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/LinearRunProgress/LinearRunProgressList.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/OntologyAdmin/RuleWizard/steps/TestStep.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/Playbook/ScopeConfigurator.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/PlaybookLibraryShell/PlaybookLibraryShell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RecordFamilyModal/RecordFamilyModal.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/fields/TextareaField.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/RichTextEditor.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SidePane/SidePaneShell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SlashCommandMenu/SlashCommandMenu.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkChat/QuickActionChips.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatActionMenu.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkModal/ModalScrollArea.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/TodoDetail/TodoDetail.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/WorkspaceShell.styles.ts|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
+#
+# wizard-hide-title: embedded WizardShell elements with no hideTitle attribute.
+wizard-hide-title|src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionItemWizard.tsx|pre-existing; hideTitle pass-through coming from spaarke-intake-pipeline-r1 task 018 (ADR-050 embedded under platform chrome)

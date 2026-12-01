@@ -6,10 +6,9 @@
  *   - themeStorage.ts   -> resolveCodePageTheme(), setupCodePageThemeListener(),
  *                         getUserThemePreference(), getEffectiveDarkMode()
  *
- * Theme priority (per ADR-021):
- * 1. localStorage ('spaarke-theme') user preference
- * 2. URL flags parameter (themeOption=dark|light)
- * 3. DOM navbar color fallback (when embedded in Dataverse)
+ * Theme rule (spec FR-10, spaarke-mda-darkmode-theme-r3): the stored 'spaarke-theme'
+ * choice only. 'dark' is dark; anything else or nothing is light. The URL flag,
+ * the navbar colour, the Power Apps context and the OS are not inputs (ADR-021).
  *
  * @see ADR-021 - Fluent UI v9 Design System (dark mode required)
  * @see ADR-012 - Shared component library

@@ -13,7 +13,8 @@
  */
 
 import * as React from 'react';
-import { createXrmNavigationService, getXrm, parseDataParams } from '@spaarke/ui-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
+import { createXrmNavigationService, getXrm, parseDataParams, ThemeToggle } from '@spaarke/ui-components';
 import { useCodePageBootstrap } from '../../_ebilling-shared/codePageBootstrap';
 import { CodePageMessage, CodePageSpinner, CodePageSurface } from '../../_ebilling-shared/codePageChrome';
 import { mountWizardPage } from '@spaarke/ui-components/utils/mountWizardPage';
@@ -24,9 +25,38 @@ import { createRuleSetApi } from './services/ruleSetApi';
 import { createFirmLookup } from './services/firmLookup';
 import { parseRuleSetLaunch } from './services/launch';
 
+const useStyles = makeStyles({
+  // FR-19 (spaarke-mda-darkmode-theme-r3): full page only. A slim right-aligned strip holds the Light/Dark toggle.
+  page: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+  },
+  themeBar: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingInline: tokens.spacingHorizontalS,
+    paddingBlock: tokens.spacingVerticalXXS,
+  },
+  pageContent: {
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
+});
+
 function Root() {
+  const s = useStyles();
   // DEF-069: the rule set form's "Rule Review" command passes `ruleSetId`; read once at launch. Absent or invalid, the list opens as before.
   const initialRuleSetId = React.useMemo(() => parseRuleSetLaunch(parseDataParams()), []);
+  // FR-19: the Light/Dark toggle shows at full page only. The sitemap entry carries no launch data; the rule set form's
+  // command opens the page in a dialog with `data=ruleSetId=...`, so a rule set id or any `data` envelope hides it.
+  const isFullPage = React.useMemo(
+    () => initialRuleSetId === undefined && !new URLSearchParams(window.location.search).has('data'),
+    [initialRuleSetId]
+  );
   const { theme, ready, bootstrapError, retry } = useCodePageBootstrap({
     label: 'RuleReview',
     registerNavigator: true,
@@ -66,7 +96,16 @@ function Root() {
 
   return (
     <CodePageSurface theme={theme} surfaceName="Rule Review">
-      {body}
+      {isFullPage ? (
+        <div className={s.page}>
+          <div className={s.themeBar}>
+            <ThemeToggle />
+          </div>
+          <div className={s.pageContent}>{body}</div>
+        </div>
+      ) : (
+        body
+      )}
     </CodePageSurface>
   );
 }

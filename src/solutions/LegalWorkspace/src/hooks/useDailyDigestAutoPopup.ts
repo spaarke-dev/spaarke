@@ -185,6 +185,8 @@ export function useDailyDigestAutoPopup(
           {
             pageType: "webresource",
             webresourceName: DAILY_DIGEST_WEB_RESOURCE,
+            // spaarke-mda-darkmode-theme-r3 FR-19: marks the dialog run, so the page hides its Light/Dark toggle.
+            data: "mode=dialog",
           },
           {
             target: 2,

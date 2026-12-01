@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>WizardStepHeader + migrate 5 broken step headers</title>
+    <phase>1 Shared-library visual fixes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates a new .tsx component and test and modifies 6+ existing .tsx/.ts files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single small component with an explicit reference (SummarizeFilesDialog styles) and a mechanical migration</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>react, typescript, frontend, fluent-ui, unit-test</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a shared WizardStepHeader that renders a wizard step's title and subtitle on separate lines, and use it in the five step files whose subtitle currently runs onto the title's line (#3358), so step headers stop being hand-copied.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 (makeStyles, Text, tokens) and React Testing Library.</role>
+  <goal>src/client/shared/Spaarke.UI.Components/src/components/Wizard/WizardStepHeader.tsx exists with a render test, is exported from components/Wizard/index.ts, and the five listed step files render their headers through it with their own stepTitle/stepSubtitle styles removed.</goal>
+
+  <context>
+    <background>Findings F4 / #3358: five step files render a Fluent Text (inline span by default) title and subtitle without display block, so "TitleSubtitle" shows on one line. SummarizeFilesDialog already sets display block and renders correctly. 19 UIC files declare stepSubtitle today; the other 14 already render correctly. Spec FR-05; reuse-scan capability 1 (none found; new component).</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/Wizard/WizardStepHeader.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/Wizard/__tests__/WizardStepHeader.test.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Wizard/index.ts (add the export)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx (styles :119-126, markup :707-713)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateEventWizard/CreateEventStep.tsx (styles :84-91, markup :209-215)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateReportCardWizard/CreateReportCardStep.tsx (styles :64-71, markup :224-230)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateTodoWizard/CreateTodoStep.tsx (styles :87-94, markup :178-184)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/WizardFollowOns/steps/CreateEventFollowOnStep.tsx (styles :59-66, markup :84-90)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx (stepTitle/stepSubtitle :170-179 with display block; markup :667-672)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">WizardStepHeader's props are exactly title (string), subtitle (optional React.ReactNode) and className (optional string). The title renders as Text as="h2" size 500 semibold and the subtitle as Text as="p" size 200, both block-level, with margins and colours copied from SummarizeFilesDialog.tsx:170-179 (colorNeutralForeground1 / colorNeutralForeground3, spacingVerticalXS / spacingVerticalM) and marginTop 0.</constraint>
+    <constraint source="project">Each of the five migrated files removes its stepTitle and stepSubtitle makeStyles entries and its two Text elements, and renders WizardStepHeader with the same title and subtitle text. No other markup or style in those files changes.</constraint>
+    <constraint source="project">The 14 already-correct files (list in notes) are migrated only when the change is mechanical: their stepTitle/stepSubtitle styles hold only display, color and margin properties with the same tokens as WizardStepHeader, and the markup is exactly the Text h2 + Text pair. Any other file is left unchanged and listed in task notes for the task 050 baseline. SummaryResultsStep.tsx is never edited here (task 012 edits it in the same wave).</constraint>
+    <constraint source="ADR-021">Every style in WizardStepHeader uses Fluent v9 semantic tokens; no hex, rgb or named colours.</constraint>
+    <constraint source="ADR-012">WizardStepHeader lives in the shared library under components/Wizard/, uses no ComponentFramework types and only React APIs available in React 16.14 (no useId), so PCF consumers can import it.</constraint>
+    <constraint source="ADR-038">The new test checks behaviour (block-level title and subtitle, subtitle optional), not snapshots of class names.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-9: do not amend a failing test to match the source)</file>
+    </files>
+    <patterns>
+      <pattern name="Fluent v9 component authoring" location=".claude/patterns/ui/fluent-v9-component-authoring.md">makeStyles + tokens conventions for the new component.</pattern>
+      <pattern name="Fluent v9 theming" location=".claude/patterns/ui/fluent-v9-theming.md">Token use in light and dark.</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped reference.</pattern>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">Tag-mapped reference.</pattern>
+      <pattern name="Unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange/act/assert layout for the render test.</pattern>
+      <pattern name="Mocking patterns" location=".claude/patterns/testing/mocking-patterns.md">Tag-mapped reference.</pattern>
+      <pattern name="Visual anchor" location="src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx">Mirror its step header exactly (the look users already see as correct).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Create WizardStepHeader.tsx (makeStyles + Text, props per the constraint) and export it and its props type from components/Wizard/index.ts.</step>
+    <step order="2">Write __tests__/WizardStepHeader.test.tsx: title renders as an h2 and subtitle as a p, neither with an inline display; without subtitle only the h2 renders; className is applied to the wrapper.</step>
+    <step order="3">Migrate the five broken files per the constraint.</step>
+    <step order="4">Review the 14 already-correct files against the mechanical rule; migrate those that qualify, and list every file left unmigrated with its reason in task notes.</step>
+    <step order="5">Grep the migrated files for stepTitle and stepSubtitle; expect no match.</step>
+    <step order="6">Record in task notes the bundling consumers of the changed files (grep for imports of the five wizards and WizardFollowOns across src/solutions and src/client) for the task 045 rebuild list.</step>
+    <step order="7">Run npm run build and npx jest in src/client/shared/Spaarke.UI.Components; fix failures caused by this change (snapshot updates only where the diff is class-name only, AP-9).</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any of the five broken steps needs more than a title and subtitle (an id for aria-labelledby, extra children, a different size or heading level), STOP and escalate per root CLAUDE.md §6 rather than widening the WizardStepHeader props.</trigger>
+    <trigger>If an existing test fails for a reason other than class-name hashes, STOP and report it; do not amend the test to match the source (FAILURE-MODES AP-9).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md capability 1: none found (searched WizardStepHeader, StepHeader, stepTitle|step-title|subtitle in components/Wizard). CAPABILITY-INDEX: no row. WizardShell.tsx has no step-header element; scripts/Provision-Customer.ps1:248 Write-StepHeader is an unrelated PowerShell helper. 19 UIC files hand-copy a stepTitle/stepSubtitle pair.</existing>
+    <extension>No: putting the header in WizardShell's step config would change every renderContent signature across all wizards; a leaf component replaces the copied pairs with no signature change.</extension>
+    <cost-of-doing-nothing>Five wizards (Create Matter/Project record step, Create Event, Create Report Card, Create To Do, the Create Event follow-on) keep showing title and subtitle on one line (#3358), and the next step file copies the broken variant.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Step header on separate lines (light)">
+      <url>{local-harness-or-dev-host}/ (Console Quick Start; on dev only after task 045 deploys)</url>
+      <steps>
+        <step>Open Create Event, Create Report Card, Create To Do, Create Matter (record step) and the Create Event follow-on step</step>
+        <step>Verify the subtitle sits on its own line under the title in each</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Title and subtitle on separate lines in all five; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and repeat the five checks</step>
+        <step>Verify title text is light (colorNeutralForeground1) and subtitle is the secondary foreground; no black text</step>
+      </steps>
+      <expected>Readable headers on separate lines in dark mode</expected>
+    </test>
+    <test name="Already-correct steps unchanged">
+      <steps>
+        <step>Open Summarize Files and one Work Assignment step</step>
+        <step>Compare header layout with the pre-change build</step>
+      </steps>
+      <expected>No layout change</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm run build; npx jest (in src/client/shared/Spaarke.UI.Components)</tool>
+    <tool name="terminal">Grep checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/Wizard/WizardStepHeader.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/Wizard/index.ts</output>
+    <output type="code">the five migrated step files listed in relevant-files</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/Wizard/__tests__/WizardStepHeader.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given WizardStepHeader with a title and subtitle, the render test finds an h2 and a p, neither displayed inline.</criterion>
+    <criterion testable="true">Given WizardStepHeader without a subtitle, only the h2 renders (no empty p).</criterion>
+    <criterion testable="true">The five listed files render WizardStepHeader with their existing title and subtitle text, and grep finds no stepTitle or stepSubtitle in them.</criterion>
+    <criterion testable="true">Negative: none of the 14 already-correct files changes its rendered layout; any not migrated is listed in task notes with its reason.</criterion>
+    <criterion testable="true">Negative: SummaryResultsStep.tsx is not modified by this task.</criterion>
+    <criterion testable="true">WizardStepHeader is importable from @spaarke/ui-components (barrel export) and the library builds with no type errors.</criterion>
+    <criterion testable="true">All UIC Jest tests pass. Cover the stated contract plus the edge cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-05; findings F4; gotcha "#3358 count: 5 step files are broken, not 23". The 14 already-correct candidates (grep stepSubtitle, UIC components, non-test): CreateMatterWizard/CreateRecordStep.tsx, CreateProjectWizard/CreateProjectStep.tsx, CreateWorkAssignmentWizard/{AddFilesStep,AssignWorkStep,CreateFollowOnEventStep,EnterInfoStep,SelectWorkStep}.tsx, DocumentEmailWizard/DocumentEmailWizard.tsx, SummarizeFilesWizard/{SummarizeAnalysisStep,SummarizeFilesDialog,SummaryResultsStep}.tsx, WizardFollowOns/{FollowOnGrid,steps/AssignWorkFollowOnStep,steps/SendEmailFollowOnStep}.tsx. Task 050 adds the guard "stepSubtitle style outside WizardStepHeader" with a baseline of what remains. If WizardStepHeader becomes a canonical component, add a CAPABILITY-INDEX row via the main session (.claude/ is main-session only) and note it for task 051.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
