@@ -43,8 +43,18 @@ class GatedStrategy implements AuthStrategy {
 }
 
 let mockProvider: SpaarkeAuthProvider;
+let mockNotInitialized = false;
 jest.mock('../src/initAuth', () => ({
-  getAuthProvider: () => mockProvider,
+  getAuthProvider: () => {
+    if (mockNotInitialized) {
+      const { AuthError: RealAuthError } = jest.requireActual('../src/errors');
+      throw new RealAuthError(
+        'Auth not initialized. Call initAuth() before using authenticatedFetch().',
+        'not_initialized'
+      );
+    }
+    return mockProvider;
+  },
 }));
 
 import { authenticatedFetch } from '../src/authenticatedFetch';
@@ -82,6 +92,7 @@ describe('authenticatedFetch', () => {
   });
 
   afterEach(() => {
+    mockNotInitialized = false;
     mockProvider.dispose();
     console.info = info;
     console.warn = warn;
@@ -138,5 +149,17 @@ describe('authenticatedFetch', () => {
     expect(settled.every(s => s.status === 'rejected')).toBe(true);
     expect(strategy.calls).toBe(1);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('before initAuth(): rejects with not_initialized, sends NOTHING, and logs it (#3491)', async () => {
+    mockNotInitialized = true;
+
+    const result = authenticatedFetch('/api/ai/daily-briefing/render');
+
+    await expect(result).rejects.toBeInstanceOf(AuthError);
+    await expect(result).rejects.toMatchObject({ code: 'not_initialized' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(strategy.calls).toBe(0); // no token acquisition, so no sign-in prompt either
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('called before initAuth()'));
   });
 });

@@ -37,7 +37,6 @@ vi.mock('../src/auth/bff-client', async () => {
   return { ...actual, bffApiCall: h.bffApiCall };
 });
 vi.mock('../src/pages/WorkspaceHomePage', () => ({ WorkspaceHomePage: () => null }));
-vi.mock('../src/pages/ProjectPage', () => ({ ProjectPage: () => null }));
 vi.mock('../src/pages/DocumentUploadPage', () => ({ DocumentUploadPage: () => null }));
 vi.mock('../src/pages/SettingsPage', () => ({ SettingsPage: () => null }));
 

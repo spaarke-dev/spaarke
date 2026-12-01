@@ -241,6 +241,36 @@ describe('RecordDeepLink', () => {
     expect(where()).toBe(url);
   });
 
+  it.each([
+    ['a GUID', `/project/${ID}?customer=default&record=matter:${guid(7)}`],
+    ['a GUID and a trailing slash', `/project/${ID}/?record=matter:${guid(7)}`],
+    ['a segment that is not a GUID', `/project/abc?record=matter:${guid(7)}`],
+  ])(
+    'must-fire: on the /project/{id} route (%s) a stray `record` opens nothing and the URL is left to the redirect',
+    SLOW,
+    async (_label, url) => {
+      renderAt(url);
+      await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+      expect(screen.queryByTestId('detail')).toBeNull();
+      expect(h.stubMounts.count).toBe(0);
+      expect(where()).toBe(url);
+    }
+  );
+
+  it(
+    'must-not-fire: a route that only looks like it (`/projects/{x}`, `/project/{x}/y`) still opens a `record` link',
+    SLOW,
+    async () => {
+      renderAt(`/projects/abc?record=matter:${ID}`);
+      expect((await screen.findByTestId('detail')).getAttribute('data-id')).toBe(ID);
+    }
+  );
+
+  it('must-not-fire: `?record=` on `/` still opens', SLOW, async () => {
+    renderAt(`/?record=matter:${ID}`);
+    expect((await screen.findByTestId('detail')).getAttribute('data-id')).toBe(ID);
+  });
+
   it('a plain visit (no link) opens nothing', SLOW, async () => {
     renderAt('/');
     await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
@@ -433,6 +463,36 @@ describe('RecordDeepLink - across sign-in', () => {
     expect(screen.queryByTestId('detail')).toBeNull();
     expect(where()).toBe('/');
     expect(consumeReturnTo()).toBe('/project/abc'); // still there for its own owner
+  });
+
+  it.each([
+    ['without a query', `/project/${ID}`],
+    ['with a query', `/project/${ID}?customer=acme`],
+    ['with a trailing slash', `/project/${ID}/?customer=acme`],
+  ])(
+    'Teams: a captured old /project/{GUID} link %s is restored (the route redirects it to the record view)',
+    SLOW,
+    async (_label, captured) => {
+      captureTeamsDeepLink(captured);
+      renderAt('/', true);
+      await waitFor(() => expect(where()).toBe(captured));
+      expect(sessionStorage.length).toBe(0); // consumed once
+      // The deep link itself opens nothing on that route: the redirect owns it.
+      await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+      expect(screen.queryByTestId('detail')).toBeNull();
+    }
+  );
+
+  it.each([
+    ['a non-GUID id with a query', '/project/abc?customer=acme'],
+    ['a GUID deeper in the path', `/project/${ID}/extra`],
+    ['another route that carries a GUID', `/projects/${ID}`],
+  ])('Teams must-not-fire: %s is left alone', SLOW, async (_label, captured) => {
+    captureTeamsDeepLink(captured);
+    renderAt('/', true);
+    await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(where()).toBe('/');
+    expect(consumeReturnTo()).toBe(captured);
   });
 
   it('Teams: a captured record link with an invalid record is ignored', SLOW, async () => {

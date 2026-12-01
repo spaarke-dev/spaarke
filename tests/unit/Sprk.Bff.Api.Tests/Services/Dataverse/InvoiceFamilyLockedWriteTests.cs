@@ -746,6 +746,38 @@ public class InvoiceFamilyLockedWriteTests
         StateReads.GetOrCreateValue(records).Should().Equal(Person);
     }
 
+    /// <summary>
+    /// The record read boxes every JSON number as a <see cref="double"/> (<c>DataverseWebApiService.ConvertJsonElementToObject</c>),
+    /// so a real <c>systemuser</c> row answers <c>accessmode = 0.0</c>. Before the fix only <see cref="long"/> matched, and every
+    /// person was denied the locked columns.
+    /// </summary>
+    [Theory]
+    [InlineData(0.0)] // Read-Write, as the real read returns it
+    [InlineData(4.0)] // Non-interactive
+    public async Task PersonState_AWritingAccessModeReadAsADouble_IsAllowed(double accessMode)
+    {
+        var (records, writes) = Records();
+        PersonIs(records, new() { ["isdisabled"] = false, ["accessmode"] = accessMode });
+
+        (await Write(records, "sprk_invoice", InvoiceId, LockedOnly, Person, AllAllowed())).Should().BeNull();
+
+        writes.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(1.0)] // Administrative
+    [InlineData(2.0)] // Read
+    [InlineData(0.5)] // not a whole number: unreadable
+    public async Task PersonState_ADoubleThatIsNotAWritingMode_IsDenied(double accessMode)
+    {
+        var (records, writes) = Records();
+        PersonIs(records, new() { ["isdisabled"] = false, ["accessmode"] = accessMode });
+
+        (await Write(records, "sprk_invoice", InvoiceId, LockedOnly, Person, AllAllowed())).Should().Be(LockedWriteDeniedCode);
+
+        writes.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task PersonState_NoSuchUser_IsDenied_ByteIdenticalToAnUnknownRecord()
     {

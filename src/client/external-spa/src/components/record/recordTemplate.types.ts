@@ -27,7 +27,8 @@ export type RecordSectionId =
   | 'preview'
   | 'messages'
   | 'tasksEvents'
-  | 'outcome';
+  | 'outcome'
+  | 'contacts';
 
 /** Heading of each section. */
 export const RECORD_SECTION_LABELS: Readonly<Record<RecordSectionId, string>> = {
@@ -39,6 +40,8 @@ export const RECORD_SECTION_LABELS: Readonly<Record<RecordSectionId, string>> = 
   messages: 'Messages',
   tasksEvents: 'Events',
   outcome: 'Outcome',
+  // R4 D-53 (#3469): a project's contacts, the access the caller issued, and Invite user (the retired Project page's Contacts tab).
+  contacts: 'Contacts',
 };
 
 /**
@@ -61,6 +64,7 @@ export type RecordToolbarActionId = Extract<
   | 'send'
   | 'edit'
   | 'changeStatus'
+  | 'invite'
 >;
 
 /**

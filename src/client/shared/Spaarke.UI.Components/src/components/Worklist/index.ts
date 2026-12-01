@@ -42,6 +42,8 @@ export type {
   WorklistDecisionFollowOn,
   WorklistDecisionStep,
   WorklistGroupData,
+  WorklistRefreshState,
+  WorklistRefreshStatus,
   WorklistRouteItem,
   WorklistRouteSetName,
   WorklistService,

@@ -36,7 +36,8 @@ import {
 import { apiErrorFor, throwingAuthenticatedFetch } from '../../../__tests__/helpers/authenticatedFetchDouble';
 
 /** Task 032b-1: the one fixed line shown when the push skips rules (`skippedRuleCount > 0`). */
-const SKIPPED_RULES_TEXT = 'Some fields are copied only when a record is created and are not updated here.';
+const SKIPPED_RULES_TEXT =
+  'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
 
 const MATTER = 'aaaaaaaa-0000-0000-0000-000000000001';
 const EVENT_A = 'eeeeeeee-0000-0000-0000-00000000000a';

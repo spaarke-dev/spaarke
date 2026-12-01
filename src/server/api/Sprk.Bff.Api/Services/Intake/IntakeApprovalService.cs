@@ -71,6 +71,11 @@ public sealed record IntakeApprovalContext(IntakeApprovalRequestSnapshot Request
 /// <summary>An answer of <see cref="IntakeApprovalService"/>: the outcome, the context when the checks passed, and a fixed detail.</summary>
 public sealed record IntakeApprovalResult(IntakeApprovalOutcome Outcome, IntakeApprovalContext? Context = null, string? Detail = null)
 {
+    /// <summary>Task 240: set on an <see cref="IntakeApprovalOutcome.Unavailable"/> answer whose fault came BEFORE the transition wrote
+    /// anything (the checks' reads, or the read of the approved versions). The decision commit route answers that as a check that could
+    /// not be run (503, the review id free); an Unavailable without it is a write fault, which may have landed.</summary>
+    public bool NothingWritten { get; init; }
+
     public bool IsDone => Outcome == IntakeApprovalOutcome.Done;
 }
 
@@ -184,7 +189,7 @@ public class IntakeApprovalService
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     _logger.LogWarning("Intake triage: the run of request {RequestId} could not be read ({ExceptionType})", requestId, ex.GetType().Name);
-                    return Refuse(IntakeApprovalOutcome.Unavailable, "The request could not be read right now; nothing was written.");
+                    return Refuse(IntakeApprovalOutcome.Unavailable, "The request could not be read right now; nothing was written.") with { NothingWritten = true };
                 }
 
                 context = context with { Run = triaged is { } r && r.RequestId == requestId ? r : null };
@@ -206,7 +211,7 @@ public class IntakeApprovalService
         {
             // After authorization, so the caller may learn that the read failed.
             _logger.LogWarning("Intake approval: the run of request {RequestId} could not be read ({ExceptionType})", requestId, ex.GetType().Name);
-            return Refuse(IntakeApprovalOutcome.Unavailable, "The request could not be read right now; nothing was written.");
+            return Refuse(IntakeApprovalOutcome.Unavailable, "The request could not be read right now; nothing was written.") with { NothingWritten = true };
         }
 
         if (run is null || run.RequestId != requestId || run.JobType != (int)ProcessingJobType.IntakeRun || string.IsNullOrEmpty(run.HarnessKey))
@@ -479,7 +484,7 @@ public class IntakeApprovalService
             var versions = await CaptureVersionsAsync(run, ct).ConfigureAwait(false);
             if (versions is null)
             {
-                return Refuse(IntakeApprovalOutcome.Unavailable, "The approved version of an output document could not be read; nothing was approved.");
+                return Refuse(IntakeApprovalOutcome.Unavailable, "The approved version of an output document could not be read; nothing was approved.") with { NothingWritten = true };
             }
 
             IntakeApprovalWriteResult written;

@@ -3,7 +3,9 @@
  *
  * Source guard for the widget's isolation rules (task 030; spec FR-12, ADR-021): it declares no network origin, holds no token, stores
  * no theme, and uses semantic tokens only. The widget talks to the server only through `callServerTool`, so a fetch, XHR, socket or
- * beacon anywhere in its source is a defect; the one function named fetch is the shim in mcpFetch.ts, which must not call the network either.
+ * beacon anywhere in its source is a defect. This file scans the widget's own `src/` only, which holds thin re-exports of the shared widget
+ * code (`src/mcp/*.ts`), not the shared code itself: the real fetch shim and transport live in `../shared/mcp/` and are scanned (with the
+ * same patterns, over every widget) by `shared/mcp/__tests__/widgetMcpTransport.test.ts`. `npm run build` runs both files, so PR CI runs both.
  * Must-fire controls prove each pattern matches what it is meant to catch.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -34,28 +36,17 @@ const PAGE_THEME = /detectDarkModeFromNavbar|matchMedia|prefers-color-scheme/;
 const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
 
 /**
- * The built page, which also holds the shared library's code (a source scan cannot see it). The one browser-storage use it may contain is
- * the shared lane panel's `useLaneOpen`: the Decide lane's open or closed state, under the key below, read and written inside try/catch.
- * The POML permits exactly that (a per-device layout preference, no theme and no data). Any other storage access in the built file fails.
+ * The built page, which also holds the shared library's code (a source scan cannot see it). The page uses NO browser storage at all
+ * (ISS-013: the shared lane panel's open state is component state, nothing is remembered), so any localStorage, sessionStorage,
+ * indexedDB, Cache Storage or cookie use anywhere in the built file fails.
  */
 const BUILT = resolve(__dirname, '../../dist/index.html');
-const LANE_OPEN_KEY = 'spaarke.worklist.laneOpen';
 const ANY_STORAGE = /localStorage|sessionStorage|indexedDB|openDatabase|document\.cookie|\bcaches\b/;
-const escapeRegExp = (text: string) => text.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');
 
-/** What remains of the built source after the allowed lane-open reads and writes are removed; empty means no other storage use. */
-function unallowedStorageUse(built: string): string[] {
-  const keyVars = [...built.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*["']spaarke\.worklist\.laneOpen["']/g)].map(
-    m => escapeRegExp(m[1])
-  );
-  let rest = built;
-  for (const key of keyVars) {
-    rest = rest
-      .replace(new RegExp(`(?:window\\.)?localStorage\\.getItem\\(\\s*${key}\\s*\\)`, 'g'), '')
-      .replace(new RegExp(`(?:window\\.)?localStorage\\.setItem\\(\\s*${key}\\s*,`, 'g'), '');
-  }
-  return [...rest.matchAll(new RegExp(ANY_STORAGE.source, 'g'))].map(m =>
-    rest.slice(Math.max(0, m.index! - 30), m.index! + 60)
+/** Every browser-storage use in the built source, with a little context; empty means none. */
+function storageUse(built: string): string[] {
+  return [...built.matchAll(new RegExp(ANY_STORAGE.source, 'g'))].map(m =>
+    built.slice(Math.max(0, m.index! - 30), m.index! + 60)
   );
 }
 
@@ -83,7 +74,7 @@ describe('widget source surface', () => {
     );
   });
 
-  it('calls fetch, XMLHttpRequest, sockets or beacons nowhere, including inside the shim', () => {
+  it('calls fetch, XMLHttpRequest, sockets or beacons nowhere in this widget src/ (the shared shim and transport are scanned by widgetMcpTransport.test.ts)', () => {
     expect(files.filter(f => NETWORK.test(code(f))).map(label)).toEqual([]);
   });
 
@@ -98,10 +89,11 @@ describe('widget source surface', () => {
   // dist/ exists after `npm run build`. The build script runs this file as its last step (npm_lifecycle_event=build), and
   // there a missing dist/ fails instead of skipping, so the scan cannot pass vacuously in CI's build-only jobs.
   const built = existsSync(BUILT) || process.env.npm_lifecycle_event === 'build' ? it : it.skip;
-  built('the built page uses browser storage for the lane open/closed state only (useLaneOpen), nothing else', () => {
+  built('the built page uses no browser storage at all (the lane list is cards only and remembers nothing)', () => {
     const html = readFileSync(BUILT, 'utf8');
-    expect(html).toContain(LANE_OPEN_KEY); // the one allowed use is really there (the guard is looking at the right file)
-    expect(unallowedStorageUse(html)).toEqual([]);
+    expect(html.length).toBeGreaterThan(100000); // the guard is looking at the real built page, not an empty file
+    expect(html).not.toContain('spaarke.worklist.laneOpen'); // the retired lane-open key is gone
+    expect(storageUse(html)).toEqual([]);
   });
 
   it('takes the theme from the host context only (ADR-021)', () => {
@@ -114,30 +106,30 @@ describe('widget source surface', () => {
 });
 
 describe('built-file storage guard controls', () => {
-  const allowed = `const Fx="${LANE_OPEN_KEY}";function Zx(){try{const e=window.localStorage.getItem(Fx);return e}catch{}}function w(t){try{window.localStorage.setItem(Fx,JSON.stringify(t))}catch{}}`;
-
-  it('passes the lane-open read and write exactly as the shared hook builds', () => {
-    expect(unallowedStorageUse(allowed)).toEqual([]);
-  });
-
-  it('allows a minified key name with a dollar sign', () => {
-    const dollar = allowed.replace(/Fx/g, '$x');
-    expect(unallowedStorageUse(dollar)).toEqual([]);
-  });
-
+  // Must-fire: each kind of storage use is found, in minified shapes as the build writes them.
   it.each([
-    ['another localStorage key', allowed + 'localStorage.setItem("theme","dark")'],
-    ['a different variable as the key', allowed + 'window.localStorage.getItem(Qq)'],
-    ['another localStorage method on the lane key', allowed + 'localStorage.removeItem(Fx)'],
-    ['sessionStorage', allowed + 'sessionStorage.getItem(Fx)'],
-    ['indexedDB', allowed + 'indexedDB.open("x")'],
-    ['a cookie', allowed + 'document.cookie="a=1"'],
-  ])('fails on %s', (_name, text) => {
-    expect(unallowedStorageUse(text).length).toBeGreaterThan(0);
+    ['localStorage read', 'const e=window.localStorage.getItem(Fx);return e'],
+    ['localStorage write', 'try{localStorage.setItem("theme","dark")}catch{}'],
+    [
+      'the retired lane-open hook',
+      'const Fx="spaarke.worklist.laneOpen";function w(t){try{window.localStorage.setItem(Fx,JSON.stringify(t))}catch{}}',
+    ],
+    ['sessionStorage', 'sessionStorage.getItem(Fx)'],
+    ['indexedDB', 'indexedDB.open("x")'],
+    ['openDatabase', 'window.openDatabase("x")'],
+    ['a cookie', 'document.cookie="a=1"'],
+    ['Cache Storage', 'await caches.open("x")'],
+  ])('fires on %s', (_name, text) => {
+    expect(storageUse(text).length).toBeGreaterThan(0);
   });
 
-  it('fails on localStorage when no lane key is declared at all', () => {
-    expect(unallowedStorageUse('window.localStorage.getItem(Fx)').length).toBeGreaterThan(0);
+  // Must-not-fire: code that only looks similar is not a storage use.
+  it.each([
+    ['a plain component', 'function Zx(){const[e,t]=React.useState(!1);return e}'],
+    ['a cache-like name', 'const lruCache=new Map;const cached=1'],
+    ['a design token', 'tokens.colorNeutralBackground1'],
+  ])('does not fire on %s', (_name, text) => {
+    expect(storageUse(text)).toEqual([]);
   });
 });
 

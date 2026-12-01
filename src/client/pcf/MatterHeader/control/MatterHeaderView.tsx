@@ -65,6 +65,7 @@ import {
   useRecordFieldValues,
   useRecordHeaderToolbarActions,
 } from '@spaarke/ui-components/dist/hooks';
+import { parseRecordSummary } from '@spaarke/ui-components/dist/utils/recordSummary';
 import { getXrm, getXrmPage } from '@spaarke/ui-components/dist/utils/xrmContext';
 import { CONTROL_VERSION } from './version';
 
@@ -256,11 +257,12 @@ export const MatterHeaderView: React.FC<IMatterHeaderViewProps> = ({ recordId, t
   // local so the callback's dep array stays a plain identifier.
   const summaryValue = (values?.[RECORDSUMMARY_FIELD] ?? null) as string | null;
 
+  // The column holds a WorkProductEnvelope JSON string once a summary has been
+  // generated, or legacy plain text. `parseRecordSummary` yields the text to
+  // show (and the generation date) without ever surfacing raw JSON.
   const fetchSparkleSummary = React.useCallback(
-    async (): Promise<{ summary: string | null; tldr: string | null }> => ({
-      summary: summaryValue,
-      tldr: null,
-    }),
+    async (): Promise<{ summary: string | null; tldr: string | null; generatedAt: string | null }> =>
+      parseRecordSummary(summaryValue),
     [summaryValue]
   );
 

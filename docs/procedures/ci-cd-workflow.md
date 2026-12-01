@@ -140,7 +140,6 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 │                               (admin uploads to the org catalog)     │
 │  deploy-external-spa.yml   — deploy the external SPA to an SWA       │
 │  publish-dataverse-solutions-manifest.yml — release-time only        │
-│  publish-copilot-agent-template.yml — release-time only (T257)       │
 └────────────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -175,7 +174,6 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-external-spa.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `publish-provisioning-arm-artifacts.yml` | Push to `master` (bicep paths), dispatch | n/a | N/A (publish) |
 | `publish-dataverse-solutions-manifest.yml` | Manual dispatch (release-time); PR dry run on the SpaarkeMaster source | n/a | N/A (publish) |
-| `publish-copilot-agent-template.yml` | Manual dispatch (release-time); PR dry run on the Copilot agent source | n/a | N/A (publish) |
 | `adr-audit.yml` | Weekly (Mon 09:00 UTC), dispatch | ~5 min | No (advisory; tracking issue) |
 | `nightly-health.yml` | Daily (06:00 UTC); weekly duplication sweep (Mon 07:00 UTC); dispatch | per-job timeouts 5-45 min | No (advisory; one quality alert per check) |
 | `client-tests.yml` | Nightly (07:00 UTC), dispatch | n/a | No (advisory baseline over 40 client packages) |
@@ -210,7 +208,6 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `nightly-health.yml` | nightly-health | Scheduled / advisory | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy filesystem scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep; one quality alert per check + rolling tracking issue |
 | `office-addins-tests.yml` | Office Add-ins Tests (Gate) | PR/push (scoped); reports only | Gated jest ratchet (56 of 56 suites), production-only TypeScript typecheck, office-scope C# server suites, ESLint |
 | `publish-dataverse-solutions-manifest.yml` | Publish Dataverse Solutions Manifest | Manual publish (release-time); PR dry run | Packs SpaarkeMaster managed + unmanaged from `src/dataverse/solutions/SpaarkeMaster`, checks both, and publishes them with the `dataverse-solutions-latest.json` manifest H6 reads (T218d) |
-| `publish-copilot-agent-template.yml` | Publish Copilot Agent Template | Manual publish (release-time); PR dry run | Builds the per-customer Copilot agent template from `src/solutions/CopilotAgent`, renders a sample, validates it against Microsoft's schemas, and publishes it with `copilot-agent-template-latest.json` (T257) |
 | `publish-provisioning-arm-artifacts.yml` | Publish Provisioning ARM Artifacts | Auto publish (push, bicep paths) | Compiles `customer.bicep` to ARM JSON and publishes it for H2a (`model1-shared` retired by task 225a) |
 | `report-workflow-health.yml` | report-workflow-health | Scheduled / advisory | Weekly rolling 7-day per-workflow success-rate report (tracking issue) |
 | `workflows-validate.yml` | actionlint | PR; reports | Lints every workflow YAML file with `actionlint` |
@@ -571,7 +568,7 @@ Spec budget: p95 ≤ 3 min (NFR-01). `eval-gate`, `tenant-isolation`, and `compo
 |-----|---------|
 | `format` | `dotnet format whitespace --verify-no-changes` over the whole solution: an advisory backstop; changed C# files are checked blocking by Tier 1 `format-changed-cs` |
 | `lint` | Prettier (`src/client/**/*.{ts,tsx}`) + ESLint (`src/client/pcf`) |
-| `full-unit-tests` | The repo's one full-suite run, as five parallel shards (`full-unit-tests-shard`: `api-office`, `api-insights-integration`, `api-ai-finance-external`, `api-seam`, `rest`; `rest` is the complement of the others, so every test runs exactly once). Each shard runs `dotnet test` over the whole `Spaarke.sln` with its namespace filter, so every test project in the solution (Bff.Api.Tests, ControlPlane.Tests, Core.Tests, Scheduling.Tests, Bff.Api.IntegrationTests, Spe.Integration.Tests, ...) runs in some shard. The job runs when the Router's `dotnet_tests` filter matches (see the Router section). Each shard is two-pass (all tests, then retry only pass-1 failures); the `full-unit-tests` job aggregates the shard verdicts, and a shard with no verdict counts as a failure. Debug only (`FR-B07`); 40-min timeout per shard as a runaway guard (expected ~18 min) |
+| `full-unit-tests` | The repo's one full-suite run, as six parallel shards (`full-unit-tests-shard`: `api-office`, `api-insights-integration`, `office-version-save`, `api-ai-finance-external`, `api-seam`, `rest`; `rest` is the complement of the others, so every test runs exactly once). Each shard runs `dotnet test` over the whole `Spaarke.sln` with its namespace filter, so every test project in the solution (Bff.Api.Tests, ControlPlane.Tests, Core.Tests, Scheduling.Tests, Bff.Api.IntegrationTests, Spe.Integration.Tests, ...) runs in some shard. The job runs when the Router's `dotnet_tests` filter matches (see the Router section). Each shard is two-pass (all tests, then retry only pass-1 failures); the `full-unit-tests` job aggregates the shard verdicts, and a shard with no verdict counts as a failure. Debug only (`FR-B07`); 40-min timeout per shard as a runaway guard (expected ~18 min) |
 | `adr-compliance` | The full NetArchTest suite again (non-blocking copy of Tier 1's `arch-tests`) |
 | `markdown-link-validator` | `scripts/validate-markdown-links.ps1` (short-circuits with a notice if the script is absent) |
 | `last-reviewed-stamp` | Verifies touched `.claude/skills/*/SKILL.md`, `.claude/constraints/*.md`, `docs/standards/*.md`, `docs/architecture/*.md`, `docs/procedures/*.md` carry a `Last Reviewed` stamp ≤ 365 days old |
@@ -602,7 +599,7 @@ One job runs `node scripts/check-html-css-reset.mjs --all`, verifying every Code
 |-----|---------|
 | `gated-jest` | Runs an explicit, ratchet-only list of jest suites (`ci-gated-suites.txt`) — 56 of the package's 56 suites as of 2026-09-28; fails if a listed suite is missing or if jest runs a different count than the manifest declares (no vacuous green) |
 | `typecheck` | Production-only TypeScript typecheck — fails on any production `error TS`; a pinned, equality-checked count of accepted test-file debt (68 lines as of the last re-baseline) must also match exactly |
-| `server-tests` | A namespace-prefix-filtered slice of `Sprk.Bff.Api.Tests` (what the Office add-ins call: office, documents, record-search/visualization, rag send-to-index, communications send, file access, Office save auth; ~1,441 tests as of 2026-10-12, #1748/#1782) run as a 2-leg matrix (`api-office` / `rest`; checks `Server tests (office scope) (api-office)` and `(rest)`), each leg with its own floor assertion (`MIN_SELECTED_TESTS`) so a renamed namespace can't silently shrink coverage |
+| `server-tests` | A namespace-prefix-filtered slice of `Sprk.Bff.Api.Tests` (what the Office add-ins call: office, documents, record-search/visualization, rag send-to-index, communications send, file access, Office save auth; ~3,900 tests as of 2026-11-30, #1748/#1782) run as a 4-leg matrix (`api-office-create` / `api-office` / `office-version-save` / `rest`; checks `Server tests (office scope) (<leg>)`), split, not narrowed, when the 2-leg version ran past its 20-minute cap on every run, each leg with its own floor assertion (`MIN_SELECTED_TESTS`) so a renamed namespace can't silently shrink coverage |
 | `lint` | ESLint over `shared/`, `word/`, `outlook/` with `--max-warnings 0` |
 
 **This workflow DOES fail its own run on a red job. It does NOT block a merge** — master's ruleset names only `Router` as required (see the note under [Pipeline Summary](#pipeline-summary)); each job's summary says so explicitly. The companion nightly baseline for the other 39 of 40 client packages is `client-tests.yml`.
@@ -686,12 +683,6 @@ Installs the `az bicep` CLI, compiles `customer.bicep` to flattened ARM JSON (it
 **Triggers**: `workflow_dispatch` (input `publish`, default false = dry run); `pull_request` on `src/dataverse/solutions/SpaarkeMaster/**`, `scripts/solution-authoring/SpaarkePackageScope.psm1` and the workflow itself (dry run only)
 
 Packs SpaarkeMaster managed + unmanaged from the committed source `src/dataverse/solutions/SpaarkeMaster` with the pac CLI, checks both zips (name, version, managed flag, no environment-variable values) and the source (no missing dependency on `solution="Active"`), writes the manifest with `New-SpaarkeMasterManifest`, and keeps everything as a run artifact. Only a manual run on `master` with `publish: true` uploads the versioned zips, a versioned manifest, the rollback pointer `dataverse-solutions-latest.previous.json` and the new `dataverse-solutions-latest.json` that H6 reads (T218d; ADR-027 §3-§4 amended 2026-10-07). A version publishes once. Runbook: [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](SPAARKE-SOLUTION-RELEASE-PROCESS.md). **Secrets/vars**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC), repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT`.
-
-#### `publish-copilot-agent-template.yml` — Publish Copilot Agent Template
-
-**Triggers**: `workflow_dispatch` (input `publish`, default false = dry run); `pull_request` on `src/solutions/CopilotAgent/**`, `scripts/copilot-agent/**`, `tests/scripts/CopilotAgentPackage.Tests.ps1` and the workflow itself (dry run only)
-
-Runs the package's Pester tests, then builds the per-customer Copilot agent template from `src/solutions/CopilotAgent` (`New-CopilotAgentTemplate` — refuses permissions, `webApplicationInfo`, a bot, a knowledge capability, hard-coded tenant/app/reference ids, or schema versions other than manifest v1.30 / DA v1.8 / plugin v2.4). It writes `copilot-agent-template-latest.json` with `New-CopilotAgentTemplateManifest`, renders a sample package and validates it against Microsoft's published JSON schemas (`scripts/copilot-agent/test_rendered_package.py`). Only a manual run on `master` with `publish: true` uploads the versioned template, a versioned manifest, the rollback pointer and the new latest manifest. A version publishes once (bump `version` in `appPackage/manifest.json`). The operator renders each customer's package from it (`scripts/copilot-agent/Render-CopilotAgentPackage.ps1`; [`SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §7.12). **Secrets/vars**: as above.
 
 ### Standalone checks and master alerts
 
@@ -1177,7 +1168,7 @@ stages until task 249, 2026-10-02 retired them.)*
 | Workflow | Secret / Variable |
 |---|---|
 | `build-provisioning-sidecar.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `SIDECAR_ACR_LOGIN_SERVER` |
-| `publish-provisioning-arm-artifacts.yml`, `publish-dataverse-solutions-manifest.yml`, `publish-copilot-agent-template.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
+| `publish-provisioning-arm-artifacts.yml`, `publish-dataverse-solutions-manifest.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
 
 ### Nightly Health — Graph App-Role Parity (currently unconfigured)
 

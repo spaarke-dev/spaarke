@@ -1048,16 +1048,16 @@
       "family": "matter-summary",
       "ucId": "UC-A-1",
       "channel": "text",
-      "utterance": "summarize this document and save the summary to the matter",
-      "notes": "FR-P3-08 (task 047) — the work_product disposition leg (canonical §3.10.3: same UC-A-1 engine, second Consumer with a different disposition — the 'matter-summary-artifact' pattern). The chat-summarize/matter-summary Binding row (sprk_disposition=work_product) targets the SAME SUM-CHAT@v1 prompted Action as the default row and projects into the loop via its sprk_tooldescription. On dispatch, OutputRouter stores the SessionOutput ledger entry FIRST (ADR-040), then TopicRegistryWorkProductPersister resolves the topic-registry target mapping (sprk_aitopicregistry topic 'matter-summary' -> sprk_matter.sprk_mattersummary) and PATCHes the work-product-envelope-v1 onto the session's host matter record under user-OBO (If-Match update-only; idempotent single-field overwrite). Envelope contract pinned at infra/dataverse/outputschemas/work-product-envelope-v1.schema.json; store-then-persist + envelope conformance live-asserted by WorkProductEnvelopePersistenceContractTests; browser proof (envelope visible on the matter) at gate task 048.",
-      "context": { "surface": "record-form-chat", "sessionHasDocument": true, "recordType": "sprk_matter" },
+      "utterance": "summarize this matter and save the summary to the matter",
+      "notes": "FR-P3-08 (task 047), retargeted by r2 task 032 (2026-11-30). The work_product disposition leg: the chat-summarize/matter-summary Binding row (sprk_disposition=work_product) now targets the coded SUM-MATTER@v1 Action (MatterSummaryWorkflow: reads the host matter, health, finance, events and recent documents as the caller and narrates via the prompted SUM-MATTER-NARRATE@v1), not SUM-CHAT@v1, so the result is a whole-matter summary rather than a summary of the session document. The Binding is the ONE producer of the matter summary (FR-10): the Console, the matter card and the Copilot tool spaarke_get_matter_summary all read what it writes. On dispatch, OutputRouter stores the SessionOutput ledger entry FIRST (ADR-040), then TopicRegistryWorkProductPersister resolves the topic-registry target (topic matter-summary -> sprk_matter.sprk_recordsummary) and PATCHes the work-product-envelope-v1 onto the host matter under user-OBO. The retarget is data (scripts/dataverse/Set-MatterSummaryCapability.ps1; seed infra/dataverse/sprk_playbookconsumer-rows.json). Envelope contract pinned at infra/dataverse/outputschemas/work-product-envelope-v1.schema.json.",
+      "context": { "surface": "record-form-chat", "sessionHasDocument": false, "recordType": "sprk_matter" },
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "chat-summarize",
         "consumerCode": "matter-summary",
         "catalogStatus": "existing"
       },
-      "assertions": { "schemaConformance": "SUM-CHAT@v1", "citationIntegrity": false },
+      "assertions": { "schemaConformance": "SUM-MATTER@v1", "citationIntegrity": false },
       "activation": {
         "dispatchAssertPhase": "P3",
         "activatedBy": "P3 wave (FR-P3-08 task 047 — store-then-persist ordering + persisted-envelope schema conformance contract-asserted with the task; NL-loop dispatch + on-record visibility at gate task 048)"
@@ -1069,15 +1069,15 @@
       "ucId": "UC-A-1",
       "channel": "click",
       "utterance": "[Save summary to matter] chip / matter-summary Binding dispatched by binding_id from a matter-hosted session",
-      "notes": "FR-P3-08 (task 047) — the Click-path shape of the work_product leg. A chip or wizard carrying the chat-summarize/matter-summary binding_id dispatches through the ONE seam (SessionDispatchOrchestrator), whose disposition envelope now admits work_product alongside informational (the still-stubbed overlay/record/notification legs stay 422 dispatch.disposition-not-supported). A session WITHOUT a host record context fails LOUDLY after the ledger store (the entry stays addressable; no silent skip) — work products persist to the session's HOST record only.",
-      "context": { "surface": "record-form-chat", "sessionHasDocument": true, "recordType": "sprk_matter" },
+      "notes": "FR-P3-08 (task 047), retargeted by r2 task 032 (2026-11-30). The Click-path shape of the work_product leg: a chip or wizard carrying the chat-summarize/matter-summary binding_id dispatches through the ONE seam (SessionDispatchOrchestrator); since task 032 the Binding targets the coded SUM-MATTER@v1 Action and the coded leg passes the session host as CodedWorkflowContext.HostRecord. A session WITHOUT a host record context fails LOUDLY after the ledger store (no silent skip): work products persist to the session HOST record only. The same Binding is started detached as the caller by spaarke_get_matter_summary (ADR-052 row 1b).",
+      "context": { "surface": "record-form-chat", "sessionHasDocument": false, "recordType": "sprk_matter" },
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "chat-summarize",
         "consumerCode": "matter-summary",
         "catalogStatus": "existing"
       },
-      "assertions": { "schemaConformance": "SUM-CHAT@v1", "citationIntegrity": false },
+      "assertions": { "schemaConformance": "SUM-MATTER@v1", "citationIntegrity": false },
       "activation": {
         "dispatchAssertPhase": "P3",
         "activatedBy": "P3 wave (FR-P3-08 task 047 — dispatch-envelope widening + loud no-host-context failure unit/contract-asserted with the task; browser chip proof at gate task 048)"

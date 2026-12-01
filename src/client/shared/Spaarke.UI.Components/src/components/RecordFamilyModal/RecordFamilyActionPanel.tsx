@@ -102,7 +102,9 @@ interface IReview {
   noProfileTables: string[];
   /**
    * Rules the push does not apply, summed over the tables (`skippedRuleCount`): One-time rules, rules that are not a Copy, and
-   * (task 032b-1) a display copy such as an invoice's attorney columns. Their fields are set only when a record is created.
+   * (task 032b-1) a display copy such as an invoice's attorney columns, whose fields are set only when a record is created; a rule
+   * whose target column the server manages (#3326); and a rule whose source column is field-secured (DI-051). The push's
+   * warnings name the columns.
    */
   skippedRuleCount: number;
   /**
@@ -112,8 +114,13 @@ interface IReview {
   sourceRuleSkips: IPushError[];
 }
 
-/** Task 032b-1 (review F1): one fixed line when the push skips rules, so "already have the current values" is never said for them. */
-const SKIPPED_RULES_TEXT = 'Some fields are copied only when a record is created and are not updated here.';
+/**
+ * Task 032b-1 (review F1): one fixed line when the push skips rules, so "already have the current values" is never said for them.
+ * #3327: it covers every reason the server counts a rule as skipped (create-only, server-managed target, protected source). It
+ * names no column or value: the push's warnings do.
+ */
+const SKIPPED_RULES_TEXT =
+  'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
 
 type Phase =
   | { kind: 'previewing' }

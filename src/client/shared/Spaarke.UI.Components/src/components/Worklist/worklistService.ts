@@ -145,8 +145,45 @@ export interface RecordDispositionResult {
   signalRefreshQueued: boolean;
 }
 
+/** Where the on-demand check for new work items stands (`/api/v1/signals/worklist/refresh`). */
+export type WorklistRefreshState = 'idle' | 'running' | 'completed' | 'failed';
+
+/**
+ * The refresh route's answer. The check is the nightly Signal re-evaluation run now, for the whole tenant, as the evaluator (never
+ * the user); a run in progress or one in the last 5 minutes is answered with this state instead of a new run.
+ */
+export interface WorklistRefreshStatus {
+  state: WorklistRefreshState;
+  /** POST only: this call started the run. */
+  started: boolean;
+  /** When a full re-evaluation last succeeded (ISO 8601); null when none is recorded. */
+  lastEvaluatedOn: string | null;
+  /** The earliest time a new check would start a run (ISO 8601); null when one would start now. */
+  nextRefreshAvailableOn: string | null;
+}
+
+/** A refresh call that did not give a state. `httpStatus` is null when no answer arrived; `reasonCode` is the problem's. */
+export class WorklistRefreshError extends Error {
+  readonly httpStatus: number | null;
+  readonly reasonCode: string | null;
+  constructor(message: string, httpStatus: number | null, reasonCode: string | null) {
+    super(message);
+    this.name = 'WorklistRefreshError';
+    this.httpStatus = httpStatus;
+    this.reasonCode = reasonCode;
+  }
+}
+
 export interface WorklistService {
   read(set: WorklistRouteSetName): Promise<WorklistData>;
+  /**
+   * Asks for the check for new work items now (`POST .../refresh`). Resolves with the state: `running` when a run was started or one
+   * is already in progress (poll `refreshStatus`), otherwise the last outcome while the cooldown holds. Throws `WorklistRefreshError`.
+   * Optional so a host or test double without it shows no Refresh control.
+   */
+  startRefresh?(): Promise<WorklistRefreshStatus>;
+  /** Where the check stands and when items were last evaluated (`GET .../refresh`). Throws `WorklistRefreshError`. */
+  refreshStatus?(): Promise<WorklistRefreshStatus>;
   /**
    * The inquiry an inquiry-outcome To Do (D-111) records the outcome of, and its replies; `null` when the route answers 404 (the
    * To Do is not readable, or no open outbound inquiry matches it: there is no picker). Any other failure throws `InquiryRequestError`.
@@ -197,6 +234,7 @@ export class InquiryRequestError extends Error {
 }
 
 const ROUTE = '/api/v1/signals/worklist';
+const REFRESH_ROUTE = '/api/v1/signals/worklist/refresh';
 const INQUIRY_ROUTE = '/api/v1/inquiries';
 const NARRATE_ROUTE = '/api/ai/daily-briefing/narrate';
 
@@ -394,8 +432,56 @@ export function parseInquiryForTodo(body: unknown, httpStatus: number | null = n
   return { serviceRequestId, replies };
 }
 
+const REFRESH_STATES: ReadonlySet<string> = new Set<WorklistRefreshState>(['idle', 'running', 'completed', 'failed']);
+
+/** The refresh route's body. One without a known `state` is not an answer (it throws): the control must not guess that a run ended. */
+export function parseRefreshStatus(body: unknown, httpStatus: number | null = null): WorklistRefreshStatus {
+  const state = isObject(body) ? text(body.state) : null;
+  if (!isObject(body) || !state || !REFRESH_STATES.has(state)) {
+    throw new WorklistRefreshError('The refresh answer could not be read.', httpStatus, null);
+  }
+  return {
+    state: state as WorklistRefreshState,
+    started: body.started === true,
+    lastEvaluatedOn: text(body.lastEvaluatedOn),
+    nextRefreshAvailableOn: text(body.nextRefreshAvailableOn),
+  };
+}
+
 export function createWorklistService({ fetch, baseUrl }: WorklistServiceOptions): WorklistService {
   const root = baseUrl.replace(/\/+$/, '');
+
+  /** One refresh-route call: its parsed state, or a `WorklistRefreshError` (a thrown `ApiError` and a returned non-2xx are both handled). */
+  async function refreshCall(method: 'GET' | 'POST'): Promise<WorklistRefreshStatus> {
+    let response: Response;
+    try {
+      response = await fetch(`${root}${REFRESH_ROUTE}`, { method, headers: { Accept: 'application/json' } });
+    } catch (err) {
+      if (isApiError(err)) {
+        const problem = problemOf(err);
+        throw new WorklistRefreshError(
+          text(problem?.detail) ?? `The check for new items failed (${err.status}).`,
+          err.status,
+          text(problem?.reasonCode)
+        );
+      }
+      throw new WorklistRefreshError('The check for new items could not be reached.', null, null);
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) {
+      throw new WorklistRefreshError(
+        (isObject(body) ? text(body.detail) : null) ?? `The check for new items failed (${response.status}).`,
+        response.status,
+        isObject(body) ? text(body.reasonCode) : null
+      );
+    }
+    return parseRefreshStatus(body, response.status);
+  }
 
   /** One inquiry-route call: the 2xx response, or an `InquiryRequestError` (a thrown `ApiError` and a returned non-2xx are both handled). */
   async function inquiryCall(address: string, init: RequestInit): Promise<Response> {
@@ -464,6 +550,10 @@ export function createWorklistService({ fetch, baseUrl }: WorklistServiceOptions
       }
       return parseWorklistResponse(body, set, response.status);
     },
+
+    startRefresh: () => refreshCall('POST'),
+
+    refreshStatus: () => refreshCall('GET'),
 
     async findInquiryForTodo(todoId: string): Promise<InquiryForTodo | null> {
       let response: Response;

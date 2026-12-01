@@ -207,6 +207,7 @@ public sealed class IntakeApprovalServiceTests
         var result = await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
 
         result.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        result.NothingWritten.Should().BeTrue("the read of the approved versions comes before the write (task 240: the commit route frees the review id)");
         bed.WritesSince(before).Should().BeEmpty();
         bed.Run.Enqueued.Should().BeEmpty();
     }
@@ -275,6 +276,7 @@ public sealed class IntakeApprovalServiceTests
         var first = await service.RejectAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
 
         first.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable, "a write fault is a coded refusal, never a throw");
+        first.NothingWritten.Should().BeFalse("a fault in the write may have landed (task 240: the commit route keeps it a Failed step)");
         bed.WritesSince(before).Should().BeEmpty("the run's end and the request's stage are one transaction: neither landed");
         bed.Run.RunStatus(bed.RunId).Should().Be((int)ProcessingJobStatus.InProgress);
         bed.Run.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
@@ -356,6 +358,7 @@ public sealed class IntakeApprovalServiceTests
         var result = await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
 
         result.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        result.NothingWritten.Should().BeFalse("a fault in the write may have landed (task 240: the commit route keeps it a Failed step)");
         bed.WritesSince(before).Should().BeEmpty();
         bed.Run.Run(bed.RunId).State.ApprovedOn.Should().BeNull();
         bed.Run.Enqueued.Should().BeEmpty();
@@ -371,7 +374,41 @@ public sealed class IntakeApprovalServiceTests
         var result = await bed.Service().ClaimAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
 
         result.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable, "a fault after authorization is a coded 503, never a 500");
+        result.NothingWritten.Should().BeTrue("the claim's checks read the run before any write");
         bed.WritesSince(before).Should().BeEmpty();
+    }
+
+    // ── Task 240: which phase an Unavailable came from ──────────────────────────────────────────
+
+    [Fact]
+    public async Task Approve_AndReject_TheirReReadingChecksFault_AreUnavailableWithNothingWritten()
+    {
+        // The transitions run the checks again before they write; a read fault there is before any write, so the decision commit route
+        // can answer 503 and free the review id (a write fault stays a possibly-written failure: the two tests above).
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Alice.ContactId);
+        bed.Run.Dataverse.RunReadGate = () => throw new TimeoutException("no answer");
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var approve = await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
+        var reject = await bed.Service().RejectAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
+
+        approve.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        approve.NothingWritten.Should().BeTrue();
+        reject.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        reject.NothingWritten.Should().BeTrue();
+        bed.WritesSince(before).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OtherOutcomes_NeverCarryNothingWritten()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+
+        var notClaimed = await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
+
+        notClaimed.Outcome.Should().Be(IntakeApprovalOutcome.WrongState);
+        notClaimed.NothingWritten.Should().BeFalse("the flag is only ever set on an Unavailable from before the write");
     }
 
     [Fact]

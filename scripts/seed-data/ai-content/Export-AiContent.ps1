@@ -87,8 +87,7 @@ $Playbooks = [ordered]@{
     '4a72f99c-a119-f111-8343-7ced8d1dc988' = 'PB-015 Summarize File: id in DocumentEmailWizard, SemanticSearchControl, DocumentRelationshipViewer'
     'a0d49d0d-4a65-f111-ab0c-70a8a590c51c' = 'matter-health-single: routing rows insights-ask (InsightEndpoints), matter form insight card'
     '47686eb1-9916-f111-8343-7c1e520aa4df' = 'PB-012 Document Summary: target of the shipped compose-summarize routing row'
-    # Named by the owner (invoice extraction and chat)
-    '1e657651-9308-f111-8407-7c1e520aa4df' = 'PB-013 Finance Invoice Processing: invoice extraction (INVEXT tool); offered in the playbook picker'
+    # Named by the owner (chat). PB-013 Finance Invoice Processing was removed 2026-11-29 (ebilling DEF-075): no pipeline reads it since 050b.
     '5ece14f7-8a17-f111-8343-7ced8d1dc988' = 'PB-014 SprkChat Document Assistant: chat; offered in the playbook picker'
     # Demo story (the demo documents: NDA, patent application and office action, purchase and loan agreements)
     '86c243fe-2eda-f011-8406-7ced8d1dc988' = 'PB-009 Summarize a Non-Disclosure Agreement: demo NDA'

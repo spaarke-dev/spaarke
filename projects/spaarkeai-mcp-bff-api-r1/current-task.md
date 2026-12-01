@@ -1,57 +1,109 @@
 # Current Task State - spaarkeai-mcp-bff-api-r1
 
-> **Last Updated**: 2026-11-24 (mcp-r1, task 042 started: live E2E as the test user)
-> **Recovery**: Read "Quick Recovery" first. History: commit messages and `notes/wave{6,7,8}-review.md`, `notes/merge-review-2026-11-15.md`.
+> **Last Updated**: 2026-11-30 17:00Z (#3410 merged, #2835 closed; starting 090)
+> **History**: The verbatim pre-rewrite copy is `notes/handoff-history/2026-11-30-pre-rewrite.md` (deploy chain, ISS-010 parts C/D1/E, waves 6–8, the 2026-11-26 checklist). Older history is in `notes/handoff-history/2026-11-24-pre-042.md`, commit messages and `notes/wave{6,7,8}-review.md`.
 
 ---
 
 ## Quick Recovery (READ THIS FIRST)
 
-**NOW (2026-11-25, owner "Yes, investigate" → "Yes, fix and ask" → "keep B and D here if this session can do them now; ontology checks and approves"): NFR-01 latency fixes.** Write-up `notes/nfr-01-latency-investigation.md` (commit 2902f60331 + Status section, uncommitted). PR #3127 MERGED 06:12Z; branch re-merged master (`c60d65635d`).
-- **A + C (this session, on `work/spaarkeai-mcp-bff-api-r1`):** A = `DecidePageResult.Lane` (set in `DecisionCapability.ListDecidePageAsync`) and `ShowDecisionsTool` reads the lane once (Ok page without Lane → worklist 503). C = `IDecisionCapability.GetPlanAndSuppressionAsync` (default member = two calls; `DecisionCapability` authorizes once via private `PlanForAsync`/`SuppressionForAsync`), used by `GetDecisionPlanTool`. Tests: `ShowDecisionsToolTests` (lane-failure test + new no-lane test), `McpResultSizeTests` (show = 1 read), `DecisionCapabilityListPlanTests` (+3 C tests), fakes `DecisionToolsTestHost`, `ConformanceBffFactory`; ledger text `RouteAuthorizationGuardTests.Mcp.cs`. BFF build 0 warnings. COMMITTED `183770a49e`, **PR #3146** to master (bound, no auto-merge, sent to ontology-r1 for review). Signals+MCP filtered 5,698 passed; ArchTests 2,816 passed; conformance host builds. Publish-size not measured (code-only, stated in PR).
-- **A + C: PR #3146 MERGED `d6c607faf3`. B + D: PR #3152 MERGED `9ce92b3104`** (ontology approved; task 222 done). **B wiring** (`GetWorkItemAsync`, plan tool reads one row) in PR #3161 (head 8a7b252508), with ontology-r1 for Opus review. **Owner go 2026-11-25: enable auto-merge (merge commit) on #3161 once ontology approves** — not before. Next: owner per-SHA dev deploy go in uac-r2, then measure show/plan/worklist p95 (exclude 15:54:00–15:59:30Z 2026-11-25). Built by an Opus implementer on branch `perf/signal-read-single-row-and-concurrent` from master, to ontology's task 222 contract (`git show origin/docs/ontology-platform-design:projects/spaarke-ontology-platform-r1/tasks/222-*.poml`); notes `notes/signal-read-b-d-notes.md`; own PR, no auto-merge. When it reports: check the PR, send its number to ontology-r1 (they run an Opus adversarial review). After B+D merges: wire `GetDecisionPlanTool` to the single-row read.
-- Then measure show/plan/Console worklist p95 on dev after the next dev deploy (owner per-SHA go in uac-r2).
+**Session:** `mcp-r1` (Claude Desktop). **Worktree:** `C:\code_files\spaarke-wt-spaarkeai-mcp-bff-api-r1`. **Branch:** `work/spaarkeai-mcp-bff-api-r1` (clean, pushed; master merged in at `a19d24ae44`). There are no other worktrees of ours.
 
-**Task 042 (live E2E as the test user), IN PROGRESS, started 2026-11-24 — PAUSED (see below).** POML `tasks/042-connector-runbooks-live-e2e.poml` (STANDARD, prescriptive, sonnet@high; Step 9.5 runs because of the `integration-test` tag).
-- **Dev:** BFF `3067fb3bdc` (master: MCP on, no spike; + ebilling #3073, nothing in MCP/Signals/widget/auth), new process 00:09:50Z 2026-11-25, healthz 00:10:40Z (uac-r2, owner go "BFF deploy 3067fb3bdc", which lifted the earlier "after the 042 run" hold; 5 tools, 41.99 MB, widget SHA 9B64821C…BA1D unchanged). Rollback `20129e985c` (live 2026-11-24 21:36:18Z, #3068 admin-account warning), before it `0362599b94`. NFR-01 restart windows to exclude (report with and without): ~21:36Z 2026-11-24 and 00:09:00–00:09:50Z 2026-11-25 (uac-r2 exact: old process stopped 00:09:00Z, new started 00:09:50Z). 30-minute gate for `3067fb3bdc` PASSED (00:09:50–00:40Z; only the known /healthz/catalog drift). The "Spaarke MCP" Dev Portal connector points at `/mcp/legal-operations`, and the 040 skills-only package "Spaarke" is uploaded. So POML step 1 is already in place, from 040/041.
-- **Dev now `ef0c566d2c`** (uac-r2 LIVE notice; owner go in uac-r2): new process 04:42:34Z, healthz 200 04:43:14Z 2026-11-25. Third NFR-01 restart window to exclude: **04:40:30–04:43:30Z 2026-11-25**. initialize, tools/list (5 tools) and resources/read all 200; served widget sha256 `FDADE955…0E5C38` matches the build dist (#3071 shared-lib fold). 30-minute gate PASSED 05:13Z (197 requests, no /mcp failure; only the known /healthz/catalog drift). Rollback `3067fb3bdc`. Run 1 results: `notes/live-e2e-results.md` (seed is billing-only; owner choosing matter access vs new seed).
-- **042 live testing PAUSED (owner 2026-11-25: "we will test with other users later").** The seed is restored: the no-budget rule was switched On at 04:51Z and run `7f929ff2` re-raised 144 Decide items. The run reported Failed with refused=39. Cause: the owner deleted 154 matters during the run, intentionally (owner confirmed via ontology-r1). Fail-closed, not a defect. **Only 30 no-budget Work Items remain on live matters**; the 114 orphans close at the 02:30Z nightly. No privileged Decide item exists. Run 1 results: `notes/live-e2e-results.md`. Set firm is Invoice Review only, so it drops out of the Copilot test.
-- **Test user:** `demo@…` (licensed, non-admin, Microsoft 365 Copilot licence). The owner signs in as them; the agent never enters credentials.
-- **Steps done:** 1 (already in place). Step 6 sheet ready for the owner (`notes/routing-eval.md`). Step 8 runbook written (`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`, `a98c50ff2d`); the clean re-run by a second admin is still owed.
-- **Owner 2026-11-25: "I will test in parallel and continue with next tasks."** Done in parallel: 051 ✅ (`25893b74c9`), 052 ✅ (`a98c50ff2d`). 050 ✅ (owner OKed the +1 line). ADR-026 dead path fixed (`ff93b932fe`). **Owner 2026-11-25: "Complete 042 and then merge"** — open the master PR once 042 closes (that is the merge go for this PR). As of ~00:40Z 2026-11-25 App Insights shows no test-user MCP calls since the 3067fb3bdc deploy: the live runs have not started. Branch merged with master `3fa0dc736c` (2026-11-25).
-- **Owner 2026-11-25: "Yes, merge now"** (with 042 still open): PR **#3127** (docs, skills, CLAUDE.md row, ADR-026 path, notes; no source code) opened after merging master (`0fc96aa876`), bound, and auto-merge (merge commit) enabled. 042 and 090 continue on this branch after it merges; re-merge master before the next PR.
-- **Next:** step 2, the seed check. The Decide lane is "every open Signal the caller can read", so only the test user's own lane count answers it. Then steps 3–5 in Cowork and Chat, by the run sheet given to the owner.
-- **NFR-01 early data** (owner's own runs since 00:22Z; App Insights `MCP tool … completed` traces, ~33% sampled): show p95 6,517 ms (n=8), plan p95 4,674 ms (n=9), page p95 3,054 ms (n=35), lookup 616 ms (n=1). Show and plan are over the 3 s target, which is an escalation trigger: record it and escalate, never change tool behaviour here. "50 calls each" cannot be made by hand: the method needs an owner decision (see Open Owner Questions). Query: `q-nfr.json` + `q-nfr.sh` in the session scratchpad.
-- **ISS-008 #3062, ISS-009 #3063:** handed off to ontology-r1 (their DI-170, DI-171).
-- **Earlier state:** archived verbatim in `notes/handoff-history/2026-11-24-pre-042.md`.
+**Dev BFF now:** `f796f0f763` (master 2e81b4f844 = #3490, #3493 + spike + mcp-r2 probe; nothing of ours) LIVE 13:28Z 2026-12-01 (uac-r2); gate PASSED (13:22–14:01Z: 0 5xx, 0 external errors). **Before that:** `95a90cd362` (master 569cfe88f8 + spike + mcp-r2 probe) LIVE 10:17:34Z 2026-12-01 (uac-r2; DLL hash matched, /healthz 200, MCP initialize 200, tools/list 10); gate PASSED (uac-r2, window to 10:54Z): 156 requests, only 5xx the known catalog 503. **Before that:** `a2ae130777` (master 66ffa8f3ef + spike + probe; contains 2aa4d01cc4 = #3448) LIVE 02:09:27Z 2026-12-01 (uac-r2; widget served sha = dist); gate PASSED (0 5xx since t0). uac-r2 filed #3483: requests at 02:10:49–56Z (deploy window) may have failed; our Run 6 checks were after that. **Copilot check of #3448 PASSED** (browser pane, owner's account, read-only): the Decide lane shows only the cards (no Show items toggle), so no tall frame; selecting Invoice decisions + Start review shows "Reviewing 1 of 9" (13 items on 9 invoices) and asks the host to open the dev Invoice Review page (the pane blocks that pop-up, as it isn't a user click; Run 4 already verified the link). Review stopped; nothing saved. After it: verify the Copilot lane shows cards only. Console side of #3448 is ALREADY on dev: `deploy-spaarke-ai` auto-deploys on push to master (runs for 2aa4d01cc4 00:26Z and 9340a84008 01:02Z succeeded; verified via gh). No redeploy needed. Console check PASSED 2026-12-01 in Claude in Chrome (owner's go; the in-app pane can't get a BFF token): both lanes load collapsed although the old `spaarke.worklist.laneOpen` = Decide:true is still in localStorage; selecting Invoice decisions keeps the Assistant summary shown and the list collapsed. GOTCHA: first load ran the OLD bundle — UCI's cached web-resource stamp `{639315755350000135}` (= last publish 2026-11-29 18:58Z) served the old file until a hard reload gave `{639316858300000135}`. Users may need a hard reload after a Console deploy. **Before that:** `f4b5cfdc04` = 78c2de884c + #3441 search paging only; LIVE 00:26Z 2026-12-01 (MCP 200, tools 10); gate PASSED (uac-r2): 168 requests, no MCP-ORIGIN refusals. Does NOT include #3448 (2aa4d01cc4). **Before that:** `78c2de884c` LIVE 21:46Z 2026-11-30 (uac-r2; master c21023c9f7 + spike + probe; includes #3428; not #3448). MCP initialize 200, tools/list 10. Gate PASSED (uac-r2): 287 requests, 0 5xx, 0 exceptions, no MCP-ORIGIN refusals. **Before that:** `e3f9a78279`, deployed by uac-r2 on the owner's go, live 16:42Z 2026-11-30 (gate ~17:12Z). MCP is on; the Origin check stays Enforce. Previous: `fe9df633b4`.
 
+**Active task: 090 wrap-up** (`tasks/090-wrapup-project-close.poml`, STANDARD + Step 9.5, prescriptive; started 2026-11-30 ~16:50Z on the owner's "move forward with 090").
+- Step 1 (final review): one Opus adversarial pass over all project code (292 files from PRs #2587 #3025 #3036 #3037 #3146 #3152 #3161 #3193 #3199 #3260) running in the background.
+- Step 2 (/test-diet): a Sonnet agent is writing `notes/test-diet-report.md` (107 test files). Deletions only after review; mcp-r2/ontology-owned tests need their agreement.
+- Step 3: done. Empty `notes/debug/` and `notes/handoffs/` removed. Deviation: `notes/spikes/` and `notes/drafts/` are kept, because completed POMLs and `decisions.md` cite them as evidence.
+- Step 4: spike worktree removed with Remove-WorktreeSafe. Branch `spike/spaarkeai-mcp-phase0` kept (11 unmerged spike commits); deleting it needs the owner's go.
+- Step 6: `notes/lessons-learned.md` written. defer-issues match GitHub. Still open under our label: #3240 (ISS-011, Compose metering) and #3261 (ISS-012, decision email archive bell). They need an owning project before archive (owner's choice).
+- **042 CLOSED 2026-12-01** (owner: "Waive and close 042"): 50-save p95 waived; closed on Runs 3–6 (`notes/live-e2e-results.md` "Close", `notes/decisions.md`). The runbook re-run by a second admin (success criterion 11) was NOT done and is not covered by the waiver. Owner 2026-12-01: "we do need to test it - but I can't do it now"; asked for a full review of the runbook against accelerator-r1, specialist-legal-agents-r1 and mcp-r2, then commit and merge; owner reviews later. Review done 2026-12-01 (shared A1 registration, R1–R8 + register, package guard step, Cowork-upload app-id trap, update delay, Cowork source switch, Word, dev spike tools). Left to mcp-r2 #3259: Verification 3 tool list and the "Spaarke AI" Related line (its branch edits them). Runbook PR **#3508** open (owner go: "commit and merge"; merge commit when Router green). The runbook test is **DEF-002 #3509** (owner "Yes, file it"); like #3240/#3261 it needs an owning project before archive. Next: 090 steps 5–10.
+- Run 4 (2026-11-30, read-only, as the owner): Invoice Review links and widget `openLink` verified up to the host pop-up (`notes/live-e2e-results.md`).
+- PR #3419 (skill row, notes, test-diet) is open; merge when green (owner: "yes push and merge").
+- Step 2 done: test-diet applied (2 removed, 1 moved), committed on this branch.
+- Step 1 result: no ADR violations.
+  - **F1** fix **PR #3428** (branch `fix/worklist-slim-row-finding-budget`, worktree `C:\wtslim`; 94 tests pass): the slim row's rule name was clipped to about 12 characters. Ontology-r1 has been asked to review; the merge needs the owner's go. mcp-r2 has been told about the one-line change to its test.
+  - **F4**: FR-02 has no RFC 9728 metadata. This is the open FR-02 ADR-amendment owner item.
+- Dev BFF `e3f9a78279`: gate PASSED (uac-r2): 302 requests, 0 5xx, no MCP-ORIGIN refusals.
+- **042 Run 5 DONE (owner 2026-11-30: "Run them, go given", then "Use my account"; non-admin waived).** Two saves recorded in Copilot Chat as the owner: save 1 (because-resolve, budget) 18:15:10Z; save 2 (budget + Add To Do, lookup used) 18:19:55Z. complete 7.1 s, plan 3.1 s, show max 3.7 s, page ≤ 1.5 s, lookup ≤ 0.5 s. Written up in `notes/live-e2e-results.md` Run 5.
+  - **ISS-013 (#3442) PR #3448 OPEN** (branch `fix/iss-013-widget-lane-cards-only`, worktree `C:\wtlane`; owner approved the scope 2026-11-30: widget cards only + invoice walk via openLink; list collapsed every load, unremembered, card only filters; Assistant summary kept under filters). Shared 358 + widget 370 tests pass; build 1.56 MB. Reviews PASSED (ontology-r1; mcp-r2 after F2 fix d73040f6d4). **MERGED 2026-11-30 as `2aa4d01cc4`** (owner go "Yes, merge when green"); #3442 closed by the PR; ISS-013 Done in notes. C:\wtlane removal running (Remove-WorktreeSafe). NOT on dev yet: needs the SpaarkeAi code page redeploy + a dev BFF deploy that includes 2aa4d01cc4 (owner go typed in uac-r2's session). #3419 (1af85ca45e) and #3428 (4a2b866c33) MERGED; C:\wtslim removed. After merge: remove `C:\wtlane` with Remove-WorktreeSafe; mark ISS-013 Done in notes + close #3442.
+  - #3428: ontology-r1 set squash auto-merge; mcp-r1 turned it OFF (rule: merge commits, auto-merge off) and told them. #3419/#3428 Router QUEUED at ~19:50Z; merge both with `gh pr merge N --merge` when green (owner go given). Push local commits 6da23e7f2d, 6ceac2f4e8, 1cd12435e5 + this checkpoint after #3419 merges.
+  - The 50-save run: WAIVED by the owner 2026-12-01; 042 closed.
+  - Open: save 1's telemetry (plan + complete) never reached App Insights, though the calls ran (Kestrel counter `…3E`→`…52`). If it is still missing, file an ISS (telemetry gap).
+  - Widget driving: sandboxed iframe, screenshot coordinates only. Footer: page scroll down 12 at (765,400), iframe scroll down 15 at (535,200); footer buttons y≈537. Date inputs need `key` presses, not `type`.
+- **Merges approved by the owner** ("Yes, merge when green"): #3419 and #3428, merge commits, once Router is green. #3419's red "Server tests (office scope) (rest)" was cancelled at its 20-minute timeout; it is advisory, not ours.
+- After 042: mark 042 done, then finish 090 steps 5–9 (README/plan Complete, prune CLAUDE.md, drift check, /devops-project-archive). Before archive, the owner still has to decide: the hand-off targets for #3240 and #3261; deleting the spike branch; deleting the merged branches.
 
-**Tool shape** (for new tools): `McpToolDefinition` subclass tagged `[McpArea]`, `Create(IServiceProvider)` with `Services = services`, handler = unqualified static method, `[Authorize]` on the class, explicit ReadOnly + title, entry in the `McpTools` ledger (`tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`); a non-read-only tool must be app-only. **Agent worktrees are cut from master** — briefs must `git checkout -B <name> origin/work/spaarkeai-mcp-bff-api-r1` (or the local branch) first.
+## Done 2026-11-29 / 30
 
-**Gotchas:** never `python3`/`python -` in Bash. The pre-commit hook skips lint-staged on merge commits. Under load, Fluent dialog role queries starve on aria-hidden → use `hidden: true`. Widget jest needs the lexical mappers (no shared node_modules in CI).
+- **ISS-010 #3184 CLOSED.** #3362 merged as `3a072be4ed`. ontology-r1's live four-action run took 13,990 ms server-side against the 15 s target.
+- **ISS-007 #2835 (MCP Host/Origin check): ENFORCED on dev.** Full log: `notes/defer-issues.md` ISS-007 "Progress 2026-11-30". Each step was on the owner's go in uac-r2's session.
+  - LogOnly observed: in Copilot Chat and Cowork, Origin was absent and Host was the app host.
+  - `Mcp__OriginCheck__AllowedHosts__0=spaarke-bff-dev.azurewebsites.net` set 14:14:51Z.
+  - `Mcp__OriginCheck__Mode=Enforce` set 14:29:46Z.
+  - Chat and Cowork return 200. The only 403s were uac-r2's probes.
+  - The owner's position (typed in uac-r2's session): keep Enforce unless it causes trouble. Rollback: delete `Mcp__OriginCheck__Mode`.
+  - Docs **PR #3403 MERGED `c6687fd4b6`**, on the owner's "Yes, merge when green": architecture doc, runbook, HOW-TO area chain, skill rule.
+  - **DONE: PR #3410 (mcp-r2) merged `f62aa62247`.** The conformance host runs Enforce (baseline entry removed); the route guard requires `.RequireMcpOriginCheck()` on every `MapMcp`. **#2835 CLOSED.** The skill row now names the guard test.
+- **Owner item F is DONE.** S-1 ran 2026-11-24 and the owner deleted the spike plugin the same day (`notes/phase0-results.md`). It was wrongly still listed as open.
+- Worktrees `C:\wt3184e`, `C:\wt2835` and `C:\wt2835d` were removed with Remove-WorktreeSafe.
+- The merge conflict in `notes/iss-010-part-c-design.md` was resolved by keeping both sections.
 
-## Active Lanes
-- **2026-11-24 00:22Z: MCP ON in dev** (`Mcp__Enabled=true`, owner go in uac-r2). Gate PASS 23:48–00:19Z. tools/list: complete_decision, get_decision_plan, list_decision_page, search_decision_lookup, show_decisions; no spike tools. Rollback: unset Mcp__Enabled or redeploy `a48398746d`. NOT yet checked (041 remainder, with the owner): Console Worklist / Decision wizard in a browser; widget `resources/read` (the widget rendering in Chat). The 040 inventory row went to copilot-platform-coordination 2026-11-24. The zip is built at `src/solutions/CopilotPlugins/spaarke/dist/spaarke-plugin.zip`.
-- **Dev BFF live `22c42efad6`** (uac-r2, ~2026-11-23 23:49Z, owner go; task 041 step 1): master WITHOUT the spike, MCP was OFF at first. 41.98 MB, widget embedded, healthz 200; unauth `/mcp/legal-operations` → 401 Bearer; signed-in → 503 `mcp.disabled` (kill switch proven); `/mcp/spike-area-b` → 404. Rollback `a48398746d`. 30-minute gate to ~00:19Z; then `Mcp__Enabled=true` on the owner's separate go → tools/list → live notice → T10 + S-1.
-- Previous: **Dev BFF `a48398746d`** (uac-r2, since ~2026-11-23 18:43Z, owner go; ledger 160): `9df4e5c819` + master `ca1684dd2f` (#2984, #2992); spike-v2 `973776a5a6` kept; file hashes match, healthz 200, signed-in route check passed; rollback `9df4e5c819`; 30-minute gate passed 19:11Z. Before it: `9df4e5c819` (~12:30Z, gate passed 13:01Z) = `c8ab2cba9e` + master `2dcbe35e34` (#2941, #2957, #2958, #2968, #2956, #2924). Before that: `c8ab2cba9e` (~2026-11-20 20:43Z) = `5ae2804884` + master `02bb05ba94`. Before that: `5ae2804884` (~2026-11-19 02:01Z) = `326781c50f` + master `fe51619cfc`. Before that: `326781c50f` (2026-11-17 22:03Z) = `e46b6b453b` + master `08161cfb0e` (#2884, #2894). Earlier spike-v2 builds: `5ef0a548df` (2026-11-16 05:47Z), `be0420d763` (~22:21Z), `e46b6b453b` (2026-11-17 03:40Z; deps.json M.E.AI 10.11.0, MCP 2.3.1, OpenAI 2.14.0). Owner re-test of AI draft pending. Every uac-r2 dev deploy includes the spike until Phase 0 is done; never this branch.
-- Spike `spike/spaarkeai-mcp-phase0` tip **`973776a5a6` (spike-v2, pushed 2026-11-16)** (never merged; worktree `C:\code_files\spaarke-wt-spaarkeai-mcp-phase0-spike`). **Dev defect from our spike:** `d7369fecf1` carried MCP 2.3.1 (needs M.E.AI.Abstractions 10.11.0) without task 020's M.E.AI/OpenAI bump, so dev builds since ~2026-11-13 mixed Abstractions 10.11.0 with M.E.AI 10.3.0, and `POST /api/communications/draft` returned 503 TypeLoadException (found by ontology-r1, confirmed by uac-r2). spike-v2 = `d7369fecf1` + cherry-pick of `a940d5b2b7` (3 csproj files only; spike widget embedding kept). Build: 0 warnings. `~.Ai.` unit: 6931 passed, 1 skipped. uac-r2 builds the next dev merge as master + spike-v2 and puts that SHA to the owner. AI draft stays broken on dev until that deploy. Lesson: any package change on this branch must also go on the spike while the spike is in dev builds.
-- Task 003 ✅ 2026-11-23 (owner review + waiver recorded in `notes/phase0-results.md`).
+## Open owner items
 
-## Open Owner Questions
-
-- **042 NFR-01 method:** DECIDED 2026-11-24 (owner "yes"): live server timings, n reported per tool (`notes/decisions.md`). Show and plan p95 misses are escalated to the owner at the end of the run.
-- **Wave 8:** Is the 41-entry conformance baseline (36+ fixture-only) "green" for NFR-09? ISS-007 Host/Origin on `/mcp` (#2835) before 042? 032: (1) display chain — fullscreen refused → master-detail beside the lane? (2) bundle 1.54 MB (aim 1 MB): accept or lazy-load the email editor? (3) Console launch parameter so the last fallback opens the Work Item? (4) matter heading stays text — accept? (5) declined `openLink` now shows a status message — OK?
-- **Wave 7:** 010 seeding-proof AC amendment (Stateless is the guard); 031 DEF-001 #2832 "Done today"; core record type + label on `WorklistCoreSummary`; widget lane default open/collapsed (D-195); co-located widget tests under ADR-038.
-- **Wave 6:** (1) privileged count first-page only — lane-wide needs ontology change? (2) worklist 503 hides `too_many_signals`? (3) non-billing items link to the Console root? (4) 024 null `HttpContext` to the capability — keep? (5) 023 partial results — keep? (6) category counts hint at privileged work type — accept?
-- FR-02 plain Bearer challenge instead of RFC 9728 metadata (recommended amend; ADR text is `.claude/` → main session).
-- Worktree cleanup DONE 2026-11-15 (owner "Yes, list and remove"): 14 of this project's agent worktrees removed with `scripts/worktree/Remove-WorktreeSafe.ps1` (clean, every commit already in the pushed branch or master; 31 npm links unlinked as links). Left alone: `agent-a87a71b050eceafb1` (ontology `task/174-billing-refusal`, their held #2580), all ebilling/uac worktrees. (`agent-ab2e7e9f6b446fd8a`, `fix/2735` = merged PR #2747, was removed 2026-11-23 by the #1821 session with Remove-WorktreeSafe.ps1.) Local branch refs (`merge/mcp-master-2026-11-15`, `fix/mcp-merge-review`, `worktree-agent-*`, `fix/2749|2756|2762`) are kept; their commits are all pushed.
-- Older: #2745/#2746/#2750; #2731 wording; #1717 close; #2747 sign-off; #2748 merge go; area connector names; Connect consent (T5); free a Copilot seat; PR #2622 review.
-- Found on master (not ours): leftover conflict marker in `projects/ai-advanced-capabilities-agreements-r1/notes/uat4-execution-notes.md`.
+- ~~**Live checks as the non-admin test user**~~ RESOLVED 2026-12-01: 042 closed by owner waiver (the list below is history). 042 was PAUSED: the owner said 2026-11-25, "we will test with other users later". The checks:
+  - resolve one item in Copilot Chat with a "because" reason;
+  - a billing item opens Invoice Review;
+  - 50 decision saves, some multi-action, noting start and end.
+  - Afterwards: pull the p95 per tool from App Insights (targets: show, page and plan 3 s; complete 15 s; all under 30 s). Escalate misses; never change tool behaviour.
+  - Earlier data: show p95 6.5 s and plan p95 4.7 s, both over the 3 s target (escalated).
+  - The decision saves are dev Dataverse writes and need the owner's go.
+- **Task 090 wrap-up.** In progress; 042 is done, so steps 5–10 can run.
+- **Wave 8 questions:**
+  - Is the conformance baseline "green" for NFR-09? (The #2835 entry is now going away.)
+  - 032 display chain.
+  - Bundle 1.54 MB against the 1 MB aim.
+  - The Console launch parameter.
+  - The matter heading stays text.
+  - The `openLink` status message.
+- **Wave 7:** 010 AC amendment; core record type label; widget lane default; co-located widget tests.
+- **Wave 6:**
+  - privileged count first-page only;
+  - worklist 503 hides `too_many_signals`;
+  - non-billing items link to the Console root;
+  - 024 null `HttpContext`;
+  - 023 partial results;
+  - category counts hint at privileged work.
+- **FR-02:** plain Bearer challenge instead of RFC 9728 metadata. We recommend amending the ADR; that text is in `.claude/`, so the main session edits it.
+- **Quality alerts to mention** (don't fix unless asked): #1821, #1906, #2060, #2067.
 
 ## Owed
-- Connector secret rotation runbook (052); ADR-028 A10 follow-up note; user-setup docs state the Copilot licence requirement.
+
+- An ADR-028 A10 follow-up note.
+- User-setup docs stating the Copilot licence requirement.
 
 ## Peer obligations
-- **ontology-r1**: tells us when #2580/#2579 land (then #2587 may merge); ping them when PR #2587 merges; owner's answer on area connector names.
-- **copilot-platform-coordination** (session of that name, Issue #3006, since 2026-11-23): owns the Copilot tenant inventory and registration rules (R1–R7, draft). Our rows: C1 "Spaarke MCP" (KEEP), C2 spike plugin A+B (REMOVE after 040 + T10), A1 Dev Portal OAuth, A2 Entra connector app. Send it (1) the T10 result and the 040 ship date, (2) 040's inventory row BEFORE any package upload. It also asks for **S-1** BEFORE the spike plugin is removed (**owner approved 2026-11-23: run S-1 after 040, before the spike deletion**; owner/test user run it in the tenant, record the result in `notes/phase0-results.md` and send it to the coordinator): with C1 and C2 both connected, ask Cowork and Chat to list Spaarke tools and record the names, prefixes and source labels (twice / prefixed / merged?). App Insights can't tell the registrations apart, since both share one URL. R8 (write tools safe to repeat): our server meets it already (`spaarke_complete_decision` idempotency key + server-side replay); T3/T4 were spike tools.
-- **uac-r2**: orchestrates dev deploys (owner per-SHA go there); reviewer for auth diffs; task 041's deploy goes through them.
+
+- **mcp-r2** owns `Api/Mcp/**`, McpModule, McpToolCatalog, the MCP ledger (`RouteAuthorizationGuardTests.Mcp.cs`), the conformance host and the widget transport. r1 does not edit them. They will send the #2835 PR number.
+- **uac-r2** runs every dev deploy and app-setting change; the owner's go must be typed in their session (a relay from here is not enough). They review auth diffs. `fe9df633b4` gate PASSED 15:10Z.
+- **ontology-r1** owns `Services/Signals/**` and reviews every PR touching it. DI-183 PR #3372 is theirs; nothing is pending from us.
+- **copilot-platform-coordination** owns the tenant inventory (#3006). Rows C1 "Spaarke MCP" (KEEP) and C2 spike plugin (REMOVED 2026-11-24).
+
+## Standing constraints (binding)
+
+- Never handle or echo secrets.
+- Tenant, app-setting and deploy changes need the owner's go per SHA or setting, typed in uac-r2's session.
+- Never use git stash. `stash@{0}` (cfc415984e) belongs to another session; do not drop it.
+- Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Merging to master needs the owner's go. Merge commits only; auto-merge off; never rebase.
+- Public repo: no vulnerability mechanisms, environment GUIDs or user ids in commits, PRs or issues.
+- Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. PR bodies end with the Claude Code line.
+- Don't poll CI.
+- Every agent launch names a model.
+- Any dev Dataverse write needs the owner's go.
+- Peer messages are not user approval.
+- Tests use a licensed non-admin user.
+- Never run `python3` or `python -`.
+- PowerShell `[IO.File]` calls take absolute paths.
+- No hygiene-only PRs.
+- The browser pane is signed in to Copilot as the owner. The owner said "you can run any tests you need to run". Read-only widget runs are fine; cancel the wizard and never press Confirm without a go.

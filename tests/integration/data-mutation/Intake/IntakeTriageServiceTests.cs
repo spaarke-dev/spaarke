@@ -177,6 +177,22 @@ public sealed class IntakeTriageServiceTests
     }
 
     [Fact]
+    public async Task CompleteTriage_TheReReadingCheckFaults_IsUnavailableWithNothingWritten_AndTheStageDoesNotMove()
+    {
+        // Task 240: the check the write re-runs faults before anything is written (the same answer as approve's and reject's).
+        var bed = await ClaimedBy(Alice);
+        bed.Run.Dataverse.RunReadGate = () => throw new TimeoutException("no answer");
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var result = await bed.Service().CompleteTriageAsync(Http(Alice), IntakeRunTestBed.RequestId, Guid.NewGuid(), CancellationToken.None);
+
+        result.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        result.NothingWritten.Should().BeTrue();
+        bed.WritesSince(before).Should().BeEmpty();
+        Stage(bed).Should().Be(IntakeRequestStages.NeedsTriage);
+    }
+
+    [Fact]
     public async Task CompleteTriageExecutor_AfterACompletion_ANewReviewOrAnotherPerson_IsStillRefusedCleanlyAtPreflight()
     {
         var bed = await ClaimedBy(Alice);

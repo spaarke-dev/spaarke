@@ -432,7 +432,34 @@ public class ADR010_DITests
         // type, resolved as IEnumerable<IIntakeHarness> by IntakeHarnessRegistry and matched to a Binding row by Key (ADR-010
         // "genuine seam"; the invoice harness is Phase 3). It is 1:1 today only because NDA is the first harness. Falsifiable:
         // if a second harness registers, this mapping stops counting and the ceiling drops back by 1.
-        const int knownOneToOneCeiling = 173;
+        // ───────── Ceiling RAISED 172 → 173, 2026-11-27 (spaarkeai-mcp-bff-api-r2 task 037a; +1 interface) ─────────
+        // IAnalysisStartAi -> AnalysisStartService. SEAM JUSTIFICATION: it is a Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10
+        // bullet 3), the same category as IPlaybookRunAi and IFileSummarizeAi above: the MCP tool spaarke_start_analysis may name only
+        // PublicContracts types, and the create core moved out of Api/Ai/AnalysisEndpoints so the route, that tool and the Copilot
+        // playbook start (DetachedPlaybookRunner) share ONE create (D-037-engine). The runner's tests fake its outcomes (Created, and the
+        // refusals that must start nothing) without the route's authorization and RecordCreationService world. Measured: master 172,
+        // this task adds exactly this one.
+        // ───────── Ceiling RAISED 173 → 174, 2026-11-27 (spaarkeai-mcp-bff-api-r2 task 036 merge; entries for two earlier interfaces) ─────────
+        // "Measured: master 172" above was wrong: master's list then had 171 entries (headroom 1), and two r2 interfaces had entered
+        // within that headroom without entries. Listed by diffing master 60933c82be (171) against this branch (174):
+        //   IPlaybookRunAi -> DetachedPlaybookRunner (task 030). A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3):
+        //     the MCP playbook tools may name only PublicContracts types. Doubled in tests (PlaybookRunResultsToolTests Mock<IPlaybookRunAi>,
+        //     PlaybookRunToolsContractTests.LinkThrows). Accepted.
+        //   IEventsCapability -> EventsCapability (task 006). ⚠️ WEAK: one capability for two hosts (REST EventEndpoints, the four MCP
+        //     task tools), named in the MCP ledger and EventsCapabilityCoreCallerGuardTests, but no test doubles it today. Grandfathered,
+        //     not endorsed. Falsifiable: decided at r2 wrap-up (task 090, #3320) — register the concrete and lower by 1, or add the double.
+        // ───────── Ceiling unchanged at 172, 2026-11-29 (spaarkeai-mcp-bff-api-r1 ISS-010 #3184; entry added, no new interface) ─────────
+        // ICallerClientView -> DecisionAccessWindowCallerClient (ISS-010 part C, #3272). It entered within existing headroom, so it had no
+        // entry until now. It is not a DI seam (nothing registers or resolves it): it lets CallerMetadataReadMemo.For, in Infrastructure,
+        // see the client a decorator wraps without naming the Signals type that implements it (the layer would otherwise reach up into
+        // Services/Signals). Falsifiable: if the memo's gate names the concrete view instead, delete the interface and lower by 1.
+        // ───────── Ceiling 174 → 175, 2026-11-29 (spaarkeai-mcp-bff-api-r2 merge of master 37f1c49c71) ─────────
+        // Master is at 172 (the ICallerClientView entry above); this branch adds its three listed interfaces (IAnalysisStartAi,
+        // IPlaybookRunAi, IEventsCapability), so 172 + 3 = 175.
+        // ───────── Ceiling 175 → 176, 2026-12-01 (spaarke-intake-pipeline-r1 merge of master 0478529063) ─────────
+        // Master is at 175 (the entries above); this branch adds the IIntakeHarness -> NdaIntakeHarness mapping (task 015 entry
+        // above), so 175 + 1 = 176.
+        const int knownOneToOneCeiling = 176;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

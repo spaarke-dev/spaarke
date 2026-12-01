@@ -47,6 +47,7 @@ import {
   correctionPrefillErrorMessage,
   correctionTargetFromPrefill,
   createInternalInvoiceSubmission,
+  createInvoiceFirmLookup,
   createInvoiceRecordLookup,
   isBlockedStatus,
   resolveInitialInvoiceRecord,
@@ -81,10 +82,11 @@ export interface ICreateInvoiceWizardProps {
    */
   lockAssociation?: boolean;
   /**
-   * ebilling-r1 def071: the host's navigation service. With it the Record step gets a "Choose a record" button that picks a matter,
-   * project or work assignment with the Dataverse lookup (the list stays as the fallback). A host passes it only when its frame can
-   * actually open a lookup (the in-app host checks `Xrm.Utility.lookupObjects`; this component never touches Xrm, ADR-012). Absent: the
-   * Record step is the list only, as before. Not used by a locked or corrected launch.
+   * ebilling-r1 def071, def073: the host's navigation service. With it the Record step is ONLY a "Choose a record" button that picks a
+   * matter, project or work assignment with the Dataverse lookup (the record list is not read), and "Add a law firm…" chooses the firm
+   * with the same side-pane lookup over the law firms. A host passes it only when its frame can actually open a lookup (the in-app host
+   * checks `Xrm.Utility.lookupObjects`; this component never touches Xrm, ADR-012). Absent: the Record step is the list, and the firm is
+   * chosen from the search list. The Record step is not used by a locked or corrected launch; the firm lookup is.
    */
   navigationService?: INavigationService;
   /** The app-shell `--sprk-ui-scale` (the in-app host passes it), forwarded to the wizard's modal when not embedded. */
@@ -188,6 +190,9 @@ const CorrectionHost: React.FC<ICorrectionHostProps> = ({
     <InvoiceSubmissionWizard
       open={open}
       embedded={embedded}
+      // Embedded = a code page under the platform dialog (navigateTo target 2), which draws its own title bar and close button: the
+      // wizard draws none (ISS-061; the same as Create Matter, CreateRecordWizard `hideTitle={embedded}`). The Console modal is not embedded.
+      hideTitle={embedded}
       title="Submit corrected invoice"
       onClose={onClose}
       correction={state.target}
@@ -197,12 +202,31 @@ const CorrectionHost: React.FC<ICorrectionHostProps> = ({
       renderReport={renderReport}
       keepPolling={keepPollingWhileHeld}
       renderAccepted={renderAccepted}
+      processingNote={INTERNAL_PROCESSING_NOTE}
+      processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
+      firmChoiceIntro={INTERNAL_FIRM_CHOICE_INTRO}
+      firmChoiceNotice={INTERNAL_FIRM_CHOICE_NOTICE}
     />
   );
 };
 
 // The status poll keeps going after a terminal answer only for a held submission, which Override / Return can still move.
 const keepPollingWhileHeld = (status: InvoiceSubmissionStatusView): boolean => isBlockedStatus(status);
+
+// ISS-062 (owner 2026-11-30, "close early + notify"): processing takes up to a minute or more, and the user need not watch it. Closing
+// the wizard does not stop it, and the BFF tells the internal submitter how it ended in the app's notification bell (task 095b,
+// SubmissionOutcomeNotifier; Accepted, refused, held or failed, with a link). So while it processes, the button reads "Close" and the
+// caption says so; once a result is read the button reads "Done" as before.
+export const INTERNAL_PROCESSING_NOTE =
+  "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes.";
+export const INTERNAL_PROCESSING_CLOSE_LABEL = 'Close';
+
+// Owner 2026-11-30: the firm step said "Your account belongs to more than one firm", the firm portal's words. Here the firms listed are
+// the ones linked to the chosen record (D-106), so the internal host says that.
+export const INTERNAL_FIRM_CHOICE_INTRO =
+  'This record has more than one law firm. Pick the one that issued this invoice.';
+export const INTERNAL_FIRM_CHOICE_NOTICE =
+  'The record you chose has more than one law firm. Choose the firm this invoice is from.';
 
 // ---------------------------------------------------------------------------
 // CreateInvoiceWizard
@@ -226,6 +250,12 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
   // def071: the Dataverse record lookup, only when the host gave a navigation service (undefined otherwise: the list is the only way).
   const lookupRecord = React.useMemo(() => createInvoiceRecordLookup(navigationService), [navigationService]);
 
+  // def073: the same side-pane lookup for "Add a law firm…" (over the law firms). Undefined without a navigation service: the panel keeps its search list.
+  const lookupFirm = React.useMemo(
+    () => createInvoiceFirmLookup(navigationService, dataService),
+    [navigationService, dataService]
+  );
+
   // One adapter per mount: it keeps the firms it has read for a record. Rebuilt only when the transport or the launch changes.
   const client = React.useMemo(
     () =>
@@ -239,6 +269,11 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
           })
         : null,
     [authFetch, bffBaseUrl, dataService, initialRecord, lockAssociation]
+  );
+
+  const recordFirms = React.useMemo(
+    () => (client ? (lookupFirm ? { ...client.recordFirms, lookupFirm } : client.recordFirms) : undefined),
+    [client, lookupFirm]
   );
 
   const renderReport = React.useCallback(
@@ -285,6 +320,7 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
     <InvoiceSubmissionWizard
       open={open}
       embedded={embedded}
+      hideTitle={embedded}
       uiScale={uiScale}
       title="Create New Invoice"
       onClose={onClose}
@@ -295,12 +331,16 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
       loadRecords={client.loadRecords}
       loadFirms={client.loadFirms}
       // DEF-072: a record with no firm says so before the upload, and the user can add a law firm there (internal host only).
-      recordFirms={client.recordFirms}
+      recordFirms={recordFirms}
       submit={client.submit}
       getStatus={client.getStatus}
       renderReport={renderReport}
       keepPolling={keepPollingWhileHeld}
       renderAccepted={renderAccepted}
+      processingNote={INTERNAL_PROCESSING_NOTE}
+      processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
+      firmChoiceIntro={INTERNAL_FIRM_CHOICE_INTRO}
+      firmChoiceNotice={INTERNAL_FIRM_CHOICE_NOTICE}
     />
   );
 };

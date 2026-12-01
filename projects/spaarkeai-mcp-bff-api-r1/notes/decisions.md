@@ -476,3 +476,77 @@ Everything below is in the widget unless it says "shared". Every shared change i
 - **Why.** The POML's "50 calls each" cannot be made by hand in Copilot, above all for lookup and complete. A scripted caller would need the test user's sign-in, which the agent never enters. Stopping sampling would be a dev setting change that needs a go through uac-r2.
 - **Known limit.** Sampling keeps about a third of the traces, so n per tool is smaller than the number of calls made, and lookup and complete may stay well below 50. The results note states n for each p95.
 - **Already seen (owner's own runs since 00:22Z).** Show p95 6.5 s (n=8) and plan p95 4.7 s (n=9) are over the 3 s target. Per the POML, the miss is recorded and escalated to the owner at the end of the run; no tool behaviour changes in 042.
+
+## 042: FR-04 privileged spot-check not testable on dev (2026-11-25)
+
+- **Decision (owner, 2026-11-25: "Not testable now").** Task 042's live FR-04 spot-check (no privileged marker in model text) is recorded as not testable on dev. No privileged item is created for it.
+- **Why.** Dev has no privileged Decide item: the "No active budget" rule raised items only on business-unit-owned matters, and a privileged item comes only from a qualifying Secure matter or a privileged communication. Creating one is a dev Dataverse write.
+- **Coverage instead.** The automated tests cover FR-04: task 018's derivation (`WorkItemPrivilege`, fail closed) and task 022's marker-string negative test with a seeding proof (`DecideLanePagingTests`, `ShowDecisionsToolTests`).
+- **Reopen when.** A privileged Decide item exists on dev or another test environment; then run the spot-check and record it here.
+
+## 2026-11-25 — Owner: the Assign Task email and the "What was found" heading
+
+**1. The email (ISS-010).** Owner: "If the email is not sent the user needs to know no matter the surface; if send after save then still must surface an error message."
+- Consequence for ISS-010: the send stays in the request, so a failed send still returns `assignee_email_not_sent` in the commit response on every surface. Only the work after a successful send (sent-items read, `.eml` archive to SPE, the analysis job) may move off the request; `CommunicationService.ArchiveExistingAsync` is the existing idempotent path a job can call.
+- Gap the rule exposes (pre-existing): when the in-request send fails and the system-mailbox job is queued, the response carries no warning (`AssignTaskNotifier.cs:462`, `:532` return null), and when that job later gives up nobody tells the assigner (`AssignTaskEmailJobHandler` has no notice). Under the owner's rule the assigner must learn of a final failure, for example by a bell. Scoped with the email part of ISS-010; ontology-r1 and the email/communication owner review.
+
+**2. The heading (042 run 3 feedback).** Owner: "Change should apply to all surfaces; these are shared components and therefore should be the same."
+- The Decision wizard's first step drops the title-level "What was found" heading; the finding ("Matter has no active budget") is the top line (`DecisionWizard/steps/FoundStep.tsx:124-127`).
+- The row card's first line is the finding; the second line is the record name and number (`Worklist/IssueLine.tsx`, `composeIssueLine.ts`; today the headline is the subject name).
+- Both are ontology-owned shared components (`Spaarke.UI.Components`), and the row layout is ontology's binding v4 (HANDOFF §1.2), so ontology-r1 agrees the change and reviews it. It reaches the Console, the Copilot widget and every other host of the components. mcp-r2 is told before the widget tests change.
+
+### ontology-r1's answers (2026-11-25)
+- **Email:**
+  - Agreed: a bell to the assigner when the system-mailbox job finally gives up, scoped with the ISS-010 email part after A+B. It links to the task or matter, names no internal mailbox, and goes once per decision, not once per retry.
+  - The fallback never emails anyone the Q1 gate refused, and the job stays idempotent.
+  - Task 043 fixes only the order (D-17). D-199 is the rule that applies: "the outcome records why no email was sent".
+  - Optional: an informational "being sent from the shared mailbox" note while the job is pending. A new warning code needs the owner.
+- **Heading:** mcp-r1 builds it on a branch from master; ontology reviews. **Hold the build until ontology's go (D-227, confirming with the owner).**
+  - Finding for a row: `ruleShortName`, then `title`, then the subject name. Never `sprk_sentence`.
+  - A Work Item has no number of its own. The name and number are on the core record in the MatterCard header (`WorklistCoreRecord`), so line 2 is `subjectName`. A per-item number needs a SignalReadService change plus a contract-baseline update; only if the owner asks.
+  - Do not change `composeIssueLine().headline`. Its consumers are DecisionItemWizard.tsx:549, ConfirmStep.tsx:375, FoundStep.tsx:233 and templatedDrafts.ts:47 (email text). Change the rendering, or add a field to IssueLineView.
+  - Wizard: drop the FoundStep h2. The finding becomes the top line, with the subject and record in the meta line. The stepper label stays.
+  - Tests: Worklist, DecisionWizard and `node scripts/quality/client-lint/client-lint.mjs check`.
+  - The PR lists the hosts needing their own deploys (LegalWorkspace, external SPA, Copilot widget).
+- **mcp-r2:** no collision. r2 task 021 (Phase 1) changes the widget's transport files and build configs only, and requires every spaarke-decisions test to pass unchanged. So tell r2 before the heading branch opens and when it merges; r2 holds 021 until then.
+
+## 2026-11-25 — r2's Phase 1 gate: delegated to mcp-r1 and mcp-r2 (owner)
+Owner: "I can't judge. You have to coordinate and determine with mcp-r2 the correct approach and path."
+**PROPOSED to mcp-r2: release the gate now, not after 042 closes.** All r1 code is on master. The rest of 042 is owner live testing plus notes.
+
+Terms:
+1. Ownership of `Api/Mcp/**`, `McpModule`, `McpToolCatalog`, the MCP ledger, the conformance host, and the widget's transport and build files moves to r2. r1 files an MCP defect found in 042 and agrees the fix with r2 before anyone edits.
+2. r1 keeps two pieces of work:
+   - ISS-010's BFF files: DecisionCommitService, DecisionActionExecutors, RecordCreationService, CallerWriteAuthorization, CallerRecordAccessProbe, CallerMetadataReadMemo, AssignTaskNotifier and the job handler. No `RecordCreationService.CreateAsync` signature change without telling r2, whose task 031 calls it.
+   - The heading change: FoundStep and IssueLine, plus only the widget test lines that wait on the old text.
+3. r2's 021 is not held for the heading change. Whichever lands first, the other adapts.
+4. Deploys stay separate, each with the owner's per-SHA go.
+5. 042 closes on its own timeline.
+
+Status: **AGREED by mcp-r2 (2026-11-25), terms 1-5 as written.** r2 Phase 1 edits none of the ISS-010 files: task 031 only calls `RecordCreationService.CreateAsync`, and task 030 only reads `CallerRecordAccessProbe`. r2 is confirming the release with its starting session (its brief said "Phase 1 waits for 042"). It was sent the owner's words verbatim. **r2 Phase 1 STARTED 2026-11-25** (its D-r1-gate committed, master merged, build 0/0; wave 4 = 020 tool plumbing + ledger split, 021 widget transport). r2 tells us before any PR touching spaarke-decisions opens and when it merges.
+
+## 2026-11-25 — Owner: where a SharePoint filing failure is reported (ISS-010 part E)
+Owner: "For SharePoint fail it should be reported where the user can address it - whichever step that is most useful."
+
+**Resolution.** The archive leaves the request and becomes a queued, idempotent job, retried automatically (one Document per communication). On FINAL failure, the job sends the decider a bell that links to the `sprk_communication` record.
+
+**Why there.** That record is where the user can fix it: its form carries the CommunicationActions PCF "Save to SharePoint" action, which posts to `POST /api/communications/{id}/archive` (`CommunicationEndpoints.cs:346`) and calls `CommunicationService.ArchiveExistingAsync`, the idempotent on-demand archive. A warning in the commit response is less useful: the wizard has no retry for the archive, and the warning is gone once the wizard closes.
+
+**What changes**
+- This replaces D-216's in-response "sent, but .eml not archived" warning for the budget inquiry, and likewise for the Assign Task email.
+- One bell per communication, not one per retry.
+- D-217's Messages entry appears after a short lag; the PR says so.
+
+### D-227 follow-ups (2026-11-25)
+- The heading change is PR **#3199** (`ux/decision-finding-first`, head `6a0d7cc6e0`). ontology-r1's Opus review is running; auto-merge is off.
+- ontology-r1 rules that the widget's DecideLane invoice-review (billing) rows also lead with the finding ("ALL surfaces"). ~~That is mcp-r2's file, so it is raised with r2.~~ Corrected: mcp-r2 says the handover gave r2 only the widget's transport and build files, not its UI, so DecideLane stays with r1. The change is on #3199 (commit `4491eab395`). mcp-r2 was told before it lands; ontology reviews it with #3199.
+- Deploys after merge:
+  - the Console redeploys from master automatically (deploy-spaarke-ai.yml watches Spaarke.UI.Components);
+  - LegalWorkspace needs its own code-page deploy;
+  - the BFF-embedded widget needs a BFF deploy (owner per-SHA go).
+
+## 2026-12-01 — Owner: waive the 50-save run and close 042
+
+- **Decision:** "Waive and close 042". 042 closes on the evidence of Runs 3–6 (`live-e2e-results.md` "Close").
+- **Why:** driving the sandboxed widget by screenshot takes about 25 browser actions per save, so 50 saves are not practical that way. Small-sample server timings are recorded instead (Run 5), in line with the 2026-11-24 decision to measure NFR-01 from live server timings.
+- **Left open:** NFR-01 has no real p95; show and plan were just over 3 s in the small samples. The runbook re-run by a second admin (success criterion 11) was not done and is not covered by this waiver.

@@ -4,7 +4,7 @@
     <title>Connector, runbooks and live E2E in Cowork and Chat</title>
     <phase>D Registration, deploy and live E2E</phase>
     <gate>after 040, 041 and 043 (043 done or cancelled)</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Live end-to-end testing and runbook finalisation in the deployment phase; no code files</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -155,7 +155,7 @@
     <criterion testable="true">The Console worklist and wizard smoke on dev passes after the live runs (success criterion 7).</criterion>
   </acceptance-criteria>
 
-  <notes>052 links the runbook from the architecture doc and doc-drift-audits it; this task authors it. Re-check Chat widget support after Ignite (17–20 Nov 2026) if Chat relied on the agent fallback.</notes>
+  <notes>Closed 2026-12-01 on the owner's "Waive and close 042", on the evidence of Runs 3–6 (`notes/live-e2e-results.md` "Close"). Not met and waived: the 50-call NFR-01 p95 (small-sample timings recorded instead). Not done: the runbook re-run by a second admin (success criterion 11). 052 links the runbook from the architecture doc and doc-drift-audits it; this task authors it. Re-check Chat widget support after Ignite (17–20 Nov 2026) if Chat relied on the agent fallback.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

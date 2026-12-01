@@ -148,6 +148,7 @@ internal sealed partial class RecordCreationService
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
         ArgumentNullException.ThrowIfNull(request.Payload);
+
         if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
         {
             throw new ArgumentException(
@@ -217,7 +218,7 @@ internal sealed partial class RecordCreationService
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = Guid.NewGuid();
+        var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
         var writtenColumns = decision.Fields!.Keys.ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
@@ -382,8 +383,10 @@ internal sealed partial class RecordCreationService
 
         // Task 049c (NFR-02, option a): steps 2 and 3 read the same table metadata as the caller — step 3's merge re-reads the
         // table's relationships and the entity sets step 2 just read. Within these two steps each such read is asked once
-        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). Step 3½, step 5
-        // (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads are asked as before.
+        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). ISS-010 (#3184):
+        // step 3½ (the table's defaults, fitted and re-mapped over the step-3 item) makes the same reads and uses the same
+        // client. Step 5 (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads
+        // are asked as before.
         var mappingClient = user is null ? null : CallerMetadataReadMemo.For(user, request.MetadataReads);
 
         // Task 049c (NFR-02, option b): step 3's reads for a source the caller NAMED depend on nothing steps 2 and 3 decide, so
@@ -613,7 +616,7 @@ internal sealed partial class RecordCreationService
                 defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
-                var fitting = await FittingDefaultsAsync(user, table, unfilled, defaultColumns, mappingWarnings, ct)
+                var fitting = await FittingDefaultsAsync(mappingClient!, table, unfilled, defaultColumns, mappingWarnings, ct)
                     .ConfigureAwait(false);
 
                 // Fix round (K-4): mapped over the step-3 item, so a default that does not map costs only itself — the
@@ -624,7 +627,7 @@ internal sealed partial class RecordCreationService
                     var warningsBeforeMerge = mappingWarnings.Count;
                     try
                     {
-                        withDefaults = await MapMergedAsync(user, table, item, fitting, mappingWarnings, ct, defaultColumns)
+                        withDefaults = await MapMergedAsync(mappingClient!, table, item, fitting, mappingWarnings, ct, defaultColumns)
                             .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -2736,6 +2739,31 @@ internal sealed partial class RecordCreationService
     }
 }
 
+/// <summary>
+/// DI-183 (#3356): a record id a create may be given in advance. It exists because a caller that must name a create that faulted
+/// after Dataverse committed the row has to choose the id before the create is sent. The create (step 11) is an app-only PATCH by
+/// id, which Dataverse treats as an upsert, so an id that already names a row would overwrite that row with no caller write
+/// check and still report Created. This type makes that unrepresentable: the only way to obtain one is <see cref="Create"/>, which
+/// calls <see cref="Guid.NewGuid"/>. It is a sealed class with a private constructor (not a struct or a record) so that
+/// <c>default</c>, <c>new T()</c>, a conversion from <see cref="Guid"/> and a compiler-generated copy cannot carry an arbitrary or
+/// empty id.
+/// </summary>
+/// <remarks>
+/// It guarantees a fresh, server-generated id, NOT a single use: one instance passed to two creates in the same flow would upsert
+/// the second over the first. Callers create one per create (<c>BudgetInquiryExecutor</c> does). Pinned by
+/// <c>RecordCreationServicePipelineSeamTests.FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183</c>.
+/// </remarks>
+internal sealed class FreshRecordId
+{
+    private FreshRecordId(Guid value) => Value = value;
+
+    /// <summary>The generated id.</summary>
+    public Guid Value { get; }
+
+    /// <summary>A new, never-before-used id; the only way to make one.</summary>
+    public static FreshRecordId Create() => new(Guid.NewGuid());
+}
+
 /// <summary>What to create: the table and the payload, and the request's facts the pipeline needs.</summary>
 internal sealed record RecordCreationRequest(string Table, RecordCreationPayload Payload)
 {
@@ -2792,6 +2820,21 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// <c>HttpContext</c> of its own and runs off-request too, so the route that owns the request names the scope. Cost of doing
     /// nothing: the decision commit's four creates read 21 distinct metadata paths 37 times (25 with the scope).</remarks>
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
+
+    /// <summary>
+    /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
+    /// faults or times out after Dataverse committed it can still be named (the SDK honours a supplied primary id, as
+    /// <c>revise-budget</c>'s revision id does). <see langword="null"/> (every other caller): the service generates a fresh id,
+    /// exactly as before. Step 11 is an app-only PATCH by id, which Dataverse treats as an upsert: a supplied id that already
+    /// exists would UPDATE that row (fields, owner, stamp) with no caller write check and still report Created. The type is
+    /// therefore <see cref="FreshRecordId"/>, which can only be made fresh by <see cref="FreshRecordId.Create"/>: an existing
+    /// row's id cannot be passed here.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <c>RecordCreationService.CreateAsync</c> generates the id at
+    /// step 11 and the budget revision's executor chooses its own id before its create. Extension: this hands the service the
+    /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
+    /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
+    public FreshRecordId? PreChosenId { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:

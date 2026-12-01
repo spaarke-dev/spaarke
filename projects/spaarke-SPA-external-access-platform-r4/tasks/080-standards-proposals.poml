@@ -4,7 +4,7 @@
     <title>Draft standards proposals: record-action icon map, child dialogs in MODAL-DESIGN-SYSTEM, the Xrm-free SPA case in record-modal-selection (FR-34)</title>
     <phase>Closing</phase>
     <gate>after 018 (the icon map and child-dialog pattern exist in code)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation drafts only; the approved edits are applied by the main session</rigor-reason>
     <model-tier>sonnet</model-tier>

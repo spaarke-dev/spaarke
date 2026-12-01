@@ -680,6 +680,15 @@ public static class ExternalProjectDataEndpoints
             // route's ceiling filter refuses (FR-06).
             CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
+            // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
+            // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
+            // (this parent's Read was just confirmed above) and declares DeleteCeiling; for a Dataverse-decided caller it also
+            // asks Dataverse's Delete on the row, so the list asks that caller's sprk_document Delete privilege (review F4). The
+            // per-row halves (the creator stamp, the row's other parents, and the privilege's depth against the row's owner,
+            // #3433) stay with the client and the route; the route decides every delete.
+            CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
+                        && await DataverseAdmitsDocumentDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), logger, ct),
         });
     }
 
@@ -735,6 +744,63 @@ public static class ExternalProjectDataEndpoints
             ExternalDataService.DocumentParentKind.Matter => WorkforceRoleCeilingGate.ReadMatterDocuments,
             ExternalDataService.DocumentParentKind.WorkAssignment => WorkforceRoleCeilingGate.ReadWorkAssignmentDocuments,
             ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.ReadServiceRequestDocuments,
+            _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
+        };
+
+    /// <summary>The <c>sprk_document</c> Delete privilege, as the privilege reader names it.</summary>
+    internal const string DeleteDocumentPrivilege = "prvDeletesprk_Document";
+
+    /// <summary>
+    /// R4 D-27 review F4: for a caller whose access Dataverse decides (<see cref="CallerPrincipal.DataverseConfirmsWrites"/>), the
+    /// delete route also needs Dataverse's Delete on the row (<see cref="AuthorizeDeleteOwnAsync"/> step 2b), so the list offers
+    /// Delete only when the caller holds the <c>sprk_document</c> Delete privilege, asked through the same reader the list's
+    /// <c>canCreate</c> uses. Every other caller is asked nothing (<see langword="true"/>). An unanswered question (no
+    /// answer, or a throw) is <see langword="false"/>; only the caller's own cancellation is rethrown. Whether that privilege's
+    /// depth reaches a given row's owner is per row and stays with the route (#3433).
+    /// </summary>
+    private static async Task<bool> DataverseAdmitsDocumentDeleteAsync(
+        CallerPrincipal caller,
+        Func<string, CancellationToken, Task<bool?>> readCallerPrivilege,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!caller.DataverseConfirmsWrites)
+            return true;
+
+        bool? holds;
+        try
+        {
+            holds = await readCallerPrivilege(DeleteDocumentPrivilege, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            logger.LogWarning(ex,
+                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", DeleteDocumentPrivilege);
+            return false;
+        }
+
+        if (holds is null)
+        {
+            logger.LogWarning(
+                "[WF-AUTHZ] Dataverse gave no answer whether the caller holds {Privilege}: the list offers no Delete.",
+                DeleteDocumentPrivilege);
+            return false;
+        }
+
+        return holds.Value;
+    }
+
+    /// <summary>
+    /// The workforce ceiling the document delete route (<c>DELETE /documents/{id}</c>, its <c>RequireWorkforceCeiling</c>)
+    /// declares for a document under a parent of this kind: one route serves every kind, so every kind maps to its set.
+    /// </summary>
+    private static IReadOnlyList<WorkforceCeilingRequirement> DeleteCeiling(ExternalDataService.DocumentParentKind parentKind) =>
+        parentKind switch
+        {
+            ExternalDataService.DocumentParentKind.Project
+                or ExternalDataService.DocumentParentKind.Matter
+                or ExternalDataService.DocumentParentKind.WorkAssignment
+                or ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.DeleteDocument,
             _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
         };
 
@@ -1325,7 +1391,7 @@ public static class ExternalProjectDataEndpoints
     /// speaks of the caller's create privilege on the record's TABLE, not of attaching to this record: a user who can never
     /// create a project but can file a to-do against one would be refused, and the reverse let through. Attaching to a
     /// record is AppendTo everywhere else in the BFF (<c>OperationAccessPolicy</c>: <c>entity.associate_document</c>,
-    /// <c>event.attach_regarding</c>). Append, Share and Dataverse's CreateAccess carry nothing here.
+    /// <c>event.attach_regarding</c>, which also asks Read since #3181). Append, Share and Dataverse's CreateAccess carry nothing here.
     /// <para>The Create mapped here is then kept only when the caller also holds the child table's Create privilege
     /// (<see cref="WithDataverseRightsAsync"/>, task 036 fix round 1, F1): AppendTo says "may attach to this record", the
     /// privilege says "may create that kind of row", and Dataverse asks both of a user creating the child in MDA.</para>

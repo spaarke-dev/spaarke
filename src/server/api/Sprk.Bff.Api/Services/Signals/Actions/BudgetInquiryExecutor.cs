@@ -37,8 +37,15 @@ public enum BudgetInquiryOutcome
     Invalid,
     /// <summary>Nothing was written or sent: the caller lacks Create on the service request or AppendTo on the matter.</summary>
     Refused,
-    /// <summary>Dataverse failed creating the service request; nothing was sent.</summary>
+    /// <summary>DI-183 (#3356): the create was refused BEFORE anything was written (the service's check or owner decision faulted:
+    /// <see cref="RecordCreationRefusalKind.Unavailable"/>, or no request or service to create with), so no row exists and nothing was
+    /// sent. The action executor answers it as a check that could not be run (<see cref="DecisionExec.CheckFault"/>), not as a failed write.</summary>
     CreateFailed,
+
+    /// <summary>DI-183 (#3356): the create FAULTED after it may have landed (a 5xx, a timeout, a transport fault), so the service request
+    /// MAY exist. <see cref="BudgetInquiryResult.ServiceRequestId"/> is the id the create was sent with; nothing was sent. Never resumable:
+    /// the person checks for the row first.</summary>
+    CreateOutcomeUnknown,
     /// <summary>The service request WAS created but the email was not sent; <see cref="BudgetInquiryResult.ServiceRequestId"/> says which.
     /// Ontology task 191 (D-223): DEFINITELY not sent (<see cref="BudgetInquiryExecutor.DefinitelyNotSent"/>), so sending it once more
     /// cannot deliver it twice.</summary>
@@ -189,6 +196,12 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
 internal sealed class InquiryEmailNotSentException(Exception inner)
     : Exception("The inquiry email was not handed to the communication core.", inner);
 
+/// <summary>Task 240: the inquiry's read of the matter's record type threw in <see cref="BudgetInquiryExecutor.ExecuteAsync"/>, before the
+/// service request was created, so nothing was written. <see cref="DecisionActionExecutors"/>' inquiry executor answers it as a check that
+/// could not be run; the cause is the inner exception.</summary>
+internal sealed class InquiryCheckFaultException(Exception inner)
+    : Exception("The inquiry could not be checked before it was created.", inner);
+
 /// <summary>
 /// The Inquiry (spec FR-36; task 070): creates a <c>sprk_servicerequest</c> with direction Outbound AS THE CALLER and
 /// sends the inquiry email. Called by the decision commit route as its LAST external step; it writes no Decision Record
@@ -327,7 +340,17 @@ public sealed class BudgetInquiryExecutor(
         if (Validate(request) is { } invalid)
             return invalid;
 
-        var typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        (Guid TypeId, BudgetInquiryResult? Refusal) typed;
+        try
+        {
+            typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: a read, before the create: nothing is written. Marked so the action executor can tell it from a fault in the create.
+            throw new InquiryCheckFaultException(ex);
+        }
+
         if (typed.Refusal is not null)
             return typed.Refusal;
 
@@ -337,24 +360,49 @@ public sealed class BudgetInquiryExecutor(
         // check, the owner, the I-1 stamp and the post-create steps are the service's). Resolved from the request's services,
         // as DecisionRouteCores.CreateChildAsync does: the service is internal and this executor's constructor is public.
         // No request (or no service) creates nothing (NFR-01, no fallback); the email below needs the request too.
+        // DI-183 (#3356): the id is chosen HERE, before the create is sent (as revise-budget chooses its revision id), so a create that
+        // faults or times out after Dataverse committed it can still be named.
+        var chosenId = FreshRecordId.Create(); // one per create: the create is an upsert by id
+
+        HttpContext context;
+        RecordCreationService creator;
+        try
+        {
+            context = http.HttpContext
+                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
+            creator = context.RequestServices.GetRequiredService<RecordCreationService>();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Before the create is sent: no row exists.
+            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
+            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+        }
+
         RecordCreationOutcome created;
         try
         {
-            var context = http.HttpContext
-                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
-            created = await context.RequestServices.GetRequiredService<RecordCreationService>().CreateAsync(
+            created = await creator.CreateAsync(
                     new RecordCreationRequest(Table, new RecordCreationPayload.Mapped(item))
                     {
                         CorrelationId = context.TraceIdentifier,
+                        PreChosenId = chosenId,
                     },
                     RecordCreationPrincipal.ForCaller(user, CallerObjectId()),
                     ct)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
-            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+            // The create (step 11) faults and propagates: it may have landed (NFR-03), and an HttpClient timeout is an
+            // OperationCanceledException whose token (the caller's) was NOT cancelled. Name the row; only the caller's own
+            // cancellation propagates. A fault before the create propagates the same way (a rare argument error), and is named
+            // "may have been created", which stays true.
+            logger.LogWarning(ex,
+                "Budget inquiry service request create did not answer; it may exist | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId}",
+                request.MatterId, chosenId.Value);
+            return new(BudgetInquiryOutcome.CreateOutcomeUnknown, chosenId.Value,
+                Error: "The service request create did not answer; it may have been created.");
         }
 
         if (created.Refusal is { } refusal)

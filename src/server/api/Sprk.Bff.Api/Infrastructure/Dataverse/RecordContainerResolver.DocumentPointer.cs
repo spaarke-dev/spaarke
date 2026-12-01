@@ -686,6 +686,17 @@ public sealed partial class RecordContainerResolver
         {
             throw;
         }
+        catch (SdapProblemException ex) when (ex.StatusCode == 409
+                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode)
+        {
+            // #3390: the resolver REFUSED the record's filing as undecidable data (two secure roots, or a missing row above
+            // it) and already logged why. A verdict, not a fault: no exception is logged again, and the code is kept so a
+            // caller can report it by name. The 503 form of container_ancestor_unresolved (a failed read) is a fault below.
+            _logger.LogInformation(
+                "[DOCUMENT-CONTAINER] The container of document {DocumentId} is undecidable: the resolver refused it ({Code}).",
+                documentId, ex.Code);
+            return DocumentContainerDerivation.Undecided($"its filing is undecidable ({ex.Code})") with { RefusalCode = ex.Code };
+        }
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "[DOCUMENT-CONTAINER] The container of document {DocumentId} could not be derived.", documentId);
@@ -1434,6 +1445,13 @@ public sealed record DocumentContainerDerivation(
     /// unit's container or the unfiled default.
     /// </summary>
     public bool Unfiled { get; init; }
+
+    /// <summary>
+    /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
+    /// <c>container_ancestor_ambiguous</c> and <c>container_ancestor_unresolved</c> (two secure roots, or a missing row above
+    /// it) — with that code. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
+    /// </summary>
+    public string? RefusalCode { get; init; }
 }
 
 /// <summary>

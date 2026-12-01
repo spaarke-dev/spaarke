@@ -336,7 +336,8 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     await screen.findByTestId('notice-reload');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     // Other lines: untick line 4, so the dialog is for line 2 alone.
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    // Tabster gives the page back (clears its aria-hidden) on its next pass after a dialog closes: find, do not get (#1906).
+    fireEvent.click(await within(row(4)).findByRole('checkbox'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const other = await screen.findByRole('dialog');
     expect(within(other).getByLabelText('Reason')).toHaveValue('');
@@ -344,14 +345,14 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     fireEvent.click(within(other).getByRole('button', { name: 'Cancel', hidden: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     // Back to the first lines: its draft is still there (cancelling the OTHER dialog did not touch it) and a success drops it.
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(await within(row(4)).findByRole('checkbox'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const back = await screen.findByRole('dialog');
     expect(within(back).getByLabelText('Reason')).toHaveValue('Duplicate entries');
     submitBulk(back);
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(await within(row(2)).findByRole('checkbox'));
     fireEvent.click(within(row(4)).getByRole('checkbox'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const fresh = await screen.findByRole('dialog');

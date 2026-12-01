@@ -15,7 +15,8 @@
  * list already passed the Read the download routes need), and a project's Upload follows its list's `canCreate` alone.
  * This is only what is SHOWN: the server decides, and a refused upload shows its 403 as an error.
  *
- * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload, a row the caller
+ * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload AND the list's
+ * `canDelete` (R4 D-27: the delete route's list-level answer, absent = no), a row the caller
  * created (creator stamp = the signed-in principal) shows Delete, which asks first (shared ConfirmModal). 204 removes the
  * row; a 403 / 409 / 503 / 500 shows a message and the row stays. Without `caller`, or for a View-only caller, there is no
  * Delete.
@@ -739,6 +740,9 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // on `writeAccessPerRecord`, which is applied at render (below), never baked in by the read: `/me` may answer after the
   // list did, and a stored, already-interpreted value would then be stale (task 036 fix round 2).
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
+  // The BFF's `canDelete` on this record's document list (R4 D-27, #2962): the delete route's list-level answer, which
+  // carries the workforce role's Delete. Only `true` offers Delete; null (not said, or not loaded yet) and false hide it.
+  const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   // True once a list read has answered, so a re-read after an upload does not withdraw the section's Upload (and with it
   // the control focus returns to).
   const [loadedOnce, setLoadedOnce] = React.useState<boolean>(false);
@@ -806,6 +810,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
         const data = root === 'projects' ? await getDocuments(recordId) : await getRecordDocuments(root, recordId);
         if (!signal.aborted) {
           setListCanCreate(data.canCreate ?? null);
+          setListCanDelete(data.canDelete ?? null);
           setLoadedOnce(true);
           setError(null);
         }
@@ -857,7 +862,10 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // `hasFile` is an old BFF, and its rows keep today's behaviour (FR-15). Delete is in the list only for a caller whose
   // write verdict is a known yes (`uploadAllowed`, the verdict that shows Upload: a View-only caller is offered no delete
   // the server would refuse), and `isVisible` shows it only on a row the caller created (the server re-checks; a refusal
-  // is shown as an error).
+  // is shown as an error). R4 D-27 (#2962): the list's `canDelete` must also be a known `true` (the delete route's own
+  // list-level answer, which carries the workforce role's Delete), so a role that may create but not delete a document is
+  // offered no Delete the route would refuse with 403. A failed read hides it too.
+  const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;
     return [
@@ -867,7 +875,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
             { id: ACTION_VERSIONS, label: 'Version history', icon: <HistoryRegular />, isVisible: hasFile },
           ]
         : []),
-      ...(caller && uploadAllowed
+      ...(caller && deleteAllowed
         ? [
             {
               id: ACTION_DELETE,
@@ -878,7 +886,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           ]
         : []),
     ];
-  }, [canActOnDocuments, caller, uploadAllowed]);
+  }, [canActOnDocuments, caller, deleteAllowed]);
 
   const handleRecordAction = React.useCallback<DocumentsRecordAction>(
     (actionId, _recordId, row) => {

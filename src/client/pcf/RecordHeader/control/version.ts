@@ -265,5 +265,12 @@
  *   Owner decision recorded: the per-row entity ICON and the target-entity
  *   DISPLAY-NAME group header are dropped for good - "not critical, cleaner
  *   without it". Do not add them back.
+ *
+ * 1.1.14 (2026-11-30) - the AI summary popover renders the WorkProductEnvelope the matter-summary
+ *   Binding writes into sprk_recordsummary (spaarkeai-mcp-bff-api-r2 task 032d). Once a summary is
+ *   generated the column holds envelope JSON, which the popover would have shown raw.
+ *   `parseRecordSummary` (shared lib) yields the summary, the joined TL;DR bullets and the generated
+ *   date; plain text and malformed JSON still show as text. `AiSummaryPopover` gained an optional
+ *   `generatedAt` and shows it as a small "Generated <date>" caption.
  */
-export const CONTROL_VERSION = '1.1.13';
+export const CONTROL_VERSION = '1.1.14';

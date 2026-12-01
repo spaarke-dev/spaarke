@@ -36,6 +36,7 @@ import type { ILookupItem } from "@spaarke/ui-components/types/LookupTypes";
 import type { ICommunicationAssociation } from "@spaarke/ui-components/services/communicationApi";
 import type { AuthenticatedFetchFn } from "@spaarke/ui-components/services/EntityCreationService";
 import { getXrm } from "@spaarke/ui-components/utils/xrmContext";
+import { formatEntityTypeLabel } from "../entityLabel";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -94,7 +95,7 @@ function buildDefaultBody(
     parentEntityType: string
 ): string {
     const entityLabel = parentEntityName || "the document record";
-    const entityTypeLabel = formatEntityTypeLabel(parentEntityType);
+    const entityTypeLabel = formatEntityTypeLabel(parentEntityType, "record");
 
     const fileList = uploadedFileNames.length > 0
         ? uploadedFileNames.map((name) => `  - ${name}`).join("\n")
@@ -110,13 +111,6 @@ function buildDefaultBody(
         "---",
         "This email was sent from the Spaarke Document Upload Wizard.",
     ].join("\n");
-}
-
-/** Converts a Dataverse logical name like "sprk_matter" into a label like "Matter". */
-function formatEntityTypeLabel(entityType: string): string {
-    if (!entityType) return "record";
-    const stripped = entityType.replace(/^[a-z]+_/, "");
-    return stripped.charAt(0).toUpperCase() + stripped.slice(1);
 }
 
 // ---------------------------------------------------------------------------

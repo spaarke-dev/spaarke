@@ -18,14 +18,16 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// DELETE) passes through; a memo of its own then forgets everything remembered (a request-scoped one keeps it, below).</para>
 /// <para><b>For how long, for whom.</b> One instance wraps one caller's client for one create's step 5, and (task 049c) a
 /// second instance for the same create's steps 2 and 3 (the caller's payload, then the merge of the mapped values, which
-/// re-read the table's relationships and the entity sets step 2 read); each is then dropped (locals of
+/// re-read the table's relationships and the entity sets step 2 read) and (ISS-010, #3184) step 3½ (the table's defaults,
+/// fitted and re-mapped over the step-3 item, the same reads again), and a third for step 4½'s regarding-pair rewrite (a
+/// local of <c>CompleteTypeOnlyRegardingPairAsync</c>); each is then dropped (locals of
 /// <c>RecordCreationService.DecideAsync</c>). A create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) keeps its own
 /// answers: nothing is shared across those groups, creates, requests or callers. On that path (ISS-010, #3184), which the
 /// decision commit from the MCP complete-decision tool also takes (<c>DecisionRouteCores.CreateChildAsync</c>), the instances are built
 /// with <see cref="For"/> over the request's <see cref="RequestScope"/> (when the client is the <see cref="DataverseUserClient"/>), so they share one store for that request,
 /// across the groups and across every create the request runs (the decision commit runs four, each with its own transient client); see
 /// <see cref="RequestScope"/> for that contract. The
-/// other steps (3½, the pre-write rules, 6 to 10) keep the caller's own client, so a read they make is asked as before (a
+/// other steps (the pre-write rules, 6 to 10) keep the caller's own client, so a read they make is asked as before (a
 /// stamp bind whose metadata read fails still fails), and a pre-write rule still receives the caller's own client. Each hit returns its own freshly parsed body
 /// (a parsed body is not shared across threads), and the store is concurrent, because the caller checks ask in parallel
 /// (task 049 Part A).</para>
@@ -119,7 +121,7 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// <see cref="CallerWhoAmIMemo"/> (the caller's <c>WhoAmI</c> per request, static over <c>HttpContext.Items</c>). Extension:
     /// this IS the extension of the memo, scoped to a request instead of a step; the WhoAmI memo holds one keyed answer per
     /// credential and cannot hold a store of answers per path. Cost of doing nothing: the four-action decision reads the same
-    /// table metadata 37 times over 21 distinct paths (ISS-010 profile, over the real transient client: 34 with a store per client instance, 25 with this scope), each a sequential round trip of about 90 ms
+    /// table metadata 37 times over 21 distinct paths (ISS-010 profile, over the real transient client: 34 with a store per client instance, 25 with this scope, 21 once step 3½ uses it too), each a sequential round trip of about 90 ms
     /// live inside a commit already over its 15 s target.</para>
     /// </remarks>
     internal sealed class RequestScope

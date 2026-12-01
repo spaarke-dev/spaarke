@@ -84,11 +84,11 @@
       "consumerType": "chat-summarize",
       "consumerCode": "matter-summary",
       "environment": "*",
-      "name": "Matter Summary - work product leg (chat-summarize/matter-summary)",
+      "name": "Summarize the current matter",
       "priority": 500,
       "enabled": true,
       "playbookName": null,
-      "actionCode": "SUM-CHAT@v1",
+      "actionCode": "SUM-MATTER@v1",
       "ucid": "UC-A-1",
       "disposition": 100000001,
       "risk": 100000000,
@@ -97,7 +97,7 @@
       "chipTransitions": "[]",
       "onEventBindings": null,
       "matchConditions": null,
-      "toolDescription": "Summarize the session's documents AND save the summary onto the current matter record as a durable work product. Use when the user asks to save, persist, or file a summary to the matter (e.g. 'summarize this and save it to the matter', 'put the summary on the matter record'). Requires a matter-hosted session (the assistant embedded on a matter form); the summary is stored to the session ledger first, then persisted to the matter's Matter Summary (AI Work Product) field. For a chat-only summary that is NOT saved to the record, use the plain summarize capability instead. Optional arg: fileIds (subset of session file ids; omit to use all)."
+      "toolDescription": "Summarize the current matter. Reads the matter's fields, health, recent events, documents and finances as the caller, writes the AI summary (a short TL;DR plus a narrative) and saves it onto the matter record as a durable work product, which is the summary the matter card shows. Use when the user asks to summarize the matter or to refresh its summary (e.g. 'summarize this matter', 'update the matter summary'). Requires a matter-hosted session (the assistant embedded on a matter form); the summary is stored to the session ledger first, then persisted to the matter's Matter Summary (AI Work Product) field. For a summary of uploaded files that is NOT saved to the record, use the plain summarize capability instead. No arguments: the matter is the session's host record."
     },
     {
       "consumerType": "compose-summarize",

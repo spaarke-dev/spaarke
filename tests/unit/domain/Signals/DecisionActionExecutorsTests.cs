@@ -57,6 +57,9 @@ public class DecisionActionExecutorsTests
         public int PatchStatus { get; set; } = 204;
         public Exception? PatchThrows { get; set; }
 
+        /// <summary>Task 240: every GET throws this (a read that timed out or faulted).</summary>
+        public Exception? GetThrows { get; set; }
+
         public FakeUserClient OnGet(string prefix, object body)
         {
             _gets.Add((prefix, DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(body))));
@@ -66,6 +69,7 @@ public class DecisionActionExecutorsTests
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Gets.Add(relativePath);
+            if (GetThrows is not null) throw GetThrows;
             var hit = _gets.FirstOrDefault(g => relativePath.StartsWith(g.Prefix, StringComparison.Ordinal));
             return Task.FromResult(hit.Prefix is null ? DataverseUserResponse.Fail(404, "not_found", "no") : hit.Response);
         }
@@ -1327,7 +1331,7 @@ public class DecisionActionExecutorsTests
     }
 
     [Fact]
-    public async Task CreateBudget_WhenTheMattersEntitySetCannotBeResolved_IsFailed_NothingIsCreated_K3()
+    public async Task CreateBudget_WhenTheMattersEntitySetCannotBeResolved_IsACheckThatCouldNotBeRun_NothingIsCreated_K3()
     {
         var cores = Cores();
         var entities = new Mock<IGenericEntityService>();
@@ -1336,10 +1340,13 @@ public class DecisionActionExecutorsTests
         var outcome = await new CreateBudgetExecutor(Probe(CanCreate).Object, cores.Object, entities.Object, new FakeTimeProvider(Now), Sources().Object).ExecuteAsync(
             Request(CreateBudgetParams(), null, MatterCore), CancellationToken.None);
 
-        outcome.Status.Should().Be(DecisionActionStatus.Failed);
-        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
-        outcome.Detail.Should().Be("The matter could not be resolved; nothing was created.");
+        // Task 240: a read before the create: Refused(step_failed), so the commit route answers 503 and frees the review id (it was Failed).
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Fault.Should().BeOfType<InvalidOperationException>();
         outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
         cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never,
             "a budget that cannot be filed under its matter is never created");
     }
@@ -1531,7 +1538,7 @@ public class DecisionActionExecutorsTests
         }
 
         var createFailed = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed));
-        createFailed.Status.Should().Be(DecisionActionStatus.Failed);
+        createFailed.Status.Should().Be(DecisionActionStatus.Refused, "DI-183: a create refused before anything was written is a check that could not be run");
         createFailed.Written.Should().BeEmpty();
 
         var sendFailed = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.SendFailed, sr));
@@ -1593,9 +1600,9 @@ public class DecisionActionExecutorsTests
     [Theory]
     [InlineData(BudgetInquiryOutcome.Refused, DecisionActionReasons.InvalidState)]
     [InlineData(BudgetInquiryOutcome.Invalid, DecisionActionReasons.InvalidParameter)]
-    [InlineData(BudgetInquiryOutcome.CreateFailed, DecisionActionReasons.WriteFailed)]
     [InlineData(BudgetInquiryOutcome.SendFailed, DecisionActionReasons.WriteFailed)]
     [InlineData(BudgetInquiryOutcome.SendOutcomeUnknown, DecisionActionReasons.WriteFailed)]
+    [InlineData(BudgetInquiryOutcome.CreateOutcomeUnknown, DecisionActionReasons.WriteFailed)]
     public void InquiryAdapter_NeverPassesTheRawErrorText_ToTheCaller_OnlyAFixedMessageAndTheCode_UacK4(BudgetInquiryOutcome outcome, string reason)
     {
         const string raw = "0x80040220 SecLib::AccessCheckEx failed. Returned hr = -2147187962, ObjectID: 1a2b..., OwnerId: 3c4d...";
@@ -1606,6 +1613,35 @@ public class DecisionActionExecutorsTests
         mapped.ReasonCode.Should().Be(reason);
         mapped.Detail.Should().NotContain("0x80040220").And.NotContain("SecLib").And.EndWith($"({reason})");
         logger.Lines.Should().ContainSingle(l => l.Contains(raw), "the raw text is logged server-side only");
+    }
+
+    [Fact]
+    public void InquiryAdapter_ACreateOutcomeUnknown_IsFailed_NonResumable_NamesTheRowAsPossiblyWritten_AndNeverClaimsItWasNotCreated_DI183()
+    {
+        var sr = Guid.NewGuid();
+
+        var outcome = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateOutcomeUnknown, sr));
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr));
+        outcome.Written.Should().BeEmpty("it is not known to have landed");
+        outcome.SendFailure.Should().BeNull("no send was attempted, and a send classification is what lets the route resume an inquiry");
+        outcome.Detail.Should().Be($"The service request may have been created; check before trying again. Nothing was sent. ({DecisionActionReasons.WriteFailed})");
+        outcome.Detail.Should().NotContain("could not be created", "it may exist");
+    }
+
+    [Fact]
+    public void InquiryAdapter_ACreateRefusedBeforeAnythingWasWritten_IsACheckFault_RefusedStepFailed_NothingWritten_DI183()
+    {
+        var outcome = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created."));
+
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Fault.Should().NotBeNull("the route logs it");
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
     }
 
     [Fact]
@@ -2407,5 +2443,200 @@ public class DecisionActionExecutorsTests
         var act = () => new ReviseBudgetExecutor(Probe(CanWrite).Object, BudgetUser(MatterId), writer.Build(), Owner().Object,
             new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance).ExecuteAsync(Request(ReviseParams()), cts.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Task 240: a read that throws in an executor's own pre-write check is a refusal that could not be answered (503 StepFailed
+    // at the commit route), never a thrown exception the route would report as "may have been applied". Only the check phase:
+    // a fault in the write stays Failed (the tests above).
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static void AssertCheckCouldNotBeRun(DecisionActionOutcome outcome, string code)
+    {
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.Code.Should().Be(code);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty("the fault was before any write");
+        outcome.Fault.Should().BeOfType<TimeoutException>("the route logs the exception");
+    }
+
+    [Fact]
+    public async Task ReviseBudget_AReadThatThrowsInThePlan_IsACheckThatCouldNotBeRun_NothingWritten()
+    {
+        var user = BudgetUser(MatterId);
+        user.GetThrows = new TimeoutException("no answer");
+        var writer = new WriterHarness();
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, writer.Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var outcome = await executor.ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "revise-budget");
+        writer.Attempted.Should().BeEmpty();
+        user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReviseBudget_AWriteThatTimesOut_StaysFailed_MustNotFire()
+    {
+        var user = BudgetUser(MatterId);
+        var writer = new WriterHarness { ThrowWith = new TimeoutException("no answer") };
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, writer.Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var outcome = await executor.ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReviseBudget_ACallerCancelledPlanRead_IsNeverSwallowed()
+    {
+        using var cts = new CancellationTokenSource();
+        var user = BudgetUser(MatterId);
+        user.GetThrows = new OperationCanceledException(cts.Token);
+        cts.Cancel();
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, user, new WriterHarness().Build(), Owner().Object, new FakeTimeProvider(Now),
+            NullLogger<ReviseBudgetExecutor>.Instance);
+
+        var act = () => executor.ExecuteAsync(Request(ReviseParams()), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task SendReminder_AReadThatThrowsInThePreparation_IsACheckThatCouldNotBeRun_NothingSent()
+    {
+        var user = new FakeUserClient { GetThrows = new TimeoutException("no answer") };
+        var sent = new List<SendCommunicationRequest>();
+        var cores = SendingCores(sent);
+        var executor = new SendReminderExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object);
+
+        // No recipient typed, so the preparation reads the subject's law firm.
+        var outcome = await executor.ExecuteAsync(Request(Message(null), WorkAssignmentItem), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "send-reminder");
+        sent.Should().BeEmpty("a fault before the send sends nothing");
+    }
+
+    [Fact]
+    public async Task SendEmail_ASendThatThrows_StaysFailedAndMayHaveBeenSent_MustNotFire()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.SendCommunicationAsync(It.IsAny<HttpContext>(), It.IsAny<SendCommunicationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+        var executor = new SendEmailExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, new FakeUserClient(), cores.Object);
+
+        var outcome = await executor.ExecuteAsync(Request(Message("counsel@firm.example"), WorkAssignmentItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task BudgetInquiry_TheMatterTypeReadThrowing_IsACheckThatCouldNotBeRun_NoServiceRequestCreated()
+    {
+        var user = new FakeUserClient { GetThrows = new TimeoutException("no answer") };
+        var inquiry = new BudgetInquiryExecutor(user, Owner().Object, new InquiryEmailSender(null!, new HttpContextAccessor()),
+            new HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
+        var parameters = new Dictionary<string, string?> { ["to"] = "billing@firm.example", ["subject"] = "Budget", ["body"] = "Please confirm" };
+
+        var outcome = await new BudgetInquiryActionExecutor(inquiry).ExecuteAsync(Request(parameters), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, BudgetInquiryExecutor.ActionCode);
+        user.Gets.Should().ContainSingle("the matter's record type was the read that faulted, before any create");
+    }
+
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Task 240 (final review F4): reads that run inside the base write's try, before the first outbound write.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateBudget_TheSecondReadOfTheLiveOptions_Throwing_IsACheckThatCouldNotBeRun_NoCreateAttempted()
+    {
+        // ExecuteAsync runs the checks (the first ExtendColumnsAsync), then the write runs it AGAIN: the second read faults.
+        var sources = Sources();
+        sources.SetupSequence(s => s.OptionsAsync(It.IsAny<HttpContext>(), "metadata:sprk_budget.sprk_budgetcategory", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<DecisionParameterOption> { new("100000000", "Fees") })
+            .ReturnsAsync((IReadOnlyList<DecisionParameterOption>?)null);
+        var cores = Cores();
+        var parameters = CreateBudgetParams();
+        parameters["category"] = "100000000";
+
+        var outcome = await new CreateBudgetExecutor(Probe(CanCreate).Object, cores.Object, Entities(), new FakeTimeProvider(Now), sources.Object)
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        outcome.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        outcome.Written.Should().BeEmpty();
+        outcome.PossiblyWritten.Should().BeEmpty();
+        outcome.Fault.Should().BeOfType<InvalidOperationException>();
+        cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddTodo_TheFilingEntitySetReadThrowing_IsACheckThatCouldNotBeRun_NoCreateAttempted()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_matter", It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("no answer"));
+        var cores = Cores();
+        var parameters = new Dictionary<string, string?> { ["title"] = "t", ["assignee"] = ContactId.ToString("D"), ["dueDate"] = "2026-11-02" };
+
+        var outcome = await new AddTodoExecutor(Probe(CanCreate).Object, cores.Object, entities.Object)
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "add-todo");
+        cores.Verify(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddTodo_ACreateThatThrows_StaysFailedAndMayHaveBeenApplied_MustNotFire()
+    {
+        // The create is outside the new try: the base's write catch still reports it as a possibly-written failure.
+        var cores = Cores();
+        cores.Setup(c => c.CreateChildAsync(It.IsAny<HttpContext>(), It.IsAny<string>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+        var parameters = new Dictionary<string, string?> { ["title"] = "t", ["assignee"] = ContactId.ToString("D"), ["dueDate"] = "2026-11-02" };
+
+        var outcome = await new AddTodoExecutor(Probe(CanCreate).Object, cores.Object, Entities())
+            .ExecuteAsync(Request(parameters, null, MatterCore), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
+        outcome.Fault.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RecordTheResponse_TheTimeZoneReadThrowing_IsACheckThatCouldNotBeRun_NoPatchSent()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.TodayForCallerAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("no answer"));
+        var user = new FakeUserClient();
+
+        var outcome = await new RecordTheResponseExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object)
+            .ExecuteAsync(Request(new() { ["response"] = "no-longer-needed" }, WorkAssignmentItem), CancellationToken.None);
+
+        AssertCheckCouldNotBeRun(outcome, "record-the-response");
+        user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecordTheResponse_APatchThatThrows_StaysFailedAndNamesTheItem_MustNotFire()
+    {
+        var cores = Cores();
+        cores.Setup(c => c.TodayForCallerAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(new DateOnly(2026, 10, 9));
+        var user = new FakeUserClient { PatchThrows = new TimeoutException("no answer") };
+
+        var outcome = await new RecordTheResponseExecutor(Probe(CanWrite | AccessRights.AppendTo).Object, user, cores.Object)
+            .ExecuteAsync(Request(new() { ["response"] = "no-longer-needed" }, WorkAssignmentItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Failed);
+        outcome.PossiblyWritten.Should().ContainSingle().Which.Should().Be(WorkAssignmentItem);
     }
 }
