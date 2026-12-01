@@ -1,6 +1,6 @@
 """Regenerates the NDA harness test fixtures (spaarke-intake-pipeline-r1 task 015).
 
-The intake engine job's redline sequence in skip-and-report mode (the job's default), called on the engine CLIs directly as
+The intake engine job's redline sequence in skip-and-report mode (the job's default, with --comment-refused since task 015b), called on the engine CLIs directly as
 src/server/services/Sprk.Intake.EngineJob/tests/test_golden_parity.py `run_direct` does (that test proves the job's runner and
 this sequence write byte-identical files), on the accelerator's SYNTHETIC corpus and golden plan only (NFR-10: no answer-key, no
 real NDA). Each case folder holds what the job writes to staging for one run: clauses.json (segment) and the redline outputs,
@@ -65,7 +65,7 @@ def main():
             json.dump(plan_for(name, unplaceable), f, ensure_ascii=False, indent=1)
         out = {n: os.path.join(target, n) for n in
                ("redline-internal.docx", "redline-external.docx", "clean.docx", "refused-report.json")}
-        skip = ["--skip-unplaceable", out["refused-report.json"]]
+        skip = ["--skip-unplaceable", out["refused-report.json"], "--comment-refused"]  # task 015b: the job always passes it
         refused = ["--refused", out["refused-report.json"]]
         eng = lambda s: os.path.join(ENGINES, s)  # noqa: E731
         with tempfile.TemporaryDirectory() as work:
@@ -76,7 +76,7 @@ def main():
                 "--clean", out["clean.docx"], *skip)
             run(eng("summary_table.py"), plan, working, "--out", out["redline-internal.docx"], "--intro", INTRO, *refused)
             check = run(eng("check_outputs.py"), plan, out["redline-internal.docx"], out["clean.docx"], "--original", src,
-                        "--external", out["redline-external.docx"], *refused, check=False)
+                        "--external", out["redline-external.docx"], *refused, "--comment-refused", check=False)
             write(os.path.join(target, "check-report.json"), check.stdout)
         with open(out["refused-report.json"], encoding="utf-8") as f:
             report = json.load(f)
