@@ -36,7 +36,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 /// facade (a drive keyed by path that replaces on a second PUT, as Graph does), the Dataverse writes, and the noise filter.
 /// </remarks>
 [Trait("status", "task-145-word-add-in-r1")]
-public class InboundSameNameAttachmentsTests
+public partial class InboundSameNameAttachmentsTests
 {
     private const string ArchiveDrive = "b!archive";
     private static readonly Guid CommunicationId = Guid.Parse("14514514-0145-4145-8145-00000000c0c0");
@@ -56,7 +56,8 @@ public class InboundSameNameAttachmentsTests
 
         var documents = world.Documents();
         documents.Should().HaveCount(2, "each attachment is its own document");
-        documents.Should().OnlyContain(d => (string)d["sprk_documentname"] == "report.pdf", "the document keeps the attachment's own name");
+        documents.Select(d => (string)d["sprk_documentname"]).Should().Equal(new[] { "report.pdf", "report (2).pdf" },
+            "task 146: the second document of a repeated name carries its stored file's \" (2)\"");
         documents.Select(d => world.Drive.BytesOf((string)d["sprk_graphitemid"]))
             .Should().BeEquivalentTo(new[] { first, second }, o => o.WithStrictOrdering(), "each document reads back its own file");
     }
@@ -193,6 +194,9 @@ public class InboundSameNameAttachmentsTests
         public PathKeyedDrive Drive { get; } = new();
 
         public List<DataverseEntity> Documents() => _created.Where(e => e.LogicalName == "sprk_document").ToList();
+
+        /// <summary>Task 146: every row the loop created of <paramref name="logicalName"/>, in order.</summary>
+        public List<DataverseEntity> Rows(string logicalName) => _created.Where(e => e.LogicalName == logicalName).ToList();
 
         /// <summary>A real resolver answering "regards nothing secure" (as <c>SpeFlatUploadPathTests</c>), so the archive container is used.</summary>
         private static CommunicationContainerResolver NonSecureContainerResolver()

@@ -736,3 +736,38 @@ describe('InvoiceSubmission — host independence (ADR-012)', () => {
     }
   });
 });
+
+describe('InvoiceSubmissionWizard — the host words the firm step (owner 2026-11-30)', () => {
+  const ALPHA = { firmId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Alpha LLP' };
+  const BETA = { firmId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Beta & Co' };
+  const INTRO = 'This record has more than one law firm. Pick the one that issued this invoice.';
+  const NOTICE = 'The record you chose has more than one law firm. Choose the firm this invoice is from.';
+
+  it('the portal default still says the account belongs to more than one firm', async () => {
+    mount({ loadFirms: jest.fn().mockResolvedValue([ALPHA, BETA]) });
+    expect(
+      await screen.findByText('Your account belongs to more than one firm. Pick the one that issued this invoice.')
+    ).toBeInTheDocument();
+  });
+
+  it('a host intro replaces it, and the account wording is gone', async () => {
+    mount({ loadFirms: jest.fn().mockResolvedValue([ALPHA, BETA]), firmChoiceIntro: INTRO });
+    expect(await screen.findByText(INTRO)).toBeInTheDocument();
+    expect(screen.queryByText(/your account/i)).not.toBeInTheDocument();
+  });
+
+  it('a host notice replaces the firm_required warning when the reload finds several firms', async () => {
+    const loadFirms = jest.fn().mockResolvedValueOnce(null).mockResolvedValue([ALPHA, BETA]);
+    const submit = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new InvoiceSubmissionError({ statusCode: 400, errorCode: 'ebilling.submission.firm_required' })
+      );
+    const utils = mount({ loadFirms, firmChoiceIntro: INTRO, firmChoiceNotice: NOTICE }, { submit });
+    await toDetails(utils);
+    fireEvent.change(screen.getByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
+    fireEvent.click(submitButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE);
+    expect(screen.queryByText(/your account/i)).not.toBeInTheDocument();
+  });
+});

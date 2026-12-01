@@ -77,6 +77,7 @@ import {
 import { invoiceSubmissionErrorMessage } from './messages';
 import { correctionNoteCounterText, correctionNoteProblem, correctionNoteToSend } from './correctionNote';
 import { FIRM_REQUIRED_ERROR_CODE, InvoiceSubmissionError } from './types';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type {
   InvoiceCoreRecordKind,
   InvoiceCorrectionTarget,
@@ -100,6 +101,8 @@ const PO_NUMBER_MAX = 100;
 
 /** Shown on the "Choose firm" step when the server's `firm_required` brought it in after the first firm list said there was none to choose. */
 const FIRM_CHOICE_NOTICE = 'Your account belongs to more than one firm. Choose the firm this invoice is from.';
+/** The sentence under the "Choose firm" heading. The firm portal's words: the firms are the caller's own. */
+const FIRM_CHOICE_INTRO = 'Your account belongs to more than one firm. Pick the one that issued this invoice.';
 
 /** Shown (with a locked record) when the firm's COMPLETE record list does not include the locked record. Fixed text. */
 export const LOCKED_RECORD_MISSING_MESSAGE = "This record can't take invoices for the selected firm.";
@@ -149,10 +152,18 @@ const useStyles = makeStyles({
     columnGap: tokens.spacingHorizontalM,
     rowGap: tokens.spacingVerticalXS,
   },
+  // A long list scrolls down only, with the canonical thin scrollbar (ADR-051). Owner 2026-11-30: a two-firm list showed a scrollbar.
+  // The padding keeps a focused option's outline inside the box, so it no longer counts as overflow; the list never scrolls sideways
+  // (long names wrap, recordLabel).
   recordList: {
     maxHeight: '260px',
     overflowY: 'auto',
+    overflowX: 'hidden',
+    ...thinScrollbarStyle,
+    paddingTop: tokens.spacingVerticalXXS,
+    paddingBottom: tokens.spacingVerticalXXS,
     paddingLeft: tokens.spacingHorizontalXS,
+    paddingRight: tokens.spacingHorizontalXS,
   },
   recordLabel: {
     overflowWrap: 'anywhere',
@@ -211,6 +222,13 @@ export interface InvoiceSubmissionWizardProps extends InvoiceSubmissionCallbacks
   processingCloseLabel?: string;
   /** ISS-062: the caption under "Processing" on the result screen; passed to `InvoiceSubmissionOutcome.processingNote`. */
   processingNote?: string;
+  /**
+   * The sentence under the "Choose firm" heading. Default: the firm portal's "Your account belongs to more than one firm…". The internal
+   * host says the firms are the record's (owner 2026-11-30: the portal's words were wrong for an internal user).
+   */
+  firmChoiceIntro?: string;
+  /** The warning on the "Choose firm" step when the server's `firm_required` brought the step in. Default: the firm portal's words. */
+  firmChoiceNotice?: string;
   /**
    * Optional (task 052): a record to start the Record step with already chosen (the internal wizard, launched from a
    * record). It stays chosen while the host's `loadRecords` still offers it; otherwise it is dropped like any other choice.
@@ -332,6 +350,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   doneLabel = 'Done',
   processingCloseLabel,
   processingNote,
+  firmChoiceIntro = FIRM_CHOICE_INTRO,
+  firmChoiceNotice = FIRM_CHOICE_NOTICE,
   initialRecord,
   lockedRecord: lockedRecordProp,
   lookupRecord,
@@ -370,6 +390,9 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
 
   const loadFirmsRef = React.useRef(loadFirms);
   loadFirmsRef.current = loadFirms;
+  // Read inside the firm-load effect without making the host's text a reason to reload the firms.
+  const firmChoiceNoticeRef = React.useRef(firmChoiceNotice);
+  firmChoiceNoticeRef.current = firmChoiceNotice;
   const hasLoadFirms = loadFirms !== undefined;
 
   React.useEffect(() => {
@@ -381,7 +404,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
       const pending = firmRequiredMessage.current;
       if (pending !== null) {
         firmRequiredMessage.current = null;
-        setNotice(result.length > 1 ? FIRM_CHOICE_NOTICE : pending);
+        setNotice(result.length > 1 ? firmChoiceNoticeRef.current : pending);
       }
       setFirms(result);
     };
@@ -875,7 +898,7 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
             <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
         )}
-        <Text size={300}>Your account belongs to more than one firm. Pick the one that issued this invoice.</Text>
+        <Text size={300}>{firmChoiceIntro}</Text>
         <div className={styles.recordList}>
           <RadioGroup
             aria-label="Firms"
