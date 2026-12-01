@@ -4,7 +4,7 @@
     <title>A sent email's Internet-Message-Id is stored, not lost to a Sent Items lookup that runs before the message lands (DI-184)</title>
     <phase>Decision commit route hardening (found in the 2026-11-30 task 214 dev check)</phase>
     <gate>startable. Owner go 2026-11-30 ("Yes, fix both").</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF .cs change to the shared email send path (EmailChannelSender).</rigor-reason>
     <model-tier>sonnet</model-tier>
