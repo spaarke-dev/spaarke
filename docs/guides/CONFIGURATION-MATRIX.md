@@ -282,20 +282,9 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
 
-### Agent Token (`AgentToken`)
+### Retired agent settings (`AgentToken:*`)
 
-Options class: `AgentTokenOptions` (`Configuration/AgentTokenOptions.cs`)
-
-| Setting | Default | Location | Required | Description |
-|---------|---------|----------|----------|-------------|
-| `AgentToken:TenantId` | -- | Env Var | Yes | Azure AD Tenant ID |
-| `AgentToken:ClientId` | -- | Env Var | Yes | BFF API client ID |
-| `AgentToken:ClientSecret` | -- | Key Vault | Yes | BFF API client secret |
-| `AgentToken:AgentAppId` | -- | Env Var | Yes | Copilot agent app ID |
-| `AgentToken:CopilotAudience` | -- | Env Var | No | Expected token audience |
-| `AgentToken:GraphScopes` | `["https://graph.microsoft.com/.default"]` | appsettings | Yes | Graph scopes for OBO |
-| `AgentToken:DataverseEnvironmentUrl` | -- | Env Var | Yes | Dataverse URL (no trailing slash) |
-| `AgentToken:CacheTtlMinutes` | `55` | appsettings | No | Token cache TTL (1-59) |
+Nothing reads any `AgentToken:*` key. `AgentToken:CopilotAudience` was merged into the default scheme's valid audiences for the legacy M365 Copilot agent; that merge was removed on 2026-12-01 (spaarkeai-mcp-bff-api-r2, owner decision), so a token for that audience is refused even if the setting is still present. The other keys (`TenantId`, `ClientId`, `AgentAppId`, `GraphScopes`, `DataverseEnvironmentUrl`, `CacheTtlMinutes`) configured only the removed agent gateway. Remove them from App Service settings when convenient.
 
 ### LlamaParse (`LlamaParse`)
 
@@ -325,8 +314,6 @@ Options class: `LlamaParseOptions` (`Options/LlamaParseOptions.cs`)
 | `EmbeddingMigration:Enabled` | `false` (deprecated) | appsettings |
 | `ScheduledRagIndexing:Enabled` | `false` | appsettings |
 | `ScheduledRagIndexing:IntervalMinutes` | `60` | appsettings |
-| `CopilotAgent:EnableDocumentSearch` | `true` | appsettings |
-| `CopilotAgent:EnablePlaybookInvocation` | `true` | appsettings |
 | `DemoProvisioning:DefaultEnvironment` | `Dev` | appsettings |
 
 ---

@@ -148,7 +148,7 @@ public sealed class ExternalWorkforceLinkEndpointsTests
             "expired" => GuestToken(expires: DateTime.UtcNow.AddMinutes(-10)),
             "bad-signature" => GuestToken(key: OtherKey),
             "wrong-aud" => GuestToken(audience: Guid.NewGuid().ToString("D")),
-            "copilot-aud" => GuestToken(audience: LinkFixture.CopilotAudience), // the default scheme accepts it; A9 does not
+            "copilot-aud" => GuestToken(audience: LinkFixture.CopilotAudience), // no longer an accepted audience (merge removed 2026-12-01); refused like any wrong audience
             "tid-not-issuer-tenant" => GuestToken(edit: c => c["tid"] = OtherTenantId),
             "acct-0" => GuestToken(edit: c => c["acct"] = 0),
             "acct-missing" => GuestToken(edit: c => c.Remove("acct")),
@@ -535,7 +535,7 @@ public sealed class ExternalWorkforceLinkEndpointsTests
         /// <summary>The audience the guest token carries: the stamp BFF app's identifier URI.</summary>
         public const string BffAudience = "api://" + BffAppId;
 
-        /// <summary>The Copilot audience the default scheme also accepts (AgentToken:CopilotAudience) — never a link.</summary>
+        /// <summary>The retired Copilot agent audience (AgentToken:CopilotAudience): the default scheme no longer accepts it — never a link.</summary>
         public const string CopilotAudience = "api://botid-4a8b0c3e-7d21-4f5a-9e6b-048048048c00";
 
         public static readonly RsaSecurityKey EntraKey = new(RSA.Create(2048)) { KeyId = "t048-entra" };
@@ -562,10 +562,10 @@ public sealed class ExternalWorkforceLinkEndpointsTests
                     metadata.JsonWebKeySet.Keys.Add(jwk);
                     metadata.SigningKeys.Add(EntraKey);
                     options.ConfigurationManager = CreateSigningMetadata(metadata);
-                    // The audience shape AuthorizationModule leaves when AgentToken:CopilotAudience is set (the singular
+                    // The audience shape AuthorizationModule leaves (the Copilot audience is NOT merged any more; the singular
                     // folded into the plural list); Identity Web's own audience validator stays in the path.
                     options.TokenValidationParameters.ValidAudience = null;
-                    options.TokenValidationParameters.ValidAudiences = new[] { BffAudience, BffAppId, CopilotAudience };
+                    options.TokenValidationParameters.ValidAudiences = new[] { BffAudience, BffAppId };
                     options.TokenValidationParameters.IssuerValidator = (issuer, _, _) =>
                         string.Equals(issuer, SpaarkeIssuer, StringComparison.Ordinal)
                         || string.Equals(issuer, SpaarkeIssuerV1, StringComparison.Ordinal)
