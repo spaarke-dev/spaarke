@@ -84,6 +84,17 @@ public sealed class ArmCognitiveServicesTpmProbeTests
     }
 
     [Fact]
+    public void Evaluate_ModelNotReported_NamesTheRegionHint_NotALiteralPlaceholder()
+    {
+        var usage = new[] { new CognitiveServicesUsageEntry("Standard.gpt-4o-mini", CurrentValue: 10, Limit: 1000) };
+
+        var result = ArmCognitiveServicesTpmProbe.Evaluate(Region, SingleModelRequest, usage, regionHint: "another test region");
+
+        result.Diagnostic.Should().Contain("Choose another test region or update PinnedModelCatalog");
+        result.Diagnostic.Should().NotContain("{regionHint}");
+    }
+
+    [Fact]
     public void Evaluate_SuffixMatch_DoesNotConflateGpt4oWithGpt4oMini()
     {
         // gpt-4o-mini's own usage entry should NOT satisfy a 'gpt-4o' request

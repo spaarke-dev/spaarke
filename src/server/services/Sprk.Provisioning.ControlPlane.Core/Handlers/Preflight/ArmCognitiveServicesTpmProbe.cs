@@ -272,7 +272,7 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
                 lines.Add(
                     $"  - Model '{m}': NOT REPORTED by Azure.ResourceManager.CognitiveServices usage for region '{region}' " +
                     $"(requested {p["requested"]} TPM). The model is not offered with this SKU in this region, or Azure renamed " +
-                    "the quota (compare `az cognitiveservices usage list --location <region>`). Choose {regionHint} or update PinnedModelCatalog.");
+                    $"the quota (compare `az cognitiveservices usage list --location <region>`). Choose {regionHint} or update PinnedModelCatalog.");
             }
             else
             {
