@@ -426,7 +426,13 @@ public class ADR010_DITests
         // routes, and the MCP tools in tasks 022–024). The tools' tests fake its outcomes to prove the isError and Partial mapping
         // without a Dataverse world. Accepted on NAMED IMMINENT consumers, as IDecisionLookupSearch is. Falsifiable: if 022–024
         // complete without a double of it, register the concrete and lower by 1.
-        const int knownOneToOneCeiling = 172;
+        // ───────── Ceiling RAISED 172 → 173, 2026-12-01 (spaarke-intake-pipeline-r1 task 015; +0 interfaces, +1 mapping) ─────────
+        // IIntakeHarness -> NdaIntakeHarness. The interface is not new (task 013); it counted as 0 mappings until its first
+        // implementation was registered. Seam justification: spec FR-08 makes it the plug-in point for one harness per request
+        // type, resolved as IEnumerable<IIntakeHarness> by IntakeHarnessRegistry and matched to a Binding row by Key (ADR-010
+        // "genuine seam"; the invoice harness is Phase 3). It is 1:1 today only because NDA is the first harness. Falsifiable:
+        // if a second harness registers, this mapping stops counting and the ceiling drops back by 1.
+        const int knownOneToOneCeiling = 173;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

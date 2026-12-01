@@ -239,6 +239,13 @@ public class RecordOwnerAssignmentCensusTests
             "spaarke-intake-pipeline-r1 task 013: CreateRunAsync, the intake run of a service request (a pass of the orchestrator). "
             + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
             + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("NdaIntakeHarness.cs", "sprk_analysis", 1, Disposition.Routed,
+            "spaarke-intake-pipeline-r1 task 015: the NDA review, regarding the service request and of the submitted draft. ForChild "
+            + "over the row's lookups (secure-if-any) before the create; a refusal throws RecordOwnerUnresolvedException and creates "
+            + "nothing. Created with a deterministic id only when absent (a redelivered Persist creates nothing twice)."),
+        new CensusEntry("NdaIntakeHarness.cs", "sprk_analysisoutput", 1, Disposition.Routed,
+            "spaarke-intake-pipeline-r1 task 015: the NDA clause table, content of its analysis and owned with the analysis's "
+            + "resolved owner (as CreateAnalysisOutputAsync's seam rule). Deterministic id, created only when absent."),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -646,6 +653,9 @@ public class RecordOwnerAssignmentCensusTests
 
         new OwnerWriteEntry("IntakeRunStore.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any)."),
+        new OwnerWriteEntry("NdaIntakeHarness.cs", "RecordAnalysisAsync", 2, OwnerWriteKind.Routed,
+            "spaarke-intake-pipeline-r1 task 015: the NDA analysis is owned from its own lookups (ForChild: the service request and "
+            + "the draft, secure-if-any); its clause-table output takes the same resolved team. A refusal throws before either create."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,

@@ -53,10 +53,11 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Insights.InsightsIngestJobHandler>();
 
         // Intake pipeline (spaarke-intake-pipeline-r1 task 012, FR-08): the harness registry, built from every
-        // registered IIntakeHarness (none yet; the NDA harness is task 015, one AddScoped<IIntakeHarness, …> line
-        // here). Scoped because IConsumerRoutingService (RoutingModule, unconditional) and the harnesses are scoped.
-        // Unconditional: it has no AI dependency of its own.
+        // registered IIntakeHarness (one AddScoped<IIntakeHarness, …> line each). Scoped because IConsumerRoutingService
+        // (RoutingModule, unconditional) and the harnesses are scoped. Unconditional: it has no AI dependency of its own.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IntakeHarnessRegistry>();
+        // Task 015 (FR-09): the NDA harness, key "nda" (Binding row from task 012).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IIntakeHarness, Sprk.Bff.Api.Services.Intake.Harnesses.Nda.NdaIntakeHarness>();
 
         // Intake run orchestrator (task 013, FR-07). ADR-052 placement: queue → ADR-004 IJobHandler in the BFF, with the run
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
