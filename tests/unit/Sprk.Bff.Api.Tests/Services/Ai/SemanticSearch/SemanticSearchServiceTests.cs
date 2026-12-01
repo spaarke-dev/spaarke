@@ -543,6 +543,181 @@ public class SemanticSearchServiceTests
 
     #endregion
 
+    #region SearchAsync - Enrichment read time limit (GitHub #3488)
+
+    // A Dataverse read that never completes and never looks at its token — the shape of the hung SDK call that held one
+    // search for the Dataverse client's whole 4-minute timeout.
+    private static readonly TimeSpan EnrichmentTestLimit = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan TestHangGuard = TimeSpan.FromSeconds(30);
+
+    private SemanticSearchService CreateServiceWithEnrichmentLimit() => new(
+        _deploymentServiceMock.Object,
+        _openAiClientMock.Object,
+        _embeddingCacheMock.Object,
+        _queryPreprocessorMock.Object,
+        _resultPostprocessorMock.Object,
+        _dataverseServiceMock.Object,
+        _loggerMock.Object,
+        EnrichmentTestLimit);
+
+    private void SetupDocumentReadThatNeverCompletes(string documentId)
+    {
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync(documentId, It.IsAny<CancellationToken>()))
+            .Returns(new TaskCompletionSource<DocumentEntity?>().Task);
+    }
+
+    private void SetupDocumentRead(string documentId, DocumentEntity? document)
+    {
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync(documentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(document);
+    }
+
+    [Fact]
+    public async Task SearchAsync_AnEnrichmentReadThatNeverCompletes_ReturnsTheRowWithoutDataverseDetails()
+    {
+        // Arrange
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-hang");
+        SetupDocumentReadThatNeverCompletes("doc-hang");
+
+        // Act: the guard turns a hang into a failure instead of a stuck test run.
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId)
+            .WaitAsync(TestHangGuard);
+
+        // Assert
+        result.Results.Should().ContainSingle("a slow read must not remove the row");
+        var row = result.Results[0];
+        row.DocumentId.Should().Be("doc-hang");
+        row.Tldr.Should().BeNull();
+        row.Summary.Should().BeNull();
+        row.CreatedBy.Should().BeNull();
+        result.Metadata.TotalResults.Should().Be(1);
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) =>
+                    state.ToString()!.Contains("doc-hang") && state.ToString()!.Contains("timed out")
+                    && !state.ToString()!.Contains("TestDocument")),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once,
+            "the timed-out read is logged by document id only");
+    }
+
+    [Fact]
+    public async Task SearchAsync_AnEnrichmentReadThatNeverCompletes_DoesNotStopTheOtherRowsBeingEnriched()
+    {
+        // Arrange: the hung read is in the middle.
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-a", "doc-hang", "doc-c");
+        SetupDocumentRead("doc-a", new DocumentEntity { Id = "doc-a", Name = "A", Tldr = "tldr-a" });
+        SetupDocumentReadThatNeverCompletes("doc-hang");
+        SetupDocumentRead("doc-c", new DocumentEntity { Id = "doc-c", Name = "C", Tldr = "tldr-c" });
+
+        // Act
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId)
+            .WaitAsync(TestHangGuard);
+
+        // Assert
+        result.Results.Select(r => r.DocumentId).Should().Equal("doc-a", "doc-hang", "doc-c");
+        result.Results.Single(r => r.DocumentId == "doc-a").Tldr.Should().Be("tldr-a");
+        result.Results.Single(r => r.DocumentId == "doc-hang").Tldr.Should().BeNull();
+        result.Results.Single(r => r.DocumentId == "doc-c").Tldr.Should().Be("tldr-c");
+    }
+
+    [Fact]
+    public async Task SearchAsync_TheCallerCancellingDuringAHungEnrichmentRead_EndsTheSearchWithCancellation()
+    {
+        // Arrange: the caller gives up well inside the per-read limit.
+        var service = new SemanticSearchService(
+            _deploymentServiceMock.Object,
+            _openAiClientMock.Object,
+            _embeddingCacheMock.Object,
+            _queryPreprocessorMock.Object,
+            _resultPostprocessorMock.Object,
+            _dataverseServiceMock.Object,
+            _loggerMock.Object,
+            TimeSpan.FromSeconds(20));
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-hang");
+        SetupDocumentReadThatNeverCompletes("doc-hang");
+        using var callerCts = new CancellationTokenSource();
+        callerCts.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        // Act
+        var act = async () => await service.SearchAsync(CreateValidRequest(), TestTenantId, callerCts.Token)
+            .WaitAsync(TestHangGuard);
+
+        // Assert: cancellation, not a row kept as if it had timed out.
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SearchAsync_TheCallerCancellingDuringTheFirstRow_StopsTheLoopWithNoFurtherReadsOrWarnings(bool readObservesCancellation)
+    {
+        // Arrange: the caller cancels while row 1 of 3 is being read. The read either observes it (throws) or finishes anyway.
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-1", "doc-2", "doc-3");
+        using var callerCts = new CancellationTokenSource();
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentAsync("doc-1", It.IsAny<CancellationToken>()))
+            .Returns((string id, CancellationToken ct) =>
+            {
+                callerCts.Cancel();
+                return readObservesCancellation
+                    ? Task.FromCanceled<DocumentEntity?>(ct)
+                    : Task.FromResult<DocumentEntity?>(new DocumentEntity { Id = id, Name = "One" });
+            });
+
+        // Act
+        var act = async () => await service.SearchAsync(CreateValidRequest(), TestTenantId, callerCts.Token)
+            .WaitAsync(TestHangGuard);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _dataverseServiceMock.Verify(x => x.GetDocumentAsync("doc-2", It.IsAny<CancellationToken>()), Times.Never);
+        _dataverseServiceMock.Verify(x => x.GetDocumentAsync("doc-3", It.IsAny<CancellationToken>()), Times.Never);
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never,
+            "the caller's cancellation is not a fault of any row");
+    }
+
+    [Fact]
+    public async Task SearchAsync_ADeletedDocumentIsStillDropped_WhileAHungReadKeepsItsRow()
+    {
+        // Arrange
+        var service = CreateServiceWithEnrichmentLimit();
+        SetupMockEmbedding();
+        SetupMockSearchClientWithDocuments("doc-a", "doc-gone", "doc-hang");
+        SetupDocumentRead("doc-a", new DocumentEntity { Id = "doc-a", Name = "A" });
+        SetupDocumentRead("doc-gone", null);
+        SetupDocumentReadThatNeverCompletes("doc-hang");
+
+        // Act
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId)
+            .WaitAsync(TestHangGuard);
+
+        // Assert: null (the document is gone) drops the row; only a timeout or fault keeps it.
+        result.Results.Select(r => r.DocumentId).Should().Equal("doc-a", "doc-hang");
+        result.Metadata.TotalResults.Should().Be(2);
+    }
+
+    #endregion
+
     #region SearchAsync - Scope=All Tests
 
     [Fact]
@@ -1410,6 +1585,45 @@ public class SemanticSearchServiceTests
                 It.IsAny<Azure.Search.Documents.SearchOptions>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(responseMock);
+
+        _deploymentServiceMock
+            .Setup(x => x.GetSearchClientAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(searchClientMock.Object);
+    }
+
+    // One index row per document id, in the order given.
+    private void SetupMockSearchClientWithDocuments(params string[] documentIds)
+    {
+        var searchClientMock = new Mock<SearchClient>();
+
+        var rows = documentIds.Select((id, i) => SearchModelFactory.SearchResult<KnowledgeDocument>(
+            new KnowledgeDocument
+            {
+                Id = $"chunk-{id}",
+                DocumentId = id,
+                TenantId = TestTenantId,
+                FileName = "TestDocument.pdf",
+                FileType = "pdf",
+                Content = "Test content for searching",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            },
+            score: 0.95 - i * 0.01,
+            highlights: null)).ToList();
+
+        var searchResults = SearchModelFactory.SearchResults<KnowledgeDocument>(
+            values: rows,
+            totalCount: rows.Count,
+            facets: null,
+            coverage: null,
+            rawResponse: null!);
+
+        searchClientMock
+            .Setup(x => x.SearchAsync<KnowledgeDocument>(
+                It.IsAny<string>(),
+                It.IsAny<Azure.Search.Documents.SearchOptions>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Response.FromValue(searchResults, null!));
 
         _deploymentServiceMock
             .Setup(x => x.GetSearchClientAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

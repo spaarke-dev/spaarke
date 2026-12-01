@@ -38,6 +38,11 @@ public sealed class SemanticSearchService : ISemanticSearchService
     private readonly IDocumentDataverseService _documentService;
     private readonly ILogger<SemanticSearchService> _logger;
 
+    // GitHub #3488: the time limit for ONE Dataverse enrichment read. The shared Dataverse client waits up to 4 minutes, and the
+    // reads run one after another, so a single hung read held the whole search (and the caller) for that long.
+    internal static readonly TimeSpan DefaultEnrichmentReadTimeout = TimeSpan.FromSeconds(5);
+    private readonly TimeSpan _enrichmentReadTimeout;
+
     // Semantic configuration name from the index definition
     private const string SemanticConfigurationName = "knowledge-semantic-config";
 
@@ -59,7 +64,26 @@ public sealed class SemanticSearchService : ISemanticSearchService
         IResultPostprocessor resultPostprocessor,
         IDocumentDataverseService documentService,
         ILogger<SemanticSearchService> logger)
+        : this(deploymentService, openAiClient, embeddingCache, queryPreprocessor, resultPostprocessor,
+            documentService, logger, DefaultEnrichmentReadTimeout)
     {
+    }
+
+    /// <summary>
+    /// Test seam: the same service with its own time limit for each Dataverse enrichment read. Not public, so
+    /// dependency injection keeps using the public constructor.
+    /// </summary>
+    internal SemanticSearchService(
+        IKnowledgeDeploymentService deploymentService,
+        IOpenAiClient openAiClient,
+        IEmbeddingCache embeddingCache,
+        IQueryPreprocessor queryPreprocessor,
+        IResultPostprocessor resultPostprocessor,
+        IDocumentDataverseService documentService,
+        ILogger<SemanticSearchService> logger,
+        TimeSpan enrichmentReadTimeout)
+    {
+        _enrichmentReadTimeout = enrichmentReadTimeout;
         _deploymentService = deploymentService;
         _openAiClient = openAiClient;
         _embeddingCache = embeddingCache;
@@ -646,6 +670,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
         foreach (var result in results)
         {
+            // The caller gave up (GitHub #3488): stop at the first row, with no read and no warning for the rows after it.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (string.IsNullOrEmpty(result.DocumentId))
             {
                 enriched.Add(result);
@@ -654,7 +681,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
 
             try
             {
-                var doc = await _documentService.GetDocumentAsync(result.DocumentId, cancellationToken);
+                var doc = await ReadDocumentWithTimeLimitAsync(result.DocumentId, cancellationToken);
                 if (doc != null)
                 {
                     enriched.Add(result with
@@ -683,6 +710,20 @@ public sealed class SemanticSearchService : ISemanticSearchService
                     _logger.LogDebug("Dropped search result for document {DocumentId}: it no longer exists in Dataverse", result.DocumentId);
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The caller gave up: the request ends. This is not a slow read, and it is not swallowed as one.
+                throw;
+            }
+            catch (EnrichmentReadTimedOutException)
+            {
+                // The row keeps its search result without the Dataverse details, as for any failed read. Any later per-row
+                // authorization still applies to it. Only the document id is logged.
+                _logger.LogWarning(
+                    "Dataverse metadata read for document {DocumentId} timed out after {TimeoutMs} ms; returning the result without it",
+                    result.DocumentId, (long)_enrichmentReadTimeout.TotalMilliseconds);
+                enriched.Add(result);
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to enrich result {DocumentId} with Dataverse metadata", result.DocumentId);
@@ -691,6 +732,36 @@ public sealed class SemanticSearchService : ISemanticSearchService
         }
 
         return enriched;
+    }
+
+    /// <summary>
+    /// One enrichment read with its own time limit. The token handed to the read is cancelled at the limit, and the wait is
+    /// bounded as well, because the Dataverse SDK call may never observe its token. The caller's own cancellation is kept
+    /// separate: it surfaces as an <see cref="OperationCanceledException"/> on the caller's token.
+    /// </summary>
+    private async Task<DocumentEntity?> ReadDocumentWithTimeLimitAsync(string documentId, CancellationToken cancellationToken)
+    {
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readCts.CancelAfter(_enrichmentReadTimeout);
+
+        try
+        {
+            return await _documentService.GetDocumentAsync(documentId, readCts.Token)
+                .WaitAsync(_enrichmentReadTimeout, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            throw new EnrichmentReadTimedOutException();
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The read observed the per-row limit before the wait did.
+            throw new EnrichmentReadTimedOutException();
+        }
+    }
+
+    private sealed class EnrichmentReadTimedOutException : Exception
+    {
     }
 
     /// <summary>
