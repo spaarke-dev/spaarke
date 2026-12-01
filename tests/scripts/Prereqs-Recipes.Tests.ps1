@@ -364,6 +364,8 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
             "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-openai?api-version=2024-10-01"
             "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-docintel?api-version=2024-10-01"
             "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-contentsafety?api-version=2024-10-01"
+            "$rgPath/Microsoft.Storage/storageAccounts/sprkacmeprodbill?api-version=2023-01-01"
+            "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-cu?api-version=2024-10-01"
         )
         # Every name reported by the check APIs: $true = available, $false = unavailable (the state of an existing stamp).
         function Set-C03Rules {
@@ -396,7 +398,7 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
             Set-C03Rules $script:Dir $false
             $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
             $r.Exit | Should Be 0
-            foreach ($label in 'spaarke-acme-prod-sbus', 'sprkacmeprodsa', 'sprk-acme-prod-openai', 'sprk-acme-prod-docintel', 'sprk-acme-prod-contentsafety') {
+            foreach ($label in 'spaarke-acme-prod-sbus', 'sprkacmeprodsa', 'sprk-acme-prod-openai', 'sprk-acme-prod-docintel', 'sprk-acme-prod-contentsafety', 'sprkacmeprodbill', 'sprk-acme-prod-cu') {
                 $r.Output | Should Match "OWNED .*$label"
             }
             $r.Output | Should Not Match 'UNAVAILABLE'
@@ -763,7 +765,15 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
     }
     It 'PRQ-S-03 lists the namespaces customer.bicep and the modules it composes deploy' {
         $bicep = Get-Content -Raw $script:CustomerBicep
-        $files = @($script:CustomerBicep) + @([regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'") | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
+        # The intake engine (intake-engine-job.bicep: Microsoft.App, plus an `existing` Microsoft.ContainerRegistry reference) is gated on
+        # `deployIntakeEngine`, default false, and no provisioning code sends that parameter, so no provisioned stamp deploys it yet
+        # (controlplane-acr.bicep is not composed by customer.bicep at all: the platform ACR lives in the platform subscription).
+        # The source scan below is the control: the moment L2 starts sending deployIntakeEngine, this exclusion is stale and the test fails -
+        # then add Microsoft.App (and Microsoft.ContainerRegistry for a stamp-local registry) to PRQ-S-03 and H1's list.
+        $coreSrc = Join-Path $repoRoot 'src/server/services/Sprk.Provisioning.ControlPlane.Core'
+        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine').Count | Should Be 0
+        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \(deployIntakeEngine\)' }
+        $files = @($script:CustomerBicep) + @($composed | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
         $files.Count | Should BeGreaterThan 10
         $deployed = $files | ForEach-Object { [regex]::Matches((Get-Content -Raw $_), "'(Microsoft\.[A-Za-z]+)/") | ForEach-Object { $_.Groups[1].Value } } |
             Where-Object { $_ -notin 'Microsoft.Authorization', 'Microsoft.Resources' } | Sort-Object -Unique
@@ -779,7 +789,10 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
         (($h1 | Where-Object { $_ -ne 'Microsoft.ManagedServices' } | Sort-Object -Unique) -join ',') | Should Be ($recipe -join ',')
     }
 
-    $dep = [regex]::Matches((Get-Content -Raw $script:Catalog), 'new PinnedDeployment\("(?<n>[^"]+)",\s*"(?<m>[^"]+)",\s*"(?<v>[^"]+)",\s*"(?<s>[^"]+)",\s*(?<c>\d+),\s*"(?<q>[^"]+)"')
+    # Only the OpenAI `Deployments = new[] { ... };` block: ContentUnderstandingDeployments (GlobalStandard, region westus) has its own
+    # quota and region, and PRQ-C-01 / PRQ-C-02 check the OpenAI region (westus3) only.
+    $openAiBlock = [regex]::Match((Get-Content -Raw $script:Catalog), '(?s)\bDeployments\s*=\s*new\[\]\s*\{(?<b>.*?)\n\s*\};').Groups['b'].Value
+    $dep = [regex]::Matches($openAiBlock, 'new PinnedDeployment\("(?<n>[^"]+)",\s*"(?<m>[^"]+)",\s*"(?<v>[^"]+)",\s*"(?<s>[^"]+)",\s*(?<c>\d+),\s*"(?<q>[^"]+)"')
     It 'parses the PinnedModelCatalog deployments' { $dep.Count | Should BeGreaterThan 0 }
     It 'PRQ-C-01 requests exactly the quota name:TPM pairs PinnedModelCatalog.RequestedTpmByQuotaName computes' {
         $sum = @{}
