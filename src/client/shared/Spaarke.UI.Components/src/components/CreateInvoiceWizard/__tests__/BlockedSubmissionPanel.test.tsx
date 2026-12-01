@@ -197,7 +197,8 @@ describe('BlockedSubmissionPanel — Override', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: /cancel/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(t.decide).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /^override$/i }));
+    // Find, not get: Tabster gives the page back (clears its aria-hidden) on its next pass after the modal closes (#1906).
+    fireEvent.click(await screen.findByRole('button', { name: /^override$/i }));
     expect(reasonBox()).toHaveValue('');
   });
 
