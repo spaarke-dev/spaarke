@@ -32,6 +32,7 @@ import {
   History20Regular,
   Link20Regular,
   Open20Regular,
+  PersonAdd20Regular,
   ReceiptAdd20Regular,
   Send20Regular,
   TaskListAdd20Regular,
@@ -63,6 +64,8 @@ export const RECORD_ACTION_ICONS = Object.freeze({
   disallow: DismissCircle20Regular,
   add: Add20Regular,
   clearSelection: Dismiss20Regular,
+  // spaarke-SPA-external-access-platform-r4 D-53 (#3469): a project record's "Invite user" (Contacts section header).
+  invite: PersonAdd20Regular,
 } as const);
 
 /** An action id that has an icon in {@link RECORD_ACTION_ICONS}. */

@@ -120,12 +120,56 @@ export function withoutRecordParam(search: string): string {
   return rest ? `?${rest}` : '';
 }
 
+/**
+ * The query string that opens a record on the workspace: `search` with every `record` parameter replaced by exactly one
+ * `record={token}:{id}` (every other parameter, e.g. `customer`, kept as written). Null for an entity with no token or an
+ * id that is not a GUID, so a caller never builds a link that {@link parseRecordLink} would ignore. R4 D-53 (#3469):
+ * the retired `/project/{id}` page redirects here, and so do the pages that used to link to it.
+ */
+export function recordSearchFor(search: string, entityName: string, recordId: string): string | null {
+  const token = Object.keys(RECORD_LINK_TOKENS).find(key => RECORD_LINK_TOKENS[key] === entityName);
+  if (!token || !isGuid(recordId)) return null;
+  const rest = withoutRecordParam(search);
+  return `${rest ? `${rest}&` : '?'}${RECORD_PARAM}=${token}:${recordId.toLowerCase()}`;
+}
+
+/** The workspace path that opens a record (`/?record={token}:{id}`), or null as {@link recordSearchFor}. */
+export function recordPathFor(entityName: string, recordId: string): string | null {
+  const search = recordSearchFor('', entityName, recordId);
+  return search === null ? null : `/${search}`;
+}
+
 /** The query string of a root-relative path (`/?customer=a&record=b` -> `?customer=a&record=b`), or ''. */
 export function searchOfPath(path: string): string {
   const hash = path.indexOf('#');
   const noHash = hash >= 0 ? path.slice(0, hash) : path;
   const q = noHash.indexOf('?');
   return q >= 0 ? noHash.slice(q) : '';
+}
+
+/** The pathname of a root-relative path (`/project/x?a=b#c` -> `/project/x`). */
+function pathnameOfPath(path: string): string {
+  const end = path.search(/[?#]/);
+  return end >= 0 ? path.slice(0, end) : path;
+}
+
+/**
+ * True for a pathname of the retired `/project/{segment}` route (any single segment, a trailing slash allowed). The route
+ * redirects to the record view (`ProjectLinkRedirect`), which owns the whole URL: the deep link does not act on it.
+ */
+export function isProjectRoutePath(pathname: string): boolean {
+  return /^\/project\/[^/]+\/?$/.test(pathname);
+}
+
+/**
+ * True for a root-relative path that is an old `/project/{GUID}` link, with or without a query (R4 D-53): the one route
+ * besides a `?record=` link that the Teams host restores, because navigating to it reaches `ProjectLinkRedirect`.
+ * A segment that is not a GUID is not a project link.
+ */
+export function isProjectLinkPath(path: string): boolean {
+  const pathname = pathnameOfPath(path);
+  if (!isProjectRoutePath(pathname)) return false;
+  return isGuid(pathname.split('/')[2]);
 }
 
 /** The record a feed item opens, or null when its `recordType` is not one of the five or its id is not a GUID. */

@@ -352,7 +352,8 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   // Who the caller is (delete-own, the requester check) and their project levels (Upload): read once per opening, as R3
   // did. Identity does not change from record to record, so paging does not read it again; `caller` is memoised so the
   // sections that take it see a new object only when the identity changes.
-  const callerContext = useCallerContext(open);
+  // A failed read is read again on Try again / Refresh (`attempt`), so Upload, Add event and Invite user can come back.
+  const callerContext = useCallerContext(open, attempt);
   const caller = React.useMemo(() => callerIdentityOf(callerContext), [callerContext]);
 
   const busyCallbackFor = React.useCallback(

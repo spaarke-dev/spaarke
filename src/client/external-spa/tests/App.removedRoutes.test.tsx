@@ -21,7 +21,6 @@ vi.mock('../src/components/AuthGuard', () => ({
 vi.mock('../src/pages/WorkspaceHomePage', () => ({
   WorkspaceHomePage: () => React.createElement('p', null, 'HOME-STUB'),
 }));
-vi.mock('../src/pages/ProjectPage', () => ({ ProjectPage: () => React.createElement('p', null, 'PROJECT-STUB') }));
 vi.mock('../src/pages/DocumentUploadPage', () => ({
   DocumentUploadPage: () => React.createElement('p', null, 'UPLOAD-STUB'),
 }));
@@ -62,7 +61,7 @@ describe('removed routes render the in-app not-found page', () => {
     await visit(url);
     expect(await screen.findByText('Page not found')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Back to my workspace/ })).toBeTruthy();
-    for (const stub of ['HOME-STUB', 'PROJECT-STUB', 'UPLOAD-STUB', 'SETTINGS-STUB']) {
+    for (const stub of ['HOME-STUB', 'UPLOAD-STUB', 'SETTINGS-STUB']) {
       expect(screen.queryByText(stub), stub).toBeNull();
     }
     // No page, so no BFF call at all: nothing out of plane, nothing in plane. (The Teams SDK fetches its own
@@ -86,6 +85,7 @@ describe('nothing points at the removed pages', () => {
   it('the page and component files are gone', () => {
     for (const rel of [
       'pages/PlaybookLibraryPage.tsx',
+      'pages/ProjectPage.tsx', // D-53 (#3469): retired; /project/{id} redirects to the record view (App.projectRedirect.test.tsx)
       'components/SemanticSearch.tsx',
       'components/AiToolbar.tsx',
       'hooks/usePlaybookExecution.ts',

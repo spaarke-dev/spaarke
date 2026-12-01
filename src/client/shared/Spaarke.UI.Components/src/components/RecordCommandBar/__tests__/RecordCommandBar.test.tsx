@@ -480,7 +480,7 @@ describe('RecordCommandBar', () => {
   });
 
   describe('RECORD_ACTION_ICONS (FR-05)', () => {
-    it('iconMap_HoldsExactlyTheFr05EntriesPlusTheDef074Five', () => {
+    it('iconMap_HoldsExactlyTheFr05EntriesPlusTheDef074FiveAndInvite', () => {
       const Icons = require('@fluentui/react-icons');
       expect(RECORD_ACTION_ICONS).toEqual({
         refresh: Icons.ArrowClockwise20Regular,
@@ -504,6 +504,8 @@ describe('RecordCommandBar', () => {
         disallow: Icons.DismissCircle20Regular,
         add: Icons.Add20Regular,
         clearSelection: Icons.Dismiss20Regular,
+        // SPA-r4 D-53 (#3469): a project record's Invite user
+        invite: Icons.PersonAdd20Regular,
       });
       Object.values(RECORD_ACTION_ICONS).forEach(icon => expect(icon).toBeDefined());
       expect(Object.isFrozen(RECORD_ACTION_ICONS)).toBe(true);

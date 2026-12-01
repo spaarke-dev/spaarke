@@ -479,7 +479,12 @@ public class DailyBriefingCollector : ICodedWorkflow
     {
         new(EntityMatter, "sprk_matters", "sprk_matterid", "sprk_mattername", "sprk_matterdescription",
             DueDateColumn: null, KindLabel: "Matter", IncludeStateFilter: true),
-        new(EntityProject, "sprk_projects", "sprk_projectid", "sprk_projectname", "sprk_description",
+        // The project's description column is "sprk_projectdescription"; sprk_project has no "sprk_description".
+        // Selecting the missing column made Dataverse reject every flagged-projects read, so the briefing always
+        // reported projects as failed ("Monitored records could not be loaded") and never showed a flagged project.
+        // Every queried column is checked against the solution source by
+        // DailyBriefingCollectorTests.EveryColumnTheCollectorQueries_ExistsOnItsTableInTheSolutionSource.
+        new(EntityProject, "sprk_projects", "sprk_projectid", "sprk_projectname", "sprk_projectdescription",
             DueDateColumn: null, KindLabel: "Project", IncludeStateFilter: true),
         // Invoice has sprk_invoicedate (invoice date, NOT payment due date) — don't map to
         // DueDate. Include all flagged invoices regardless of date. Operator can refine later.
