@@ -70,6 +70,8 @@ public static class JobProcessingModule
         // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
         // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
+        // Task 024: the run-status read of a request (the internal and external status routes, and the MCP status tool, task 044).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStatusService>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

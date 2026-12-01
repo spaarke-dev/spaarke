@@ -135,6 +135,13 @@ public class IntakeRunStore
 
     private static readonly string[] AdminDetailColumns = [.. AdminListColumns, RunModifiedOn, RunEngineExecution, RunState, RowVersionColumn];
 
+    // The status read (task 024) has its own narrow list: never the admin-attention columns (sprk_errorcode, sprk_errormessage) or the
+    // re-drive columns, so a requester-facing answer cannot carry them even by mistake.
+    private static readonly string[] StatusColumns =
+    [
+        RunRequest, RunJobType, RunStatus, RunCurrentStage, RunState, RunCreatedOn, RunStarted, RunCompleted,
+    ];
+
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly SignalEvaluationTrigger _signals;
@@ -340,6 +347,23 @@ public class IntakeRunStore
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Changed);
             }
         }
+    }
+
+    /// <summary>
+    /// Every intake run of one request, oldest first (task 024, FR-16), with its stored state. Only rows of job type Intake run linked to the
+    /// request are read (an Office row never appears, FR-06b), and only the status columns: never the admin-attention text or the re-drive
+    /// columns. A read fault propagates.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<IntakeRunAdminView>> ListRequestRunsAsync(Guid requestId, CancellationToken ct)
+    {
+        var query = new QueryExpression(RunEntity) { ColumnSet = new ColumnSet(StatusColumns) };
+        query.Criteria.AddCondition(RunRequest, ConditionOperator.Equal, requestId);
+        query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
+        query.Orders.Add(new OrderExpression(RunPrimaryId, OrderType.Ascending));
+
+        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return result.Entities.Select(row => ToAdminView(row, withState: true)).ToList();
     }
 
     private static IntakeRunAdminView ToAdminView(Entity row, bool withState)

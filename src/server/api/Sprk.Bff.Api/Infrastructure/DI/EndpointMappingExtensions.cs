@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Api.Insights;
+using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
 using Sprk.Bff.Api.Api.Platform;
@@ -265,6 +266,9 @@ public static class EndpointMappingExtensions
         app.MapInquiryEndpoints();
         // spaarke-intake-pipeline-r1 task 025: MapIntakeApprovalEndpoints() REMOVED; the intake claim is POST /api/v1/signals/{signalId}/claim
         // (MapSignalClaimEndpoints above). Absence: tests/integration/regression/RouteAuthorization/IntakeClaimRouteRetirementTests.cs.
+        // spaarke-intake-pipeline-r1 task 024 (FR-16): the internal run status of a request (Read on the request, as the caller).
+        // Unconditional: IntakeRunStatusService is registered unconditionally (JobProcessingModule).
+        app.MapIntakeRunStatusEndpoints();
         app.MapScorecardCalculatorEndpoints();
 
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled") &&

@@ -468,7 +468,13 @@ internal sealed class InMemoryDataverse
             return false;
         }
 
-        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute];
+        // Task 024: a lookup condition compares the referenced id, as Dataverse does (the runs of one request).
+        var actual = row[attribute] switch
+        {
+            OptionSetValue option => option.Value,
+            EntityReference reference => reference.Id,
+            var value => value,
+        };
         return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
     }
 

@@ -1,0 +1,231 @@
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models;
+
+namespace Sprk.Bff.Api.Services.Intake;
+
+// =====================================================================================================================
+// spaarke-intake-pipeline-r1 task 024 (spec FR-16, FR-06b, NFR-02): the run-status read of one service request, for the Console, the
+// Front Door and the MCP status tool (task 044).
+//
+// COMPONENT JUSTIFICATION (CLAUDE.md section 11).
+//   Existing: IntakeRunStore reads runs (the admin list and detail, task 023) and the request; OfficeJobStatusService reads Office jobs only
+//     and must never return an intake run (FR-06b); IntakeRunsAdminEndpoints shows a run to a SystemAdmin, with admin-attention text.
+//   Extension: the store gains one typed read (the runs of a request, status columns only); this class only shapes it into a closed DTO with
+//     no admin-attention text, and holds the internal caller's record check once, so the internal route and the MCP tool share it.
+//   Cost of doing nothing: a requester and the team cannot see where their intake request is (FR-16); the admin routes would be the only
+//     view, and they carry admin-attention text no requester may see.
+// =====================================================================================================================
+
+/// <summary>The run status of one intake request (task 024): the request stage and every intake run, oldest first.</summary>
+/// <param name="RequestId">The request.</param>
+/// <param name="RequestStage">The <see cref="IntakeRequestStages"/> name (<c>Submitted</c> … <c>Closed</c>), or <c>Unknown</c>.</param>
+/// <param name="Runs">The request's intake runs (job type Intake run only), oldest first.</param>
+public sealed record IntakeRequestRunStatusDto(Guid RequestId, string RequestStage, IReadOnlyList<IntakeRunStatusDto> Runs);
+
+/// <summary>One intake run: ids, status and stage names and times only. Never document text, AI output, admin-attention text or a reject reason.</summary>
+/// <param name="Status">The run status (<see cref="ProcessingJobStatus"/> name), or <c>Unknown</c>.</param>
+/// <param name="CurrentStage">The <see cref="IntakeRunStage"/> the run shows, or null before the first stage.</param>
+/// <param name="Stages">The ten stages in order, each with its <see cref="IntakeStageStatuses"/> value.</param>
+/// <param name="OutputDocumentIds">The output documents, only once the run is approved or returned; empty before (FR-11, ADR-015).</param>
+public sealed record IntakeRunStatusDto(
+    Guid RunId,
+    string Status,
+    string? CurrentStage,
+    IReadOnlyList<IntakeRunStageStatusDto> Stages,
+    DateTimeOffset? CreatedOn,
+    DateTimeOffset? CompletedOn,
+    IReadOnlyList<Guid> OutputDocumentIds);
+
+/// <summary>One stage of a run: its name, its status and, when known, when it reached that status.</summary>
+public sealed record IntakeRunStageStatusDto(string Name, string Status, DateTimeOffset? At);
+
+/// <summary>The closed set of stage statuses of <see cref="IntakeRunStageStatusDto.Status"/>.</summary>
+public static class IntakeStageStatuses
+{
+    public const string Completed = "Completed";
+    public const string InProgress = "InProgress";
+    public const string AwaitingApproval = "AwaitingApproval";
+    public const string Rejected = "Rejected";
+    public const string Held = "Held";
+    public const string Failed = "Failed";
+    public const string Cancelled = "Cancelled";
+    public const string Pending = "Pending";
+
+    /// <summary>The run ended (completed, failed or cancelled) before it reached this stage.</summary>
+    public const string Skipped = "Skipped";
+
+    /// <summary>The run's stored state could not be read.</summary>
+    public const string Unknown = "Unknown";
+}
+
+/// <summary>
+/// The run status of an intake request (task 024, FR-16): the request's stage and its intake runs with their stages and statuses, as one
+/// closed DTO. The caller is authorized BEFORE <see cref="GetAsync"/> is called: an internal caller by <see cref="CanCallerReadAsync"/>
+/// (Read on the request, as the caller), an external caller by the servicerequests requester scope on the external route.
+/// </summary>
+/// <remarks>
+/// <para><b>Fail closed.</b> <see cref="CanCallerReadAsync"/> answers false for no Read, an empty id, no token and any fault; it never throws
+/// (except for the caller's own cancellation). <see cref="GetAsync"/> answers null for a request that is gone or is not an intake request (no
+/// <c>sprk_intakestage</c>), and lets a read fault propagate, so the route answers 503 after authorization, never a partial answer.</para>
+/// <para><b>Runs (ADR-017).</b> Read through <see cref="IntakeRunStore.ListRequestRunsAsync"/>: job type Intake run linked to the request only,
+/// so an Office job never appears, and the admin-attention columns are never selected.</para>
+/// <para><b>Outputs (FR-11, ADR-015).</b> Output document ids are given only for a run that is approved (approved by a person, or its approval
+/// stage completed because the harness needs none) or returned, and never for a rejected run; the set is the one the approval covers
+/// (<see cref="IntakeApprovalService"/>): the documents by role and the output document. No document text or AI output is read.</para>
+/// </remarks>
+public class IntakeRunStatusService
+{
+    /// <summary>404: the request is unknown, gone, not an intake request, or the caller may not read it. One answer for all.</summary>
+    public const string RequestNotFoundCode = "INTAKE_REQUEST_NOT_FOUND";
+
+    /// <summary>503: the caller is authorized but the status could not be read.</summary>
+    public const string StatusUnavailableCode = "INTAKE_STATUS_UNAVAILABLE";
+
+    private readonly IntakeRunStore _store;
+    private readonly CallerRecordAccessProbe _probe;
+    private readonly ILogger<IntakeRunStatusService> _logger;
+
+    public IntakeRunStatusService(IntakeRunStore store, CallerRecordAccessProbe probe, ILogger<IntakeRunStatusService> logger)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _probe = probe ?? throw new ArgumentNullException(nameof(probe));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Whether an internal caller may read the request's run status: Read on the <c>sprk_servicerequest</c>, asked as the caller through the
+    /// equalised gate question (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>). No token, an empty id, no
+    /// Read and any fault are all false (ADR-034 fail closed).
+    /// </summary>
+    /// <param name="bearerToken">The caller's own bearer token (the route's <c>Authorization</c> header, or the MCP caller's).</param>
+    public virtual async Task<bool> CanCallerReadAsync(string? bearerToken, Guid requestId, CancellationToken ct)
+    {
+        if (requestId == Guid.Empty || string.IsNullOrWhiteSpace(bearerToken))
+        {
+            return false;
+        }
+
+        try
+        {
+            var rights = await _probe.GetCallerRightsForAuthorizationGateAsync(bearerToken, IntakeApprovalService.RequestEntitySet, requestId, ct)
+                .ConfigureAwait(false);
+            return rights.HasFlag(AccessRights.Read);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake run status: the record check of request {RequestId} faulted ({ExceptionType}); denying", requestId, ex.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The request's run status, or null when the request is gone or is not an intake request. Call only after the caller was authorized.
+    /// A read fault propagates (the route's 503).
+    /// </summary>
+    public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, CancellationToken ct)
+    {
+        var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+        if (request?.IntakeStage is not { } stage)
+        {
+            return null;
+        }
+
+        var runs = await _store.ListRequestRunsAsync(requestId, ct).ConfigureAwait(false);
+        return new IntakeRequestRunStatusDto(requestId, RequestStageName(stage), runs.Select(ToRun).ToList());
+    }
+
+    internal static string RequestStageName(int stage) => stage switch
+    {
+        IntakeRequestStages.Submitted => "Submitted",
+        IntakeRequestStages.InReview => "InReview",
+        IntakeRequestStages.NeedsTriage => "NeedsTriage",
+        IntakeRequestStages.AwaitingApproval => "AwaitingApproval",
+        IntakeRequestStages.Returned => "Returned",
+        IntakeRequestStages.Closed => "Closed",
+        _ => IntakeStageStatuses.Unknown,
+    };
+
+    internal static IntakeRunStatusDto ToRun(IntakeRunAdminView run)
+    {
+        var state = run.StateUnreadable ? null : run.State ?? new IntakeRunState();
+        return new IntakeRunStatusDto(
+            run.RunId,
+            run.Status is { } value && Enum.IsDefined(typeof(ProcessingJobStatus), value) ? ((ProcessingJobStatus)value).ToString() : IntakeStageStatuses.Unknown,
+            run.CurrentStage,
+            Enum.GetValues<IntakeRunStage>().Select(stage => StageOf(run, state, stage)).ToList(),
+            run.CreatedOn,
+            run.CompletedOn,
+            state is not null && OutputsReleased(state) ? OutputDocumentIds(state) : []);
+    }
+
+    /// <summary>Approved (by a person, or the approval stage completed because the harness needs none) or returned, and never rejected.</summary>
+    internal static bool OutputsReleased(IntakeRunState state) =>
+        state.RejectedOn is null
+        && (state.ApprovedOn is not null || state.IsCompleted(IntakeRunStage.Approve) || state.IsCompleted(IntakeRunStage.Return));
+
+    /// <summary>The documents the approval covers (<see cref="IntakeApprovalService"/>): by role, and the output document; distinct, no empty id.</summary>
+    private static IReadOnlyList<Guid> OutputDocumentIds(IntakeRunState state)
+    {
+        if (state.Outputs is not { } outputs)
+        {
+            return [];
+        }
+
+        return outputs.DocumentIdsByRole.Values
+            .Concat(outputs.OutputDocumentId is { } single ? [single] : [])
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+    }
+
+    private static IntakeRunStageStatusDto StageOf(IntakeRunAdminView run, IntakeRunState? state, IntakeRunStage stage)
+    {
+        var name = stage.ToString();
+        if (state is null)
+        {
+            return new IntakeRunStageStatusDto(name, IntakeStageStatuses.Unknown, null);
+        }
+
+        if (stage == IntakeRunStage.Approve && state.RejectedOn is { } rejectedOn)
+        {
+            return new IntakeRunStageStatusDto(name, IntakeStageStatuses.Rejected, rejectedOn);
+        }
+
+        if (state.IsCompleted(stage) || (stage == IntakeRunStage.Approve && state.ApprovedOn is not null))
+        {
+            return new IntakeRunStageStatusDto(name, IntakeStageStatuses.Completed, CompletedAt(run, state, stage));
+        }
+
+        // A finished run is never shown as held or waiting: its stage ended Failed or Cancelled, and the stages it never reached are Skipped.
+        var current = string.Equals(run.CurrentStage, name, StringComparison.Ordinal);
+        var status = run.Status;
+        if (IntakeRunStore.IsTerminalStatus(status))
+        {
+            return current && status == (int)ProcessingJobStatus.Failed ? new IntakeRunStageStatusDto(name, IntakeStageStatuses.Failed, run.CompletedOn)
+                : current && status == (int)ProcessingJobStatus.Cancelled ? new IntakeRunStageStatusDto(name, IntakeStageStatuses.Cancelled, run.CompletedOn)
+                : new IntakeRunStageStatusDto(name, IntakeStageStatuses.Skipped, null);
+        }
+
+        if (state.Held is { } held && string.Equals(held.Stage, name, StringComparison.Ordinal))
+        {
+            return new IntakeRunStageStatusDto(name, IntakeStageStatuses.Held, held.At);
+        }
+
+        if (current && stage == IntakeRunStage.Approve && state.Markers.ContainsKey("approve"))
+        {
+            return new IntakeRunStageStatusDto(name, IntakeStageStatuses.AwaitingApproval, null);
+        }
+
+        return new IntakeRunStageStatusDto(name, current && status == (int)ProcessingJobStatus.InProgress ? IntakeStageStatuses.InProgress : IntakeStageStatuses.Pending, null);
+    }
+
+    /// <summary>When a completed stage completed, where the run records it: Receive (started), Approve (approved), the last stage (completed).</summary>
+    private static DateTimeOffset? CompletedAt(IntakeRunAdminView run, IntakeRunState state, IntakeRunStage stage) => stage switch
+    {
+        IntakeRunStage.Receive => run.StartedOn,
+        IntakeRunStage.Approve => state.ApprovedOn,
+        _ when run.Status == (int)ProcessingJobStatus.Completed && string.Equals(run.CurrentStage, stage.ToString(), StringComparison.Ordinal) => run.CompletedOn,
+        _ => null,
+    };
+}

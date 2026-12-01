@@ -113,6 +113,9 @@ public sealed class AuthenticationSchemeCensusTests
         "GET /api/v1/external/servicerequests/{id:guid}/documents",
         "GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/content",
         "GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/versions",
+        // spaarke-intake-pipeline-r1 task 024 (FR-16): the requester's run status, behind CallerPrincipalAuthorizationFilter and
+        // ExternalIntakeRunStatusAuthorizationFilter (sprk_requestedby = the caller's contact, app-only); a WorkforceHome contact is a contact.
+        "GET /api/v1/external/servicerequests/{id:guid}/runs",
         "GET /api/v1/external/workassignments/{id:guid}/assignable-people",   // R4 task 014b
         "GET /api/v1/external/workassignments/{id:guid}/documents",
         "GET /api/v1/external/workassignments/{id:guid}/documents/{documentId:guid}/content",

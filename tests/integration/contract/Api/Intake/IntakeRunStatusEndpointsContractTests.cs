@@ -1,0 +1,305 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed;
+
+namespace Sprk.Bff.Api.Tests.Api.Intake;
+
+/// <summary>
+/// The wire contract of <c>GET /api/intake/requests/{requestId}/runs</c> (spaarke-intake-pipeline-r1 task 024, FR-16): the closed DTO, the
+/// output ids only once a run is approved or returned, the one 404 <c>INTAKE_REQUEST_NOT_FOUND</c> whose body differs only by its correlation
+/// id, 401 without a token, and 503 <c>INTAKE_STATUS_UNAVAILABLE</c> for a read fault after authorization. A minimal in-process host maps ONLY
+/// <see cref="IntakeRunStatusEndpoints.MapIntakeRunStatusEndpoints"/> with a bearer-presence auth handler and a no-op <c>dataverse-query</c>
+/// limiter; behind it are the REAL <see cref="IntakeRunStatusService"/> and <see cref="IntakeRunStore"/> over <see cref="IntakeApprovalTestBed"/>,
+/// whose runs are brought to each state by the REAL orchestrator. The only double is the caller's rights on the request (the probe's question).
+/// </summary>
+/// <remarks>Maintain-class (ADR-038, contract).</remarks>
+public sealed class IntakeRunStatusEndpointsContractTests
+{
+    private const string SecretAttention = "ADMIN-ATTENTION-names-the-staging-blob-and-the-counterparty";
+
+    private static string RunsPath(Guid id) => $"/api/intake/requests/{id}/runs";
+
+    private static async Task<(HttpStatusCode Status, JsonObject? Body, string Text)> GetAsync(IntakeApprovalTestBed bed, Caller? caller, Guid? id = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        builder.Logging.ClearProviders();
+        builder.Services
+            .AddAuthentication(o =>
+            {
+                o.DefaultAuthenticateScheme = IntakeStatusFakeAuthHandler.SchemeName;
+                o.DefaultChallengeScheme = IntakeStatusFakeAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, IntakeStatusFakeAuthHandler>(IntakeStatusFakeAuthHandler.SchemeName, _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddRateLimiter(opt =>
+            opt.AddPolicy("dataverse-query", _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("dataverse-query-test")));
+        builder.Services.AddSingleton(new IntakeRunStatusService(bed.Run.Store, bed.Probe.Object, bed.Run.Logs.CreateLogger<IntakeRunStatusService>()));
+        builder.WebHost.UseTestServer();
+
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseRateLimiter();
+        app.MapIntakeRunStatusEndpoints();
+        await app.StartAsync();
+
+        var client = app.GetTestClient();
+        if (caller is not null)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", caller.Token);
+        }
+
+        var response = await client.GetAsync(RunsPath(id ?? IntakeRunTestBed.RequestId));
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, string.IsNullOrEmpty(text) ? null : JsonNode.Parse(text)!.AsObject(), text);
+    }
+
+    private static string WithoutCorrelation(JsonObject body)
+    {
+        var copy = body.DeepClone().AsObject();
+        copy.Remove("correlationId");
+        copy.Remove("traceId");
+        return copy.ToJsonString();
+    }
+
+    private static JsonObject OnlyRun(JsonObject body) => body["runs"]!.AsArray().Should().ContainSingle().Subject!.AsObject();
+
+    private static string StageStatus(JsonObject run, IntakeRunStage stage) =>
+        run["stages"]!.AsArray().Single(s => s!["name"]!.GetValue<string>() == stage.ToString())!["status"]!.GetValue<string>();
+
+    private static Guid[] OutputIds(JsonObject run) => run["outputDocumentIds"]!.AsArray().Select(n => n!.GetValue<Guid>()).ToArray();
+
+    [Fact]
+    public async Task GetRuns_WithRead_AwaitingApproval_Is200_WithTheStagesAndNoOutputIds()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Rights[Alice.Token] = AccessRights.Read; // Read alone is enough: a status read needs no Write
+
+        var (status, body, _) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["requestId"]!.GetValue<Guid>().Should().Be(IntakeRunTestBed.RequestId);
+        body["requestStage"]!.GetValue<string>().Should().Be("AwaitingApproval");
+        var run = OnlyRun(body);
+        run["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+        run["status"]!.GetValue<string>().Should().Be(nameof(ProcessingJobStatus.InProgress));
+        run["currentStage"]!.GetValue<string>().Should().Be(nameof(IntakeRunStage.Approve));
+        run["createdOn"].Should().NotBeNull();
+        run["stages"]!.AsArray().Select(s => s!["name"]!.GetValue<string>()).Should().Equal(Enum.GetNames<IntakeRunStage>());
+        foreach (var done in new[] { IntakeRunStage.Receive, IntakeRunStage.Store, IntakeRunStage.Classify, IntakeRunStage.Route, IntakeRunStage.Analyse, IntakeRunStage.Build, IntakeRunStage.Persist })
+        {
+            StageStatus(run, done).Should().Be(IntakeStageStatuses.Completed, done.ToString());
+        }
+
+        StageStatus(run, IntakeRunStage.Approve).Should().Be(IntakeStageStatuses.AwaitingApproval);
+        StageStatus(run, IntakeRunStage.Return).Should().Be(IntakeStageStatuses.Pending);
+        OutputIds(run).Should().BeEmpty("output document ids are withheld until the run is approved (FR-11)");
+    }
+
+    [Fact]
+    public async Task GetRuns_TheBody_IsTheClosedDto_AndCarriesNoTextOrAdminAttention()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var row = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        row[IntakeRunStore.RunErrorCode] = "INTAKE_ENGINE_TIMEOUT";
+        row[IntakeRunStore.RunErrorMessage] = SecretAttention;
+        bed.Run.Dataverse.Seed(row);
+        bed.Run.Dataverse.Mock.Invocations.Clear(); // only the status read's own queries below
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!.Select(p => p.Key).Should().BeEquivalentTo("requestId", "requestStage", "runs");
+        OnlyRun(body!).Select(p => p.Key).Should().BeEquivalentTo(
+            "runId", "status", "currentStage", "stages", "createdOn", "completedOn", "outputDocumentIds");
+        OnlyRun(body!)["stages"]!.AsArray().SelectMany(s => s!.AsObject().Select(p => p.Key)).Distinct().Should().BeEquivalentTo("name", "status", "at");
+        text.Should().NotContain(SecretAttention).And.NotContain("INTAKE_ENGINE_TIMEOUT")
+            .And.NotContain(IntakeRunTestBed.SecretDocumentText).And.NotContain(IntakeRunTestBed.SecretReasoning);
+
+        // The admin-attention columns are never even asked for (the in-memory store returns every column, so the query is the evidence).
+        var query = bed.Run.Dataverse.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0]).Should().ContainSingle().Subject;
+        query.ColumnSet.Columns.Should().NotContain([IntakeRunStore.RunErrorCode, IntakeRunStore.RunErrorMessage]);
+    }
+
+    [Fact]
+    public async Task GetRuns_OnceApproved_AndOnceReturned_GivesTheOutputIds()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+
+        bed.Run.Approve(bed.RunId); // approved, its continuation not run yet
+        var (_, approvedBody, _) = await GetAsync(bed, Alice);
+        var approved = OnlyRun(approvedBody!);
+        StageStatus(approved, IntakeRunStage.Approve).Should().Be(IntakeStageStatuses.Completed);
+        OutputIds(approved).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+
+        await bed.Run.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(bed.RunId), CancellationToken.None); // Return, Record, Completed
+        var (_, returnedBody, _) = await GetAsync(bed, Alice);
+        returnedBody!["requestStage"]!.GetValue<string>().Should().Be("Returned");
+        var returned = OnlyRun(returnedBody);
+        returned["status"]!.GetValue<string>().Should().Be(nameof(ProcessingJobStatus.Completed));
+        returned["completedOn"].Should().NotBeNull();
+        StageStatus(returned, IntakeRunStage.Return).Should().Be(IntakeStageStatuses.Completed);
+        OutputIds(returned).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+    }
+
+    // Beyond the stated contract (one line): a REJECTED run is neither approved nor returned, so its outputs must stay withheld (FR-11).
+    [Fact]
+    public async Task GetRuns_ARejectedRun_GivesNoOutputIds()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var row = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.RejectedOn = bed.Run.Time.GetUtcNow();
+        row[IntakeRunStore.RunState] = state.Serialize();
+        row[IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Cancelled);
+        bed.Run.Dataverse.Seed(row);
+
+        var (_, body, _) = await GetAsync(bed, Alice);
+
+        var run = OnlyRun(body!);
+        StageStatus(run, IntakeRunStage.Approve).Should().Be(IntakeStageStatuses.Rejected);
+        StageStatus(run, IntakeRunStage.Return).Should().Be(IntakeStageStatuses.Skipped);
+        OutputIds(run).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetRuns_AHeldRun_ShowsItsStageHeld_WithoutTheHoldCode()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var row = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var heldAt = bed.Run.Time.GetUtcNow();
+        state.Held = new IntakeRunHold(nameof(IntakeRunStage.Approve), "INTAKE_SECRET_HOLD_CODE", heldAt);
+        row[IntakeRunStore.RunState] = state.Serialize();
+        bed.Run.Dataverse.Seed(row);
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        var approve = OnlyRun(body!)["stages"]!.AsArray().Single(s => s!["name"]!.GetValue<string>() == nameof(IntakeRunStage.Approve))!;
+        approve["status"]!.GetValue<string>().Should().Be(IntakeStageStatuses.Held);
+        approve["at"]!.GetValue<DateTimeOffset>().Should().Be(heldAt);
+        text.Should().NotContain("INTAKE_SECRET_HOLD_CODE", "the hold code is admin-attention, not requester status");
+    }
+
+    [Fact]
+    public async Task GetRuns_AnOfficeJobOnTheSameRequest_NeverAppears()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var officeJob = Guid.Parse("02400000-0000-4000-8000-0000000000b1");
+        bed.Run.Dataverse.Seed(new Entity(IntakeRunStore.RunEntity, officeJob)
+        {
+            [IntakeRunStore.RunRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+            [IntakeRunStore.RunJobType] = new OptionSetValue((int)ProcessingJobType.DocumentSave),
+            [IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Completed),
+            [IntakeRunStore.RunCreatedOn] = DateTime.UtcNow,
+        });
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        OnlyRun(body!)["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+        text.Should().NotContain(officeJob.ToString());
+    }
+
+    [Fact]
+    public async Task GetRuns_NoRead_UnknownId_AFault_OrNotAnIntakeRequest_IsOne404_WhoseBodyDiffersOnlyByCorrelationId()
+    {
+        var unknown = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var (unknownStatus, unknownBody, _) = await GetAsync(unknown, Alice, Guid.Parse("02400000-0000-4000-8000-0000000000ee"));
+
+        var noRead = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        noRead.Rights[Alice.Token] = AccessRights.Write; // Write without Read is no read
+        noRead.Run.Dataverse.Mock.Invocations.Clear();
+        var (noReadStatus, noReadBody, noReadText) = await GetAsync(noRead, Alice);
+
+        var fault = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        fault.RightsFault.Add(Alice.Token);
+        fault.Run.Dataverse.Mock.Invocations.Clear();
+        var (faultStatus, faultBody, _) = await GetAsync(fault, Alice);
+
+        var notIntake = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        notIntake.SetRequestColumn(IntakeRunStore.RequestIntakeStage, null); // an outbound inquiry shares the table
+        var (notIntakeStatus, notIntakeBody, _) = await GetAsync(notIntake, Alice);
+
+        new[] { unknownStatus, noReadStatus, faultStatus, notIntakeStatus }.Should().OnlyContain(s => s == HttpStatusCode.NotFound);
+        unknownBody!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.RequestNotFoundCode);
+        unknownBody["correlationId"].Should().NotBeNull();
+        WithoutCorrelation(noReadBody!).Should().Be(WithoutCorrelation(unknownBody));
+        WithoutCorrelation(faultBody!).Should().Be(WithoutCorrelation(unknownBody));
+        WithoutCorrelation(notIntakeBody!).Should().Be(WithoutCorrelation(unknownBody));
+        noReadText.Should().NotContain(noRead.RunId.ToString());
+
+        // A refused caller never reaches the run read.
+        noRead.Run.Dataverse.Mock.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync));
+        fault.Run.Dataverse.Mock.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync));
+    }
+
+    [Fact]
+    public async Task GetRuns_WithNoToken_Is401_AndNothingIsAsked()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+
+        var (status, _, _) = await GetAsync(bed, caller: null);
+
+        status.Should().Be(HttpStatusCode.Unauthorized);
+        bed.Probe.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetRuns_AReadFaultAfterAuthorization_Is503_WithTheCodeAndNoExceptionText()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Dataverse.Mock.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("SECRET-QUERY-DETAIL sprk_processingjob"));
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunStatusService.StatusUnavailableCode);
+        body["correlationId"].Should().NotBeNull();
+        text.Should().NotContain("SECRET-QUERY-DETAIL");
+    }
+}
+
+/// <summary>Bearer-presence auth for the in-process host; the token itself is read by the service.</summary>
+public sealed class IntakeStatusFakeAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    public const string SchemeName = "IntakeStatusFakeAuth";
+
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        if (!Request.Headers.ContainsKey("Authorization"))
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
+        var identity = new ClaimsIdentity([new Claim("oid", "02400000-0000-4000-8000-0000000000aa"), new Claim("tid", "02400000-0000-4000-8000-0000000000ab")], SchemeName);
+        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+    }
+}
