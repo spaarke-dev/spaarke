@@ -3,7 +3,14 @@
 ## Status: 045 in progress; all go-approved deploys done (2026-12-01 ~10:17Z)
 
 ## Active
-- 045: every batch is on dev and byte-checked (C, A3, A1, A2, B, then SemanticSearch 1.1.96 + `sprk_documentuploadwizard`). Log and deviations: `notes/rebuild-list.md` "Deploy log". **Next action**: the smoke ui-tests (each deployed surface loads, no console errors), then mark 045 done (TASK-INDEX, POML `completed`, drift check, board Tasks Completed 21).
+- 045: every batch is on dev and byte-checked (C, A3, A1, A2, B, then SemanticSearch 1.1.96 + `sprk_documentuploadwizard`, commit `ce8838987d`). Log and deviations: `notes/rebuild-list.md` "Deploy log". Owner said "Yes run the check" (2026-12-01 ~10:20Z): smoke pass IN PROGRESS in the browser pane (dev, Matter Management app 729afe6d-...).
+  - Done: all 36 code pages open with content, no failed requests in our frames, no console errors tracing to our web resources. Platform noise ignored: UciError me-control-container, blob ERR_FILE_NOT_FOUND, cross-origin frame 404s, UCI `[storage] ... Does Not Exist` (deleted records), Copilot row summary 500.
+  - PCF forms: Matter (RecordHeader 1.1.14, SemanticSearch 1.1.96, TrackingFieldTrio 1.0.70, ConversationPanel 1.18.9, VisualHost renders), Document (SpeDocumentViewer 1.0.31, RelatedDocumentCount renders), Message (RegardingResolver 1.6.8, CommunicationTimeline 1.0.7, MessageActions shows its placement notice). MatterHeader sits in a hidden section. 6 PCFs are on no dev form (CommunicationActions/Attachments/Connections, TimelineRegarding, DocumentRelationshipViewer, ScopeConfigEditor). `sprk_ThemeMenu.js` loads and inits (console log).
+  - Expected-state pages: Reporting (no Reporting Access role), RecordFamily/Notepad/InvoiceReview/ApExport/DocumentRelationshipViewer/EventDetail (need launch data, show their own message).
+  - OPEN: Daily Briefing shows "Sign-in required" (BFF 401/403; token fetch 200, no BFF request in the frame's resource list). Was checking whether uac-r2's BFF deploy (95a90cd362) explains it.
+  - Filed in passing: #3486 (DataGrid raw headers/dates: metadata without attribute list), #3487 (Email page `_sprk_communication_value` on sprk_document), #3489 (dev Matter form RecordHeader layoutJson uses table names).
+  - Not yet done: the POML's second ui-test (Dark: set Spaarke to Dark, reload one code page + one PCF form). Switching the theme writes the user preference, so ask the owner first.
+  - **Next action**: settle Daily Briefing; log the smoke results in rebuild-list; ask owner about the Dark step; then close 045 (TASK-INDEX, POML `completed`, drift check, board 21) or keep open.
 - Held in 045, owner to decide (rebuild-list section 10): office-addins, external-spa, UpdateRelatedButton (no `pack.ps1`), `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs.
 - uac-r2 holds its SemanticSearch and upload-wizard deploys until master carries 1.1.96 (our PR); it deploys only the BFF.
 - Waiting on the owner: spikes 003/004 (unblock 040/041, 051, 060-065). 051 also needs the "Enforced by" rows citing the 050 rule ids.
