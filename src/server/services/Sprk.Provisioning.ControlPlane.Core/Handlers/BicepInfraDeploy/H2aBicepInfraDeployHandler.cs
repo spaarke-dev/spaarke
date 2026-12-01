@@ -319,12 +319,16 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             && bool.TryParse(signalRaw, out var signalParsed)
             && signalParsed;
         // eBilling opt-in (#2232 / #1915) — the rule POST /api/runs applied, re-checked here as defence in depth (a run
-        // stored before the rule existed, or a Model 2 run): refused before anything is deployed.
+        // stored before the rule existed, or a Model 2 run): refused before anything is deployed. A run's parameters
+        // are fixed once stored, so resuming cannot clear this — the diagnostic says to cancel and start a new run
+        // (FailureClass has no Terminal member; Resumable + that wording is the fixed-intake idiom).
         if (Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.Validate(run.TenancyModel, parameters)
             is Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeOutcome.Invalid ebillingInvalid)
         {
             return await FailAsync(run, etag, FailureClass.Resumable, ebillingInvalid.RejectionCode,
-                $"Run parameter '{EbillingEnabledParameterKey}': {ebillingInvalid.Diagnostic} Nothing has been deployed.",
+                $"Run parameter '{EbillingEnabledParameterKey}': {ebillingInvalid.Diagnostic} Nothing has been deployed. " +
+                "A run's parameters are fixed once it is created, so resuming this run fails the same way: cancel this " +
+                "run and start a new one with a corrected value.",
                 cancellationToken).ConfigureAwait(false);
         }
         var ebillingEnabled = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw)

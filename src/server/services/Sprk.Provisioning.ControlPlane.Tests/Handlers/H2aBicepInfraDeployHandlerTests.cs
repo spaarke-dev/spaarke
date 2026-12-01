@@ -937,8 +937,10 @@ public sealed class H2aBicepInfraDeployHandlerTests
 
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
-        result.Should().BeOfType<HandlerResult.Failure>()
-            .Which.RejectionCode.Should().Be(Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.InvalidRejectionCode);
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.InvalidRejectionCode);
+        // A run's parameters are fixed: resuming cannot clear it, so the operator is told to start a new run.
+        failure.Diagnostic.Should().Contain("cancel this run and start a new one");
         runner.CallCount.Should().Be(0);
     }
 
