@@ -12,6 +12,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
 using Xunit;
@@ -202,6 +203,52 @@ public sealed class ArmTemplateInspectorTests
             "H0 checks quota by QuotaName — a SKU change must change the quota name with it");
         root.GetProperty("parameters").GetProperty("openAiLocation").GetProperty("defaultValue").GetString()
             .Should().Be(PinnedModelCatalog.DefaultOpenAiLocation);
+    }
+
+    /// <summary>
+    /// eBilling lockstep: H0 checks GlobalStandard quota for PinnedModelCatalog.ContentUnderstandingDeployments in
+    /// DefaultContentUnderstandingLocation, so both must be exactly what customer.json deploys (content-understanding
+    /// module's <c>deployments</c> default; customer.bicep's <c>contentUnderstandingLocation</c> default). H12a's
+    /// defaults PATCH maps the analyzers' model names to those same deployment names.
+    /// </summary>
+    [Fact]
+    public void ContentUnderstandingDeployments_MatchTheCompiledCustomerTemplate()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json")));
+        var root = template.RootElement;
+
+        var cuModule = root.GetProperty("resources").EnumerateArray().Single(r =>
+            r.TryGetProperty("properties", out var p) && p.TryGetProperty("template", out var t)
+            && t.TryGetProperty("parameters", out var ps) && ps.TryGetProperty("deployments", out _)
+            && ps.TryGetProperty("contentUnderstandingName", out _));
+        cuModule.GetProperty("properties").GetProperty("parameters").TryGetProperty("deployments", out _)
+            .Should().BeFalse("customer.bicep must not override the module's deployment set — PinnedModelCatalog mirrors the default");
+
+        var templateDeployments = cuModule.GetProperty("properties").GetProperty("template").GetProperty("parameters")
+            .GetProperty("deployments").GetProperty("defaultValue").EnumerateArray()
+            .Select(d => (
+                Name: d.GetProperty("name").GetString(),
+                Model: d.GetProperty("model").GetString(),
+                Version: d.GetProperty("version").GetString(),
+                Sku: d.GetProperty("sku").GetString(),
+                Capacity: d.GetProperty("capacity").GetInt32()))
+            .ToList();
+        var catalogDeployments = PinnedModelCatalog.ContentUnderstandingDeployments
+            .Select(d => (Name: (string?)d.Name, Model: (string?)d.ModelId, Version: (string?)d.Version, Sku: (string?)d.Sku, d.Capacity))
+            .ToList();
+
+        catalogDeployments.Should().BeEquivalentTo(templateDeployments,
+            "PinnedModelCatalog.ContentUnderstandingDeployments and content-understanding.bicep's `deployments` default must list the same deployments");
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().OnlyContain(
+            d => d.QuotaName == $"OpenAI.{d.Sku}.{d.ModelId}",
+            "H0 checks quota by QuotaName — a SKU or model change must change the quota name with it");
+        root.GetProperty("parameters").GetProperty("contentUnderstandingLocation").GetProperty("defaultValue").GetString()
+            .Should().Be(PinnedModelCatalog.DefaultContentUnderstandingLocation);
+
+        using var defaults = JsonDocument.Parse(RestApiContentUnderstandingAnalyzerDeployer.DefaultsBody);
+        defaults.RootElement.GetProperty("modelDeployments").EnumerateObject().Select(p => p.Value.GetString()).Distinct()
+            .Should().BeEquivalentTo(PinnedModelCatalog.ContentUnderstandingDeployments.Select(d => d.Name),
+                "H12a's defaults PATCH must point at the deployments the template creates");
     }
 
     /// <summary>

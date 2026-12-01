@@ -85,6 +85,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(CostEnvelopeIntake.EstimatedMonthlyUsdParameterKey),
                 RunInput.Intake("openaiPinFreshnessMinDays", required: false),
                 RunInput.Intake("openAiLocation", required: false),   // T247: H0's OpenAI probes (else westus3)
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: H0 also checks Content Understanding quota
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("currentBffVersion", required: false),
                 RunInput.Intake("currentSolutionVersion", required: false),

@@ -172,4 +172,90 @@ public sealed class ArmCognitiveServicesTpmProbeTests
             ["OpenAI.DataZoneStandard.text-embedding-3-large"] = 350,
         }, "a model no stamp deploys (e.g. text-embedding-3-small) must not be requested");
     }
+
+    // ---------- eBilling: Content Understanding GlobalStandard quota (westus) ----------
+
+    private const string OpenAiUsageFits = """
+        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-4o", "localizedValue": "gpt-4o" }, "currentValue": 0.0, "limit": 300.0 },
+                      { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt4.1-mini", "localizedValue": "gpt-4.1-mini" }, "currentValue": 0.0, "limit": 2000.0 },
+                      { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
+        """;
+
+    private static string CuUsage(double gpt52Current) => $$"""
+        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.GlobalStandard.gpt-5.2", "localizedValue": "gpt-5.2" }, "currentValue": {{gpt52Current}}, "limit": 1000.0 },
+                      { "unit": "Count", "name": { "value": "OpenAI.GlobalStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
+        """;
+
+    private static (ArmCognitiveServicesTpmProbe Probe, FakeArmHttpMessageHandler Handler) EbillingProbe(double gpt52Current)
+    {
+        var handler = ArmSdkTestFakes.NewHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith($"/locations/{Region}/usages", StringComparison.Ordinal))
+                return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, OpenAiUsageFits);
+            if (path.EndsWith($"/locations/{PinnedModelCatalog.DefaultContentUnderstandingLocation}/usages", StringComparison.Ordinal))
+                return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CuUsage(gpt52Current));
+            throw new InvalidOperationException("unexpected request: " + path);
+        });
+        return (new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance), handler);
+    }
+
+    private static PreflightProbeInput EbillingInput(string? ebilling) => new(
+        "acme", "tenant-1",
+        ebilling is null
+            ? new Dictionary<string, string> { ["openAiLocation"] = Region, ["subscriptionId"] = SubscriptionId }
+            : new Dictionary<string, string> { ["openAiLocation"] = Region, ["subscriptionId"] = SubscriptionId, ["ebillingEnabled"] = ebilling });
+
+    [Fact]
+    public async Task CheckAsync_EbillingEnabled_AlsoChecksContentUnderstandingQuota_InWestus()
+    {
+        var (probe, handler) = EbillingProbe(gpt52Current: 0);
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeTrue("both the OpenAI and the Content Understanding deployments fit");
+        handler.RequestedUris.Select(u => u.AbsolutePath).Should().Contain(
+            $"/subscriptions/{SubscriptionId}/providers/Microsoft.CognitiveServices/locations/westus/usages");
+        result.Headroom.GetProperty("contentUnderstanding").GetProperty("region").GetString().Should().Be("westus");
+        result.Headroom.GetProperty("region").GetString().Should().Be(Region, "the OpenAI report keeps its top-level shape");
+    }
+
+    [Fact]
+    public async Task CheckAsync_EbillingEnabled_ContentUnderstandingShortfall_FailsTheCheck()
+    {
+        // 950 used + 100 requested = 1050 > 1000.
+        var (probe, _) = EbillingProbe(gpt52Current: 950);
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeFalse("gpt-5.2 GlobalStandard quota in westus cannot take the Content Understanding deployment");
+        result.CheckName.Should().Be(PreflightCheckNames.AzureOpenAiTpmHeadroom);
+        result.Diagnostic.Should().Contain("Content Understanding (eBilling) regional TPM headroom INSUFFICIENT in region 'westus'")
+            .And.Contain("OpenAI.GlobalStandard.gpt-5.2").And.Contain("SHORTFALL: 50");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public async Task CheckAsync_EbillingOff_DoesNotCheckContentUnderstanding(string? ebilling)
+    {
+        var (probe, handler) = EbillingProbe(gpt52Current: 1000);
+
+        var result = await probe.CheckAsync(EbillingInput(ebilling), CancellationToken.None);
+
+        result.Passed.Should().BeTrue();
+        handler.RequestedUris.Should().ContainSingle();
+        result.Headroom.TryGetProperty("contentUnderstanding", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ContentUnderstandingRequestedTpm_IsGlobalStandardGpt52AndEmbedding()
+    {
+        PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName.Should().BeEquivalentTo(new Dictionary<string, int>
+        {
+            ["OpenAI.GlobalStandard.gpt-5.2"] = 100,
+            ["OpenAI.GlobalStandard.text-embedding-3-large"] = 50,
+        });
+        PinnedModelCatalog.DefaultContentUnderstandingLocation.Should().Be("westus");
+    }
 }

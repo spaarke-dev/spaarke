@@ -35,6 +35,13 @@
 // a fixed table (incl. text-embedding-3-small, which no stamp deploys) by bare model name across
 // every SKU, in the primary region. Test-AzureOpenAiTpmHeadroom.ps1's default mirrors the catalog.
 //
+// EBILLING (Content Understanding): when the run sets ebillingEnabled=true (exact lower case, as H2a reads it),
+// the probe ALSO checks the Content Understanding account's GlobalStandard deployments
+// (PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName: gpt-5.2 100, text-embedding-3-large 50) in
+// PinnedModelCatalog.DefaultContentUnderstandingLocation (customer.bicep contentUnderstandingLocation, westus).
+// Same Evaluate rule; the check fails when either set falls short, so a fresh eBilling stamp stops at H0 instead
+// of failing in H2a's deploy. The Headroom carries the Content Understanding report under "contentUnderstanding".
+//
 // ADR-038 TEST-BOUNDARY DESIGN: task 121 (Wave G-2, same wave —
 // ArmSubscriptionReadinessProbe) established the codebase's precedent for
 // testing Azure.ResourceManager SDK calls: construct a REAL <see cref="ArmClient"/>
@@ -68,6 +75,7 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.CognitiveServices;
 using Azure.ResourceManager.Resources;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
+using Sprk.Provisioning.ControlPlane.Models;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.Preflight;
 
@@ -131,15 +139,55 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
             CheckName, region, subscriptionId);
 
         var subscription = _armClient.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(subscriptionId));
-        var location = new AzureLocation(region);
+        var usage = await ReadUsageAsync(subscription, region, cancellationToken).ConfigureAwait(false);
+        var openAiResult = Evaluate(region, PinnedModelCatalog.RequestedTpmByQuotaName, usage);
 
+        if (!input.NonSecretParameters.TryGetValue(IntakeParameterCatalog.EbillingEnabled, out var ebilling)
+            || !string.Equals(ebilling, "true", StringComparison.Ordinal))
+        {
+            return openAiResult;
+        }
+
+        // eBilling: the Content Understanding account's GlobalStandard deployments, in its own region.
+        var cuRegion = PinnedModelCatalog.DefaultContentUnderstandingLocation;
+        var cuUsage = string.Equals(cuRegion, region, StringComparison.OrdinalIgnoreCase)
+            ? usage
+            : await ReadUsageAsync(subscription, cuRegion, cancellationToken).ConfigureAwait(false);
+        var cuResult = Evaluate(cuRegion, PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName, cuUsage,
+            label: "Content Understanding (eBilling)",
+            regionHint: "another Content Understanding region (customer.bicep contentUnderstandingLocation, default westus)");
+        return Combine(openAiResult, cuResult);
+    }
+
+    private static async Task<IReadOnlyList<CognitiveServicesUsageEntry>> ReadUsageAsync(
+        SubscriptionResource subscription, string region, CancellationToken cancellationToken)
+    {
         var usage = new List<CognitiveServicesUsageEntry>();
-        await foreach (var u in subscription.GetUsagesAsync(location, filter: null, cancellationToken).ConfigureAwait(false))
+        await foreach (var u in subscription.GetUsagesAsync(new AzureLocation(region), filter: null, cancellationToken).ConfigureAwait(false))
         {
             usage.Add(new CognitiveServicesUsageEntry(u.Name?.Value ?? string.Empty, u.CurrentValue ?? 0, u.Limit ?? 0));
         }
+        return usage;
+    }
 
-        return Evaluate(region, PinnedModelCatalog.RequestedTpmByQuotaName, usage);
+    /// <summary>
+    /// One check result from the OpenAI and the eBilling Content Understanding evaluations: passes only when both do.
+    /// The OpenAI headroom keeps its top-level shape; the Content Understanding report sits under "contentUnderstanding".
+    /// </summary>
+    internal static PreflightCheckResult Combine(PreflightCheckResult openAi, PreflightCheckResult contentUnderstanding)
+    {
+        var headroom = new Dictionary<string, JsonElement>();
+        foreach (var property in openAi.Headroom.EnumerateObject())
+        {
+            headroom[property.Name] = property.Value.Clone();
+        }
+        headroom["contentUnderstanding"] = contentUnderstanding.Headroom.Clone();
+
+        return new PreflightCheckResult(
+            CheckName: PreflightCheckNames.AzureOpenAiTpmHeadroom,
+            Passed: openAi.Passed && contentUnderstanding.Passed,
+            Headroom: JsonSerializer.SerializeToElement(headroom),
+            Diagnostic: openAi.Diagnostic + "\n" + contentUnderstanding.Diagnostic);
     }
 
     /// <summary>
@@ -150,7 +198,9 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
     internal static PreflightCheckResult Evaluate(
         string region,
         IReadOnlyDictionary<string, int> requestedTpmPerModel,
-        IReadOnlyList<CognitiveServicesUsageEntry> usage)
+        IReadOnlyList<CognitiveServicesUsageEntry> usage,
+        string label = "OpenAI",
+        string regionHint = "another openAiLocation")
     {
         var perModelReport = new Dictionary<string, object?>();
         var failedModels = new List<string>();
@@ -207,12 +257,12 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
                 CheckName: PreflightCheckNames.AzureOpenAiTpmHeadroom,
                 Passed: true,
                 Headroom: headroom,
-                Diagnostic: $"OpenAI regional TPM headroom OK in '{region}' for all {requestedTpmPerModel.Count} model deployments.");
+                Diagnostic: $"{label} regional TPM headroom OK in '{region}' for all {requestedTpmPerModel.Count} model deployments.");
         }
 
         var lines = new List<string>
         {
-            $"OpenAI regional TPM headroom INSUFFICIENT in region '{region}' for {failedModels.Count} model(s).",
+            $"{label} regional TPM headroom INSUFFICIENT in region '{region}' for {failedModels.Count} model(s).",
         };
         foreach (var m in failedModels)
         {
@@ -222,7 +272,7 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
                 lines.Add(
                     $"  - Model '{m}': NOT REPORTED by Azure.ResourceManager.CognitiveServices usage for region '{region}' " +
                     $"(requested {p["requested"]} TPM). The model is not offered with this SKU in this region, or Azure renamed " +
-                    "the quota (compare `az cognitiveservices usage list --location <region>`). Choose another openAiLocation or update PinnedModelCatalog.");
+                    "the quota (compare `az cognitiveservices usage list --location <region>`). Choose {regionHint} or update PinnedModelCatalog.");
             }
             else
             {
