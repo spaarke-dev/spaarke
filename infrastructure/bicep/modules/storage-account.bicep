@@ -30,6 +30,11 @@ param userAssignedIdentityPrincipalId string = ''
 @description('Containers (a subset of `containers`) on which `userAssignedIdentityPrincipalId` is granted Storage Blob Data Contributor, one assignment per container at the scope of that container. A name not in `containers` gets no grant, so the caller must also list it in `containers`. Default empty: no grant. Every blob consumer the identity runs needs its container here, or its calls fail 403 (ebilling-r1 notes/091-storage-provisioning.md §2).')
 param userAssignedIdentityContainerNames array = []
 
+@description('Blob soft delete retention in days. Default 7 (every existing caller). The eBilling file-store account passes the value ebilling-file-store.bicep sets on the same blob service (30, ebilling-r1 DEF-038), so the two modules never write different values to one resource.')
+@minValue(1)
+@maxValue(365)
+param blobSoftDeleteRetentionDays int = 7
+
 @description('Tags for the resource')
 param tags object = {}
 
@@ -78,7 +83,7 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01'
   properties: {
     deleteRetentionPolicy: {
       enabled: true
-      days: 7
+      days: blobSoftDeleteRetentionDays
     }
   }
 }
