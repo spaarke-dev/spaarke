@@ -1069,6 +1069,37 @@ Declare the shared library's runtime dependencies in each consuming page (or a s
 
 ---
 
+### ISS-055 — Four communication columns are missing from SpaarkeMaster source, so a solution import never brings them to a stamp
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-01 |
+| **Source** | ACME after-import checks on SpaarkeMaster 1.3.4.0 (`Set-ThreadFlagFieldSecurity.ps1 -Verify` refused at p0); reported to uac-r2, which asked for this issue |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3512 |
+
+**Description**
+
+`sprk_communication.sprk_directrecipient` and the three lookups `sprk_privatecontextmatter`, `sprk_privatecontextproject` and `sprk_privatecontextworkassignment` exist on dev but are not in the SpaarkeMaster solution source (`src/solutions/SpaarkeMaster`), so the managed release does not carry them. ACME had SpaarkeMaster 1.3.4.0 installed and still had none of the four, and `Set-ThreadFlagFieldSecurity.ps1` refuses to run until they exist. Every stamp therefore needs `Set-DirectRecipientSchema.ps1 -Apply` and `Set-PrivateContextSchema.ps1 -Apply` run by hand before the thread-flag field security can be applied. Neither the provisioning procedure (`/provision-environment`, L2 handlers) nor the customer deployment guide lists them, so a new stamp silently runs without the columns and without that field security. The BFF tolerates the missing columns (Direct and private messaging cannot stamp or anchor), so nothing fails loudly.
+
+**Entry-points**
+
+- `.\scripts\Set-ThreadFlagFieldSecurity.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com -BffApplicationIds <bff>,<uami> -SolutionUniqueName SpaarkeMaster -Verify` (refuses at p0 on a stamp without the columns)
+- `scripts/Set-DirectRecipientSchema.ps1`, `scripts/Set-PrivateContextSchema.ps1` (create the columns; dry run by default)
+- `src/solutions/SpaarkeMaster/` (the source the managed release is built from)
+- `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` (no step lists the two scripts)
+
+**Suggested fix**
+
+Add the four columns and their relationships to the SpaarkeMaster source in the next release, so the import brings them. Until then, list the two schema scripts and `Set-ThreadFlagFieldSecurity.ps1` (dry run → `-Apply` → `-Verify`, `-SolutionUniqueName SpaarkeMaster`) as required after-import steps in the deployment guide and the provisioning procedure.
+
+**Estimated effort**: half a day (source export + release-log row), or one hour for the procedure-only stopgap
+**Blockers**: none
+**Related**: #3495 (schema scripts default to SpaarkeCore); PR #3504 (SpaarkeMaster 1.3.4.0); ISS-018 (an earlier set of columns missing from solution source)
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
