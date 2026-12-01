@@ -544,3 +544,9 @@ Owner: "For SharePoint fail it should be reported where the user can address it 
   - the Console redeploys from master automatically (deploy-spaarke-ai.yml watches Spaarke.UI.Components);
   - LegalWorkspace needs its own code-page deploy;
   - the BFF-embedded widget needs a BFF deploy (owner per-SHA go).
+
+## 2026-12-01 — Owner: waive the 50-save run and close 042
+
+- **Decision:** "Waive and close 042". 042 closes on the evidence of Runs 3–6 (`live-e2e-results.md` "Close").
+- **Why:** driving the sandboxed widget by screenshot takes about 25 browser actions per save, so 50 saves are not practical that way. Small-sample server timings are recorded instead (Run 5), in line with the 2026-11-24 decision to measure NFR-01 from live server timings.
+- **Left open:** NFR-01 has no real p95; show and plan were just over 3 s in the small samples. The runbook re-run by a second admin (success criterion 11) was not done and is not covered by this waiver.

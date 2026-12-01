@@ -103,3 +103,20 @@ Open: (1) non-billing seed for the test user; (2) whether the run was signed in 
 - **Who:** the owner's account. Nothing saved.
 - **Console (Claude in Chrome, owner's go; the in-app pane's Console never gets a BFF token):** both lanes load collapsed, although the old `spaarke.worklist.laneOpen` value ("Decide open") is still in localStorage. Selecting Invoice decisions keeps the Assistant summary shown and the list collapsed. **Pass.** The first load ran the old bundle: the cached web-resource stamp `{639315755350000135}` (the 2026-11-29 18:58Z publish) served the old file until a hard reload gave `{639316858300000135}`. People may need a hard reload after a Console deploy.
 - **Copilot Chat (browser pane):** "Show my Spaarke decisions about invoices". The Decide lane shows only the cards, with no Show items toggle. Selecting Invoice decisions and pressing Start review shows "Reviewing 1 of 9" (13 items on 9 invoices) and asks the host to open the dev Invoice Review page. The pane blocks that pop-up because it was not a user click; Run 4 already verified the link. Review stopped. **Pass.**
+
+## Close (2026-12-01, owner: "Waive and close 042")
+
+042 is closed on Runs 3–6. Against its acceptance criteria:
+
+| Criterion | Result |
+|---|---|
+| Non-admin connects once, resolves lookup-bearing actions in Cowork | Pass: Runs 2–3 (Create budget, Assign Task, Add To Do, Assign Work). Set firm is an Invoice Review action, so it is not in the Decide lane. Send budget inquiry was not run (it needs an email-raised item). |
+| Resolve in Copilot Chat, record id recorded | Pass: Run 5, two saves (as the owner; the non-admin rule was waived for that run). |
+| Direct prompt calls `spaarke_show_decisions`; routing eval recorded | Pass: Run 1 and Run 3 (15 / 15 targets). |
+| "Because" reason reaches the Decision Record | Entered in Run 5. The decided view does not show it, so it is not read back in the widget. |
+| Billing item offers only Invoice Review; FR-04 marker | Pass: Runs 4 and 6 (billing); Run 4 shows the privileged count wording live. |
+| NFR-01 p95 over 50 calls per tool | **Waived by the owner.** Small samples only: Run 5's table and Run 3's timings. show (max 3.7 s) and plan (3.1 s) are just over 3 s; complete 7.1 s against 15 s. |
+| Runbook exists, no secret; second admin or clean re-run reproduces it | Runbook exists (task 052 notes). **The re-run was not done** (success criterion 11). |
+| Console smoke after the runs | Pass: Run 3 (owner) and Run 6. |
+
+Still open from these runs: save 1's missing App Insights telemetry (Run 5).
