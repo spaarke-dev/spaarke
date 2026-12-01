@@ -13,7 +13,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended (round 90). `uac-r2` is authoritative: it reviews peers as an access gate and runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION; a deploy needs the owner to name the exact SHA here. A go relayed by another session is not a go. ≤ 2 agents at once. |
 | **Active work** | **Dev BFF f796f0f763 GATE PASS.** Owner go here: "Go f796f0f763; confirm". t0 13:21:55Z, LIVE 13:28Z, gate to 14:01Z. 123 req, 0 5xx, 0 external, DLL 7607B49D…9A53 match, secure-child jobs OK. 8 4xx = anonymous platform probes. 1 transient Redis scheduler-lease renewal at 13:46Z; next runs succeeded. GATE notices sent to all 11 + provisioning-r1. ontology confirmed #3490 on dev; doc-twins confirmed #3488 (5 searches, no hang; slow-at-limit-50 filed #3500). |
-| **Next action** | Wait for: mcp-r2 fix SHA (matter-summary BLOCKER + search-port items) → re-check the fix diff and its direct callers → merge go for #3259. Intake 024 PR diff → access read. Next candidate = master after those merge (ask the owner first). |
+| **Next action** | #3259 access gate CLEARED (fix re-check of 3adb76c48e + 239ad5a20b PASS; ADR-052 wording condition met in 279e11efc6). mcp-r2 merges under its owner's go → I patch-check the master merge SHA. Intake 024 PR diff → access read. Theme merge SHA → one client batch (scrollbar, owner ruling "After theme merges") → exact-SHA go here. Next BFF candidate = master after those merge (ask the owner first). |
 
 ## Dev state
 - **BFF (CURRENT): `f796f0f763`** from `C:/wtdep46` = spike 284ebedc6b (= fbe263eda5 + master 2e81b4f844; merge-tree = tip tree 9876d6e5…, patch-id 6a4d371e5f4a) + mcp-r2 probe (range-diff 1=1, patch-id 570cc08044cb). issecured 0. 42.62 MB, 4 critical files hash-match. Smoke = usual (catalog 503, spike 404, preview-url unknown id 403, bogus 404, MCP 10 tools, decisions widget sha 8A2D8B4E… = dist).
@@ -33,23 +33,36 @@
 5. Deploy: issecured 0 → BEFORE → `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` (background, log to scratchpad) → t0 → livecheck + afterNN → LIVE → background `sleep 1860` then gate-now, gatesdap, moNN, post3390, livecheck, wrhash → GATE → checkpoint.
 
 ## Waiting on others
-- **mcp-r2 (#3259, merge HELD by me):** access reviews of merge b68b97edba done (Opus ×2).
-  - Search port PASS-with-nits; items being fixed: MCP refuses scope=all offset>0; StubTrim withheld/throw facts; REST scope=all cancel-during-parent-check 499 fact; MCP offset refusal fact.
-  - Rest of server diff PASS. Matter-summary finding CLOSED by owner ruling here 2026-12-01 (record access = summary access; see notes/decisions.md). Pending: re-check mcp-r2 fix SHA (search-port items + CopilotAudience removal), then merge go.
-  - Low, asked in r2: `AgentToken:CopilotAudience` still set in the template (:430) and merged into the default audiences (AuthorizationModule:131).
-  - K: ListDocumentsTool lists by matter, not per document.
-  - #3497 (2 Signals DecideLanePaging tests fail on master; test-only) is not r2's.
-  - #3496 filed (withheld trim reads as "no results"; fails closed); mcp-r2 owns it after #3259.
-  - ADR-052 header wording: asked mcp-r2 to set "confirmed in uac-r2 2026-12-01; uac-r2 reviewed the text 2026-12-01" and add the 1b stored-output condition.
-  - Review worktree `C:/wtrv-r2` (detached b68b97edba, read-only).
+- **mcp-r2 (#3259): access gate CLEARED 2026-12-01.**
+  - Opus reviews of merge b68b97edba: the search port and the rest of the server diff.
+  - Fix re-check PASS:
+    - 3adb76c48e: MCP scope=all offset>0 refused; StubTrim withheld/throw facts; REST cancel-during-parent-check fact.
+    - 239ad5a20b: CopilotAudience merge removed, with refusal tests.
+  - The matter-summary finding was closed by the owner's ruling here (record access = summary access; notes/decisions.md).
+  - ADR-052 row 1b now states the owner rule (279e11efc6).
+  - Next: patch check of the master merge SHA vs the reviewed head (edd2b48356 or later).
+  - Known limit: ListDocumentsTool lists by matter.
+  - Filed: #3496 (withheld trim reads as "no results"; mcp-r2 owns it), #3497, #3510, #3511 (master test failures, not r2's).
+  - `C:/wtrv-r2` can go after the merge.
+- **Scrollbar #3461 (owner ruling here "After theme merges"):** the remaining client surfaces are rebuilt in ONE batch from master after the theme branch merges. The theme session will send the merge SHA. A relayed go from the scrollbar session was declined (not a go here).
+  - PCFs: Communication*, RelatedDocumentCount, SemanticSearchControl, TrackingFieldTrio.
+  - Code pages: AllDocuments, ApExport, DocumentUploadWizard, FindSimilar, InvoiceReview, LegalWorkspace, RuleReview, SmartTodo, SpaarkeAi, SpeAdminApp, WorkspaceLayoutWizard, communicationconversationpage.
+  - Also external-spa and the Office add-ins.
+  - SemanticSearch, the upload wizard and the invoice pages already have it via 9689a36915. Do NOT deploy v1.1.95 (#3482).
+- **Theme #3506 (fixes #3491):** auth review PASS (8720888f59, re-check 9867123cea). It merges on its owner's go; it sends the served sha after deploy.
 - **intake-pipeline-r1 task 024** (on project branch 296ee787ec; not on master; all its tasks 019/025/018/020/024/015 wait for its owner's master go):
   - Routes: internal GET /api/intake/requests/{requestId}/runs (IntakeRunStatusAuthorizationFilter, caller's own Read on the request via CallerRecordAccessProbe; uniform 404 INTAKE_REQUEST_NOT_FOUND; fails closed) and external GET /api/v1/external/servicerequests/{id}/runs (ExternalIntakeRunStatusAuthorizationFilter → GetRecordRightsDecisionAsync; uniform 404).
   - AccessTableReaderScanTests lists sprk_processingjob as not-access. Acceptable only if verified in the diff: no run by own id; parent check before any run query.
   - Await the PR diff. Earlier checks still apply.
 - **intake task 017:** diff gated PASS; next = merge SHA patch check vs 8565639919. Door tasks 021/022/040/044: door switches default ENABLED when absent (fail-open); check at their PRs.
-- **Theme session** (local_26cca126…): #3491 Daily Briefing start-up race (touches @spaarke/auth; I review before merge). Its pages/PCFs lack master's later UIC changes until it rebuilds from 9689a36915+ (its owner's go). sprk_spaarkeai = master 690006cb04 without theme.
 - **word-add-in-r1 task 144:** owner decides A vs B; I gate the code.
-- **provisioning-r1 (ACME):** told GATE PASS; ACME BFF = plain master 2e81b4f844, no checklist delta. Owner approved there: SpaarkeMaster 1.3.4.0 prep and eBilling on ACME. Guest flag on ACME = `-CustomerTenantIds` mode only. Nothing live on ACME without its owner's OK.
+- **provisioning-r1 (ACME):** told GATE PASS; ACME BFF = plain master 2e81b4f844, no checklist delta. ACME is on SpaarkeMaster 1.3.4.0. Agreed order BEFORE the BFF:
+  - Set-DirectRecipientSchema → Set-PrivateContextSchema → Set-ThreadFlagFieldSecurity.
+  - Each step dry → owner OK → -Apply → -Verify, with `SpaarkeMaster` passed explicitly.
+  - The master BFF tolerates the missing columns (IsMissingColumnFault / presence checks).
+  - AccessMarker stays open, as on dev; p8 needs the owner's go.
+  - #3512 filed: those 4 columns are not in the SpaarkeMaster source.
+  - Guest flag on ACME = `-CustomerTenantIds` mode only. Nothing live on ACME without its owner's OK.
 
 ## My next fix round (wrap-up rule: impacts uac-r2 or a significant real-path bug)
 - #3444 part 1: RI outbox targets the team ownerid; resolve a person; named skip; test.
