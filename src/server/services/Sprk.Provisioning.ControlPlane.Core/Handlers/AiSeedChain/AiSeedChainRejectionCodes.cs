@@ -118,6 +118,12 @@ public static class AiSeedChainRejectionCodes
     /// </summary>
     public const string ContentUnderstandingSetupFailed = "content-understanding-setup-failed";
 
+    /// <summary>
+    /// eBilling: the recorded Content Understanding endpoint is not the stamp's account host (or not https). No token was
+    /// requested. Run inputs are fixed, so a resume refuses the same way: cancel the run and start a new one.
+    /// </summary>
+    public const string ContentUnderstandingEndpointRefused = "content-understanding-endpoint-refused";
+
     /// <summary>Race with a concurrent Cosmos writer — reconciler will observe winning state.</summary>
     public const string ConcurrentWriteConflict = "concurrent-write-conflict";
 

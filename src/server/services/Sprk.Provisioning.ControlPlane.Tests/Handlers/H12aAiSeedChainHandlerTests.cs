@@ -794,7 +794,7 @@ public sealed class H12aAiSeedChainHandlerTests
 
         public static FakeContentUnderstandingDeployer Throws(Exception ex) => new(null, ex, null);
 
-        public Task<ContentUnderstandingSetupOutcome> SetUpAsync(string endpoint, CancellationToken cancellationToken)
+        public Task<ContentUnderstandingSetupOutcome> SetUpAsync(string endpoint, string expectedAccountName, CancellationToken cancellationToken)
         {
             CallCount++;
             LastEndpoint = endpoint;

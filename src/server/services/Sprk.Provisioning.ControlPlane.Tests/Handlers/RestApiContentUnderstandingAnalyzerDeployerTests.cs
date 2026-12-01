@@ -19,6 +19,7 @@ namespace Sprk.Provisioning.ControlPlane.Tests.Handlers;
 
 public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
 {
+    private const string Account = "sprk-acme-prod-cu";
     private const string Endpoint = "https://sprk-acme-prod-cu.services.ai.azure.com/";
     private const string Host = "https://sprk-acme-prod-cu.services.ai.azure.com";
     private const string AnalyzerId = "sprk_test_v1";
@@ -28,7 +29,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
 
     private const string Definition =
         "{\"analyzerId\":\"sprk_test_v1\",\"baseAnalyzerId\":\"prebuilt-document\"," +
-        "\"config\":{\"enableOcr\":true,\"segmentPerPage\":false},\"models\":{\"completion\":\"gpt-5.2\"}," +
+        "\"config\":{\"enableOcr\":true,\"segmentPerPage\":false,\"locales\":[\"en-US\"]},\"models\":{\"completion\":\"gpt-5.2\"}," +
         "\"tags\":{\"apiVersion\":\"2025-11-01\"},\"fieldSchema\":{\"fields\":{\"Total\":{\"type\":\"number\"}}}}";
 
     /// <summary>What the service returns for an analyzer equal to <see cref="Definition"/>: its own properties added.</summary>
@@ -62,7 +63,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         service.On(HttpMethod.Get, OperationUrl, _ => Json(HttpStatusCode.OK, ++polls < 2 ? "{\"status\":\"Running\"}" : "{\"status\":\"Succeeded\"}"));
         var credential = new FakeCredential();
 
-        var outcome = await Build(service, credential).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service, credential).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>()
             .Which.Summary.Should().Contain($"created [{AnalyzerId}]");
@@ -91,7 +92,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed()));
         service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
 
-        var outcome = await Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>()
             .Which.Summary.Should().Contain("created []").And.Contain($"unchanged [{AnalyzerId}]");
@@ -100,7 +101,8 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
 
     [Theory]
     [InlineData("changed")]   // a value differs
-    [InlineData("added")]     // the service has a property the file does not (and it is not /config/workflow)
+    [InlineData("addedUnderFieldSchema")]   // the service has a field the file does not: /fieldSchema stays strict
+    [InlineData("addedArrayElement")]       // the service has an element of an array the file states
     [InlineData("removed")]   // the file has a property the service does not
     public async Task Different_FailsWithoutAnyWrite(string how)
     {
@@ -110,14 +112,15 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
             switch (how)
             {
                 case "changed": n["fieldSchema"]!["fields"]!["Total"]!["type"] = "string"; break;
-                case "added": n["config"]!["enableLayout"] = true; break;
+                case "addedUnderFieldSchema": n["fieldSchema"]!["fields"]!["Extra"] = new JsonObject { ["type"] = "string" }; break;
+                case "addedArrayElement": n["config"]!["locales"]!.AsArray().Add("de-DE"); break;
                 default: n["models"]!.AsObject().Remove("completion"); break;
             }
         })));
         service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
         service.On(HttpMethod.Put, AnalyzerUrl, _ => Json(HttpStatusCode.Created, "{}"));
 
-        var outcome = await Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Differs>()
             .Which.Diagnostic.Should().Contain(AnalyzerId).And.Contain("Nothing was written");
@@ -138,7 +141,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         });
         service.On(HttpMethod.Get, OperationUrl, _ => Json(HttpStatusCode.OK, "{\"status\":\"Failed\",\"error\":{\"code\":\"InvalidModel\"}}"));
 
-        var outcome = await Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>()
             .Which.Diagnostic.Should().Contain("operation Failed").And.Contain("InvalidModel");
@@ -151,7 +154,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.NotFound, "{}"));
         service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.Forbidden, "{\"error\":{\"code\":\"PermissionDenied\"}}"));
 
-        var outcome = await Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>()
             .Which.Diagnostic.Should().Contain("403").And.Contain("No analyzer was created");
@@ -171,7 +174,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
             return r;
         });
 
-        var act = () => Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var act = () => Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Refusing to send the access token*");
         service.Log.Should().NotContain(r => r.Url.Contains("evil.example.com"));
@@ -185,7 +188,7 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         service.On(HttpMethod.Get, AnalyzerUrl, _ => ++gets == 1 ? Json(HttpStatusCode.TooManyRequests, "{}") : Json(HttpStatusCode.OK, Deployed()));
         service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
 
-        var outcome = await Build(service).SetUpAsync(Endpoint, CancellationToken.None);
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
 
         outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>();
         gets.Should().Be(2);
@@ -200,6 +203,206 @@ public sealed class RestApiContentUnderstandingAnalyzerDeployerTests
         withWorkflow["config"]!["workflow"] = "default";
         RestApiContentUnderstandingAnalyzerDeployer.Differences(withWorkflow.ToJsonString(), Deployed())
             .Should().ContainSingle().Which.Should().Contain("/config/workflow");
+    }
+
+    // ---------- review finding B: a property only the service returns, outside /fieldSchema, is tolerated ----------
+
+    [Fact]
+    public async Task ServiceOnlyPropertyOutsideFieldSchema_IsTolerated_NoWrite()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n =>
+        {
+            n["config"]!["enableLayout"] = true;                      // a service default the file does not state
+            n["processingLocation"] = "geography";                     // a new top-level property
+        })));
+        service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>()
+            .Which.Summary.Should().Contain($"unchanged [{AnalyzerId}]");
+        service.Log.Should().NotContain(r => r.Method == "PUT");
+        var tolerated = new List<string>();
+        RestApiContentUnderstandingAnalyzerDeployer.Differences(Definition, Deployed(n => n["config"]!["enableLayout"] = true), tolerated)
+            .Should().BeEmpty();
+        tolerated.Should().Equal("/config/enableLayout");
+    }
+
+    // ---------- review finding A: the analyzer's status must be "ready" ----------
+
+    [Fact]
+    public async Task FailedAndEqual_IsRecreated_WithAllowReplace_AndVerifiedReady()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n => n["status"] = service.Created ? "ready" : "failed")));
+        service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
+        service.On(HttpMethod.Put, AnalyzerUrl + "&allowReplace=true", _ =>
+        {
+            service.Created = true;
+            var r = Json(HttpStatusCode.Created, "{}");
+            r.Headers.Add("Operation-Location", OperationUrl);
+            return r;
+        });
+        service.On(HttpMethod.Get, OperationUrl, _ => Json(HttpStatusCode.OK, "{\"status\":\"Succeeded\"}"));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>()
+            .Which.Summary.Should().Contain($"created [{AnalyzerId}]").And.Contain("unchanged []");
+        var put = service.Log.Single(r => r.Method == "PUT");
+        JsonNode.DeepEquals(JsonNode.Parse(put.Body!), JsonNode.Parse(Definition)).Should().BeTrue("the re-create PUTs the file");
+    }
+
+    [Fact]
+    public async Task FailedAndDifferent_IsDiffers_NothingWritten()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n =>
+        {
+            n["status"] = "failed";
+            n["fieldSchema"]!["fields"]!["Total"]!["type"] = "string";
+        })));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Differs>();
+        service.Log.Should().OnlyContain(r => r.Method == "GET");
+    }
+
+    [Fact]
+    public async Task Creating_IsReReadUntilReady_ThenUnchanged()
+    {
+        var service = new FakeContentUnderstanding();
+        var gets = 0;
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n => n["status"] = ++gets < 3 ? "creating" : "ready")));
+        service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>()
+            .Which.Summary.Should().Contain($"unchanged [{AnalyzerId}]");
+        gets.Should().Be(3);
+        service.Log.Should().NotContain(r => r.Method == "PUT");
+    }
+
+    [Fact]
+    public async Task CreatingPastTheTimeout_Fails_NothingWritten()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n => n["status"] = "creating")));
+        var deployer = new RestApiContentUnderstandingAnalyzerDeployer(new HttpClient(service), new FakeCredential(),
+            NullLogger<RestApiContentUnderstandingAnalyzerDeployer>.Instance,
+            () => ContentUnderstandingAnalyzerSet.Parse([new("sprk-test-v1.json", Definition)]),
+            TimeSpan.Zero, TimeSpan.Zero, (_, _) => Task.Delay(5));
+
+        var outcome = await deployer.SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>()
+            .Which.Diagnostic.Should().Contain("still 'creating'").And.Contain("Nothing was written");
+        service.Log.Should().OnlyContain(r => r.Method == "GET");
+    }
+
+    [Theory]
+    [InlineData("deleting")]
+    [InlineData(null)]
+    public async Task NotReady_IsNeverUnchanged(string? status)
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.OK, Deployed(n =>
+        {
+            if (status is null) n.Remove("status");
+            else n["status"] = status;
+        })));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>()
+            .Which.Diagnostic.Should().Contain("not 'ready'").And.Contain("Nothing was written");
+        service.Log.Should().OnlyContain(r => r.Method == "GET");
+    }
+
+    [Fact]
+    public async Task CreatedButVerifiedFailed_ReportsFailed()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => service.Created
+            ? Json(HttpStatusCode.OK, Deployed(n => n["status"] = "failed"))
+            : Json(HttpStatusCode.NotFound, "{}"));
+        service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
+        service.On(HttpMethod.Put, AnalyzerUrl, _ =>
+        {
+            service.Created = true;
+            return Json(HttpStatusCode.Created, "{}");
+        });
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>()
+            .Which.Diagnostic.Should().Contain("status 'failed', not 'ready'");
+    }
+
+    // ---------- review finding G: the token goes only to the stamp's own account ----------
+
+    [Theory]
+    [InlineData("https://sprk-other-prod-cu.services.ai.azure.com/")]
+    [InlineData("https://sprk-acme-prod-cu.evil.example.com/")]
+    [InlineData("https://evil.example.com/sprk-acme-prod-cu.services.ai.azure.com")]
+    [InlineData("http://sprk-acme-prod-cu.services.ai.azure.com/")]
+    [InlineData("not a url")]
+    public async Task AnEndpointOffTheStampsAccount_IsRefused_BeforeAnyTokenOrRequest(string endpoint)
+    {
+        var service = new FakeContentUnderstanding();
+        var credential = new FakeCredential();
+
+        var outcome = await Build(service, credential).SetUpAsync(endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Refused>();
+        service.Log.Should().BeEmpty();
+        credential.Scopes.Should().BeEmpty("no token is requested for a refused endpoint");
+    }
+
+    [Theory]
+    [InlineData("https://SPRK-ACME-PROD-CU.cognitiveservices.azure.com/")]
+    [InlineData("https://sprk-acme-prod-cu.services.ai.azure.com")]
+    public async Task TheStampsAccountHost_IsAccepted_EitherDomain_AnyCase(string endpoint)
+    {
+        var service = new FakeContentUnderstanding();
+        var host = new Uri(endpoint).GetLeftPart(UriPartial.Authority);
+        service.On(HttpMethod.Get, $"{host}/contentunderstanding/analyzers/{AnalyzerId}?api-version=2025-11-01", _ => Json(HttpStatusCode.OK, Deployed()));
+        service.On(HttpMethod.Patch, $"{host}/contentunderstanding/defaults?api-version=2025-11-01", _ => Json(HttpStatusCode.OK, "{}"));
+
+        var outcome = await Build(service).SetUpAsync(endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>();
+    }
+
+    // ---------- role propagation (review finding C: the setup can run right after the role assignment) ----------
+
+    [Fact]
+    public async Task FirstCallForbidden_IsWaitedOut_ThenProceeds()
+    {
+        var service = new FakeContentUnderstanding();
+        var gets = 0;
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => ++gets <= 2 ? Json(HttpStatusCode.Forbidden, "{}") : Json(HttpStatusCode.OK, Deployed()));
+        service.On(HttpMethod.Patch, DefaultsUrl, _ => Json(HttpStatusCode.OK, "{}"));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Success>();
+        gets.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ForbiddenThatPersists_FailsAfterABoundedWait()
+    {
+        var service = new FakeContentUnderstanding();
+        service.On(HttpMethod.Get, AnalyzerUrl, _ => Json(HttpStatusCode.Forbidden, "{\"error\":{\"code\":\"PermissionDenied\"}}"));
+
+        var outcome = await Build(service).SetUpAsync(Endpoint, Account, CancellationToken.None);
+
+        outcome.Should().BeOfType<ContentUnderstandingSetupOutcome.Failed>().Which.Diagnostic.Should().Contain("403");
+        service.Log.Should().HaveCount(RestApiContentUnderstandingAnalyzerDeployer.MaxAuthorizationAttempts);
     }
 
     // ---------- the embedded set ----------

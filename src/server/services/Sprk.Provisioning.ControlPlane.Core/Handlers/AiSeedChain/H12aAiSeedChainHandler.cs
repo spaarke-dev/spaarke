@@ -317,7 +317,9 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
             ContentUnderstandingSetupOutcome cuOutcome;
             try
             {
-                cuOutcome = await _contentUnderstanding.SetUpAsync(cuEndpoint, cancellationToken).ConfigureAwait(false);
+                var cuAccount = ContentUnderstandingAccount.Name(
+                    envelope.CustomerId, IntakeParameterCatalog.ResolveEnvironmentName(parameters));
+                cuOutcome = await _contentUnderstanding.SetUpAsync(cuEndpoint, cuAccount, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -333,6 +335,9 @@ public sealed class H12aAiSeedChainHandler : IProvisioningHandler
                 case ContentUnderstandingSetupOutcome.Differs differs:
                     return await FailAsync(run, etag, FailureClass.Resumable,
                         AiSeedChainRejectionCodes.ContentUnderstandingAnalyzerDiffers, differs.Diagnostic, cancellationToken).ConfigureAwait(false);
+                case ContentUnderstandingSetupOutcome.Refused refusedEndpoint:
+                    return await FailAsync(run, etag, FailureClass.Resumable,
+                        AiSeedChainRejectionCodes.ContentUnderstandingEndpointRefused, refusedEndpoint.Diagnostic, cancellationToken).ConfigureAwait(false);
                 case ContentUnderstandingSetupOutcome.Failed cuFailed:
                     return await FailAsync(run, etag, FailureClass.Resumable,
                         AiSeedChainRejectionCodes.ContentUnderstandingSetupFailed, cuFailed.Diagnostic, cancellationToken).ConfigureAwait(false);
