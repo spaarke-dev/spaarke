@@ -53,11 +53,11 @@ so every read is still limited to what the user may see. Every one of these cond
 
    Both rows go through the same helper under the same seven conditions, caps and ArchTests. Row 1b is recorded on
    the run record as a coded run that regards its record.
-   **Row 1b known limit (owner decisions D-032-internal, D-032-internal-gaps, D-032-finance-shared):** row 1b's output
+   **Row 1b known limit (owner decisions D-032-internal, D-032-internal-gaps, D-032-finance-shared; owner rule 2026-12-01):** row 1b's output
    is stored on the record, so it is shared, not caller-scoped. The matter summary is built from what the generating
-   user can see, including the matter's spend and documents narrower than the matter. Every internal user with Read on
-   the matter can read it, including one without `finance.read`. External users don't reach it, because no surface
-   shows it to them. A future row whose output is stored on a record states its own rule for whose view the output may
+   user can see, including the matter's spend and documents narrower than the matter. Owner rule: anyone with Read on
+   the matter may read it, including content from any field or document related to it (so also a user without
+   `finance.read`). The external plane does not expose the column; nothing else limits who reads it. A future row whose output is stored on a record states its own rule for whose view the output may
    carry.
    **Both rows:** access is checked once, at start. A revoke during a run can take up to the 50-minute cap to apply
    (the run's app-only SPE broker reads don't see it). The owner confirmed this on 2026-12-01.

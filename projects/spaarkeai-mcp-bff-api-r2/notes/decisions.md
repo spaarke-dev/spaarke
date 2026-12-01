@@ -229,7 +229,7 @@ Owner's words verbatim, then what each one means here.
 - **spec.md:** FR-10 rewritten; decision rows and assumption updated; ADR Tensions gains a second Path B.
 - **Still needs the owner's go at deploy:** the Dataverse rows (two new Actions, the Binding retarget), via `scripts/dataverse/Set-MatterSummaryCapability.ps1`; and the MatterHeader/RecordHeader PCF deploy.
 
-## D-032-internal (2026-11-30): the shared matter summary is internal-only; external users have no access to it
+## D-032-internal (2026-11-30): the shared matter summary is internal-only (corrected 2026-12-01: the rule is Read on the record, see D-032-finance-shared)
 
 - **Finding (032 security review, pass 1, F1):** the summary is collected from what the user who generates it can see, including Restricted document summaries and the matter's finance figures. It is stored in `sprk_matter.sprk_recordsummary`, which has no field security and is shown by the Matter/Record Header PCF. A flagged-external user (`sprk_isexternal`) with a share on the matter could therefore read text derived from content the BFF refuses them directly.
 - **Owner answers:** "this should be for internal users only"; then "external uses will not have access--no issue is required".
@@ -248,6 +248,8 @@ Owner's words verbatim, then what each one means here.
 - **Owner answers (this session, 2026-12-01):**
   - First, offered "drop spend only", "drop spend and narrowed docs" (uac-r2's fix) or "keep as decided": **"Keep as decided"**.
   - Then, told that uac-r2 relayed a row 1b confirmation in its session "on the condition that the stored matter summary holds only what every matter reader may see", and asked which stands: **"Keep as decided"** again.
-- **Decision:** no change. The stored summary keeps the spend and narrowed documents. Every internal user with Read on the matter sees the one summary, built from the generating user's view, including a user without `finance.read`. This extends D-032-internal-gaps to finance. External users are still excluded by surface (D-032-internal).
+- **Decision:** no change. The stored summary keeps the spend and narrowed documents. Every internal user with Read on the matter sees the one summary, built from the generating user's view, including a user without `finance.read`. This extends D-032-internal-gaps to finance. Who may read it is the owner's rule below, not a surface exclusion.
 - **ADR-052:** row 1b states this as a known limit, not a caller-independent-output condition. The header records the owner's 2026-12-01 confirmation of rows 1a and 1b, with the 50-minute revoke limit, and uac-r2's review of the text.
 - **Revisit if:** `finance.read` becomes a confidentiality boundary that a matter's readers must not cross (for example, budget figures hidden from some internal teams). Then drop the finance section from the stored input and compute spend at read time as the caller.
+- **Owner rule (uac-r2's session, 2026-12-01; recorded in uac-r2 notes/decisions.md 9200a5d0f1):** "the summary is only on the model driven app form and therefore only accessible to licensed users; if the user has access to the record then they have access to read the summary including content from any fields / documents related to the record." uac-r2 withdrew its merge blocker on this ruling.
+- **Correction to D-032-internal (uac-r2 code check, 2026-12-01):** "external users have no access" holds only for the external plane, which does not expose the column (ReadableColumns, fetch/record guards), and for CIAM, which MCP refuses. A same-tenant B2B guest with Read on the matter can read the summary through MCP or directly in Dataverse. The owner's rule above makes that intended. The rule is Read on the record, not a surface exclusion.
