@@ -78,9 +78,19 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
+        // The awaited step that runs this dispatch (task 015b-3a); the store checks it again on its own read. No such step: not this wait.
+        var awaitedStep = run.State.AwaitedStepFor(dispatch);
+        if (awaitedStep is null)
+        {
+            _logger.LogInformation(
+                "Intake run {RunId}: not awaiting {Operation} attempt {DispatchAttempt}; the engine timeout changes nothing",
+                dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
         var stop = new IntakeExternalStop(
             IntakeExternalStopKind.Hold, IntakeEngineOperations.StageOf(dispatch.Operation), IntakeEngineCodes.Timeout, TimeoutMessage);
-        var result = await _store.StopAwaitedStepAsync(dispatch.RunId, dispatch.Operation, dispatch.Key, acceptUnrecordedExecution: true, stop, ct).ConfigureAwait(false);
+        var result = await _store.StopAwaitedStepAsync(dispatch.RunId, awaitedStep, dispatch.Key, acceptUnrecordedExecution: true, stop, ct).ConfigureAwait(false);
         switch (result)
         {
             case IntakeExternalWriteResult.Written:

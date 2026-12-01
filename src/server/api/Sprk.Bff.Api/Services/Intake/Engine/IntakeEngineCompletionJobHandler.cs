@@ -108,7 +108,9 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
         // the next step awaiting (undispatched) BEFORE it sends, and records the dispatch after, so in that window the execution id
         // still names the previous dispatch and a redelivered completion of it must not be taken for the new step's (review F1).
         var key = dispatch.Key;
-        if (run.State.Awaiting is not { Dispatched: true } awaiting || awaiting.Step != dispatch.Operation)
+        // The awaited STEP is the one that runs this dispatch (task 015b-3a: a step named operation.suffix runs the operation too).
+        var awaitedStep = run.State.AwaitedStepFor(dispatch, dispatched: true);
+        if (awaitedStep is null)
         {
             // Not waiting for this dispatch: either an earlier delivery of THIS completion recorded it (finish its continuation when
             // that died before the send), or the wait ended or moved on some other way (held, failed, the next step): nothing.
@@ -150,7 +152,7 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
         {
             case Disposition.Record:
                 var result = new IntakeHarnessResultReference { Kind = decision.ResultKind!, Reference = dispatch.OutPrefix };
-                if (!await _store.RecordExternalStepResultAsync(dispatch.RunId, dispatch.Operation, result, ct, expectedExecutionId: key).ConfigureAwait(false))
+                if (!await _store.RecordExternalStepResultAsync(dispatch.RunId, awaitedStep, result, ct, expectedExecutionId: key).ConfigureAwait(false))
                 {
                     // Changed since the read (a timeout, a hold, another delivery): decide again on the stored state.
                     return Retry("the run changed while its completion was recorded");
@@ -166,7 +168,7 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
                 var stop = new IntakeExternalStop(
                     decision.Disposition == Disposition.Fail ? IntakeExternalStopKind.Fail : IntakeExternalStopKind.Hold,
                     IntakeEngineOperations.StageOf(dispatch.Operation), decision.Code!, decision.Message!);
-                var written = await _store.StopAwaitedStepAsync(dispatch.RunId, dispatch.Operation, key, acceptUnrecordedExecution: false, stop, ct).ConfigureAwait(false);
+                var written = await _store.StopAwaitedStepAsync(dispatch.RunId, awaitedStep, key, acceptUnrecordedExecution: false, stop, ct).ConfigureAwait(false);
                 switch (written)
                 {
                     case IntakeExternalWriteResult.Written:

@@ -600,7 +600,7 @@ public class IntakeRunStore
             var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status)
                 || run.State.Awaiting is not { Dispatched: true } awaiting || awaiting.Step != step || run.State.Steps.ContainsKey(step)
-                || (expectedExecutionId is not null && run.EngineExecutionId != expectedExecutionId))
+                || (expectedExecutionId is not null && (run.EngineExecutionId != expectedExecutionId || !ExecutionBelongsToStep(run.State, step, expectedExecutionId))))
             {
                 return false;
             }
@@ -703,9 +703,18 @@ public class IntakeRunStore
             return false;
         }
 
-        return (awaiting.Dispatched && run.EngineExecutionId == executionId)
-            || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId));
+        return ExecutionBelongsToStep(run.State, step, executionId)
+            && ((awaiting.Dispatched && run.EngineExecutionId == executionId)
+                || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId)));
     }
+
+    /// <summary>
+    /// Task 015b-3a: an execution id that is an engine dispatch key must be a dispatch the step runs (its operation, and for an
+    /// <c>operation.suffix</c> step its own attempt: <see cref="IntakeRunState.StepRunsDispatch"/>). An id of another shape carries no
+    /// operation and keeps the earlier rule (only the exact-match check applies).
+    /// </summary>
+    private static bool ExecutionBelongsToStep(IntakeRunState state, string step, string executionId) =>
+        !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch) || state.StepRunsDispatch(step, dispatch);
 
     /// <summary>
     /// #3353: with no execution id recorded, only the timeout of the step's CURRENT attempt applies. A leftover timeout of an earlier
