@@ -100,7 +100,7 @@ The order of checks on a firm named in the request body does not yet give NFR-01
 
 | Field | Value |
 |---|---|
-| **Status** | In progress. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. Remaining: add both columns to the next SpaarkeMaster version, and put the script on task 112's apply list. |
+| **Status** | Source done 2026-12-01: PR #3499 (merge 666ba9a61e, owner "Yes auto merge") adds both columns to SpaarkeMaster source, together with three more that also existed only on dev (`sprk_invoice.sprk_correctionnote`, `sprk_invoice.sprk_decisionnote`, `sprk_invoicecorrection.sprk_note`), all copied unchanged from a dev export. They ship in SpaarkeMaster 1.3.4.0, which provisioning-r1 is preparing for ACME, so no customer environment runs the scripts. Issue stays open until 1.3.4.0 is published. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. |
 | **Urgency** | now |
 | **Filed** | 2026-11-13 (reported by ontology-r1 from the dev log) |
 | **Source** | Dev log, 2026-11-13 03:27:38Z: `POST /api/finance/matters/{id}/recalculate` → Dataverse 400 `0x80048d19` on the Pending Spend PATCH |
