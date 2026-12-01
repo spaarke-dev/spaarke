@@ -249,6 +249,21 @@ public sealed class ArmTemplateInspectorTests
         defaults.RootElement.GetProperty("modelDeployments").EnumerateObject().Select(p => p.Value.GetString()).Distinct()
             .Should().BeEquivalentTo(PinnedModelCatalog.ContentUnderstandingDeployments.Select(d => d.Name),
                 "H12a's defaults PATCH must point at the deployments the template creates");
+
+        // Every embedded analyzer resolves its models through the defaults: each name it states must be a key there.
+        var defaultKeys = defaults.RootElement.GetProperty("modelDeployments").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        ContentUnderstandingAnalyzerSet.Embedded.Should().NotBeEmpty();
+        foreach (var analyzer in ContentUnderstandingAnalyzerSet.Embedded)
+        {
+            using var analyzerJson = JsonDocument.Parse(analyzer.Json);
+            var models = analyzerJson.RootElement.GetProperty("models");
+            foreach (var role in new[] { "completion", "embedding" })
+            {
+                models.TryGetProperty(role, out var model).Should().BeTrue($"analyzer '{analyzer.AnalyzerId}' states models.{role}");
+                defaultKeys.Should().Contain(model.GetString()!,
+                    $"analyzer '{analyzer.AnalyzerId}' models.{role} must be a key of the defaults' modelDeployments");
+            }
+        }
     }
 
     /// <summary>
