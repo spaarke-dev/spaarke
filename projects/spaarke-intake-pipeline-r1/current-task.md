@@ -6,7 +6,7 @@
 ## Quick Recovery
 | Field | Value |
 |---|---|
-| **Active** | None running. 015b ✅ merged `17cfb77e58` (pushed); worktree removed; acclerator-r1 and ontology-r1 told (both: no conflict). Publish-size run for 015b may still be in the background (C:\wt015m / C:\wt015b): record the result in notes/015b-nda-refused-edit-repair.md, then remove both with Remove-WorktreeSafe. |
+| **Active** | None running. 015b ✅ merged `17cfb77e58` (pushed); worktree removed; acclerator-r1 and ontology-r1 told (both: no conflict). Publish size: 015b +0.03 MB over 015a (42.00 MB, 194 files; notes/015b); the master comparison is redone after the master merge. Measurement worktrees removed. |
 | **015 (015a)** | ✅ merged `9795b6cc60` + follow-up merge (re-check F3/K fixes `e52c516830`). Publish size +0.01 MB (41.96 → 41.97, 194 files). Filed #3498 (analysis routes refuse a service-request analysis; fix must keep it hidden from the requester until return; with uac-r2). Schema script `scripts/Add-IntakeSourceStandardColumns.ps1` NOT run: every NDA Persist fails until it is (owner OK needed). Agent worktree removed. |
 | **024** | ✅ merged `296ee787ec` (pushed). AccessTableReaderScanTests lists sprk_processingjob as not access (runs read per request after the caller-scoped request check, both routes; uac-r2 accepts on that condition and verifies in the diff). PR must: send uac-r2 the access diff vs merge base, state the route depends on #2393 off dev (403 fail closed), and answer how the internal route is guarded (IntakeRunStatusAuthorizationFilter, caller OBO Read on the request). Worktree removed.
 | **020** | ✅ merged `0f5fe458a7`, completion `c4808a1fa0`. Worktree removed.
