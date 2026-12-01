@@ -167,6 +167,84 @@ public sealed class AgreementAi : IAgreementAi
         return plan;
     }
 
+    /// <inheritdoc />
+    public async Task<AgreementReplanResult> ReplanRefusedEditsAsync(
+        AgreementReplanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SegmentationJson);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.KeptPlanJson);
+        ArgumentNullException.ThrowIfNull(request.RefusedEdits);
+
+        // Caller bugs, checked before any Action runs and never quoting the document: a malformed segmentation or kept plan, a kept plan whose
+        // edits do not fit the segmentation (the replay in FromKeptPlan), a repeated refused index.
+        var segmentation = AgreementSegmentation.Parse(request.SegmentationJson);
+        var keptPlan = AgreementEditPlanAssembler.ParseKeptPlan(request.KeptPlanJson, segmentation);
+        if (request.RefusedEdits.Select(r => r.Index).Distinct().Count() != request.RefusedEdits.Count)
+        {
+            throw new ArgumentException("Two refused edits have the same index.", nameof(request));
+        }
+
+        var toRewrite = request.RefusedEdits.Where(AgreementEditPlanAssembler.CanRewrite).ToList();
+        if (toRewrite.Count == 0)
+        {
+            // Nothing the model could rewrite: no Action runs, nothing changes.
+            var unchanged = AgreementEditPlanAssembler.AssembleReplan(
+                JsonSerializer.SerializeToElement(new { edits = Array.Empty<object>() }), segmentation, keptPlan, request.RefusedEdits);
+            _logger.LogInformation(
+                "Agreement refused edits not rewritten: subjectId={SubjectId} refused={RefusedCount} sent=0", request.SubjectId, request.RefusedEdits.Count);
+            return unchanged;
+        }
+
+        const string consumerType = ConsumerTypes.AgreementEditReplan;
+        var action = await ResolveAsync(consumerType, request.SubjectId, cancellationToken).ConfigureAwait(false);
+
+        var topicIds = toRewrite.Select(r => r.TopicId).ToHashSet(StringComparer.Ordinal);
+        var input = ToElement(new
+        {
+            has_tracked_changes = segmentation.HasTrackedChanges,
+            has_comments = segmentation.HasComments,
+            has_hidden_text = segmentation.HasHiddenText,
+            sections = segmentation.Sections.Select(s => new { index = s.Index, number = s.Number, heading = s.Heading, para_key = s.ParaKey, text = s.Text }),
+            standard = new
+            {
+                name = PinnedNdaStandard.Name,
+                version = PinnedNdaStandard.Version,
+                scope = PinnedNdaStandard.Scope,
+            },
+            topics = PinnedNdaStandard.Topics.Where(t => topicIds.Contains(t.Id)).Select(t => new { id = t.Id, position = t.Position }),
+            kept_edits = AgreementEditPlanAssembler.KeptEditsForPrompt(keptPlan),
+            refused_edits = toRewrite.Select(r => new
+            {
+                refused_index = r.Index,
+                topic = r.TopicId,
+                reason = r.Code,
+                original = ReadContent(r.Content!),
+            }),
+        });
+
+        // ONE model call. Nothing below asks again: a failure is classified and thrown, a refused rewrite is reported.
+        var output = await RunAsync(action, consumerType, input, request.TenantId, request.SubjectId, cancellationToken)
+            .ConfigureAwait(false);
+
+        AgreementReplanResult result;
+        try
+        {
+            result = AgreementEditPlanAssembler.AssembleReplan(output, segmentation, keptPlan, request.RefusedEdits);
+        }
+        catch (AgreementOutputRefusal ex)
+        {
+            throw Fail(ex.ReasonCode, consumerType, request.SubjectId, innerException: null,
+                $"The rewrite of the refused edits for consumer type '{consumerType}' was refused at '{ex.Path}'.", ex.Path);
+        }
+
+        _logger.LogInformation(
+            "Agreement refused edits rewritten: subjectId={SubjectId} refused={RefusedCount} sent={SentCount} replaced={ReplacedCount} stillRefused={StillRefusedCount}",
+            request.SubjectId, request.RefusedEdits.Count, toRewrite.Count, result.Replacements.Count, result.StillRefused.Count);
+        return result;
+    }
+
     // ── Output parsing ──────────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -343,4 +421,20 @@ public sealed class AgreementAi : IAgreementAi
     }
 
     private static JsonElement ToElement<T>(T payload) => JsonSerializer.SerializeToElement(payload);
+
+    /// <summary>A refused edit's JSON for the prompt. Content that is not a JSON object is a caller bug (ArgumentException, never the text).</summary>
+    private static JsonElement ReadContent(AgreementEditContent content)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(content.EditJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                ? doc.RootElement.Clone()
+                : throw new ArgumentException("A refused edit's content is not a JSON object.", nameof(content));
+        }
+        catch (JsonException)
+        {
+            throw new ArgumentException("A refused edit's content is not valid JSON.", nameof(content));
+        }
+    }
 }
