@@ -6,7 +6,7 @@
 ## Quick Recovery
 | Field | Value |
 |---|---|
-| **Active** | Task 015b (refused-edit repair), FULL, opus/high. The first implementer stopped with 7 design questions; the main session settled them from the owner's 2026-11-26 rules (decisions.md, last row) and split the task. Running in parallel, each in its own worktree off `agent/015b-refused-repair` (7336d9fc1d): 015b-1 engine (`agent/015b-engine`, sonnet), 015b-2 facade (`agent/015b-facade`, sonnet), 015b-4 approval item (`agent/015b-item`, sonnet). NEXT: merge the three into `agent/015b-refused-repair` → 015b-3 orchestrator + harness (opus: step `redline.repair` names operation `redline`, attempt + 1; repair-plan AI step; notes from the first pass; new plan blob + hash) → one adversarial review (opus) → fixes → merge to project branch, build, tests, ArchTests, publish size → ✅; tell acclerator-r1 (engine flags) and ontology-r1 (if Signals files touched). The empty worktree `spaarke-wt-agent-015b-repair` holds the parent branch. |
+| **Active** | Task 015b (refused-edit repair), FULL, opus/high. Parts 015b-1 engine (`--comment-refused`, plan key `notes`), 015b-2 facade (`ReplanRefusedEditsAsync`, new Action `agreement-edit-replan`) and 015b-4 approval item (refused count + list in the decision plan, `FoundStep.tsx`) are merged into `agent/015b-refused-repair` (8f0daaa0ac; build clean, 6,727 scoped tests pass); their worktrees are removed. 015b-3 orchestrator + harness RUNNING (opus) in `C:\code_files\spaarke-wt-agent-015b-repair`. NEXT: one adversarial review (opus) of the whole 015b diff → fixes with scoped re-checks → merge to project branch, build, tests, ArchTests, publish size → ✅; tell acclerator-r1 (engine flags, notes/015b-1-engine.md) and ontology-r1 (Signals files listed in notes/015b-4-approval-item.md). |
 | **015 (015a)** | ✅ merged `9795b6cc60` + follow-up merge (re-check F3/K fixes `e52c516830`). Publish size +0.01 MB (41.96 → 41.97, 194 files). Filed #3498 (analysis routes refuse a service-request analysis; fix must keep it hidden from the requester until return; with uac-r2). Schema script `scripts/Add-IntakeSourceStandardColumns.ps1` NOT run: every NDA Persist fails until it is (owner OK needed). Agent worktree removed. |
 | **024** | ✅ merged `296ee787ec` (pushed). AccessTableReaderScanTests lists sprk_processingjob as not access (runs read per request after the caller-scoped request check, both routes; uac-r2 accepts on that condition and verifies in the diff). PR must: send uac-r2 the access diff vs merge base, state the route depends on #2393 off dev (403 fail closed), and answer how the internal route is guarded (IntakeRunStatusAuthorizationFilter, caller OBO Read on the request). Worktree removed.
 | **020** | ✅ merged `0f5fe458a7`, completion `c4808a1fa0`. Worktree removed.
@@ -24,7 +24,7 @@
 3. Copilot-door default for send-email-updates (now OFF).
 4. Read-only dev check that the claimer column is unsecured (025 guard).
 5. PR of 019+025+018+020+024+015 with master merged in, on the owner's go.
-7. 015b: should edits refused by the facade's exact-match pre-check get the same one AI rewrite as engine refusals (the facade does not return their content today)?
+7. Seed the new `agreement-edit-replan` Action row and Binding on dev (`Ensure-ActionRow.ps1` + Binding seed) before the BFF with 015b reaches dev; otherwise the catalog health check reports Degraded.
 6. Older: staging retention on stamps (7-day soft delete); 006 live threaded-reply test send.
 
 ## Decisions this session (2026-12-01, all in notes/decisions.md)
