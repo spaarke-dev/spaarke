@@ -1039,6 +1039,36 @@ Record ownership across business units > Save) before the first cross-unit role 
 
 ---
 
+### ISS-054 — Nine code pages and two PCF controls do not build from a clean checkout (dependencies missing from package.json)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-01 |
+| **Source** | Building SpaarkeMaster 1.3.4.0 from master `2e81b4f844` (PR #3504) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3505 |
+
+**Description**
+
+Rebuilding every packaged code page and PCF control from a clean checkout for the 1.3.4.0 release failed for nine code pages and two PCF controls. The nine pages import `@lexical/*`, `dompurify` and `@fluentui/react-tabster` (through the source-compiled shared UI library) without declaring them in their own `package.json`. The two PCF controls failed because `src/client/shared/Spaarke.Communication.Components` had no installed dependencies, and its install is not part of the PCF build. The release build installed the missing packages without saving them, so 1.3.4.0 is correct, but the next release owner, a CI build or a new worktree hits the same failures. Any release that rebuilds bundles stalls until someone finds the missing packages again.
+
+**Entry-points**
+
+- Rebuild any affected page: `cd src/solutions/<Page> && npm install --legacy-peer-deps --no-audit --no-fund && npm run build` (fails on an unresolved `@lexical/*`, `dompurify` or `@fluentui/react-tabster` import)
+- PR #3504 release-log row (2026-12-01, SpaarkeMaster 1.3.4.0) lists the rebuilt pages
+- `src/client/shared/Spaarke.UI.Components/src` (the imports the pages compile in)
+
+**Suggested fix**
+
+Declare the shared library's runtime dependencies in each consuming page (or a shared Vite/webpack alias plus one install point), add the Communication components install to the PCF build script, and add a CI job that builds every packaged code page from a clean checkout.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: PR #3504; FAILURE-MODES AP-1 (PCF build:prod); #3463 (a similar react-tabster mapping fix for the decisions widget)
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
