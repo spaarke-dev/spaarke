@@ -125,6 +125,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     public const string SignalREnabledParameterKey = "signalrEnabled";
 
     /// <summary>
+    /// Non-secret parameter key carrying the eBilling opt-in (#2232 / #1915) — validated by
+    /// <see cref="Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule"/> (the rule POST /api/runs applied) and
+    /// sent as customer.bicep's <c>deployEbilling</c>. Absent = <c>false</c>.
+    /// </summary>
+    public const string EbillingEnabledParameterKey = "ebillingEnabled";
+
+    /// <summary>
     /// Non-secret parameter key carrying an ISO-8601 timestamp for
     /// <c>sprk_dataverseenvironment.sprk_provisionedon</c>. When present +
     /// non-empty, H2a runs in upgrade mode (spec.md FR-34 / design.md §14A.5).
@@ -311,6 +318,17 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         var signalrEnabled = TryGetNonEmpty(parameters, SignalREnabledParameterKey, out var signalRaw)
             && bool.TryParse(signalRaw, out var signalParsed)
             && signalParsed;
+        // eBilling opt-in (#2232 / #1915) — the rule POST /api/runs applied, re-checked here as defence in depth (a run
+        // stored before the rule existed, or a Model 2 run): refused before anything is deployed.
+        if (Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.Validate(run.TenancyModel, parameters)
+            is Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeOutcome.Invalid ebillingInvalid)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, ebillingInvalid.RejectionCode,
+                $"Run parameter '{EbillingEnabledParameterKey}': {ebillingInvalid.Diagnostic} Nothing has been deployed.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        var ebillingEnabled = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw)
+            && string.Equals(ebillingRaw, "true", StringComparison.Ordinal);
         // ISH-08: optional OpenAI region override (see OpenAiLocationParameterKey doc).
         // Absence => null => Bicep parameter default (westus3) wins.
         var openAiLocation = TryGetNonEmpty(parameters, OpenAiLocationParameterKey, out var openAiLoc)
@@ -327,7 +345,8 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             EnvironmentName: environmentName,
             Location: location,
             SignalREnabled: signalrEnabled,
-            OpenAiLocation: openAiLocation);
+            OpenAiLocation: openAiLocation,
+            EbillingEnabled: ebillingEnabled);
 
         // (7) Structural pre-flight on the resolved template — model-version pin + Key Vault
         //     reference identity. Pure JSON checks; fail fast before ARM traffic. Only Inspect is
@@ -684,6 +703,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         Check(outputs.OntologyWriterObjectId, nameof(BicepDeployOutputs.OntologyWriterObjectId));
         // ISS-022: required only when SignalR was deployed — H4b's keyless connection string needs the host.
         if (outputs.SignalRDeployed) Check(outputs.SignalRHostName, nameof(BicepDeployOutputs.SignalRHostName));
+        // eBilling: required only when deployed — H12a needs the Content Understanding endpoint, H4b the file store's.
+        if (outputs.EbillingDeployed)
+        {
+            Check(outputs.EbillingFileStoreBlobEndpoint, nameof(BicepDeployOutputs.EbillingFileStoreBlobEndpoint));
+            Check(outputs.ContentUnderstandingEndpoint, nameof(BicepDeployOutputs.ContentUnderstandingEndpoint));
+            Check(outputs.ContentUnderstandingName, nameof(BicepDeployOutputs.ContentUnderstandingName));
+        }
         return missing;
     }
 
@@ -795,6 +821,11 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         run.InterStepState.OntologyWriterObjectId = outputs.OntologyWriterObjectId;
         // ISS-022: set only when SignalR was deployed; null otherwise, so H4b writes no SignalR setting.
         run.InterStepState.SignalRHostName = outputs.SignalRDeployed ? outputs.SignalRHostName : null;
+        // eBilling (#2232 / #1915): the flag always; the endpoints only when deployed (null otherwise), so H4b writes no
+        // eBilling setting and H12a skips the Content Understanding setup on a stamp without eBilling.
+        run.InterStepState.EbillingDeployed = outputs.EbillingDeployed;
+        run.InterStepState.EbillingFileStoreBlobEndpoint = outputs.EbillingDeployed ? outputs.EbillingFileStoreBlobEndpoint : null;
+        run.InterStepState.ContentUnderstandingEndpoint = outputs.EbillingDeployed ? outputs.ContentUnderstandingEndpoint : null;
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)

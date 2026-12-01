@@ -74,6 +74,11 @@ public sealed class ArmTemplateInspectorTests
             .Select(m => m.Groups[1].Value)
             .Where(n => n != "resourceGroupName")
             .Where(n => n != "signalrHostName")   // ISS-022: optional - customer.bicep emits '' unless signalrEnabled; H2a requires it only when SignalR deployed
+                                                  // eBilling (#2232 / #1915): the one required BOOL output - a template without it would deploy no eBilling while
+                                                  // the run asked for it. (signalrEnabled predates the rule and stays optional.)
+            .Concat(System.Text.RegularExpressions.Regex.Matches(source, @"ReadBool\(root, ""([A-Za-z]+)""\)")
+                .Select(m => m.Groups[1].Value)
+                .Where(n => n != "signalrEnabled"))
             .Distinct();
 
         mapped.Should().BeEquivalentTo(ArmDeploymentRunner.RequiredOutputNames);

@@ -88,10 +88,36 @@ public static class PerEnvSourceCatalog
         new("from-h2a-output:signalr_enabled", "signalr_enabled", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed",
             r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName)),
+        // eBilling (#2232 / #1915): every eBilling source resolves ONLY when H2a deployed eBilling (InterStepState.EbillingDeployed)
+        // and is null otherwise; the manifest entries are `required: false`, so a stamp without eBilling writes none of them
+        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false.
+        new("from-h2a-output:ebilling_file_store_blob_endpoint", "ebilling_file_store_blob_endpoint", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingFileStoreBlobEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.EbillingFileStoreBlobEndpoint)),
+        new("from-h2a-output:content_understanding_endpoint", "content_understanding_endpoint", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.ContentUnderstandingEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.ContentUnderstandingEndpoint)),
+        new("from-h2a-output:ebilling_enabled", "ebilling_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — \"true\" when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, "true")),
+        // HARD RULE: the reconcile job deletes blobs (DEF-044 open) — an eBilling stamp gets "false", never "true".
+        new("from-h2a-output:ebilling_stored_file_reconcile_enabled", "ebilling_stored_file_reconcile_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — always \"false\" when eBilling was deployed (DEF-044)",
+            r => EbillingSettings.WhenDeployed(r, "false")),
+        // EB-D-164: production stamps scan (customer.bicep enables Defender when environmentName == 'prod'); absent = scanning on
+        // in the BFF. Only a non-prod eBilling stamp, which has no scanning, is told "false".
+        new("from-h2a-output:ebilling_malware_scanning_enabled", "ebilling_malware_scanning_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) + intake '{IntakeParameterCatalog.EnvironmentName}' — \"false\" only on a non-prod eBilling stamp",
+            r => EbillingSettings.WhenDeployed(r, EbillingSettings.IsProduction(r) ? null : "false")),
         Output("from-h3-output:bff_app_client_id", HandlerIds.H3, nameof(InterStepState.BffAppRegId), r => r.InterStepState.BffAppRegId),
         // T245b: the Dataverse environment URL — a plain app setting (it was a KV secret H4 could never
         // write: H5 runs after H4). H4b ← H5 in the DAG.
         Output("from-h5-output:dataverse_env_url", HandlerIds.H5, nameof(InterStepState.DataverseEnvUrl), r => r.InterStepState.DataverseEnvUrl),
+        // eBilling (#2232): Finance__FileStore__TenantId is the environment's Dataverse ORGANIZATION id (H5's WhoAmI answer) — never
+        // the Entra tenant. Only when eBilling was deployed (H2a output); H5 fails an eBilling stamp whose WhoAmI carried none.
+        new("from-h5-output:ebilling_file_store_tenant_id", "ebilling_file_store_tenant_id", HandlerIds.H5,
+            $"InterStepState.{nameof(InterStepState.DataverseOrganizationId)} ({HandlerIds.H5} output), only when InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output)",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.DataverseOrganizationId)),
         // T227c (G18): the customer's SPE container — a plain setting (EmailProcessing__DefaultContainerId,
         // Communication__ArchiveContainerId). It was a KV secret nothing could write (H8 runs after H4). H4b ← H8.
         Output("from-h8-output:spe_container_id", HandlerIds.H8, nameof(InterStepState.SpeContainerId), r => r.InterStepState.SpeContainerId),
@@ -160,4 +186,15 @@ public static class PerEnvSourceCatalog
             r => r.Parameters.NonSecret.TryGetValue(intakeKey, out var v) ? v?.Trim() : null);
 
     private static string KeyOf(string expression) => expression[(expression.IndexOf(':') + 1)..];
+
+    /// <summary>The eBilling sources' gate: a value only on a run whose H2a deployed eBilling.</summary>
+    private static class EbillingSettings
+    {
+        public static string? WhenDeployed(ProvisioningRun run, string? value)
+            => run.InterStepState.EbillingDeployed == true && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+        // The same test customer.bicep applies to enableMalwareScanning (environmentName == 'prod').
+        public static bool IsProduction(ProvisioningRun run)
+            => string.Equals(IntakeParameterCatalog.ResolveEnvironmentName(run.Parameters.NonSecret), "prod", StringComparison.Ordinal);
+    }
 }

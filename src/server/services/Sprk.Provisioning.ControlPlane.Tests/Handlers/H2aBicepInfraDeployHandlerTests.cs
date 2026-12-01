@@ -815,6 +815,97 @@ public sealed class H2aBicepInfraDeployHandlerTests
         failure.Diagnostic.Should().Contain(nameof(BicepDeployOutputs.SignalRHostName));
     }
 
+    // ---------- eBilling (#2232 / #1915): the opt-in, the Model 2 refusal, the outputs ----------
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData(null, false)]
+    public async Task Ebilling_Flag_FlowsToTheRunnerRequest_OnModel1(string? flagValue, bool expected)
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        if (flagValue is not null) run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = flagValue;
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs(ebillingDeployed: expected));
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-1"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        runner.LastRequest!.EbillingEnabled.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Ebilling_TrueOnModel2_IsRefusedBeforeAnythingIsDeployed()
+    {
+        var run = BuildRun(tenancyModel: "Model2");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = "true";
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var repo = new FakeRepository(run, etag: "etag-ebill-m2");
+        var handler = BuildHandler(repo, runner, FakeArmKeyVaultRefProbe.Match(), new FakeUpgradeDriftDetector(), RealInspector());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.Model2UnsupportedRejectionCode);
+        failure.Diagnostic.Should().Contain("Lighthouse");
+        runner.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Ebilling_AValueThatIsNotExactlyTrueOrFalse_IsRefused()
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = "True";
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-bad"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.InvalidRejectionCode);
+        runner.CallCount.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ebilling_PersistsTheFlag_AndTheEndpointsOnlyWhenDeployed(bool deployed)
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = deployed ? "true" : "false";
+        var repo = new FakeRepository(run, etag: "etag-ebill-persist");
+        var handler = BuildHandler(repo, FakeBicepDeployRunner.Success(BuildOutputs(ebillingDeployed: deployed)),
+            FakeArmKeyVaultRefProbe.Match(), new FakeUpgradeDriftDetector(), RealInspector());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var state = repo.LastWrittenRun!.InterStepState;
+        state.EbillingDeployed.Should().Be(deployed);
+        state.EbillingFileStoreBlobEndpoint.Should().Be(deployed ? "https://sprkacmeprodbill.blob.core.windows.net/" : null);
+        state.ContentUnderstandingEndpoint.Should().Be(deployed ? "https://sprk-acme-prod-cu.services.ai.azure.com/" : null);
+    }
+
+    [Fact]
+    public async Task Ebilling_DeployedButAnEndpointBlank_FailsQuarantineRequired_NamingTheField()
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = "true";
+        var outputs = CopyWithBlankContentUnderstandingEndpoint(BuildOutputs(ebillingDeployed: true));
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-blank"), FakeBicepDeployRunner.Success(outputs),
+            FakeArmKeyVaultRefProbe.Match(), new FakeUpgradeDriftDetector(), RealInspector());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.BicepDeployOutputsIncomplete);
+        failure.Diagnostic.Should().Contain(nameof(BicepDeployOutputs.ContentUnderstandingEndpoint));
+    }
+
     // ---------- A38b requireSecretFreeIdentity gate — retired by task 225b ----------
     // customer.bicep's `requireSecretFreeIdentity` parameter had no effect after T226 and was removed together
     // with the intake key, the H2a read and the runner payload entry. Secret-free is now the H4 default
@@ -1037,7 +1128,33 @@ public sealed class H2aBicepInfraDeployHandlerTests
         return run;
     }
 
-    private static BicepDeployOutputs BuildOutputs(bool signalRDeployed = false) => new()
+    private static BicepDeployOutputs CopyWithBlankContentUnderstandingEndpoint(BicepDeployOutputs o) => new()
+    {
+        ResourceGroupName = o.ResourceGroupName,
+        UserAssignedIdentityResourceId = o.UserAssignedIdentityResourceId,
+        UserAssignedIdentityObjectId = o.UserAssignedIdentityObjectId,
+        UserAssignedIdentityClientId = o.UserAssignedIdentityClientId,
+        AppServiceName = o.AppServiceName,
+        AppServiceStagingSlotName = o.AppServiceStagingSlotName,
+        OpenAiEndpoint = o.OpenAiEndpoint,
+        AiSearchEndpoint = o.AiSearchEndpoint,
+        CosmosEndpoint = o.CosmosEndpoint,
+        KeyVaultName = o.KeyVaultName,
+        KeyVaultUri = o.KeyVaultUri,
+        ServiceBusFullyQualifiedNamespace = o.ServiceBusFullyQualifiedNamespace,
+        RedisEndpoint = o.RedisEndpoint,
+        ContentSafetyEndpoint = o.ContentSafetyEndpoint,
+        StorageBlobEndpoint = o.StorageBlobEndpoint,
+        OntologyWriterClientId = o.OntologyWriterClientId,
+        OntologyWriterObjectId = o.OntologyWriterObjectId,
+        SignalRDeployed = o.SignalRDeployed,
+        EbillingDeployed = o.EbillingDeployed,
+        EbillingFileStoreBlobEndpoint = o.EbillingFileStoreBlobEndpoint,
+        ContentUnderstandingEndpoint = "",
+        ContentUnderstandingName = o.ContentUnderstandingName,
+    };
+
+    private static BicepDeployOutputs BuildOutputs(bool signalRDeployed = false, bool ebillingDeployed = false) => new()
     {
         ResourceGroupName = "rg-spaarke-acme-prod",
         UserAssignedIdentityResourceId = ExpectedUamiRid,
@@ -1058,6 +1175,10 @@ public sealed class H2aBicepInfraDeployHandlerTests
         OntologyWriterObjectId = "ontology-writer-object-id",
         SignalRDeployed = signalRDeployed,
         SignalRHostName = signalRDeployed ? "sprk-acme-prod-signalr.service.signalr.net" : string.Empty,
+        EbillingDeployed = ebillingDeployed,
+        EbillingFileStoreBlobEndpoint = ebillingDeployed ? "https://sprkacmeprodbill.blob.core.windows.net/" : string.Empty,
+        ContentUnderstandingEndpoint = ebillingDeployed ? "https://sprk-acme-prod-cu.services.ai.azure.com/" : string.Empty,
+        ContentUnderstandingName = ebillingDeployed ? "sprk-acme-prod-cu" : string.Empty,
     };
 
     /// <summary>Repository fake — records last written run.</summary>

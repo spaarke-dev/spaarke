@@ -59,6 +59,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ContentSafetyEndpoint,
 
+    [Parameter(Mandatory = $false)]
+    [string]$ContentUnderstandingEndpoint = '',
+
     [Parameter(Mandatory = $true)]
     [string]$CosmosEndpoint,
 
@@ -73,6 +76,21 @@ param(
 
     [Parameter(Mandatory = $true)]
     [string]$DataverseEnvUrl,
+
+    [Parameter(Mandatory = $false)]
+    [string]$EbillingEnabled = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$EbillingFileStoreBlobEndpoint = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$EbillingFileStoreTenantId = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$EbillingMalwareScanningEnabled = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$EbillingStoredFileReconcileEnabled = '',
 
     [Parameter(Mandatory = $true)]
     [string]$KvVaultUri,
@@ -189,6 +207,18 @@ $settings = @(
 )
 
 if (-not [string]::IsNullOrWhiteSpace($OpenaiMonthlyLimitUsd)) { $settings += "AiSpendLimit__MonthlyLimitUsd=$OpenaiMonthlyLimitUsd" }
+
+if (-not [string]::IsNullOrWhiteSpace($ContentUnderstandingEndpoint)) { $settings += "ContentUnderstanding__Endpoint=$ContentUnderstandingEndpoint" }
+
+if (-not [string]::IsNullOrWhiteSpace($EbillingEnabled)) { $settings += "Ebilling__Enabled=$EbillingEnabled" }
+
+if (-not [string]::IsNullOrWhiteSpace($EbillingStoredFileReconcileEnabled)) { $settings += "Ebilling__StoredFileReconcileEnabled=$EbillingStoredFileReconcileEnabled" }
+
+if (-not [string]::IsNullOrWhiteSpace($EbillingFileStoreBlobEndpoint)) { $settings += "Finance__FileStore__BlobEndpoint=$EbillingFileStoreBlobEndpoint" }
+
+if (-not [string]::IsNullOrWhiteSpace($EbillingMalwareScanningEnabled)) { $settings += "Finance__FileStore__MalwareScanningEnabled=$EbillingMalwareScanningEnabled" }
+
+if (-not [string]::IsNullOrWhiteSpace($EbillingFileStoreTenantId)) { $settings += "Finance__FileStore__TenantId=$EbillingFileStoreTenantId" }
 
 if (-not [string]::IsNullOrWhiteSpace($SignalrMsiConnectionString)) { $settings += "Notifications__SignalR__ConnectionString=$SignalrMsiConnectionString" }
 
