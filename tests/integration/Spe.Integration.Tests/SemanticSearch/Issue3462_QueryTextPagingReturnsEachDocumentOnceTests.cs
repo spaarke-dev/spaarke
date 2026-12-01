@@ -148,6 +148,26 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
         page.IncludeTotalCount.Should().BeTrue();
         page.HighlightFields.Should().Equal(["content"]);
         page.Select.Should().BeEmpty();
+
+        page.SessionId.Should().NotBeNullOrEmpty("a ranked search asks for one replica, so its pages rank alike");
+        page.SessionId.Should().NotStartWith("_");
+        prefix.SessionId.Should().Be(page.SessionId, "the prefix must be ranked by the same replica as the page");
+    }
+
+    [Fact]
+    public async Task EveryPageOfOneRankedSearch_AsksForTheSameReplica_AndAnotherSearchForItsOwn()
+    {
+        var index = IndexWithDocumentAAtRows0And25();
+        var service = index.CreateService();
+
+        await service.SearchAsync(Request(limit: 20, offset: 0), Tenant);
+        await service.SearchAsync(Request(limit: 20, offset: 20), Tenant);
+        await service.SearchAsync(Request(limit: 20, offset: 0, query: "payment terms"), Tenant);
+
+        var sessions = index.Calls.Select(c => c.Options.SessionId).ToList();
+        sessions.Should().HaveCount(4);
+        sessions.Take(3).Distinct().Should().ContainSingle("page 1, page 2's prefix and page 2 belong to one search");
+        sessions[3].Should().NotBe(sessions[0], "a different search is its own session");
     }
 
     [Fact]
@@ -194,6 +214,7 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
         index.Calls.Should().ContainSingle();
         index.Calls[0].Options.OrderBy.Should().Equal(["documentId asc"], "the no-query path is unchanged");
         index.Calls[0].Options.Select.Should().BeEmpty();
+        index.Calls[0].Options.SessionId.Should().BeNull("the sorted no-query path is unchanged");
     }
 
     [Fact]
@@ -294,7 +315,7 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
 
         var response = await PostAsync(callerId, CrossRecordRequest("agreement", 5, first.Metadata.NextCursor));
 
-        response.StatusCode.Should().NotBe(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, "the cursor was valid; the prefix read failed");
         (await response.Content.ReadAsStringAsync()).Should().NotContain("doc-");
     }
 

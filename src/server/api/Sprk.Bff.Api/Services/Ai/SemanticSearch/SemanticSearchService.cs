@@ -223,6 +223,12 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 ? processedRequest.Query
                 : "*";
 
+            // GitHub #3462 review: an index with more than one replica may rank and break ties differently on each, so the
+            // pages of one ranked search, and the prefix read below, ask for the same replica. The session id is derived
+            // from the search itself, so every page of the same search carries the same one.
+            var sessionId = hasQueryText ? RankedSearchSessionId(searchText, indexFilter, hybridMode, limit) : null;
+            searchOptions.SessionId = sessionId;
+
             // GitHub #3462: a ranked search pages by index row (chunk), and a document has several chunks with different
             // scores, so its chunks fall into different pages and the document came back on more than one. Before a page
             // after the first, read which documents the rows before it hold (keys only), and skip those documents on this
@@ -235,9 +241,14 @@ public sealed class SemanticSearchService : ISemanticSearchService
                 alreadyPaged = await ReadDocumentKeysBeforeAsync(
                     searchClient,
                     searchText,
-                    (skip, size) => BuildSearchOptions(
-                        hybridMode, queryEmbedding, indexFilter, limit, skip, includeHighlights, hasQueryText,
-                        size, keysOnly: true),
+                    (skip, size) =>
+                    {
+                        var prefixOptions = BuildSearchOptions(
+                            hybridMode, queryEmbedding, indexFilter, limit, skip, includeHighlights, hasQueryText,
+                            size, keysOnly: true);
+                        prefixOptions.SessionId = sessionId;
+                        return prefixOptions;
+                    },
                     offset,
                     cancellationToken);
             }
@@ -460,6 +471,16 @@ public sealed class SemanticSearchService : ISemanticSearchService
         await _embeddingCache.SetEmbeddingForContentAsync(text, embedding, cancellationToken);
 
         return embedding;
+    }
+
+    /// <summary>
+    /// The Azure AI Search session id for a ranked search (GitHub #3462 review): the same for every page of the same search,
+    /// so its pages and prefix reads go to the same replica. A hex digest, so it never starts with "_" (reserved).
+    /// </summary>
+    internal static string RankedSearchSessionId(string searchText, string filter, string hybridMode, int limit)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(string.Join('\n', searchText, filter, hybridMode, limit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes), 0, 16);
     }
 
     /// <summary>
