@@ -88,6 +88,8 @@ public class AccessTableReaderScanTests
             // ebilling-r1 merge of master cae791a743: ontology task 167 (D-193) added DecisionParameterSources under Services/Signals,
             // which this scan takes in since UAC review F4.
             ["transactioncurrency"] = "A platform currency row: DecisionParameterSources reads the active currencies' name and ISO code to offer a budget's Currency choice, and checks that a chosen or defaulted currency is active with an ISO code before a budget is written. No access decision reads its columns.",
+            // spaarke-intake-pipeline-r1 task 024 (uac-r2 ruling (a)): the run-status route's workforce ceiling names the table.
+            ["sprk_processingjob"] = "A processing job (an intake run is job type 7): WorkforceRoleCeilingGate names it only to require the caller's role holds table Read before GET /servicerequests/{id}/runs (ReadServiceRequestRuns, ADR-008 endpoint filter); no access decision reads its columns. Which runs a caller sees is decided by the caller's rights on the parent request (ExternalMessageEndpoints.GetRecordRightsDecisionAsync), and the run rows are written only by the intake job's typed writer (IntakeRunStore, ADR-004).",
         };
 
     /// <summary>
