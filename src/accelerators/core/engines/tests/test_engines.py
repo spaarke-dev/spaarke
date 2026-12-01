@@ -1054,6 +1054,43 @@ class CommentRefusedTests(Base):
             self.assertNotIn(n["comment"], dumped)
             self.assertNotIn(n["para"], dumped)
 
+    def test_a_note_keyed_on_text_an_applied_edit_changes_still_passes_the_output_check(self):
+        # PR #3518 review (Codex P2): the note resolves before the edits; edits 0 and 1 then turn "three (3)" into
+        # "three|five (3|5)" inside its key. The check must judge the anchor by the paragraph's text before this run.
+        plan = dict(SKIP_PLAN, notes=[{"para": "The obligations of this Agreement last three (3) years",
+                                       "comment": "Check the term by hand."}])
+        rc, report, _, err, internal = self.run_flagged(plan=plan, tag="-k")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report["notes_refused"], [])
+        pkg, got = self.comments(internal)
+        self.assertEqual(got[f"{BYHAND} Check the term by hand."], 1)
+        self.assertIn("7. Term.", dict(ooxml_redline_pairs(pkg))[f"{BYHAND} Check the term by hand."])
+        self.assertEqual(self.check(plan, tag="-k"), {})
+
+    def test_a_by_hand_comment_moved_to_another_paragraph_still_fails_the_check(self):
+        # must-fire control for the anchor rule above: the pre-run text is the comment's OWN paragraph, so a
+        # comment that sits on a paragraph not holding its key is still caught.
+        plan = dict(SKIP_PLAN, notes=[{"para": "The obligations of this Agreement last three (3) years",
+                                       "comment": "Check the term by hand."}])
+        self.run_flagged(plan=plan, tag="-m")
+        internal = self.path("internal.docx-m")
+
+        def move(data):
+            root = etree.fromstring(data)
+            comment_id = next(c.get(fx.q("id")) for c in check_outputs.Pkg(internal).comments.findall(fx.q("comment"))
+                              if "".join(t.text or "" for t in c.iter(fx.q("t"))).endswith("Check the term by hand."))
+            marks = [e for tag in ("commentRangeStart", "commentRangeEnd") for e in root.iter(fx.q(tag))
+                     if e.get(fx.q("id")) == comment_id]
+            refs = [r.getparent() for r in root.iter(fx.q("commentReference")) if r.get(fx.q("id")) == comment_id]
+            target = next(p for p in root.iter(fx.q("p")) if "8. Remedies." in "".join(t.text or "" for t in p.iter(fx.q("t"))))
+            for e in marks + refs:
+                e.getparent().remove(e)
+                target.append(e)
+            return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+        fx.edit_part(internal, "word/document.xml", move)
+        self.assertIn("comments", self.check(plan, tag="-m"))
+
     def test_a_note_whose_para_is_not_exact_is_not_matched_by_approximation(self):
         near = dict(SKIP_PLAN, notes=[{"para": "8. Remedy.", "comment": "near miss"},
                                       {"para": "8.  Remedies.", "comment": "whitespace is collapsed, so this matches"}])

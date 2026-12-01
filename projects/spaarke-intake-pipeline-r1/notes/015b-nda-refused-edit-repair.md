@@ -149,3 +149,17 @@ Known limits added (K3):
 | project branch after 015a `9795b6cc60` (same master base as that run) | 194 | 41.97 MB |
 
 015b adds +0.03 MB over 015a (same 194 files): well under the +5 MB gate and the 55 MB review line. The branch-vs-master gap (+0.29 MB, 8 more files) is not comparable: the branch is ~340 commits behind master, so the number for the PR is taken after master is merged in.
+
+## PR #3518 review fix: by-hand anchors after an applied edit (2026-12-01)
+
+Codex flagged this on the PR (P2), and it is confirmed. Notes, and refused edits that come before an applied edit, resolve their paragraph key before the later edits change the paragraph. `check_outputs.by_hand_problems` then matched the key against the paragraph's final visible-plus-deleted text, where an edit inside the key's span splits it ("three (3)" becomes "threefive (35)"). So a correctly placed comment failed the blocking output check, and the run was held.
+
+Fix (`check_outputs.py`): a by-hand comment's own paragraph is now also judged by its text before this run, through `text_before_run`, which leaves out this run's insertions (an `ins` with the plan's author and date). Deleted text stays, as in `full_text`. The current-text match is kept, so nothing that passed before fails now.
+
+Tests (`tests/test_engines.py`):
+- a note keyed across "three (3)" passes the check. It failed before the fix with "a refused edit or note has no by-hand comment on its paragraph".
+- must-fire: the same comment moved to another paragraph still fails "comments".
+
+Engine tests: 105 pass (103 + 2). Engine behaviour is unchanged; only the checker changed.
+
+Known limit (K3): a draft whose prior markup has the plan's exact author and date has its insertions dropped from the before-run text too. The current-text match still applies, so the result is never worse than before the fix.

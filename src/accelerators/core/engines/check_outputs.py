@@ -236,13 +236,30 @@ def expected_by_hand(plan, refused_edits, refused_notes):
     return want
 
 
-def by_hand_comments(pkg, ids):
-    """(text, text of the paragraph the comment starts in) for each new comment that begins with BYHAND_MARKER."""
+def text_before_run(p, author, date):
+    """The paragraph's text as the engine saw it when it resolved paragraph keys, before this run's edits: like
+    Redliner.full_text, but without the text this run inserted (an ins with the plan's author and date). Deleted text
+    stays, as in full_text, so an original span an edit replaced still reads in order."""
+    def ours(el):
+        return any(a.tag == q("ins") and a.get(q("author")) == author and a.get(q("date")) == date
+                   for a in el.iterancestors())
+    return norm("".join((t.text or "") if t.tag in (q("t"), q("delText")) else " "
+                        for t in p.iter(q("t"), q("delText"), q("tab"), q("br")) if not (t.tag == q("t") and ours(t))))
+
+
+def by_hand_comments(pkg, ids, author=None, date=None):
+    """(text, texts of the paragraph the comment starts in) for each new comment that begins with BYHAND_MARKER.
+    The texts are the paragraph's full text now and, when the plan's author is given, its text before this run: notes
+    and refused edits resolve their key before later edits change the paragraph (PR #3518 review), so an applied
+    edit inside a key's span must not unanchor a correctly placed comment. Both texts are the comment's OWN paragraph."""
     paras = {}
     for el in pkg.doc.iter(q("commentRangeStart")):
         owner = next(el.iterancestors(q("p")), None)
         if owner is not None:
-            paras[el.get(q("id"))] = Redliner.full_text(owner)
+            texts = [Redliner.full_text(owner)]
+            if author is not None:
+                texts.append(text_before_run(owner, author, date))
+            paras[el.get(q("id"))] = texts
     out = []
     if pkg.comments is not None:
         for c in pkg.comments.findall(q("comment")):
@@ -257,7 +274,7 @@ def by_hand_problems(want, got):
     """Match each expected by-hand comment to one actual comment with the same text on a paragraph holding its key."""
     got, problems = list(got), []
     for text, key in want:
-        hit = next((g for g in got if g[0] == text and g[1] is not None and norm(key) in g[1]), None)
+        hit = next((g for g in got if g[0] == text and g[1] is not None and any(norm(key) in t for t in g[1])), None)
         if hit is None:
             problems.append("a refused edit or note has no by-hand comment on its paragraph")
         else:
@@ -414,7 +431,9 @@ def check(plan, internal, clean, original, external=None, refused=None, comment_
     want_c.update(t for t, _ in by_hand_want)
     got_c = red.comment_texts(new_ids)
     dangling, unanchored = comment_integrity(red)
-    anchor_problems = by_hand_problems(by_hand_want, by_hand_comments(red, new_ids)) if comment_refused else []
+    anchor_problems = (by_hand_problems(by_hand_want, by_hand_comments(
+        red, new_ids, plan.get("author", "Reviewer"), plan.get("date", "2026-01-01T00:00:00Z")))
+        if comment_refused else [])
     add("comments", got_c == want_c and not dangling and not unanchored and not anchor_problems,
         f"new comments {sum(got_c.values())}/{sum(want_c.values())}, text match {got_c == want_c}; "
         f"dangling references {sorted(dangling)}; unanchored comments {sorted(unanchored)}"
