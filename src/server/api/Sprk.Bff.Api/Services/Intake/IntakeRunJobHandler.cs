@@ -238,7 +238,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 [IntakeRunStore.RunStarted] = _time.GetUtcNow().UtcDateTime,
                 [IntakeRunStore.RunStages] = StagesJson,
             }).ConfigureAwait(false);
-            await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.InReview, makeCurrentRun: true, ct).ConfigureAwait(false);
+            await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, ct).ConfigureAwait(false);
             state = await WriteAsync(d, IntakeRunStage.Receive, s => s.MarkCompleted(IntakeRunStage.Receive), ct).ConfigureAwait(false);
         }
 
@@ -475,10 +475,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
             state = await WriteAsync(d, IntakeRunStage.Return, s => s.MarkCompleted(IntakeRunStage.Return), ct).ConfigureAwait(false);
         }
 
-        // 10. Record. [Task 020 slot: the requester's status email, once, under the "record" marker key.] The approval's
+        // 10. Record. The requester's status email is sent by the store after the Returned stage write (task 020). The approval's
         // Decision Record is written by the approval endpoint (task 017). The terminal status is the LAST write.
         await WriteAsync(d, IntakeRunStage.Record, s => s.Markers["record"] = MarkerKey("record", d.RunId), ct).ConfigureAwait(false);
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, ct).ConfigureAwait(false);
+        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, IntakeStatusCycles.Return, ct).ConfigureAwait(false);
         return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
     }
 
@@ -568,7 +568,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// </summary>
     private async Task<JobOutcome> AwaitApprovalAsync(Delivery d, IntakeRunState state, CancellationToken ct)
     {
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, ct).ConfigureAwait(false);
+        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.AwaitingApproval, makeCurrentRun: false, IntakeStatusCycles.Approve, ct).ConfigureAwait(false);
         if (!await _signals.EnqueueAsync(SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, d.RequestId, d.RunId, d.Job.CorrelationId, ct)
                 .ConfigureAwait(false))
         {

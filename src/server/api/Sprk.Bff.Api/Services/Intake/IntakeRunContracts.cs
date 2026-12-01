@@ -41,6 +41,14 @@ public static class IntakeChannels
     public const int Console = 100000001;
     public const int Email = 100000002;
     public const int Copilot = 100000003;
+
+    /// <summary>
+    /// The value of "send email updates" (<c>sprk_sendemailupdates</c>) a new request takes from its door (FR-12 d; spec Assumptions): ON for
+    /// the Email channel, OFF for Front Door, Console and Copilot (the Copilot default is an open owner question: it stays OFF until the
+    /// owner decides). A door sets the column from this at create; the column's own default never decides. Lives here, not on the status
+    /// notifier, so a door can call it without naming the notifier (only the stage owner may; task 020).
+    /// </summary>
+    public static bool DefaultSendEmailUpdates(int? channel) => channel == Email;
 }
 
 /// <summary>
@@ -179,6 +187,13 @@ public sealed class IntakeRunState
     public Dictionary<string, string> Markers { get; set; } = new(StringComparer.Ordinal);
 
     public IntakeRunHold? Held { get; set; }
+
+    /// <summary>
+    /// Task 020 (FR-12): the status emails that could not be sent, keyed <c>status-email-failed:{stage}</c> (the request stage the email
+    /// was for), valued with the closed failure code. A run-state entry, not <c>sprk_errorcode</c>: the terminal write of a run clears
+    /// the error columns and a held run owns them, but nothing clears this, and the admin read (task 023) shows the state. Codes only.
+    /// </summary>
+    public Dictionary<string, string>? StatusEmailFailures { get; set; }
 
     public IntakeRunClaim? Claim { get; set; }
 
