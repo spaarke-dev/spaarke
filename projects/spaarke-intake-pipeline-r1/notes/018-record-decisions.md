@@ -157,7 +157,29 @@ The stored rows are clean: one ribbondiff, one ribboncommand and one ribbonrule,
 
 Likely reason the re-import changed nothing: the content was identical, so no command row changed and nothing invalidated the stale servers. Not proven.
 
-Options:
+**Content-changing re-import (owner "Yes try reimport", 2026-11-30):**
+- The command and rule got new ids: `sprk.RecordDecisions.Form.Open.Command` and `sprk.RecordDecisions.Form.NotCreate.EnableRule`.
+- The button got its own `Sequence` 20 (it no longer collides with Process's 10).
+- The script gained `-AllowReplace`, limited to `sprk.RecordDecisions.Form.*`, and `PositionalBinding = $false`.
+- Guard controls passed:
+  - with no `-AllowReplace`, (b) refuses (exit 2);
+  - a foreign id throws;
+  - our three ids pass the dry run;
+  - a stray positional argument errors, where before it had silently become `-EnvironmentUrl`.
+- After `-Apply`: 2 to 3 of 8 calls complete for 3 minutes, exit 1.
+
+**What the servers hold, per call (8 calls just after that import):**
+- 4 current: the new command and rule;
+- 3 one import behind: the OLD command and rule;
+- 1 from before the first import (about 3.5 h earlier): no command at all.
+
+The button row (ribbondiff) is current on every server. Only the command and rule caches lag, server by server. They do catch up: some moved from "none" to "old" between the imports. But it takes hours, and each import restarts the wait for its new ids.
+
+**So waiting is the fix, not importing again.** In the browser pane the button was still absent right afterwards (the app also caches its ribbon).
+
+Next: run `-Verify` later (it needs 8 of 8 calls), then check the form.
+
+Earlier options, kept for the record:
 1. A content-changing re-import. For example, give the Button its own `Sequence` (it has none, and the CustomAction's 10 collides with Process's 10). The command and rule rows then really change. Check (b) refuses any stored row whose content differs from the checked-in diff, so the script needs an explicit, narrow `-AllowReplace` naming our own ids.
 2. Wait for the server caches to expire.
 3. Raise it with Microsoft support if it persists.

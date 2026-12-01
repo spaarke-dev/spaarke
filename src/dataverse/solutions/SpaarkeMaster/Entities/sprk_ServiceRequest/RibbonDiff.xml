@@ -6,10 +6,13 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_servicerequest.Assign.Hide" Location="Mscrm.SubGrid.sprk_servicerequest.Assign" />
     <!-- spaarke-intake-pipeline-r1 task 018 (FR-11): "Decisions" opens the Record Decisions dialog for this record. Invocation only: the script
          (sprk_recorddecisions_launcher.js, Spaarke.RecordDecisions.open) calls navigateTo on the sprk_recorddecisions code page and refreshes the
-         form when it closes. The same button works on any other form; nothing here is specific to service requests. -->
-    <CustomAction Id="sprk.RecordDecisions.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="10">
+         form when it closes. The same button works on any other form; nothing here is specific to service requests.
+         Ids: the command and rule were renamed on 2026-11-30 (from .Form.Command / .Form.Saved.EnableRule) to force a real rewrite after
+         some dev servers kept serving the button without its command; the button carries its own Sequence (20: after Close 9 and
+         Process 10). -->
+    <CustomAction Id="sprk.RecordDecisions.Form.CustomAction" Location="Mscrm.Form.sprk_servicerequest.MainTab.Actions.Controls._children" Sequence="20">
       <CommandUIDefinition>
-        <Button Id="sprk.RecordDecisions.Form.Button" Command="sprk.RecordDecisions.Form.Command" LabelText="Decisions" Alt="Decisions" ToolTipTitle="Decisions" ToolTipDescription="Decide this record's open decisions without leaving the form." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Approve_16.png" Image32by32="/_imgs/ribbon/Approve_32.png" ModernImage="Accept" />
+        <Button Id="sprk.RecordDecisions.Form.Button" Command="sprk.RecordDecisions.Form.Open.Command" Sequence="20" LabelText="Decisions" Alt="Decisions" ToolTipTitle="Decisions" ToolTipDescription="Decide this record's open decisions without leaving the form." TemplateAlias="o1" Image16by16="/_imgs/ribbon/Approve_16.png" Image32by32="/_imgs/ribbon/Approve_32.png" ModernImage="Accept" />
       </CommandUIDefinition>
     </CustomAction>
   </CustomActions>
@@ -17,9 +20,9 @@
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
   <CommandDefinitions>
-    <CommandDefinition Id="sprk.RecordDecisions.Form.Command">
+    <CommandDefinition Id="sprk.RecordDecisions.Form.Open.Command">
       <EnableRules>
-        <EnableRule Id="sprk.RecordDecisions.Form.Saved.EnableRule" />
+        <EnableRule Id="sprk.RecordDecisions.Form.NotCreate.EnableRule" />
       </EnableRules>
       <DisplayRules />
       <Actions>
@@ -33,7 +36,7 @@
     <TabDisplayRules />
     <DisplayRules />
     <EnableRules>
-      <EnableRule Id="sprk.RecordDecisions.Form.Saved.EnableRule">
+      <EnableRule Id="sprk.RecordDecisions.Form.NotCreate.EnableRule">
         <FormStateRule State="Create" InvertResult="true" />
       </EnableRule>
     </EnableRules>

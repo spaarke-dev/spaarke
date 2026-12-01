@@ -23,7 +23,9 @@
                    (b) the stored ribbon customizations of sprk_servicerequest are read (ribboncommands, ribbonrules,
                        ribbondiffs, unmanaged: infrastructure/dataverse/ribbon/Test-RibbonExportCurrent.ps1). REFUSE when
                        the table carries any customization that is not in the checked-in diff with the same content (ids
-                       and kinds only are printed). Merge it into the checked-in RibbonDiff.xml first.
+                       and kinds only are printed). Merge it into the checked-in RibbonDiff.xml first. Exception: an id
+                       named in -AllowReplace (only sprk.RecordDecisions.Form.*: this script's own earlier version) is
+                       reported and allowed.
                    (c) reports whether the EFFECTIVE form ribbon (RetrieveEntityRibbon, read-only) holds the button, its
                        command AND its enable rule on every one of several calls. Servers can disagree after an import, and a
                        button without its command does not render.
@@ -44,19 +46,31 @@
     pwsh -File scripts/Deploy-RecordDecisionsRibbon.ps1
     pwsh -File scripts/Deploy-RecordDecisionsRibbon.ps1 -Apply
     pwsh -File scripts/Deploy-RecordDecisionsRibbon.ps1 -Verify
+    pwsh -File scripts/Deploy-RecordDecisionsRibbon.ps1 -Apply -AllowReplace "sprk.RecordDecisions.Form.Command,sprk.RecordDecisions.Form.Saved.EnableRule,sprk.RecordDecisions.Form.CustomAction"
+        (2026-11-30 on spaarkedev1: replaces the first version's command and rule ids and re-sequences the button)
 #>
 
-[CmdletBinding()]
+# No positional binding: under `pwsh -File` a comma list is not an array, and a stray value would silently become -EnvironmentUrl.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$EnvironmentUrl = 'https://spaarkedev1.crm.dynamics.com',
     [switch]$Apply,
     [switch]$Verify,
+    # Ids of THIS script's own earlier customizations that check (b) may let the import replace or remove (an earlier version of
+    # the Decisions button, its command or its rule). Only ids under sprk.RecordDecisions.Form. are accepted: anything else on the
+    # table still refuses.
+    [string[]]$AllowReplace = @(),
     [string]$SolutionFolder = (Join-Path $PSScriptRoot '..' 'infrastructure' 'dataverse' 'ribbon' 'ServiceRequestRibbons')
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib' 'Publish-SolutionComponents.ps1')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes (-Apply verifies itself).' }
+# Accept "a,b,c" as one argument too (the form that survives `pwsh -File`).
+$AllowReplace = @($AllowReplace | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($id in $AllowReplace) {
+    if ($id -notlike 'sprk.RecordDecisions.Form.*') { throw "-AllowReplace takes only this script's own ids (sprk.RecordDecisions.Form.*), not '$id'." }
+}
 $BaseUrl = $EnvironmentUrl.TrimEnd('/')
 $Table = 'sprk_servicerequest'
 $ButtonId = 'sprk.RecordDecisions.Form.Button'
@@ -78,8 +92,8 @@ function Get-EffectiveRibbon {
 
 # The button renders only with its command (a button whose command is not defined is dropped, not even listed as hidden in the
 # Command Checker) and the command's enable rule. So "present" means all three ids.
-$CommandId = 'sprk.RecordDecisions.Form.Command'
-$EnableRuleId = 'sprk.RecordDecisions.Form.Saved.EnableRule'
+$CommandId = 'sprk.RecordDecisions.Form.Open.Command'
+$EnableRuleId = 'sprk.RecordDecisions.Form.NotCreate.EnableRule'
 function Test-RibbonComplete([xml]$Ribbon) {
     [bool]$Ribbon.SelectSingleNode("//Button[@Id='$ButtonId']") -and
     [bool]$Ribbon.SelectSingleNode("//CommandDefinition[@Id='$CommandId']") -and
@@ -126,6 +140,11 @@ if (-not (Test-Path -LiteralPath $diff)) { throw "Checked-in diff not found: $di
 $customizations = @((Invoke-RestMethod -Headers $headers -Uri "$api/ribboncustomizations?`$filter=entity eq '$Table'&`$select=ribboncustomizationid").value)
 $stale = @(& (Join-Path $PSScriptRoot '..' 'infrastructure' 'dataverse' 'ribbon' 'Test-RibbonExportCurrent.ps1') -EnvironmentUrl $BaseUrl -Token $token -UnpackedDir $SolutionFolder)
 Write-Host "(b) stored ribbon customization rows for ${Table}: $($customizations.Count)"
+# Lines read "<table>: <kind> <id> missing|changed ...": an -AllowReplace id must match the id token exactly.
+$stale = @(foreach ($line in $stale) {
+        $allowed = @($AllowReplace | Where-Object { $line -match ('\s' + [regex]::Escape($_) + '(\s|$)') })
+        if ($allowed.Count -gt 0) { Write-Host "(b) allowed to replace (-AllowReplace): $line" -ForegroundColor Yellow } else { $line }
+    })
 if ($stale.Count -gt 0) {
     Write-Host "REFUSED (b): $Table already carries ribbon customizations that are not exactly the checked-in diff, and this import would replace them:" -ForegroundColor Red
     foreach ($line in $stale) { Write-Host "  - $line" -ForegroundColor Red }
