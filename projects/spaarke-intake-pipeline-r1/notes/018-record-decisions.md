@@ -177,7 +177,20 @@ The button row (ribbondiff) is current on every server. Only the command and rul
 
 **So waiting is the fix, not importing again.** In the browser pane the button was still absent right afterwards (the app also caches its ribbon).
 
-Next: run `-Verify` later (it needs 8 of 8 calls), then check the form.
+**Re-check, 2026-12-01 07:20Z (about 5 hours after the content-changing import; owner "Yes, re-check later"):**
+- At 04:12Z `-Verify` passed on 2 of 8 calls. At 07:20Z it passed on **8 of 8** (exit 0).
+- The form still showed no button at first: it wasn't in the bar or the overflow. After clearing the pane's IndexedDB, Cache Storage and service worker and reloading, the button was there, in the overflow menu (the pane is narrow, so "Decisions" folds in after Process). My first look after that reload missed it, because a text search doesn't see inside a closed menu. So it is not certain the cache clear was needed.
+- **The app reads its own ribbon feed, which is a different cache.** The client takes its ribbon from `GetClientMetadata` (MetadataType `ribbon`, one large app-wide payload), not from `RetrieveEntityRibbon`. At 07:23Z that feed was **one import behind**:
+  - the form ribbon carried version 33253781 against metadata version 33257159;
+  - the button pointed at the OLD command `sprk.RecordDecisions.Form.Command` with `sprk.RecordDecisions.Form.Saved.EnableRule`;
+  - all three were present and consistent, so it renders.
+  - When this feed moves to the new ids, it should stay consistent as long as the command moves with the button. If the button ever disappears again, check this feed too, not only `RetrieveEntityRibbon`.
+- **The Command checker** (`&ribbondebug=true`, form command bar) lists "Decisions", not hidden, with command `sprk.RecordDecisions.Form.Command`.
+- **Click (the real button, not a JS call):** PASS.
+  - The launcher loaded and the `sprk_recorddecisions` page loaded with `data=entity=sprk_servicerequest&id=…`.
+  - The "Record Decisions" dialog opened (platform title, expand and close). It showed "No open decisions on this record", with no "web resource not found".
+- **Close refreshes the form:** PASS. Closing it was followed by a form `$batch` read and the document subgrid reloading.
+- The ribbon ui-test is satisfied. Claim and approve are still NOT RUN; they need 025 merged and deployed.
 
 Earlier options, kept for the record:
 1. A content-changing re-import. For example, give the Button its own `Sequence` (it has none, and the CustomAction's 10 collides with Process's 10). The command and rule rows then really change. Check (b) refuses any stored row whose content differs from the checked-in diff, so the script needs an explicit, narrow `-AllowReplace` naming our own ids.
