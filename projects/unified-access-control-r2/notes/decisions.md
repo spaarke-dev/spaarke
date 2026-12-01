@@ -341,3 +341,15 @@ There is no live change. The work goes into the next dev BFF candidate, on the o
 Shipped in PR #3324 (squash `bc22f35481`): `CommunicationRecordAuthorizationFilter.AuthorizeTaskCreateAsync`, contract tests (must-fire "no Read" cases, byte-identical 403), and feature-role guard rows (Core: Read and AppendTo at Deep on the 12 regarding tables). Not yet on dev; it goes in the next dev BFF candidate.
 
 Not covered, owner ruling open (#3323): the other AppendTo-only name copies (thread re-file, the send's ancestor stamp, platform lookup display names, the playbook CreateTask node).
+
+## ADR-052 detached caller run: owner confirmation in uac-r2 (2026-12-01)
+
+**Owner, 2026-12-01 ("Go f796f0f763; confirm"):** confirmed rows 1a and 1b of the ADR-052 amendment.
+- **Row 1a:** a user-started JPS playbook run, `spaarke_run_playbook`. First signed off 2026-11-26 in the mcp-r2 session.
+- **Row 1b:** `spaarke_get_matter_summary`. First signed off 2026-11-30.
+
+**Known limit, accepted by the owner:** access is checked once, at the start of a run. App-only SPE broker reads do not see a revoke for up to the 50-minute cap.
+
+**Condition on 1b:** the stored matter summary (`sprk_matter.sprk_recordsummary`) may hold only what every matter reader may see. The uac-r2 access review of r2 (b68b97edba) found that the summary is built from the generating caller's finance access and from documents narrowed for that caller, then stored where any matter reader can see it. That is a blocker; mcp-r2 is fixing it before the #3259 merge.
+
+uac-r2 read the amendment text on 2026-12-01 and has no other access objection. Before that, uac-r2 had reviewed only the task 030 caller path.
