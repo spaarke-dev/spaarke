@@ -42,6 +42,8 @@
 - **intake-pipeline-r1 task 017:** diff gated PASS; next = merge SHA patch check vs 8565639919. Review note for door tasks 021/022/040/044: door switches default to ENABLED when absent (fail-open); check at their PRs.
 - **word-add-in-r1 task 144:** owner decides A vs B; under A, the conditions sent (all-or-nothing mirror, lock order, contact-plane veto, R1 checks). I gate the code.
 
+- **provisioning-r1 (ACME upgrade, owner-asked):** sent interim + full ordered checklist 2026-12-01: plain master (with #3493), NOT dev's spike/probe build; solution → scripts (-Verify) → BFF settings both slots → BFF (staging+swap) → backfill/sync-mode after. #2128 judged safe (all ACME users are guests WITH enabled systemusers; confirm no contact relies on guest sign-in). Guest flag on ACME = `-CustomerTenantIds` mode only. ebilling/intake scripts and settings: ask those sessions. Nothing on ACME without their owner's OK per step.
+
 ## My next fix round (wrap-up rule: impacts uac-r2 or a significant real-path bug)
 - #3444 part 1: RI outbox targets the team ownerid; resolve a person; named skip; test.
 - #3264 D-43; #3265 D-44 + #3315 D-47.
