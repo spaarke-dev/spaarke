@@ -944,6 +944,121 @@ public sealed class H2aBicepInfraDeployHandlerTests
         runner.CallCount.Should().Be(0);
     }
 
+    // ---------- eBilling on a run against an existing stamp (review finding D) ----------
+
+    private const string StampCuAccount = "sprk-acme-prod-cu";
+
+    private static ProvisioningRun BuildRunAgainstExistingStamp(string upgradeMarkerKey, string? ebillingValue)
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        run.Parameters.NonSecret[upgradeMarkerKey] = "2026-08-01T00:00:00Z";
+        if (ebillingValue is not null)
+        {
+            run.Parameters.NonSecret[H2aBicepInfraDeployHandler.EbillingEnabledParameterKey] = ebillingValue;
+        }
+        return run;
+    }
+
+    [Theory]
+    [InlineData(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, null)]
+    [InlineData(Sprk.Provisioning.ControlPlane.Models.IntakeParameterCatalog.UpgradeOfProvisionedOn, null)]
+    [InlineData(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, "")]
+    public async Task Ebilling_FlagAbsentOnARunAgainstAStampWithItsCuAccount_IsRefusedBeforeAnyDeploy(
+        string upgradeMarkerKey, string? ebillingValue)
+    {
+        var run = BuildRunAgainstExistingStamp(upgradeMarkerKey, ebillingValue);
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var drift = new FakeUpgradeDriftDetector();
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistingNames.Add(StampCuAccount);
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-upg"), runner, FakeArmKeyVaultRefProbe.Match(),
+            drift, RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.EbillingFlagRequiredOnUpgrade);
+        failure.Diagnostic.Should().Contain(StampCuAccount)
+            .And.Contain("'true'").And.Contain("'false'")
+            .And.Contain("cancel this run and start a new one")
+            .And.Contain("Nothing has been deployed");
+        runner.CallCount.Should().Be(0);
+        drift.CallCount.Should().Be(0, "refused before the upgrade what-if");
+        nameProbe.ExistsCalls.Should().ContainSingle().Which.Should().Be(
+            (SubscriptionId, "rg-spaarke-acme-prod",
+                new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, StampCuAccount)));
+    }
+
+    [Fact]
+    public async Task Ebilling_ExplicitFalseOnARunAgainstAStampWithItsCuAccount_Proceeds()
+    {
+        var run = BuildRunAgainstExistingStamp(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, "false");
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistingNames.Add(StampCuAccount);
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-off"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        runner.CallCount.Should().Be(1);
+        runner.LastRequest!.EbillingEnabled.Should().BeFalse();
+        nameProbe.ExistsCalls.Should().BeEmpty("an explicit value needs no check");
+    }
+
+    [Fact]
+    public async Task Ebilling_FlagAbsentOnARunAgainstAStampWithoutACuAccount_Proceeds()
+    {
+        var run = BuildRunAgainstExistingStamp(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, null);
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-none"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        runner.CallCount.Should().Be(1);
+        nameProbe.ExistsCalls.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Ebilling_FlagAbsentOnAFreshRun_IsNotChecked()
+    {
+        var run = BuildRun(tenancyModel: "Model1");
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistingNames.Add(StampCuAccount);
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-fresh"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        nameProbe.ExistsCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Ebilling_UpgradeCheckArmFault_FailsClosed_BeforeAnyDeploy()
+    {
+        var run = BuildRunAgainstExistingStamp(H2aBicepInfraDeployHandler.ProvisionedOnParameterKey, null);
+        var runner = FakeBicepDeployRunner.Success(BuildOutputs());
+        var nameProbe = FakeResourceNameAvailabilityProbe.AllAvailable();
+        nameProbe.ExistsFault = new InvalidOperationException("ARM unreachable");
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-ebill-fault"), runner, FakeArmKeyVaultRefProbe.Match(),
+            new FakeUpgradeDriftDetector(), RealInspector(), nameProbe: nameProbe);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(BicepDeployRejectionCodes.EbillingUpgradeCheckFailed);
+        failure.Diagnostic.Should().Contain("ARM unreachable");
+        runner.CallCount.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1394,6 +1509,25 @@ public sealed class H2aBicepInfraDeployHandlerTests
             CallCount++;
             LastRequest = request;
             return Task.FromResult(_result);
+        }
+
+        /// <summary>Names <see cref="ExistsInResourceGroupAsync"/> reports as present (any resource group).</summary>
+        public HashSet<string> ExistingNames { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>When set, <see cref="ExistsInResourceGroupAsync"/> throws it.</summary>
+        public Exception? ExistsFault { get; set; }
+
+        public List<(string SubscriptionId, string ResourceGroup, ResourceNameCheckEntry Entry)> ExistsCalls { get; } = new();
+
+        public Task<bool> ExistsInResourceGroupAsync(
+            string subscriptionId, string resourceGroupName, ResourceNameCheckEntry entry, CancellationToken ct)
+        {
+            ExistsCalls.Add((subscriptionId, resourceGroupName, entry));
+            if (ExistsFault is not null)
+            {
+                throw ExistsFault;
+            }
+            return Task.FromResult(ExistingNames.Contains(entry.RequestedName));
         }
     }
 

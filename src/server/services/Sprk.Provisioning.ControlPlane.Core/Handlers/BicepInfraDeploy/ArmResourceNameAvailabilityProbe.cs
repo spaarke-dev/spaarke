@@ -89,7 +89,7 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
             {
                 var conflict = await CheckOneAsync(subscription, entry, cancellationToken).ConfigureAwait(false);
                 if (conflict is not null
-                    && await ExistsInStampResourceGroupAsync(request, entry, cancellationToken).ConfigureAwait(false))
+                    && await ExistsInResourceGroupAsync(request.SubscriptionId, request.ResourceGroupName, entry, cancellationToken).ConfigureAwait(false))
                 {
                     _logger.LogInformation(
                         "H2a resource-name check: kind={Kind} name={Name} already belongs to this stamp's resource group {ResourceGroup} — not a collision",
@@ -127,8 +127,9 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
     /// True when the named resource exists at its expected ID in the stamp's resource group (ARM GET 200);
     /// false on 404. Any other ARM error propagates to the caller's catch, which reports it as a conflict.
     /// </summary>
-    private async Task<bool> ExistsInStampResourceGroupAsync(
-        ResourceNameAvailabilityRequest request,
+    public async Task<bool> ExistsInResourceGroupAsync(
+        string subscriptionId,
+        string resourceGroupName,
         ResourceNameCheckEntry entry,
         CancellationToken cancellationToken)
     {
@@ -138,20 +139,20 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
             {
                 case ResourceNameKind.StorageAccount:
                     await _armClient.GetStorageAccountResource(StorageAccountResource.CreateResourceIdentifier(
-                            request.SubscriptionId, request.ResourceGroupName, entry.RequestedName))
+                            subscriptionId, resourceGroupName, entry.RequestedName))
                         .GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
                     return true;
 
                 case ResourceNameKind.ServiceBusNamespace:
                     await _armClient.GetServiceBusNamespaceResource(ServiceBusNamespaceResource.CreateResourceIdentifier(
-                            request.SubscriptionId, request.ResourceGroupName, entry.RequestedName))
+                            subscriptionId, resourceGroupName, entry.RequestedName))
                         .GetAsync(cancellationToken).ConfigureAwait(false);
                     return true;
 
                 case ResourceNameKind.CognitiveServicesSubdomain:
                     // The account name equals its custom subdomain (customer.bicep / content-understanding.bicep).
                     await _armClient.GetCognitiveServicesAccountResource(CognitiveServicesAccountResource.CreateResourceIdentifier(
-                            request.SubscriptionId, request.ResourceGroupName, entry.RequestedName))
+                            subscriptionId, resourceGroupName, entry.RequestedName))
                         .GetAsync(cancellationToken).ConfigureAwait(false);
                     return true;
 

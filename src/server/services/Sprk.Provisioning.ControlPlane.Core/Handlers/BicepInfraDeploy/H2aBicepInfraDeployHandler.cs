@@ -331,8 +331,56 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                 "run and start a new one with a corrected value.",
                 cancellationToken).ConfigureAwait(false);
         }
-        var ebillingEnabled = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw)
-            && string.Equals(ebillingRaw, "true", StringComparison.Ordinal);
+        var ebillingSent = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw);
+        var ebillingEnabled = ebillingSent && string.Equals(ebillingRaw, "true", StringComparison.Ordinal);
+
+        // (6.1) eBilling on a run against an existing stamp: an absent ebillingEnabled deploys deployEbilling=false,
+        //       and the redeploy replaces the App Service's app settings — a stamp that has eBilling would silently
+        //       lose it. When the stamp already has its Content Understanding account, the operator must say which they
+        //       mean. An explicit 'false' proceeds (turning eBilling off deliberately). Checked before any deploy;
+        //       an ARM fault fails closed.
+        var isRunAgainstExistingStamp = TryGetNonEmpty(parameters, ProvisionedOnParameterKey, out _)
+            || TryGetNonEmpty(parameters, IntakeParameterCatalog.UpgradeOfProvisionedOn, out _);
+        if (isRunAgainstExistingStamp && !ebillingSent)
+        {
+            var cuAccountName = Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstandingAccount
+                .Name(envelope.CustomerId, environmentName);
+            var stampResourceGroup = StampResourceGroupName(envelope.CustomerId, environmentName);
+            bool stampHasEbilling;
+            try
+            {
+                stampHasEbilling = await _nameAvailabilityProbe.ExistsInResourceGroupAsync(
+                        subscriptionId, stampResourceGroup,
+                        new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, cuAccountName),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "H2a eBilling upgrade check could not read ARM: runId={RunId} customerId={CustomerId} account={Account}",
+                    envelope.RunId, envelope.CustomerId, cuAccountName);
+                return await FailAsync(run, etag, FailureClass.Resumable,
+                    BicepDeployRejectionCodes.EbillingUpgradeCheckFailed,
+                    $"Could not check whether the stamp has its eBilling Content Understanding account '{cuAccountName}' " +
+                    $"in resource group '{stampResourceGroup}': {ex.GetType().Name}: {ex.Message}. This run does not send " +
+                    $"'{EbillingEnabledParameterKey}', and deploying without knowing could remove eBilling from the stamp. " +
+                    "Nothing has been deployed. Resume once ARM is reachable.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+            if (stampHasEbilling)
+            {
+                return await FailAsync(run, etag, FailureClass.Resumable,
+                    BicepDeployRejectionCodes.EbillingFlagRequiredOnUpgrade,
+                    $"The stamp has its eBilling Content Understanding account '{cuAccountName}' (resource group " +
+                    $"'{stampResourceGroup}'), but this run does not send '{EbillingEnabledParameterKey}'. Deploying would " +
+                    "send deployEbilling = false and replace the App Service's app settings, so the stamp would lose " +
+                    "eBilling. Nothing has been deployed. A run's parameters are fixed once it is created: cancel this run " +
+                    $"and start a new one with '{EbillingEnabledParameterKey}' = 'true' to keep eBilling, or 'false' to " +
+                    "turn it off deliberately.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
         // ISH-08: optional OpenAI region override (see OpenAiLocationParameterKey doc).
         // Absence => null => Bicep parameter default (westus3) wins.
         var openAiLocation = TryGetNonEmpty(parameters, OpenAiLocationParameterKey, out var openAiLoc)

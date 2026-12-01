@@ -310,9 +310,14 @@ again. H4b's analyzer setup needs a data-action role for the L2 identity on the 
 customer's tenant, where a role assignment cannot name Spaarke's principal, and Azure Lighthouse does not support roles
 with DataActions ([Learn](https://learn.microsoft.com/azure/lighthouse/concepts/tenants-users-roles#role-support-for-azure-lighthouse)).
 
-**Turning it on for an existing stamp**: an upgrade run with `ebillingEnabled: true`. Leaving the key out of a later
-upgrade run deploys `deployEbilling = false`, which removes nothing (an incremental deployment never deletes) but stops
-H4b writing the six settings; keep `ebillingEnabled: true` on every upgrade run of an eBilling stamp.
+**Turning it on for an existing stamp**: an upgrade run with `ebillingEnabled: true`. Keep `ebillingEnabled: true` on
+every later run of an eBilling stamp. `deployEbilling = false` removes no resource (an incremental deployment never
+deletes), but H2a's redeploy resets the App Service's app settings and H4b then writes no eBilling setting, so the stamp
+loses eBilling. H2a therefore refuses a run against an existing stamp (`provisionedOn` or `upgradeOfProvisionedOn` sent)
+that leaves the key out while the stamp has its Content Understanding account `sprk-{customerId}-{env}-cu`: rejection
+`ebilling-flag-required-on-upgrade`, before anything is deployed. Run parameters are fixed, so cancel the run and start
+a new one with `ebillingEnabled: true`, or `false` to turn eBilling off deliberately (an explicit `false` proceeds). If
+H2a cannot read ARM to check, it fails closed with `ebilling-upgrade-check-failed`; resume once ARM is reachable.
 
 **Replaced manual steps.** Before this, an eBilling stamp needed an operator to deploy `modules/ebilling-file-store.bicep`
 by hand, create a Content Understanding resource (DEF-001), set its model defaults and run
