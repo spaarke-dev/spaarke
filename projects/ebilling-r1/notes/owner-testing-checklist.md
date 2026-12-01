@@ -323,6 +323,8 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 
 ## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ALL LIVE, ready to check. Merged #3454 (master fa7ece12a7). Console deployed from 2aa4d01cc4 (later 9340a84008). Page `sprk_invoicereviewpage` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash). A cached old page: reopen the tab or add a cache-busting reload.
 
+> **2026-12-01 ~10:30Z: NOT checkable on dev right now.** After the 01:37Z deploy, both pages were overwritten by older builds: `sprk_createinvoicewizard` at 04:10:38Z and `sprk_invoicereviewpage` at 05:07:39Z. A browser check found no hide button and no up/down divider. uac-r2 has been asked to find the import and redeploy both from master; re-check AF and AG after its LIVE notice.
+
 
 - [ ] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice.
 - [ ] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there.
