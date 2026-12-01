@@ -1098,6 +1098,8 @@ Add the four columns and their relationships to the SpaarkeMaster source in the 
 **Blockers**: none
 **Related**: #3495 (schema scripts default to SpaarkeCore); PR #3504 (SpaarkeMaster 1.3.4.0); ISS-018 (an earlier set of columns missing from solution source)
 
+**Also in scope (added 2026-12-01)**: the Message main form `{b58ec3d8-…}` (`sprk_sentby`, `sprk_communicationthread`) and the Communication Thread main form `{de9ae67b-…}` (`sprk_threadtype`, `sprk_isdefaultthread`) still carry controls in source that `Set-ThreadFlagFieldSecurity.ps1 -Apply` removes (dev already has them removed). On a managed stamp the script edits the forms in place, leaving an unmanaged layer, so later releases no longer update them; this happened on ACME on 2026-12-01 with the owner's OK. Remove the four controls from the source forms in the same release; afterwards remove the unmanaged layer of the two forms on stamps where the script ran. GitHub comment: https://github.com/spaarke-dev/spaarke/issues/3512#issuecomment-7328466932
+
 ---
 
 ## Resolved
