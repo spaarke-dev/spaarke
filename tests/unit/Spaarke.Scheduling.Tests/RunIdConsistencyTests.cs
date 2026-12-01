@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Spaarke.Scheduling;
@@ -147,5 +148,67 @@ public class RunIdConsistencyTests
         log.RunIdsOf("Dispatching").Should().NotBeEmpty().And.OnlyContain(id => id == handlerRunId);
         log.RunIdsOf("completed").Should().NotBeEmpty().And.OnlyContain(id => id == handlerRunId);
         store.CompletedRunIds.Should().BeEmpty("a run with no stored start has no completion record to write");
+    }
+
+    private static ScheduledJobHostOptions RetryOptions() => new()
+    {
+        RefreshInterval = TimeSpan.FromSeconds(30),
+        ShutdownDrainTimeout = TimeSpan.FromSeconds(2),
+        MaxLoopSleep = TimeSpan.FromMilliseconds(200),
+        RetryPolicy = new JobRetryPolicy { MaxAttempts = 3, BaseDelay = TimeSpan.FromMilliseconds(5), MaxDelay = TimeSpan.FromMilliseconds(20) },
+    };
+
+    private static async Task WaitAsync(Func<bool> predicate)
+    {
+        for (var i = 0; i < 400; i++)
+        {
+            if (predicate())
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException();
+    }
+
+    [Fact]
+    public async Task ManualRun_ThatFailsEveryAttempt_LogsOneIdOnEveryLine_AndGivesItToEveryAttempt_3400()
+    {
+        var registry = new ScheduledJobRegistry();
+        var seen = new List<Guid>();
+        var fake = new FakeScheduledJob("p1", (c, _) => { lock (seen) seen.Add(c.RunId); throw new InvalidOperationException("boom"); });
+        registry.Register(fake);
+        var store = new InMemoryBackgroundJobStore();
+        var log = new ListLogger<ScheduledJobHost>();
+        var host = new ScheduledJobHost(registry, store, RetryOptions(), log);
+        var r = await host.TriggerNowAsync("p1", null, CancellationToken.None);
+        await WaitAsync(() => store.RunRecords.Any(x => x.RunId == r.RunId && x.CompletedAtUtc is not null));
+        seen.Should().HaveCount(3).And.OnlyContain(id => id == r.RunId);
+        var all = log.Structured.Where(e => e.Values.ContainsKey("RunId")).Select(e => (e.Message, Id: (Guid)e.Values["RunId"]!)).ToList();
+        all.Should().HaveCount(1 + 3 + 3);
+        all.Should().OnlyContain(e => e.Id == r.RunId);
+        store.RunRecords.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ManualRun_CancelledByShutdown_LogsOneId_AndDrains_3400()
+    {
+        var registry = new ScheduledJobRegistry();
+        var fake = new FakeScheduledJob("p2", async (c, ct) => { await Task.Delay(Timeout.Infinite, ct); return new JobRunResult(true, null, 0, TimeSpan.Zero); });
+        registry.Register(fake);
+        var store = new InMemoryBackgroundJobStore();
+        var log = new ListLogger<ScheduledJobHost>();
+        var host = new ScheduledJobHost(registry, store, RetryOptions(), log);
+        var r = await host.TriggerNowAsync("p2", null, CancellationToken.None);
+        await WaitAsync(() => fake.InvocationCount == 1);
+        await host.StopAsync(CancellationToken.None);
+        log.Count(LogLevel.Information, "all in-flight jobs drained").Should().Be(1);
+        var all = log.Structured.Where(e => e.Values.ContainsKey("RunId")).Select(e => (e.Message, Id: (Guid)e.Values["RunId"]!)).ToList();
+        all.Should().Contain(e => e.Message.Contains("cancelled on attempt"));
+        all.Should().OnlyContain(e => e.Id == r.RunId);
+        store.RunRecords.Single().Result!.Success.Should().BeFalse();
+        fake.LastContext!.RunId.Should().Be(r.RunId);
     }
 }
