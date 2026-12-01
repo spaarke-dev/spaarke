@@ -358,6 +358,80 @@ public sealed partial class DecisionCommitServiceTests
             prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("not serialized unless someone else holds it");
         }
 
+        // ── spaarke-intake-pipeline-r1 task 015b (FR-09f): the approval item's "changes to make by hand" ──────────────────────────────
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_ShowsTheExactCountTheListedCountAndEachEditsIndexCodeAndTopicOnly()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(
+                30, 2, [new DecisionPlanRefusedEdit(19, "not_found", "nda.oral-disclosure"), new DecisionPlanRefusedEdit(4, "edit_invalid")]));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var refused = JsonDocument.Parse(observed.Body).RootElement.GetProperty("refusedEdits");
+            refused.EnumerateObject().Select(p => p.Name).Should().Equal("count", "shown", "edits");
+            refused.GetProperty("count").GetInt32().Should().Be(30, "the count is exact even though the run lists fewer");
+            refused.GetProperty("shown").GetInt32().Should().Be(2);
+            refused.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId");
+            refused.GetProperty("edits")[1].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code");
+            claims.RefusedAsked.Should().ContainSingle().Which.Should().Be(IntakeRequest);
+            Verify("plan.200.intake-approval.refused-edits", observed, 200);
+        }
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_IsTheSameForAReaderWhoCannotClaim()
+        {
+            // The list is read-only information on a record the reader was authorized to read: a masked holder (someone else has it) or an
+            // unclaimed item the caller cannot claim shows the same section. The plan route's existing rule is unchanged: it answers any
+            // reader of the Signal and its request; the claim only gates the actions.
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Other));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(2, "not_unique", "nda.a")]));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var root = JsonDocument.Parse(observed.Body).RootElement;
+            root.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Which.GetProperty("claimedByOther").GetBoolean().Should().BeTrue();
+            root.GetProperty("refusedEdits").GetProperty("count").GetInt32().Should().Be(1);
+        }
+
+        [Fact]
+        public async Task Plan_200_IntakeApproval_WithNoEditsLeftByHand_HasNoRefusedEditsMember_AndTheBaselineIsUnchanged()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Other, "Team Member B"));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("refusedEdits", out _).Should().BeFalse();
+            claims.RefusedAsked.Should().ContainSingle("the handler was asked and had nothing to show");
+            Verify("plan.200.intake-approval.claim-other", observed, 200);
+        }
+
+        [Fact]
+        public async Task Plan_200_ASignalOnACoreTableWithNoHandler_NeverAsksForRefusedEdits()
+        {
+            // Must-not-fire: an item whose core table has no claim handler (every non-intake plan) reads no refused edits.
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(0, "not_found")]));
+
+            var observed = await GetAsync(IntakeRig(), PlanRoute, claims: claims);
+
+            JsonDocument.Parse(observed.Body).RootElement.TryGetProperty("refusedEdits", out _).Should().BeFalse();
+            claims.RefusedAsked.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Plan_503_TheRefusedEditsCannotBeRead_IsTheAccessUnavailableAnswer_NeverAPlanThatHidesThem()
+        {
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            claims.RefusedEdits = WorkItemRefusedEditsRead.Unanswered;
+
+            Verify("plan.503.access-unavailable", await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims), 503, "ontology.signal.access_unavailable");
+        }
+
         [Fact]
         public async Task Plan_503_TheClaimFactCannotBeRead_IsTheAccessUnavailableAnswer_NeverAPlanWithoutTheClaim()
         {
