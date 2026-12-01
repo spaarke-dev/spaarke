@@ -31,9 +31,11 @@
 # increment `manifest_version` for content changes only.
 
 schema_version: 1
-manifest_version: 16
-last_updated: 2026-11-23
+manifest_version: 17
+last_updated: 2026-12-01
 author_task: customer-provisioning-orchestration-r1 / task 202
+# manifest_version 17 (2026-12-01, eBilling #2232 / #1915): PRQ-S-03 also checks Microsoft.Security - a prod eBilling stamp
+# deploys Microsoft.Security/defenderForStorageSettings (modules/ebilling-file-store.bicep); H1's default list gained it too.
 # manifest_version 16 (2026-11-23, customer-provisioning-orchestration-r1 ISS-030 / #2925): PRQ-C-03 no longer fails an upgrade
 # or resume run. checkNameAvailability / checkDomainAvailability report every existing name unavailable, the stamp's own
 # resources included (ACME 2026-11-20 failed on spaarke-acme-prod-sbus, sprkacmeprodsa, sprk-acme-prod-docintel and
@@ -347,7 +349,7 @@ prereqs:
     scope: once_per_customer
     frequency: once per sub (fresh subs)
     owner: Spaarke platform admin
-    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.EventGrid and Microsoft.Communication are the ACS chat module and Microsoft.SignalRService the SignalR module, both conditional) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
+    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.EventGrid and Microsoft.Communication are the ACS chat module and Microsoft.SignalRService the SignalR module, both conditional; Microsoft.Security is the eBilling file store's Defender for Storage settings on a prod stamp) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
     check_recipe:
       cli: |
         set -o pipefail
@@ -355,7 +357,8 @@ prereqs:
         # Mirrors SubscriptionReadinessOptions.RequiredResourceProviders (H1) minus Microsoft.ManagedServices (Model 2 Lighthouse) - change both together.
         for ns in Microsoft.Web Microsoft.Storage Microsoft.KeyVault Microsoft.CognitiveServices Microsoft.Search \
                   Microsoft.ServiceBus Microsoft.Cache Microsoft.DocumentDB Microsoft.OperationalInsights \
-                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.EventGrid Microsoft.SignalRService Microsoft.Communication; do
+                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.EventGrid Microsoft.SignalRService Microsoft.Communication \
+                  Microsoft.Security; do
           st=$(az provider show --namespace "$ns" --subscription {stampSubscriptionId} --query registrationState -o tsv | tr -d '\r')
           if [ "$st" != "Registered" ]; then echo "NOT_REGISTERED: $ns='${st:-<none>}'"; failed=1; fi
         done

@@ -189,8 +189,8 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Microsoft.Cache'
         }
-        It 'exits 1 for each of EventGrid, SignalRService, Communication and OperationalInsights when it alone is not registered' {
-            foreach ($ns in 'Microsoft.EventGrid', 'Microsoft.SignalRService', 'Microsoft.Communication', 'Microsoft.OperationalInsights') {
+        It 'exits 1 for each of EventGrid, SignalRService, Communication, OperationalInsights and Security when it alone is not registered' {
+            foreach ($ns in 'Microsoft.EventGrid', 'Microsoft.SignalRService', 'Microsoft.Communication', 'Microsoft.OperationalInsights', 'Microsoft.Security') {
                 Set-Rules $script:Dir az @(@("namespace $ns ", '0', 'NotRegistered\n'), @('provider show', '0', 'Registered\n'))
                 $r = Invoke-Recipe 'PRQ-S-03' $script:Common $script:Dir
                 $r.Exit | Should Be 1
