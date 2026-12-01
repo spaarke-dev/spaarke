@@ -1,7 +1,7 @@
 # UI Standard — Thin Scrollbars, Hidden Until Hover
 
 > **Created**: 2026-08-26 by `sdap-SPE-admin-app-r2` (UAT round 7)
-> **Updated**: 2026-11-30 — hidden until hover, solution-wide ([ADR-051](../../.claude/adr/ADR-051-infinite-scroll-lists.md) Amendment A1)
+> **Last Reviewed**: 2026-11-30 — hidden until hover, solution-wide ([ADR-051](../../.claude/adr/ADR-051-infinite-scroll-lists.md) Amendment A1)
 > **Canonical implementation**: [`src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts`](../../src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts) (`thinScrollbarStyle`, `thinScrollbarDescendantStyle`)
 > **How-to**: [`.claude/patterns/ui/thin-scrollbar.md`](../../.claude/patterns/ui/thin-scrollbar.md)
 
