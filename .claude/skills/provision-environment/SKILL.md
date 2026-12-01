@@ -618,6 +618,7 @@ if ($BatchIntakeFile) {
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
   $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
+  $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
   $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
   $notes          = $intake.notes               # optional
   # T245c — operator intake H11 / H14 / H4 need (schema-required; POST /api/runs re-validates with the handlers' rules)
@@ -1721,6 +1722,13 @@ if ($script:IsUpgradeRun) {
 # else with 400 secure_setup.dry_run_invalid.
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
+}
+# #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent only when true; absent = off. Model 1 only (L2 refuses it for
+# Model 2 with intake-ebilling-model2-unsupported). It makes H2a deploy the eBilling file store and the Content Understanding
+# account, H12a set up the CU defaults and invoice analyzers, and H4b write the six eBilling BFF settings. Send it on EVERY
+# later upgrade run of an eBilling stamp too: a run without it does not write those settings.
+if ($ebillingEnabled -eq $true) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'true'
 }
 # ISS-036 — the BFF build pin: sent only when the intake sets it; absent = H9 deploys latest.json's build. H9 is the
 # guard: it refuses the run (before any swap) when the value is not latest.json's own buildId.
