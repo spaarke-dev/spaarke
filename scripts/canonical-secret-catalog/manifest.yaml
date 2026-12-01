@@ -1151,7 +1151,7 @@ per_env_settings:
     notes: >-
       #1915 / ebilling-r1 DEF-001. The stamp's own Azure Content Understanding endpoint
       (customer.bicep output contentUnderstandingEndpoint). Not a secret: local auth is
-      disabled and the BFF calls with the stamp UAMI (Content Understanding Reader). H12a
+      disabled and the BFF calls with the stamp UAMI (Content Understanding Reader). H4b
       sets the model defaults and creates the analyzers on it; ApiVersion and AnalyzerId
       keep the BFF defaults (the preview primary sprk_invoice_v2p).
 
