@@ -84,6 +84,48 @@ public sealed class Issue3440_SearchOptionsRangeTests : IClassFixture<Issue3422_
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _fixture.Index.Calls.Should().NotBeEmpty();
+        _fixture.Index.Calls[0].Skip.GetValueOrDefault().Should().Be(options.Offset, "an accepted offset is searched as sent");
+        _fixture.Index.Calls[0].Size.Should().BeGreaterThanOrEqualTo(options.Limit, "an accepted limit is not clamped down");
+    }
+
+    [Theory]
+    [InlineData("\"NaN\"")]
+    [InlineData("\"Infinity\"")]
+    [InlineData("1e999")]
+    public async Task AMinScoreThatIsNotANumberInRange_IsRefused(string minScoreJson)
+    {
+        var (callerId, readable) = OneReadableDocument();
+        var body = "{\"query\":\"*\",\"scope\":\"entity\",\"entityType\":\"matter\",\"entityId\":\"" + readable
+                   + "\",\"options\":{\"limit\":5,\"hybridMode\":\"keywordOnly\",\"minScore\":" + minScoreJson + "}}";
+
+        var response = await _fixture.CreateAuthenticatedClient(Tenant, callerId).PostAsync(
+            "/api/ai/search", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        _fixture.Index.Calls.Should().BeEmpty("a refused request never reaches the index");
+    }
+
+    [Fact]
+    public async Task ACrossRecordSearch_WithAnOffsetAboveTheRange_GetsTheCrossRecordRefusal()
+    {
+        var (callerId, _) = OneReadableDocument();
+        var request = new SemanticSearchRequest
+        {
+            Query = "*",
+            Scope = SearchScope.All,
+            Options = new AppSearchOptions { Limit = 5, Offset = 2000, HybridMode = HybridSearchMode.KeywordOnly },
+        };
+
+        var response = await PostAsync(callerId, request);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        var problem = JsonDocument.Parse(body).RootElement;
+        problem.GetProperty("code").GetString().Should().Be(SearchErrorCodes.InvalidOffset);
+        problem.GetProperty("option").GetString().Should().Be("offset");
+        problem.GetProperty("detail").GetString().Should().Contain("cursor", "a cross-record search is continued by cursor, whatever the offset");
+        _fixture.Index.Calls.Should().BeEmpty();
     }
 
     [Fact]

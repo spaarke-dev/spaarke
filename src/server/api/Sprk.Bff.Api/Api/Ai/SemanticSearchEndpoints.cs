@@ -837,7 +837,7 @@ public static class SemanticSearchEndpoints
             Detail = "A cross-record search (scope=all) is continued with options.cursor set to the previous response's "
                      + "metadata.nextCursor; options.offset must be 0.",
             Status = 400,
-            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset }
+            Extensions = { ["code"] = SearchErrorCodes.InvalidOffset, ["option"] = "offset" }
         });
 
     /// <summary>
@@ -954,7 +954,10 @@ public static class SemanticSearchEndpoints
             return OptionOutOfRange("limit", SearchErrorCodes.InvalidLimit, $"between 1 and {SearchOptions.MaxLimit}");
         }
 
-        if (options.Offset is < 0 or > SearchOptions.MaxOffset)
+        // A cross-record search takes no offset at all; its own refusal (CrossRecordOffsetRefused) answers that request
+        // after the authorization decision, with the accurate message.
+        if (options.Offset is < 0 or > SearchOptions.MaxOffset
+            && !string.Equals(request.Scope, SearchScope.All, StringComparison.OrdinalIgnoreCase))
         {
             return OptionOutOfRange("offset", SearchErrorCodes.InvalidOffset, $"between 0 and {SearchOptions.MaxOffset}");
         }
