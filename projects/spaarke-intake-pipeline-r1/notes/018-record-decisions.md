@@ -149,7 +149,18 @@ The stored rows are clean: one ribbondiff, one ribboncommand and one ribbonrule,
 
 **Script defect, fixed:** `-Verify`, check (c) and `-Apply`'s post-import check tested only that the button exists, on one call. They passed on a lucky call, and `-Apply` would even have refused a re-import as "already present". They now require the button, the command AND the rule on every one of 8 calls. Must-fire on dev: `-Verify` FAIL at 3/8, exit 1. Dry run clean. Must-not-fire on dev is owed after the cache settles.
 
-**Next (owner's choice):** re-run `-Apply`, which rewrites the command and rule rows so every server reloads them; or wait for the caches to expire.
+**Re-import (owner "Yes, re-import", 2026-11-30): no change.**
+- Before the import: 5 of 8 calls complete.
+- After the import and a scoped publish: 4, 5, 2, 3, 4 and 4 of 8 over about 3 minutes. `-Apply` exited 1.
+- Other tables were consistent on all 8 of 8 calls: sprk_communication (7 sprk commands), sprk_document (20) and sprk_matter (20).
+- So only sprk_servicerequest is split. It is the only one of these four that had no custom command before this import.
+
+Likely reason the re-import changed nothing: the content was identical, so no command row changed and nothing invalidated the stale servers. Not proven.
+
+Options:
+1. A content-changing re-import. For example, give the Button its own `Sequence` (it has none, and the CustomAction's 10 collides with Process's 10). The command and rule rows then really change. Check (b) refuses any stored row whose content differs from the checked-in diff, so the script needs an explicit, narrow `-AllowReplace` naming our own ids.
+2. Wait for the server caches to expire.
+3. Raise it with Microsoft support if it persists.
 
 The launcher itself works when called directly (table below).
 
