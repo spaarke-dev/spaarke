@@ -23,7 +23,9 @@
   - **Owner (2026-12-01 ~01:35Z, here): "We need to fix the deploy blocking issue. And deploy pages separately."** #3463 fix: ontology-r1 owns it (implementer + guard test); waiting on its merge SHA, then build a new candidate and ask the owner for the exact SHA here.
   - **Invoice pages LIVE 01:37Z** from 2aa4d01cc4 (`C:/wtpg43`). Read-back = build: sprk_invoicereviewpage 2,113,189 B d7154426…9594; sprk_createinvoicewizard 1,032,064 B 42b2263a…d2de. Rollback = `C:/wtpg39` (9bf61cb93d). ebilling told.
 
-**Was the NEXT candidate: 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
+**NEXT candidate: a2ae130777** in `C:/wtdep44` = master 66ffa8f3ef (#3464 fix) + spike 0f4c830dbc + probe. Spike merge-tree = tip tree cc2bb2cf, patch-id 6a4d371e5f4a; probe 1=1, 570cc08044cb. No src/server change since 2aa4d01cc4 (#3437 SPA/DataGrid, #3464 widget config). Widget build pre-run in wtdep44: pass, 1,634,198 B, widgetSurface 42/42. BFF delta vs live = #3430, #3431, #3457 (reviewed). Waiting on owner exact-SHA go HERE. Specialist holds G1-NDA pilot sends during restart: send BEFORE + LIVE. After LIVE ontology runs budget inquiry check.
+
+**Superseded candidate (aborted): 39f197151f** in `C:/wtdep43` = master 2aa4d01cc4 + spike 0c87ed55dd + probe.
   - Spike: merge-tree = tip, patch-id 6a4d371e5f4a. Probe: 1=1, 570cc08044cb.
   - BFF delta: #3430 edf884bd49, #3431 8ef546682c (squash patch-ids = reviewed), #3457 8403dd5ce6 (merge-tree = tree, head 057c768ff4).
   - Waiting on the owner's exact-SHA go HERE.
