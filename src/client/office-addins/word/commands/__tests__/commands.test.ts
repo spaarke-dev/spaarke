@@ -450,10 +450,11 @@ describe('word/commands/index.ts', () => {
       expect(message.endsWith('…')).toBe(true);
     });
 
-    it('the dialog is large enough for an error and is never prompted for', async () => {
+    it('the dialog opens at the compact size and is never prompted for', async () => {
       mockApiPost.mockRejectedValue(serverRefusal({ status: 403, title: 'Forbidden', detail: 'No.' }));
       await runQuickSave(createMockEvent());
-      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 30, width: 35, promptBeforeOpen: false });
+      // Task 148 (owner 2026-12-02): compact, was 30 × 35.
+      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 25, width: 25, promptBeforeOpen: false });
     });
 
     it('never opens the task pane on any path', async () => {

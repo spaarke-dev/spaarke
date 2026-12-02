@@ -22,6 +22,7 @@
 
 import { isUrlOnConfiguredOrigin } from '@shared/taskpane/services/quickSaveHelpers';
 import { openFileUrl } from '@shared/taskpane/services/openRecordLauncher';
+import { readHostThemeKind } from '@shared/taskpane/services/hostThemeKind';
 
 /** Longest text sent to the dialog — the reopen path carries it in the URL (task 089). */
 export const DIALOG_MAX_CHARS = 400;
@@ -35,8 +36,12 @@ export const RESULT_CAP_MS = 2 * 60 * 1000;
 /** How long to wait for the page's `ready` before falling back to close-and-reopen. */
 export const READY_WAIT_MS = 3000;
 
-/** One size for every state, so an update in place never clips an error. */
-const DIALOG_SIZE = { height: 30, width: 35 } as const;
+/**
+ * One size for every state, so an update in place never clips an error. Percentages of the display (Office floors them
+ * at 250 px high / 150 px wide). Task 148 (owner 2026-12-02: "a very large outlook window opens; instead it should be a
+ * more compact dialog"): was 30 × 35; the page also keeps its content a compact centred block if a host opens it larger.
+ */
+export const DIALOG_SIZE = { height: 25, width: 25 } as const;
 
 const MESSAGE_RECEIVED = 'dialogMessageReceived';
 const EVENT_RECEIVED = 'dialogEventReceived';
@@ -203,6 +208,12 @@ export async function openQuickSaveDialog(deps: QuickSaveDialogDeps): Promise<Qu
     const params = new URLSearchParams({ message: bounded(message), status });
     if (linkUrl) {
       params.set('linkUrl', linkUrl);
+    }
+    // Task 148: the dialog page cannot read the Office theme itself, so the opener passes it. No theme known → no
+    // parameter, and the page follows `prefers-color-scheme`.
+    const theme = readHostThemeKind();
+    if (theme) {
+      params.set('theme', theme);
     }
     const url = `${window.location.origin}${deps.pagePath}?${params.toString()}`;
 
