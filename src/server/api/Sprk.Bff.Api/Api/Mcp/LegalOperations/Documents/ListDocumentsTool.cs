@@ -159,41 +159,23 @@ internal sealed class ListDocumentsTool : McpToolDefinition
                 new McpToolError(DocumentToolSupport.InvalidIdReasonCode, $"'{RegardingIdArgument}' must be the matter's id (a GUID).", StatusCodes.Status400BadRequest), http);
         }
 
-        // 1. Read on the matter, as the caller (the list route's owning-record gate). Not allowed, not found and a fault are one answer.
-        EntityAccessFilter.TryResolveEntitySet(MatterEntityType, out var matterEntitySet);
-        var decision = await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(
-            http!, probe, "read", matterEntitySet, matterId, logger, cancellationToken);
-        if (decision.Access != RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed)
+        var read = await ReadMatterDocumentsAsCallerAsync(http!, documents, probe, matterId, "mcp-document-list", logger, cancellationToken);
+        if (read.Outcome == MatterDocumentsOutcome.NotFound)
         {
             return DocumentToolSupport.Failure(DocumentToolSupport.NotFound, http);
         }
 
-        // 2. The matter's documents, then the external document narrowing once over the whole list (the list route's second gate).
-        // A fault in either read is "could not answer" (503), never an empty list and never an escaped exception; only the caller's own
-        // cancellation propagates (a timeout that is not theirs, such as an HttpClient's TaskCanceledException, is a fault).
-        List<DocumentEntity> rows;
-        List<DocumentRow> listed;
-        try
+        if (read.Outcome == MatterDocumentsOutcome.Fault)
         {
-            rows = (await documents.GetDocumentsByMatterAsync(matterId, null, cancellationToken)).ToList();
-            var visibility = await InternalPlaneDocumentNarrowing.ForCallerAsync(http!, rows.Select(d => d.Id), "mcp-document-list", logger);
-            listed = (visibility.Narrowed ? rows.Where(d => visibility.IsShown(d.Id)) : rows)
-                .OrderByDescending(d => d.ModifiedOn)
-                .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(d => d.Id, StringComparer.Ordinal)
-                .Select(DocumentToolSupport.RowOf)
-                .ToList();
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            return DocumentToolSupport.Fault(ex, ToolName, "the document list read", http, logger);
+            return DocumentToolSupport.Fault(read.Fault!, ToolName, "the document list read", http, logger);
         }
 
+        var listed = read.Shown.Select(DocumentToolSupport.RowOf).ToList();
         var body = new ListBody(
             new RegardingRecord(MatterEntityType, matterId.ToString("D")),
             listed,
             listed.Count,
-            rows.Count >= ServiceRowLimit);
+            read.MayHaveMore);
 
         // One neutral line for every empty list. "No documents are filed" would be false when rows came back and were all narrowed away
         // (or hidden by a narrowing that failed closed), and a different line for that case would tell an external caller that hidden
@@ -206,6 +188,50 @@ internal sealed class ListDocumentsTool : McpToolDefinition
         return DecisionToolCall.Success(summary, body);
     }
 
+    /// <summary>
+    /// THE caller's view of one matter's documents: the source of <c>spaarke_list_documents</c>, shared with the email tools (task 040:
+    /// <c>spaarke_compose_email</c> keeps only these as suggestions; <c>spaarke_send_email</c> does NOT use this list: it checks each
+    /// attachment's own <c>DocumentEntity.MatterId</c>, because this source is cut at 50 rows, #3206). 1. Read on the matter, as the caller (the list route's owning-record gate): not allowed, not found and a probe fault
+    /// are one <see cref="MatterDocumentsOutcome.NotFound"/>. 2. The matter's documents, then the external document narrowing once over the
+    /// whole list (the list route's second gate); <see cref="MatterDocumentsResult.Shown"/> is newest first. A fault in either read is
+    /// <see cref="MatterDocumentsOutcome.Fault"/> ("could not answer", never an empty list and never an escaped exception); only the
+    /// caller's own cancellation propagates (a timeout that is not theirs, such as an HttpClient's TaskCanceledException, is a fault).
+    /// The service returns at most <see cref="ServiceRowLimit"/> rows (<see cref="MatterDocumentsResult.MayHaveMore"/>).
+    /// </summary>
+    internal static async Task<MatterDocumentsResult> ReadMatterDocumentsAsCallerAsync(
+        HttpContext http,
+        IDocumentDataverseService documents,
+        CallerRecordAccessProbe probe,
+        Guid matterId,
+        string narrowingPurpose,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        EntityAccessFilter.TryResolveEntitySet(MatterEntityType, out var matterEntitySet);
+        var decision = await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(
+            http, probe, "read", matterEntitySet, matterId, logger, cancellationToken);
+        if (decision.Access != RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed)
+        {
+            return new MatterDocumentsResult(MatterDocumentsOutcome.NotFound, [], false, null);
+        }
+
+        try
+        {
+            var rows = (await documents.GetDocumentsByMatterAsync(matterId, null, cancellationToken)).ToList();
+            var visibility = await InternalPlaneDocumentNarrowing.ForCallerAsync(http, rows.Select(d => d.Id), narrowingPurpose, logger);
+            var shown = (visibility.Narrowed ? rows.Where(d => visibility.IsShown(d.Id)) : rows)
+                .OrderByDescending(d => d.ModifiedOn)
+                .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(d => d.Id, StringComparer.Ordinal)
+                .ToList();
+            return new MatterDocumentsResult(MatterDocumentsOutcome.Listed, shown, rows.Count >= ServiceRowLimit, null);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new MatterDocumentsResult(MatterDocumentsOutcome.Fault, [], false, ex);
+        }
+    }
+
     /// <summary>The row count of a result for the telemetry line (a count only, never the rows).</summary>
     private static int RowsOf(CallToolResult result) =>
         result.IsError != true && result.StructuredContent is { ValueKind: JsonValueKind.Object } body
@@ -216,3 +242,20 @@ internal sealed class ListDocumentsTool : McpToolDefinition
     /// <summary><c>structuredContent</c> of <c>spaarke_list_documents</c> (the shape task 011's host reads: <c>documents[{ id, name, sizeBytes?, fileType? }]</c>).</summary>
     internal sealed record ListBody(RegardingRecord Regarding, IReadOnlyList<DocumentRow> Documents, int Count, bool HasMore);
 }
+
+/// <summary>What <see cref="ListDocumentsTool.ReadMatterDocumentsAsCallerAsync"/> answered.</summary>
+internal enum MatterDocumentsOutcome
+{
+    /// <summary>The caller may not read the matter, or it does not exist (one answer).</summary>
+    NotFound,
+
+    /// <summary>The documents the caller may see under the matter.</summary>
+    Listed,
+
+    /// <summary>A read faulted: could not answer.</summary>
+    Fault,
+}
+
+/// <summary>The caller's view of a matter's documents (newest first), whether the service's row limit was reached, and a fault.</summary>
+internal sealed record MatterDocumentsResult(
+    MatterDocumentsOutcome Outcome, IReadOnlyList<DocumentEntity> Shown, bool MayHaveMore, Exception? Fault);

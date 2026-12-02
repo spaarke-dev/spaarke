@@ -394,3 +394,31 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-01, same run; fails on clean master too.
 - **Cause:** the comment on `Sprk.Provisioning.ControlPlane.Core/Reconciler/HandlerRunInputs.cs:259` names `azureactivedirectoryobjectid` (a systemuser column, T266).
 - **Fix:** reword the comment or teach the guard to skip comments, with a must-not-fire control. customer-provisioning-orchestration-r1's line.
+
+## D-3496-1 — Console search clients do not show search warnings → #3528
+- **Found:** 2026-12-02, fixing #3496 (which r2 owns and fixed on this branch: REST warning `ACCESS_CHECK_UNAVAILABLE`, MCP isError 503).
+- **Gap:** the SemanticSearch code page, the SemanticSearchControl PCF and the Console search results widget read `metadata.warnings` but render none, so a withheld page still shows "no results" in the Console.
+- **Fix:** show a Fluent v9 MessageBar for `ACCESS_CHECK_UNAVAILABLE` in place of the empty state; jest per client. Client surfaces, outside r2's BFF and Copilot scope.
+
+## D-040-1 — Job idempotency lock is get-then-set too → #3532
+- **Found:** 2026-12-02, task 040 (#3231 fix agent).
+- **Where:** `Services/Jobs/IdempotencyService.cs:117`, `:139` (`TryAcquireAsync`, read-then-write on IDistributedCache).
+- **Failure:** two deliveries of one Service Bus message (or two scheduled-job instances) reading within one round trip both run the handler.
+- **Fix:** use the atomic `ITenantCache.TrySetIfAbsentAsync` (#3231) or the same transaction on the job store; overlap regression test. Outside 040 (job processing).
+
+## D-040-2 — Email tools follow only the direct sprk_matter lookup, not sprk_related{type} → #3533 — **OWNER DECISION NEEDED (2026-12-02)**: the product has no single "matter's documents" definition (matter form, external grid, workspace and summary use direct `sprk_matter` only; `RecordFamilyEdges`/`SecureChildLineage` treat every `DocumentLinkFields` link as filing). Listing related-only documents with the app identity after a matter-level Read would name documents governed by another, secure matter. Options: A `RecordFamilyReader.ReadChildrenAsync` as the caller (primary-parent only); B direct OR related, read as the caller / per-row Read; C keep direct only (by design, parity with the matter form). #3206 fixed separately on `work/spaarkeai-mcp-bff-api-r2-3206` (a828a2e8df).
+- **Found:** 2026-12-02, uac-r2 access review of task 040.
+- **Where:** compose suggestions (`GetDocumentsByMatterAsync`) and the send's same-matter check (`GetDocumentAsync` → `DocumentEntity.MatterId`).
+- **Failure:** a document linked to the matter only through `sprk_relatedmatter` cannot be suggested or attached (refused, fail closed; nothing leaks).
+- **Fix:** one shared "documents of a matter" membership (direct OR related link) used by both; overlaps #3206.
+
+## D-040-3 — A same-key send replay re-runs authorization first → #3534 — **FIXED 2026-12-02 (2fbda38b51)**: finished same-fingerprint entries replay before authorization; app tokens never get the early replay.
+- **Found:** 2026-12-02, task 040 adversarial review B (K3).
+- **Failure:** a retry of a sent email can answer 503/403 (transient fault or lost access) instead of replaying the success. No duplicate send.
+- **Fix:** read the caller-scoped retry entry right after the caller check and replay before authorization.
+
+## D-040-4 — IdempotencyFilter leaves a lock whose take committed but whose reply was lost → #3535 — **FIXED 2026-12-02 (818b934946)**
+- **Found:** 2026-12-02, task 040 server fix for the send retry paths.
+- **Where:** `Api/Filters/IdempotencyFilter.cs` (lock take via `ITenantCache.TrySetIfAbsentAsync`, #3231).
+- **Failure:** retries of that REST request answer 409 until the lock expires. No duplicate run.
+- **Fix:** best-effort `RemoveIfValueAsync` with the call's own token on a faulted take, as `McpIdempotency` now does; regression test.

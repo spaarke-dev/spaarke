@@ -1092,6 +1092,18 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             return response;
         }
 
+        // GitHub #3496: rows withheld because the check could not run are announced, so an empty page is not read as
+        // "no document matched". Still fail closed: no rows, no next page.
+        var warnings = response.Metadata.Warnings;
+        if (trim.Withheld)
+        {
+            warnings = [.. warnings ?? [], new SearchWarning
+            {
+                Code = SearchWarningCode.AccessCheckUnavailable,
+                Message = "Results were withheld because document access could not be checked right now. Try again.",
+            }];
+        }
+
         return response with
         {
             Results = trim.Rows,
@@ -1102,6 +1114,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 // GitHub #3422: when the check could not run, no next page is offered, so a client never pages past
                 // rows it was not shown.
                 NextOffset = trim.Withheld ? null : response.Metadata.NextOffset,
+                Warnings = warnings,
             }
         };
     }

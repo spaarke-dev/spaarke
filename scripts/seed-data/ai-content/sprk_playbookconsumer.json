@@ -32,7 +32,7 @@
   "rows": [
     {
       "sprk_playbookconsumerid": "05618e5d-ab79-f111-ab0e-7ced8ddc4cc6",
-      "sprk_action": "eeb05bfd-1260-f111-ab0b-70a8a59455f4",
+      "sprk_action": "d5d9887e-e7ec-f111-84ea-002248359bb2",
       "sprk_capturemode": 100000000,
       "sprk_chiptransitions": "[]",
       "sprk_consumercode": "matter-summary",
@@ -43,14 +43,14 @@
       "sprk_environment": "*",
       "sprk_matchconditions": null,
       "sprk_modeltieroverride": null,
-      "sprk_name": "Matter Summary - work product leg (chat-summarize/matter-summary)",
+      "sprk_name": "Summarize the current matter",
       "sprk_oneventbindings": null,
       "sprk_playbook": null,
       "sprk_priority": 500,
       "sprk_requiresnoattachedrecord": null,
       "sprk_risk": 100000000,
       "sprk_surfaces": "assistant",
-      "sprk_tooldescription": "Summarize the session's documents AND save the summary onto the current matter record as a durable work product. Use when the user asks to save, persist, or file a summary to the matter (e.g. 'summarize this and save it to the matter', 'put the summary on the matter record'). Requires a matter-hosted session (the assistant embedded on a matter form); the summary is stored to the session ledger first, then persisted to the matter's Matter Summary (AI Work Product) field. For a chat-only summary that is NOT saved to the record, use the plain summarize capability instead. Optional arg: fileIds (subset of session file ids; omit to use all).",
+      "sprk_tooldescription": "Summarize the current matter. Reads the matter's fields, health, recent events, documents and finances as the caller, writes the AI summary (a short TL;DR plus a narrative) and saves it onto the matter record as a durable work product, which is the summary the matter card shows. Use when the user asks to summarize the matter or to refresh its summary (e.g. 'summarize this matter', 'update the matter summary'). Requires a matter-hosted session (the assistant embedded on a matter form); the summary is stored to the session ledger first, then persisted to the matter's Matter Summary (AI Work Product) field. For a summary of uploaded files that is NOT saved to the record, use the plain summarize capability instead. No arguments: the matter is the session's host record.",
       "sprk_ucid": "UC-A-1"
     },
     {

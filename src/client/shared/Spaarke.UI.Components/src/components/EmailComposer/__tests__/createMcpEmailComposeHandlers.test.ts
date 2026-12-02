@@ -296,6 +296,118 @@ describe('createMcpEmailComposeHandlers - Send', () => {
   });
 });
 
+describe('createMcpEmailComposeHandlers - idempotency and unknown-outcome answers', () => {
+  // The server's developer text, as McpIdempotency.cs / SendEmailTool.cs return it.
+  const DEV_TEXT =
+    'A send with this idempotencyKey is already in progress. Retry with the same idempotencyKey shortly.';
+
+  async function failWith(reasonCode: string, status: number) {
+    const caller = fakeCaller(() => serverError({ reasonCode, message: DEV_TEXT, status, correlationId: 'corr-x' }));
+    const host = createMcpEmailComposeHandlers({ caller, regarding: MATTER });
+    const err = (await sendCommunication(sendOptions, { authenticatedFetch: host.authenticatedFetch }).catch(
+      e => e
+    )) as SendCommunicationError;
+    return { err, described: describeSendFailure(toSendCommunicationError(err)) };
+  }
+
+  function expectNoDeveloperOrMisleadingText(text: string) {
+    expect(text).not.toMatch(/idempotencyKey/i);
+    expect(text).not.toMatch(/Sent Items/i);
+    expect(text).not.toMatch(/close it|reopen|changed elsewhere/i);
+    expect(text).not.toContain(DEV_TEXT);
+  }
+
+  it('mcp.email_outcome_unknown (5xx): "may have been sent", never "not sent" or "try again", and no Sent Items', async () => {
+    const { err, described } = await failWith('mcp.email_outcome_unknown', 500);
+    expect(mayHaveBeenSent(err)).toBe(true);
+    expect(described.title).toBe('Email may have been sent');
+    expect(described.message).toContain("check the matter's sent email record");
+    expect(`${described.title} ${described.message}`).not.toMatch(/not sent|try again/i);
+    expectNoDeveloperOrMisleadingText(described.message);
+    expect(described.reference).toBe('corr-x');
+  });
+
+  it('mcp.idempotency_in_progress (409): wait and press Send again, same compose, no close/reopen advice', async () => {
+    const { err, described } = await failWith('mcp.idempotency_in_progress', 409);
+    expect(mayHaveBeenSent(err)).toBe(true);
+    expect(described.title).toBe('Email is still sending');
+    expect(described.message).toContain('Still sending. Wait a moment, then press Send again. It will not send twice.');
+    expectNoDeveloperOrMisleadingText(described.message);
+  });
+
+  it('mcp.idempotency_key_reused (409): says the first email may already have gone, no close/reopen advice', async () => {
+    const { err, described } = await failWith('mcp.idempotency_key_reused', 409);
+    expect(mayHaveBeenSent(err)).toBe(true);
+    expect(described.title).toBe('Email may have been sent');
+    expect(described.message).toContain(
+      'This email was already sent or attempted before you changed it. Check whether it went out before you send a changed copy.'
+    );
+    expect(described.message).toContain('If it did not, start a new email to send the changed copy.');
+    expectNoDeveloperOrMisleadingText(described.message);
+  });
+
+  it('mcp.email_not_sent (503): nothing was sent, try again, no developer text', async () => {
+    const { described } = await failWith('mcp.email_not_sent', 503);
+    expect(described.title).toBe('Email not sent');
+    expect(described.message).toContain(
+      "The email service couldn't send this email, so nothing was sent. Try sending again."
+    );
+    expectNoDeveloperOrMisleadingText(described.message);
+  });
+
+  it('mcp.idempotency_unavailable (503): this attempt sent nothing, but never claims the email was not sent', async () => {
+    const { err, described } = await failWith('mcp.idempotency_unavailable', 503);
+    expect(mayHaveBeenSent(err)).toBe(true);
+    expect(described.title).toBe("Couldn't send right now");
+    expect(described.title).not.toMatch(/not sent/i);
+    expect(described.message).not.toMatch(/nothing was sent|was not sent/i);
+    expect(described.message).toContain(
+      "If you already pressed Send for this email, check the matter's sent email record before you try again."
+    );
+    expectNoDeveloperOrMisleadingText(described.message);
+  });
+
+  it.each([
+    ['mcp.email_outcome_unknown', 500],
+    ['mcp.idempotency_in_progress', 409],
+    ['mcp.idempotency_key_reused', 409],
+    ['mcp.idempotency_unavailable', 503],
+    ['mcp.email_not_sent', 503],
+  ])('%s keeps the idempotency key: the next Send carries the same one', async (reasonCode, status) => {
+    let calls = 0;
+    const caller = fakeCaller(() =>
+      ++calls === 1
+        ? serverError({ reasonCode, message: DEV_TEXT, status })
+        : { structuredContent: { communicationId: 'comm-ok' } }
+    );
+    const host = createMcpEmailComposeHandlers({ caller, regarding: MATTER });
+    const keyBefore = host.idempotencyKey;
+
+    await sendCommunication(sendOptions, { authenticatedFetch: host.authenticatedFetch }).catch(() => undefined);
+    expect(host.idempotencyKey).toBe(keyBefore);
+    await sendCommunication(sendOptions, { authenticatedFetch: host.authenticatedFetch });
+
+    const keys = caller.callTool.mock.calls.map(c => c[1].idempotencyKey);
+    expect(keys).toEqual([keyBefore, keyBefore]);
+    expect(host.idempotencyKey).not.toBe(keyBefore); // only the confirmed success rotates it
+  });
+
+  it('REST host unchanged: a generic 409 still reads "changed elsewhere", and a 500 still reads "try again shortly"', () => {
+    const conflict = describeSendFailure(new SendCommunicationError(409, 'HTTP_409', 'Version conflict.'));
+    expect(conflict.title).toBe('Email not sent');
+    expect(conflict.message).toContain(
+      'This email or its record was changed elsewhere while you were working. Close it, reopen it and try again.'
+    );
+    const server = describeSendFailure(new SendCommunicationError(500, 'HTTP_500', 'Boom happened.'));
+    expect(server.message).toContain("The email service couldn't send this right now. Try again shortly.");
+  });
+
+  it('a non-mcp code with the same status is not remapped', () => {
+    const d = describeSendFailure(new SendCommunicationError(409, 'sdap.communication.conflict', 'Other conflict.'));
+    expect(d.message).toContain('changed elsewhere');
+  });
+});
+
 describe('createMcpEmailComposeHandlers - attachment picker', () => {
   const documents = [
     { id: 'doc-1', name: 'Contract.pdf', sizeBytes: 100, fileType: 'pdf', url: 'https://x/doc-1' },

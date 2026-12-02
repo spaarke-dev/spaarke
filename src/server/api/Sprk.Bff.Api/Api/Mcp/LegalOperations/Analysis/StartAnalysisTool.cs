@@ -45,8 +45,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Analysis;
 /// <para><b>Retry key.</b> <see cref="McpIdempotency"/> owns it: per caller (oid) and key, the first created analysis is kept for 24 hours
 /// with a fingerprint of the inputs (the same key with the same inputs returns that analysis again without a second create; the same key
 /// with different inputs is refused; a start still in progress under the key is refused with "try again shortly"). Only a created analysis
-/// is kept, so a refused start can be retried with the same key. The limits (D-031-1, #3231: the lock is not atomic; a cache fault fails
-/// open) are stated there.</para>
+/// is kept, so a refused start can be retried with the same key. The lock is atomic (#3231); a cache fault fails open (the default), as
+/// stated there.</para>
 /// <para><b>Result.</b> <c>structuredContent</c> is <c>{ analysisId, documentId, name, link, replayed, warningCount }</c> (ADR-015: no
 /// record text beyond the name the caller gave; a replay carries no <c>warningCount</c>, the first call's count is not kept). The analysis
 /// is created, not run: the link opens it in the Analysis Workspace.</para>
