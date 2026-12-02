@@ -304,3 +304,55 @@ Commit `44eaa5e579`. Client only; it follows the §8 contract of `021c-design.md
 - An abandoned wizard after that step leaves a request with uploaded files and no run (Q3 accepted this).
 - A file that was uploaded cannot be removed in the wizard (the external plane has no delete for a document); it can only be left unticked.
 - Invention, Trademark and Policy wizards are untouched: they do not use the picker (design Q4 is a later change).
+
+## 021c-2 — NDA harness scoped per subject
+
+Scope: `notes/021c-design.md` §3 ("NDA harness", "Persist", "State size"). Paths are under `src/server/api/Sprk.Bff.Api/`.
+
+### What changed
+
+| Change | File:line |
+|---|---|
+| `OutputDocumentIdFor(runId, role, subject = 0)` = `DeterministicId(runId, Scope("document:" + role, subject))`; the harness files every output through it (one derivation shared with the Front Door Return check) | `Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs:1430`, `:1344`, `:1107` |
+| `sprk_analysis` and clause-table ids keyed `Scope("analysis", k)` / `Scope("clause-table", k)` at create and in the foreign-row pre-check | `NdaIntakeHarness.cs:1455`, `:1471`, `:1114`, `:1122` |
+| SPE upload name `UploadName(runId, role, subject = 0)` = `{run:N}_{Scope(role, k)}.docx`, used at upload and in the provenance check | `NdaIntakeHarness.cs:1547`, `:1362`, `:1727` |
+| Plan blobs staged as `Scope("edit-plan"/"repair-plan", k)`; the four plan readers take the subject and check the scoped name, so subject k never reads subject j's plan | `NdaIntakeHarness.cs:487`, `:741`, `:895`, `:930`, `:1094`, `:1584` |
+| `IntakeRefusedEdit.Subject` (`int?`, default null = subject 0; omitted from the stored JSON when null) | `Services/Intake/Harnesses/IntakeHarnessContracts.cs:191` |
+| `MergeOutputs`: one subject keeps the harness's edits as they are (stored state unchanged); more than one sets `Subject` on every edit (0 included). Count exact, list capped at 25 in subject order (021c-1) | `Services/Intake/IntakeRunJobHandler.cs:941` |
+| 030b G5 guard: the harness's id source is `OutputDocumentIdFor(request.RunId, output.Role, request.Subject)`, and `OutputDocumentIdFor`'s body must be the scoped derivation; reason and maintenance procedure in the guard's doc comment; controls added for the unscoped derivation and a subject taken from a body | `tests/Spaarke.ArchTests/OfficeDocumentSaveGuardTests.cs:507-527`, `:681` |
+
+Subject 0: every id, upload path and plan blob name is the value of a run with one subject (literal test below). Return (`FrontDoorReturn.cs:232`) still calls `OutputDocumentIdFor(runId, role)`, i.e. subject 0 only (021c-3).
+
+### Tests (KEEP paths)
+
+- `tests/integration/seam/Intake/NdaIntakeHarnessSubjectTests.cs` (new):
+  - subject 0 ids (three outputs, analysis, clause table) equal literals computed with the pre-change formula; subject 0 upload names and plan blob equal today's;
+  - subjects 0–2: 15 record ids and 9 upload names all distinct; subject 1's plan blob is refused by subject 0's and subject 2's readers;
+  - two fixed subjects through the real orchestrator and harness (`NdaBed`): 6 outputs at their (role, subject) ids and paths, 2 analyses (each of its own draft), 2 clause tables, scoped plan blobs; a redelivery creates and uploads nothing;
+  - state size: a real three-subject run (plus three listed-only documents, an SPE-length drive id), then 25 refused edits with subjects, approval with nine versions, five markers and two failed status emails.
+- `tests/integration/data-mutation/Intake/IntakeRunJobHandlerTests.cs`, section "Task 021c-2": refused edits of two subjects carry `Subject` and the exact count; 20 + 20 → count 40, first 25 stored in subject order; one subject stores no `subject` property; a state stored before this change reads every edit as subject 0 and writes it back unchanged; four fixed subjects → `intake.triage.too_many_subjects`, no harness call.
+- `IntakeRunTestBed.cs`: `RecordingHarness.RefusedEditsOf` (per-subject edits). `NdaIntakeHarnessSeamTests.cs`: `NdaBed.CompleteSegmentAsync(runId, attempt)`.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before (harness): `IntakeSubjectKeys.Scope` made a no-op in the harness | 3 of 5 new seam tests fail (distinct ids; the two- and three-subject runs fail at delivery: subject 1 finds subject 0's records); the two subject-0 literal tests pass, as they must |
+| Fail before (merge): `IntakeRunJobHandler.cs` from HEAD | the two refused-edit `Subject` tests fail; the one-subject, old-state and four-subject tests pass (unchanged behaviour; the old-state test reads the new `Subject` member, so it cannot run against the pre-change contract) |
+| Fail before (guard): `NdaIntakeHarness.cs` from HEAD | G5 "only the Office save gives a create its id" fails |
+| State size, three subjects | 9 055 characters of 10 000 (about 9% headroom) |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1469 passed, 4 skipped (live-model), 0 failed; 1459 before the 10 new cases |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass (G5 updated in place; its controls grew from 3 to 7 assertions) |
+| `dotnet format whitespace --verify-no-changes` on the changed files | clean |
+
+Not done: no publish-size measurement (no package or file added to the BFF), no deploy.
+
+### Found, not fixed (outside 021c-2)
+
+- **The engine reads one source per run.** `IntakeEngineDispatchId.Source` is `{runId}/in/source.docx` (`Services/Intake/Engine/IntakeEngineContract.cs:183`), staged create-if-absent by the dispatcher (`Services/Intake/Engine/IntakeEngineDispatcher.cs:123`), and the request payload carries only operation, run and attempt. With two subjects, subject 1's segment and redline run on subject 0's draft. The harness passes subject k's draft (`OpenSource`), but it is never read because the blob exists. Fixing it needs the engine contract (a per-subject or per-dispatch source name) and engine Python, so a door must not create a run with more than one subject until it is fixed. The two-subject seam test cannot see this: the bed plays the engine from fixtures.
+- The stored refused-edit list is the first 25 in subject order, so when subject 0 alone has 25 or more, later subjects' edits are counted but none is listed.
+
+### Left for 021c-3
+
+Return over N subjects (`FrontDoorReturn.cs:223-232`: split keys, `OutputDocumentIdFor(runId, role, k)`); `IntakeRefusedEditsView` passing `Subject`; the FoundStep "Document k+1" label (only when `Subject` is present).

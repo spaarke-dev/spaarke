@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
 using Xunit;
 
@@ -842,6 +843,95 @@ public sealed class IntakeRunJobHandlerTests
         state.Route!.TriageCode.Should().Be("intake.triage.too_many_subjects");
         bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
         bed.Harness.StepCalls.Should().BeEmpty();
+    }
+
+    // ── Task 021c-2: refused edits per subject (design 021c §3, "Persist") ──────────────────────────────────────────
+
+    private static IReadOnlyList<IntakeRefusedEdit> RefusedFor(int count, string topic) =>
+        Enumerable.Range(0, count).Select(i => new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, i, "not_found", topic)).ToList();
+
+    [Fact]
+    public async Task ProcessAsync_TwoSubjects_StoresEachRefusedEditWithItsSubject_AndTheExactCount()
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+        bed.Harness.RefusedEditsOf = subject => subject == 0 ? RefusedFor(2, "nda.term") : RefusedFor(3, "nda.assignment");
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var outputs = bed.Run(runId).State.Outputs!;
+        outputs.RefusedEditCount.Should().Be(5);
+        outputs.RefusedEdits!.Select(e => (e.Subject, e.Edit, e.TopicId)).Should().Equal(
+            (0, 0, "nda.term"), (0, 1, "nda.term"), (1, 0, "nda.assignment"), (1, 1, "nda.assignment"), (1, 2, "nda.assignment"));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TwoSubjects_MoreThanTheCapOfRefusedEdits_StoresTheFirst25InSubjectOrder_AndKeepsTheExactCount()
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+        bed.Harness.RefusedEditsOf = subject => RefusedFor(20, subject == 0 ? "nda.term" : "nda.assignment");
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var outputs = bed.Run(runId).State.Outputs!;
+        outputs.RefusedEditCount.Should().Be(40, "the count stays exact beyond the stored list");
+        outputs.RefusedEdits.Should().HaveCount(IntakePersistedOutputs.MaxStoredRefusedEdits);
+        outputs.RefusedEdits!.Select(e => e.Subject).Should().Equal(Enumerable.Repeat<int?>(0, 20).Concat(Enumerable.Repeat<int?>(1, 5)));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_OneSubject_StoresRefusedEditsWithoutASubject_SoTheStoredStateIsUnchanged()
+    {
+        var bed = new IntakeRunTestBed();
+        bed.Harness.RefusedEdits = RefusedFor(2, "nda.term");
+        var runId = await bed.CreateRunAsync();
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Run(runId).State.Outputs!.RefusedEdits.Should().Equal(RefusedFor(2, "nda.term"));
+        using var stored = JsonDocument.Parse(bed.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<string>(IntakeRunStore.RunState));
+        var edits = stored.RootElement.GetProperty("outputs").GetProperty("refusedEdits").EnumerateArray().ToList();
+        edits.Should().HaveCount(2);
+        edits.Count(e => e.TryGetProperty("subject", out _)).Should().Be(0, "a run with one subject stores today's shape");
+    }
+
+    [Fact]
+    public void Parse_AStateStoredBeforeSubjects_ReadsEveryRefusedEditAsSubjectZero()
+    {
+        const string stored = """
+            {"version":1,"outputs":{"documentIdsByRole":{},"resultIdsByKind":{},"approvalRequired":true,"returnDocumentRoles":[],
+            "refusedEditCount":30,"refusedEdits":[{"source":"engine","edit":3,"code":"not_found","topicId":"nda.term"},
+            {"source":"precheck","edit":9,"code":"edit_invalid","topicId":""}]}}
+            """;
+
+        var state = IntakeRunState.Parse(stored);
+
+        state.Outputs!.RefusedEdits.Should().Equal(
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 3, "not_found", "nda.term"),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 9, "edit_invalid", string.Empty));
+        state.Outputs.RefusedEdits!.Should().OnlyContain(e => e.Subject == null, "no subject is subject 0");
+        state.Outputs.RefusedEditCount.Should().Be(30);
+        state.Serialize().Should().NotContain("\"subject\"", "it is written back as it was read");
+    }
+
+    [Fact]
+    public async Task ProcessAsync_FourFixedSubjects_IsTriagedAsTooManySubjects_AndNoSubjectReachesTheHarness()
+    {
+        var bed = new IntakeRunTestBed();
+        foreach (var id in new[] { SecondDocumentId, ThirdDocumentId, FourthDocumentId })
+        {
+            bed.SeedDocument(id);
+        }
+
+        var subjects = new[] { IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId, FourthDocumentId };
+        var runId = await bed.CreateRunAsync(content: subjects);
+        bed.FixSubjects(runId, subjects);
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Run(runId).State.Route!.TriageCode.Should().Be("intake.triage.too_many_subjects");
+        bed.Harness.Calls.Should().BeEmpty("a 4th subject is never reached, nor any other");
+        bed.Harness.Persists.Should().BeEmpty();
+        bed.Run(runId).State.Outputs.Should().BeNull();
     }
 
     private static Task SignalThenWait(TaskCompletionSource signal, Task wait)

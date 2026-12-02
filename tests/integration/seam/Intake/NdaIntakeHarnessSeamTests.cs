@@ -1820,12 +1820,12 @@ internal sealed class NdaBed
         return runId;
     }
 
-    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion.</summary>
-    public async Task CompleteSegmentAsync(Guid runId)
+    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion (task 021c-2: of any attempt).</summary>
+    public async Task CompleteSegmentAsync(Guid runId, int attempt = 1)
     {
-        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, 1);
+        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, attempt);
         Blobs.Seed(EngineBed.Container, dispatch.Output(NdaIntakeHarness.ClausesFile), Fixture(NdaIntakeHarness.ClausesFile));
-        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null), CancellationToken.None))
+        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null, attempt), CancellationToken.None))
             .Status.Should().Be(JobStatus.Completed);
     }
 

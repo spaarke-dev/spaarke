@@ -509,11 +509,22 @@ public class OfficeDocumentSaveGuardTests
     /// documents their ids: each is derived by the server from the run id and the output's role, so a redelivered Persist finds the
     /// row it already created instead of creating a second one (FR-07b). Admitted only while every such id is that derivation
     /// (<see cref="NdaHarnessIdSource"/>); an id taken from a request or a payload would fail here.
+    /// <para>Task 021c-2 (one run reviews up to three subject documents): the id is now <c>OutputDocumentIdFor(run, role, subject)</c>,
+    /// the same function the Front Door's Return release checks a document against, and that function must stay the run-and-role
+    /// derivation scoped by the subject (<see cref="NdaHarnessIdDerivation"/>). Subject 0 keeps the id it had; the unscoped
+    /// derivation is refused, because two subjects of a run would then create at the same id. The subject is the run's own counter
+    /// (<c>IntakeHarnessRequest.Subject</c>, set by the run job), never a value from a request body.</para>
+    /// <para>Maintenance: a change to how the harness derives an output id changes both constants below, keeps the controls in
+    /// <see cref="G5_Controls"/> (the derivation passes; a request-supplied id, a second source and the unscoped derivation fire),
+    /// and states the reason here.</para>
     /// </summary>
     private const string NdaHarnessFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
 
-    /// <summary>The one expression the NDA harness's document id may come from.</summary>
-    private const string NdaHarnessIdSource = "DeterministicId(request.RunId,\"document:\"+output.Role)";
+    /// <summary>The one expression the NDA harness's document id may come from (task 021c-2: scoped per subject).</summary>
+    private const string NdaHarnessIdSource = "OutputDocumentIdFor(request.RunId,output.Role,request.Subject)";
+
+    /// <summary>The body of <c>OutputDocumentIdFor</c>: the run-and-role derivation, scoped by the subject (task 021c-2).</summary>
+    private const string NdaHarnessIdDerivation = "DeterministicId(runId,IntakeSubjectKeys.Scope(\"document:\"+role,subject))";
 
     /// <summary>Sites in <paramref name="source"/> that set a <c>CreateDocumentRequest</c>'s <c>Id</c>.</summary>
     internal static IReadOnlyList<int> CreateIdWrites(string source)
@@ -573,7 +584,7 @@ public class OfficeDocumentSaveGuardTests
         Assert.Single(CreateIdWrites(Read(NdaHarnessFile)));
         Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", nda);
         Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources(Read(NdaHarnessFile)));
-
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations(Read(NdaHarnessFile)));
 
         var sources = PreAssignedIdSources(Read(OfficeServiceFile));
         Assert.Contains("Guid.NewGuid()", sources);
@@ -631,22 +642,44 @@ public class OfficeDocumentSaveGuardTests
             if (preAssignedDocumentId == null) { }
             """));
 
-        // The NDA harness's id source (task 015): the derivation passes; an id from the request, or a second source, does not.
+        // The NDA harness's id source (task 015, scoped per subject in task 021c-2): the derivation passes; an id from the request, a
+        // second source, or the unscoped derivation (two subjects of a run would share it) does not.
         Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources("""
-            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
             """));
         Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
             var documentId = request.Content[0].DocumentId;
             """));
         Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
-            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
             documentId = payload.Id;
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, body.Subject);
+            """));
+
+        // OutputDocumentIdFor's body (task 021c-2): the scoped run-and-role derivation passes; the unscoped one does not.
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) =>
+                DeterministicId(runId, IntakeSubjectKeys.Scope("document:" + role, subject));
+            """));
+        Assert.NotEqual([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) => DeterministicId(runId, "document:" + role);
             """));
     }
 
     /// <summary>Every right-hand side assigned to <c>documentId</c> in <paramref name="source"/>, whitespace removed.</summary>
     private static List<string> NdaDocumentIdSources(string source) =>
         Regex.Matches(Code(source), @"\bdocumentId\s*=(?![=>])\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
+            .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
+            .ToList();
+
+    /// <summary>The expression body of every <c>OutputDocumentIdFor</c> declaration in <paramref name="source"/>, whitespace removed.</summary>
+    private static List<string> NdaOutputIdDerivations(string source) =>
+        Regex.Matches(Code(source), @"\bGuid\s+OutputDocumentIdFor\s*\([^)]*\)\s*=>\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
             .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
             .ToList();
 

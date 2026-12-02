@@ -912,7 +912,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// <summary>
     /// Task 021c-1: one <see cref="IntakePersistedOutputs"/> from each subject's persist, in subject order. Roles and kinds are keyed
     /// <see cref="IntakeSubjectKeys.Scope"/>(name, k); the output document, standard and return roles are subject 0's first; approval is
-    /// required when any subject requires it; refused edits are counted exactly and stored up to the cap. One subject: today's value.
+    /// required when any subject requires it; refused edits are counted exactly and stored up to the cap, in subject order, each naming
+    /// its subject when there is more than one (task 021c-2). One subject: today's value.
     /// </summary>
     private static IntakePersistedOutputs MergeOutputs(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
     {
@@ -935,7 +936,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
             returnRoles.AddRange(subject == 0 ? roles : roles.Where(role => !returnRoles.Contains(role, StringComparer.OrdinalIgnoreCase)));
         }
 
-        var refused = bySubject.SelectMany(x => x.RefusedEdits).ToList();
+        // Task 021c-2: with more than one subject every stored edit names its subject (0 included), so the approval view can say which
+        // document it is in; with one subject the edits stay as the harness gave them (no subject: the stored state is unchanged).
+        var refused = bySubject.Count == 1
+            ? bySubject[0].RefusedEdits.ToList()
+            : bySubject.SelectMany((x, subject) => x.RefusedEdits.Select(edit => edit with { Subject = subject })).ToList();
         return new IntakePersistedOutputs(
             documents,
             results,

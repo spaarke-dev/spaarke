@@ -266,6 +266,9 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
     /// <summary>Task 015b: the edits the persist step reports as left to make by hand (codes and ids only), as the NDA harness reports them.</summary>
     public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; set; } = [];
 
+    /// <summary>Task 021c-2: when set, the refused edits the persist step reports for a subject (else <see cref="RefusedEdits"/> for every subject).</summary>
+    public Func<int, IReadOnlyList<IntakeRefusedEdit>>? RefusedEditsOf { get; set; }
+
     public string Key { get; } = key;
 
     public bool CanHandle(IntakeHarnessRoute route) => true;
@@ -322,7 +325,7 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
             DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = output },
             OutputDocumentId = output,
             ReturnPayload = new IntakeHarnessReturnPayload { DocumentRoles = ["redline"] },
-            RefusedEdits = RefusedEdits,
+            RefusedEdits = RefusedEditsOf?.Invoke(request.Subject) ?? RefusedEdits,
         });
     }
 }

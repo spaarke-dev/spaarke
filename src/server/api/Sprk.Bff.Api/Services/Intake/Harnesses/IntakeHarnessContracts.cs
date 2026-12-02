@@ -183,7 +183,12 @@ public sealed record IntakeHarnessPersistResult
 /// One edit of a plan that was not applied (task 015): where it was refused (<see cref="Sources"/>), its 0-based index, the closed
 /// reason code, and its pinned topic id (empty when it named none). Never clause or plan text (ADR-015).
 /// </summary>
-public sealed record IntakeRefusedEdit(string Source, int Edit, string Code, string TopicId)
+/// <param name="Subject">
+/// Task 021c-2: which of the run's subject documents the edit belongs to (0 first). The run sets it on every stored edit of a run with
+/// more than one subject; null (absent from the stored state) is subject 0, which is what a run with one subject, and every state
+/// stored before subjects existed, holds. A harness leaves it null: the run knows the subject.
+/// </param>
+public sealed record IntakeRefusedEdit(string Source, int Edit, string Code, string TopicId, int? Subject = null)
 {
     /// <summary>The closed set of <see cref="Source"/> values.</summary>
     public static class Sources
