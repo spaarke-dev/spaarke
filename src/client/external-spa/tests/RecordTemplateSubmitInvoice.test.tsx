@@ -243,7 +243,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /** The ids of the Invoices section's header buttons (empty when the record shows no Invoices section). */
 const invoicesHeaderOf = (dialog: HTMLElement): string[] =>

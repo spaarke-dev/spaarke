@@ -88,6 +88,17 @@ import { documentRow as libraryRow, rowAction } from './documentsGridHarness';
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 10000 };
+
+/**
+ * The record bar's Download button. The bar is the labelled variant, so the button is named by its text ("Download"); the
+ * longer "Download Contract.pdf" is its accessible description.
+ */
+const downloadButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Download' },
+    SLOW
+  );
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const DOCUMENTS_GRID = '3af4102c-1092-f111-b8dc-7ced8ddc4a05';
@@ -200,7 +211,7 @@ describe('document detail', () => {
       bffApiBlob.mockResolvedValue(new Blob(['bytes']));
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(bffApiBlob).toHaveBeenCalledTimes(1);
@@ -227,7 +238,7 @@ describe('document detail', () => {
       });
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(bffApiBlob.mock.calls.map(c => c[0])).toEqual([
@@ -247,7 +258,7 @@ describe('document detail', () => {
       bffApiBlob.mockRejectedValue(new ApiError(500, problem(500)));
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       const error = await screen.findByTestId('record-detail-download-error', undefined, SLOW);
       expect(error.textContent).toMatch(/could not be downloaded just now/i);
@@ -267,7 +278,7 @@ describe('document detail', () => {
       bffApiBlob.mockRejectedValue(new ApiError(403, problem(403)));
 
       const dialog = await openDocumentDetail();
-      const button = await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW);
+      const button = await downloadButton(dialog);
       fireEvent.click(button);
 
       const error = await screen.findByTestId('record-detail-download-error', undefined, SLOW);
@@ -277,7 +288,7 @@ describe('document detail', () => {
       // A retry clears the old message and succeeds.
       bffApiBlob.mockReset();
       bffApiBlob.mockResolvedValue(new Blob(['bytes']));
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(screen.queryByTestId('record-detail-download-error')).toBeNull();
     },

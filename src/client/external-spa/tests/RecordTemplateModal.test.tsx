@@ -576,7 +576,8 @@ describe('toolbar', () => {
       const dialog = await openReady({ config, ids: [IDS[0]] });
       const toolbar = within(dialog).getByRole('toolbar', { name: `${config.label} actions` });
       const buttons = within(toolbar).getAllByRole('button');
-      expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual(['Refresh', 'Copy link']);
+      // The labelled bar: each button's accessible name is its visible text (not an aria-label).
+      expect(buttons.map(b => b.textContent)).toEqual(['Refresh', 'Copy link']);
       expect(buttons.every(b => !(b as HTMLButtonElement).disabled)).toBe(true);
       expect(within(toolbar).queryByRole('button', { name: 'More actions' })).toBeNull();
     }
@@ -733,7 +734,7 @@ describe('holding navigation', () => {
     const toolbarNames = (dialog: HTMLElement): Array<string | null> =>
       within(within(dialog).getByRole('toolbar', { name: 'Matter actions' }))
         .getAllByRole('button')
-        .map(b => b.getAttribute('aria-label'));
+        .map(b => b.textContent);
 
     it('Refresh is hidden while a section is busy, and offered again once it is not', async () => {
       const dialog = await openReady({ renderSection: busySection });
