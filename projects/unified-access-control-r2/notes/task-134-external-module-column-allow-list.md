@@ -273,3 +273,14 @@ Publish size skipped per run instructions (main session measures after merge). N
 
 **Owner question (open, no client change): D1 / ViewSelector.** Recorded in the POML notes — whether
 external grids should set `showViewSelector={false}`, which would let every allow-list shrink.
+
+## 9. Addendum: lookup ids are exposed as well as names (2026-12-02, from SPA-r4's wrap-up review)
+
+Allowed lookup columns reach partners as the full projected lookup. `FetchService` serializes an `EntityReference` as `{ id, logicalName, name, … }`, so a partner receives the referenced record's GUID as well as its display name. The internal contact on a project, for example, arrives with both its id and its name.
+
+The `ExternalAccessModule.cs` comments (~:524, :652, :682) said the internal person's name comes "only as the lookup's @formattedValues entry". That was wrong. SPA-r4 is correcting the comments in its wrap-up fix PR; the change is comment-only.
+
+Assessment:
+- **No new access.** The id grants nothing by itself. Every read is authorized against the record set (NFR-01: an unknown id and a denied id get the same answer).
+- **Accepted, recorded here.** An id is an opaque key, and the column is already allow-listed for its name. Dropping the id would need a projection change in the shared `FetchService`, which wrap-up rules exclude.
+- **Revisit if** a future allow-list entry exposes a lookup whose target's existence is itself sensitive.
