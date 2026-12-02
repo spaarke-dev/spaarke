@@ -240,7 +240,10 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         }
 
         var check = await CheckInquiryTodoCloseAsync(tablename, recordId, item, entitySetName, cancellationToken).ConfigureAwait(false);
-        return check.Refusal is { } refusal && InquiryTodoCloseRefusal(refusal) is { Code: DecisionCommitReasons.InquiryDispositionRequired } open
+        // Refuse before the dialog ONLY on the guard's definite 409 "record the outcome first"; anything else (a 503 "check
+        // unavailable", or a result of another shape) shows the dialog and leaves the decision to the post-confirm check.
+        return check.Refusal is Microsoft.AspNetCore.Http.IStatusCodeHttpResult { StatusCode: StatusCodes.Status409Conflict } refusal
+            && InquiryTodoCloseRefusal((IResult)refusal) is { Code: DecisionCommitReasons.InquiryDispositionRequired } open
             ? ToolValidationResult.Failure(open.Message)
             : ToolValidationResult.Success();
     }

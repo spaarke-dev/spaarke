@@ -146,8 +146,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
     private static ChatInvocationContext PreConfirmContext(string table, Guid id, Dictionary<string, object?> item) =>
         BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, recordId = id, item }));
 
+    // Called THROUGH the interface, as the gate's adapter calls it: a default interface member has no `override`, so a signature
+    // drift on the handler would compile and silently fall back to the no-op default. Calling the class directly would hide that.
     private Task<ToolValidationResult> PreConfirm(string table, Guid id, Dictionary<string, object?> item) =>
-        PreConfirmHandler()
+        ((IToolHandler)PreConfirmHandler())
             .ValidateChatBeforeConfirmAsync(
                 PreConfirmContext(table, id, item), BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)), CancellationToken.None)
             .AsTask();
