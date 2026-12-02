@@ -392,7 +392,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Done 2026-12-02: #3543 merged as 41ccd8c97d (uac-r2 passed df3b0b0514; owner "Yes, merge"), #2631 closed. Reaches dev with the next BFF deploy. Fix: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. |
+| **Status** | Done 2026-12-02: #3543 merged as 41ccd8c97d (uac-r2 passed df3b0b0514; owner "Yes, merge"), #2631 closed. Live on dev 2026-12-02 in BFF e95ba7d7a8 (uac-r2 gate passed). Fix: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-07 |
 | **Source** | ebilling-r1 task 165d adversarial review (pre-existing; not introduced by 165d) |
