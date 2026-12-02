@@ -1827,7 +1827,7 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         if (request.Param("outsideFirm") is { } firmText)
         {
             if (!DecisionExec.TryGuid(firmText, out var firmId))
-                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the outside firm the inquiry is to."));
+                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the addressee firm the inquiry is to."));
             firm = firmId;
         }
 
