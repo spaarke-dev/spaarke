@@ -52,6 +52,25 @@ class FormatError(Exception):
     pass
 
 
+REPEATED_VERSION_RE = re.compile(r"(?i)\b(v\d+(?:\.\d+)*)(?:\s+\1(?!\.?\d))+")  # 'v1 v1.2' is not a repeat
+
+
+def standards_line(title, version):
+    """The provenance 'Standards:' text for a customer playbook, naming the version once.
+
+    Playbook titles often end in their version ('Spaarke NDA – Mutual v1.2'), so '<title> v<version>'
+    printed it twice ('v1.2 v1.2'). The skills copy this value instead of composing the line."""
+    t, v = (title or "").strip(), (version or "").strip()
+    if v and not re.search(r"(?i)(?:^|[\s(])(?:v|version\s*)?" + re.escape(v) + r"\)?$", t):
+        t = f"{t} v{v}"
+    return f"{t} (customer playbook)"
+
+
+def collapse_repeated_version(text):
+    """'Mutual v1.2 v1.2' -> 'Mutual v1.2'. Renderers apply it to model-written provenance text."""
+    return REPEATED_VERSION_RE.sub(r"\1", text) if isinstance(text, str) else text
+
+
 def parse(text, catalogue_ids, side_filter=None, require_side=True):
     """require_side=False for a non-contract document type (no parties' sides, backlog X14): Side may be omitted,
     and silent topics are then computed over the whole catalogue."""
@@ -143,7 +162,8 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
         t.pop("line", None)
     if side:
         meta["side"] = side
-    return {"title": title, "meta": meta, "intro": " ".join(intro), "topics": topics, "silent_topics": silent}
+    return {"title": title, "meta": meta, "standards_line": standards_line(title, meta.get("version")),
+            "intro": " ".join(intro), "topics": topics, "silent_topics": silent}
 
 
 def load_catalogue(path):

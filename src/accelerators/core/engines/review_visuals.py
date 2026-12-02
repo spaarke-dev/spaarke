@@ -22,6 +22,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import playbook_parse  # noqa: E402  (collapse_repeated_version for the standards line)
 import xlsx_lite  # noqa: E402
 
 VERSION = "0.1.2-poc"
@@ -211,6 +212,11 @@ def ordered_topics(review, catalogue):
     return sorted(review["topics"], key=lambda t: (RATINGS.index(t["rating"]), order.index(t["topic"])))
 
 
+def standards_text(prov, plan):
+    """The standards line as shown: the review's, else the plan's, with any repeated version collapsed."""
+    return playbook_parse.collapse_repeated_version(prov.get("standards") or plan.get("provenance") or "")
+
+
 def render_html(review, plan, catalogue, counts, doc_link=None):
     doc = review.get("document", {})
     prov = review.get("provenance", {})
@@ -219,7 +225,7 @@ def render_html(review, plan, catalogue, counts, doc_link=None):
     link = f' · <a href="{esc(doc_link)}">open the agreement</a>' if doc_link else ""
     b = [f"<h1>NDA review dashboard</h1><p class='sub'><b>{esc(name)}</b>"
          f"{' · ' + esc(', '.join(doc.get('parties', []))) if doc.get('parties') else ''}{link}</p>",
-         f"<p class='sub'>{esc(prov.get('standards') or plan.get('provenance') or '')} · Skill: "
+         f"<p class='sub'>{esc(standards_text(prov, plan))} · Skill: "
          f"{esc(prov.get('skill', 'nda-review'))} v{esc(prov.get('skill_version', ''))} · Side: {esc(basis.get('side'))}"
          f" · Approach: {esc(basis.get('posture'))}</p>",
          "<p class='note'>Draft for attorney review; not legal advice. Numbers come from the edit plan and the "
@@ -277,7 +283,7 @@ def render_xlsx(review, plan, catalogue, counts, path, doc_link=None):
     s.append([{"v": "NDA review - audit pack", "s": "title"}])
     s.append(["Agreement", {"v": doc.get("title") or doc.get("file_name"), "link": doc_link} if doc_link
               else doc.get("title") or doc.get("file_name")])
-    s.append(["Standards", prov.get("standards") or plan.get("provenance")])
+    s.append(["Standards", standards_text(prov, plan)])
     s.append(["Skill", f"{prov.get('skill', 'nda-review')} v{prov.get('skill_version', '')}"])
     s.append(["Generated", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")])
     s.append(["Note", "Draft for attorney review; not legal advice."])
