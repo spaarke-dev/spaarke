@@ -94,11 +94,13 @@ const ENV_CONFIG = {
  * 1.1.3 (task 133): the Outlook read ribbon gains "Submit Invoice" (opens the pane with `?action=submitInvoice`).
  * 1.1.4 (task 133, owner UAT 2026-11-03): "Submit Invoice" and "Create To Do" leave the Outlook read ribbon; both are
  *   tabs of the pane (Invoice, To Do) that "Save to Spaarke" opens.
+ * 1.1.5 (task 147, owner 2026-12-01): `Mailbox.SharedFolder` (Delegated), so the Outlook group appears on emails in
+ *   a shared mailbox or a delegate's shared folder. Assign the add-in to the people who open the mailbox, never to it.
  */
 const UNIFIED_PACKAGE = {
   APP_ID: process.env.ADDIN_APP_ID || 'e68f3cb1-3702-4a58-8c02-972e7d1667eb',
   TEST_APP_ID: process.env.ADDIN_TEST_APP_ID || 'b490de25-d155-44cd-8825-6e125102dd84',
-  VERSION: '1.1.4',
+  VERSION: '1.1.5',
 };
 
 /** Reads the `<Id>` of a live XML add-in manifest — the id its `alternates.hide` entry must name. */

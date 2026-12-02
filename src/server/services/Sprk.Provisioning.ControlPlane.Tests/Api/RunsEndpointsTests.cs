@@ -1940,6 +1940,58 @@ public sealed class RunsEndpointsTests : IClassFixture<L2WebApplicationFactory>
         }
     }
 
+    // eBilling (#2232 / #1915): the OPTIONAL opt-in — a known key; exactly 'true' | 'false'; true on Model 1 only.
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task PostRuns_Ebilling_OnModel1_IsAcceptedAndStoredForH2a(string value)
+    {
+        var (status, _, factory) = await PostT228RunAsync("Model1", p => p["ebillingEnabled"] = value);
+        using (factory)
+        {
+            status.Should().Be(HttpStatusCode.Accepted);
+            factory.Repository.CreatedRuns.Single().Parameters.NonSecret["ebillingEnabled"].Should().Be(value);
+        }
+    }
+
+    [Fact]
+    public async Task PostRuns_EbillingTrue_OnModel2_Returns400_BeforeAnythingIsWritten()
+    {
+        var (status, body, factory) = await PostT228RunAsync("Model2", p => p["ebillingEnabled"] = "true");
+        using (factory)
+        {
+            status.Should().Be(HttpStatusCode.BadRequest);
+            ReadProblemErrorCode(body).Should().Be("intake-ebilling-model2-unsupported");
+            factory.Repository.CreatedRuns.Should().BeEmpty();
+            factory.Enqueuer.Enqueued.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task PostRuns_EbillingFalse_OnModel2_IsAccepted()
+    {
+        var (status, _, factory) = await PostT228RunAsync("Model2", p => p["ebillingEnabled"] = "false");
+        using (factory)
+        {
+            status.Should().Be(HttpStatusCode.Accepted);
+        }
+    }
+
+    [Theory]
+    [InlineData("True")]
+    [InlineData("yes")]
+    [InlineData("1")]
+    public async Task PostRuns_AnEbillingValueThatIsNotExactlyTrueOrFalse_Returns400(string value)
+    {
+        var (status, body, factory) = await PostT228RunAsync("Model1", p => p["ebillingEnabled"] = value);
+        using (factory)
+        {
+            status.Should().Be(HttpStatusCode.BadRequest);
+            ReadProblemErrorCode(body).Should().Be("intake-ebilling-enabled-invalid");
+            factory.Repository.CreatedRuns.Should().BeEmpty();
+        }
+    }
+
     [Fact]
     public async Task PostRuns_TheRetiredCostEnvelopePolicy_IsAnUnknownParameter()
     {
