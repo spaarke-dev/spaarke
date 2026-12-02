@@ -107,7 +107,7 @@ export const ActionStepView: React.FC<ActionStepViewProps> = ({ kind, code }) =>
                     <Caption1>{r.label}</Caption1>
                   </dt>
                   <dd className={styles.valueText}>
-                    <Body1>{r.text}</Body1>
+                    <Body1 className={styles.valueText}>{r.text}</Body1>
                   </dd>
                 </React.Fragment>
               ))}

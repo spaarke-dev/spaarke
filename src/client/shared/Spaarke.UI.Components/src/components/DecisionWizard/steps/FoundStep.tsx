@@ -94,6 +94,22 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
   return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
 }
 
+/** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `when`): internal, never shown as it is. */
+const PREDICATE_PATH = /^(?:(?:all|any|none)\[\d+\]|when)$/i;
+
+/**
+ * What an evidence line says it tested, in words. The server cites the clause by its path (`all[N]`); the rule's description
+ * has the same clause in words under that id, so the line shows that. A path the description does not hold reads as a
+ * generic "a condition of this rule" (never the path itself); any other text is already words and is shown as it is.
+ */
+function clauseInWords(clause: string | undefined, described: ReadonlyMap<string, string>): string | undefined {
+  const id = clause?.trim();
+  if (!id) return undefined;
+  const words = described.get(id)?.trim();
+  if (words) return words;
+  return PREDICATE_PATH.test(id) ? 'a condition of this rule' : id;
+}
+
 export const FoundStep: React.FC = () => {
   const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, claim } = useDecisionItem();
   // Task 015b: the edits left to make by hand (an intake approval item); none, nothing shows.
@@ -107,6 +123,7 @@ export const FoundStep: React.FC = () => {
   // The note is about the item's own lines: a closed item shows its stored snapshot, which the host does not bound.
   const truncation = !resolution?.factSnapshot ? (item.evidenceTruncation ?? null) : null;
   const clauses = plan.ruleDescription?.clauses ?? [];
+  const clauseWords = new Map(clauses.map(c => [c.clauseId, c.text] as const));
   const coreName = item.core?.name?.trim() || null;
   const coreLabel = item.core?.typeLabel?.trim() || 'record';
   const coreType = item.core?.recordType.trim() || '';
@@ -265,8 +282,11 @@ export const FoundStep: React.FC = () => {
                 subject={e.subject}
                 withheld={e.withheld}
                 source={e.source}
-                asOf={e.asOf}
-                clause={e.clause}
+                // A witness line's date is the date of the record it names (the email, the invoice), not when the item was
+                // evaluated: it reads "dated", and a line with no value to date shows no date.
+                asOf={e.text?.trim() || e.withheld ? e.asOf : undefined}
+                asOfLabel="dated"
+                clause={clauseInWords(e.clause, clauseWords)}
                 actions={
                   target ? (
                     <Link

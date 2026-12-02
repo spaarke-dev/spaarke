@@ -42,6 +42,11 @@ export interface IWizardShellStep {
   label: string;
   /** Current visual status of this step. */
   status: WizardStepStatus;
+  /**
+   * Set from {@link IWizardStepConfig.settledSkipped}: the step was settled as skipped before the wizard opened, so it shows
+   * `'skipped'` whenever it is not the active step (visiting it and leaving does not tick it).
+   */
+  settledSkipped?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +155,13 @@ export interface IWizardStepConfig {
    * that the user selected but may decide to skip during execution.
    */
   isSkippable?: boolean;
+  /**
+   * Opt-in, additive. For a step that was already decided as skipped before the wizard opened (a replay of a recorded
+   * decision): when the shell opens on, or is reset to, a later step, this step shows the skipped mark (dashed ring) instead of
+   * a tick, and keeps it when the user visits the step and leaves. Absent: a step before the opening step is 'completed', as
+   * before. Only meaningful with `showSkippedSteps`.
+   */
+  settledSkipped?: boolean;
   /**
    * Optional extra actions rendered in the footer alongside the standard
    * Back/Next/Finish buttons. Use this for step-specific buttons like
