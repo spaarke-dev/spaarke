@@ -142,9 +142,13 @@ describe('withTemplatedDefaults: the firm starting value', () => {
   it('a value the user already picked or cleared is not overwritten by the starting value', () => {
     const picked = withLookup(emptyDraft('r1'), scope, 'outsideFirm', { id: 'other-firm', name: 'Other LLP' });
     expect(fieldValue(apply(inquiry(), picked), scope, 'outsideFirm')).toBe('other-firm');
+    // The typed value always wins in fieldValue, so the label is what proves the guard: without it the field would name the
+    // pre-filled firm next to the other firm's id.
+    expect(fieldLabel(apply(inquiry(), picked), scope, 'outsideFirm')).toBe('Other LLP');
 
     const cleared = withLookup(emptyDraft('r1'), scope, 'outsideFirm', null);
     expect(fieldValue(apply(inquiry(), cleared), scope, 'outsideFirm')).toBe('');
+    expect(fieldLabel(apply(inquiry(), cleared), scope, 'outsideFirm')).toBeNull();
   });
 
   it('a firm the user cleared makes the draft dirty; one left alone does not', () => {
