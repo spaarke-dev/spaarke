@@ -704,7 +704,7 @@ exit $code
             $s = Copy-Scenario $seeded
             $intake = Read-Definition 'intake-approval.policies.json'
             foreach ($p in $intake.policies) {
-                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_severity[$p.severity] = 1
+                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_worktype[$p.workType] = 1; $s.options.sprk_severity[$p.severity] = 1
                 foreach ($v in $p.versions) { $s.options.sprk_ruletype[$v.ruleType] = 1 }
             }
             $s.policies = @($s.policies) + @(@{ sprk_policyid = $intake.policies[0].policyId; sprk_policycode = $intake.policies[0].code; sprk_domain = 100000000; statecode = 0 })
@@ -848,7 +848,7 @@ exit $code
             $s = Copy-Scenario (New-Scenario)
             $intake = Read-Definition 'intake-approval.policies.json'
             foreach ($p in $intake.policies) {
-                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_severity[$p.severity] = 1
+                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_worktype[$p.workType] = 1; $s.options.sprk_severity[$p.severity] = 1
                 foreach ($v in $p.versions) { $s.options.sprk_ruletype[$v.ruleType] = 1 }
             }
             $wrapper = Join-Path $script:RepoRoot 'scripts' 'intake' 'Apply-IntakeApprovalPolicy.ps1'
