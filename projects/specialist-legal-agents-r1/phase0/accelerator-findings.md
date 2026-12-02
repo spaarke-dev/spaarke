@@ -37,3 +37,4 @@
 
 - Spike tools prompting every time in Cowork (unannotated tools are treated as destructive): ours set `readOnlyHint = true` (`SpikeGetProfileTool.cs:82`, `SpikeReviewNdaTool.cs:72`, `SpikeRoutingStubTools.cs:49`).
 - No accelerator source records request headers or caller attribution, so G3 (task 021) has no prior result to reuse.
+- Accelerator L-1 library review (2026-12-02, `dcda33e856`, `results.md` "L-1 library review of five NDAs"): their playbook v1.2 moved a 3-year term to YELLOW, which cost 4 points against their v1.0 key. This does not touch G1: profiles A and B are pinned to `nda.baseline-mutual v0.1.0` and set the term explicitly (term is one of the five A/B differences), so our scoring follows our profiles, not their playbook version. Their other notes (approval cards per save; a stale "Spaarke baseline" profile making the plan card ask which playbook) concern their `nda-library-review` skill, not our agents.
