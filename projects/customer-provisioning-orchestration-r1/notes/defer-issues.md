@@ -1138,7 +1138,7 @@ Whoever runs that setup notes every step that was wrong, missing or unclear, fix
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress — ACME fixed by hand 2026-12-02 (owner go); seeder fix on this branch |
+| **Status** | Done in code — PR #3548 merged to master `5d84ffd589` 2026-12-02 (issue closed); ACME fixed by hand (owner go). New stamps get the rows after the next L2 Worker deploy (owner OK) |
 | **Urgency** | now |
 | **Filed** | 2026-12-02 |
 | **Source** | Owner report 2026-12-02: budget and KPI cards on the ACME Matter form do not work |
