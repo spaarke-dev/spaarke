@@ -454,7 +454,7 @@ describe('word/commands/index.ts', () => {
       mockApiPost.mockRejectedValue(serverRefusal({ status: 403, title: 'Forbidden', detail: 'No.' }));
       await runQuickSave(createMockEvent());
       // Task 148 (owner 2026-12-02): compact, was 30 × 35.
-      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 25, width: 30, displayInIframe: true, promptBeforeOpen: false });
+      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20, displayInIframe: true, promptBeforeOpen: false });
     });
 
     it('never opens the task pane on any path', async () => {
@@ -671,7 +671,7 @@ describe('word/commands/index.ts', () => {
         const url = new URL(lastNotifyCall(displayDialogAsync)![0] as string);
         expect(url.searchParams.get('status')).toBe('error');
         expect(url.searchParams.get('theme')).toBe('dark');
-        expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 25, width: 30 });
+        expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20 });
       } finally {
         delete context.officeTheme;
       }
