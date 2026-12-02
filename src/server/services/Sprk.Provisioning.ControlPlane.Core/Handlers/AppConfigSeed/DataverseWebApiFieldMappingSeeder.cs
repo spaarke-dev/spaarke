@@ -338,7 +338,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                         : string.Empty) +
                     (run.ReadBackFailed
                         ? string.Empty
-                        : "Every upsert is find-by-name -> create-if-missing (skip if present), so a full retry is safe.");
+                        : "Every upsert is find-by-name -> create-if-missing, else re-own if another principal owns it (no other column is written), so a full retry is safe.");
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
             }
             processed.Add($"{profile.ProfileName} ({outcome})");

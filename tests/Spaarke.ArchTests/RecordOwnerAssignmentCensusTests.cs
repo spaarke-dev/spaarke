@@ -1118,19 +1118,124 @@ public class RecordOwnerAssignmentCensusTests
     private static readonly Regex AnyKeyWrite = new(@"\[\s*(?:""[^""]*""|\w+)\s*\]\s*=(?![=>])", RegexOptions.Compiled);
 
     /// <summary>
-    /// An owner-only member: its body writes the owner key exactly once and no other key, so a PATCH that sends it changes the owner
-    /// and nothing else (design §13.3a re-own).
+    /// An owner-only member: EXACTLY an expression-bodied new dictionary (at most a <c>StringComparer</c> argument) whose initializer
+    /// is the owner key and one string value, so a PATCH that sends it changes the owner and nothing else (design §13.3a re-own). A
+    /// block body, a dictionary built from another one, any other key or a value that is not a string literal is not owner-only.
     /// </summary>
     private static bool IsOwnerOnlyMember(string body, IReadOnlySet<string> globalKeys)
-        => OwnerWritesIn(body, globalKeys).Count() == 1 && AnyKeyWrite.Matches(body).Count == 1
-           && !Regex.IsMatch(body, @"\.(?:Add|TryAdd|SetAttributeValue)\s*\(");
+        => OwnerWritesIn(body, globalKeys).Count() == 1 && AnyKeyWrite.Matches(body).Count == 1 && OwnerOnlyShape.IsMatch(body);
+
+    /// <summary>The one owner-only member shape: <c>... Name(params) =&gt; new[ Type](StringComparer.X?) { [key] = "..." }</c>.</summary>
+    private static readonly Regex OwnerOnlyShape = new(
+        @"^[^;{=]*\([^)]*\)\s*=>\s*new\s*(?:[\w.]+(?:<[^>]*>)?\s*)?\(\s*(?:StringComparer\.\w+)?\s*\)\s*\{\s*\[\s*(?:""[^""]*""|\w+)\s*\]\s*=\s*\$?""[^""]*""\s*,?\s*\}\s*$",
+        RegexOptions.Compiled);
+
+    /// <summary>
+    /// Why a re-own PATCH's table is not proven to be one of the kind's configuration tables, or null. The table is what precedes the
+    /// row id in the PATCH's target: a literal (<c>"sprk_x(..."</c>, <c>$"sprk_x(..."</c>), a <c>const string</c> of the file, or a
+    /// parameter of the method that sends the PATCH, which every call of that method in the file passes as such a literal or const,
+    /// by position. Anything else (a local, a field, a named argument, a computed name) fails: a re-own never reaches another table.
+    /// </summary>
+    private static string? ReownTargetProblem(string code, string statement, int patchIndex, TeamConfigurationShape shape)
+    {
+        var target = ReownTarget.Match(statement);
+        if (!target.Success)
+            return "sends to a target whose table is not visible (a literal, a const or a forwarded parameter, then the row id)";
+
+        var name = target.Groups["lit"].Success ? $"\"{target.Groups["lit"].Value}\"" : target.Groups["id"].Value;
+        var resolved = ResolveSet(code, name);
+        if (resolved is not null)
+            return shape.Sets.Contains(resolved, StringComparer.Ordinal) ? null : $"re-owns a row of {resolved}, not only {string.Join(" / ", shape.Sets.Select(x => x.Trim('"')))}";
+
+        // A parameter of the enclosing method: every call of that method passes a configuration table in its position.
+        var method = EnclosingMethodDecl.Matches(code[..patchIndex]).LastOrDefault();
+        var parameters = method is null ? Array.Empty<string>() : TopLevelArguments(method.Groups["params"].Value);
+        var position = Array.FindIndex(parameters, p => Regex.IsMatch(p, @"\bstring\s+" + Regex.Escape(name) + @"\s*$"));
+        if (position < 0)
+            return $"sends to `{name}`, which is not a literal, a const or a parameter of the method that sends it";
+
+        var callName = method!.Groups["name"].Value;
+        var calls = new Regex(@"(?<![\w.])" + Regex.Escape(callName) + @"\s*\(").Matches(code).Where(c => c.Index != method.Groups["name"].Index).ToList();
+        if (calls.Count == 0)
+            return $"sends to parameter `{name}` of {callName}, which nothing in the file calls";
+
+        foreach (var call in calls)
+        {
+            var args = TopLevelArguments(ArgumentText(code, call.Index + call.Length));
+            var value = position < args.Length && !args[position].Contains(':') ? ResolveSet(code, args[position].Trim()) : null;
+            if (value is null || !shape.Sets.Contains(value, StringComparer.Ordinal))
+                return $"sends to parameter `{name}` of {callName}, and a call passes `{(position < args.Length ? args[position].Trim() : "(nothing)")}`, " +
+                    $"not one of {string.Join(" / ", shape.Sets.Select(x => x.Trim('"')))}";
+        }
+
+        return null;
+    }
+
+    /// <summary>The table part of a PATCH target: <c>HttpMethod.Patch, ... "sprk_x(</c> / <c>{Name}(</c> / <c>Name + "(</c>.</summary>
+    private static readonly Regex ReownTarget = new(
+        @"HttpMethod\.Patch\s*,[^;]*?(?:\$?""(?:\{Api\}|/api/data/v9\.2/)?(?<lit>\w+)\(|\{(?<id>\w+)\}\()", RegexOptions.Compiled);
+
+    /// <summary>A literal (<c>"sprk_x"</c>) or a <c>const string</c> of the file, as a quoted literal; null otherwise.</summary>
+    private static string? ResolveSet(string code, string expression)
+    {
+        if (Regex.IsMatch(expression, @"^""\w+""$"))
+            return expression;
+
+        var constant = Regex.Match(code, @"\bconst\s+string\s+" + Regex.Escape(expression) + @"\s*=\s*(?<v>""\w+"")\s*;");
+        return constant.Success ? constant.Groups["v"].Value : null;
+    }
+
+    private static readonly Regex EnclosingMethodDecl = new(
+        @"(?:public|internal|private|protected)[^;{}=()]*?\b(?<name>\w+)\s*\((?<params>[^)]*)\)\s*(?:\{|=>)", RegexOptions.Compiled);
+
+    /// <summary>The text between the parenthesis opened just before <paramref name="start"/> and its match.</summary>
+    private static string ArgumentText(string code, int start)
+    {
+        var depth = 1;
+        for (var i = start; i < code.Length; i++)
+        {
+            if (code[i] == '(')
+                depth++;
+            else if (code[i] == ')' && --depth == 0)
+                return code[start..i];
+        }
+
+        return code[start..];
+    }
+
+    /// <summary>Splits an argument or parameter list at its top-level commas (parentheses, brackets, braces and strings nest).</summary>
+    private static string[] TopLevelArguments(string text)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var inString = false;
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '"' && (i == 0 || text[i - 1] != '\\'))
+                inString = !inString;
+            else if (!inString && c is '(' or '[' or '{' or '<')
+                depth++;
+            else if (!inString && (c is ')' or ']' or '}' || (c == '>' && (i == 0 || text[i - 1] != '='))))
+                depth--;
+            else if (!inString && c == ',' && depth == 0)
+            {
+                parts.Add(text[start..i]);
+                start = i + 1;
+            }
+        }
+
+        parts.Add(text[start..]);
+        return parts.Where(p => p.Trim().Length > 0).ToArray();
+    }
 
     /// <summary>The PATCH request local a statement assigns: <c>var r = ... HttpMethod.Patch ...;</c>.</summary>
     private static readonly Regex PatchRequestLocal = new(@"\b(?<name>\w+)\s*=\s*[^;=]*\bHttpMethod\.Patch\b", RegexOptions.Compiled);
 
     /// <summary>Each PATCH statement of <paramref name="code"/>, followed by every <c>&lt;request&gt;.Content = ...;</c> statement of
-    /// the request local it assigns (a body set after the request is built is part of the PATCH).</summary>
-    private static IEnumerable<string> PatchStatementsWithContent(string code)
+    /// the request local it assigns (a body set after the request is built is part of the PATCH), with its position.</summary>
+    private static IEnumerable<(string Statement, int Index)> PatchStatementsWithContent(string code)
     {
         foreach (Match patch in PatchStatement.Matches(code))
         {
@@ -1143,7 +1248,7 @@ public class RecordOwnerAssignmentCensusTests
                 statement += " " + string.Join(" ", content.Matches(code, patch.Index + patch.Length).Select(m => m.Value));
             }
 
-            yield return statement;
+            yield return (statement, patch.Index);
         }
     }
 
@@ -1262,6 +1367,40 @@ public class RecordOwnerAssignmentCensusTests
         Assert.NotEmpty(TeamConfigurationProblems(
             reown.Replace("CustomerConfigurationOwnerTeamId", "RestrictedContentOwnerTeamId").Replace("\"sprk_fieldmappingprofiles\"", "\"sprk_policies\""),
             "Seeded.cs", "Reown", none, RestrictedContentShape));
+
+        // #2429 review — the owner-only member is checked by SHAPE, not by its key count: a block body that copies a create body and
+        // sets the owner, and a dictionary built from the create body, are not owner-only.
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("=> new() { [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };",
+                "{ var b = Body(\"n\", teamId); b[\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\"; return b; }"),
+            "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("=> new() { [\"ownerid@odata.bind\"]", "=> new(Body(\"n\", teamId)) { [\"ownerid@odata.bind\"]"),
+            "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+
+        // #2429 review — the re-own PATCH's TABLE. Must-not-fire: a const of the file, and a parameter of the sending method that every
+        // call passes as a configuration table. Must-fire: a literal of another table, a const of another table, a parameter one call
+        // passes as another table, a parameter passed by a name, a table held in a local.
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("$\"sprk_fieldmappingrules({id:D})\"", "$\"sprk_matters({id:D})\""), "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        var viaConst = reown.Replace("$\"sprk_fieldmappingrules({id:D})\"", "$\"{Set}({id:D})\"")
+            .Replace("class S {", "class S { private const string Set = \"sprk_fieldmappingrules\";");
+        Assert.Empty(TeamConfigurationProblems(viaConst, "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            viaConst.Replace("= \"sprk_fieldmappingrules\";", "= \"sprk_matters\";"), "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        var viaParameter = reown.Replace(reownSend,
+                "await ReownOne(\"sprk_fieldmappingrules\", id, teamId); await ReownOne(\"sprk_fieldmappingprofiles\", id, teamId); ")
+            .Replace("} " + reownMember, "} private async Task ReownOne(string entitySet, Guid id, Guid teamId) { " +
+                reownSend.Replace("$\"sprk_fieldmappingrules({id:D})\"", "$\"{entitySet}({id:D})\"") + "} " + reownMember);
+        Assert.Empty(TeamConfigurationProblems(viaParameter, "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            viaParameter.Replace("ReownOne(\"sprk_fieldmappingprofiles\"", "ReownOne(\"sprk_matters\""), "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            viaParameter.Replace("ReownOne(\"sprk_fieldmappingprofiles\", id, teamId)", "ReownOne(id: id, teamId: teamId, entitySet: other)"),
+            "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("$\"sprk_fieldmappingrules({id:D})\"", "$\"{set}({id:D})\"").Replace(reownSend, "var set = Pick(); " + reownSend),
+            "Seeded.cs", "Reown", none, CustomerConfigurationShape));
     }
 
     /// <summary>The problems of one team-owned configuration member of <paramref name="shape"/> (see the two section comments).</summary>
@@ -1309,7 +1448,7 @@ public class RecordOwnerAssignmentCensusTests
         var ownerLocals = new Regex(@"\bvar\s+(?<name>\w+)\s*=\s*" + Regex.Escape(member) + @"\s*\(").Matches(code)
             .Select(m => new Regex(@"\b" + Regex.Escape(m.Groups["name"].Value) + @"\b")).ToList();
         var reownMember = shape.AllowsOwnerOnlyReown && IsOwnerOnlyMember(body, globalKeys);
-        foreach (var statement in PatchStatementsWithContent(code))
+        foreach (var (statement, patchIndex) in PatchStatementsWithContent(code))
         {
             var inline = OwnerWritesIn(statement, globalKeys).Any() || statement.Contains("ownerid", StringComparison.OrdinalIgnoreCase);
             var viaMember = memberCall.IsMatch(statement) || ownerLocals.Any(local => local.IsMatch(statement));
@@ -1317,6 +1456,8 @@ public class RecordOwnerAssignmentCensusTests
                 yield return $"{fileName}: a PATCH carries an owner (`{statement.Trim()}`)" + (shape.AllowsOwnerOnlyReown
                     ? "; an existing row is re-owned only through an owner-only member"
                     : "; an existing row is never re-owned");
+            else if (viaMember && ReownTargetProblem(code, statement, patchIndex, shape) is { } target)
+                yield return $"{fileName}: a re-own PATCH (`{statement.Trim()}`) {target}";
         }
 
         foreach (var problem in TeamValueProblems(code, fileName, member, team.Groups["name"].Value, shape))
