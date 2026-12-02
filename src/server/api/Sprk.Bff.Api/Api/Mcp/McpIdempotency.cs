@@ -82,7 +82,8 @@ internal static class McpIdempotency
     /// </summary>
     internal const string UnavailableReasonCode = "mcp.idempotency_unavailable";
 
-    private const int CacheVersion = 1;
+    /// <summary>The cache version of retry entries and locks (internal so tests read stored entries under the real version).</summary>
+    internal const int CacheVersion = 1;
 
     internal static McpToolError KeyReused { get; } = new(
         KeyReusedReasonCode,

@@ -32,9 +32,6 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Mcp.Email;
 
 public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthorizationHost>
 {
-    /// <summary>The retry entry's cache version (McpIdempotency.CacheVersion, private): the stored entry is read back directly.</summary>
-    private const int RetryCacheVersion = 1;
-
     private static readonly Guid Matter = Guid.Parse("04004004-0400-4400-8400-0000000000e1");
     private static readonly Guid MatterDocument = Guid.Parse("04004004-0400-4400-8400-0000000000e2");
     private static readonly Guid SecondMatterDocument = Guid.Parse("04004004-0400-4400-8400-0000000000e3");
@@ -522,7 +519,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
     {
         var http = _world.CallerContext();
         return await _world.Host.Services.GetRequiredService<ITenantCache>().GetAsync<SendEmailTool.RetryEntry>(
-            McpIdempotency.TenantOf(http), SendEmailTool.RetryResource, McpIdempotency.RetryIdOf(http, key), RetryCacheVersion);
+            McpIdempotency.TenantOf(http), SendEmailTool.RetryResource, McpIdempotency.RetryIdOf(http, key), McpIdempotency.CacheVersion);
     }
 
     /// <summary>A cache that is down: the key's lock, store and unlock throw; the read throws when <c>throwOnRead</c>, else finds nothing.</summary>

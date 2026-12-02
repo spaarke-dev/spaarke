@@ -289,6 +289,32 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     }
 
     [Fact]
+    public async Task IdempotencyFilter_ClientAbortsAfterTheHandlerSucceeds_StillKeepsTheResponse_SoTheRetryReplaysAndDoesNotRunAgain()
+    {
+        // The response was kept with the request's own token: once the client aborted, the write threw, was caught, and nothing was
+        // kept, so the retry (now free to run, the lock being released) ran the handler a second time: a duplicate write.
+        var cache = NewTenantCache(NewMemoryCache());
+        var filter = new IdempotencyFilter(cache, NullLogger<IdempotencyFilter>.Instance);
+        using var abort = new CancellationTokenSource();
+        var abortedRequest = PostWithKey("same-key");
+        abortedRequest.RequestAborted = abort.Token;
+        var runs = 0;
+        EndpointFilterDelegate succeeding = async _ =>
+        {
+            Interlocked.Increment(ref runs);
+            await abort.CancelAsync();
+            return Results.Ok(new { sent = true });
+        };
+
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(abortedRequest), succeeding);
+        var retry = PostWithKey("same-key");
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(retry), succeeding);
+
+        runs.Should().Be(1, "the first request's work was done; the retry replays it instead of doing it again");
+        retry.Response.Headers["X-Idempotency-Status"].ToString().Should().Be("cached");
+    }
+
+    [Fact]
     public async Task IdempotencyFilter_TwoOverlappingPostsWithOneKey_BothReadTheLockBeforeEitherWrites_RunTheHandlerOnce()
     {
         var gate = new LockReadGate(NewMemoryCache(), key => key.Contains(":idempotency-lock:", StringComparison.Ordinal));

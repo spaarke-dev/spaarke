@@ -305,7 +305,9 @@ public class IdempotencyFilter : IEndpointFilter
             // caught inside CacheResponseAsync.
             if (replayable && IsSuccessResponse(result))
             {
-                await CacheResponseAsync(tenantId, idempotencyKey, result, httpContext.RequestAborted);
+                // CancellationToken.None: the endpoint has already done its work, so a client that aborts now must not stop the response
+                // from being kept (a retry would run the endpoint a second time). #3231 review.
+                await CacheResponseAsync(tenantId, idempotencyKey, result, CancellationToken.None);
                 _logger.LogDebug(
                     "Cached response for idempotency key {IdempotencyKey}, TTL={TtlHours}h",
                     idempotencyKey,
