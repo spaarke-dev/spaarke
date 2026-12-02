@@ -433,8 +433,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// answer, it has no link and no regarding record (fail closed). Fixed text: no record name and no subject (D-123).
     /// </summary>
     /// <remarks>Ontology-r1 conditions (run 3): when the row names no sender (or could not be read), the bell goes to the sending
-    /// systemuser the request resolved (<see cref="CommunicationPostSendPayload.SenderSystemUserId"/>), with the same rights check;
-    /// with neither, no bell and one Error naming the communication and correlation ids (known limit: the user is not told).</remarks>
+    /// systemuser the request resolved (<see cref="CommunicationPostSendPayload.SenderSystemUserId"/>), with the same rights check.
+    /// With neither, the sender's Entra object id (<see cref="CommunicationPostSendPayload.RequestedByObjectId"/>) is resolved to its
+    /// enabled systemuser again (#3261). Only a send with no caller at all (no deferred send today), or a sender with no enabled user,
+    /// ends with no bell and one Error naming the communication and correlation ids.</remarks>
     private async Task BellArchiveFailedOnceAsync(JobContract job, CommunicationPostSendPayload payload, Entity? row, CancellationToken ct)
     {
         var id = payload.CommunicationId;
@@ -447,6 +449,13 @@ public class CommunicationPostSendJobHandler : IJobHandler
             var sentBy = row?.GetAttributeValue<EntityReference>("sprk_sentby")?.Id is { } rowSender && rowSender != Guid.Empty
                 ? rowSender
                 : payload.SenderSystemUserId ?? Guid.Empty;
+            if (sentBy == Guid.Empty && payload.RequestedByObjectId is { } senderObjectId)
+            {
+                // #3261: the send could not resolve its sender (a shared-mailbox send's oid lookup failed, which only warns there).
+                // Resolve the same oid again now. A fault here is the Error below the try, with the marker unset, so a re-drive retries.
+                sentBy = await _communication.FindEnabledSystemUserAsync(senderObjectId, ct).ConfigureAwait(false) ?? Guid.Empty;
+            }
+
             if (sentBy == Guid.Empty)
             {
                 _logger.LogError(CommunicationPostSendEvents.ArchiveBellNotCreated,

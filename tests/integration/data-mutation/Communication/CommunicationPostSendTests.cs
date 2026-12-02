@@ -369,6 +369,53 @@ public class CommunicationPostSendTests
     }
 
     [Fact]
+    public async Task TheJob_ASharedMailboxSendWhoseSenderLookupFailed_BellsTheSenderResolvedFromTheirObjectId()
+    {
+        // #3261 (ISS-012): an external assignee's email goes from the shared mailbox, and its sender lookup failing there only warns, so
+        // the row and the payload name no sender. The payload still carries the sender's object id; the bell resolves it again.
+        var h = Build();
+        h.SenderLookupFault = new TimeoutException("dataverse");
+        var id = (await h.Sut.SendAsync(AssignTaskShape(defer: true) with { SendMode = SendMode.SharedMailbox }, UserContext()))
+            .CommunicationId!.Value;
+        h.SenderLookupFault = null;
+        h.Rows[id].Contains("sprk_sentby").Should().BeFalse("the precondition: the send resolved no sender");
+        var job = h.PostSendJobs.Single();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        h.UploadFails = true;
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed, "the archive failed");
+
+        h.Bells.Should().ContainSingle("the sender is told the email was not filed").Which.Entity.GetAttributeValue<EntityReference>("ownerid")
+            .Should().Be(new EntityReference("systemuser", h.SenderSystemUserId));
+        h.Probe.Asked.Should().ContainSingle().Which.Should().Be((h.SenderSystemUserId, "sprk_communications", id), "the same D-123 rights check");
+        h.HandlerLog.At(LogLevel.Error).Should().NotContain(m => m.Contains("Archive bell not raised"));
+    }
+
+    [Fact]
+    public async Task TheJob_TheSenderLookupFaultsAgainAtTheBell_RaisesNoBellNow_AndARedriveBellsOnce()
+    {
+        // #3261: a lookup that faults at bell time is logged and leaves the bell marker unset, so the re-drive of the dead job retries it.
+        var h = Build();
+        h.SenderLookupFault = new TimeoutException("dataverse");
+        await h.Sut.SendAsync(AssignTaskShape(defer: true) with { SendMode = SendMode.SharedMailbox }, UserContext());
+        var job = h.PostSendJobs.Single();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        h.UploadFails = true;
+        var handler = h.Handler();
+
+        await handler.ProcessAsync(job, CancellationToken.None);
+        h.Bells.Should().BeEmpty("the sender could not be resolved yet");
+        h.HandlerLog.At(LogLevel.Error).Should().Contain(m => m.Contains("archive bell") && m.Contains("was not created (TimeoutException)"));
+
+        h.SenderLookupFault = null;
+        await handler.ProcessAsync(job, CancellationToken.None);
+        await handler.ProcessAsync(job, CancellationToken.None);
+
+        h.Bells.Should().ContainSingle("the re-drive told the sender, once").Which.Entity.GetAttributeValue<EntityReference>("ownerid")
+            .Should().Be(new EntityReference("systemuser", h.SenderSystemUserId));
+    }
+
+    [Fact]
     public async Task TheJob_TheRowNamesNoSender_BellsTheSenderTheRequestResolved()
     {
         // ontology-r1 condition (b): the payload carries the systemuser the send resolved; the row's empty sprk_sentby falls back to it.
@@ -833,6 +880,12 @@ public class CommunicationPostSendTests
         /// <summary>Thrown by every <c>sprk_communication</c> read when set.</summary>
         public Exception? RowReadFault { get; set; }
 
+        /// <summary>Thrown by the oid → systemuser lookup when set (#3261).</summary>
+        public Exception? SenderLookupFault { get; set; }
+
+        /// <summary>The enabled systemuser the oid lookup answers when it does not fault.</summary>
+        public required Guid SenderSystemUserId { get; init; }
+
         /// <summary>Called once the channel sender accepted the email (after Graph sent it).</summary>
         public Action? OnSent { get; set; }
 
@@ -1140,8 +1193,12 @@ public class CommunicationPostSendTests
                 return Task.CompletedTask;
             });
 
-        var communicationLookup = Mock.Of<ICommunicationDataverseService>(c =>
-            c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()) == Task.FromResult<Guid?>(Guid.NewGuid()));
+        // The oid → systemuser lookup: one enabled sender, or the fault a test scripts (#3261).
+        var senderSystemUserId = Guid.NewGuid();
+        var lookup = new Mock<ICommunicationDataverseService>();
+        lookup.Setup(c => c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => harness?.SenderLookupFault is { } fault ? Task.FromException<Guid?>(fault) : Task.FromResult<Guid?>(senderSystemUserId));
+        var communicationLookup = lookup.Object;
         var indexer = new CommunicationParticipantIndexer(
             communicationLookup, entities.Object, new RecordOwnershipResolverDouble(), NullLogger<CommunicationParticipantIndexer>.Instance);
 
@@ -1180,6 +1237,7 @@ public class CommunicationPostSendTests
             Log = log,
             Probe = new ScriptedProbe(),
             SendCount = () => sendCount,
+            SenderSystemUserId = senderSystemUserId,
         };
         return harness;
     }
