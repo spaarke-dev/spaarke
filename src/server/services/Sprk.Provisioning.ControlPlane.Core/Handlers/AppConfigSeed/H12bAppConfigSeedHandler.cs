@@ -279,6 +279,7 @@ public sealed class H12bAppConfigSeedHandler : IProvisioningHandler
 
         // #2300: the policies seeder owns the rows it creates by H7c's restricted-content owner team; a null id fails that scope closed.
         // #2429 (FR-39): the field-mapping seeder owns its rows by H7c's customer configuration owner team, and fails closed without it.
+        // #3515: so does the search-index catalog seeder, whose rows name H2a's search endpoint and indexes H2b verified there.
         // Named: the two team ids are adjacent strings, so a positional swap would compile and hand each seeder the other team.
         var input = new AppConfigSeedInput(
             CustomerId: envelope.CustomerId,
@@ -286,7 +287,9 @@ public sealed class H12bAppConfigSeedHandler : IProvisioningHandler
             TargetDataverseUrl: dataverseUrl,
             ReferenceDataPack: referenceDataPack,
             RestrictedContentOwnerTeamId: run.InterStepState.RestrictedContentOwnerTeamId,
-            CustomerConfigurationOwnerTeamId: run.InterStepState.CustomerConfigurationOwnerTeamId);
+            CustomerConfigurationOwnerTeamId: run.InterStepState.CustomerConfigurationOwnerTeamId,
+            AiSearchEndpoint: run.InterStepState.AiSearchEndpoint,
+            AiSearchIndexNames: run.InterStepState.AiSearchIndexNames is { } indexNames ? indexNames.ToList() : null);
         var scopeOutcomes = new List<ScopeOutcome>(_seeders.Count);
         foreach (var seeder in _seeders)
         {

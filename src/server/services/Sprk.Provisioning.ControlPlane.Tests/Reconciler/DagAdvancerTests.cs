@@ -172,6 +172,27 @@ public sealed class DagAdvancerTests
     }
 
     [Fact]
+    public void HandlerDependencies_H2bAndH2aAreUpstreamOfH12b_SoTheCatalogSeedSeesTheVerifiedIndexes()
+    {
+        // #3515: H12b's search-index catalog scope reads InterStepState.AiSearchIndexNames (H2b) and AiSearchEndpoint (H2a). Both
+        // are upstream through H12b <- H11 <- H7 <- H9 <- H4b <- H2b <- H2a, so no direct edge is needed; this pins that path.
+        var upstream = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(DagAdvancer.HandlerDependencies[DagAdvancer.HandlerH12b]);
+        while (pending.TryPop(out var handler))
+        {
+            if (upstream.Add(handler) && DagAdvancer.HandlerDependencies.TryGetValue(handler, out var dependencies))
+            {
+                foreach (var dependency in dependencies)
+                {
+                    pending.Push(dependency);
+                }
+            }
+        }
+
+        upstream.Should().Contain(DagAdvancer.HandlerH2b).And.Contain(DagAdvancer.HandlerH2a);
+    }
+
+    [Fact]
     public void HandlerDependencies_H4bDependsOnH10_AndH10DoesNotDependOnH4b()
     {
         // R3 073: H4b reads InterStepState.CustomerBusinessUnitId (H10's output), so the edge must exist and must not cycle.
