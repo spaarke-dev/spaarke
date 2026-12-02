@@ -119,6 +119,19 @@ internal sealed class EmailToolsWorld
                 ModifiedOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             }).ToList());
 
+    /// <summary>The same, with each document's stored file size (<c>null</c> is a document whose size Dataverse does not hold).</summary>
+    public void MatterHasDocuments(Guid matterId, params (Guid Id, string Name, long? FileSize)[] documents) =>
+        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(documents.Select(d => new DocumentEntity
+            {
+                Id = d.Id.ToString("D"),
+                Name = d.Name,
+                FileName = d.Name,
+                FileSize = d.FileSize,
+                MatterId = matterId.ToString("D"),
+                ModifiedOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            }).ToList());
+
     /// <summary>
     /// A document the caller may read (the download decision) whose own <c>MatterId</c> is <paramref name="matterId"/>, as
     /// <see cref="IDocumentDataverseService.GetDocumentAsync"/> returns it. It is NOT added to the matter's list

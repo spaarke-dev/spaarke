@@ -3,7 +3,7 @@
  *
  * The host hands the widget the `structuredContent` of the tool call that opened it (`useMcpHost().toolResult`):
  *   success: `{ draft: { to, cc, subject, body, bodyFormat: 'HTML', regarding: { entityType: 'sprk_matter', id, name },
- *             suggestedDocuments: [{ id, name }] } }`
+ *             suggestedDocuments: [{ id, name, sizeBytes? }] } }` (sizeBytes: the stored file size, omitted when unknown)
  *   failure: `{ reasonCode, message, status, correlationId? }` (McpToolResults.cs), which the widget shows as a plain sentence.
  *
  * Nothing here trusts the shape: a draft without a matter is refused (the send tool needs one), and every string list drops what is
@@ -16,6 +16,8 @@ export const MATTER_ENTITY = 'sprk_matter';
 export interface SuggestedDocument {
   id: string;
   name: string;
+  /** The stored file size in bytes; absent when the tool did not know it. */
+  sizeBytes?: number;
 }
 
 export interface ComposeDraft {
@@ -57,6 +59,11 @@ function bareId(value: unknown): string | undefined {
   return id ? id.replace(/[{}]/g, '').trim() : undefined;
 }
 
+/** A stored file size: a non-negative finite number; anything else (text, negative, NaN, Infinity) is "unknown". */
+function sizeOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 export function parseComposeResult(structured: unknown): ParsedCompose {
   if (!isRecord(structured)) return { status: 'invalid', message: NO_DRAFT_MESSAGE };
 
@@ -81,7 +88,8 @@ export function parseComposeResult(structured: unknown): ParsedCompose {
       const name = nonEmpty(row['name']);
       if (!id || !name || seen.has(id.toLowerCase())) continue;
       seen.add(id.toLowerCase());
-      suggestedDocuments.push({ id, name });
+      const sizeBytes = sizeOf(row['sizeBytes']);
+      suggestedDocuments.push(sizeBytes === undefined ? { id, name } : { id, name, sizeBytes });
     }
   }
 

@@ -78,7 +78,7 @@ function suggestedAttachments(draft: ComposeDraft): IAttachmentItem[] {
     id: `doc:${doc.id}`,
     source: 'related',
     fileName: doc.name,
-    sizeBytes: 0,
+    sizeBytes: doc.sizeBytes ?? 0,
     documentId: doc.id,
     selected: true,
     linkSelected: false,

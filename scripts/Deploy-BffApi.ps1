@@ -204,8 +204,13 @@ function Test-HealthCheck {
     return $healthy
 }
 
+# The MCP App widgets the BFF embeds: ONE list, used by the build loop and by both embed checks below, so a new widget cannot be built
+# but left unchecked (#3550). Each name is a src\client\widgets\spaarke-<name> project and a Sprk.Bff.Api.Widgets.<name>.html logical name
+# in Sprk.Bff.Api.csproj; publish-bff-artifact.yml checks the same set.
+$McpWidgetNames = @("decisions", "briefing", "search-results", "playbook-run", "email-compose")
+
 function Test-WidgetEmbedded {
-    # $Name is the widget's short name: "decisions", "briefing" or "search-results" (the manifest name is Sprk.Bff.Api.Widgets.<name>.html).
+    # $Name is one of $McpWidgetNames, e.g. "decisions" or "search-results" (the manifest name is Sprk.Bff.Api.Widgets.<name>.html).
     param([string]$PublishDir, [string]$Name)
 
     $dll = Join-Path $PublishDir "Sprk.Bff.Api.dll"
@@ -234,7 +239,7 @@ if (-not $SkipBuild) {
     # Task 035 added the search results widget (ui://spaarke/search-results.html), built and embedded the same way.
     # Task 037c added the playbook run widget (ui://spaarke/playbook-run.html), built and embedded the same way.
     # Task 040 added the email compose widget (ui://spaarke/email-compose.html), built and embedded the same way.
-    foreach ($WidgetName in @("decisions", "briefing", "search-results", "playbook-run", "email-compose")) {
+    foreach ($WidgetName in $McpWidgetNames) {
         $WidgetDir = "$RepoRoot\src\client\widgets\spaarke-$WidgetName"
         Push-Location $WidgetDir
         try {
@@ -282,7 +287,7 @@ if (-not $SkipBuild) {
     # The csproj embeds the widget only when dist/index.html exists (Condition=Exists), so a skipped or failed-open widget build would
     # publish a BFF that serves an error for ui://spaarke/decisions.html. Fail here instead. The logical name is stored as UTF-8 in the
     # assembly's manifest-resource table, so a byte search of the published dll finds it (same check as publish-bff-artifact.yml).
-    foreach ($WidgetName in @("decisions", "briefing", "search-results")) {
+    foreach ($WidgetName in $McpWidgetNames) {
         if (-not (Test-WidgetEmbedded -PublishDir $PublishPath -Name $WidgetName)) {
             throw "The published Sprk.Bff.Api.dll does not embed the $WidgetName widget (Sprk.Bff.Api.Widgets.$WidgetName.html). The widget build did not produce src\client\widgets\spaarke-$WidgetName\dist\index.html."
         }
@@ -294,7 +299,7 @@ if (-not $SkipBuild) {
         throw "Publish folder not found at '$PublishPath'. Run without -SkipBuild first."
     }
     # -SkipBuild keeps its meaning (deploy what is there), so a publish made before the widget existed is a warning, not a failure.
-    foreach ($WidgetName in @("decisions", "briefing", "search-results")) {
+    foreach ($WidgetName in $McpWidgetNames) {
         if (-not (Test-WidgetEmbedded -PublishDir $PublishPath -Name $WidgetName)) {
             Write-Host "  WARNING: the existing publish does not embed the $WidgetName widget; resources/read for ui://spaarke/$WidgetName.html will answer an error. Re-run without -SkipBuild to build it." -ForegroundColor Yellow
         }
