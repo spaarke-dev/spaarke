@@ -122,7 +122,6 @@ export const WorklistClaim: React.FC<WorklistClaimProps> = ({ signalId, claim, o
     );
   }
 
-  if (!body && !failure) return null;
   return (
     <div className={styles.row} data-testid="worklist-claim">
       {body}

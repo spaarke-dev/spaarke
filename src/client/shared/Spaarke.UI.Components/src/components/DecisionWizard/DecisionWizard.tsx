@@ -434,11 +434,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
     try {
       const answer = await svc.claim(id);
       // Claimed or refused, the host's lists may now be stale (a refusal usually means someone else holds it): tell the host.
-      try {
-        live.current.onClaimChanged?.({ signalId: id });
-      } catch {
-        // A host callback never breaks the claim.
-      }
+      live.current.onClaimChanged?.({ signalId: id });
       // After ANY answer the plan is read again: a refusal usually means what the dialog showed was stale (someone else holds it now,
       // or the caller's access changed), so the prerequisite is re-read rather than left offering a Claim that just failed.
       let refreshed = true;
