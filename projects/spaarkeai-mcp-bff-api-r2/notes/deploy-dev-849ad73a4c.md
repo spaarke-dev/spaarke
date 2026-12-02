@@ -45,3 +45,9 @@ mcp-r2 (anonymous probes, after LIVE):
 ## Follow-on deploy
 
 uac-r2 then deployed **a49c4c75aa** (owner go) = 849ad73a4c + master 0478529063 (#3513); probe unchanged. Rollback: 849ad73a4c, which passed its gate at 23:35Z. a49c4c75aa: live 00:01:57Z, **GATE PASS** at 00:42Z (72 requests, 0 external errors, DLL match, 28 MCP tools). The probe stays until the owner says remove.
+
+Then **641fa7e5b2** (owner go) = a49c4c75aa + the theme merge (#3516); no server code change; the embedded decisions and briefing widgets are rebuilt on the theme shared lib; probe unchanged. Live 01:19:30Z, **GATE PASS** 01:51Z (0 5xx, 0 external errors, 0 exceptions, DLL match). Rollback: a49c4c75aa.
+
+## Header PCFs (held, 2026-12-02)
+
+Owner said "Yes, deploy both" for MatterHeader 1.0.23 / RecordHeader 1.1.14, but dev already reports those numbers (installed 05:16Z/05:17Z 2026-12-01 by mda-darkmode-theme-r3 batch B), built on the theme branch WITHOUT r2's 032d envelope change (03d41d80c5). r2's own 1.0.23/1.1.14 lacks the theme work, so deploying it would regress dark mode on dev. Master now has MatterHeader 1.0.24 / RecordHeader 1.1.15 (after #3516), which carry both. Nothing deployed; asked the owner whether to deploy master's 1.0.24 / 1.1.15 instead.
