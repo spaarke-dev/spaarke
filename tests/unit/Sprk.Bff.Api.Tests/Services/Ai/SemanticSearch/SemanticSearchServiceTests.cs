@@ -603,9 +603,10 @@ public class SemanticSearchServiceTests
 
         // Assert: every row is returned without its details, at most three reads were started, and the rest are one warning.
         result.Results.Select(r => r.DocumentId).Should().Equal(ids);
-        // Three reads fill the budget (100 + 100 + 50 ms); one more is allowed for timer granularity.
+        // Three reads fill the budget (100 + 100 + 50 ms). The third is capped by the budget, and its timeout ends the reads
+        // even when a timer fired a few milliseconds before the stopwatch reached the budget (Tier 2 once saw five reads).
         _dataverseServiceMock.Invocations.Count(i => i.Method.Name == nameof(IDocumentDataverseService.GetDocumentAsync))
-            .Should().BeLessThanOrEqualTo(4);
+            .Should().BeLessThanOrEqualTo(3);
         VerifyWarning(m => m.Contains("enrichment stopped after 250 ms"), Times.Once(), "the unread rows are one summary warning");
     }
 
