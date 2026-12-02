@@ -21,6 +21,7 @@ Storage discipline: `provisioning-runs/` lives in the **main git repo at root**,
 | `85561c4a-0c28-41a8-ad35-66f0aede9ce9` | acme | Model1 | spaarke-hosted-model2 | 2026-11-25 | 2026-11-25 | Completed | 4 | N (upgrade: SpaarkeMaster 1.3.2.1 → 1.3.3.0, BFF pinned) | [lessons](acme-85561c4a-0c28-41a8-ad35-66f0aede9ce9/lessons-learned.md) · [handoff](../runs/85561c4a-0c28-41a8-ad35-66f0aede9ce9.md) · [run log](../projects/customer-provisioning-orchestration-r1/notes/t186-acme-run-log.md) |
 | `7a7cbda1-325e-4cad-a1a5-351bb866d414` | acme | Model1 | spaarke-hosted-model2 | 2026-11-26 | 2026-11-26 | Completed | 1 | N (upgrade: no version change; H3 Demo-only operator client; H13 429 resumed once) | [lessons](acme-7a7cbda1-325e-4cad-a1a5-351bb866d414/lessons-learned.md) · [handoff](../runs/7a7cbda1-325e-4cad-a1a5-351bb866d414.md) |
 | `fe9ec82b-1b7c-4fdc-9a65-f02de36064cd` | acme | Model1 | spaarke-hosted-model2 | 2026-11-27 | 2026-11-27 | Completed | 1 | N (upgrade: no version change; brings demo seeds W1/W2/W4; H13 429 resumed once) | [handoff](../runs/fe9ec82b-1b7c-4fdc-9a65-f02de36064cd.md) |
+| `e054b844-8622-4f7b-b278-76891199babe` | acme | Model1 | spaarke-hosted-model2 | 2026-12-02 | 2026-12-02 | Completed | 2 | N (upgrade: BFF 2026.12.02-110 at gated 3e619c5ed0; H9 Kudu 504 and H13 429 each resumed once) | [handoff](../runs/e054b844-8622-4f7b-b278-76891199babe.md) |
 
 T186, the first live run. Intake, handler progress and manual gates were kept in the run log rather than the per-run file set below; the folder holds the Step 7 postmortem.
 
