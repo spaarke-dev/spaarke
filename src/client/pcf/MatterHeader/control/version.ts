@@ -14,7 +14,13 @@
  * See docs/guides/PCF-DEPLOYMENT-GUIDE.md and .claude/skills/pcf-deploy/SKILL.md
  * for the update workflow.
  *
- * 1.0.23 (2026-11-30) - the AI summary popover renders the WorkProductEnvelope the matter-summary
+ * 1.0.24 (2026-12-01) - one build carrying both 1.0.23 changes below. spaarke-mda-darkmode-theme-r3 and
+ *   spaarkeai-mcp-bff-api-r2 each bumped to 1.0.23 independently; neither 1.0.23 build holds both.
+ *
+ * 1.0.23 (2026-11-30, theme-r3 build) - picks up the shared theme resolution (stored choice only, no OS
+ *   theme) from @spaarke/ui-components. No change to this control's behaviour.
+ *
+ * 1.0.23 (2026-11-30, r2 build) - the AI summary popover renders the WorkProductEnvelope the matter-summary
  *   Binding writes into sprk_recordsummary (spaarkeai-mcp-bff-api-r2 task 032d). The column held plain text
  *   until now; once a summary is generated it holds envelope JSON, which the card would have shown raw.
  *   `parseRecordSummary` (shared lib) yields the summary, the joined TL;DR bullets and the generated date;
@@ -28,4 +34,4 @@
  * column deleted in the 2026-08-25 standardization, so Dataverse 400'd and the
  * whole header failed to load. Now reads the shared RECORDSUMMARY_FIELD.
  */
-export const CONTROL_VERSION = '1.0.23';
+export const CONTROL_VERSION = '1.0.24';

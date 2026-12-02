@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Export the dev ApplicationRibbon into source</title>
+    <phase>0 Evidence and spikes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new source files (the unpacked ApplicationRibbon export) and parameterises an existing script; read-only on dev</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical read-only export with an existing script to reuse; no design judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, ribbon, solution</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Export the dev ApplicationRibbon solution (it holds the unsourced sprk.Global.ThemeMenu.* global action) read-only into infrastructure/dataverse/ribbon/ApplicationRibbon/, reusing scripts/Export-ThemeRibbon.ps1, so source matches dev before tasks 004 and 040 replace that action (root CLAUDE.md §2: code is the source of truth).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution export, ribbon XML and PowerShell.</role>
+  <goal>infrastructure/dataverse/ribbon/ApplicationRibbon/ holds the unpacked dev ApplicationRibbon solution and contains sprk.Global.ThemeMenu.FlyoutAnchor.CustomAction exactly as dev holds it; scripts/Export-ThemeRibbon.ps1 accepts a solution name and a worktree-relative output folder without changing its default behaviour.</goal>
+
+  <context>
+    <background>Findings F15 and evidence review-B (notes/evidence/review-B-theme-command.md lines 34 and 120): dev holds sprk.Global.ThemeMenu.FlyoutAnchor.CustomAction at Mscrm.GlobalTab.ApplicationCommon.Controls._children (label "Auto (follows system)") in solution ApplicationRibbon 1.3.0.1 (modified 2026-08-14). No repo file holds it; infrastructure/dataverse/ribbon/sprk_ThemeMenuRibbon.xml names a different location. Spec FR-02. Task 004 (spike B) merges into this export; task 040 replaces the action.</background>
+    <relevant-files>
+      <file role="modify">scripts/Export-ThemeRibbon.ps1 (hard-codes SolutionName "ThemeMenuRibbons" and output paths under c:\code_files\spaarke\, the main checkout, at lines 13-14 and 53)</file>
+      <file role="modify">infrastructure/dataverse/ribbon/README.md (folder-structure listing gains the ApplicationRibbon/ entry)</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/AnalysisRibbons/Other/ (Customizations.xml + Solution.xml: the unpacked layout to mirror)</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/sprk_ThemeMenuRibbon.xml (r1 template; not changed here)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/evidence/review-B-theme-command.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every call this task makes to dev is read-only (ExportSolution, RetrieveApplicationRibbon, GETs). No import, publish or delete, in this task or by any script it runs.</constraint>
+    <constraint source="project">The Export-ThemeRibbon.ps1 change keeps the default run identical: with no new arguments it still exports ThemeMenuRibbons. New parameters only add a solution name and an output folder; the default output resolves relative to the script ($PSScriptRoot), never to another checkout.</constraint>
+    <constraint source="project">The exported zip and extraction scratch stay under the gitignored infrastructure/dataverse/ribbon/temp/ folder; only the unpacked solution folder is committed.</constraint>
+    <constraint source="CLAUDE.md §2">The committed export is byte-for-byte what dev returned (after unpacking); do not hand-edit labels, locations or ids in this task, even where they are wrong (the "Auto" label is fixed by tasks 020/040).</constraint>
+    <constraint source="project">The repo is public: commit no tokens or environment secrets; the export holds ribbon XML only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>infrastructure/dataverse/ribbon/README.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/evidence/review-B-theme-command.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="Plugin structure (tag-mapped)" location=".claude/patterns/dataverse/plugin-structure.md">Mapped by the dataverse tag; reference only: no plugin work (ADR-002).</pattern>
+      <pattern name="Ribbon export freshness" location="infrastructure/dataverse/ribbon/Test-RibbonExportCurrent.ps1">Why a checked-in ribbon export must be current before any later import merges into it.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Parameterise scripts/Export-ThemeRibbon.ps1: add [string]$SolutionName = "ThemeMenuRibbons" and [string]$OutputDir defaulting to (Join-Path $PSScriptRoot '..\infrastructure\dataverse\ribbon\temp'); derive the zip and extract paths from them. Change nothing else in its behaviour.</step>
+    <step order="2">Run it read-only: -SolutionName ApplicationRibbon -DataverseUrl {dev org URL}. Record the solution version and the export date in task notes.</step>
+    <step order="3">Unpack into infrastructure/dataverse/ribbon/ApplicationRibbon/ with pac solution unpack --zipfile {zip} --folder infrastructure/dataverse/ribbon/ApplicationRibbon --packagetype Unmanaged; if pac is unavailable, extract with Expand-Archive and place customizations.xml and solution.xml as Other/Customizations.xml and Other/Solution.xml (the AnalysisRibbons layout).</step>
+    <step order="4">Verify: grep the folder for sprk.Global.ThemeMenu.FlyoutAnchor.CustomAction; call RetrieveApplicationRibbon (read-only) and confirm the same CustomAction id and Location appear in the live application ribbon.</step>
+    <step order="5">Add the ApplicationRibbon/ line to the folder-structure block in infrastructure/dataverse/ribbon/README.md ("dev ApplicationRibbon export, FR-02; source for the global Theme action").</step>
+    <step order="6">Run pwsh -NoProfile -Command "Get-Help scripts/Export-ThemeRibbon.ps1 -Parameter SolutionName" to confirm the parameters parse; run PSScriptAnalyzer on the script if installed.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If sign-in or the token request for dev fails, or ExportSolution is refused, STOP and report it to the operator. Do not work around access (no other account, no copied token, no other environment).</trigger>
+    <trigger>If dev has no solution named ApplicationRibbon, or the export does not contain sprk.Global.ThemeMenu.FlyoutAnchor.CustomAction, STOP and escalate per root CLAUDE.md §6 with what the solution list shows; do not export a different solution in its place.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Run the export script and PSScriptAnalyzer</tool>
+    <tool name="pac">pac solution unpack (local only)</tool>
+    <tool name="terminal">az account get-access-token for the read-only calls</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/Export-ThemeRibbon.ps1</output>
+    <output type="config">infrastructure/dataverse/ribbon/ApplicationRibbon/ (unpacked dev export; Other/Customizations.xml holds the global action)</output>
+    <output type="docs">infrastructure/dataverse/ribbon/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the export, a file under infrastructure/dataverse/ribbon/ApplicationRibbon/ contains sprk.Global.ThemeMenu.FlyoutAnchor.CustomAction with Location Mscrm.GlobalTab.ApplicationCommon.Controls._children, matching RetrieveApplicationRibbon on dev.</criterion>
+    <criterion testable="true">The committed solution version equals the version dev reports for ApplicationRibbon at export time, recorded in task notes.</criterion>
+    <criterion testable="true">Running scripts/Export-ThemeRibbon.ps1 with no new arguments targets solution ThemeMenuRibbons as before, and writes under the worktree's infrastructure/dataverse/ribbon/temp/, not under another checkout.</criterion>
+    <criterion testable="true">Negative: no file under infrastructure/dataverse/ribbon/temp/ is staged (git status shows it ignored).</criterion>
+    <criterion testable="true">Negative: no write call (ImportSolution, PublishXml, PublishAllXml, Delete) was made to dev; the commands run are listed in task notes.</criterion>
+    <criterion testable="true">Negative: no existing ribbon folder (ThemeMenuRibbons/, sprk_ThemeMenuRibbon.xml, any *Ribbons/) changes in this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-02; findings F15; reuse-scan capability 4 ("Reuse Export-ThemeRibbon.ps1 and Test-RibbonExportCurrent.ps1; add no new tooling families"). The application ribbon replaces as a whole on import, so tasks 004 and 040 re-export fresh before any import and compare with this copy. Dataverse MCP was unavailable at planning; use the Web API through az tokens.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

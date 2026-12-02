@@ -53,6 +53,7 @@ import {
 
 import { ModalWindowControls } from '../ModalWindowControls';
 import { SprkModal } from '../SprkModal/SprkModal';
+import { thinScrollbarDescendantStyle, thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalNav } from '../SprkModal/SprkModal.types';
 import { WizardStepper } from './WizardStepper';
 import { WizardSuccessScreen } from './WizardSuccessScreen';
@@ -81,6 +82,7 @@ const useStyles = makeStyles({
     height: '100%',
     overflow: 'hidden',
     backgroundColor: tokens.colorNeutralBackground1,
+    ...thinScrollbarDescendantStyle,
   },
   // Custom title bar (embedded mode only — in modal mode SprkModal owns the header).
   titleBar: {
@@ -135,6 +137,7 @@ const useStyles = makeStyles({
     paddingBottom: tokens.spacingVerticalL,
     paddingLeft: tokens.spacingHorizontalXL,
     paddingRight: tokens.spacingHorizontalXL,
+    ...thinScrollbarStyle,
   },
   // Added only with `resetKey` (task 165): the content area is a programmatic focus target, not a tab stop, so no ring.
   contentFocusTarget: { outlineStyle: 'none' },

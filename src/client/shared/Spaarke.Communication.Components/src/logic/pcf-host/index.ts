@@ -2,3 +2,4 @@
 export * from './authBootstrap';
 export * from './usePcfAuthBootstrap';
 export * from './hostContext';
+export * from './timelineShellStyles';

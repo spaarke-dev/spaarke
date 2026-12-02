@@ -608,6 +608,35 @@ public sealed partial class RecordContainerResolver
            && Guid.TryParse(item.ApplicationId, out var application)
            && _bffApplicationIds.Contains(application);
 
+    /// <summary>
+    /// Was this ROW created by the BFF identity? Its <c>createdby</c> is an application user whose application id is under
+    /// <see cref="BffApplicationIdKeys"/> — the row half of <see cref="IsUploadedByTheBffIdentity"/>, by the same rule
+    /// <c>ReadRowCreatorAsync</c> applies. <paramref name="row"/> must carry <c>createdby</c>; no creator, an unreadable user or a
+    /// person is <see langword="false"/>. spaarke-intake-pipeline-r1 task 015: the NDA harness's provenance check on a row it finds
+    /// at one of its deterministic ids, so it never adopts a row it did not write.
+    /// </summary>
+    internal async Task<bool> IsRowCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.GetAttributeValue<EntityReference>(CreatedByColumn) is not { Id: var createdById } || createdById == Guid.Empty)
+        {
+            return false;
+        }
+
+        Entity? createdBy;
+        try
+        {
+            createdBy = await _entityService.RetrieveAsync(SystemUserEntity, createdById, [ApplicationIdColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsRecordNotFoundInChain(ex))
+        {
+            return false;
+        }
+
+        var application = createdBy?.GetAttributeValue<Guid>(ApplicationIdColumn) ?? Guid.Empty;
+        return application != Guid.Empty && _bffApplicationIds.Contains(application);
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // THE DERIVED CONTAINER (task 166 f1) — where a document's file BELONGS, by the same answers that place content.
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -12,9 +12,19 @@
  */
 
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
+import { claimSignal } from '../../utils/claimSignal';
+import type { SignalClaimResult } from '../../utils/claimSignal';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 import type { DecisionOutcome, RecordClass, ResolutionType } from '../ConsoleKit';
-import type { InvoiceReviewTarget, PastDueWording, WorkType, WorklistCore, WorklistItem, WorklistLane } from './types';
+import type {
+  InvoiceReviewTarget,
+  PastDueWording,
+  WorkType,
+  WorklistCore,
+  WorklistItem,
+  WorklistItemClaim,
+  WorklistLane,
+} from './types';
 import { acceptNarrative } from './worklistNarrative';
 import type { WorklistNarrativeRequest, WorklistNarrativeText } from './worklistNarrative';
 
@@ -187,6 +197,11 @@ export interface WorklistService {
    * extra, and the list does not wait on it. Optional so a host or test double without one simply shows no narrative.
    */
   narrate?(request: WorklistNarrativeRequest): Promise<WorklistNarrativeText | null>;
+  /**
+   * Claims the item for the caller (`POST /api/v1/signals/{signalId}/claim`, task 025). Never throws: `{ ok: false, message }` carries a
+   * fixed sentence to show. Optional so a host or test double without one shows the row's claim state with no Claim button.
+   */
+  claim?(signalId: string): Promise<SignalClaimResult>;
 }
 
 export interface WorklistServiceOptions {
@@ -227,6 +242,7 @@ const WORK_TYPES: ReadonlySet<string> = new Set<WorkType>([
   'askOutsideCounsel',
   'approveOrRebudget',
   'chaseReply',
+  'reviewIntake',
   'finishOrReschedule',
   'comingDue',
   'chaseResponse',
@@ -285,6 +301,21 @@ function parseDecision(raw: unknown): WorklistDecision | null {
   };
 }
 
+const CLAIM_STATES: ReadonlySet<string> = new Set(['unclaimed', 'mine', 'other']);
+
+/** The route's `claim` member. An object with an unknown state is not a claim: the row renders as it did without one. */
+function parseClaim(raw: unknown): WorklistItemClaim | null {
+  if (!isObject(raw)) return null;
+  const state = text(raw.state);
+  if (!state || !CLAIM_STATES.has(state)) return null;
+  return {
+    state: state as WorklistItemClaim['state'],
+    claimedByName: text(raw.claimedByName),
+    // Only an explicit true offers Claim: an older server, or a caller who cannot claim, omits it.
+    ...(raw.canClaim === true ? { canClaim: true } : {}),
+  };
+}
+
 /** Task 174's `invoiceReview` member (a billing item). An object without an invoice id is not one: the item stays a normal item. */
 function parseInvoiceReview(raw: unknown): InvoiceReviewTarget | null {
   if (!isObject(raw)) return null;
@@ -298,6 +329,7 @@ function parseItem(raw: unknown, lane: WorklistLane): WorklistRouteItem | null {
   if (!signalId) return null;
   const workType = text(raw.workType);
   const invoiceReview = parseInvoiceReview(raw.invoiceReview);
+  const claim = parseClaim(raw.claim);
   const resolution = typeof raw.resolutionType === 'number' ? RESOLUTION_TYPES[raw.resolutionType] : undefined;
   return {
     signalId,
@@ -321,6 +353,8 @@ function parseItem(raw: unknown, lane: WorklistLane): WorklistRouteItem | null {
     decision: parseDecision(raw.decision),
     // Only a billing item carries it; every other item is left exactly as it was.
     ...(invoiceReview ? { invoiceReview } : {}),
+    // Only a Decide row that needs a claim carries it; every other item is left exactly as it was.
+    ...(claim ? { claim } : {}),
   };
 }
 
@@ -571,6 +605,8 @@ export function createWorklistService({ fetch, baseUrl }: WorklistServiceOptions
       const flags = body as { todoCompleted?: unknown; signalRefreshQueued?: unknown } | null;
       return { todoCompleted: flags?.todoCompleted === true, signalRefreshQueued: flags?.signalRefreshQueued === true };
     },
+
+    claim: signalId => claimSignal({ fetch, baseUrl, signalId }),
 
     async narrate(request: WorklistNarrativeRequest): Promise<WorklistNarrativeText | null> {
       try {

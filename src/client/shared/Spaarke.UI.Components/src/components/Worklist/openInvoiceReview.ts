@@ -52,11 +52,15 @@ export function buildInvoiceReviewLaunch(target: InvoiceReviewTarget) {
  * `navigateTo`). Pure and Xrm-free (ADR-012): the HOST supplies `clientUrl` (`Xrm.Utility.getGlobalContext().getClientUrl()`).
  * A trailing slash on `clientUrl` is dropped so there is no double slash.
  *
- * `theme` (the host's resolved `dark` / `light`) is added as a `theme=` parameter BESIDE `data`, not inside it: the page's theme
- * resolver (`resolveCodePageTheme`, tier 2: `detectDarkModeFromUrl`) reads `theme=` after a stored explicit preference and before its
- * navbar check, which reaches only one parent frame and so cannot see the model-driven app from inside this modal.
+ * `theme` (the host's resolved `dark` / `light`) is added as a `theme=` parameter BESIDE `data`, not inside it. The page's theme
+ * resolver (`resolveCodePageTheme`) no longer reads it: since spec FR-10 the theme comes from the stored `spaarke-theme` value only,
+ * which this same-origin page shares with its host, so the parameter is informational.
  */
-export function buildInvoiceReviewUrl(clientUrl: string, target: InvoiceReviewTarget, theme?: 'dark' | 'light'): string {
+export function buildInvoiceReviewUrl(
+  clientUrl: string,
+  target: InvoiceReviewTarget,
+  theme?: 'dark' | 'light'
+): string {
   const base = clientUrl.trim().replace(/\/+$/, '');
   const { pageInput } = buildInvoiceReviewLaunch(target);
   const themeParam = theme ? `&theme=${theme}` : '';

@@ -12,6 +12,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
 using Xunit;
@@ -74,6 +75,11 @@ public sealed class ArmTemplateInspectorTests
             .Select(m => m.Groups[1].Value)
             .Where(n => n != "resourceGroupName")
             .Where(n => n != "signalrHostName")   // ISS-022: optional - customer.bicep emits '' unless signalrEnabled; H2a requires it only when SignalR deployed
+                                                  // eBilling (#2232 / #1915): the one required BOOL output - a template without it would deploy no eBilling while
+                                                  // the run asked for it. (signalrEnabled predates the rule and stays optional.)
+            .Concat(System.Text.RegularExpressions.Regex.Matches(source, @"ReadBool\(root, ""([A-Za-z]+)""\)")
+                .Select(m => m.Groups[1].Value)
+                .Where(n => n != "signalrEnabled"))
             .Distinct();
 
         mapped.Should().BeEquivalentTo(ArmDeploymentRunner.RequiredOutputNames);
@@ -197,6 +203,104 @@ public sealed class ArmTemplateInspectorTests
             "H0 checks quota by QuotaName — a SKU change must change the quota name with it");
         root.GetProperty("parameters").GetProperty("openAiLocation").GetProperty("defaultValue").GetString()
             .Should().Be(PinnedModelCatalog.DefaultOpenAiLocation);
+    }
+
+    /// <summary>
+    /// eBilling lockstep: H0 checks DataZoneStandard quota for PinnedModelCatalog.ContentUnderstandingDeployments in
+    /// DefaultContentUnderstandingLocation, so both must be exactly what customer.json deploys (content-understanding
+    /// module's <c>deployments</c> default; customer.bicep's <c>contentUnderstandingLocation</c> default). H12a's
+    /// defaults PATCH maps the analyzers' model names to those same deployment names.
+    /// </summary>
+    [Fact]
+    public void ContentUnderstandingDeployments_MatchTheCompiledCustomerTemplate()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json")));
+        var root = template.RootElement;
+
+        var cuModule = root.GetProperty("resources").EnumerateArray().Single(r =>
+            r.TryGetProperty("properties", out var p) && p.TryGetProperty("template", out var t)
+            && t.TryGetProperty("parameters", out var ps) && ps.TryGetProperty("deployments", out _)
+            && ps.TryGetProperty("contentUnderstandingName", out _));
+        cuModule.GetProperty("properties").GetProperty("parameters").TryGetProperty("deployments", out _)
+            .Should().BeFalse("customer.bicep must not override the module's deployment set — PinnedModelCatalog mirrors the default");
+
+        var templateDeployments = cuModule.GetProperty("properties").GetProperty("template").GetProperty("parameters")
+            .GetProperty("deployments").GetProperty("defaultValue").EnumerateArray()
+            .Select(d => (
+                Name: d.GetProperty("name").GetString(),
+                Model: d.GetProperty("model").GetString(),
+                Version: d.GetProperty("version").GetString(),
+                Sku: d.GetProperty("sku").GetString(),
+                Capacity: d.GetProperty("capacity").GetInt32()))
+            .ToList();
+        var catalogDeployments = PinnedModelCatalog.ContentUnderstandingDeployments
+            .Select(d => (Name: (string?)d.Name, Model: (string?)d.ModelId, Version: (string?)d.Version, Sku: (string?)d.Sku, d.Capacity))
+            .ToList();
+
+        catalogDeployments.Should().BeEquivalentTo(templateDeployments,
+            "PinnedModelCatalog.ContentUnderstandingDeployments and content-understanding.bicep's `deployments` default must list the same deployments");
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().OnlyContain(
+            d => d.QuotaName == $"OpenAI.{d.Sku}.{d.ModelId}",
+            "H0 checks quota by QuotaName — a SKU or model change must change the quota name with it");
+        root.GetProperty("parameters").GetProperty("contentUnderstandingLocation").GetProperty("defaultValue").GetString()
+            .Should().Be(PinnedModelCatalog.DefaultContentUnderstandingLocation);
+
+        using var defaults = JsonDocument.Parse(RestApiContentUnderstandingAnalyzerDeployer.DefaultsBody);
+        defaults.RootElement.GetProperty("modelDeployments").EnumerateObject().Select(p => p.Value.GetString()).Distinct()
+            .Should().BeEquivalentTo(PinnedModelCatalog.ContentUnderstandingDeployments.Select(d => d.Name),
+                "H12a's defaults PATCH must point at the deployments the template creates");
+
+        // Every embedded analyzer resolves its models through the defaults: each name it states must be a key there.
+        var defaultKeys = defaults.RootElement.GetProperty("modelDeployments").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        ContentUnderstandingAnalyzerSet.Embedded.Should().NotBeEmpty();
+        foreach (var analyzer in ContentUnderstandingAnalyzerSet.Embedded)
+        {
+            using var analyzerJson = JsonDocument.Parse(analyzer.Json);
+            var models = analyzerJson.RootElement.GetProperty("models");
+            foreach (var role in new[] { "completion", "embedding" })
+            {
+                models.TryGetProperty(role, out var model).Should().BeTrue($"analyzer '{analyzer.AnalyzerId}' states models.{role}");
+                defaultKeys.Should().Contain(model.GetString()!,
+                    $"analyzer '{analyzer.AnalyzerId}' models.{role} must be a key of the defaults' modelDeployments");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Owner rule (2026-12-01): prompts are processed inside the US data zone, so the eBilling Content Understanding
+    /// model deployments use the SAME SKU as the stamp's OpenAI deployments (<c>DataZoneStandard</c>), not
+    /// <c>GlobalStandard</c>. Asserted on the compiled customer.json (both modules' <c>deployments</c> defaults) and on
+    /// PinnedModelCatalog (both lists), so neither side can drift to another SKU without this failing.
+    /// </summary>
+    [Fact]
+    public void ContentUnderstandingDeployments_UseTheSameDataZoneSkuAsTheStampOpenAiDeployments()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json")));
+        var modules = template.RootElement.GetProperty("resources").EnumerateArray().ToList();
+
+        List<string?> DefaultSkus(string moduleNameParameter) => modules.Single(r =>
+                r.TryGetProperty("properties", out var p) && p.TryGetProperty("template", out var t)
+                && t.TryGetProperty("parameters", out var ps) && ps.TryGetProperty("deployments", out _)
+                && ps.TryGetProperty(moduleNameParameter, out _))
+            .GetProperty("properties").GetProperty("template").GetProperty("parameters")
+            .GetProperty("deployments").GetProperty("defaultValue").EnumerateArray()
+            .Select(d => d.GetProperty("sku").GetString()).ToList();
+
+        var openAiSkus = DefaultSkus("openAiName").Distinct().ToList();
+        var cuSkus = DefaultSkus("contentUnderstandingName");
+
+        openAiSkus.Should().ContainSingle("the stamp's OpenAI deployments share one SKU").Which.Should().Be("DataZoneStandard");
+        cuSkus.Should().NotBeEmpty();
+        cuSkus.Should().OnlyContain(s => s == openAiSkus[0],
+            "content-understanding.bicep deployments must use the stamp OpenAI data-zone SKU (US data zone), not GlobalStandard");
+
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().NotBeEmpty();
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().OnlyContain(
+            d => d.Sku == PinnedModelCatalog.Deployments[0].Sku,
+            "H0's Content Understanding quota check must use the same SKU as the OpenAI deployments");
+        PinnedModelCatalog.Deployments.Should().OnlyContain(d => d.Sku == openAiSkus[0]);
+        PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName.Keys.Should().BeEquivalentTo(
+            new[] { "OpenAI.DataZoneStandard.gpt-5.2", "OpenAI.DataZoneStandard.text-embedding-3-large" });
     }
 
     /// <summary>

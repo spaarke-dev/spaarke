@@ -18,8 +18,8 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { FluentProvider } from '@fluentui/react-components';
-import { AppErrorBoundary, useTheme } from '@spaarke/ui-components';
+import { FluentProvider, tokens } from '@fluentui/react-components';
+import { AppErrorBoundary, resolveCodePageTheme, useTheme } from '@spaarke/ui-components';
 import { resolveRuntimeConfig, getAuthProvider } from '@spaarke/auth';
 import { setRuntimeConfig } from './config/runtimeConfig';
 import { ensureAuthInitialized } from './services/authInit';
@@ -81,12 +81,17 @@ bootstrap().catch(err => {
 
   const rootElement = document.getElementById('root');
   if (rootElement) {
-    rootElement.innerHTML = `
-      <div style="padding: 40px; text-align: center; font-family: 'Segoe UI', sans-serif;">
-        <h2>Configuration Error</h2>
-        <p>Unable to load the conversation page from Dataverse environment variables.</p>
-        <p style="color: #616161; font-size: 12px;">${err instanceof Error ? err.message : String(err)}</p>
-      </div>
-    `;
+    // Render inside a FluentProvider so the text follows the Spaarke theme (ADR-021).
+    createRoot(rootElement).render(
+      <FluentProvider theme={resolveCodePageTheme()} style={{ height: '100%' }}>
+        <div style={{ padding: 40, textAlign: 'center', fontFamily: "'Segoe UI', sans-serif" }}>
+          <h2>Configuration Error</h2>
+          <p>Unable to load the conversation page from Dataverse environment variables.</p>
+          <p style={{ color: tokens.colorNeutralForeground3, fontSize: 12 }}>
+            {err instanceof Error ? err.message : String(err)}
+          </p>
+        </div>
+      </FluentProvider>
+    );
   }
 });

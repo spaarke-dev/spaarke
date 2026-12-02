@@ -544,3 +544,17 @@ Owner: "For SharePoint fail it should be reported where the user can address it 
   - the Console redeploys from master automatically (deploy-spaarke-ai.yml watches Spaarke.UI.Components);
   - LegalWorkspace needs its own code-page deploy;
   - the BFF-embedded widget needs a BFF deploy (owner per-SHA go).
+
+## 2026-12-01 — Owner: waive the 50-save run and close 042
+
+- **Decision:** "Waive and close 042". 042 closes on the evidence of Runs 3–6 (`live-e2e-results.md` "Close").
+- **Why:** driving the sandboxed widget by screenshot takes about 25 browser actions per save, so 50 saves are not practical that way. Small-sample server timings are recorded instead (Run 5), in line with the 2026-11-24 decision to measure NFR-01 from live server timings.
+- **Left open:** NFR-01 has no real p95; show and plan were just over 3 s in the small samples. The runbook re-run by a second admin (success criterion 11) was not done and is not covered by this waiver.
+
+## 2026-12-01 — Project close: deviations from the plan (task 090 step 10)
+
+- **Two graduation criteria are not met and the project closes anyway** (owner: "Waive and close 042"; "we do need to test it - but I can't do it now"). NFR-01 has no 50-call live p95; small samples show show and plan just over 3 s. The runbook has not been followed from scratch; it was reviewed (#3508) and the test is DEF-002, #3509. README "Graduation Criteria" leaves both unchecked rather than ticking them.
+- **The non-admin rule was waived for the Copilot Chat saves** (Run 5, owner's account). Non-admin access was covered in Runs 2 and 3.
+- **Ownership moved mid-project:** since 2026-11-25 mcp-r2 owns the MCP host, tools, ledger, conformance host and widget transport. Its #3259 (merged 2026-12-01) added its tools to `/mcp/legal-operations`, so this project's "exactly five tools" check now lives on as r2's pinned-tool test.
+- **090 step 3:** `notes/spikes/` and `notes/drafts/` were kept, because completed POMLs and this file cite them as evidence.
+- **Project CLAUDE.md pruned by moving, not deleting:** build-time gates and fixed gotchas went to `notes/handoff-history/2026-12-01-claude-md-pruned.md`.

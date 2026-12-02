@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>7 Wrap-up</phase>
+    <gate>blocked: every other task is `✅ [done]`, `⚠️ [escalated]` or `🚫 [cancelled]` in TASK-INDEX.md</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Project-close gates (code-review, adr-check, /test-diet) and documentation updates; no new code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Checklist wrap-up through existing skills (task-create Step 3.7)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Last task; depends on every other task and edits project-wide status files</parallel-reason>
+    <deps>001, 002, 003, 004, 010, 011, 012, 013, 020, 021, 022, 023, 030, 031, 032, 033, 040, 041, 042, 045, 046, 050, 051, 052, 060, 061, 062, 063, 064, 065</deps>
+    <tags>testing</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: run the final quality gates and the /test-diet reconciliation, clean the repository, bring README, plan and lessons up to date, verify completion, and archive the project with /devops-project-archive.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke project-close procedure.</role>
+  <goal>Code-review and adr-check report no open F-class finding; /test-diet has classified every test the project added or changed; README and plan show Complete; lessons-learned.md has this project's lessons; every task is closed in TASK-INDEX.md; the project is archived (.archived written, Issue closed).</goal>
+
+  <context>
+    <background>task-create Step 3.7; root CLAUDE.md §7 (/test-diet at project close for 090 tasks) and §8.5 (fix every F-class finding). Phase 6 tasks (060-065) are cancelled with a reason if spike A failed; 064 may be cancelled by its own rule. The spec's Unresolved Questions (home-grid New, host choice) are closed from notes/decisions.md and the spike A note.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/README.md</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/plan.md</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/spec.md (Unresolved Questions ticked with outcomes)</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/tasks/TASK-INDEX.md</file>
+      <file role="output">projects/spaarke-mda-darkmode-theme-r3/notes/lessons-learned.md</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/verification-phase-1-4.md and notes/verification-phase-6.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="all" status="pending">Every task 001-065 closed</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every F-class finding from the final /code-review and /adr-check on the project's change set is fixed before this task completes; known-limit findings are listed with their class (root CLAUDE.md §8.5).</constraint>
+    <constraint source="ADR-038">/test-diet classifies every test file the project added or modified as scaffolding (delete) or maintain (keep); guard tests from task 050 and the parity test from task 022 are maintain.</constraint>
+    <constraint source="project">The project folder is not renamed or moved; archive only through /devops-project-archive. The worktree is preserved.</constraint>
+    <constraint source="project">Deferred items are recorded with /project-defer-issue-tracking (notes/defer-issues.md and a GitHub issue, never one without the other); the repo is public, so no names and no description of weaknesses.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/task-create/SKILL.md (Step 3.7)</file>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>.claude/skills/project-defer-issue-tracking/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Wrap-up exemplar" location="projects/ai-procedure-quality-r1/tasks/">Wrap-up task of the task-create exemplar project.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Final quality gates: run /code-review and /adr-check on the project's full change set; classify findings per task-execute Step 9.5; fix every F-class finding and re-check the fix diff.</step>
+    <step order="2">Run /test-diet for the project; apply its delete and keep decisions; record the classification in the task notes.</step>
+    <step order="3">Repository cleanup: run /repo-cleanup projects/spaarke-mda-darkmode-theme-r3; review the report; remove notes/debug/, notes/spikes/ and notes/drafts/ only where the report and the owner agree (spike notes cited by tasks or decisions are kept or moved); archive notes/handoffs/ to .archive/.</step>
+    <step order="4">README.md: Status Complete, Last Updated, Phase Complete, Progress 100%, Completed Date, every Graduation Criterion checked (SC-6 marked not applicable with the reason if spike A failed), and a Changelog completion entry.</step>
+    <step order="5">plan.md: Status Complete and every milestone ✅. spec.md: tick both Unresolved Questions with their outcomes.</step>
+    <step order="6">Lessons learned: append to notes/lessons-learned.md (create it if absent), one lesson per entry with a one-line summary, covering corrections and confirmed non-obvious approaches and why they mattered.</step>
+    <step order="7">Final verification: every task is closed in TASK-INDEX.md; run pwsh scripts/check-task-status-drift.ps1 and resolve any drift from git evidence; documentation current; no open F-class finding; cleanup done.</step>
+    <step order="8">Archive: run /devops-project-archive (sets board Status, Closed Date, closes the Issue, writes projects/spaarke-mda-darkmode-theme-r3/.archived). Do not rename or move the folder.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an F-class finding cannot be fixed in scope, or fixes are not converging, STOP and escalate (root CLAUDE.md §8.5) instead of completing the wrap-up.</trigger>
+    <trigger>If any task is still open (not done, escalated or cancelled), STOP: the wrap-up does not start.</trigger>
+    <trigger>If /repo-cleanup proposes deleting a note that a decision or task cites, ask the owner before deleting.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/README.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/plan.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/lessons-learned.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/.archived</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">/code-review and /adr-check ran on the full change set and no F-class finding remains open; known-limit findings are listed with their class.</criterion>
+    <criterion testable="true">/test-diet classified every test the project added or modified, and its decisions are applied.</criterion>
+    <criterion testable="true">README.md shows Status Complete, Progress 100%, a Completed Date, every Graduation Criterion checked or marked not applicable with a reason, and a Changelog entry.</criterion>
+    <criterion testable="true">plan.md shows Status Complete with every milestone ✅; spec.md's Unresolved Questions are ticked with outcomes.</criterion>
+    <criterion testable="true">notes/lessons-learned.md has this project's lessons, one per entry.</criterion>
+    <criterion testable="true">Every TASK-INDEX.md status cell carries a closed token, and check-task-status-drift.ps1 reports no drift.</criterion>
+    <criterion testable="true">Negative: the project folder is not renamed or moved, and no projects/x-* folder is created.</criterion>
+    <criterion testable="true">/devops-project-archive completed: .archived exists and the project Issue is closed.</criterion>
+  </acceptance-criteria>
+
+  <notes>If spike A failed, 060-065 are `🚫 [cancelled]` with the reason "spike A verdict fail; D1 returned to the owner", and SC-6 is not applicable. Task 062 is then not written, so ADR Tensions row 2 (the sprk_ThemeMenu.js allowance) has no amendment: escalate to the owner before archiving rather than closing with that tension open.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist and the project-close /test-diet gate.</protocol>
+  </execution>
+</task>

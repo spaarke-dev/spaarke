@@ -94,12 +94,10 @@ const useStyles = makeStyles({
   // Row 1 = OOB-styled uppercase title (non-clickable) + refresh + lookup; Row 2 =
   // 1fr:2fr Regarding Number (Link) / Regarding Name (Text) grid with OOB field labels.
   //
-  // Path-A OOB-parity exception to ADR-021 (documented, owner-approved): the `title`,
-  // `fieldLabel`, and `recordName` styles use hardcoded Segoe/px/#hex literals COPIED
-  // VERBATIM from RegardingResolverApp so both cards match the Dataverse OOB
-  // section-header + field-label spec exactly (Segoe UI 14px/600/#242424 title;
-  // 12px/400/#616161 labels). Semantic tokens are the visual target elsewhere; here
-  // OOB parity is. Mirrors the RegardingResolver styles-block exception note.
+  // OOB-parity typography: the `title` style copies the Segoe/px values from
+  // RegardingResolverApp so both cards match the Dataverse OOB section header;
+  // `fieldLabel` / `recordName` come from the shared regardingRowStyles. Colours are
+  // Fluent tokens so they follow the theme in light and dark (ADR-021).
   card: {
     display: 'flex',
     flexDirection: 'column',
@@ -118,15 +116,14 @@ const useStyles = makeStyles({
     minHeight: '32px',
   },
   // Row-1 title — Dataverse OOB section-header parity (copied verbatim from
-  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / #242424 / padding
-  // '2px 0px 4px' / uppercase / letterSpacing 0). Documented Path-A exception to
-  // ADR-021. This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
+  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / primary text colour token /
+  // padding '2px 0px 4px' / uppercase / letterSpacing 0). This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
   title: {
     fontFamily:
       '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
     fontSize: '14px',
     fontWeight: 600,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     padding: '2px 0px 4px',
     letterSpacing: 0,
     textTransform: 'uppercase',

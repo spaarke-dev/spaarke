@@ -1,6 +1,7 @@
 <task id="090" project="spaarke-mda-darkmode-theme-r2">
   <metadata>
     <title>Project wrap-up</title>
+    <status>completed</status>
     <phase>5</phase>
     <tags>documentation, cleanup</tags>
     <estimate>30m</estimate>

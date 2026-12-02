@@ -39,6 +39,35 @@ Owner decides: (a) `closedToday` per category on `spaarke_show_decisions` (Servi
 
 ---
 
+### DEF-002 — Copilot connector runbook: follow it from scratch (second admin or clean re-run)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-01 |
+| **Source** | Task 042 close (`live-e2e-results.md` "Close"); success criterion 11; owner 2026-12-01: "we do need to test it - but I can't do it now" |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3509 |
+
+**Description**
+
+`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` was written from the dev registration and reviewed against the latest findings on 2026-12-01 (PR #3508), but nobody has followed it from scratch. 042 closed without that test. Failure mode: a missed step or a changed portal screen shows up only when someone relies on the guide, at the next tenant setup or secret rotation.
+
+**Entry-points**
+
+- `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` (Steps 1–5, Users, Verification)
+- `.claude/constraints/copilot-tenant.md` (R1–R8; register a new artifact before creating it)
+
+**Suggested fix**
+
+A second admin, or the owner in a clean pass, follows the guide end to end with a fresh app id and `test` names, so nothing collides with the live connector (R1, R3). Fix what was wrong in the same change, then remove the test artifacts. Or count the first real tenant setup that follows the guide as the test.
+
+**Estimated effort**: about half a day of admin time, plus fixes to the guide.
+**Blockers**: owner time (every portal step is the owner's, R6).
+**Related**: PR #3508, task 042. Needs an owning project before this project is archived (like #3240, #3261).
+
+---
+
 ### ISS-001 — April 2026 Copilot agent code: an unregistered handler, two services nothing resolves, and a package the csproj calls "USED"
 
 | Field | Value |
@@ -373,7 +402,7 @@ Reproduce it with a test first. If it is real, never mutate the shared holder in
 
 | Field | Value |
 |---|---|
-| **Status** | Open; for the Compose owners (labelled here until one takes it) |
+| **Status** | Fixed in PR #3523 (f68eec1e5a, 2026-12-01; owner: fix here, do not defer). Merge pending; not deployed. Also fixed: `IncludeScopes` was off, so no ILogger scope reached App Insights |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-26 |
 | **Source** | Independent Opus review of PR #2622 (ISS-002), "pre-existing, outside this diff" |
@@ -396,7 +425,7 @@ The Compose save path never opens an `AiMeteringContext` scope, so the detached 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed in PR #3523 (f68eec1e5a, 2026-12-01): the bell resolves the payload's sender oid again. Merge pending (uac-r2 checks the recipient logic); not deployed |
 | **Urgency** | someday |
 | **Filed** | 2026-11-26 |
 | **Source** | ISS-010 Part E (PR #3260) known limit; ontology-r1 asked for it to be filed |
@@ -413,3 +442,26 @@ When the `CommunicationPostSend` job finally fails to file a decision email's .e
 
 **Suggested fix**: another individual recipient (D-129), e.g. the Assigned To Internal contact's systemuser or the decider from the Decision Record; or show the unfiled state on the communication form.
 **Estimated effort**: half a day. **Blockers**: none. **Related**: #3184, #3260.
+
+### ISS-013 — Copilot widget: an open item list makes the decision wizard fill the whole frame; show only the lane cards
+
+| Field | Value |
+|---|---|
+| **Status** | Done — PR #3448 merged 2026-11-30 as `2aa4d01cc4` ; on dev since 2026-12-01 (Console auto-deploy, dev BFF `a2ae130777`) and checked live in the Console and Copilot (`live-e2e-results.md` Run 6) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-30 |
+| **Source** | Owner, during the 042 live checks in Copilot Chat (Run 5) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3442 |
+
+**Description**
+
+The widget's Decide lane has the Console's "Show items" / "Hide items" toggle (`WorklistLanePanel`; the open state is remembered per device by `useLaneOpen`). With the list open, Copilot sizes the frame to every row. The in-frame wizard opens maximized (`WizardDialog`, place `dialog`) and fills that whole frame, so it runs the full page height instead of its 640 px room. Owner direction: in Copilot, show only the count cards, with no Show/Hide toggle and no row list.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.UI.Components/src/components/Worklist/WorklistLanePanel.tsx` (toggle and list region)
+- `src/client/widgets/spaarke-decisions/src/lane/DecideLane.tsx` (mounts the panel)
+- `src/client/widgets/spaarke-decisions/src/wizard/WizardDialog.tsx` (`WIZARD_ROOM_HEIGHT`, maximized dialog)
+
+**Suggested fix**: an optional `hideItemList` prop on `WorklistLanePanel` (default false, so the Console is unchanged), passed by `DecideLane`. Agreed with mcp-r2 on 2026-11-30: r1 makes it as one PR from master; mcp-r2 reviews the widget side, ontology-r1 the shared panel; nothing in r2 depends on the row list.
+**Estimated effort**: half a day. **Blockers**: none. **Related**: 042 Run 5 (`live-e2e-results.md`).

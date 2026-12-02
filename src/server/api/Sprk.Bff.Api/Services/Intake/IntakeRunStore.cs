@@ -135,16 +135,26 @@ public class IntakeRunStore
 
     private static readonly string[] AdminDetailColumns = [.. AdminListColumns, RunModifiedOn, RunEngineExecution, RunState, RowVersionColumn];
 
+    // The status read (task 024) has its own narrow list: never the admin-attention columns (sprk_errorcode, sprk_errormessage) or the
+    // re-drive columns, so a requester-facing answer cannot carry them even by mistake.
+    private static readonly string[] StatusColumns =
+    [
+        RunRequest, RunJobType, RunStatus, RunCurrentStage, RunState, RunCreatedOn, RunStarted, RunCompleted,
+    ];
+
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly SignalEvaluationTrigger _signals;
+    private readonly IntakeStatusNotifier _statusEmails;
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeRunStore> _logger;
 
     public IntakeRunStore(
-        IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, TimeProvider time, ILogger<IntakeRunStore> logger)
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, IntakeStatusNotifier statusEmails,
+        TimeProvider time, ILogger<IntakeRunStore> logger)
     {
         _signals = signals ?? throw new ArgumentNullException(nameof(signals));
+        _statusEmails = statusEmails ?? throw new ArgumentNullException(nameof(statusEmails));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -340,6 +350,23 @@ public class IntakeRunStore
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Changed);
             }
         }
+    }
+
+    /// <summary>
+    /// Every intake run of one request, oldest first (task 024, FR-16), with its stored state. Only rows of job type Intake run linked to the
+    /// request are read (an Office row never appears, FR-06b), and only the status columns: never the admin-attention text or the re-drive
+    /// columns. A read fault propagates.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<IntakeRunAdminView>> ListRequestRunsAsync(Guid requestId, CancellationToken ct)
+    {
+        var query = new QueryExpression(RunEntity) { ColumnSet = new ColumnSet(StatusColumns) };
+        query.Criteria.AddCondition(RunRequest, ConditionOperator.Equal, requestId);
+        query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
+        query.Orders.Add(new OrderExpression(RunPrimaryId, OrderType.Ascending));
+
+        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return result.Entities.Select(row => ToAdminView(row, withState: true)).ToList();
     }
 
     private static IntakeRunAdminView ToAdminView(Entity row, bool withState)
@@ -563,17 +590,31 @@ public class IntakeRunStore
     /// completion of that previous dispatch must not be recorded against the step now being sent: only a run awaiting a dispatched
     /// <paramref name="step"/> accepts a result, and the execution id then belongs to that dispatch.
     /// </remarks>
+    /// <param name="acceptUnrecordedExecution">
+    /// True for the timeout of a repair step (task 015b), which records a skip instead of holding: as in
+    /// <see cref="StopAwaitedStepAsync"/>, a dispatch whose execution id was never recorded still applies, but only while the run's execution
+    /// column is EMPTY and the dispatch is the step's current attempt. <paramref name="expectedExecutionId"/> is then required.
+    /// </param>
     public virtual async Task<bool> RecordExternalStepResultAsync(
-        Guid runId, string step, IntakeHarnessResultReference result, CancellationToken ct, string? expectedExecutionId = null)
+        Guid runId, string step, IntakeHarnessResultReference result, CancellationToken ct, string? expectedExecutionId = null,
+        bool acceptUnrecordedExecution = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
         ArgumentNullException.ThrowIfNull(result);
         for (var attempt = 1; ; attempt++)
         {
             var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status)
-                || run.State.Awaiting is not { Dispatched: true } awaiting || awaiting.Step != step || run.State.Steps.ContainsKey(step)
-                || (expectedExecutionId is not null && run.EngineExecutionId != expectedExecutionId))
+            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status))
+            {
+                return false;
+            }
+
+            var applies = acceptUnrecordedExecution && expectedExecutionId is not null
+                ? AwaitsDispatch(run, step, expectedExecutionId, acceptUnrecordedExecution: true)
+                : run.State.Awaiting is { Dispatched: true } awaiting && awaiting.Step == step && !run.State.Steps.ContainsKey(step)
+                    && (expectedExecutionId is null
+                        || (run.EngineExecutionId == expectedExecutionId && ExecutionBelongsToStep(run.State, step, expectedExecutionId)));
+            if (!applies)
             {
                 return false;
             }
@@ -676,9 +717,18 @@ public class IntakeRunStore
             return false;
         }
 
-        return (awaiting.Dispatched && run.EngineExecutionId == executionId)
-            || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId));
+        return ExecutionBelongsToStep(run.State, step, executionId)
+            && ((awaiting.Dispatched && run.EngineExecutionId == executionId)
+                || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId)));
     }
+
+    /// <summary>
+    /// Task 015b-3a: an execution id that is an engine dispatch key must be a dispatch the step runs (its operation, and for an
+    /// <c>operation.suffix</c> step its own attempt: <see cref="IntakeRunState.StepRunsDispatch"/>). An id of another shape carries no
+    /// operation and keeps the earlier rule (only the exact-match check applies).
+    /// </summary>
+    private static bool ExecutionBelongsToStep(IntakeRunState state, string step, string executionId) =>
+        !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch) || state.StepRunsDispatch(step, dispatch);
 
     /// <summary>
     /// #3353: with no execution id recorded, only the timeout of the step's CURRENT attempt applies. A leftover timeout of an earlier
@@ -744,7 +794,7 @@ public class IntakeRunStore
         {
             _logger.LogInformation("Intake run {RunId}: its triage stage was already written; only the trigger is sent again", runId);
         }
-        else if (await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, ct).ConfigureAwait(false))
+        else if (await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, IntakeStatusCycles.Triage, ct).ConfigureAwait(false))
         {
             await MarkContinuationEnqueuedAsync(runId, TriageStagedMarker, $"intake-triage-staged:{runId:N}", ct).ConfigureAwait(false);
         }
@@ -839,10 +889,18 @@ public class IntakeRunStore
     /// that is not an intake request is never written. The write is conditional on the request's row version, so a
     /// concurrent change by another run is re-read, never overwritten.
     /// </summary>
+    /// <remarks>
+    /// <para><b>Status email (task 020, FR-12).</b> A write that landed, and a stage the request already holds for this run (a redelivery
+    /// after a crash between the write and the email), tells the requester through <see cref="NotifyStageChangedAsync"/>: one email at most,
+    /// the marker keyed by <paramref name="cycleKey"/> (an <see cref="IntakeStatusCycles"/> name) makes the repeat a no-op. A write that left
+    /// the stage as it was (the request already showed <paramref name="stage"/>, so the requester was told) only claims the marker.</para>
+    /// </remarks>
+    /// <param name="cycleKey">Names this entry into <paramref name="stage"/> within the run (<see cref="IntakeStatusCycles"/>).</param>
     /// <returns>False when nothing was written (not the current run, or not an intake request).</returns>
     public virtual async Task<bool> WriteRequestStageAsync(
-        Guid requestId, Guid runId, int stage, bool makeCurrentRun, CancellationToken ct)
+        Guid requestId, Guid runId, int stage, bool makeCurrentRun, string cycleKey, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cycleKey);
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
@@ -860,6 +918,7 @@ public class IntakeRunStore
 
             if (request.IntakeStage == stage && isCurrent)
             {
+                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: false, ct).ConfigureAwait(false);
                 return true;
             }
 
@@ -877,12 +936,91 @@ public class IntakeRunStore
             try
             {
                 await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, requestId, request.RowVersion, fields, ct).ConfigureAwait(false);
-                return true;
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
             {
                 // Changed since the read (a user edit, another run): decide again on the new row.
+                continue;
             }
+
+            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: request.IntakeStage == stage, ct).ConfigureAwait(false);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The ONE place a stage change tells the requester (task 020, FR-12; ADR-002: this store owns every request-stage write, so it is the
+    /// only caller of <see cref="IntakeStatusNotifier"/>). Called after a write landed, never inside a transaction, never throws: a
+    /// status email that could not be sent leaves a failure entry in the run's state and the stage write stands.
+    /// </summary>
+    /// <param name="stageUnchanged">
+    /// True when the request already held <paramref name="stage"/> before the write (a new run's Receive writing In review over the In review
+    /// a rejection already told the requester about): the marker is claimed WITHOUT sending, so neither the write nor its redelivery emails.
+    /// </param>
+    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
+    {
+        var change = new IntakeStageChange(requestId, runId, stage, cycleKey);
+        if (stageUnchanged)
+        {
+            await _statusEmails.SuppressAsync(change, ct).ConfigureAwait(false);
+            return;
+        }
+
+        (IntakeStatusEmailOutcome Outcome, string? FailureCode) result;
+        try
+        {
+            result = await _statusEmails.OnStageChangedAsync(change, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake run {RunId}: the status email step faulted ({ExceptionType})", runId, ex.GetType().Name);
+            result = (IntakeStatusEmailOutcome.Failed, IntakeStatusNotifier.Codes.Unavailable);
+        }
+
+        if (result.Outcome == IntakeStatusEmailOutcome.Failed && result.FailureCode is { } code)
+        {
+            await RecordStatusEmailFailureAsync(runId, stage, code, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The state key of a failed status email: <c>status-email-failed:{stage}</c>.</summary>
+    internal static string StatusEmailFailureKey(int stage) => $"status-email-failed:{stage}";
+
+    /// <summary>
+    /// Records a status email that was not sent as an entry of the run's STATE (<see cref="IntakeRunState.StatusEmailFailures"/>): the state
+    /// column alone, conditional on the row version read, never the claim, status or error columns. Unlike <c>sprk_errorcode</c> it survives the
+    /// run's terminal write, and a held run keeps its own error text while still showing this entry; the admin read (task 023) lists it.
+    /// Best effort: a failed write is logged, never thrown (the stage write stands). Codes only (ADR-015).
+    /// </summary>
+    private async Task RecordStatusEmailFailureAsync(Guid runId, int stage, string code, CancellationToken ct)
+    {
+        try
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
+                if (run is null || run.RowVersion is null)
+                {
+                    return;
+                }
+
+                var state = run.State;
+                state.StatusEmailFailures ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                state.StatusEmailFailures[StatusEmailFailureKey(stage)] = code;
+                try
+                {
+                    await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
+                        new Dictionary<string, object> { [RunState] = Serialize(state) }, ct).ConfigureAwait(false);
+                    return;
+                }
+                catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+                {
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake run {RunId}: the status email's failure entry could not be written ({ExceptionType})", runId, ex.GetType().Name);
         }
     }
 
@@ -979,9 +1117,10 @@ public class IntakeRunStore
 
         var state = run.State;
         state.Markers[TriageCompletedMarker] = reviewKey;
+        IntakeApprovalWriteResult written;
         try
         {
-            return await WriteDecisionAsync(
+            written = await WriteDecisionAsync(
                 run, new Dictionary<string, object> { [RunState] = Serialize(state) },
                 request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) },
                 ct).ConfigureAwait(false);
@@ -990,6 +1129,14 @@ public class IntakeRunStore
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
+
+        if (written == IntakeApprovalWriteResult.Written)
+        {
+            // Task 020: the review's key separates this entry into In review from the run's first (Receive). After the transaction, never in it.
+            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, reviewKey, stageUnchanged: false, ct).ConfigureAwait(false);
+        }
+
+        return written;
     }
 
     /// <summary>The run state marker of a completed triage: the key of the review that completed it (<see cref="CompleteTriageAsync"/>).</summary>
@@ -1035,7 +1182,7 @@ public class IntakeRunStore
         var state = run.State;
         state.RejectedOn = now;
         state.Claim = null;
-        return await WriteDecisionAsync(
+        var written = await WriteDecisionAsync(
             run,
             new Dictionary<string, object>
             {
@@ -1045,6 +1192,14 @@ public class IntakeRunStore
             },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) },
             ct).ConfigureAwait(false);
+
+        if (written == IntakeApprovalWriteResult.Written)
+        {
+            // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
+            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
+        }
+
+        return written;
     }
 
     /// <summary>The run and the request it was read with are still the pair a decision may write: both versions known, the run the

@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Spike B: {!EntityLogicalName} ribbon on one test table</title>
+    <phase>0 Evidence and spikes</phase>
+    <gate>blocked: needs 002</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new spike files and a notes file; phase 0 dev write behind owner go; no production code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One ribbon action merged into a fresh export with an existing script shape to copy; the judgment boundaries are escalation triggers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Main-session only: the application ribbon import needs the owner's go in the session; must not interleave with other ribbon imports (uac-r2 gate)</parallel-reason>
+    <deps>002</deps>
+    <tags>dataverse, ribbon, solution, deploy</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Import, on dev and only after the owner's go, one Application Ribbon command at the template locations Mscrm.HomepageGrid.{!EntityLogicalName}.MainTab.Actions.Controls._children and Mscrm.Form.{!EntityLogicalName}.MainTab.Actions.Controls._children, limited to one test table, and record in notes/spikes/spike-b-template-ribbon.md whether it renders on that table's view and main form and is absent from subgrids. The result decides whether task 040 can use one definition for every table.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse ribbon XML (RibbonDiffXml, display and enable rules) and solution import.</role>
+  <goal>notes/spikes/spike-b-template-ribbon.md records, for the chosen test table, rendered yes/no on the HomepageGrid view, on the main form, and on a subgrid of that table, plus whether any other table shows the spike command, the import and revert log, and a verdict "template locations usable for FR-18: yes|no".</goal>
+
+  <context>
+    <background>Today the Theme switch is copied per entity (11 RibbonDiff copies) and misses every newer table; a global action at Mscrm.GlobalTab.ApplicationCommon does not render on entity pages (review-B). Review-B line 111 proposes one command set at the {!EntityLogicalName} template locations. D3 places the switch on views and main forms only, never subgrids. Importing the ApplicationRibbon solution replaces the whole unmanaged application ribbon, so the spike merges into a fresh export. Spec FR-04; plan Risk Register row 2.</background>
+    <relevant-files>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/ApplicationRibbon/ (task 002 export; the base to merge into)</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/CreatePrivilegeRibbons/Set-CreatePrivilegeRibbon.ps1 (dry run / -Apply / -Verify shape; fresh export before import; PublishXml)</file>
+      <file role="canonical-reference">scripts/Import-SolutionScoped.ps1 (scoped import and publish)</file>
+      <file role="canonical-reference">scripts/Export-ThemeRibbon.ps1 (parameterised by task 002; -SolutionName ApplicationRibbon)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_ThemeMenu.js (Spaarke.Theme.setTheme :31, isSelected :81, isEnabled :92; reused, not changed)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/evidence/review-B-theme-command.md (lines 34, 111, 120)</file>
+      <file role="new">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b/ (spike RibbonDiff fragment, the merged solution and the pre-import export; not shipped)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">The ApplicationRibbon export in source and the parameterised export script</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The import and the revert are dev writes: each happens only after the owner says go in this session for that write. One go covers one write.</constraint>
+    <constraint source="project">The spike adds exactly one command definition (a flyout or button with ids prefixed sprk.SpikeB.ThemeMenu.) to the application ribbon; every other element of the fresh export is preserved unchanged. It edits no entity RibbonDiff and imports no entity ribbon solution.</constraint>
+    <constraint source="project">The spike command carries a display rule (EntityRule) limiting it to the one test table the owner names; the owner picks a table that has no per-entity sprk.ThemeMenu copy (the 11 tables with a copy are listed in notes).</constraint>
+    <constraint source="project">Immediately before the import, re-export ApplicationRibbon from dev and diff it with the task 002 copy; merge into the fresh export, never into a stale one. Run no other ribbon import into dev at the same time (Set-CreatePrivilegeRibbon.ps1 header; uac-r2 gate).</constraint>
+    <constraint source="ADR-006">The spike command calls only existing Spaarke.Theme functions in $webresource:sprk_ThemeMenu.js; it adds no new script and no business logic.</constraint>
+    <constraint source="project">Spike files live under projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b/; nothing under infrastructure/ or src/ changes in this task. The repo is public: no tokens or user ids in committed files.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/guides/RIBBON-WORKBENCH-HOW-TO-ADD-BUTTON.md</file>
+      <file>infrastructure/dataverse/ribbon/README.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/evidence/review-B-theme-command.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="Dry run / -Apply / -Verify ribbon script" location="infrastructure/dataverse/ribbon/CreatePrivilegeRibbons/Set-CreatePrivilegeRibbon.ps1">Fresh export, refuse stale, import scoped, publish, verify with bounded retry (effective ribbon lags publish).</pattern>
+      <pattern name="Plugin structure (tag-mapped)" location=".claude/patterns/dataverse/plugin-structure.md">Reference only: no plugin (ADR-002).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Ask the owner to name the test table (suggest one without a per-entity sprk.ThemeMenu copy, for example sprk_budget). Record it.</step>
+    <step order="2">Write notes/spikes/spike-b/spikeb-customaction.xml: one CustomAction per location (HomepageGrid and Form template locations above), one command definition sprk.SpikeB.ThemeMenu.Command calling Spaarke.Theme.setTheme with "dark" from $webresource:sprk_ThemeMenu.js, EnableRule Spaarke.Theme.isEnabled, DisplayRule EntityRule for the test table, and a label "Theme (spike B)". Add no SubGrid location.</step>
+    <step order="3">Re-export ApplicationRibbon read-only (scripts/Export-ThemeRibbon.ps1 -SolutionName ApplicationRibbon -OutputDir notes/spikes/spike-b/pre-import). Diff it with infrastructure/dataverse/ribbon/ApplicationRibbon/; record any drift in the note.</step>
+    <step order="4">Merge the spike fragment into the fresh export's RibbonDiffXml (CustomActions, CommandDefinitions, RuleDefinitions); pack it to notes/spikes/spike-b/ApplicationRibbon_spikeb.zip. Dry run: show the owner the diff between the fresh export and the merged package. Confirm the diff contains only sprk.SpikeB.* elements.</step>
+    <step order="5">OWNER GO 1: ask for go to import the merged package into dev with scripts/Import-SolutionScoped.ps1 and publish. Import only after go.</step>
+    <step order="6">Verify with bounded retry (the effective ribbon lags the publish): RetrieveEntityRibbon for the test table (HomepageGrid and Form) lists sprk.SpikeB.ThemeMenu.Command; then run the ui-tests below on the view, the main form and a subgrid of that table, and on one other table's view and form.</step>
+    <step order="7">OWNER GO 2: ask for go to revert by importing the fresh pre-import export unchanged. Revert only after go (or record the owner's decision to keep it until task 041). Verify sprk.SpikeB.* is gone from RetrieveApplicationRibbon.</step>
+    <step order="8">Write notes/spikes/spike-b-template-ribbon.md: test table, the four render results, the drift found in step 3, the import and revert log with each go, and the verdict line "template locations usable for FR-18: yes|no" (yes only when it renders on the view and main form and is absent from the subgrid).</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="10">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before the import (step 5) and the revert (step 7), STOP and ask the owner for go in the session, naming the solution and the environment. Without an explicit go, do not perform the write; record "not performed".</trigger>
+    <trigger>If the step-4 diff contains anything other than sprk.SpikeB.* elements, or the step-3 re-export shows drift you cannot explain, STOP and show it to the owner before any import.</trigger>
+    <trigger>If another ribbon import into dev is running or scheduled (uac-r2 gate), STOP and wait for the owner rather than interleaving.</trigger>
+    <trigger>If sign-in or token access to dev fails, STOP and report it. Do not work around access.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md capability 4 (verdict: copy the Set-CreatePrivilegeRibbon.ps1 shape; reuse Export-ThemeRibbon.ps1 and Test-RibbonExportCurrent.ps1; no new tooling families). The only existing global action is sprk.Global.ThemeMenu.* at a location that does not render on entity pages (review-B line 120).</existing>
+    <extension>Yes: the spike reuses the parameterised Export-ThemeRibbon.ps1, Import-SolutionScoped.ps1 and the existing sprk_ThemeMenu.js functions; its only new artefact is one throwaway RibbonDiff fragment under notes/spikes/spike-b/.</extension>
+    <cost-of-doing-nothing>Task 040 would commit to one definition for every table without knowing whether the template locations render on views and main forms or leak onto subgrids, risking a Theme switch missing on every table, or a duplicate on subgrids, after a whole-ribbon import.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Spike command on the test table view and main form">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entitylist&amp;etn={test-table}</url>
+      <steps>
+        <step>Open the test table's home grid; look for "Theme (spike B)" on the command bar</step>
+        <step>Open one record's main form; look for the same command</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Results recorded for view and form</expected>
+    </test>
+    <test name="Absent on subgrids and other tables">
+      <steps>
+        <step>Open a form that shows a subgrid of the test table; open the subgrid command bar</step>
+        <step>Open another table's view and main form</step>
+      </steps>
+      <expected>Results recorded; the spike command should appear on neither</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="pwsh">Export-ThemeRibbon.ps1, Import-SolutionScoped.ps1, RetrieveEntityRibbon/RetrieveApplicationRibbon calls</tool>
+    <tool name="pac">Pack the merged solution</tool>
+    <tool name="browser">ui-test skill for the render checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b-template-ribbon.md</output>
+    <output type="config">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b/ (fragment, pre-import export, merged package)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note records whether the spike command renders on the test table's HomepageGrid view and on its main form.</criterion>
+    <criterion testable="true">Negative: the note records whether the command is absent from a subgrid of the test table and from another table's view and form.</criterion>
+    <criterion testable="true">The note records the step-3 drift result and shows the step-4 diff held only sprk.SpikeB.* elements.</criterion>
+    <criterion testable="true">The note lists the import and the revert with the owner's go for each, and the final state of dev (sprk.SpikeB.* present or removed per owner).</criterion>
+    <criterion testable="true">The note ends with "template locations usable for FR-18: yes" only when the view and main form render it and the subgrid does not; otherwise "no", with what failed.</criterion>
+    <criterion testable="true">Negative: no entity ribbon solution was imported and no file under infrastructure/ or src/ changed in this task.</criterion>
+    <criterion testable="true">Negative: the imported ApplicationRibbon still holds `sprk.Global.SidePaneManager.CustomAction` and `sprk.Global.SprkChat.OpenButton.CustomAction`, unchanged (task 002 export); the step-4 diff shows it.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-04, D3; plan Risk Register row 2 (per-entity fallback through the merge script if template locations fail). Tables with a per-entity sprk.ThemeMenu copy today: sprk_Communication, sprk_Document, sprk_Event, sprk_EventToDo, sprk_EventType_Ref, sprk_Invoice, sprk_Matter, sprk_Project, sprk_WorkAssignment, sprk_analysisoutput, sprk_analysisplaybook (src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml). Clicking the spike command calls the existing setTheme, which changes the tester's own stored theme and reloads; that is expected. Task 040 builds the real definition and script.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

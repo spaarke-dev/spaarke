@@ -209,12 +209,12 @@ export interface IContact {
   emailaddress1?: string;
 }
 
-/** Dataverse sprk_userpreference entity for storing user-specific settings. */
+/** Dataverse sprk_userpreferences entity for storing user-specific settings. */
 export interface IUserPreference {
-  sprk_userpreferenceid: string;
+  sprk_userpreferencesid: string;
   sprk_preferencetype: number;   // Choice field discriminator
   sprk_preferencevalue: string;  // JSON text
-  _sprk_user_value?: string;     // Lookup to systemuser
+  _sprk_userid_value?: string;   // Lookup to systemuser
   createdon: string;
   modifiedon: string;
 }

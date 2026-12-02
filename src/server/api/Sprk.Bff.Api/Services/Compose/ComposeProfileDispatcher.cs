@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Spaarke.Core.Auth;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Logging;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Compose;
 
@@ -108,7 +111,8 @@ internal sealed class ComposeProfileDispatcher
     /// installs a holder in its own flow only.</para>
     ///
     /// <para>Suppressing flow also drops the request's trace parent and audit log scope;
-    /// <see cref="RunAsync"/> re-establishes both explicitly.</para>
+    /// <see cref="RunAsync"/> re-establishes both explicitly, and opens the caller's AI metering
+    /// scope (#3240).</para>
     /// </summary>
     private static Task StartDetached(Func<Task> work)
     {
@@ -153,6 +157,16 @@ internal sealed class ComposeProfileDispatcher
 
         var auditScope = AuditEnrichmentMiddleware.BuildAuditScope(user, correlationId);
         using var auditLogScope = auditScope is null ? null : _logger.BeginScope(auditScope);
+
+        // #3240: the AI metering scope. OpenAiClient and the Prompt Shield telemetry read the tenant and
+        // user of every token count and shield evaluation from AiMeteringContext.Current. Nothing on the
+        // save / load / refresh-profile path opened one, and with flow suppressed none could reach here
+        // anyway, so every profile's AI usage was metered with no tenant. The profile is triggered by a
+        // save, so it is the Event entry path, like the document_uploaded profile. Identifiers only.
+        using var meteringScope = AiMeteringContext.Begin(
+            TenantResolution.ResolveTenantId(user),
+            user is null ? null : CallerIdentity.FromPrincipal(user).ObjectId,
+            AiMeteringContext.EntryPathEvent);
 
         try
         {

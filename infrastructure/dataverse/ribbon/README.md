@@ -8,6 +8,11 @@ This folder contains all Ribbon XML customizations for Spaarke entity forms and 
 ribbon/
 ├── README.md                          # This file
 ├── sprk_ThemeMenuRibbon.xml           # Application-level theme menu ribbon
+├── ApplicationRibbon/                 # dev ApplicationRibbon export, FR-02; source for the global Theme action
+│   └── Other/
+│       ├── Customizations.xml
+│       ├── RibbonCustomization.xml    # pac unpack puts the application RibbonDiffXml here
+│       └── Solution.xml
 ├── AnalysisRibbons/                   # sprk_analysis entity ribbons
 │   ├── Entities/sprk_analysis/
 │   │   ├── Entity.xml

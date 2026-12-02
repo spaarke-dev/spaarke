@@ -513,6 +513,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// #3261: the enabled systemuser of an Entra object id, or null — the same oid → systemuserid resolution the send uses
+    /// (an enabled user only, #1576). The CommunicationPostSend job's archive bell calls it when the send could not resolve its
+    /// sender (a shared-mailbox send whose lookup failed), so the person who sent the email is still told it was not filed.
+    /// </summary>
+    internal Task<Guid?> FindEnabledSystemUserAsync(Guid objectId, CancellationToken ct) =>
+        _communicationService.QuerySystemUserByAzureAdOidAsync(objectId.ToString("D"), ct);
+
+    /// <summary>
     /// Returns the id of an existing email-archive <c>sprk_document</c> for the communication, or null.
     /// Used for idempotent on-demand archival (task 044), and by the CommunicationPostSend job after a 409 archive_in_progress
     /// (ISS-010 part E run 3: the archive that held the lock may have finished).

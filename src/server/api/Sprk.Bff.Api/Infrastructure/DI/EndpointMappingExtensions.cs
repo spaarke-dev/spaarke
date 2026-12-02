@@ -241,6 +241,9 @@ public static class EndpointMappingExtensions
         app.MapDecisionCommitEndpoints();
         // Ontology platform R1 task 038: the worklist's Signal read route (core-record check and Do-lane scope as the caller).
         app.MapSignalReadEndpoints();
+        // spaarke-intake-pipeline-r1 task 025: the generic claim of a Decide-lane Work Item (the Signal as the caller, then the core table's
+        // claim handler). UNCONDITIONAL (bff-extensions.md §F.1): IDecisionCapability and the claim handlers are registered unconditionally.
+        app.MapSignalClaimEndpoints();
         // spaarkeai-mcp-bff-api-r1 task 020 (FR-01, ADR-010): POST /mcp/legal-operations, the stateless MCP endpoint (v1 maps this one area).
         // UNCONDITIONAL (bff-extensions.md §F.1): AddMcpModule registers the SDK services in both states; Mcp:Enabled false answers 503.
         app.MapMcpEndpoints();
@@ -260,8 +263,11 @@ public static class EndpointMappingExtensions
         app.MapChildRecordEndpoints();
         // Ontology task 071 (D-111): a person records how a budget inquiry turned out (write as the caller, record-level filter).
         app.MapInquiryEndpoints();
-        // spaarke-intake-pipeline-r1 task 017: the intake approval's claim (approve/reject are Decide-lane plan actions).
-        app.MapIntakeApprovalEndpoints();
+        // spaarke-intake-pipeline-r1 task 025: MapIntakeApprovalEndpoints() REMOVED; the intake claim is POST /api/v1/signals/{signalId}/claim
+        // (MapSignalClaimEndpoints above). Absence: tests/integration/regression/RouteAuthorization/IntakeClaimRouteRetirementTests.cs.
+        // spaarke-intake-pipeline-r1 task 024 (FR-16): the internal run status of a request (Read on the request, as the caller).
+        // Unconditional: IntakeRunStatusService is registered unconditionally (JobProcessingModule).
+        app.MapIntakeRunStatusEndpoints();
         app.MapScorecardCalculatorEndpoints();
 
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled") &&

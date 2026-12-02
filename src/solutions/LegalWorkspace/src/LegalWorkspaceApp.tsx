@@ -9,10 +9,6 @@ import {
   useTheme,
   useUiScale,
   scaleTheme,
-  syncThemeFromDataverse,
-  persistThemeToDataverse,
-  getUserThemePreference,
-  THEME_CHANGE_EVENT,
   cleanGuid,
 } from "@spaarke/ui-components";
 import type { SectionRegistration } from "@spaarke/ui-components";
@@ -103,7 +99,10 @@ export const LegalWorkspaceApp: React.FC<ILegalWorkspaceAppProps> = ({
   embedded = false,
   sections,
 }) => {
-  const { theme } = useTheme();
+  const cleanUserId = cleanGuid(userId);
+  // Cross-device theme sync (spec FR-11) — standalone only. When embedded, the
+  // host shell (SpaarkeAi) owns the sync; no sync config means no Dataverse call.
+  const { theme } = useTheme(embedded ? undefined : { webApi, userId: cleanUserId });
   const styles = useStyles();
 
   // P0.5 (FR-06 / design §6.9, spaarke-modal-system project): the app-shell
@@ -111,8 +110,8 @@ export const LegalWorkspaceApp: React.FC<ILegalWorkspaceAppProps> = ({
   // already owns the scaled theme + the `--sprk-ui-scale` CSS variable (set
   // on `document.documentElement`, which this embedded tree shares — same
   // document, no iframe); applying it again here would be a second,
-  // redundant mechanism. Mirrors the existing `if (embedded) return;` guard
-  // used by the theme-sync effects below. `useUiScale()` itself is still
+  // redundant mechanism. Mirrors the `embedded` guard on the theme sync
+  // above. `useUiScale()` itself is still
   // called unconditionally (Rules of Hooks) — only its VALUE is unused when
   // embedded.
   const { uiScale } = useUiScale();
@@ -126,34 +125,11 @@ export const LegalWorkspaceApp: React.FC<ILegalWorkspaceAppProps> = ({
     document.documentElement.style.setProperty('--sprk-ui-scale', String(uiScale));
   }, [embedded, uiScale]);
 
-  const cleanUserId = cleanGuid(userId);
-
   // Workspace header state — pushed up from WorkspaceGrid via onHeaderReady.
   // Only consumed when `embedded=false` (the internal `<PageHeader>` renders
   // the dropdown). In embedded mode the host shell owns the workspace switcher.
   const [headerState, setHeaderState] = React.useState<WorkspaceHeaderState | null>(null);
 
-  // Cross-device theme sync side effects — only when NOT embedded. The
-  // embedding shell (e.g. SpaarkeAi) owns its own theme lifecycle and would
-  // otherwise double-fire these effects.
-  React.useEffect(() => {
-    if (embedded) return;
-    if (webApi && cleanUserId) {
-      syncThemeFromDataverse(webApi, cleanUserId);
-    }
-  }, [embedded, webApi, cleanUserId]);
-
-  // Persist theme changes to Dataverse (triggered by ThemeToggle or ribbon menu).
-  // Skipped in embedded mode for the same reason as the sync effect above.
-  React.useEffect(() => {
-    if (embedded) return;
-    if (!webApi || !cleanUserId) return;
-    const handler = () => {
-      persistThemeToDataverse(webApi, cleanUserId, getUserThemePreference());
-    };
-    window.addEventListener(THEME_CHANGE_EVENT, handler);
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, handler);
-  }, [embedded, webApi, cleanUserId]);
   const buildDate = new Date().toLocaleDateString("en-US", {
     year: "numeric",
     month: "short",

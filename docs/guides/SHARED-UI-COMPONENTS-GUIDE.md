@@ -254,8 +254,7 @@ The external SPA (`src/client/external-spa/`) bundles React 18 via Vite. Barrel 
 
 | Utility | Purpose |
 |---------|---------|
-| `themeDetection` | Detect Dataverse theme (dark/light) |
-| `themeStorage` | Persist theme preference |
+| `themeStorage` | The only theme module: stored choice, change listeners, Dataverse sync |
 | `xrmContext` | Resolve Xrm global in various contexts |
 | `adapters/xrmDataServiceAdapter` | `createXrmDataService()` |
 | `adapters/xrmUploadServiceAdapter` | `createXrmUploadService()` |

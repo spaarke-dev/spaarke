@@ -417,6 +417,9 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
         /// <summary>When set, a request that sorts is refused with 400, as by an index whose documentId is not sortable.</summary>
         public bool RefuseSort { get; set; }
 
+        /// <summary>When set, a request it returns true for fails with 503 (after it is recorded in <see cref="Calls"/>).</summary>
+        public Func<AzureSearchOptions, bool>? FailWhen { get; set; }
+
         public List<AzureSearchOptions> Calls { get; } = [];
 
         public void Reset()
@@ -426,6 +429,24 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
             _scores.Clear();
             _call = 0;
             RefuseSort = false;
+            FailWhen = null;
+        }
+
+        /// <summary>One chunk row at the next position of the index (rows are returned in the order added).</summary>
+        public void AddRow(string documentId, Guid parentMatterId, int chunkIndex, double score = 1.0)
+        {
+            _scores[$"{documentId}_{chunkIndex}"] = score;
+            _rows.Add(new KnowledgeDocument
+            {
+                Id = $"{documentId}_{chunkIndex}",
+                DocumentId = documentId,
+                TenantId = Tenant,
+                FileName = $"{documentId}.pdf",
+                Content = "x",
+                ChunkIndex = chunkIndex,
+                ParentEntityType = "matter",
+                ParentEntityId = parentMatterId.ToString(),
+            });
         }
 
         public void AddDocument(string documentId, Guid parentMatterId, int chunks, double score = 1.0)
@@ -455,6 +476,10 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
                 .ReturnsAsync((string text, AzureSearchOptions options, CancellationToken _) =>
                 {
                     Calls.Add(Snapshot(options));
+                    if (FailWhen?.Invoke(options) == true)
+                    {
+                        throw new RequestFailedException(503, "The index is unavailable.");
+                    }
                     if (RefuseSort && options.OrderBy.Count > 0)
                     {
                         throw new RequestFailedException(400, "The field 'documentId' is not sortable.");
@@ -496,7 +521,12 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
                 Size = options.Size,
                 Skip = options.Skip,
                 QueryType = options.QueryType,
+                IncludeTotalCount = options.IncludeTotalCount,
             };
+            foreach (var field in options.Select)
+            {
+                copy.Select.Add(field);
+            }
             foreach (var order in options.OrderBy)
             {
                 copy.OrderBy.Add(order);

@@ -85,6 +85,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(CostEnvelopeIntake.EstimatedMonthlyUsdParameterKey),
                 RunInput.Intake("openaiPinFreshnessMinDays", required: false),
                 RunInput.Intake("openAiLocation", required: false),   // T247: H0's OpenAI probes (else westus3)
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: H0 also checks Content Understanding quota
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("currentBffVersion", required: false),
                 RunInput.Intake("currentSolutionVersion", required: false),
@@ -103,6 +104,9 @@ public static class HandlerRunInputs
                 RunInput.Intake("openAiLocation", required: false),
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("signalrEnabled", required: false),
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: customer.bicep deployEbilling
+                // eBilling: with provisionedOn, marks a run against an existing stamp (the ebillingEnabled-absent check).
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
             ],
             [HandlerIds.H2b] =
             [
@@ -156,6 +160,12 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.StorageBlobEndpoint)),   // T186 follow-up: SessionFileStore__BlobEndpoint
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId)),   // T266: Ontology__Writer__ManagedIdentityClientId
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
+                // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
+                // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
+                RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
+                RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
+                RunInput.Output(nameof(InterStepState.DataverseOrganizationId), required: false),
                 RunInput.Output(nameof(InterStepState.BffAppRegId)),
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),   // T245b: Dataverse__ServiceUrl / __EnvironmentUrl
                 RunInput.Output(nameof(InterStepState.SpeContainerId)),    // T227c: EmailProcessing__DefaultContainerId / Communication__ArchiveContainerId
@@ -170,6 +180,8 @@ public static class HandlerRunInputs
                 // T228: the environment the operator created — H5 adopts it, never creates one.
                 RunInput.Intake(IntakeParameterCatalog.DataverseEnvUrl),
                 RunInput.Intake(IntakeParameterCatalog.EnvironmentName, required: false),
+                // eBilling: the WhoAmI organization id is required when H2a deployed eBilling.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
             ],
             [HandlerIds.H6] =
             [
@@ -272,7 +284,11 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): every guest is placed in the customer's business unit (H10), never the root.
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
             ],
-            [HandlerIds.H12a] = [Tenant, RunInput.Output(nameof(InterStepState.DataverseEnvUrl))],
+            [HandlerIds.H12a] =
+            [
+                Tenant,
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+            ],
             [HandlerIds.H12b] =
             [
                 Tenant,

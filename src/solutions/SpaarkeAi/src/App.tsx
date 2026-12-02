@@ -43,10 +43,13 @@
 import * as React from "react";
 import { FluentProvider, makeStyles, tokens } from "@fluentui/react-components";
 import {
-  resolveCodePageTheme,
-  setupCodePageThemeListener,
+  useTheme,
+  getXrm,
+  getCurrentUserId,
+  cleanGuid,
   scaleTheme,
   useUiScale,
+  ThemeToggle,
 } from "@spaarke/ui-components";
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
@@ -76,11 +79,10 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorNeutralForeground1,
   },
-  // P0.5 (FR-06): the app-shell "Display size" affordance sits in a slim,
-  // right-aligned strip above the three-pane shell. SpaarkeAi has no
-  // pre-existing appearance/settings surface (ThemeToggle lives only in
-  // LegalWorkspace's standalone PageHeader) — this is the new, narrow,
-  // single-purpose home for it. Does not touch ThreePaneShell/pane headers.
+  // P0.5 (FR-06): a slim, right-aligned strip above the three-pane shell. It first
+  // held the "Display size" affordance (removed 2026-08-03); spaarke-mda-darkmode-theme-r3
+  // task 042 (FR-19) restores the strip for the Light/Dark ThemeToggle only, at full page.
+  // Does not touch ThreePaneShell/pane headers.
   scaleBar: {
     display: "flex",
     justifyContent: "flex-end",
@@ -209,6 +211,19 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // false ComposeWorkspace's BFF load will simply surface the standard
   // unauthorized error via its existing MessageBar (no special handling here).
   // -------------------------------------------------------------------------
+  // FR-19: full page = no launch context. Any launch prop means an embedded/launched run.
+  const isFullPage =
+    !props.composeMode &&
+    !props.entityLogicalName &&
+    !props.entityId &&
+    !props.matterId &&
+    !props.sessionId &&
+    !props.analysisMode &&
+    !props.analysisId &&
+    !props.worktype &&
+    !props.activeWorkType &&
+    !props.subDomain;
+
   const initialComposeDocument: ComposeDocumentRef | null =
     props.composeMode === "editor" && props.speDriveItemId
       ? {
@@ -232,11 +247,19 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
       {/* P0.5 (FR-06) "Display size" control — REMOVED from the embedded surface
           (owner UAT 2026-08-03): the manual toggle only scales Spaarke code-page
           content, not the surrounding OOB MDA chrome/views, which reads as broken
-          when SpaarkeAi runs inside the MDA. The auto ≥2560px breakpoint in
-          useUiScale() still applies (silent, load-bearing for 4K modal sizing).
-          Restore `<div className={styles.scaleBar}><DisplaySizeMenu /></div>`
-          (+ the DisplaySizeMenu import) when the three-pane page ships as a
-          standalone app, where whole-surface scaling is coherent. */}
+          when SpaarkeAi runs inside the MDA. DisplaySizeMenu stays removed. The auto
+          ≥2560px breakpoint in useUiScale() still applies (silent, load-bearing for
+          4K modal sizing).
+          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle sits
+          in the same strip slot, ONLY when the Console runs full page. A sitemap launch
+          or the Workspace ribbon (target 1) carries no launch context; every embedded
+          launch (the compose modal, a record or analysis launch, a session restore)
+          carries at least one of these props, so the toggle is hidden there. */}
+      {isFullPage && (
+        <div className={styles.scaleBar}>
+          <ThemeToggle />
+        </div>
+      )}
       <div className={styles.layoutShell}>
         <ThreePaneShell
           bffBaseUrl={bffBaseUrl}
@@ -266,23 +289,20 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
 /**
  * Root App component.
  *
- * Theme resolution follows the Code Page priority chain (theme-consistency.md):
- *   1. localStorage `spaarke-theme` (user's explicit preference)
- *   2. URL `flags` parameter (themeOption=dark|light)
- *   3. Navbar DOM background color detection
- *   4. Default: light
+ * Theme: `useTheme({ webApi, userId })` (spec FR-10, FR-11). The stored
+ * `spaarke-theme` choice is the only input to the first render; the Console
+ * owns the Dataverse theme sync (one read on load, newer wins, no echo write).
  *
  * MUST NOT use OS prefers-color-scheme (per theme-consistency.md constraints).
  */
 export const App: React.FC<AppProps> = (props) => {
-  // resolveCodePageTheme() is the initializer — runs once at mount
-  const [theme, setTheme] = React.useState(resolveCodePageTheme);
-
-  // Listen for theme changes (localStorage events, custom spaarke-theme-changed events)
-  React.useEffect(() => {
-    const cleanup = setupCodePageThemeListener(setTheme);
-    return cleanup;
-  }, []);
+  // Theme: stored choice on first render + listeners + Dataverse sync (FR-11).
+  // Sync config is read once at mount, so the Console makes one sync read on load.
+  const [themeSync] = React.useState(() => ({
+    webApi: getXrm("webApi")?.WebApi,
+    userId: cleanGuid(getCurrentUserId()),
+  }));
+  const { theme } = useTheme(themeSync);
 
   // P0.5 (FR-06 / design §6.9): the app-shell `uiScale` — auto ≥2560 breakpoint
   // + persisted "Display size" setting (useUiScale reuses the SAME

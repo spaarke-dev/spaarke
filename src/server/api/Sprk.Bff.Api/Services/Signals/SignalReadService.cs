@@ -138,6 +138,10 @@ public sealed record WorklistCoreRecord(string RecordType, Guid RecordId, string
 /// the Console can open Invoice Review on the right invoice (billing decisions are made there, never through the commit route).
 /// Null on every other item, and on a billing item whose invoice cannot be named (the caller cannot read the line, the line has no
 /// invoice, or the read of the lines faulted): never an <c>invoiceId</c> that is not known.</param>
+/// <param name="Claim">spaarke-intake-pipeline-r1 task 025: set only on an open Decide-lane item whose core record needs a claim before
+/// it is decided (today an intake request), as the caller sees it: unclaimed, mine, or other (with the claimer's display text only as the
+/// caller's own read returned it). The same fact as the decision plan's <c>prerequisites</c> (<see cref="IWorkItemClaimHandler"/>).
+/// Omitted on every other item, and when the claim read faulted (never a guessed state).</param>
 public sealed record WorklistItemRow(
     Guid SignalId,
     string Lane,
@@ -158,7 +162,8 @@ public sealed record WorklistItemRow(
     string? SubjectRecordType = null,
     Guid? SubjectRecordId = null,
     WorklistDecisionRecord? Decision = null,
-    WorklistInvoiceReview? InvoiceReview = null);
+    WorklistInvoiceReview? InvoiceReview = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorklistClaim? Claim = null);
 
 /// <summary>Task 174 (D-207): the invoice a billing Work Item is decided on. <paramref name="LineId"/> is the subject when it is an
 /// invoice line (its <paramref name="InvoiceId"/> is the line's parent invoice), and null when the subject is the invoice itself.</summary>
@@ -307,6 +312,8 @@ public sealed class SignalReadService
         [100000003] = "finishOrReschedule",
         [100000004] = "comingDue",
         [100000005] = "chaseResponse",
+        // spaarke-intake-pipeline-r1 task 019: intake approval and triage items (Decide lane).
+        [100000006] = "reviewIntake",
     }.ToFrozenDictionary();
 
     /// <summary>The work type whose past-due wording is "late" (a work assignment's response, v4 W-3); every other is "overdue".</summary>
@@ -334,6 +341,7 @@ public sealed class SignalReadService
     private readonly EarlierInvoiceReadability _earlierInvoices;
     private readonly ICallerSystemUserResolver _callerResolver;
     private readonly ISystemUserIdentityResolver _systemUsers;
+    private readonly IReadOnlyList<IWorkItemClaimHandler> _claimHandlers;
 
     public SignalReadService(
         IDataverseUserClient user,
@@ -345,8 +353,10 @@ public sealed class SignalReadService
         ICallerSystemUserResolver callerResolver,
         ISystemUserIdentityResolver systemUsers,
         TimeProvider clock,
-        ILogger<SignalReadService> logger)
+        ILogger<SignalReadService> logger,
+        IEnumerable<IWorkItemClaimHandler>? claimHandlers = null)
     {
+        _claimHandlers = claimHandlers?.ToList() ?? [];
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _earlierInvoices = earlierInvoices ?? throw new ArgumentNullException(nameof(earlierInvoices));
         _callerResolver = callerResolver ?? throw new ArgumentNullException(nameof(callerResolver));
@@ -628,6 +638,14 @@ public sealed class SignalReadService
             // (12) Task 174 (D-207): the invoice each billing item is decided on, one batched read for the lines' parent invoices.
             // Never fails the response: a fault leaves the lines without the member.
             visible = ApplyInvoiceReview(visible, catalog, lineInvoices);
+
+            // (13) spaarke-intake-pipeline-r1 task 025: the claim state of each Decide-lane item whose core table has a claim handler,
+            // from the handler's one fact (the same answer the decision plan's prerequisite gives). Open lanes only. Never fails the
+            // response: a fault leaves those items without the member.
+            if (set == WorklistSet.Lanes && _claimHandlers.Count > 0)
+            {
+                visible = await ApplyClaimsAsync(visible, catalog, gate, ct).ConfigureAwait(false);
+            }
 
             // (10b) Task 226 (D-231): the Decided set's records with no Signal (email-gate records; task 235, D-234: Record Procedure,
             // billing and assign-firm records), each kept only when the caller's own read returns its core record (or, for a gate record
@@ -2676,6 +2694,80 @@ public sealed class SignalReadService
         return result;
     }
 
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 025: the claim state of each open Decide-lane item whose core table has an
+    /// <see cref="IWorkItemClaimHandler"/>, from the handler's <see cref="IWorkItemClaimHandler.DescribeAsync"/> (THE one fact the decision
+    /// plan's prerequisite also comes from), one call per handler for all of its items, AS THE CALLER, through <paramref name="gate"/>.
+    /// A handler that answers null (a fault) or throws leaves its items without the member, logged once with the table and the count;
+    /// it never fails the worklist. An item the handler does not describe (no claim needed) is left without it too.
+    /// </summary>
+    private async Task<List<VisibleRow>> ApplyClaimsAsync(
+        List<VisibleRow> rows, IReadOnlyDictionary<Guid, CatalogRow> catalog, DataverseConcurrencyGate gate, CancellationToken ct)
+    {
+        var groups = rows
+            .Where(r => r.Row.CoreId is not null && r.Row.CoreTypeId is { } typeId && catalog.ContainsKey(typeId))
+            .Select(r => (Row: r, Handler: WorkItemClaims.HandlerFor(_claimHandlers, r.Row.Lane, catalog[r.Row.CoreTypeId!.Value].LogicalName)))
+            .Where(x => x.Handler is not null)
+            .GroupBy(x => x.Handler!)
+            .Select(g => (Handler: g.Key, Ids: (IReadOnlyCollection<Guid>)g.Select(x => x.Row.Row.CoreId!.Value).Distinct().ToArray()))
+            .ToList();
+        if (groups.Count == 0)
+        {
+            return rows;
+        }
+
+        var reads = groups
+            .Select(g => (g.Handler, g.Ids, Read: gate.RunAsync(c => g.Handler.DescribeAsync(_user, g.Ids, c), ct)))
+            .ToList();
+        await SettledAsync(reads.Select(r => (Task)r.Read)).ConfigureAwait(false);
+
+        var claims = new Dictionary<(string Table, Guid CoreId), WorklistClaim>();
+        foreach (var (handler, ids, read) in reads)
+        {
+            IReadOnlyDictionary<Guid, WorklistClaim>? described = null;
+            if (read.IsCompletedSuccessfully)
+            {
+                described = read.Result;
+            }
+            else if (read.IsCanceled && ct.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
+            if (described is null)
+            {
+                _logger.LogWarning("Signal read: the claim state of {Count} {Table} item(s) could not be read; claim is omitted on them (fail closed).",
+                    ids.Count, handler.CoreTable);
+                continue;
+            }
+
+            foreach (var (coreId, claim) in described)
+            {
+                claims[(handler.CoreTable, coreId)] = claim;
+            }
+        }
+
+        if (claims.Count == 0)
+        {
+            return rows;
+        }
+
+        var result = new List<VisibleRow>(rows.Count);
+        foreach (var row in rows)
+        {
+            WorklistClaim? claim = null;
+            if (row.Row.CoreId is { } coreId && row.Row.CoreTypeId is { } typeId && catalog.TryGetValue(typeId, out var type)
+                && WorkItemClaims.HandlerFor(_claimHandlers, row.Row.Lane, type.LogicalName) is { } handler)
+            {
+                claims.TryGetValue((handler.CoreTable, coreId), out claim);
+            }
+
+            result.Add(claim is null ? row : row with { Claim = claim });
+        }
+
+        return result;
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // shaping and D-42 order
     // ---------------------------------------------------------------------------------------------------------------
@@ -2686,7 +2778,7 @@ public sealed class SignalReadService
     /// whose record comes from the Signal's own lookup (step 10).</param>
     private sealed record VisibleRow(
         SignalRow Row, bool HighPriority, Guid? AssigneeContact, string? SubjectTable, WorklistInvoiceReview? InvoiceReview = null,
-        WorklistDecisionRecord? Decision = null);
+        WorklistDecisionRecord? Decision = null, WorklistClaim? Claim = null);
 
     /// <summary>One group as it is built: its items and (Decided set only, task 226) its records with no Signal.</summary>
     private sealed class GroupBuilder(WorklistCoreRecord? core, List<WorklistItemRow> items)
@@ -2852,7 +2944,8 @@ public sealed class SignalReadService
             subjectTable,
             subjectTable is null ? null : row.SubjectId,
             visible.Decision ?? decisions.GetValueOrDefault(row.SignalId),
-            visible.InvoiceReview);
+            visible.InvoiceReview,
+            visible.Claim);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

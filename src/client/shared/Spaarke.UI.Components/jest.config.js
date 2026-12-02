@@ -5,7 +5,6 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts', '**/__tests__/**/*.test.tsx'],
   collectCoverageFrom: [
     'src/hooks/useForceSimulation.ts',
-    'src/utils/themeDetection.ts',
     'src/components/DatasetGrid/GridView.tsx',
     'src/components/SprkChat/SprkChat.tsx',
     'src/components/SprkChat/SprkChatMessage.tsx',

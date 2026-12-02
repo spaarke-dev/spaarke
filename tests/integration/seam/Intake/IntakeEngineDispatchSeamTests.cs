@@ -1032,6 +1032,218 @@ public sealed class IntakeEngineDispatchSeamTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
+    // A second step on one operation (task 015b-3a): redline.repair runs the redline operation again
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    private const string Repair = "redline.repair";
+
+    [Fact]
+    public async Task RepairStep_IsDispatchedUnderTheNextAttempt_WithADistinctKeyPathAndTimeout()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:redline:1", $"IntakeEngine:{runId:D}:redline:2");
+        var run = bed.Run.Run(runId);
+        run.State.DispatchAttempts.Should().Equal(new Dictionary<string, int> { [Segment] = 1, [Redline] = 1, [Repair] = 2 });
+        run.EngineExecutionId.Should().Be($"IntakeEngine:{runId:D}:redline:2");
+        run.State.Awaiting.Should().BeEquivalentTo(new { Step = Repair, Dispatched = true });
+        foreach (var attempt in new[] { 1, 2 })
+        {
+            bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/redline/{attempt}/plan.json").Should().NotBeNull($"redline attempt {attempt} stages its own plan");
+            bed.Blobs.Get(EngineBed.Container, new IntakeEngineDispatchId(runId, Redline, attempt).DispatchMarker).Should().NotBeNull();
+        }
+
+        bed.Timeouts.Last().Job.IdempotencyKey.Should().Be($"IntakeEngineTimeout:{runId:D}:redline:2", "the repair has its own hard timeout");
+    }
+
+    [Fact]
+    public async Task RepairCompletion_IsRecordedUnderTheRepairStep_AndTheRedlineResultIsKept()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+        var continuations = bed.Continuations.Count;
+
+        var outcome = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, check: "passed"), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var run = bed.Run.Run(runId);
+        run.State.Steps.Keys.Should().BeEquivalentTo(Segment, Redline, Repair);
+        run.State.Steps[Repair].Should().BeEquivalentTo(new IntakeHarnessResultReference
+        {
+            Kind = IntakeEngineResultKinds.RedlinePassed,
+            Reference = $"{runId:D}/out/redline/2/",
+        });
+        run.State.Steps[Redline].Reference.Should().Be($"{runId:D}/out/redline/1/", "the first redline's result is not overwritten");
+        run.State.Awaiting.Should().BeNull();
+        run.State.Markers.Should().ContainKey("engine-continued:redline:2");
+        bed.Continuations.Count.Should().Be(continuations + 1, "the repair's completion continues the run once");
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Harness.PersistCalls.Should().Be(1, "both redline steps are stored: the run goes on to persist");
+    }
+
+    [Fact]
+    public async Task RepairStep_AStaleRedlineAttemptOneCompletionOrTimeout_IsANoOp_BeforeAndAfterTheRepairDispatch()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAsync();
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1), CancellationToken.None);
+        await bed.Advance(runId);
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 1, check: "passed"), CancellationToken.None);
+        var redlineOneTimeout = bed.Timeouts.Last().Job;
+        redlineOneTimeout.IdempotencyKey.Should().Be($"IntakeEngineTimeout:{runId:D}:redline:1");
+
+        // Before the repair dispatch: the redline is stored, the repair has not started.
+        await AssertStaleRedlineOneChangesNothing(bed, runId, redlineOneTimeout);
+
+        // After it: the run awaits the dispatched repair under attempt 2.
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Run.Run(runId).State.Awaiting.Should().BeEquivalentTo(new { Step = Repair, Dispatched = true });
+        await AssertStaleRedlineOneChangesNothing(bed, runId, redlineOneTimeout);
+        bed.Run.Run(runId).State.Steps.Should().NotContainKey(Repair);
+
+        // Even when the execution column still names redline/1 (the repair's send not recorded yet, as after a faulted record), the
+        // repair step is attempt 2: a redline/1 completion or timeout is not its own.
+        await bed.Run.Dataverse.Object.UpdateAsync(
+            IntakeRunStore.RunEntity, runId, new Dictionary<string, object> { [IntakeRunStore.RunEngineExecution] = $"IntakeEngine:{runId:D}:redline:1" }, CancellationToken.None);
+        await AssertStaleRedlineOneChangesNothing(bed, runId, redlineOneTimeout);
+        (await bed.Run.Store.StopAwaitedStepAsync(
+            runId, Repair, $"IntakeEngine:{runId:D}:redline:1", acceptUnrecordedExecution: true,
+            new IntakeExternalStop(IntakeExternalStopKind.Hold, IntakeRunStage.Build, "x", "x"), CancellationToken.None))
+            .Should().Be(IntakeExternalWriteResult.NotApplicable, "the repair step does not run dispatch redline/1");
+        (await bed.Run.Store.RecordExternalStepResultAsync(
+            runId, Repair, new IntakeHarnessResultReference { Kind = IntakeEngineResultKinds.RedlinePassed, Reference = $"{runId:D}/out/redline/1/" },
+            CancellationToken.None, expectedExecutionId: $"IntakeEngine:{runId:D}:redline:1"))
+            .Should().BeFalse("a result of redline/1 is never recorded under the repair step");
+        bed.Run.Run(runId).State.Steps.Should().NotContainKey(Repair);
+    }
+
+    private static async Task AssertStaleRedlineOneChangesNothing(EngineBed bed, Guid runId, JobContract redlineOneTimeout)
+    {
+        var writes = bed.Run.Dataverse.Writes.Count;
+        var continuations = bed.Continuations.Count;
+        var stepsBefore = bed.Run.Run(runId).State.Steps.Keys.ToList();
+
+        var completion = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 1, check: "passed"), CancellationToken.None);
+        var timeout = await bed.Timeout.ProcessAsync(redlineOneTimeout, CancellationToken.None);
+
+        completion.Status.Should().Be(JobStatus.Completed, "a stale completion is settled, not retried");
+        timeout.Status.Should().Be(JobStatus.Completed);
+        bed.Run.Dataverse.Writes.Count.Should().Be(writes, "a stale redline/1 completion or timeout writes nothing");
+        bed.Continuations.Count.Should().Be(continuations);
+        var run = bed.Run.Run(runId);
+        run.State.Steps.Keys.Should().Equal(stepsBefore);
+        run.State.Held.Should().BeNull();
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress);
+    }
+
+    [Fact]
+    public async Task RepairTimeout_RecordsASkip_AndContinuesTheRun_NeverHolds_AndAFirstPassTimeoutStillHolds()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+        var repairTimeout = bed.Timeouts.Last().Job;
+        repairTimeout.IdempotencyKey.Should().Be($"IntakeEngineTimeout:{runId:D}:redline:2");
+        var continuations = bed.Continuations.Count;
+
+        var outcome = await bed.Timeout.ProcessAsync(repairTimeout, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var run = bed.Run.Run(runId);
+        run.State.Held.Should().BeNull("a repair's timeout never holds the run (the first pass stands)");
+        run.State.Awaiting.Should().BeNull();
+        run.State.Steps.Keys.Should().BeEquivalentTo(Segment, Redline, Repair);
+        run.State.Steps[Repair].Should().BeEquivalentTo(new IntakeHarnessResultReference { Kind = IntakeEngineResultKinds.RepairSkipped, Reference = "repair_skipped:timeout" });
+        bed.Continuations.Count.Should().Be(continuations + 1, "the run continues");
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress);
+
+        // A redelivered timeout, and the repair's own completion arriving late, change nothing.
+        var writes = bed.Run.Dataverse.Writes.Count;
+        await bed.Timeout.ProcessAsync(repairTimeout, CancellationToken.None);
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, check: "passed"), CancellationToken.None);
+        bed.Run.Dataverse.Writes.Count.Should().Be(writes);
+        bed.Continuations.Count.Should().Be(continuations + 1);
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Harness.PersistCalls.Should().Be(1, "the run goes on to persist");
+    }
+
+    [Fact]
+    public async Task RepairTimeout_ADeliveryThatDiedAfterTheSkipWasRecorded_SendsTheContinuationOnRedelivery()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+        var repairTimeout = bed.Timeouts.Last().Job;
+        var continuations = bed.Continuations.Count;
+        bed.ContinuationFault = new IOException("the queue is down");
+        await FluentActions.Awaiting(() => bed.Timeout.ProcessAsync(repairTimeout, CancellationToken.None)).Should().ThrowAsync<IOException>();
+        bed.Run.Run(runId).State.Steps[Repair].Kind.Should().Be(IntakeEngineResultKinds.RepairSkipped, "the skip was recorded before the send");
+        bed.ContinuationFault = null;
+
+        (await bed.Timeout.ProcessAsync(repairTimeout, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Continuations.Count.Should().Be(continuations + 1, "the redelivery finishes the continuation the first delivery did not send");
+        bed.Continuations.Last().IdempotencyKey.Should().Be($"intake-run-{runId:N}");
+        bed.Run.Run(runId).State.Held.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("completed", "failed", "repair_skipped:check_failed")]
+    [InlineData("completed", null, "repair_skipped:contract_error")]
+    [InlineData("plan_does_not_fit", null, "repair_skipped:plan_does_not_fit")]
+    [InlineData("contract_error", null, "repair_skipped:contract_error")]
+    [InlineData("input_invalid", null, "repair_skipped:input_invalid")]
+    public async Task RepairCompletion_ThatIsNotAPassedCheck_IsRecordedAsASkip_AndContinuesTheRun_NeverHoldsOrFails(string outcome, string? check, string token)
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+        var continuations = bed.Continuations.Count;
+
+        var result = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, outcome: outcome, check: check), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        var run = bed.Run.Run(runId);
+        run.State.Held.Should().BeNull();
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress, "neither held nor failed");
+        run.State.Steps[Repair].Should().BeEquivalentTo(new IntakeHarnessResultReference { Kind = IntakeEngineResultKinds.RepairSkipped, Reference = token });
+        run.State.Steps[Redline].Reference.Should().Be($"{runId:D}/out/redline/1/", "the first pass is kept");
+        bed.Continuations.Count.Should().Be(continuations + 1);
+        (await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 2, outcome: outcome, check: check), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        bed.Continuations.Count.Should().Be(continuations + 1, "a duplicate completion sends nothing more");
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Harness.PersistCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheFirstPassRedline_AFailedCheck_StillHoldsTheRun()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAsync();
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Segment, 1), CancellationToken.None);
+        await bed.Advance(runId);
+
+        await bed.Completion.ProcessAsync(bed.CompletionJob(runId, Redline, 1, check: "failed"), CancellationToken.None);
+
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(IntakeEngineCodes.CheckFailed, "only a repair step falls back; the first pass has nothing to fall back to");
+    }
+
+    [Fact]
+    public async Task RepairTimeout_WhenTheSendWasNeverRecorded_IsSkippedToo()
+    {
+        var bed = new EngineBed(withRepairStep: true);
+        var runId = await bed.StartAtRepairAsync();
+        await bed.Run.Dataverse.Object.UpdateAsync(
+            IntakeRunStore.RunEntity, runId, new Dictionary<string, object> { [IntakeRunStore.RunEngineExecution] = null! }, CancellationToken.None);
+
+        await bed.Timeout.ProcessAsync(bed.Timeouts.Last().Job, CancellationToken.None);
+
+        var run = bed.Run.Run(runId);
+        run.State.Held.Should().BeNull();
+        run.State.Steps[Repair].Reference.Should().Be("repair_skipped:timeout");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
     // Correlation and content hygiene
     // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -1236,7 +1448,7 @@ internal sealed class EngineBed
     public Action? OnRequest { get; set; }
     public int SourceOpens;
 
-    public EngineBed(bool engineConfigured = true)
+    public EngineBed(bool engineConfigured = true, bool withRepairStep = false)
     {
         var jobs = new Mock<JobSubmissionService>(
             MockBehavior.Loose,
@@ -1274,8 +1486,8 @@ internal sealed class EngineBed
             : new UnconfiguredStaging();
         Dispatcher = new IntakeEngineDispatcher(Staging, jobs.Object, Run.Options, Run.Time, Run.Logs.CreateLogger<IntakeEngineDispatcher>());
         Completion = new IntakeEngineCompletionJobHandler(Run.Store, jobs.Object, Run.Logs.CreateLogger<IntakeEngineCompletionJobHandler>());
-        Timeout = new IntakeEngineTimeoutJobHandler(Run.Store, Run.Logs.CreateLogger<IntakeEngineTimeoutJobHandler>());
-        _harness = new NdaLikeHarness(this);
+        Timeout = new IntakeEngineTimeoutJobHandler(Run.Store, jobs.Object, Run.Logs.CreateLogger<IntakeEngineTimeoutJobHandler>());
+        _harness = new NdaLikeHarness(this, withRepairStep);
     }
 
     /// <summary>The Job Contract as <c>JobSubmissionService</c> puts it on the wire.</summary>
@@ -1312,6 +1524,20 @@ internal sealed class EngineBed
         var run = Run.Run(runId);
         run.State.Awaiting.Should().BeEquivalentTo(new { Step = "redline", Dispatched = false }, "marked awaiting before the send, never recorded as sent");
         run.EngineExecutionId.Should().Be($"IntakeEngine:{runId:D}:segment:1", "the previous dispatch is still the recorded one");
+        return runId;
+    }
+
+    /// <summary>
+    /// A run that went segment/1, redline/1 (passed) and now awaits the repair step <c>redline.repair</c> as a dispatched step
+    /// (task 015b-3a): the bed must have been built with <c>withRepairStep: true</c>.
+    /// </summary>
+    public async Task<Guid> StartAtRepairAsync()
+    {
+        var runId = await StartAsync();
+        await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, 1), CancellationToken.None);
+        (await Advance(runId)).Status.Should().Be(JobStatus.Completed); // redline/1 is sent
+        await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Redline, 1, check: "passed"), CancellationToken.None);
+        (await Advance(runId)).Status.Should().Be(JobStatus.Completed); // redline.repair is sent
         return runId;
     }
 
@@ -1397,7 +1623,7 @@ internal sealed class EngineBed
 }
 
 /// <summary>A harness whose two external steps call the real dispatcher, as the NDA harness (task 015) will.</summary>
-internal sealed class NdaLikeHarness(EngineBed bed) : IIntakeHarness
+internal sealed class NdaLikeHarness(EngineBed bed, bool withRepairStep = false) : IIntakeHarness
 {
     public int PersistCalls;
 
@@ -1405,11 +1631,19 @@ internal sealed class NdaLikeHarness(EngineBed bed) : IIntakeHarness
 
     public bool CanHandle(IntakeHarnessRoute route) => true;
 
-    public IReadOnlyList<IntakeHarnessStep> Steps { get; } =
-    [
-        new("segment", IntakeHarnessStage.Analyse, External: true),
-        new("redline", IntakeHarnessStage.Build, External: true),
-    ];
+    /// <summary>segment, redline and, with <c>withRepairStep</c>, <c>redline.repair</c>: a second step that runs the redline operation (task 015b).</summary>
+    public IReadOnlyList<IntakeHarnessStep> Steps { get; } = withRepairStep
+        ?
+        [
+            new("segment", IntakeHarnessStage.Analyse, External: true),
+            new("redline", IntakeHarnessStage.Build, External: true),
+            new("redline.repair", IntakeHarnessStage.Build, External: true),
+        ]
+        :
+        [
+            new("segment", IntakeHarnessStage.Analyse, External: true),
+            new("redline", IntakeHarnessStage.Build, External: true),
+        ];
 
     public Task<IntakeHarnessStepOutcome> RunStepAsync(
         IntakeHarnessStep step,
@@ -1417,7 +1651,8 @@ internal sealed class NdaLikeHarness(EngineBed bed) : IIntakeHarness
         IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps,
         CancellationToken cancellationToken) =>
         bed.Dispatcher.DispatchAsync(
-            bed.Request(request.RunId, step.Name, request.DispatchAttempt) with { CorrelationId = request.CorrelationId }, cancellationToken);
+            // The harness names the operation its step runs: "redline.repair" runs "redline".
+            bed.Request(request.RunId, step.Name.Split('.')[0], request.DispatchAttempt) with { CorrelationId = request.CorrelationId }, cancellationToken);
 
     public Task<IntakeHarnessPersistResult> PersistAsync(
         IntakeHarnessRequest request,

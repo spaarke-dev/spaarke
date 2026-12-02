@@ -22,7 +22,7 @@ import * as React from 'react';
 import { ConfirmModal } from '../SprkModal/presets/ConfirmModal';
 import type { SprkModalNav } from '../SprkModal/SprkModal.types';
 import { DecisionItemWizard, hasRecordedDecision } from './DecisionItemWizard';
-import type { DecisionItemView } from './DecisionItemWizard';
+import type { DecisionItemView, DecisionItemWizardProps } from './DecisionItemWizard';
 import { buildReview, draftFromReview, emptyDraft, hasUnrecordedChoices, newReviewId } from './decisionDraft';
 import type { ItemDraft } from './decisionDraft';
 import type { DecisionLookup, DecisionOpenLookupForItem } from './decisionItemContext';
@@ -75,6 +75,9 @@ export interface DecisionWizardProps {
   onClose: () => void;
   /** Raised after an item was recorded, so the host can refresh its worklist. */
   onRecorded?: (event: { signalId: string; alsoResolved: readonly string[]; result: DecisionCommitResult }) => void;
+  /** Raised after a claim made in the wizard was answered (claimed or refused): the item's claim may have changed, so the host refreshes
+   *  its worklist (task 025). */
+  onClaimChanged?: (event: { signalId: string }) => void;
   /** The `--sprk-ui-scale` factor the host passes to `scaleTheme`. */
   uiScale?: number;
   /** "Now" for ages and due states; tests inject a fixed date. */
@@ -100,6 +103,17 @@ export interface DecisionWizardProps {
    * or false: Escape never closes it (the shell's explicit dismissal), as before.
    */
   closeOnEscape?: boolean;
+  /**
+   * Optional seam: with `embedded`, do not draw the wizard's own title bar and Close, for a host whose frame already carries the title
+   * (ADR-050). Absent or false: the title bar, as before (the Console, the Copilot widget). A host that hides it supplies its own way
+   * out through `contentHeader`, which closes through the same discard check.
+   */
+  hideTitle?: boolean;
+  /**
+   * Optional seam: content drawn above the wizard, given the title the title bar would show and `requestClose` (the discard check,
+   * then `onClose`). For a host that hid the title bar and needs a way back. Absent: nothing, as before.
+   */
+  contentHeader?: DecisionItemWizardProps['contentHeader'];
 }
 
 type Loaded =
@@ -143,6 +157,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   openRecord,
   onClose,
   onRecorded,
+  onClaimChanged,
   uiScale,
   today: todayProp,
   collectBecause,
@@ -151,6 +166,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
+  hideTitle,
+  contentHeader,
 }) => {
   const today = React.useMemo(() => todayProp ?? new Date(), [todayProp]);
 
@@ -167,8 +184,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   const currentId = itemIds[index] ?? startItemId;
 
   // Everything an async path needs, read at call time.
-  const live = React.useRef({ service, loadItem, loaded, drafts, failures, recorded, onRecorded });
-  live.current = { service, loadItem, loaded, drafts, failures, recorded, onRecorded };
+  const live = React.useRef({ service, loadItem, loaded, drafts, failures, recorded, onRecorded, onClaimChanged });
+  live.current = { service, loadItem, loaded, drafts, failures, recorded, onRecorded, onClaimChanged };
   const recordingRef = React.useRef<string | null>(null);
   // Per item: the review a failed attempt posted. Once a failure keeps the review id it is PINNED: the id never changes again,
   // the review cannot be edited, and `pinning` is the Failed outcome whose `resumable` decides `retry`. `posted` is the review
@@ -399,6 +416,53 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
     [updateDraft]
   );
 
+  // ---- The claim prerequisite (task 025) -----------------------------------------------------------------
+  // The plan says whether the caller holds the claim (`prerequisites`, kind `claim`); the wizard never decides that itself. Per item:
+  // whether the call is in flight and the last refusal. Single-flight per item: a second click while it is out sends nothing. After a
+  // claim, successful or refused, the plan is READ AGAIN from the server (in place: the dialog does not go back to Loading and keeps its
+  // step) so the prerequisite is re-read, never assumed.
+  const [claimStates, setClaimStates] = React.useState<
+    Partial<Record<string, { running: boolean; failure: string | null }>>
+  >({});
+  const claiming = React.useRef(new Set<string>());
+  const runClaim = React.useCallback(async (id: string) => {
+    const svc = live.current.service;
+    if (!svc.claim || claiming.current.has(id)) return;
+    claiming.current.add(id);
+    setClaimStates(prev => ({ ...prev, [id]: { running: true, failure: null } }));
+    let failure: string | null = null;
+    try {
+      const answer = await svc.claim(id);
+      // Claimed or refused, the host's lists may now be stale (a refusal usually means someone else holds it): tell the host.
+      live.current.onClaimChanged?.({ signalId: id });
+      // After ANY answer the plan is read again: a refusal usually means what the dialog showed was stale (someone else holds it now,
+      // or the caller's access changed), so the prerequisite is re-read rather than left offering a Claim that just failed.
+      let refreshed = true;
+      try {
+        const plan = await svc.getPlan(id);
+        if (mounted.current) {
+          setLoaded(prev => {
+            const l = prev[id];
+            return l?.status === 'ready'
+              ? { ...prev, [id]: { ...l, plan: { ...l.plan, prerequisites: plan.prerequisites } } }
+              : prev;
+          });
+        }
+      } catch {
+        refreshed = false;
+      }
+      if (!answer.ok) failure = answer.message;
+      else if (!refreshed)
+        failure = 'This item was claimed, but it could not be refreshed. Close it and open it again.';
+    } catch {
+      // The service never throws; a double that does is a plain failure (its text is not shown: it may name a record).
+      failure = 'The item could not be claimed right now. Try again.';
+    }
+    claiming.current.delete(id);
+    if (!mounted.current) return;
+    setClaimStates(prev => ({ ...prev, [id]: { running: false, failure } }));
+  }, []);
+
   // ---- What is closed, what is open --------------------------------------------------------------------
   const isClosed = React.useCallback(
     (id: string): boolean => {
@@ -487,6 +551,25 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
   let view: DecisionItemView;
   if (state?.status === 'ready' && (draft || state.item.resolution)) {
     const resolution = done?.resolution ?? state.item.resolution ?? null;
+    // The claim prerequisite applies to an OPEN item only. A review already pinned by a failed attempt is past it (it was claimed then).
+    // Only the `claim` kind is read: any other kind is ignored as if it were absent (the set is closed, and the server may add kinds).
+    const prerequisite = state.plan.prerequisites?.find(p => p.kind === 'claim');
+    const stepState = claimStates[currentId];
+    const claimState =
+      prerequisite && !resolution
+        ? {
+            satisfied: prerequisite.satisfied === true || pinned[currentId] != null,
+            claimedByName: prerequisite.claimedByName?.trim() || null,
+            // A name implies a holder too (a server that names but does not flag is still read as "held by someone else").
+            claimedByOther: prerequisite.claimedByOther === true || !!prerequisite.claimedByName?.trim(),
+            // The host can claim AND the server found this caller able to (a reader outside the owning team is never offered Claim).
+            canClaim: typeof service.claim === 'function' && prerequisite.canClaim === true,
+            callerCanClaim: prerequisite.canClaim === true,
+            running: stepState?.running ?? false,
+            failure: stepState?.failure ?? null,
+            run: () => void runClaim(currentId),
+          }
+        : null;
     view = {
       status: 'ready',
       ready: {
@@ -511,6 +594,7 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
         onNextOpenItem: nextOpenIndex >= 0 ? () => setIndex(nextOpenIndex) : undefined,
         collectBecause,
         evidenceLinks,
+        claim: claimState,
       },
     };
   } else if (state?.status === 'error') {
@@ -530,6 +614,8 @@ export const DecisionWizard: React.FC<DecisionWizardProps> = ({
       embedded={embedded}
       defaultMaximized={defaultMaximized}
       confirmGuardMs={confirmGuardMs}
+      hideTitle={hideTitle}
+      contentHeader={contentHeader}
     />
   );
 

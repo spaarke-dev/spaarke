@@ -19,6 +19,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -207,7 +208,69 @@ public sealed class Issue3405_FindSimilarUploadTests
         (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)!.UploadId.Should().BeNull();
     }
 
+    [Fact]
+    public async Task Related_WhenTheUploadLookupFaults_LogsAWarningWithTheExceptionTypeOnly()
+    {
+        StoredCheckAllowsOnlyTheReadableDocument();
+        var service = new Mock<IVisualizationService>();
+        service
+            .Setup(s => s.IsUploadHeldForAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("cache unavailable at redis-host-7"));
+        var logger = new WarningLog();
+
+        await RunFilterAsync(service.Object, CallerContext(Uploader), ReadableDocument, logger);
+
+        var warning = logger.Warnings.Should().ContainSingle(w => w.Contains("Upload lookup failed"), "a cache fault that changes how an id is checked is not silent").Subject;
+        warning.Should().Contain(nameof(TimeoutException));
+        warning.Should().NotContain("redis-host-7", "the exception message (which can name infrastructure) is not logged");
+    }
+
+    // ── no upload lookup without a tenant or a service ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Related_ForACallerWithNoTenant_LooksUpNoUpload_AndTakesTheStoredDocumentCheck()
+    {
+        StoredCheckAllowsOnlyTheReadableDocument();
+        var service = new Mock<IVisualizationService>(MockBehavior.Strict);
+        var httpContext = CallerContext(Uploader, tenant: null);
+
+        var gate = await RunFilterAsync(service.Object, httpContext, ReadableDocument);
+
+        service.Verify(
+            s => s.IsUploadHeldForAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never(),
+            "an upload is held under the caller's tenant; without one there is nothing to look up");
+        gate.NextCalled.Should().BeTrue("a stored document the caller may read is served");
+        (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)!.UploadId
+            .Should().BeNull("the id was not recognised as an upload");
+        _access.Verify(
+            a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.Is<IReadOnlyList<Guid>>(ids => ids.Single() == ReadableDocument),
+                It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()),
+            Times.Once(),
+            "the id took the stored-document check");
+    }
+
+    [Fact]
+    public async Task Related_WithNoVisualizationService_TakesTheStoredDocumentCheck_AndRefusesAnUnreadableId()
+    {
+        StoredCheckAllowsOnlyTheReadableDocument();
+        var readable = CallerContext(Uploader);
+        (await RunFilterAsync(null, readable, ReadableDocument)).NextCalled.Should().BeTrue();
+        (readable.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)!.UploadId.Should().BeNull();
+
+        var unreadable = CallerContext(Uploader);
+        (await RunFilterAsync(null, unreadable, UnreadableDocument)).NextCalled
+            .Should().BeFalse("without the service no id is treated as the caller's upload, so an id the caller cannot read is refused");
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The stored-document check allows the readable document alone (one id at a time, as the filter asks).</summary>
+    private void StoredCheckAllowsOnlyTheReadableDocument() =>
+        _access
+            .Setup(a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ClaimsPrincipal _, IReadOnlyList<Guid> ids, HttpContext _, CancellationToken _) =>
+                ids.SequenceEqual([ReadableDocument]) ? AuthorizationResult.Authorized(ids) : AuthorizationResult.Denied("Access denied to document"));
 
     private static async Task<Guid> UploadThroughRouteAsync(IVisualizationService service, string objectId)
     {
@@ -231,21 +294,28 @@ public sealed class Issue3405_FindSimilarUploadTests
         return Guid.Parse(upload.DocumentId);
     }
 
-    private static DefaultHttpContext CallerContext(string objectId)
+    private static DefaultHttpContext CallerContext(string objectId, string? tenant = Tenant)
     {
+        var claims = new List<Claim> { new("oid", objectId) };
+        if (tenant is not null)
+        {
+            claims.Add(new Claim("tid", tenant));
+        }
+
         var httpContext = new DefaultHttpContext
         {
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tid", Tenant), new Claim("oid", objectId)], "Test")),
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")),
         };
         httpContext.Request.Headers.Authorization = "Bearer test-token";
         return httpContext;
     }
 
-    private async Task<(bool NextCalled, object? Result)> RunFilterAsync(IVisualizationService service, HttpContext httpContext, Guid id)
+    private async Task<(bool NextCalled, object? Result)> RunFilterAsync(
+        IVisualizationService? service, HttpContext httpContext, Guid id, ILogger<VisualizationAuthorizationFilter>? logger = null)
     {
         httpContext.Request.RouteValues["documentId"] = id.ToString();
         var filter = new VisualizationAuthorizationFilter(
-            _access.Object, NullLogger<VisualizationAuthorizationFilter>.Instance, VisualizationAuthorizationSubject.SourceDocument, service);
+            _access.Object, logger ?? NullLogger<VisualizationAuthorizationFilter>.Instance, VisualizationAuthorizationSubject.SourceDocument, service);
 
         var nextCalled = false;
         var result = await filter.InvokeAsync(
@@ -281,6 +351,24 @@ public sealed class Issue3405_FindSimilarUploadTests
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             });
+        }
+    }
+
+    /// <summary>Keeps the formatted text of every warning the filter writes.</summary>
+    private sealed class WarningLog : ILogger<VisualizationAuthorizationFilter>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception) + (exception is null ? string.Empty : " " + exception));
+            }
         }
     }
 

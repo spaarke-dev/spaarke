@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Theme module robustness: guarded storage, GUID check, one warn, fold stray detectors</title>
+    <phase>2 Theme module</phase>
+    <gate>blocked: needs 022</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts code and deletes exported functions in the shared library</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified hardening of one module with named callers and an explicit validator to reuse</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Serial chain W5: edits themeStorage.ts after 020, 021 and 022 edited it</parallel-reason>
+    <deps>022</deps>
+    <tags>frontend, typescript, refactoring, unit-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Harden the theme module so it never throws: guard every storage access (blocked storage yields light), validate `userId` as a GUID before any query, log one `warn` per failed sync or persist, and fold or delete the stray detectors `xrmContext.detectThemeFromHost` and `utils/themeDetection.ts` (spec FR-13, NFR-03).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in defensive TypeScript and Jest.</role>
+  <goal>`themeStorage.ts` is the only UIC file exporting theme-detection functions; storage, sync and persist are guarded and tested for blocked storage and an invalid `userId`.</goal>
+
+  <context>
+    <background>r2 NFR-03 asked for "never throw" but `getUserThemePreference`, `setUserThemePreference` and the Display-size pair call `localStorage` unguarded (the external SPA's `TeamsHostAdapter.ts:215` wraps the call because it throws when storage is blocked), sync and persist swallow failures silently, and `userId` reaches an OData filter unvalidated. Two extra detectors exist: `xrmContext.ts:597` `detectThemeFromHost` (reads `userSettings.isDarkTheme`) and `utils/themeDetection.ts` (`detectTheme`, `isDarkMode`, `IThemeContext`). Grep on 2026-11-29: neither has a caller outside their own tests; both are public only through `utils/index.ts:15,17`.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts (detectThemeFromHost and its JSDoc, :580-622)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeDetection.ts (delete)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/index.ts (export line :15)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeDetection.test.ts (delete with the module)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/xrmContext.test.ts (detectThemeFromHost block :596-650)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/guid.ts (`normalizeRecordRef` :38 and `cleanGuid` :23 — the existing GUID validator to reuse)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Final shape of `applyMdaTheme`/`buildMdaThemeUrl` and the 021 sync/persist code this task hardens.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-03">Every `localStorage` read and write in `themeStorage.ts` (theme, change stamp, Display size) is inside try/catch: a failed read returns the default (`light` / no stamp / `default`); a failed write does not throw and the change event is still dispatched.</constraint>
+    <constraint source="project">`syncThemeFromDataverse` and `persistThemeToDataverse` validate `userId` with the existing `normalizeRecordRef('systemuser', userId)` (or the same `BARE_GUID` rule via `cleanGuid`) before building any query; an invalid value makes no WebApi call and logs one `console.warn`. Do not add a new GUID helper.</constraint>
+    <constraint source="project">A rejected query, write or timeout in sync or persist logs exactly one `console.warn` prefixed `[Spaarke.Theme]` with the error message, then falls back to the local value. No error text includes the user id.</constraint>
+    <constraint source="ADR-012">Delete `detectThemeFromHost` (xrmContext.ts), `themeDetection.ts` and its barrel export, and their tests. Keep `ThemeMode` in `types/DatasetTypes.ts`: it is the grid's theme-mode setting (`IDatasetConfig.theme`), not a detector.</constraint>
+    <constraint source="project">Scope of "no exported theme-detection function outside themeStorage.ts" is `src/client/shared/Spaarke.UI.Components/src/**`. Consumer-local wrappers (PCF `ThemeService.ts`/`ThemeProvider.ts`, solution `providers/ThemeProvider.ts`) are out of scope here; task 050's guard baselines them.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-13, NFR-03)</file>
+    </files>
+    <patterns>
+      <pattern name="Blocked storage mock" location="src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts">Reuse the file's `localStorageMock`; make `getItem`/`setItem` throw a `SecurityError` to model blocked storage.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Grep `detectThemeFromHost`, `detectTheme\b`, `isDarkMode(`, `IThemeContext` and `themeDetection` across `src/` (excluding node_modules, dist, office-addins) and confirm no caller outside UIC tests. Record the result in task notes.</step>
+    <step order="2">Add the storage guards, the GUID validation and the one-warn logging to `themeStorage.ts`.</step>
+    <step order="3">Delete `detectThemeFromHost` (and its JSDoc example), `themeDetection.ts`, its export line in `utils/index.ts`, `themeDetection.test.ts` and the `detectThemeFromHost` block in `xrmContext.test.ts`.</step>
+    <step order="4">Add tests to `themeStorage.test.ts` for each acceptance criterion; keep the sync, persist and `applyMdaTheme` cases from 021/022 green.</step>
+    <step order="5">Run `npx jest src/utils` and `npm run build` in `src/client/shared/Spaarke.UI.Components`; then `npm run build` in `src/client/external-spa` (its `TeamsHostAdapter` imports `utils/themeStorage`). All pass.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Record deviations and the bundling-consumer list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If step 1 finds a caller of `detectThemeFromHost`, `detectTheme`, `isDarkMode` (the UIC one) or `IThemeContext` outside UIC tests, STOP and escalate with the caller list instead of editing that consumer.</trigger>
+    <trigger>If a built consumer (external-spa or any code page in the rebuild list) fails to compile because of a deleted export, STOP and escalate: the deletion is a public-API change.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Blocked storage never breaks a page (NFR-03)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=custom&amp;name={console-page}</url>
+      <steps>
+        <step>Open the Console in a browser profile that blocks site data (third-party storage blocked)</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>The page renders light with no uncaught error; at most one `[Spaarke.Theme]` warn</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>With storage allowed and Dark chosen, reload the Console and LegalWorkspace</step>
+        <step>Verify backgrounds and text adapt (no white panels, no black text)</step>
+      </steps>
+      <expected>Behaviour unchanged from task 022: all colours from Fluent v9 tokens</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test UIC and external-spa</tool>
+    <tool name="terminal">grep callers</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/index.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/xrmContext.test.ts</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With `localStorage.getItem` throwing, `getUserThemePreference()` returns `light`, `resolveCodePageTheme()` returns `webLightTheme`, `getDisplaySizePreference()` returns `default`, and none throws.</criterion>
+    <criterion testable="true">With `localStorage.setItem` throwing, `setUserThemePreference('dark')` and `setDisplaySizePreference('large')` do not throw and still dispatch `spaarke-theme-change`.</criterion>
+    <criterion testable="true">Negative: `syncThemeFromDataverse` and `persistThemeToDataverse` with `userId` `''`, `'not-a-guid'` or `'1234'` make zero WebApi calls and log one warn each.</criterion>
+    <criterion testable="true">A braced or upper-case valid GUID is accepted and normalised (bare lower-case) in the query.</criterion>
+    <criterion testable="true">A rejected `retrieveMultipleRecords`, a rejected `updateRecord` and a rejected `createRecord` each produce exactly one `console.warn` and no thrown error.</criterion>
+    <criterion testable="true">`detectThemeFromHost`, `themeDetection.ts`, `detectTheme`, the UIC `isDarkMode` and `IThemeContext` no longer exist; grep of `src/client/shared/Spaarke.UI.Components/src` finds no exported function other than in `themeStorage.ts` whose name matches `detect.*Theme|.*DarkMode|getUserThemePreference`.</criterion>
+    <criterion testable="true">`ThemeMode` in `types/DatasetTypes.ts` is unchanged.</criterion>
+    <criterion testable="true">Tests cover sync, persist, `applyMdaTheme`, blocked storage and an invalid `userId` (FR-13); test scope is the stated contract plus the edge cases named above, anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">UIC and external-spa build; all UIC `src/utils` tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - `TeamsHostAdapter.ts:215-221` keeps its try/catch; after this task it is redundant but harmless. Do not edit external-spa.
+    - Bundling consumers needing a rebuild (task 045): every code page and PCF importing `themeStorage` or the UIC barrel (see task 020 notes for the list); re-derive from the import graph.
+    - Spec refs: FR-13, NFR-03; r2 NFR-03.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

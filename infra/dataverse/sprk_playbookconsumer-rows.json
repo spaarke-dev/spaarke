@@ -712,6 +712,26 @@
       "toolDescription": null
     },
     {
+      "$comment": "spaarke-intake-pipeline-r1 task 015b (FR-09f, ADR-039) - Binding for agreement-edit-replan, a Linear AI Consumer reached only through the IAgreementAi PublicContracts facade (IAgreementAi.ReplanRefusedEditsAsync, called by the intake NDA harness once per run when edits were refused) - NOT chat/loop-projectable, deliberately: toolDescription, surfaces, disposition, risk, captureMode, chipTransitions and onEventBindings are all null (same shape as agreement-edit-plan). actionCode resolves to the JPS Action infra/dataverse/actions/agreement-edit-replan.action.json (display name AGREEMENT-EDIT-REPLAN@v1, Reasoning tier). SEPARATE from agreement-edit-plan, whose whole-draft contract is untouched. ConsumerTypes.AgreementEditReplan joined ConsumerTypes.All in the same change. Order matters (RoutingConsumerTypeHealthCheck, tagged catalog): deploy the BFF carrying the All entry FIRST, then run scripts/ebilling/Ensure-ActionRow.ps1 -ActionCode agreement-edit-replan, then Seed-PlaybookConsumers.ps1. A constant with no row is only Degraded on /healthz/catalog; a row with no constant is full drift, a 503 on /healthz/catalog. Live seeding needs the owner's OK (project CLAUDE.md section 5).",
+      "consumerType": "agreement-edit-replan",
+      "consumerCode": "default",
+      "environment": "*",
+      "name": "Agreement Edit Replan (rewrite of refused NDA edits)",
+      "priority": 500,
+      "enabled": true,
+      "playbookName": null,
+      "actionCode": "agreement-edit-replan",
+      "ucid": null,
+      "disposition": null,
+      "risk": null,
+      "captureMode": null,
+      "surfaces": null,
+      "chipTransitions": null,
+      "onEventBindings": null,
+      "matchConditions": null,
+      "toolDescription": null
+    },
+    {
       "consumerType": "matter-pre-fill",
       "consumerCode": "default",
       "environment": "*",

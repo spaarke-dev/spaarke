@@ -93,15 +93,21 @@ internal sealed class IntakeRunTestBed
             [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, RequestId),
         });
 
+        // Task 015 review: every question is recorded, and one that names no parent (nothing to own the row from) is refused
+        // rather than answered, so a writer that drops its parents from the question fails here instead of passing on a blanket yes.
         Ownership
             .Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RecordOwnerResolution.Owned(RunOwnerTeamId));
+            .Callback((RecordOwnershipContext question, CancellationToken _) => OwnershipQuestions.Enqueue(question))
+            .ReturnsAsync((RecordOwnershipContext question, CancellationToken _) => NamesAParent(question)
+                ? RecordOwnerResolution.Owned(RunOwnerTeamId)
+                : new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, "test_question_names_no_parent", "test"));
 
         AgreementAi
             .Setup(a => a.ClassifyAsync(It.IsAny<AgreementClassifyRequest>(), It.IsAny<CancellationToken>()))
             .Callback(() => Interlocked.Increment(ref ClassifyCalls))
             .ReturnsAsync(Classified(confidence));
 
+        Status = new IntakeStatusTestRig(Dataverse, Options);
         var entities = Dataverse.Object;
         TextReader = new Mock<IntakeContentTextReader>(
             entities,
@@ -115,6 +121,18 @@ internal sealed class IntakeRunTestBed
             .ReturnsAsync(SecretDocumentText);
     }
 
+    /// <summary>Every ownership question asked, in order (task 015 review: the parents asked are asserted, not assumed).</summary>
+    public ConcurrentQueue<RecordOwnershipContext> OwnershipQuestions { get; } = new();
+
+    /// <summary>The parents a question names: its target, its parents and its secure-only parents.</summary>
+    public static IReadOnlyList<RecordOwnershipParent> ParentsAsked(RecordOwnershipContext question) =>
+        (question.TargetEntityLogicalName is { } table && question.TargetRecordId is { } id
+            ? new[] { new RecordOwnershipParent(table, id) }
+            : Array.Empty<RecordOwnershipParent>())
+        .Concat(question.Parents).Concat(question.SecureOnlyParents).ToList();
+
+    private static bool NamesAParent(RecordOwnershipContext question) => ParentsAsked(question).Count > 0;
+
     public static AgreementClassifyResult Classified(double confidence = 0.93) => new()
     {
         IsAgreement = true,
@@ -123,7 +141,10 @@ internal sealed class IntakeRunTestBed
         Reasoning = SecretReasoning,
     };
 
-    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Time, Logs.CreateLogger<IntakeRunStore>());
+    /// <summary>Task 020: the status email arrangement (the real notifier over a recording mail channel). Off until <see cref="IntakeStatusTestRig.Enable"/>.</summary>
+    public IntakeStatusTestRig Status { get; }
+
+    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Status.Notifier, Time, Logs.CreateLogger<IntakeRunStore>());
 
     /// <summary>Creates the run as a door does, through the production create (deterministic id, lookups as references).</summary>
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
@@ -198,6 +219,9 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
     public int PersistCalls;
     public HashSet<Guid> CreatedDocuments { get; } = new();
 
+    /// <summary>Task 015b: the edits the persist step reports as left to make by hand (codes and ids only), as the NDA harness reports them.</summary>
+    public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; set; } = [];
+
     public string Key { get; } = key;
 
     public bool CanHandle(IntakeHarnessRoute route) => true;
@@ -240,6 +264,7 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
             DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = IntakeRunTestBed.OutputDocumentId },
             OutputDocumentId = IntakeRunTestBed.OutputDocumentId,
             ReturnPayload = new IntakeHarnessReturnPayload { DocumentRoles = ["redline"] },
+            RefusedEdits = RefusedEdits,
         });
     }
 }
@@ -288,19 +313,38 @@ internal sealed class InMemoryDataverse
     public Func<Task>? RunReadGate { get; set; }
 
     /// <summary>
+    /// The columns a table really has, by table (task 020 review F1-1): a read of any other column of a listed table faults the way
+    /// Dataverse does (a column that does not exist), so a read of a missing column cannot pass in a test. An unlisted table is not checked.
+    /// </summary>
+    public Dictionary<string, IReadOnlySet<string>> ColumnAllowList { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Runs inside every run-row update, before it is applied, with the state the write would store and its fields. A returned
     /// exception is thrown instead of applying the write (a transient Dataverse fault). Lets a test watch, or refuse, one
     /// delivery's claim heartbeats (a heartbeat writes the state column alone).
     /// </summary>
     public Func<IntakeRunState, IReadOnlyDictionary<string, object>, Exception?>? RunWriteHook { get; set; }
+
+    /// <summary>
+    /// The calling identity the platform stamps as <c>createdby</c> on every create that does not carry one (task 015: the NDA harness
+    /// checks who created a row it finds at one of its ids). Null (the default) stamps nothing, as before.
+    /// </summary>
+    public EntityReference? CreatedBy { get; set; }
+
     public Mock<IGenericEntityService> Mock { get; } = new();
     public IGenericEntityService Object => Mock.Object;
 
     public InMemoryDataverse()
     {
         Mock.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string table, Guid id, string[] _, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
             {
+                if (ColumnAllowList.TryGetValue(table, out var known) && columns.FirstOrDefault(c => !known.Contains(c)) is { } missing)
+                {
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147217149 }, $"Entity '{table}' does not contain attribute with Name = '{missing}'");
+                }
+
                 Entity copy;
                 lock (_gate)
                 {
@@ -340,6 +384,11 @@ internal sealed class InMemoryDataverse
                     if (!row.Contains("createdon"))
                     {
                         row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
+                    if (CreatedBy is { } creator && !row.Contains("createdby"))
+                    {
+                        row["createdby"] = creator; // the platform stamps the calling identity
                     }
 
                     _rows[(entity.LogicalName, entity.Id)] = row;
@@ -468,7 +517,13 @@ internal sealed class InMemoryDataverse
             return false;
         }
 
-        var actual = row[attribute] is OptionSetValue option ? option.Value : row[attribute];
+        // A lookup condition compares the referenced id, as Dataverse does (tasks 020 and 024).
+        var actual = row[attribute] switch
+        {
+            OptionSetValue option => option.Value,
+            EntityReference reference => reference.Id,
+            var value => value,
+        };
         return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
     }
 

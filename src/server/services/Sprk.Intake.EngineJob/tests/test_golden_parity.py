@@ -3,7 +3,7 @@
 All on the accelerator's synthetic corpus and golden plan (run_local_e2e.py's CASES; NFR-10), in skip-and-report
 mode, the job's default:
   1. In this interpreter: the job's runner (entrypoint.engines) against the engines' CLIs called directly in
-     run_local_e2e.py's sequence with the skip-mode flags the job adds (--skip-unplaceable, --refused). Two separate
+     run_local_e2e.py's sequence with the skip-mode flags the job adds (--skip-unplaceable, --refused, --comment-refused). Two separate
      runs, compared WHOLE-FILE (sha256) for every output. Proves the wrapper changes nothing and the outputs are
      reproducible here.
   2. `check_outputs` passes on every redline output.
@@ -111,7 +111,7 @@ def run_direct(out_root):
         p = {n: os.path.join(work, n) for n in (engines.INTERNAL, engines.EXTERNAL, engines.CLEAN,
                                                  engines.REFUSED_REPORT)}
         red = os.path.join(work, "working.docx")
-        skip = ["--skip-unplaceable", p[engines.REFUSED_REPORT]]
+        skip = ["--skip-unplaceable", p[engines.REFUSED_REPORT], "--comment-refused"]
         refused = ["--refused", p[engines.REFUSED_REPORT]]
         seg = subprocess.run(py + [eng("segment_clauses.py"), src, "--anchor-text"], capture_output=True, check=True,
                              timeout=300)
@@ -121,7 +121,7 @@ def run_direct(out_root):
         subprocess.run(py + [eng("summary_table.py"), plan, red, "--out", p[engines.INTERNAL],
                              "--intro", fakes.PRACTICE_INTRO, *refused], capture_output=True, check=True, timeout=300)
         chk = subprocess.run(py + [eng("check_outputs.py"), plan, p[engines.INTERNAL], p[engines.CLEAN],
-                                   "--original", src, "--external", p[engines.EXTERNAL], *refused],
+                                   "--original", src, "--external", p[engines.EXTERNAL], *refused, "--comment-refused"],
                              capture_output=True, timeout=300)
         files = dict(p)
         for out_name, data in ((engines.CLAUSES, seg.stdout), (engines.CHECK_REPORT, chk.stdout)):

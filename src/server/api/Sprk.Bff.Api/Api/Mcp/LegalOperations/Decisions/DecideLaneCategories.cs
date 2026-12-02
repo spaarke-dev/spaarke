@@ -28,7 +28,8 @@ internal readonly record struct DecideLaneMember(string? Lane, string? WorkType,
 
 /// <summary>
 /// The Decide lane's category cards, exactly as <c>bucketLaneItems(items, 'Decide')</c> in <c>laneCountFilters.ts</c> builds them:
-/// <c>all</c> first; then <c>invoiceDecisions</c> (the billing items, decided in Invoice Review, D-207) only when it holds an item; then one
+/// <c>all</c> first; then <c>invoiceDecisions</c> (the billing items, decided in Invoice Review, D-207) only when it holds an item; then
+/// <c>reviewIntake</c> (the non-billing items whose work type is the intake one, task 019) only when it holds an item; then one
 /// card per Decide work type, in display order, over the NON-billing items; then <c>other</c> (a non-billing item whose work type is
 /// missing, empty or not a Decide work type, compared case-sensitively) only when it holds an item. The non-<c>all</c> cards partition the
 /// lane. Items of another lane are ignored (the lane is compared exactly, as the browser does).
@@ -42,6 +43,13 @@ internal static class DecideLaneCategories
     public const string InvoiceDecisions = "invoiceDecisions";
     public const string Other = "other";
 
+    /// <summary>
+    /// The intake card (spaarke-intake-pipeline-r1 task 019): <c>INTAKE_WORK_TYPE</c> in <c>laneCountFilters.ts</c>, work type option 100000006 of
+    /// <c>sprk_policy.sprk_worktype</c>. Like <see cref="InvoiceDecisions"/> it exists only while it holds an item, so a lane with no intake
+    /// item has exactly the cards it had.
+    /// </summary>
+    public const string IntakeRequests = "reviewIntake";
+
     /// <summary><c>LANE_WORK_TYPES.Decide</c> in <c>laneCountFilters.ts</c>: key and label, in display order.</summary>
     public static readonly IReadOnlyList<(string Key, string Label)> WorkTypes =
     [
@@ -54,7 +62,7 @@ internal static class DecideLaneCategories
     /// The closed set of the Decide lane's <c>LaneFilterKey</c> values, in card order: the only values <c>spaarke_show_decisions</c>'
     /// <c>category</c> accepts.
     /// </summary>
-    public static readonly IReadOnlyList<string> Keys = [All, InvoiceDecisions, .. WorkTypes.Select(t => t.Key), Other];
+    public static readonly IReadOnlyList<string> Keys = [All, InvoiceDecisions, IntakeRequests, .. WorkTypes.Select(t => t.Key), Other];
 
     /// <summary>The card label of <paramref name="key"/>, or null for a key outside <see cref="Keys"/>.</summary>
     public static string? LabelOf(string key) =>
@@ -62,6 +70,7 @@ internal static class DecideLaneCategories
         {
             All => "All",
             InvoiceDecisions => "Invoice decisions",
+            IntakeRequests => "Review intake requests",
             Other => "Other",
             _ => WorkTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.Ordinal)).Label,
         };
@@ -73,6 +82,7 @@ internal static class DecideLaneCategories
 
         var inLane = 0;
         var billing = 0;
+        var intake = 0;
         var other = 0;
         var byType = WorkTypes.ToDictionary(t => t.Key, _ => 0, StringComparer.Ordinal);
         foreach (var item in items)
@@ -88,6 +98,10 @@ internal static class DecideLaneCategories
             {
                 billing++;
             }
+            else if (category == IntakeRequests)
+            {
+                intake++;
+            }
             else if (category == Other)
             {
                 other++;
@@ -102,6 +116,11 @@ internal static class DecideLaneCategories
         if (billing > 0)
         {
             cards.Add(new DecideLaneCategory(InvoiceDecisions, LabelOf(InvoiceDecisions)!, billing));
+        }
+
+        if (intake > 0)
+        {
+            cards.Add(new DecideLaneCategory(IntakeRequests, LabelOf(IntakeRequests)!, intake));
         }
 
         cards.AddRange(WorkTypes.Select(t => new DecideLaneCategory(t.Key, t.Label, byType[t.Key])));
@@ -143,6 +162,11 @@ internal static class DecideLaneCategories
         if (item.HasInvoiceReview)
         {
             return InvoiceDecisions;
+        }
+
+        if (string.Equals(item.WorkType, IntakeRequests, StringComparison.Ordinal))
+        {
+            return IntakeRequests;
         }
 
         return !string.IsNullOrEmpty(item.WorkType) && WorkTypes.Any(t => string.Equals(t.Key, item.WorkType, StringComparison.Ordinal))
