@@ -31,6 +31,9 @@ which item is missing.
    - Approach: Balanced / Aggressive / Light touch (only Aggressive pushes clauses that already meet
      the playbook's fallback towards its preferred position; see step 4)
    - Standards: <playbooks found> / Spaarke baseline / Upload one
+   - Next step: Review first, then redline / Straight to the redline (skip this question when the
+     request already says which: "just redline it" means straight; "review" or "check" means
+     review first)
 4. Running under an automation (no user present): ask nothing; use profile defaults, or mutual +
    balanced + baseline, and state them on page 1.
 
@@ -97,8 +100,9 @@ plan agree: `python scripts/review_visuals.py review.json edit-plan.json --topic
 (number, section, topic, priority, one-line revision) High first, the escalations, and the open
 questions, as text in your chat reply before the card (the card shows only its question, and the
 user does not see text in a file or a tool step). Then ONE question card: Approve and build / Change something. Build only after
-approval; on a change, update `review.json` and the plan and show it again. Under an automation
-(no user present), skip the card and say so on page 1.
+approval; on a change, update `review.json` and the plan and show it again. With "Straight to the
+redline", show the same table, say "Building the redline now", and build without the card. Under
+an automation (no user present), skip the card and say so on page 1.
 
 ## 6. Build
 
@@ -135,8 +139,23 @@ must come from these two files.
 | dashboard.html | `<original name> - Review Dashboard.html` | the attorney: risk by topic, changes by priority, escalations |
 | audit.xlsx | `<original name> - Audit Pack.xlsx` | the file: topics, change log, escalations, with charts |
 
-Save beside the original (or the user's Cowork output folder). In chat: the provenance line, the
-top changes (High first), escalations, open questions, and anything flagged under guardrails.
+Save all five in this task's Cowork output folder, where Cowork creates files by default. There
+each file gets a card in your reply and a row under Output in the side panel, and one click opens
+it on the right: the redline in Word (with its tracked changes and comments), the dashboard as a
+page. A file saved anywhere else shows only as a name. If the user asks for another folder (such
+as beside the original), save the set in the output folder too, then copy it there.
+
+In chat, in this order:
+1. the provenance line;
+2. a table of every topic that is not GREEN (topic, section, rating, action), rating shown as
+   🔴 RED or 🟡 YELLOW, with the GREEN count below it and a one-line legend;
+3. the top changes (High first), escalations, open questions, and anything flagged under
+   guardrails;
+4. the files, each named by its file card or link (never a bare path), internal redline first,
+   then the dashboard, external redline, clean copy and audit pack, and this line: "Click the
+   redline to open it in Word on the right (Open in Word takes it to the desktop app); click the
+   dashboard to see it as a page."
+
 If the source already had tracked changes, say plainly: "The Clean Revised copy also accepts the
 other side's tracked changes; review them in the redline before using the clean copy."
 
