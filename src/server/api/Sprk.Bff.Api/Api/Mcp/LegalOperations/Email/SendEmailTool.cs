@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 
 namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
@@ -56,14 +57,17 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// the matter association, <c>ArchiveToSpe</c> on, the shared mailbox, the attachment ids and the request's correlation id: the shape the
 /// Console send uses (040 Step 1).</para>
 /// <para><b>Retry key (D-040-2).</b> Bound to a fingerprint of the payload (recipients sorted, subject, a hash of the body, format,
-/// matter, attachments sorted). Stored: a send (its communication id) and an OUTCOME-UNKNOWN attempt (any failure that is not a definite
-/// 4xx refusal: a 5xx, a Graph or transport fault, a timeout). A definite 4xx refusal stores nothing, so the user can correct and send
-/// again with the same key. A replay of a send returns the first result; a replay of an outcome-unknown attempt returns the same isError
-/// ("may have been sent"), never a second send. The same key with a different payload is <c>mcp.idempotency_key_reused</c> (409).</para>
-/// <para><b>Time limit and lock (#3231).</b> The send runs under <see cref="SendTimeLimit"/> (the service has none of its own); a send it
-/// stops is an outcome-unknown attempt, never a refusal (Graph may already have accepted it). The retry key's in-flight lock lasts
-/// <see cref="SendLockDuration"/>, longer than that limit plus the steps after the send, so a retry cannot pass the lock and send twice
-/// while the first send is still running.</para>
+/// matter, attachments sorted). A PENDING entry is stored before the send (<see cref="RetryEntry.PendingOf"/>; McpIdempotency "Pending
+/// entry"), and replaced by: a send (its communication id); an OUTCOME-UNKNOWN attempt (the email may have gone out: a failure whose
+/// <c>sendOutcome</c> is <c>Unknown</c>, a 408 included, or a 5xx without it); or nothing, removed, for a definite 4xx refusal or a
+/// failure that provably sent nothing (<c>sendOutcome</c> <c>NotSent</c>, or an exception from before the send), so the user can correct
+/// and send again with the same key (<see cref="ClassifyFailure"/>). A replay of a send returns the first result; a replay of an
+/// outcome-unknown attempt, or of a pending entry whose send is gone (the process died), returns the same isError ("may have been
+/// sent"), never a second send. The same key with a different payload is <c>mcp.idempotency_key_reused</c> (409).</para>
+/// <para><b>Time limit and lock (#3231).</b> The send runs under <see cref="SendTimeLimit"/> (the service has none of its own). A send it
+/// stops during the Graph call is an outcome-unknown attempt (the email sender reports <c>Unknown</c>: Graph may already have accepted
+/// it); one it stops before the send is not sent. The retry key's in-flight lock lasts <see cref="SendLockDuration"/>, longer than that
+/// limit plus the steps after the send, so while the first send is still running a retry is refused in progress (409).</para>
 /// <para><b>Logs (NFR-05).</b> Tool name, latency, recipient count, attachment count, outcome or reasonCode and correlation id; never
 /// an address, the subject, the body, the key or the token.</para>
 /// </remarks>
@@ -113,11 +117,25 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// </summary>
     internal const string AttachmentNotInMatterReasonCode = "mcp.email_attachment_not_in_matter";
 
-    /// <summary>The <c>reasonCode</c> of a send whose outcome is unknown (a 5xx or a fault after the request was handed to the service).</summary>
+    /// <summary>The <c>reasonCode</c> of a send whose outcome is unknown: the email may have gone out (<see cref="ClassifyFailure"/>).</summary>
     internal const string OutcomeUnknownReasonCode = "mcp.email_outcome_unknown";
 
     /// <summary>The fixed text of an outcome-unknown result (and of its replay).</summary>
     internal const string OutcomeUnknownMessage = "The email may have been sent. Check Sent Items before sending again.";
+
+    /// <summary>
+    /// The <c>reasonCode</c> of a send that failed before the email left (not a refusal with its own code): this host's own. Nothing is
+    /// kept under the key, so the same key may be sent again.
+    /// </summary>
+    internal const string NotSentReasonCode = "mcp.email_not_sent";
+
+    /// <summary>The status of a send that was provably not sent (and had no refusal status of its own): try again.</summary>
+    internal const int NotSentStatus = StatusCodes.Status503ServiceUnavailable;
+
+    internal static McpToolError NotSent { get; } = new(
+        NotSentReasonCode,
+        $"The email was not sent. Try again with the same {IdempotencyKeyArgument}.",
+        NotSentStatus);
 
     /// <summary>The fixed text of a send (ADR-015: never the body, the subject or an address).</summary>
     internal const string SentText = "Email sent.";
@@ -315,7 +333,8 @@ internal sealed class SendEmailTool : McpToolDefinition
             }
         }
 
-        // 5. The retry key, fail closed (D-040-1), then the one send.
+        // 5. The retry key, fail closed (D-040-1), then the one send. The PENDING entry is stored before the send, so a process that
+        //    dies after Graph accepted the email (or a remember that faults) leaves the key answering "may have been sent".
         var fingerprint = FingerprintOf(input);
         return await McpIdempotency.RunOnceAsync<RetryEntry>(
             Scope, cache, http, input.IdempotencyKey, fingerprint,
@@ -324,39 +343,84 @@ internal sealed class SendEmailTool : McpToolDefinition
                 : SentResult(earlier.CommunicationId, replayed: true),
             run: async () =>
             {
-                // The caller went away before anything was handed to the service: nothing started, nothing is kept.
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // The service has no limit of its own: this one bounds the run (the caller going away cancels it too). A send it stops
-                // may already be accepted by Graph, so the catch-all below keeps it as outcome-unknown; it is never rethrown as "the
-                // caller left" and never a definite refusal.
+                // The service has no limit of its own: this one bounds the run (the caller going away cancels it too). How a failure is
+                // kept depends on whether the email may have gone out (ClassifyFailure), never on which token was cancelled.
                 using var limit = new CancellationTokenSource(SendTimeLimit, time);
                 using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
                 try
                 {
+                    // The caller went away before anything was handed to the service: nothing started (kept as not sent, below).
+                    cancellationToken.ThrowIfCancellationRequested();
                     var sent = await send(request, http, bounded.Token);
                     return (SentResult(sent.CommunicationId, replayed: false), new RetryEntry(fingerprint, sent.CommunicationId, false, 0));
                 }
-                catch (SdapProblemException refused) when (refused.StatusCode is >= 400 and <= 499)
-                {
-                    // A definite refusal (the service refuses before it sends): nothing kept, so the same key may be used again.
-                    return (DocumentToolSupport.Failure(RefusalOf(refused), http), null);
-                }
                 catch (Exception ex)
                 {
-                    // Anything else may have sent: kept as outcome-unknown, so a retry never sends a second email.
-                    var status = ex is SdapProblemException { StatusCode: >= 500 and <= 599 } problem
-                        ? problem.StatusCode
-                        : StatusCodes.Status500InternalServerError;
-                    logger.LogWarning(
-                        "MCP tool {ToolName}: the send failed with an unknown outcome ({ExceptionType}, {Status}). CorrelationId={CorrelationId}",
-                        ToolName, ex.GetType().Name, status, http.TraceIdentifier);
-                    return (DocumentToolSupport.Failure(OutcomeUnknown(status), http), new RetryEntry(fingerprint, null, true, status));
+                    return ClassifyFailure(ex, fingerprint, http, logger);
                 }
             },
             logger, cancellationToken, failClosed: true, lockDuration: SendLockDuration,
             pendingEntry: () => RetryEntry.PendingOf(fingerprint));
     }
+
+    /// <summary>
+    /// What a failed send keeps under its key (D-040-2), from what is KNOWN about whether the email went out:
+    /// <list type="bullet">
+    /// <item>an <see cref="SdapProblemException"/> whose <see cref="EmailChannelSender.SendOutcomeExtension"/> is
+    /// <see cref="EmailChannelSender.SendOutcomeUnknown"/> (Graph got the request and did not settle a refusal: a 5xx, a 408, a timeout or
+    /// a transport fault after it left), whatever its status, or a 5xx without that extension: OUTCOME UNKNOWN, kept, never resent;</item>
+    /// <item>a 4xx without "Unknown" (the service's own refusal, or Graph's settled refusal): the definite refusal, nothing kept;</item>
+    /// <item>"NotSent" with any other status (the send failed before the request left: no token, an open circuit, a refused connect):
+    /// not sent, nothing kept;</item>
+    /// <item>any other exception: not sent, nothing kept. <see cref="CommunicationService.SendAsync"/> turns every exception from its
+    /// tracking-footer step onward (the Graph send and every step after it) into an <see cref="SdapProblemException"/>
+    /// (<c>GRAPH_SEND_FAILED</c>), so an exception that is not one escaped from a step before the send (validation, the attachment
+    /// downloads, the record preparation), including a cancellation by the time limit or the caller.</item>
+    /// </list>
+    /// </summary>
+    private static (CallToolResult Result, RetryEntry? Entry) ClassifyFailure(Exception ex, string fingerprint, HttpContext http, ILogger logger)
+    {
+        if (ex is SdapProblemException problem)
+        {
+            var outcome = SendOutcomeOf(problem);
+            var refusalStatus = problem.StatusCode is >= 400 and <= 499;
+            if (outcome == EmailChannelSender.SendOutcomeUnknown || (outcome != EmailChannelSender.SendOutcomeNotSent && !refusalStatus))
+            {
+                // May have sent: kept as outcome-unknown, so a retry never sends a second email.
+                var status = problem.StatusCode is >= 500 and <= 599 ? problem.StatusCode : StatusCodes.Status500InternalServerError;
+                logger.LogWarning(
+                    "MCP tool {ToolName}: the send failed with an unknown outcome ({ExceptionType}, {Status}). CorrelationId={CorrelationId}",
+                    ToolName, ex.GetType().Name, status, http.TraceIdentifier);
+                return (DocumentToolSupport.Failure(OutcomeUnknown(status), http), new RetryEntry(fingerprint, null, true, status));
+            }
+
+            if (refusalStatus)
+            {
+                // A definite refusal: nothing kept, so the same key may be used again.
+                return (DocumentToolSupport.Failure(RefusalOf(problem), http), null);
+            }
+        }
+
+        // Provably not sent: nothing kept, so the same key may be used again. The fault's type only (its text can name an address).
+        logger.LogWarning(
+            "MCP tool {ToolName}: the send failed before the email left ({ExceptionType}); nothing was sent. CorrelationId={CorrelationId}",
+            ToolName, ex.GetType().Name, http.TraceIdentifier);
+        return (DocumentToolSupport.Failure(NotSent, http), null);
+    }
+
+    /// <summary>
+    /// The <see cref="EmailChannelSender.SendOutcomeExtension"/> of a send failure, or <c>null</c> when it has none. The sender stores a
+    /// string; a JSON string (an extension that went through serialization) is read the same way.
+    /// </summary>
+    internal static string? SendOutcomeOf(SdapProblemException problem) =>
+        problem.Extensions is { } extensions && extensions.TryGetValue(EmailChannelSender.SendOutcomeExtension, out var value)
+            ? value switch
+            {
+                string text => text,
+                JsonElement { ValueKind: JsonValueKind.String } json => json.GetString(),
+                _ => null,
+            }
+            : null;
 
     /// <summary>The most attachment documents read at once by the same-matter check.</summary>
     private const int MatterCheckParallelism = 8;

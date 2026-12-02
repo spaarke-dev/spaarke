@@ -6,9 +6,11 @@
 // second email. Now the tool bounds the run (SendTimeLimit) and holds its lock longer (SendLockDuration).
 //
 // WHAT RUNS: SendEmailTool.RunAsync over the REAL send authorization and the REAL McpIdempotency and TenantCache (EmailToolsWorld), with
-// the send seam replaced by one that waits on its token. The tool's clock AND the cache's clock are one FakeTimeProvider, so the limit and
-// the lock's expiry are reached by advancing time. A send stopped by the limit is "outcome unknown" (Graph may already have accepted it),
-// never a refusal, and a replay of that key returns the same outcome without a second send.
+// the send seam replaced by one that waits on its token and then fails as the real service does at that point. The tool's clock AND the
+// cache's clock are one FakeTimeProvider, so the limit and the lock's expiry are reached by advancing time. A send stopped during the Graph
+// send is "outcome unknown" (the email sender reports sendOutcome "Unknown": Graph may already have accepted it), never a refusal, and a
+// replay of that key returns the same outcome without a second send. A send stopped BEFORE the Graph send sent nothing: nothing is kept,
+// and the same key sends later (the review fix: a raw cancellation used to be kept as "may have been sent" for 24 hours).
 
 using System.Text.Json;
 using FluentAssertions;
@@ -24,6 +26,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Tests.Api.Communication;
 using Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
@@ -114,11 +118,55 @@ public sealed class SendEmailTimeLimitTests : IClassFixture<CommunicationRecordA
         _world.SendCalls.Should().Be(1);
     }
 
+    [Fact]
+    public async Task SendEmail_TheLimitStopsTheSendBeforeTheGraphSend_IsNotSent_StoresNothing_AndTheSameKeySendsLater()
+    {
+        var seam = new WaitingSend(stoppedDuringTheGraphSend: false);
+        _world.SendThrough = seam.RunAsync;
+        var arguments = EmailToolsWorld.SendArguments(Matter, key: "key-before-send");
+
+        var first = _world.SendAsync(_world.CallerContext(), arguments);
+        await seam.Entered.WaitAsync(TimeSpan.FromSeconds(30));
+        _time.Advance(SendEmailTool.SendTimeLimit + TimeSpan.FromSeconds(1));
+        var stopped = await first.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var (code, status, _) = ErrorOf(stopped);
+        (code, status).Should().Be((SendEmailTool.NotSentReasonCode, SendEmailTool.NotSentStatus), "it stopped before anything went out");
+
+        var retried = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        retried.IsError.Should().NotBe(true, "the key was not kept as 'may have been sent'");
+        _world.SendCalls.Should().Be(2, "the retry with the same key sent");
+        seam.Entries.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task SendEmail_TheCallerLeavesBeforeTheGraphSend_StoresNothing_AndTheSameKeySendsLater()
+    {
+        var seam = new WaitingSend(stoppedDuringTheGraphSend: false);
+        _world.SendThrough = seam.RunAsync;
+        var arguments = EmailToolsWorld.SendArguments(Matter, key: "key-caller-left");
+        using var caller = new CancellationTokenSource();
+
+        var first = _world.SendAsync(_world.CallerContext(), arguments, caller.Token);
+        await seam.Entered.WaitAsync(TimeSpan.FromSeconds(30));
+        await caller.CancelAsync();
+        ErrorOf(await first.WaitAsync(TimeSpan.FromSeconds(30))).ReasonCode.Should().Be(SendEmailTool.NotSentReasonCode);
+
+        var retried = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        retried.IsError.Should().NotBe(true, "nothing went out, so nothing was kept under the key");
+        seam.Entries.Should().Be(2);
+    }
+
     /// <summary>
-    /// A send seam that waits on its token until it is cancelled (by the limit or the caller). Entered a second time (a retry that got
-    /// past the lock), it answers at once, so that bug is a failed assertion and not a hang.
+    /// A send seam that waits on its token until it is cancelled (by the limit or the caller), then fails as the real service does at that
+    /// point. <c>stoppedDuringTheGraphSend</c> (the default): the email sender catches the cancellation of a sendMail that has left and
+    /// throws <c>GRAPH_SEND_FAILED</c> with <c>sendOutcome</c> "Unknown" (EmailChannelSender.OutcomeOf). Otherwise: a step BEFORE the send
+    /// (an attachment download) honours the token and the cancellation escapes the service unwrapped. Entered a second time (a retry that
+    /// got past the lock), it answers at once, so that bug is a failed assertion and not a hang.
     /// </summary>
-    private sealed class WaitingSend
+    private sealed class WaitingSend(bool stoppedDuringTheGraphSend = true)
     {
         private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _entries;
@@ -144,7 +192,19 @@ public sealed class SendEmailTimeLimitTests : IClassFixture<CommunicationRecordA
             }
 
             var never = new TaskCompletionSource<SendCommunicationResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            token.Register(() => never.TrySetCanceled(token));
+            token.Register(() =>
+            {
+                if (stoppedDuringTheGraphSend)
+                {
+                    never.TrySetException(new SdapProblemException(
+                        "GRAPH_SEND_FAILED", "Email Send Failed", "Unexpected error: A task was canceled.", 500,
+                        new Dictionary<string, object> { [EmailChannelSender.SendOutcomeExtension] = EmailChannelSender.SendOutcomeUnknown }));
+                }
+                else
+                {
+                    never.TrySetCanceled(token);
+                }
+            });
             return never.Task;
         }
     }

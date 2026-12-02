@@ -1,6 +1,7 @@
 // DATA-MUTATION: spaarke_send_email is the one irreversible write of the email tools: one send per retry key, an outcome-unknown attempt is never
-// resent, a definite refusal stores nothing, and nothing the user wrote reaches a log (spaarkeai-mcp-bff-api-r2 task 040; spec FR-12, NFR-05,
-// NFR-06; D-040-1, D-040-2; ADR-015, ADR-045). KEEP path: data-mutation.
+// resent (the email sender's sendOutcome "Unknown" decides, not the status), a definite refusal or a failure that provably sent nothing stores
+// nothing, and nothing the user wrote reaches a log (spaarkeai-mcp-bff-api-r2 task 040; spec FR-12, NFR-05, NFR-06; D-040-1, D-040-2; ADR-015,
+// ADR-045). KEEP path: data-mutation.
 //
 // WHAT RUNS: the tool's RunAsync over the REAL send authorization (CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync), the REAL
 // McpIdempotency over the REAL in-memory ITenantCache (atomic lock, #3231), the REAL CommunicationService.SendAsync and the REAL matter-document
@@ -23,6 +24,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Tests.Api.Communication;
 using Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
@@ -77,7 +79,12 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
 
     // ---- 2. an outcome-unknown attempt is never sent again -------------------------------------------------------------------------
 
-    public static TheoryData<string> UnknownOutcomes => new() { "a 502 problem", "a 500 problem", "a transport fault" };
+    // A 408 (or any status) the email sender marks "Unknown" may have been delivered by Graph: before the review fix the tool read only
+    // the status, so a 408 was a definite refusal, stored nothing, and the retry sent a second email.
+    public static TheoryData<string> UnknownOutcomes => new()
+    {
+        "a 502 problem", "a 500 problem", "a Graph 408 marked Unknown", "a 400 marked Unknown as JSON", "the service's wrapped post-send fault",
+    };
 
     [Theory]
     [MemberData(nameof(UnknownOutcomes))]
@@ -85,9 +92,12 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
     {
         var (thrown, expectedStatus) = failure switch
         {
-            "a 502 problem" => ((Exception)new SdapProblemException("GRAPH_SEND_FAILED", "Graph send failed", "upstream", 502), 502),
+            "a 502 problem" => (new SdapProblemException("GRAPH_SEND_FAILED", "Graph send failed", "upstream", 502), 502),
             "a 500 problem" => (new SdapProblemException("INTERNAL", "Internal error", "boom", 500), 500),
-            _ => (new HttpRequestException("connection reset"), StatusCodes.Status500InternalServerError),
+            "a Graph 408 marked Unknown" => (GraphSendFailed(408, "Unknown"), StatusCodes.Status500InternalServerError),
+            "a 400 marked Unknown as JSON" => (GraphSendFailed(400, JsonSerializer.SerializeToElement("Unknown")), StatusCodes.Status500InternalServerError),
+            // CommunicationService.SendAsync wraps any fault from its send step onward as a 500 GRAPH_SEND_FAILED with no sendOutcome.
+            _ => (new SdapProblemException("GRAPH_SEND_FAILED", "Email Send Failed", "Unexpected error: connection reset", 500), 500),
         };
         _world.SendThrough = (_, _, _) => throw thrown;
         var arguments = Arguments();
@@ -110,6 +120,61 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         stored!.OutcomeUnknown.Should().BeTrue();
         stored.Status.Should().Be(expectedStatus);
         stored.CommunicationId.Should().BeNull();
+        stored.IsPending.Should().BeFalse("the attempt's own entry replaced the pending one");
+    }
+
+    // ---- 2b. a failure that provably sent nothing stores nothing -----------------------------------------------------------------
+    // Before the review fix every failure that was not a 4xx status (a raw exception, a "NotSent" 5xx) was kept as "may have been sent",
+    // which blocked the key for 24 hours though nothing went out.
+
+    public static TheoryData<string> NotSentFailures => new()
+    {
+        "a 500 marked NotSent", "a raw fault before the send", "a cancellation before the send",
+    };
+
+    [Theory]
+    [MemberData(nameof(NotSentFailures))]
+    public async Task SendEmail_AFailureThatProvablySentNothing_IsNotSent503_StoresNothing_AndTheSameKeySendsLater(string failure)
+    {
+        Exception thrown = failure switch
+        {
+            // EmailChannelSender: the request never left (no token, an open circuit, a refused connect).
+            "a 500 marked NotSent" => GraphSendFailed(500, "NotSent"),
+            // CommunicationService.SendAsync: only a step before the send (validation, attachment downloads) lets a raw exception out.
+            "a raw fault before the send" => new HttpRequestException("attachment download failed"),
+            _ => new OperationCanceledException("attachment download cancelled"),
+        };
+        _world.SendThrough = (_, _, _) => throw thrown;
+        var arguments = Arguments();
+
+        var failed = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        var (code, status, _) = ErrorOf(failed);
+        (code, status).Should().Be((SendEmailTool.NotSentReasonCode, SendEmailTool.NotSentStatus));
+        code.Should().Be("mcp.email_not_sent");
+        (await StoredAsync(KeyOf(arguments))).Should().BeNull("nothing went out, so the key is free (the pending entry was removed)");
+
+        _world.SendThrough = null;
+        var retried = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        TextOf(retried).Should().Be(SendEmailTool.SentText, "the same key sends: it was never blocked as 'may have been sent'");
+        _world.SendCalls.Should().Be(2);
+        _world.Host.EmailSender.Sent.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task SendEmail_AGraphRefusalMarkedNotSent_IsReturnedWithItsCodeAndStatus_StoresNothing_AndTheSameKeySendsLater()
+    {
+        _world.SendThrough = (_, _, _) => throw GraphSendFailed(429, "NotSent", "Graph API error: throttled");
+        var arguments = Arguments();
+
+        var refused = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        ErrorOf(refused).Should().Be(("GRAPH_SEND_FAILED", StatusCodes.Status429TooManyRequests, "Graph API error: throttled"));
+        (await StoredAsync(KeyOf(arguments))).Should().BeNull();
+        _world.SendThrough = null;
+        TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SendEmailTool.SentText);
+        _world.Host.EmailSender.Sent.Should().ContainSingle();
     }
 
     // ---- 3. a definite 4xx refusal stores nothing -------------------------------------------------------------------------------
@@ -443,8 +508,10 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
             _world.CallerContext(),
             _world.Host.Services.GetRequiredService<ITenantCache>(),
             (request, context, token) => outcomeUnknown
-                // The fault's own text names the recipient and subject, as a Graph or transport message can.
-                ? throw new HttpRequestException($"POST failed for {SecretTo} / {SecretSubject}: {SecretBody}")
+                // The fault's own text names the recipient and subject, as a Graph or transport message can; the service wraps a fault
+                // of its send step so (GRAPH_SEND_FAILED, 500, the inner message in the detail).
+                ? throw new SdapProblemException(
+                    "GRAPH_SEND_FAILED", "Email Send Failed", $"Unexpected error: POST failed for {SecretTo} / {SecretSubject}: {SecretBody}", 500)
                 : service.SendAsync(request, context, token),
             _world.Host.Documents.Object,
             logger,
@@ -469,7 +536,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         everything.Should().Contain(SendEmailTool.ToolName).And.Contain("recipient(s)");
         if (outcomeUnknown)
         {
-            everything.Should().Contain("HttpRequestException", "the warning names the fault's type, never its text");
+            everything.Should().Contain("SdapProblemException", "the warning names the fault's type, never its text");
             everything.Should().Contain(SendEmailTool.OutcomeUnknownReasonCode);
         }
 
@@ -504,6 +571,14 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var body = result.StructuredContent!.Value;
         return (body.GetProperty("reasonCode").GetString()!, body.GetProperty("status").GetInt32(), body.GetProperty("message").GetString()!);
     }
+
+    /// <summary>
+    /// The <c>GRAPH_SEND_FAILED</c> problem <see cref="EmailChannelSender"/> throws, with its <c>sendOutcome</c> (a string, as the sender
+    /// stores it, or a JSON element).
+    /// </summary>
+    private static SdapProblemException GraphSendFailed(int status, object sendOutcome, string detail = "Graph API error") =>
+        new("GRAPH_SEND_FAILED", "Email Send Failed", detail, status,
+            new Dictionary<string, object> { ["correlationId"] = "c", [EmailChannelSender.SendOutcomeExtension] = sendOutcome });
 
     private static SendCommunicationResponse SentResponse() => new()
     {
