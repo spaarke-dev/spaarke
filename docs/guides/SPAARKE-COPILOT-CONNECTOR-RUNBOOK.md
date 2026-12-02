@@ -1,9 +1,9 @@
 # Spaarke MCP connector runbook (Microsoft 365 Copilot and Cowork)
 
-> **Last Updated**: 2026-12-01 (reviewed against the dev-tenant registration rules R1–R8 and the accelerator-r1, specialist-legal-agents-r1 and mcp-r2 findings: shared OAuth registration, plugin upload and update rules, package guard, Cowork source switch, Word)
+> **Last Updated**: 2026-12-02 (Status: the next real setup is the test, #3509). 2026-12-01: reviewed against the dev-tenant registration rules R1–R8 and the accelerator-r1, specialist-legal-agents-r1 and mcp-r2 findings: shared OAuth registration, plugin upload and update rules, package guard, Cowork source switch, Word.
 > **Purpose**: Register, verify, rotate and roll back the "Spaarke MCP" Copilot connector, its Entra client app and the "Spaarke" plugin package, so a second admin can reproduce the dev registration.
 > **Audience**: A Global Administrator (runs every portal step) and the engineer or agent who prepares and verifies.
-> **Status**: Written from the dev registration of 2026-11-08 to 2026-11-24 (`projects/spaarkeai-mcp-bff-api-r1/notes/phase0-registration-facts.md`). It has not yet been followed from scratch by a second admin; the first one to do so records what they had to fix here. That test is still owed (owner, 2026-12-01; tracked as #3509).
+> **Status**: Written from the dev registration of 2026-11-08 to 2026-11-24 (`projects/spaarkeai-mcp-bff-api-r1/notes/phase0-registration-facts.md`). It has not yet been followed from scratch. **The next real tenant setup that follows this guide is its test** (owner decision, 2026-12-02; tracked as #3509): whoever runs it notes every step that was wrong, missing or unclear, fixes this guide in the same change, and closes #3509 with a link to that change.
 
 ---
 
