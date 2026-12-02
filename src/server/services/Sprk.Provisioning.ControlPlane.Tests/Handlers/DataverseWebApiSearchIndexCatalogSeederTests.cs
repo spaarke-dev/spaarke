@@ -202,6 +202,29 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
     }
 
     [Fact]
+    public async Task SeedAsync_ReownPatchThrowsOrItsReadBackFails_FailsNamingTheReown_AndClaimsItUnverified()
+    {
+        foreach (var patchThrows in new[] { true, false })
+        {
+            var fake = new FakeDataverse();
+            await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+            var matters = fake.Row(RecordsIndex, Matter);
+            matters["_ownerid_value"] = OtherOwnerId.ToString("D");
+            fake.PatchThrows = patchThrows;
+            fake.FailReadBackFrom = patchThrows ? null : 1;   // the re-own's read-back is the run's first GET by id
+            fake.Requests.Clear();
+
+            var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+
+            result.Status.Should().Be(AppConfigSeederStatus.Failed);
+            result.Diagnostic.Should().Contain("re-owning the existing").And.Contain(matters["sprk_aisearchindexid"]!.GetValue<string>())
+                .And.Contain(patchThrows ? "PATCH infrastructure error" : "owner read-back failed")
+                .And.Contain("a resume reads the row again and re-owns it if needed");
+            fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post || r.Method == HttpMethod.Delete);
+        }
+    }
+
+    [Fact]
     public async Task SeedAsync_ReownedRowReadsBackWithAnotherOwner_Fails()
     {
         var fake = new FakeDataverse();
@@ -548,6 +571,9 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         /// <summary>When true, a PATCH answers 204 but the owner stays as it was.</summary>
         public bool PatchIgnoresOwner { get; set; }
 
+        /// <summary>When true, every PATCH throws (a transport failure).</summary>
+        public bool PatchThrows { get; set; }
+
         public JsonObject Row(string name, int targetType) => Rows.First(r =>
             r["sprk_searchindexname"]!.GetValue<string>() == name && r["sprk_targetentitytype"]!.GetValue<int>() == targetType);
 
@@ -575,6 +601,11 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
             {
                 var ifMatch = request.Headers.TryGetValues("If-Match", out var values) ? string.Join(",", values) : null;
                 PatchIfMatch.Add(ifMatch);
+                if (PatchThrows)
+                {
+                    throw new HttpRequestException("connection reset");
+                }
+
                 if (FailPatch is { } failPatch)
                 {
                     return Json(failPatch, "{\"error\":{\"message\":\"patch refused\"}}");

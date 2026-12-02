@@ -542,7 +542,23 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
         {
             patchRequest.Headers.Add("If-Match", "*");
             patchRequest.Content = JsonContent.Create(ReownBody(teamId));
-            using var patchResponse = await _httpClient.SendAsync(patchRequest, cancellationToken).ConfigureAwait(false);
+            HttpResponseMessage patchSent;
+            try
+            {
+                patchSent = await _httpClient.SendAsync(patchRequest, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                throw new SeedFailure(
+                    $"{what} failed: PATCH infrastructure error: {ex.GetType().Name}: {ex.Message}. The PATCH may or may not have been applied; " +
+                    "a resume reads the row again and re-owns it if needed. No other column of the row was written." + done);
+            }
+
+            using var patchResponse = patchSent;
             if (!patchResponse.IsSuccessStatusCode)
             {
                 var body = await patchResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -552,7 +568,22 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
             }
         }
 
-        var readBack = await RowByIdAsync(envUri, bearerToken, id, cancellationToken).ConfigureAwait(false);
+        JsonElement? readBack;
+        try
+        {
+            readBack = await RowByIdAsync(envUri, bearerToken, id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is SeedFailure or HttpRequestException or TaskCanceledException or JsonException)
+        {
+            throw new SeedFailure(
+                $"{what} failed: the PATCH was accepted but the owner read-back failed ({(ex is SeedFailure ? ex.Message : $"{ex.GetType().Name}: {ex.Message}")}), " +
+                "so the re-own is unverified; a resume reads the row again and re-owns it if needed. No other column of the row was written." + done);
+        }
+
         if (readBack is null || !IsOwnedBy(readBack.Value, teamId))
         {
             throw new SeedFailure(
