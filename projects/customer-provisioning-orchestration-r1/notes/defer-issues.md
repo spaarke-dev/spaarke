@@ -1102,6 +1102,38 @@ Add the four columns and their relationships to the SpaarkeMaster source in the 
 
 ---
 
+### ISS-056 — Copilot connector runbook: test it on the next real tenant setup
+
+| Field | Value |
+|---|---|
+| **Status** | Open, accepted from spaarkeai-mcp-bff-api-r1 2026-12-02 (owner hand-off; label already swapped). No work now |
+| **Urgency** | next-round (done as part of the next real tenant setup that uses the runbook) |
+| **Filed** | 2026-12-02 (by spaarkeai-mcp-bff-api-r1 as its DEF-002; handed to this project) |
+| **Source** | mcp-r1 message 2026-12-02; #3509 comments; DEF-002 in `projects/spaarkeai-mcp-bff-api-r1/notes/defer-issues.md` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3509 |
+
+**Description**
+
+`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` has not yet been followed from scratch by a second admin or on a clean
+re-run, so steps that are wrong, missing or unclear would only surface on a customer setup. Owner decision: the next real
+tenant setup that follows the runbook is its test.
+
+**Entry-points**
+
+- `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`
+- `gh issue view 3509 --comments`
+
+**Suggested fix**
+
+Whoever runs that setup notes every step that was wrong, missing or unclear, fixes the guide in the same change, and closes
+#3509 with a link to that change.
+
+**Estimated effort**: part of the next tenant setup
+**Blockers**: a real tenant setup that includes the Copilot connector
+**Related**: spaarkeai-mcp-bff-api-r1 DEF-002
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
