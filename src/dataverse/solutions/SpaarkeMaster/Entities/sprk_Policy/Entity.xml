@@ -1325,6 +1325,11 @@
                   <label description="Chase a response" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000006" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="Review intake requests" languagecode="1033" />
+                </labels>
+              </option>
             </options>
           </optionset>
           <displaynames>

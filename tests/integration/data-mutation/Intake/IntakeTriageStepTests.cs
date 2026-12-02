@@ -234,7 +234,7 @@ public sealed class IntakeTriageStepTests
         var bed = Bed(100000002, 0.93, true);
         var runId = await bed.CreateRunAsync();
         // The run received the request (it is the request's current run), as the orchestrator's Receive step leaves it.
-        (await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, CancellationToken.None))
+        (await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, CancellationToken.None))
             .Should().BeTrue();
         bed.Run(runId).State.Markers.Should().NotContainKey(IntakeRunStore.TriageStagedMarker);
 

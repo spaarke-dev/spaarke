@@ -42,6 +42,14 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<AgreementReplanResult> ReplanRefusedEditsAsync(
+        AgreementReplanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ReplanRefusedEditsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

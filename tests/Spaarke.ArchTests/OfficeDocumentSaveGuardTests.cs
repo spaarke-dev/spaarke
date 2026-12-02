@@ -504,6 +504,17 @@ public class OfficeDocumentSaveGuardTests
     /// <summary>The one file allowed to give a create its primary key (the id stamped into the bytes, FR-02).</summary>
     private const string IdSetterFile = PersistenceFile;
 
+    /// <summary>
+    /// The NDA intake harness (spaarke-intake-pipeline-r1 task 015, owner decision 2026-12-01 item 3) also gives its output
+    /// documents their ids: each is derived by the server from the run id and the output's role, so a redelivered Persist finds the
+    /// row it already created instead of creating a second one (FR-07b). Admitted only while every such id is that derivation
+    /// (<see cref="NdaHarnessIdSource"/>); an id taken from a request or a payload would fail here.
+    /// </summary>
+    private const string NdaHarnessFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
+
+    /// <summary>The one expression the NDA harness's document id may come from.</summary>
+    private const string NdaHarnessIdSource = "DeterministicId(request.RunId,\"document:\"+output.Role)";
+
     /// <summary>Sites in <paramref name="source"/> that set a <c>CreateDocumentRequest</c>'s <c>Id</c>.</summary>
     internal static IReadOnlyList<int> CreateIdWrites(string source)
     {
@@ -552,9 +563,17 @@ public class OfficeDocumentSaveGuardTests
             setters.AddRange(CreateIdWrites(source).Select(line => $"{relative}:{line}"));
         }
 
-        Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)),
-            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02). Found:\n  "
-            + string.Join("\n  ", setters));
+        Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)
+                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)),
+            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02) and in "
+            + $"{NdaHarnessFile} (an id derived from the run). Found:\n  " + string.Join("\n  ", setters));
+
+        // The harness's id is the run-derived one and nothing else: one setter, and its local's only source is the derivation.
+        var nda = Code(Read(NdaHarnessFile));
+        Assert.Single(CreateIdWrites(Read(NdaHarnessFile)));
+        Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", nda);
+        Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources(Read(NdaHarnessFile)));
+
 
         var sources = PreAssignedIdSources(Read(OfficeServiceFile));
         Assert.Contains("Guid.NewGuid()", sources);
@@ -611,7 +630,25 @@ public class OfficeDocumentSaveGuardTests
             preAssignedDocumentId = Guid.NewGuid();
             if (preAssignedDocumentId == null) { }
             """));
+
+        // The NDA harness's id source (task 015): the derivation passes; an id from the request, or a second source, does not.
+        Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = request.Content[0].DocumentId;
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            documentId = payload.Id;
+            """));
     }
+
+    /// <summary>Every right-hand side assigned to <c>documentId</c> in <paramref name="source"/>, whitespace removed.</summary>
+    private static List<string> NdaDocumentIdSources(string source) =>
+        Regex.Matches(Code(source), @"\bdocumentId\s*=(?![=>])\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
+            .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
+            .ToList();
 
     // ── G6: the SPE pointer, and an attachment child's parent link, are in the create ───────────────────────────────
 

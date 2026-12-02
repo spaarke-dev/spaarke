@@ -41,6 +41,14 @@ public static class IntakeChannels
     public const int Console = 100000001;
     public const int Email = 100000002;
     public const int Copilot = 100000003;
+
+    /// <summary>
+    /// The value of "send email updates" (<c>sprk_sendemailupdates</c>) a new request takes from its door (FR-12 d; spec Assumptions): ON for
+    /// the Email channel, OFF for Front Door, Console and Copilot (the Copilot default is an open owner question: it stays OFF until the
+    /// owner decides). A door sets the column from this at create; the column's own default never decides. Lives here, not on the status
+    /// notifier, so a door can call it without naming the notifier (only the stage owner may; task 020).
+    /// </summary>
+    public static bool DefaultSendEmailUpdates(int? channel) => channel == Email;
 }
 
 /// <summary>
@@ -86,12 +94,22 @@ public sealed record IntakeRouteDecision(string? RequestType, string? DocumentTy
 public sealed record IntakeAwaitingStep(string Step, DateTimeOffset Since, bool Dispatched = false);
 
 /// <summary>What the persist hook wrote (stage 7), by id.</summary>
+/// <param name="SourceStandard">Task 015 (NFR-09): the standard name and version the outputs were produced against; null when none.</param>
+/// <param name="RefusedEditCount">Task 015 (FR-09f): how many edits were left for the attorney to make by hand (exact).</param>
+/// <param name="RefusedEdits">Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column is 10 000 characters).</param>
 public sealed record IntakePersistedOutputs(
     IReadOnlyDictionary<string, Guid> DocumentIdsByRole,
     IReadOnlyDictionary<string, Guid> ResultIdsByKind,
     Guid? OutputDocumentId,
     bool ApprovalRequired,
-    IReadOnlyList<string> ReturnDocumentRoles);
+    IReadOnlyList<string> ReturnDocumentRoles,
+    string? SourceStandard = null,
+    int RefusedEditCount = 0,
+    IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
+{
+    /// <summary>The most refused edits stored on the run; <see cref="RefusedEditCount"/> stays exact beyond it.</summary>
+    public const int MaxStoredRefusedEdits = 25;
+}
 
 /// <summary>Why a run stopped for an administrator.</summary>
 public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
@@ -180,6 +198,13 @@ public sealed class IntakeRunState
 
     public IntakeRunHold? Held { get; set; }
 
+    /// <summary>
+    /// Task 020 (FR-12): the status emails that could not be sent, keyed <c>status-email-failed:{stage}</c> (the request stage the email
+    /// was for), valued with the closed failure code. A run-state entry, not <c>sprk_errorcode</c>: the terminal write of a run clears
+    /// the error columns and a held run owns them, but nothing clears this, and the admin read (task 023) shows the state. Codes only.
+    /// </summary>
+    public Dictionary<string, string>? StatusEmailFailures { get; set; }
+
     public IntakeRunClaim? Claim { get; set; }
 
     /// <summary>
@@ -194,19 +219,67 @@ public sealed class IntakeRunState
     /// <item>A step's first start takes the highest attempt of the run (1 for the first step), so the redline after a re-driven segment
     /// ranks after it.</item>
     /// </list>
-    /// Engine steps are named by operation (task 014), so two steps never share an operation and a first start never repeats a key.
+    /// A step is named by its operation (task 014) or by <c>operation.suffix</c> (task 015b: <c>redline.repair</c> runs <c>redline</c>
+    /// again). Two steps on one operation must not share a key, an output path or a dispatch order, so a step's first start after
+    /// another step of the run used the same operation takes at least one more than that operation's highest attempt (segment 1,
+    /// redline 1, redline.repair 2). A run with no suffixed step never has two steps on one operation: the rule changes nothing.
     /// </summary>
     public int BeginExternalStep(string step, DateTimeOffset now)
     {
         var highest = DispatchAttempts.Count == 0 ? 0 : DispatchAttempts.Values.Max();
         var last = DispatchAttempts.TryGetValue(step, out var recorded) ? recorded : 0;
         var attempt = last == 0
-            ? Math.Max(highest, 1)
+            ? Math.Max(Math.Max(highest, 1), HighestAttemptOfOtherStepOnSameOperation(step) + 1)
             : Awaiting is { Dispatched: false } awaiting && awaiting.Step == step ? last : highest + 1;
         DispatchAttempts[step] = attempt;
         Awaiting = new IntakeAwaitingStep(step, now);
         return attempt;
     }
+
+    /// <summary>The highest attempt another step of the run used on <paramref name="step"/>'s operation; 0 when none (or no operation).</summary>
+    private int HighestAttemptOfOtherStepOnSameOperation(string step)
+    {
+        var operation = Engine.IntakeEngineOperations.OperationOfStep(step);
+        if (operation is null)
+        {
+            return 0;
+        }
+
+        var highest = 0;
+        foreach (var (other, attempt) in DispatchAttempts)
+        {
+            if (other != step && Engine.IntakeEngineOperations.OperationOfStep(other) == operation)
+            {
+                highest = Math.Max(highest, attempt);
+            }
+        }
+
+        return highest;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="step"/> is the step that runs the engine dispatch <paramref name="dispatch"/> (task 015b-3a): the step's
+    /// operation is the dispatch's, and, for a step named <c>operation.suffix</c>, the attempt is the one the step was started under.
+    /// A step named by its operation keeps the step-only rule (the run's recorded execution id binds the attempt, and a state written
+    /// before attempts were stored has none). Every place that matches a completion or a timeout to the awaited step uses this.
+    /// </summary>
+    public bool StepRunsDispatch(string? step, Engine.IntakeEngineDispatchId dispatch)
+    {
+        var operation = Engine.IntakeEngineOperations.OperationOfStep(step);
+        if (operation is null || operation != dispatch.Operation)
+        {
+            return false;
+        }
+
+        return step == operation || (DispatchAttempts.TryGetValue(step!, out var attempt) && attempt == dispatch.DispatchAttempt);
+    }
+
+    /// <summary>
+    /// The step the run awaits when it is the step that runs <paramref name="dispatch"/>; otherwise null. When <paramref name="dispatched"/>
+    /// is true the wait must already be a dispatched one.
+    /// </summary>
+    public string? AwaitedStepFor(Engine.IntakeEngineDispatchId dispatch, bool dispatched = false) =>
+        Awaiting is { } awaiting && (!dispatched || awaiting.Dispatched) && StepRunsDispatch(awaiting.Step, dispatch) ? awaiting.Step : null;
 
     public bool IsCompleted(IntakeRunStage stage) => Completed.Contains(stage.ToString(), StringComparer.Ordinal);
 

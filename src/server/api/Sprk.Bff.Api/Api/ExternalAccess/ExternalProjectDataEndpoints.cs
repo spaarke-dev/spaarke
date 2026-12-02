@@ -131,7 +131,7 @@ public static class ExternalProjectDataEndpoints
         // GET /api/v1/external/projects/{id}/documents
         group.MapGet("/projects/{id:guid}/documents", GetDocuments)
             .WithName("GetExternalProjectDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadProjectDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.Project))
             .WithSummary("Get documents for a Secure Project")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -263,7 +263,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/matters/{id:guid}/documents", GetMatterDocuments)
             .WithName("GetExternalMatterDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadMatterDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.Matter))
             .WithSummary("Get documents for a matter the caller can read")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -304,7 +304,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/workassignments/{id:guid}/documents", GetWorkAssignmentDocuments)
             .WithName("GetExternalWorkAssignmentDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadWorkAssignmentDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.WorkAssignment))
             .WithSummary("Get documents for a work assignment the caller can read")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -345,7 +345,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/servicerequests/{id:guid}/documents", GetServiceRequestDocuments)
             .WithName("GetExternalServiceRequestDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.ServiceRequest))
             .WithSummary("Get documents for a service request the caller submitted")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -669,10 +669,7 @@ public static class ExternalProjectDataEndpoints
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return DenyDocumentParent(parentKind);
 
-        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
-        // is hidden, even when it is also filed under this record (one seam call per page).
-        var documents = await HideInvoiceLinkedAsync(
-            await dataService.GetDocumentsAsync(parentKind, parentId, callerContext, ct), callerContext, hideInvoices, logger, "documents", ct);
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, callerContext, dataService, hideInvoices, logger, ct);
         return Results.Ok(new ExternalDocumentListResponse
         {
             Value = documents.Value,
@@ -694,6 +691,61 @@ public static class ExternalProjectDataEndpoints
                         && await DataverseAdmitsDocumentDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), logger, ct),
         });
     }
+
+    /// <summary>
+    /// The documents the list route returns for a parent the caller already holds Read on: the parent's documents
+    /// (<see cref="ExternalDataService.GetDocumentsAsync"/>, with its root rule and narrowing) minus those of an invoice the caller may
+    /// not see.
+    /// </summary>
+    private static async Task<ExternalCollectionResponse<ExternalDocumentDto>> VisibleDocumentsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct) =>
+        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
+        // is hidden, even when it is also filed under this record (one seam call per page).
+        await HideInvoiceLinkedAsync(
+            await dataService.GetDocumentsAsync(parentKind, parentId, caller, ct), caller, hideInvoices, logger, "documents", ct);
+
+    /// <summary>
+    /// The ids of the documents the caller's own <c>GET /{parent}/{id}/documents</c> would list (spaarke-intake-pipeline-r1 task 024, for
+    /// the run-status route's output ids): the list route's workforce ceiling (<see cref="ReadCeiling"/>, the set its group filter checks),
+    /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
+    /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
+    /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// </summary>
+    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalModuleRegistry modules, IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, ILogger logger,
+        CancellationToken ct)
+    {
+        // Review 2 F4: the list route's ceiling first — a caller the list would refuse (403) sees none of its ids here either.
+        if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, ReadCeiling(parentKind), ct))
+            return new HashSet<Guid>();
+
+        var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
+            caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
+        if (upstreamFault is not null)
+            return null;
+        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+            return new HashSet<Guid>();
+
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
+        return documents.Value
+            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
+    }
+
+    /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
+    /// route and <see cref="ListedDocumentIdsAsync"/> read one definition.</summary>
+    private static IReadOnlyList<WorkforceCeilingRequirement> ReadCeiling(ExternalDataService.DocumentParentKind parentKind) =>
+        parentKind switch
+        {
+            ExternalDataService.DocumentParentKind.Project => WorkforceRoleCeilingGate.ReadProjectDocuments,
+            ExternalDataService.DocumentParentKind.Matter => WorkforceRoleCeilingGate.ReadMatterDocuments,
+            ExternalDataService.DocumentParentKind.WorkAssignment => WorkforceRoleCeilingGate.ReadWorkAssignmentDocuments,
+            ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.ReadServiceRequestDocuments,
+            _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
+        };
 
     /// <summary>The <c>sprk_document</c> Delete privilege, as the privilege reader names it.</summary>
     internal const string DeleteDocumentPrivilege = "prvDeletesprk_Document";

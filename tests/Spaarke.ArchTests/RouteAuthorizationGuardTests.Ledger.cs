@@ -344,14 +344,25 @@ public partial class RouteAuthorizationGuardTests
             + "caller and must be Incoming and filed against the inquiry named. GET /api/v1/inquiries/for-todo/{todoId} (task 154) "
             + "carries RecordRouteAccessAuthorizationFilter(\"read\", sprk_todos, todoId) and reads the To Do, the inquiry and its "
             + "replies AS THE CALLER: a refused read is the uniform 404, a fault 503."),
-        new GovernedFile("Api/Intake/IntakeApprovalEndpoints.cs", Scope.RouteLevelGate,
-            "POST /api/v1/intake/requests/{requestId}/claim (spaarke-intake-pipeline-r1 task 017, FR-11) -- a member of the request's "
-            + "owning team claims an intake request waiting for approval. RequireAuthorization on the group, then "
-            + "IntakeApprovalAuthorizationFilter runs IntakeApprovalService.AuthorizeAsync AS THE CALLER before the handler: Read AND Write "
-            + "on the request through the probe's gate question (any failure, fault or unknown id: the uniform 404), then owning-team "
-            + "membership and the caller's own single linked contact (403). The handler runs the same chain again before its one write, "
-            + "which is conditional on the row version (never a create). Approve and reject are not here: they are decision plan actions "
-            + "on the commit route, whose executors run the same chain plus the claimer check."),
+        new GovernedFile("Api/Signals/SignalClaimEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/v1/signals/{signalId}/claim (spaarke-intake-pipeline-r1 task 025, FR-11; replaced task 017's "
+            + "POST /api/v1/intake/requests/{requestId}/claim, retired) -- the caller claims a Decide-lane Work Item whose core record needs a "
+            + "claim (today an intake request). The client names only the Signal. The gate is in the handler path (HandlerDecisions), the "
+            + "Signals routes' self-authorizing capability idiom: DecisionCapability.ClaimAsync authorizes the Signal through "
+            + "SignalCoreRecordAccess.AuthorizeAsync AS THE CALLER, readability only (enforceDoLaneMine false, uac-r2 F4: the Signal, then its "
+            + "core record; the uniform 404 / single 403 for an unresolved caller; a read fault is the same 404, never a 503 before the record "
+            + "checks), and "
+            + "only then hands the Signal's own core record to the core table's IWorkItemClaimHandler; the intake handler runs "
+            + "IntakeApprovalService's chain AS THE CALLER (Read AND Write on the request: the uniform 404; owning team and single contact: "
+            + "403; then the kill switch, the state and the row-version-conditional write, never a create). A Signal outside the Decide lane "
+            + "or on a core table with no handler is the uniform 404."),
+        new GovernedFile("Api/Intake/IntakeRunStatusEndpoints.cs", Scope.RouteLevelGate,
+            "GET /api/intake/requests/{requestId}/runs (spaarke-intake-pipeline-r1 task 024, FR-16) -- the Console's run status of an intake "
+            + "request. The route carries the credited AddEndpointFilter<IntakeRunStatusAuthorizationFilter>: Read on the sprk_servicerequest "
+            + "AS THE CALLER through IntakeRunStatusService.GetCallerRightsAsync (the equalised gate question); no Read, an unknown id and a "
+            + "fault are one 404 with no data. The read is app-only (IntakeRunStore, intake job type only, status columns only); a read "
+            + "fault after authorization is 503; an output document id is shown only when it is filed on the request and the caller can "
+            + "read it (IntakeRunStatusService.CallerReadableOutputs, asked as the caller; an unknown answer is 503)."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -665,6 +676,17 @@ public partial class RouteAuthorizationGuardTests
             + "(ModuleEntitlementResolver.IsEntitledAsync — the /me/entitlements set, partner switch included) and has a "
             + "contact; the one row it writes app-only names that contact as sprk_requestedby, so it lands only in the "
             + "caller's own Service Requests set. Takes no record id."),
+        new GovernedFile("Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs", Scope.GroupGated,
+            "GET /api/v1/external/servicerequests/{id}/runs (spaarke-intake-pipeline-r1 task 024, FR-16) on the COLLABORATION group: the "
+            + "Front Door's run status of the caller's own request. The route carries the credited "
+            + "AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>: the servicerequests requester scope of the message routes "
+            + "(ExternalMessageEndpoints.GetRecordRightsDecisionAsync: sprk_requestedby = the caller's contact through the service-requests "
+            + "module, the invoice rule for a linked request), app-only, no OBO. Another contact, no contact, an unknown id, an undecided "
+            + "refusal and any fault are one 404 with no data; a read fault after authorization is 503. Workforce ceiling (uac-r2 ruling "
+            + "(a)): RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestRuns), Read on sprk_servicerequest and on "
+            + "sprk_processingjob, this route only; the group's filter refuses a workforce contact whose role lacks either (403) before "
+            + "the requester check. Output document ids are only those the requester's own GET /servicerequests/{id}/documents would "
+            + "list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync, that route's workforce ceiling included)."),
         new GovernedFile("Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs", Scope.GroupGated,
             "POST /api/v1/external/{matters|projects|workassignments}/{id}/invoice-submissions, GET /api/v1/external/invoice-submissions"
             + "/{id} and GET /api/v1/external/invoice-submissions (ebilling-r1 task 044, FR-17 SPA channel, NFR-10) on the COLLABORATION "
@@ -1321,9 +1343,19 @@ public partial class RouteAuthorizationGuardTests
     // 158 -> 159 (2026-11-28, spaarke-intake-pipeline-r1 task 023, FR-15). Net +1: Api/Admin/IntakeRunsAdminEndpoints.cs ADDED --
     // the /api/admin/intake group (runs list and detail, DLQ list and re-drive). Classified by GovernedFiles (RouteLevelGate: the group
     // carries RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    // 159 -> 159 (2026-11-30, spaarke-intake-pipeline-r1 task 025, FR-11). Net 0: Api/Intake/IntakeApprovalEndpoints.cs DELETED (with
+    // its IntakeApprovalAuthorizationFilter and that filter's credited form; retirement pinned by IntakeClaimRouteRetirementTests) and
+    // Api/Signals/SignalClaimEndpoints.cs ADDED -- POST /api/v1/signals/{signalId:guid}/claim. Classified by GovernedFiles
+    // (RouteLevelGate) and HandlerDecisions below (DecisionCapability.ClaimAsync -> SignalCoreRecordAccess.AuthorizeAsync).
+    // 159 -> 161 (2026-12-01, spaarke-intake-pipeline-r1 task 024, FR-16). Net +2: Api/Intake/IntakeRunStatusEndpoints.cs ADDED --
+    // GET /api/intake/requests/{requestId:guid}/runs (RouteLevelGate: the credited AddEndpointFilter<IntakeRunStatusAuthorizationFilter>)
+    // -- and Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs ADDED -- GET /api/v1/external/servicerequests/{id:guid}/runs
+    // (GroupGated: the credited AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>). Both classified by GovernedFiles.
     // 159 -> 158 (2026-11-29, spaarkeai-mcp-bff-api-r2 merge of master 37f1c49c71): master 159 (both intake files above) with
     // r2 task 001's AgentEndpoints.cs removal (-1).
-    private const int ExpectedEndpointFileCount = 158;
+    // 161 / 158 -> 160 (2026-12-01, spaarke-intake-pipeline-r1 merge of master 0478529063): master 158 plus this branch's net +2
+    // (task 025 net 0, task 024 +2).
+    private const int ExpectedEndpointFileCount = 160;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1413,12 +1445,6 @@ public partial class RouteAuthorizationGuardTests
         new CreditedForm("AddRecordRouteAccessAuthorizationFilter", "Api/Filters/RecordRouteAccessAuthorizationFilter.cs",
             "RetrievePrincipalAccess on the route record over OBO via CallerRecordAccessProbe "
             + "(RecordRouteAccessAuthorizationFilter.cs:110), 403 on deny (:155); the probe throwing is a denial (task 076)."),
-        new CreditedForm("AddEndpointFilter<IntakeApprovalAuthorizationFilter>", "Api/Intake/IntakeApprovalAuthorizationFilter.cs",
-            "spaarke-intake-pipeline-r1 task 017: the filter (IntakeApprovalAuthorizationFilter.cs:24) runs IntakeApprovalService.AuthorizeAsync "
-            + "and returns its refusal without calling next (:25), whose first I/O is RetrievePrincipalAccess on the route request over OBO via "
-            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeApprovalService.cs:195), requiring Read AND Write (:196); "
-            + "no right, a fault, an unknown id or a row that is not an intake request is the uniform 404 (:198, :206, :212); then owning-team "
-            + "membership and the caller's own single linked contact, 403 otherwise (:226). IntakeApprovalService is in DecisionServices."),
         new CreditedForm("AddEntityAccessFilter", "Api/Filters/EntityAccessFilter.cs",
             "OBO RetrievePrincipalAccess (AppendTo) on SaveRequest.TargetEntity via CallerRecordAccessProbe.GetCallerRightsAsync "
             + "(EntityAccessFilter.cs:276), 403 on deny (:291). Its pass-through on a null target is in the task-167 note."),
@@ -1491,6 +1517,17 @@ public partial class RouteAuthorizationGuardTests
             "Task 140: a CONTACT principal holding Collaborate or Full Access on the named record, from the evaluator's "
             + "post-veto rights (principal.RightsOn, ContactGrantorAuthorizationFilter.cs:182, :272); a revoke needs a row the "
             + "caller issued (one 404, :253); an unmapped request type is denied (:146-151)."),
+        new CreditedForm("AddEndpointFilter<IntakeRunStatusAuthorizationFilter>", "Api/Intake/IntakeRunStatusEndpoints.cs",
+            "spaarke-intake-pipeline-r1 task 024: the caller's rights on the route's sprk_servicerequest, asked AS THE CALLER through "
+            + "IntakeRunStatusService.GetCallerRightsAsync (IntakeRunStatusEndpoints.cs:127), which asks "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:126) and answers None for no "
+            + "token, an empty id and any fault (:121, :132); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:128); "
+            + "a refusal, a missing service or an unparsable id is the one 404 (:124, :130)."),
+        new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
+            "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
+            + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
+            + "ExternalIntakeRunStatusEndpoints.cs:111), requiring Read in AccessRights (:115); an undecided refusal and any fault deny (:120); "
+            + "a missing principal, an unparsable id or a missing reader is the one 404 (:136-143, :150). App-only, no OBO."),
         new CreditedForm("AddExternalInvoiceSubmissionAuthorizationFilter", "Api/ExternalAccess/ExternalInvoiceSubmissionAuthorizationFilter.cs",
             "ebilling-r1 task 044: a submit needs Read and Create on the route's core record from the evaluator's post-veto rights "
             + "(principal.RightsOn, ExternalInvoiceSubmissionAuthorizationFilter.cs:153) and a firm among the caller contact's conferring "
@@ -2528,6 +2565,20 @@ public partial class RouteAuthorizationGuardTests
             + "(:342-343; D-141): not the caller's own work is NotFound, a fault Unavailable. "
             + "Anything but Allowed returns before the plan is read (DecisionCapability.cs:101-104; mapped by DecisionResultMapper to the uniform 404, "
             + "the caller_unresolved 403 or the subject-read or \"mine\" fault 503)."),
+        new HandlerDecision("POST /api/v1/signals/{signalId:guid}/claim", "ClaimAsync", "IDataverseUserClient",
+            new[] { "DecisionCapability.ClaimAsync", "SignalCoreRecordAccess.AuthorizeAsync" },
+            "spaarke-intake-pipeline-r1 task 025 (FR-11; uac-r2 pin 1): the handler calls DecisionCapability.ClaimAsync "
+            + "(SignalClaimEndpoints.cs:54), which after a no-caller guard (UserContextRequired, nothing read, DecisionCapability.Claim.cs:17) "
+            + "runs SignalCoreRecordAccess.AuthorizeAsync (:20): the Signal (SignalCoreRecordAccess.cs:198) and then its core record (:268) "
+            + "read AS THE CALLER through IDataverseUserClient. Anything but Allowed returns before any claim work (:21-23; mapped by "
+            + "DecisionResultMapper to the uniform 404, the caller_unresolved 403 or the 503); a Signal outside the Decide lane, a core table "
+            + "with no IWorkItemClaimHandler or no core id is the uniform 404 (:27-31). Only then is the Signal's OWN core record (never a "
+            + "client value) handed to the handler (:34). The intake handler (IntakeWorkItemClaimHandler.cs:151) runs "
+            + "IntakeApprovalService.ClaimAsync, whose first I/O is RetrievePrincipalAccess on the request over OBO via "
+            + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeApprovalService.cs:240), requiring Read AND Write (any "
+            + "failure, fault or a row that is not an intake request: NotFound, the same uniform 404); then owning-team membership and the "
+            + "caller's own single linked contact (403), then the kill switch, the state and the row-version-conditional write. "
+            + "IntakeApprovalService is in DecisionServices."),
         new HandlerDecision("POST /api/v1/signals/{signalId:guid}/decision", "CommitDecisionAsync", "IDataverseUserClient",
             new[] { "DecisionCapability.CommitAsync", "DecisionCommitService.CommitAsync", "SignalCoreRecordAccess.AuthorizeAsync" },
             "Ontology task 043; spaarkeai-mcp-bff-api-r1 task 014 (B-1): the handler calls DecisionCapability.CommitAsync "

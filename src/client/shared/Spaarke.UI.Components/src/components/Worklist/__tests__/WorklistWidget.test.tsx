@@ -494,6 +494,18 @@ describe('opening the wizard (D-26: in-app, on the list the user is looking at)'
     ).toEqual(['closedToday', 'lanes']);
   });
 
+  it('reads the lanes again once the wizard closed after a claim was answered in it (task 025, ontology-r1 review finding 3)', async () => {
+    const launchWizard: Launch = jest.fn(async request => {
+      request.onClaimChanged?.({ signalId: D5 });
+      return { opened: true };
+    });
+    const { service } = renderWidget({ launchWizard });
+    await ready();
+    await waitFor(() => expect(service.read).toHaveBeenCalledTimes(2));
+    await userEvent.click(openedLine('Do', 0));
+    await waitFor(() => expect(service.read).toHaveBeenCalledTimes(4));
+  });
+
   it('does not re-read when nothing was recorded', async () => {
     const { service, launchWizard } = renderWidget();
     await ready();

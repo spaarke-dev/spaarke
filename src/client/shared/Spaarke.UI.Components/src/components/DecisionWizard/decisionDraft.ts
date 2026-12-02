@@ -397,6 +397,15 @@ export function deriveRecordClass(
   };
 }
 
+/**
+ * Whether the plan lets the item be dismissed at all. A plan that offers NO dismissal reasons (the intake approval and triage plans,
+ * whose server refuses a dismissal) has no dismissal path: skipping every action records nothing, and Confirm asks for an action
+ * instead of a reason. A plan with reasons is unchanged.
+ */
+export function hasDismissalPath(plan: DecisionPlan): boolean {
+  return plan.dismissalReasons.length > 0;
+}
+
 /** The dismissal's reason is valid when it is on the lane's list and, for Other, has detail. */
 export function dismissalValid(plan: DecisionPlan, draft: ItemDraft): boolean {
   const reason = plan.dismissalReasons.find(r => r.code === draft.dismissalCode);

@@ -64,7 +64,10 @@ public class DocumentAccessPermissionWriterGuardTests
             "(CreateDocumentRequest.AccessInheritanceRecord). The stager writes both in the one create and refuses a value " +
             "without its record (DocumentCommunicationFieldsStagingTests). ebilling-r1 task 095: the same method's " +
             "submissionNarrowing branch sets Restricted with the NON-provisional AccessInheritance.OwnNarrowing(Restricted) and " +
-            "the submission marker, for the from-email submission's .eml only (SubmissionMarkerWriterGuardTests)."),
+            "the submission marker, for the from-email submission's .eml only (SubmissionMarkerWriterGuardTests). " +
+            "spaarke-intake-pipeline-r1 task 015: NdaIntakeHarness.RestrictUntilReturn sets Restricted with the NON-provisional " +
+            "AccessInheritance.OwnNarrowing(Restricted) on each NDA intake output, so the requester's external listing hides it until " +
+            "the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists both record setters)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs", "BindInCreateAccessPermission",
             "field-mapping-server-write-path-r1 task 022b: step 10 of the unified create. A document's value comes only from " +
             "CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync, which decides it through " +

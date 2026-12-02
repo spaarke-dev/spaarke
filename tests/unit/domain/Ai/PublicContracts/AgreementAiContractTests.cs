@@ -18,9 +18,10 @@ public sealed class AgreementAiContractTests
     {
         { "ClassifyAsync", ai => ai.ClassifyAsync(new AgreementClassifyRequest { DocumentText = "x" }) },
         { "BuildEditPlanAsync", ai => ai.BuildEditPlanAsync(new AgreementEditPlanRequest { SegmentationJson = "{}" }) },
+        { "ReplanRefusedEditsAsync", ai => ai.ReplanRefusedEditsAsync(new AgreementReplanRequest { SegmentationJson = "{}", KeptPlanJson = "{}", RefusedEdits = [] }) },
     };
 
-    // ADR-032 P3: with the compound AI gate off, both methods fail fast with the facade's own error code, so the intake
+    // ADR-032 P3: with the compound AI gate off, every method fails fast with the facade's own error code, so the intake
     // orchestrator holds the run instead of reading an empty classification or sending a document out with no review.
     [Theory]
     [MemberData(nameof(Capabilities))]

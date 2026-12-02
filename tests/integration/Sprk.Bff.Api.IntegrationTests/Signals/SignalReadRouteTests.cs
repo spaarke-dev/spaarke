@@ -2426,6 +2426,11 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         private int _number;
 
         public Guid? ActingAs { get; set; }
+
+        /// <summary>spaarke-intake-pipeline-r1 task 025: the service-request claim fact this world answers (none by default: no row carries a
+        /// claim). The factory registers it in place of the real intake handler, whose read and contact resolution are pinned by
+        /// IntakeWorkItemClaimHandlerTests and SignalClaimContractTests.</summary>
+        public ScriptedWorkItemClaimHandler Claims { get; } = new("sprk_servicerequest");
         public int PageSize { get; init; } = 5000;
 
         // ── task 222: latency, in-flight count and cancellation hooks on every caller and app-only call ────────────────
@@ -3464,6 +3469,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             {
                 services.RemoveAll<IDataverseUserClient>();
                 services.AddScoped<IDataverseUserClient>(_ => new FakeUserClient(this));
+                // spaarke-intake-pipeline-r1 task 025: the claim fact is the current world's (see World.Claims).
+                services.RemoveAll<IWorkItemClaimHandler>();
+                services.AddScoped<IWorkItemClaimHandler>(_ => World.Claims);
                 services.RemoveAll<IIdentityNormalizationService>();
                 services.AddSingleton<IIdentityNormalizationService>(_ => new FakeIdentity(this));
                 services.RemoveAll<ICallerSystemUserResolver>();

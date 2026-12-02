@@ -25,7 +25,7 @@ import { MetricCardRow } from '../WorkspaceShell/MetricCardRow';
 import { MatterCard } from './MatterCard';
 import { bucketLaneItems, buildLaneCountCards } from './laneCountFilters';
 import type { LaneFilterKey } from './laneCountFilters';
-import type { OpenItemEvent, WorklistItem, WorklistLane } from './types';
+import type { OpenItemEvent, WorklistCore, WorklistItem, WorklistLane } from './types';
 import { hiddenItemsNote } from './worklistView';
 import type { LaneView } from './worklistView';
 
@@ -42,6 +42,8 @@ export interface WorklistLanePanelProps {
   aggregateRow?: React.ReactNode;
   /** Optional per-item seam, passed to each `MatterCard` (see `MatterCardProps.renderItem`); absent keeps every item a standard line. */
   renderItem?: (item: WorklistItem) => React.ReactNode;
+  /** Optional per-item action seam, passed to each `MatterCard` (see `MatterCardProps.renderItemAction`); absent adds nothing to any row. */
+  renderItemAction?: (item: WorklistItem, core: WorklistCore | null) => React.ReactNode;
   /** Optional content rendered directly under the lane header, before the cards and the list; absent renders nothing. */
   belowHeader?: React.ReactNode;
   /**
@@ -88,6 +90,7 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
   onStart,
   aggregateRow,
   renderItem,
+  renderItemAction,
   belowHeader,
   hideItemList = false,
 }) => {
@@ -202,6 +205,7 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
                 note={hiddenItemsNote(g.hiddenCount, g.group.core?.typeLabel, g.group.core === null)}
                 today={today}
                 renderItem={renderItem}
+                renderItemAction={renderItemAction}
               />
             ))}
           </div>

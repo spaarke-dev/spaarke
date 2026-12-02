@@ -79,8 +79,8 @@ public class IntakeApprovalPolicyDefinitionTests
         policy["lane"]!.GetValue<string>().Should().Be("Decide");
         policy["subjectType"]!.GetValue<string>().Should().Be("Service Request");
         policy["countsTowardSuppression"]!.GetValue<bool>().Should().BeFalse("D-11: an intake item is never suppressed by other Signals");
-        // Deviation recorded for task 019: no intake work type yet, so the Console shows the item under Other.
-        policy["workType"].Should().BeNull();
+        // Task 019: both policies carry the intake work type (label of sprk_worktype 100000006), so the Console counts them under their own card.
+        policy["workType"]!.GetValue<string>().Should().Be("Review intake requests");
         // The script creates the policy disabled; the owner turns it on.
         policy.ContainsKey("enabled").Should().BeFalse();
     }

@@ -118,6 +118,10 @@ public sealed class DataverseUserClient : IDataverseUserClient
         SendAsync(HttpMethod.Get, $"/api/data/v9.2/{relativePath.TrimStart('/')}", jsonBody: null, cancellationToken);
 
     /// <inheritdoc />
+    public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Get, $"/api/data/v9.2/{relativePath.TrimStart('/')}", jsonBody: null, cancellationToken, preferFormattedValues: true);
+
+    /// <inheritdoc />
     public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Post, absoluteApiPath, jsonBody, cancellationToken);
 
@@ -150,7 +154,8 @@ public sealed class DataverseUserClient : IDataverseUserClient
         CancellationToken cancellationToken,
         bool preferRepresentation = false,
         bool ifMatchAnyExisting = false,
-        string? ifMatch = null)
+        string? ifMatch = null,
+        bool preferFormattedValues = false)
     {
         if (string.IsNullOrEmpty(_environmentUrl))
         {
@@ -265,6 +270,11 @@ public sealed class DataverseUserClient : IDataverseUserClient
             // dataverse.create_record: echo the created row so the handler can extract the
             // primary id for citation referencing (task-009; task-008 review suggestion).
             request.Headers.Add("Prefer", "return=representation");
+        }
+        if (preferFormattedValues)
+        {
+            // Task 025: the display text of each returned column as the caller sees it (a lookup's related name), on the caller's own read.
+            request.Headers.TryAddWithoutValidation("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
         }
         if (ifMatchAnyExisting)
         {

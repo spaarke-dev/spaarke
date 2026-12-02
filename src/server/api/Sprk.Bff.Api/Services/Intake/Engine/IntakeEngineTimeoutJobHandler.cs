@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Intake.Engine;
@@ -10,7 +11,9 @@ namespace Sprk.Bff.Api.Services.Intake.Engine;
 /// message handled by an <see cref="IJobHandler"/>, no timer service). The dispatcher schedules one per request, before it sends the
 /// request; when it fires and the run is STILL awaiting that exact dispatch, the run is HELD with <see cref="IntakeEngineCodes.Timeout"/>
 /// ("engine timeout") and admin-attention text, and its request stage is left as it was (spec NFR-05: held, not Failed; an
-/// administrator re-drives the run, which dispatches the step again under a new attempt).
+/// administrator re-drives the run, which dispatches the step again under a new attempt). A REPAIR step
+/// (<see cref="IntakeEngineOperations.IsRepairStep"/>, task 015b) is the exception: a repair of a first pass that already stands never
+/// holds the run, so its timeout records <see cref="IntakeEngineResultKinds.RepairSkipped"/> (<c>repair_skipped:timeout</c>) and continues it.
 /// </summary>
 /// <remarks>
 /// <para><b>Only a waiting run times out.</b> A completion that was handled first cleared the wait, so the timeout of a dispatch that
@@ -29,11 +32,13 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadJson = IntakeEngineJson.Options;
 
     private readonly IntakeRunStore _store;
+    private readonly JobSubmissionService _jobs;
     private readonly ILogger<IntakeEngineTimeoutJobHandler> _logger;
 
-    public IntakeEngineTimeoutJobHandler(IntakeRunStore store, ILogger<IntakeEngineTimeoutJobHandler> logger)
+    public IntakeEngineTimeoutJobHandler(IntakeRunStore store, JobSubmissionService jobs, ILogger<IntakeEngineTimeoutJobHandler> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -78,9 +83,50 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
+        // The awaited step that runs this dispatch (task 015b-3a); the store checks it again on its own read. No such step: not this wait.
+        var awaitedStep = run.State.AwaitedStepFor(dispatch);
+        if (awaitedStep is null)
+        {
+            // An earlier delivery recorded this repair's skip and died before the continuation was sent: finish it.
+            if (!IntakeRunStore.IsTerminalStatus(run.Status) && !run.State.Markers.ContainsKey(dispatch.ContinuationMarker)
+                && run.State.Steps.Any(r => r.Value.Kind == IntakeEngineResultKinds.RepairSkipped && run.State.StepRunsDispatch(r.Key, dispatch)
+                    && r.Value.Reference == IntakeEngineRepairSkips.TokenFor(IntakeEngineCodes.Timeout)))
+            {
+                await IntakeEngineCompletionJobHandler.ContinueAsync(_store, _jobs, run, dispatch, ct).ConfigureAwait(false);
+                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+            }
+
+            _logger.LogInformation(
+                "Intake run {RunId}: not awaiting {Operation} attempt {DispatchAttempt}; the engine timeout changes nothing",
+                dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
+        if (IntakeEngineOperations.IsRepairStep(awaitedStep))
+        {
+            // Task 015b: a repair of a first pass that already stands never holds the run: the skip is recorded and the run continues.
+            var skip = new IntakeHarnessResultReference
+            {
+                Kind = IntakeEngineResultKinds.RepairSkipped,
+                Reference = IntakeEngineRepairSkips.TokenFor(IntakeEngineCodes.Timeout),
+            };
+            if (!await _store.RecordExternalStepResultAsync(dispatch.RunId, awaitedStep, skip, ct, expectedExecutionId: dispatch.Key, acceptUnrecordedExecution: true).ConfigureAwait(false))
+            {
+                // Changed since the read (a completion recorded, a hold, another delivery): decide again on the stored state.
+                _logger.LogInformation("Intake run {RunId}: the run changed while the repair's timeout was recorded; it is decided again", dispatch.RunId);
+                return JobOutcome.Failure(job.JobId, JobType, "the run changed while the repair timeout was recorded", job.Attempt, stopwatch.Elapsed);
+            }
+
+            _logger.LogWarning(
+                "Intake run {RunId}: no completion for the repair {Operation} attempt {DispatchAttempt} within the hard timeout; the repair is skipped ({Token}) and the first pass stands",
+                dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt, skip.Reference);
+            await IntakeEngineCompletionJobHandler.ContinueAsync(_store, _jobs, run, dispatch, ct).ConfigureAwait(false);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
         var stop = new IntakeExternalStop(
             IntakeExternalStopKind.Hold, IntakeEngineOperations.StageOf(dispatch.Operation), IntakeEngineCodes.Timeout, TimeoutMessage);
-        var result = await _store.StopAwaitedStepAsync(dispatch.RunId, dispatch.Operation, dispatch.Key, acceptUnrecordedExecution: true, stop, ct).ConfigureAwait(false);
+        var result = await _store.StopAwaitedStepAsync(dispatch.RunId, awaitedStep, dispatch.Key, acceptUnrecordedExecution: true, stop, ct).ConfigureAwait(false);
         switch (result)
         {
             case IntakeExternalWriteResult.Written:
