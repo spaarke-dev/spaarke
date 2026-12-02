@@ -150,6 +150,45 @@ public sealed class NdaIntakeHarnessSubjectTests
         bed.Run.Run(runId).State.Outputs.Should().BeEquivalentTo(outputs);
     }
 
+    // ── the engine reads each subject's own draft (task 021c-2b) ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ProcessAsync_TwoFixedSubjects_StagesTwoDifferentSources_AndEachSubjectsDispatchesNameTheirOwn()
+    {
+        var bed = new NdaBed("nda-01");
+        var secondDraft = System.Text.Encoding.UTF8.GetBytes("SYNTHETIC-SECOND-DRAFT-BYTES");
+        bed.DraftBytesOf[SecondDraftId] = secondDraft;
+        bed.Run.SeedDocument(SecondDraftId);
+        var runId = await bed.Run.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDraftId]);
+        bed.Run.FixSubjects(runId, IntakeRunTestBed.DocumentId, SecondDraftId);
+
+        await DriveToApprovalAsync(bed, runId);
+
+        // Two staged sources, one per subject, each holding its own subject's bytes (the second never reads the first's blob).
+        var sources = bed.Blobs.Names.Select(n => n.Name).Where(n => n.StartsWith($"{runId:D}/in/source", StringComparison.Ordinal)).ToList();
+        sources.Should().BeEquivalentTo($"{runId:D}/in/source.docx", $"{runId:D}/in/source@1.docx");
+        bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source.docx")!.Content.Should().Equal(bed.Draft);
+        bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source@1.docx")!.Content.Should().Equal(secondDraft);
+
+        // Every dispatch (segment and redline, per subject) names its subject: none for subject 0, "subject": 1 for subject 1.
+        var sent = bed.Requests
+            .Where(r => r.Job.JobType == IntakeEngineJobTypes.Request)
+            .Select(r => (Operation: r.Job.Payload!.RootElement.GetProperty("operation").GetString()!,
+                          Subject: r.Job.Payload!.RootElement.TryGetProperty("subject", out var s) ? s.GetInt32() : 0,
+                          r.Job.IdempotencyKey))
+            .ToList();
+        sent.Select(s => (s.Operation, s.Subject)).Should().BeEquivalentTo(new[]
+        {
+            (IntakeEngineOperations.Segment, 0), (IntakeEngineOperations.Redline, 0),
+            (IntakeEngineOperations.Segment, 1), (IntakeEngineOperations.Redline, 1),
+        });
+
+        // The run-wide attempt numbering keeps every key (and so every output prefix and marker) apart across subjects.
+        sent.Select(s => s.IdempotencyKey).Should().OnlyHaveUniqueItems();
+        sent.Select(s => IntakeEngineDispatchId.TryParseKey(s.IdempotencyKey, out var id) ? id.OutPrefix : null)
+            .Should().OnlyHaveUniqueItems().And.NotContainNulls();
+    }
+
     // ── state size at the subject cap (design 021c §3, "State size") ──────────────────────────────────────────────
 
     [Fact]

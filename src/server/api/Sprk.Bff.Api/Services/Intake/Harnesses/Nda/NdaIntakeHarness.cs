@@ -399,6 +399,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Segment,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
         }, ct).ConfigureAwait(false);
@@ -630,6 +631,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Redline,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
             OpenPlan = _ => Task.FromResult<Stream>(new MemoryStream(planBytes, writable: false)),
@@ -881,6 +883,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Redline,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
             OpenPlan = _ => Task.FromResult<Stream>(new MemoryStream(planBytes, writable: false)),

@@ -3,8 +3,10 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from datetime import timedelta
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -95,6 +97,67 @@ class EnvelopeTests(unittest.TestCase):
                 parse_request(json.dumps(doc).encode())
             self.assertEqual(ctx.exception.code, code)
 
+    # --- task 021c-2b: the optional subject -------------------------------------------------------------------------
+    def test_no_subject_is_subject_zero_and_reads_the_unscoped_source(self):
+        body, sent = fakes.envelope()
+        self.assertNotIn("subject", sent["payload"])
+        req = parse_request(body)
+        self.assertEqual(req.subject, 0)
+        self.assertEqual(req.paths.source, f"{sent['subjectId']}/in/source.docx")
+
+    def test_a_subject_scopes_the_source_name_and_nothing_else(self):
+        for subject, name in ((0, "source.docx"), (1, "source@1.docx"), (2, "source@2.docx")):
+            with self.subTest(subject=subject):
+                body, sent = fakes.envelope(operation="redline", dispatch_attempt=3, payload_extra={"subject": subject})
+                req = parse_request(body)
+                run = sent["subjectId"]
+                self.assertEqual(req.subject, subject)
+                self.assertEqual(req.paths.source, f"{run}/in/{name}")
+                # the key, the plan, the outputs and the marker are the run-wide attempt's, unchanged by the subject
+                self.assertEqual(req.idempotency_key, f"IntakeEngine:{run}:redline:3")
+                self.assertEqual(req.paths.plan, f"{run}/in/redline/3/plan.json")
+                self.assertEqual(req.paths.out_prefix, f"{run}/out/redline/3/")
+                self.assertEqual(req.paths.marker, f"{run}/markers/redline/3.json")
+
+    def test_rejects_a_subject_that_is_out_of_range_or_not_an_integer(self):
+        cases = ((-1, "bad_subject"), (3, "bad_subject"), (1000, "bad_subject"),
+                 ("1", "wrong_type:payload.subject"), (True, "wrong_type:payload.subject"),
+                 (False, "wrong_type:payload.subject"), (1.0, "wrong_type:payload.subject"),
+                 (None, "wrong_type:payload.subject"))
+        for value, code in cases:
+            with self.subTest(subject=value):
+                body, _ = fakes.envelope(payload_extra={"subject": value})
+                with self.assertRaises(InvalidEnvelope) as ctx:
+                    parse_request(body)
+                self.assertEqual(ctx.exception.code, code)
+
+    def test_the_job_downloads_the_subjects_own_source_and_never_another(self):
+        container = fakes.FakeContainer()
+        staging = azure_io.BlobStaging(container)
+        body, sent = fakes.envelope(operation="segment", payload_extra={"subject": 1})
+        req = parse_request(body)
+        run = sent["subjectId"]
+        container.put(f"{run}/in/source.docx", b"SUBJECT-ZERO")
+        container.put(f"{run}/in/source@1.docx", b"SUBJECT-ONE")
+        seen = []
+
+        def segment(_settings, source, _out_dir, _deadline):
+            with open(source, "rb") as f:
+                seen.append(f.read())
+            return engines.EngineResult(engines.OUTCOME_COMPLETED)
+
+        with tempfile.TemporaryDirectory() as workdir, mock.patch.object(engines, "run_segment", segment):
+            main._run_engines(req, staging, config(), workdir, deadline=None)
+        self.assertEqual(seen, [b"SUBJECT-ONE"])
+
+        # a subject-1 message with only subject 0's draft staged never falls back to it: the download fails
+        other = fakes.FakeContainer()
+        other.put(f"{run}/in/source.docx", b"SUBJECT-ZERO")
+        with tempfile.TemporaryDirectory() as workdir, mock.patch.object(engines, "run_segment", segment):
+            with self.assertRaises(Exception):
+                main._run_engines(req, azure_io.BlobStaging(other), config(), workdir, deadline=None)
+        self.assertEqual(seen, [b"SUBJECT-ONE"])
+
     def test_rejects_non_json_and_oversized_bodies(self):
         for body, code in ((b"\xff\xfe", "not_json"), (b"[1]", "not_object"), (b"{" + b" " * 70000 + b"}",
                                                                                "body_size")):
@@ -171,6 +234,11 @@ class PathTests(unittest.TestCase):
         self.assertEqual(p.plan, "6f1c1d2e-0000-4000-8000-000000000001/in/redline/3/plan.json")
         self.assertEqual(p.output("clean.docx"), "6f1c1d2e-0000-4000-8000-000000000001/out/redline/3/clean.docx")
         self.assertEqual(p.marker, "6f1c1d2e-0000-4000-8000-000000000001/markers/redline/3.json")
+        # task 021c-2b: subject 0 (the default) is today's name; subject k >= 1 is scoped
+        self.assertEqual(StagingPaths("6f1c1d2e-0000-4000-8000-000000000001", "redline", 3, 0).source,
+                         "6f1c1d2e-0000-4000-8000-000000000001/in/source.docx")
+        self.assertEqual(StagingPaths("6f1c1d2e-0000-4000-8000-000000000001", "redline", 3, 2).source,
+                         "6f1c1d2e-0000-4000-8000-000000000001/in/source@2.docx")
         s = StagingPaths("6f1c1d2e-0000-4000-8000-000000000001", "segment", 1)
         self.assertEqual(s.output("clauses.json"), "6f1c1d2e-0000-4000-8000-000000000001/out/segment/1/clauses.json")
 

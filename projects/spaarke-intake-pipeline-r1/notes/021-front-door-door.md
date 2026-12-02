@@ -356,3 +356,50 @@ Not done: no publish-size measurement (no package or file added to the BFF), no 
 ### Left for 021c-3
 
 Return over N subjects (`FrontDoorReturn.cs:223-232`: split keys, `OutputDocumentIdFor(runId, role, k)`); `IntakeRefusedEditsView` passing `Subject`; the FoundStep "Document k+1" label (only when `Subject` is present).
+
+## 021c-2b — the engine reads each subject's own draft
+
+Fixes the first "Found, not fixed" item of 021c-2 (the engine read `{runId}/in/source.docx` for every subject). Paths are under `src/server/api/Sprk.Bff.Api/` unless noted.
+
+### What changed
+
+| Change | File:line |
+|---|---|
+| `IntakeEngineDispatchId` gains `int Subject = 0` (the 3-argument construction still works). `Source` = `{runId}/in/source.docx` for subject 0 and `{runId}/in/source@{k}.docx` for k ≥ 1, through `IntakeSubjectKeys.Scope`. `IsValid` also needs 0 ≤ `Subject` ≤ `MaxSubject` (2, the engine's bound). `Key`, `TimeoutKey`, `ContinuationMarker`, `Plan`, `DispatchMarker`, `OutPrefix` are unchanged | `Services/Intake/Engine/IntakeEngineContract.cs:173`, `:187`, `:200` |
+| `IntakeEngineRequestPayload` gains `int? Subject`, omitted from the JSON when null; `For(id)` sets it only when the subject is 1 or more, so a subject-0 message is byte-identical to today's | `IntakeEngineContract.cs:259`, `:266` |
+| `IntakeEngineDispatchRequest.Subject`; the dispatcher builds the id with it, stages `id.Source`, and sends the payload from `For(id)` | `Services/Intake/Engine/IntakeEngineDispatcher.cs:34`, `:94`, `:168` |
+| The NDA harness passes `request.Subject` in all three dispatches (segment, redline, and the refused-edit rewrite `redline.repair`). `OpenSource` already opened subject k's document: its target is read from the first item of the subject's own `Content` | `Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs:402`, `:634`, `:886` |
+| Engine job envelope: optional integer payload `subject` (0 to `MAX_SUBJECTS` - 1 = 2); a bool, a non-int or a missing-type value is `wrong_type:payload.subject`, a value out of range is `bad_subject`; `StagingPaths.source` and `EngineRequest.subject` carry it; docstring layout updated | `src/server/services/Sprk.Intake.EngineJob/entrypoint/envelope.py` |
+
+**Completion contract: unchanged.** A completion names its dispatch by operation, run and attempt, and the BFF derives the output prefix from those. The subject is never needed to read a completion, so `IntakeEngineCompletion`, `TryParseKey`, the completion payload and `completion_body` are untouched. `Subject` is deliberately not part of `Key`.
+
+**Why the other names stay unscoped (verified, not assumed).** The orchestrator numbers dispatch attempts run-wide, so each subject's segment and redline run under attempts of their own (segment 1 / segment@1 2 / redline 2 / redline@1 3, from 021c-1). `Key`, `OutPrefix`, `Plan` and the marker therefore differ between subjects already. The two-subject NDA seam test asserts every key and output prefix of a two-subject run is distinct.
+
+**Wire format.** One-subject runs send exactly `{"operation":..,"runId":..,"dispatchAttempt":..}`, so an engine image built before this change still accepts every subject-0 message. A message with `subject` is refused by that old image as `payload_unknown_field`.
+
+### Tests (KEEP paths, synthetic data only)
+
+- `tests/integration/seam/Intake/IntakeEngineDispatchSeamTests.cs` (3 new): subject 0 names, keys, paths and the exact payload JSON as literals; subjects 1 and 2 stage `source@1.docx` / `source@2.docx` from their own `OpenSource`, each read once, and send `"subject":k`; two subjects never share a staged blob, a subject of 3 or -1 is invalid and a dispatch with it throws before anything is staged.
+- `tests/integration/seam/Intake/NdaIntakeHarnessSubjectTests.cs` (1 new): a two-subject NDA run through the real orchestrator, harness and dispatcher stages two different sources (subject 1's bytes are its own draft's), each subject's segment and redline dispatch carry its own subject, and all four keys and output prefixes differ. `NdaBed.DraftBytesOf` lets a document have its own bytes.
+- `src/server/services/Sprk.Intake.EngineJob/tests/test_envelope_and_marker.py` (4 new, plus `test_paths_are_derived_from_ids_only` extended; 44 run, 34 pass, the 10 failures are the pre-existing ones below): no subject gives `source.docx`; subject 0, 1, 2 give `source.docx`, `source@1.docx`, `source@2.docx` with every other path unchanged; -1, 3, 1000, `"1"`, `true`, `false`, `1.0` and `null` are rejected; the job downloads subject 1's own blob and never falls back to subject 0's; `StagingPaths` literals.
+
+### Deploy note (binding)
+
+**The dev engine image must be rebuilt and redeployed before any multi-subject run reaches dev.** Until then an old image refuses a subject-1 message (`payload_unknown_field`, dead-lettered `InvalidFormat`), and the run waits for its hard timeout. One-subject runs stay compatible with the current image. No door creates a multi-subject run yet, so nothing breaks today. No deploy was done here.
+
+### Noticed, not changed
+
+- The BFF's `IntakePipeline:MaxSubjectsPerRun` is configurable. A value above 3 passes the triage cap check, but a dispatch of subject 3 or more now throws `ArgumentException` in the dispatcher (the engine accepts 0..2), so the run would fail at that step. The cap and the engine's `MAX_SUBJECTS` must be raised together.
+- The engine-job suite has 10 failures and errors that exist without this change (9 failures in `test_message_flow` and an error in `test_golden_parity`'s `setUpClass`: the engine child processes run `python -I` and cannot import `lxml` on this machine). `python -I -m unittest` cannot import `azure` here either (user site-packages), so the suite was run as `python -m unittest discover -s tests -t .` from the service folder; there is no pytest on this machine.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before (BFF): `Source` made unscoped and the harness's three `Subject = request.Subject` lines removed, filter `IntakeEngineDispatchSeamTests\|NdaIntakeHarnessSubjectTests`; both files then restored and compared with `cmp` | 3 failed, 83 passed: `Dispatch_ASubjectOfOneOrMore_…`, `Dispatch_TwoSubjects_NeverShareAStagedSourceBlob`, `ProcessAsync_TwoFixedSubjects_StagesTwoDifferentSources_…`. The subject-0 literal test passes in both states, as it must. (The new tests do not compile against the pre-change contract: there is no `Subject`.) |
+| After: the same filter | 86 / 86 pass |
+| Fail before (Python): `envelope.py` from HEAD, `python -m unittest tests.test_envelope_and_marker` | 14 failures and errors (every new case); 16 / 16 pass after |
+| Engine-job suite, `python -m unittest discover -s tests -t .` | 44 run, 34 pass; the same 10 failures as before the change (9 `test_message_flow` failures and the `test_golden_parity` `setUpClass` error), identical names before and after |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1473 passed, 4 skipped (live-model), 0 failed; 1469 before the 4 new cases |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass, no guard change |

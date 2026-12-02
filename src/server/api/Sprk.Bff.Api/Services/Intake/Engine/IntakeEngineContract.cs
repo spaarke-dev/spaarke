@@ -159,14 +159,28 @@ public static class IntakeEngineCodes
 /// One run dispatches <c>segment</c> and then <c>redline</c> under the same attempt, so the key carries the operation. A second pass
 /// over the same operation (the refused-edit rewrite, a re-drive after a held check) uses the next attempt: an attempt is spent once
 /// its completion was handled, and its staged inputs and outputs are never overwritten.
+/// <para>
+/// Task 021c-2b: <see cref="Subject"/> is the run's subject document (0 for the first and for a run with one). It selects only the staged
+/// source (<see cref="Source"/>); every other name below stays as it was, because the orchestrator's run-wide attempt numbering gives each
+/// subject's dispatch its own attempt, so <see cref="Key"/> and the paths derived from it are already distinct per subject. It is not part
+/// of <see cref="Key"/>, so a completion (which carries no subject) still names its dispatch, and the subject is never needed to read it.
+/// </para>
 /// </remarks>
-public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operation, int DispatchAttempt)
+/// <param name="RunId">The run.</param>
+/// <param name="Operation">The engine operation.</param>
+/// <param name="DispatchAttempt">The run-wide dispatch attempt.</param>
+/// <param name="Subject">The subject document, 0 for the first.</param>
+public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operation, int DispatchAttempt, int Subject = 0)
 {
     /// <summary>The engine's own bound (envelope.py <c>MAX_DISPATCH_ATTEMPT</c>).</summary>
     public const int MaxDispatchAttempt = 1000;
 
-    /// <summary>True when the operation is known, the run id is set and the attempt is in 1..<see cref="MaxDispatchAttempt"/>.</summary>
-    public bool IsValid => RunId != Guid.Empty && IntakeEngineOperations.IsKnown(Operation) && DispatchAttempt is >= 1 and <= MaxDispatchAttempt;
+    /// <summary>The engine's own bound on the subject number (envelope.py <c>MAX_SUBJECTS</c> - 1): the BFF's default <c>MaxSubjectsPerRun</c> of 3 allows subjects 0..2.</summary>
+    public const int MaxSubject = 2;
+
+    /// <summary>True when the operation is known, the run id is set, the attempt is in 1..<see cref="MaxDispatchAttempt"/> and the subject is in 0..<see cref="MaxSubject"/>.</summary>
+    public bool IsValid => RunId != Guid.Empty && IntakeEngineOperations.IsKnown(Operation) && DispatchAttempt is >= 1 and <= MaxDispatchAttempt
+        && Subject is >= 0 and <= MaxSubject;
 
     /// <summary>The engine request's idempotency key and the run's execution id.</summary>
     public string Key => $"IntakeEngine:{RunId:D}:{Operation}:{DispatchAttempt.ToString(CultureInfo.InvariantCulture)}";
@@ -179,8 +193,11 @@ public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operatio
 
     // Staging layout (envelope.py): the BFF writes in/, the job writes out/ and markers/. dispatch/ is the BFF's, under in/.
 
-    /// <summary>The draft, one per run: <c>{runId}/in/source.docx</c>.</summary>
-    public string Source => $"{RunId:D}/in/source.docx";
+    /// <summary>
+    /// The subject's draft: <c>{runId}/in/source.docx</c> for subject 0, <c>{runId}/in/source@{k}.docx</c> for subject k ≥ 1
+    /// (<see cref="IntakeSubjectKeys.Scope"/>), so two subjects never share a staged source.
+    /// </summary>
+    public string Source => $"{RunId:D}/in/{IntakeSubjectKeys.Scope("source", Subject)}.docx";
 
     /// <summary>The edit plan of one redline attempt: <c>{runId}/in/redline/{attempt}/plan.json</c>.</summary>
     public string Plan => $"{RunId:D}/in/redline/{DispatchAttempt.ToString(CultureInfo.InvariantCulture)}/plan.json";
@@ -234,8 +251,21 @@ public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operatio
     }
 }
 
-/// <summary>The payload of the engine request: the closed set <c>{operation, runId, dispatchAttempt}</c> (envelope.py <c>_PAYLOAD</c>).</summary>
-public sealed record IntakeEngineRequestPayload(string Operation, Guid RunId, int DispatchAttempt);
+/// <summary>
+/// The payload of the engine request: the closed set <c>{operation, runId, dispatchAttempt}</c> plus, for a subject k ≥ 1 only,
+/// <c>subject</c> (envelope.py <c>_PAYLOAD</c>, <c>_PAYLOAD_OPTIONAL</c>). Subject 0 is the absent property, so a one-subject run's message
+/// is the one an engine image built before subjects accepts.
+/// </summary>
+public sealed record IntakeEngineRequestPayload(
+    string Operation,
+    Guid RunId,
+    int DispatchAttempt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Subject = null)
+{
+    /// <summary>The payload of <paramref name="id"/>: <c>subject</c> only when it is not 0.</summary>
+    internal static IntakeEngineRequestPayload For(IntakeEngineDispatchId id) =>
+        new(id.Operation, id.RunId, id.DispatchAttempt, id.Subject == 0 ? null : id.Subject);
+}
 
 /// <summary>The payload of the scheduled timeout: the same three ids.</summary>
 public sealed record IntakeEngineTimeoutPayload(string Operation, Guid RunId, int DispatchAttempt);

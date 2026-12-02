@@ -1539,7 +1539,8 @@ internal sealed class NdaBed
                 SourceFileName is null || SourceGone ? null : new IntakeSourceFile(id, SourceDrive, "item-of-the-draft", SourceFileName));
         Run.TextReader
             .Setup(r => r.OpenSourceAsync(It.IsAny<IntakeSourceFile>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new MemoryStream(Draft));
+            .ReturnsAsync((IntakeSourceFile file, CancellationToken _) =>
+                new MemoryStream(DraftBytesOf.TryGetValue(file.DocumentId, out var own) ? own : Draft));
 
         Run.AgreementAi
             .Setup(a => a.BuildEditPlanAsync(It.IsAny<AgreementEditPlanRequest>(), It.IsAny<CancellationToken>()))
@@ -1685,6 +1686,9 @@ internal sealed class NdaBed
     public string PlanJson { get; }
     public JsonArray PlanEdits { get; }
     public byte[] Draft { get; }
+
+    /// <summary>Task 021c-2b: the bytes of a document that is not the default <see cref="Draft"/> (a run's second subject); read by document id.</summary>
+    public Dictionary<Guid, byte[]> DraftBytesOf { get; } = new();
     public string? SourceFileName { get; init; } = DraftFileName;
 
     /// <summary>When set, the draft can no longer be located (deleted, or its pointer refused at read).</summary>

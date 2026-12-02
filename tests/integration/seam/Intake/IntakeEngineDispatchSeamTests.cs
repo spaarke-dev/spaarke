@@ -103,6 +103,77 @@ public sealed class IntakeEngineDispatchSeamTests
         bed.SourceOpens.Should().Be(1, "one draft per run: staged once");
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Task 021c-2b: a run's subjects each stage and name their own source
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Dispatch_SubjectZero_KeepsTheOneSubjectNamesKeysPathsAndWireBytes()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        await bed.Dispatcher.DispatchAsync(bed.Request(runId, Redline, attempt: 2), CancellationToken.None);
+
+        var id = new IntakeEngineDispatchId(runId, Redline, 2);
+        id.Subject.Should().Be(0);
+        id.Source.Should().Be($"{runId:D}/in/source.docx");
+        id.Key.Should().Be($"IntakeEngine:{runId:D}:redline:2");
+        id.TimeoutKey.Should().Be($"IntakeEngineTimeout:{runId:D}:redline:2");
+        id.ContinuationMarker.Should().Be("engine-continued:redline:2");
+        id.Plan.Should().Be($"{runId:D}/in/redline/2/plan.json");
+        id.DispatchMarker.Should().Be($"{runId:D}/in/dispatch/redline/2.json");
+        id.OutPrefix.Should().Be($"{runId:D}/out/redline/2/");
+
+        // The message body is byte-identical to the one an engine image built before subjects accepts: no `subject` property at all.
+        bed.Requests.Select(r => r.Job.Payload!.RootElement.GetRawText()).Should().Equal(
+            $$"""{"operation":"segment","runId":"{{runId:D}}","dispatchAttempt":1}""",
+            $$"""{"operation":"redline","runId":"{{runId:D}}","dispatchAttempt":2}""");
+        bed.Blobs.Names.Select(n => n.Name).Should().Contain($"{runId:D}/in/source.docx").And.NotContain(n => n.Contains("source@"));
+    }
+
+    [Fact]
+    public async Task Dispatch_ASubjectOfOneOrMore_StagesItsOwnDraftUnderItsOwnNameAndSendsItsSubject()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync(); // segment, attempt 1, subject 0: the draft is staged once
+
+        await bed.Dispatcher.DispatchAsync(bed.Request(runId, Segment, attempt: 2, subject: 1), CancellationToken.None);
+        await bed.Dispatcher.DispatchAsync(bed.Request(runId, Redline, attempt: 3, subject: 2), CancellationToken.None);
+
+        bed.SourceOpensBySubject.Should().Equal(new Dictionary<int, int> { [0] = 1, [1] = 1, [2] = 1 }, "each subject's draft is read from SharePoint Embedded once, for its own dispatch");
+        Encoding.UTF8.GetString(bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source.docx")!.Content).Should().Be(EngineBed.DraftText);
+        Encoding.UTF8.GetString(bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source@1.docx")!.Content).Should().Be(EngineBed.DraftText + "|subject 1");
+        Encoding.UTF8.GetString(bed.Blobs.Get(EngineBed.Container, $"{runId:D}/in/source@2.docx")!.Content).Should().Be(EngineBed.DraftText + "|subject 2");
+
+        bed.Requests.Select(r => r.Job.Payload!.RootElement.GetRawText()).Should().Equal(
+            $$"""{"operation":"segment","runId":"{{runId:D}}","dispatchAttempt":1}""",
+            $$"""{"operation":"segment","runId":"{{runId:D}}","dispatchAttempt":2,"subject":1}""",
+            $$"""{"operation":"redline","runId":"{{runId:D}}","dispatchAttempt":3,"subject":2}""");
+        bed.Requests.Select(r => r.Job.IdempotencyKey).Should().Equal(
+            $"IntakeEngine:{runId:D}:segment:1", $"IntakeEngine:{runId:D}:segment:2", $"IntakeEngine:{runId:D}:redline:3");
+    }
+
+    [Fact]
+    public async Task Dispatch_TwoSubjects_NeverShareAStagedSourceBlob()
+    {
+        var bed = new EngineBed();
+        var runId = await bed.StartAsync();
+        await bed.Dispatcher.DispatchAsync(bed.Request(runId, Segment, attempt: 2, subject: 1), CancellationToken.None);
+
+        var sources = bed.Blobs.Names.Select(n => n.Name).Where(n => n.StartsWith($"{runId:D}/in/source", StringComparison.Ordinal)).ToList();
+        sources.Should().BeEquivalentTo($"{runId:D}/in/source.docx", $"{runId:D}/in/source@1.docx");
+        var contents = sources.Select(n => Encoding.UTF8.GetString(bed.Blobs.Get(EngineBed.Container, n)!.Content)).ToList();
+        contents.Should().OnlyHaveUniqueItems("a second subject never reads the first subject's staged draft");
+
+        // The ids themselves: only the source name depends on the subject; one run-wide attempt per dispatch keeps every other name apart.
+        new[] { 0, 1, 2 }.Select(s => new IntakeEngineDispatchId(runId, Segment, 1, s).Source).Should().OnlyHaveUniqueItems();
+        new IntakeEngineDispatchId(runId, Segment, 1, 3).IsValid.Should().BeFalse("the engine refuses a subject of 3 or more");
+        new IntakeEngineDispatchId(runId, Segment, 1, -1).IsValid.Should().BeFalse();
+        var act = () => bed.Dispatcher.DispatchAsync(bed.Request(runId, Segment, attempt: 3, subject: 3), CancellationToken.None);
+        await act.Should().ThrowAsync<ArgumentException>();
+        bed.Blobs.Names.Select(n => n.Name).Should().NotContain($"{runId:D}/in/source@3.docx");
+    }
+
     [Fact]
     public async Task Dispatch_ARedlineStagesItsPlanPerAttempt()
     {
@@ -1447,6 +1518,7 @@ internal sealed class EngineBed
     public Action? OnSchedule { get; set; }
     public Action? OnRequest { get; set; }
     public int SourceOpens;
+    public Dictionary<int, int> SourceOpensBySubject { get; } = new();
 
     public EngineBed(bool engineConfigured = true, bool withRepairStep = false)
     {
@@ -1541,16 +1613,19 @@ internal sealed class EngineBed
         return runId;
     }
 
-    public IntakeEngineDispatchRequest Request(Guid runId, string operation, int attempt) => new()
+    public IntakeEngineDispatchRequest Request(Guid runId, string operation, int attempt, int subject = 0) => new()
     {
         RunId = runId,
         Operation = operation,
         DispatchAttempt = attempt,
+        Subject = subject,
         CorrelationId = IntakeRunTestBed.CorrelationId,
         OpenSource = _ =>
         {
             SourceOpens++;
-            return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(DraftText)));
+            SourceOpensBySubject[subject] = SourceOpensBySubject.GetValueOrDefault(subject) + 1;
+            // subject 0's draft is the one text every earlier test asserts; another subject's draft is told apart by a suffix
+            return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(subject == 0 ? DraftText : $"{DraftText}|subject {subject}")));
         },
         OpenPlan = operation == IntakeEngineOperations.Redline
             ? _ => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(PlanText)))

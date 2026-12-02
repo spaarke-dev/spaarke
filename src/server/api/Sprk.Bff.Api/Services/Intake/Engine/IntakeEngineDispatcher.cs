@@ -27,7 +27,13 @@ public sealed record IntakeEngineDispatchRequest
     /// <summary>The run's correlation id (NFR-06), carried on the request, the timeout message and the engine's logs.</summary>
     public string? CorrelationId { get; init; }
 
-    /// <summary>Opens the submitted draft (read from SharePoint Embedded by the harness). Called only when <c>{runId}/in/source.docx</c> is absent.</summary>
+    /// <summary>
+    /// Task 021c-2b: the run's subject document this dispatch works on (0 for the first). It names the staged source
+    /// (<see cref="IntakeEngineDispatchId.Source"/>) and is sent to the engine only when it is 1 or more.
+    /// </summary>
+    public int Subject { get; init; }
+
+    /// <summary>Opens the submitted draft of <see cref="Subject"/> (read from SharePoint Embedded by the harness). Called only when its staged source (<see cref="IntakeEngineDispatchId.Source"/>) is absent.</summary>
     public required Func<CancellationToken, Task<Stream>> OpenSource { get; init; }
 
     /// <summary>Opens the edit plan JSON of a redline (required for it). Called only when this attempt's plan blob is absent.</summary>
@@ -85,10 +91,10 @@ public sealed class IntakeEngineDispatcher
     public async Task<IntakeHarnessStepOutcome> DispatchAsync(IntakeEngineDispatchRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var id = new IntakeEngineDispatchId(request.RunId, request.Operation, request.DispatchAttempt);
+        var id = new IntakeEngineDispatchId(request.RunId, request.Operation, request.DispatchAttempt, request.Subject);
         if (!id.IsValid)
         {
-            throw new ArgumentException("The dispatch needs a run id, a known operation and an attempt from 1 to 1000.", nameof(request));
+            throw new ArgumentException("The dispatch needs a run id, a known operation, an attempt from 1 to 1000 and a subject from 0 to 2.", nameof(request));
         }
 
         if (id.Operation == IntakeEngineOperations.Redline && request.OpenPlan is null)
@@ -159,7 +165,7 @@ public sealed class IntakeEngineDispatcher
             MaxAttempts = JobContract.MaxDeliveryCount,
             CreatedAt = now,
             Payload = JsonSerializer.SerializeToDocument(
-                new IntakeEngineRequestPayload(id.Operation, id.RunId, id.DispatchAttempt), IntakeEngineJson.Options),
+                IntakeEngineRequestPayload.For(id), IntakeEngineJson.Options),
         };
         await _jobs.SubmitToNamedQueueAsync(job, options.RequestQueueName, ct).ConfigureAwait(false);
 
