@@ -440,7 +440,10 @@
          have NO JSON mirror in the repo at all — intentionally NOT seeded by
          this task (see DataverseWebApiChartDefSeeder.cs file header SCOPE
          DECISION). -->
-    <EmbeddedResource Include="..\..\..\..\infrastructure\dataverse\charts\upcoming-todos-*.json"
+    <!-- ISS-057 (2026-12-02): plus the six rows the main forms bind by fixed id
+         (files carry "recordId"; exported from spaarkedev1). Listed by name so the
+         unrelated planning-doc JSON in the same folder is never embedded. -->
+    <EmbeddedResource Include="..\..\..\..\infrastructure\dataverse\charts\upcoming-todos-*.json;..\..\..\..\infrastructure\dataverse\charts\matter-health.json;..\..\..\..\infrastructure\dataverse\charts\matter-budget.json;..\..\..\..\infrastructure\dataverse\charts\tasks-and-events.json;..\..\..\..\infrastructure\dataverse\charts\project-health.json;..\..\..\..\infrastructure\dataverse\charts\project-budget.json;..\..\..\..\infrastructure\dataverse\charts\due-date-card-list.json"
                        Link="Handlers\AppConfigSeed\ChartDefs\%(Filename)%(Extension)">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

@@ -1134,6 +1134,114 @@ Whoever runs that setup notes every step that was wrong, missing or unclear, fix
 
 ---
 
+### ISS-057 — New stamps get none of the six VisualHost chart rows the main forms reference by id
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress — ACME fixed by hand 2026-12-02 (owner go); seeder fix on this branch |
+| **Urgency** | now |
+| **Filed** | 2026-12-02 |
+| **Source** | Owner report 2026-12-02: budget and KPI cards on the ACME Matter form do not work |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3539 |
+
+**Description**
+
+The Matter, Project and Work Assignment main forms bind their VisualHost controls to six `sprk_chartdefinition` rows by
+fixed id (static `chartDefinitionId` form parameter): MATTER HEALTH `a8b8df8b`, MATTER BUDGET `7bf5b79e`, TASKS & EVENTS
+`154bd4a4`, PROJECT HEALTH `0e26da24`, PROJECT BUDGET `09a588b8`, Due Date Card List `54ccfb01`. H12b's
+`DataverseWebApiChartDefSeeder` seeded only the four "Upcoming To Dos" rows, with new ids, so on a new stamp the six
+cards render nothing. On ACME the six rows were upserted by id from the repo seed files on 2026-12-02 (owner go); the
+reporting lookups (`sprk_reportingentity` / `sprk_reportingview`) were left out because VisualHost does not read them and
+their target rows are not provisioned.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiChartDefSeeder.cs`
+- `infrastructure/dataverse/charts/{matter-health,matter-budget,tasks-and-events,project-health,project-budget,due-date-card-list}.json`
+- `src/client/pcf/VisualHost/control/services/ConfigurationLoader.ts`
+
+**Fix**
+
+Seed files carry a fixed `recordId`; the seeder upserts those by id (PATCH by key) and sends every field in `record`.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: PROJECT BUDGET's drill-through `sprk_invoicepage.html` exists on no environment (dev included) — open as
+#1951; not swapped to `sprk_invoicespage.html` because that page handles matters only. The `sprk_valueformat` Currency
+value in the budget rows is ISS-059. TASKS & EVENTS filters on `sprk_eventtype_ref` rows, which new stamps also lack
+(ISS-039). Dev has 21 chart rows; the other ~11 are not referenced by any form and stay unseeded.
+
+---
+
+### ISS-058 — H9 does not retry a transient 504 on the Kudu zip-deploy POST
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-02 |
+| **Source** | ACME run e054b844 failed at H9 2026-12-02 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3540 |
+
+**Description**
+
+H9 fails the run on the first non-success response to its Kudu zip-deploy POST. ACME run e054b844 got
+`[kudu-zip-deploy-failed] ... HTTP 504 Gateway Timeout` while the S1 plan's CPU sat near 99% for 15–20 minutes after
+H4/H4b's app-setting writes restarted both slots. No deployment was created; a manual resume after the plan recovered
+went through. The operator should not have to resume a run for a transient gateway error.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/KuduZipDeployer.cs`
+- `sprk-acme-prod-plan` CPU metrics, 2026-12-02 ~10:15–10:45Z
+
+**Suggested fix**
+
+Retry the POST on 502/503/504 and on request timeout with backoff (a few minutes in total), checking
+`api/deployments/latest` first so an accepted deployment is not started twice. Optionally wait for the staging slot's
+`/healthz` before POSTing.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: ISS-048 (H13 Cost Management 429, the same class of transient failure; it recurred on the resumed run
+e054b844 at 12:56Z)
+
+---
+
+### ISS-059 — VisualHost value format: the Dataverse "Currency" option is 1000005, the client enum expects 100000005
+
+| Field | Value |
+|---|---|
+| **Status** | Open (VisualHost owner to choose the fix) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-02 |
+| **Source** | Review of the ISS-057 chart seed files |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3541 |
+
+**Description**
+
+SpaarkeMaster's `sprk_chartdefinition.sprk_valueformat` choice defines Currency as 1000005; VisualHost's `ValueFormat`
+enum has `Currency = 100000005`, so it reads Currency rows as an unknown format. MATTER BUDGET and PROJECT BUDGET show
+currency only because their `sprk_optionsjson` also sets `"valueFormat":"currency"`; a chart relying on the column alone
+gets no currency formatting. The seed files copy dev faithfully, so new stamps behave as dev does.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_chartdefinition/Entity.xml` (`sprk_valueformat`)
+- `src/client/shared/Spaarke.Visuals/src/types/index.ts` (`ValueFormat`)
+- `infrastructure/dataverse/charts/{matter,project}-budget.json`
+
+**Suggested fix**
+
+Accept 1000005 as Currency in VisualHost's parser (no data change), or add option 100000005 in a SpaarkeMaster release,
+move rows to it and update the two seed files.
+
+**Estimated effort**: 1–2 hours (parser route)
+**Blockers**: none
+**Related**: ISS-057
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
