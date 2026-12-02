@@ -1366,7 +1366,7 @@ Make the required-level update wait for a settled read of the length the previou
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Open; delete REJECTED (owner, 2026-12-02: "isn't this an important capability?"). Traced 2026-12-02: added with the Finance Intelligence MVP (e5850a8509, 2026-02-12) per its design ("if confidence < configurable threshold → classify as Unknown (send to review anyway)"); no reader was ever written. Today a NotInvoice answer is never sent to review at ANY confidence. Dormant only because nothing enqueues the job (#1920); spaarke-intake-pipeline-r1 task 042 (FR-19, Phase 2) will wire that producer at intake mailboxes, so the threshold must work before then. Proposed: implement in the handler (below threshold → Unknown → To Review), tell intake-pipeline-r1. Awaiting owner go. |
 | **Urgency** | when classification routing is next changed |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 042 (pre-existing) |
