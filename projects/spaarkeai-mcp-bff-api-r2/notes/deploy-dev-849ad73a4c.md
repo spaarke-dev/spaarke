@@ -44,4 +44,4 @@ mcp-r2 (anonymous probes, after LIVE):
 
 ## Follow-on deploy
 
-uac-r2 then deployed **a49c4c75aa** (owner go) = 849ad73a4c + master 0478529063 (#3513); probe unchanged. Rollback: 849ad73a4c, which passed its gate at 23:35Z.
+uac-r2 then deployed **a49c4c75aa** (owner go) = 849ad73a4c + master 0478529063 (#3513); probe unchanged. Rollback: 849ad73a4c, which passed its gate at 23:35Z. a49c4c75aa: live 00:01:57Z, **GATE PASS** at 00:42Z (72 requests, 0 external errors, DLL match, 28 MCP tools). The probe stays until the owner says remove.
