@@ -60,6 +60,10 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// 4xx refusal: a 5xx, a Graph or transport fault, a timeout). A definite 4xx refusal stores nothing, so the user can correct and send
 /// again with the same key. A replay of a send returns the first result; a replay of an outcome-unknown attempt returns the same isError
 /// ("may have been sent"), never a second send. The same key with a different payload is <c>mcp.idempotency_key_reused</c> (409).</para>
+/// <para><b>Time limit and lock (#3231).</b> The send runs under <see cref="SendTimeLimit"/> (the service has none of its own); a send it
+/// stops is an outcome-unknown attempt, never a refusal (Graph may already have accepted it). The retry key's in-flight lock lasts
+/// <see cref="SendLockDuration"/>, longer than that limit plus the steps after the send, so a retry cannot pass the lock and send twice
+/// while the first send is still running.</para>
 /// <para><b>Logs (NFR-05).</b> Tool name, latency, recipient count, attachment count, outcome or reasonCode and correlation id; never
 /// an address, the subject, the body, the key or the token.</para>
 /// </remarks>
@@ -88,6 +92,20 @@ internal sealed class SendEmailTool : McpToolDefinition
     internal const string RetryResource = "mcp-send-email";
 
     internal const string LockResource = "mcp-send-email-lock";
+
+    /// <summary>
+    /// How long one send may run. <see cref="CommunicationService.SendAsync"/> has no overall limit: its steps before the Graph send
+    /// (up to 150 attachment reads) honour the token it is given, and the steps after it run on <see cref="CancellationToken.None"/>.
+    /// The work handed to the service gets a token that is cancelled after this long (and when the caller goes away).
+    /// </summary>
+    internal static readonly TimeSpan SendTimeLimit = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long the in-flight lock of a send lives. It must outlast the send, or a retry with the same key passes the lock while the
+    /// first send is still running and sends a second email: <see cref="SendTimeLimit"/>, plus the steps after a successful Graph send
+    /// that the limit does not cover (inline Dataverse writes, each bounded by its own client timeout), plus margin.
+    /// </summary>
+    internal static readonly TimeSpan SendLockDuration = TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// The <c>reasonCode</c> of a send with an attachment that is not a document of the regarding matter (its own <c>MatterId</c> is another
@@ -217,12 +235,12 @@ internal sealed class SendEmailTool : McpToolDefinition
         CancellationToken cancellationToken) =>
         DecisionToolCall.LogAroundAsync(
             logger, time, ToolName, accessor.HttpContext,
-            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, cache, communications.SendAsync, documents, logger, cancellationToken),
+            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, cache, communications.SendAsync, documents, logger, cancellationToken, time),
             result => result.IsError == true ? 0 : 1);
 
     /// <summary>
     /// One call (see the class remarks for the order). <paramref name="send"/> is <see cref="CommunicationService.SendAsync"/>; it is
-    /// the only way out (ADR-045).
+    /// the only way out (ADR-045). <paramref name="time"/> drives <see cref="SendTimeLimit"/> (default: the system clock).
     /// </summary>
     internal static async Task<CallToolResult> RunAsync(
         IDictionary<string, JsonElement>? arguments,
@@ -231,7 +249,8 @@ internal sealed class SendEmailTool : McpToolDefinition
         Func<SendCommunicationRequest, HttpContext?, CancellationToken, Task<SendCommunicationResponse>> send,
         IDocumentDataverseService documents,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? time = null)
     {
         // ADR-028 A10: no caller, no send. Checked before anything else; the shared method checks it again.
         if (!PlanAndLookupToolSupport.HasCaller(http))
@@ -247,7 +266,7 @@ internal sealed class SendEmailTool : McpToolDefinition
         CallToolResult? result = null;
         try
         {
-            result = await SendCheckedAsync(input, http!, cache, send, documents, logger, cancellationToken);
+            result = await SendCheckedAsync(input, http!, cache, send, documents, logger, cancellationToken, time ?? TimeProvider.System);
             return result;
         }
         finally
@@ -267,7 +286,8 @@ internal sealed class SendEmailTool : McpToolDefinition
         Func<SendCommunicationRequest, HttpContext?, CancellationToken, Task<SendCommunicationResponse>> send,
         IDocumentDataverseService documents,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider time)
     {
         // 3. THE send authorization of POST /api/communications/send, with the exact request that will be sent. It refuses an app token
         //    and more than MaxAttachmentCount attachments before any query, proves the caller can read every attachment and AppendTo
@@ -306,9 +326,15 @@ internal sealed class SendEmailTool : McpToolDefinition
             {
                 // The caller went away before anything was handed to the service: nothing started, nothing is kept.
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // The service has no limit of its own: this one bounds the run (the caller going away cancels it too). A send it stops
+                // may already be accepted by Graph, so the catch-all below keeps it as outcome-unknown; it is never rethrown as "the
+                // caller left" and never a definite refusal.
+                using var limit = new CancellationTokenSource(SendTimeLimit, time);
+                using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
                 try
                 {
-                    var sent = await send(request, http, cancellationToken);
+                    var sent = await send(request, http, bounded.Token);
                     return (SentResult(sent.CommunicationId, replayed: false), new RetryEntry(fingerprint, sent.CommunicationId, false, 0));
                 }
                 catch (SdapProblemException refused) when (refused.StatusCode is >= 400 and <= 499)
@@ -328,7 +354,7 @@ internal sealed class SendEmailTool : McpToolDefinition
                     return (DocumentToolSupport.Failure(OutcomeUnknown(status), http), new RetryEntry(fingerprint, null, true, status));
                 }
             },
-            logger, cancellationToken, failClosed: true);
+            logger, cancellationToken, failClosed: true, lockDuration: SendLockDuration);
     }
 
     /// <summary>The most attachment documents read at once by the same-matter check.</summary>

@@ -53,6 +53,12 @@ internal sealed class EmailToolsWorld
     /// <summary>When set, replaces <see cref="CommunicationService.SendAsync"/> (the outcome seam; see the class remarks).</summary>
     public Func<SendCommunicationRequest, HttpContext?, CancellationToken, Task<SendCommunicationResponse>>? SendThrough { get; set; }
 
+    /// <summary>The cache the send tool keeps its retry entries and in-flight lock in; <c>null</c> is the host's own (real clock).</summary>
+    public ITenantCache? Cache { get; set; }
+
+    /// <summary>The clock the send tool's time limit runs on; <c>null</c> is the system clock. A test sets a <c>FakeTimeProvider</c> to drive the limit.</summary>
+    public TimeProvider? Time { get; set; }
+
     /// <summary>How many times the tool handed a request to the send seam (the real service or <see cref="SendThrough"/>).</summary>
     public int SendCalls { get; private set; }
 
@@ -126,7 +132,7 @@ internal sealed class EmailToolsWorld
         SendEmailTool.RunAsync(
             ArgumentsOf(arguments),
             http,
-            Host.Services.GetRequiredService<ITenantCache>(),
+            Cache ?? Host.Services.GetRequiredService<ITenantCache>(),
             async (request, context, token) =>
             {
                 SendCalls++;
@@ -137,7 +143,8 @@ internal sealed class EmailToolsWorld
             },
             Host.Documents.Object,
             Logs.CreateLogger(nameof(SendEmailTool)),
-            ct);
+            ct,
+            Time);
 
     public Task<CallToolResult> ComposeAsync(HttpContext? http, object arguments, CancellationToken ct = default) =>
         ComposeEmailTool.RunAsync(
