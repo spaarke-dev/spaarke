@@ -1366,7 +1366,7 @@ Make the required-level update wait for a settled read of the length the previou
 
 | Field | Value |
 |---|---|
-| **Status** | Open; delete REJECTED (owner, 2026-12-02: "isn't this an important capability?"). Traced 2026-12-02: added with the Finance Intelligence MVP (e5850a8509, 2026-02-12) per its design ("if confidence < configurable threshold → classify as Unknown (send to review anyway)"); no reader was ever written. Today a NotInvoice answer is never sent to review at ANY confidence. Dormant only because nothing enqueues the job (#1920); spaarke-intake-pipeline-r1 task 042 (FR-19, Phase 2) will wire that producer at intake mailboxes, so the threshold must work before then. Proposed: implement in the handler (below threshold → Unknown → To Review), tell intake-pipeline-r1. Awaiting owner go. |
+| **Status** | Fixed on work 2026-12-02 (owner "Yes, wire it in"; PR to master pending). `AttachmentClassificationJobHandler` reads `Finance:ClassificationConfidenceThreshold` (default 0.5): an answer below it is written Unknown and so goes to review (To Review), whatever the model said; the model's own confidence is written unchanged; at or above the threshold nothing changes. Regression test `tests/integration/regression/Issue1988_ClassificationConfidenceThresholdTests.cs`. Origin: Finance Intelligence MVP (e5850a8509, 2026-02-12) declared the setting ("if confidence < configurable threshold → classify as Unknown (send to review anyway)") and never read it. Dormant until intake-pipeline-r1 task 042 enqueues the job (#1920); intake-pipeline-r1 told. |
 | **Urgency** | when classification routing is next changed |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 042 (pre-existing) |
@@ -2682,7 +2682,7 @@ Concrete failure: an authenticated caller who sends a truncated upload gets a se
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work 2026-12-02: both tables declared `ExternalMarker.HardDeny` in `SecureChildLineage.OutsideLineage` (the existing hard-deny kind of policy, rule set, Procedure assignment; not the communication-content Never set, so `RefusedContentTables` and the duplicate-list guard are unchanged); `ExternalVisibility` hides an outside-lineage HardDeny row as Hidden/HardDeny (was Undecided/UnknownTable; neither is ever visible, and UnknownTable is not transient, so no consumer behaves differently). uac-r2 decides the registry semantics on the PR. |
+| **Status** | Done 2026-12-02: master PR #3551 merged as 5c3fc5ea35 (uac-r2 passed a931269600; owner "Yes merge"), #3143 closed; reaches dev with the next BFF candidate. Was: fixed on work: both tables declared `ExternalMarker.HardDeny` in `SecureChildLineage.OutsideLineage` (the existing hard-deny kind of policy, rule set, Procedure assignment; not the communication-content Never set, so `RefusedContentTables` and the duplicate-list guard are unchanged); `ExternalVisibility` hides an outside-lineage HardDeny row as Hidden/HardDeny (was Undecided/UnknownTable; neither is ever visible, and UnknownTable is not transient, so no consumer behaves differently). uac-r2 decides the registry semantics on the PR. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Task 189 (docs) model-vs-code check; option (c) agreed with uac-r2 |
