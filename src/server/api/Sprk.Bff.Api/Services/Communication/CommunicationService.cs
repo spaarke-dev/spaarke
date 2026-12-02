@@ -3178,16 +3178,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
-            // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is the FromMailbox account when the
-            // request names one (unchanged), otherwise the signed-in user's own mailbox: the address resolved from the caller's token claims
-            // above (userEmail), never a request value (#2672). One account read per send, and only when the send will be archived.
+            // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is always the signed-in user: the
+            // address resolved from the caller's token claims above (userEmail) is the account the email goes out as, so its switch is the one
+            // that counts. A request's FromMailbox is client-supplied and may not be the sending account, so it is never read here (#2672,
+            // #3119). One account read per send, and only when the send will be archived.
             var archive = ShouldArchiveOutgoing(request, communicationId.HasValue ? preparedRecord : null);
             Guid? archivedDocumentId = null;
             string? archivalWarning = null;
             bool archiveOutgoingOptIn = true;
             if (archive)
             {
-                var optInMailbox = request.FromMailbox ?? userEmail;
+                var optInMailbox = userEmail;
                 try
                 {
                     var senderAccount = await _accountService.GetSendAccountByEmailAsync(optInMailbox, afterSendCt);
