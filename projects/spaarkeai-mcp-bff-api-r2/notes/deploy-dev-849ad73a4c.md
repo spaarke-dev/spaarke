@@ -51,3 +51,12 @@ Then **641fa7e5b2** (owner go) = a49c4c75aa + the theme merge (#3516); no server
 ## Header PCFs (held, 2026-12-02)
 
 Owner said "Yes, deploy both" for MatterHeader 1.0.23 / RecordHeader 1.1.14, but dev already reports those numbers (installed 05:16Z/05:17Z 2026-12-01 by mda-darkmode-theme-r3 batch B), built on the theme branch WITHOUT r2's 032d envelope change (03d41d80c5). r2's own 1.0.23/1.1.14 lacks the theme work, so deploying it would regress dark mode on dev. Master now has MatterHeader 1.0.24 / RecordHeader 1.1.15 (after #3516), which carry both. Nothing deployed; asked the owner whether to deploy master's 1.0.24 / 1.1.15 instead.
+
+**Deployed 2026-12-02 (owner "Yes deploy").** Source: a fresh worktree of master 3e619c5ed0. Shared libs (Spaarke.Auth, Spaarke.UI.Components via `prebuild:prod`) built first; `Invoke-PcfBuildProd.ps1` PASS for both. The fresh bundles equal master's committed Solution copies apart from line endings. Packed with each `pack.ps1`, imported with `Import-SolutionScoped.ps1` (scoped publish, no tenant-wide publish).
+
+| Control | Solution version on dev | Import job | Published bundle |
+|---|---|---|---|
+| MatterHeader | MatterHeaderPcf 1.0.24.0 (02:18:09Z) | progress 100 | `cc_Spaarke.Records.MatterHeader/bundle.js` 69,180 bytes, envelope-aware |
+| RecordHeader | RecordHeaderPcf 1.1.15.0 (02:18:57Z) | progress 100 | `cc_Spaarke.Records.RecordHeader/bundle.js` 124,574 bytes, envelope-aware |
+
+Both carry r2's 032d envelope parsing and the theme project's dark-mode work. Next: the 012 live check (a matter card's AI summary shows the TL;DR and narrative, not raw JSON), which needs a signed-in user.
