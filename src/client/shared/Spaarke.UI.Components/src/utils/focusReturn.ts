@@ -101,11 +101,13 @@ function topPageFocus(win: Window): TopPageFocus {
 /** True when `candidate` is a strict ancestor window of `win` (its parent, its parent's parent, ...). */
 function isAncestorWindow(candidate: Window, win: Window): boolean {
   let current: Window = win;
-  while (current.parent && current.parent !== current) {
-    current = current.parent;
+  for (;;) {
+    const parent: Window | null = current.parent;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- typed Window, but a detached frame's window reports null at runtime
+    if (!parent || parent === current) return false;
+    current = parent;
     if (current === candidate) return true;
   }
-  return false;
 }
 
 const DIALOG_SURFACE = '[role="dialog"],[role="alertdialog"]';
