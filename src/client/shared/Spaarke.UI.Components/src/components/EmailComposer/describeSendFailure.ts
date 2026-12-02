@@ -224,6 +224,7 @@ export function describeSendFailure(err: unknown): ISendFailureDescription {
     message = join(
       'This email was already sent or attempted before you changed it.',
       'Check whether it went out before you send a changed copy.',
+      'If it did not, start a new email to send the changed copy.',
       'Your draft is still here.'
     );
   } else if (e.code === MCP_SEND_IDEMPOTENCY_UNAVAILABLE_CODE) {

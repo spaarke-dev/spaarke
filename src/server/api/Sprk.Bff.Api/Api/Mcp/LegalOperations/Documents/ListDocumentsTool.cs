@@ -190,8 +190,8 @@ internal sealed class ListDocumentsTool : McpToolDefinition
 
     /// <summary>
     /// THE caller's view of one matter's documents: the source of <c>spaarke_list_documents</c>, shared with the email tools (task 040:
-    /// <c>spaarke_compose_email</c> keeps only these as suggestions; <c>spaarke_send_email</c>'s same-matter check accepts only these as
-    /// attachments). 1. Read on the matter, as the caller (the list route's owning-record gate): not allowed, not found and a probe fault
+    /// <c>spaarke_compose_email</c> keeps only these as suggestions; <c>spaarke_send_email</c> does NOT use this list: it checks each
+    /// attachment's own <c>DocumentEntity.MatterId</c>, because this source is cut at 50 rows, #3206). 1. Read on the matter, as the caller (the list route's owning-record gate): not allowed, not found and a probe fault
     /// are one <see cref="MatterDocumentsOutcome.NotFound"/>. 2. The matter's documents, then the external document narrowing once over the
     /// whole list (the list route's second gate); <see cref="MatterDocumentsResult.Shown"/> is newest first. A fault in either read is
     /// <see cref="MatterDocumentsOutcome.Fault"/> ("could not answer", never an empty list and never an escaped exception); only the

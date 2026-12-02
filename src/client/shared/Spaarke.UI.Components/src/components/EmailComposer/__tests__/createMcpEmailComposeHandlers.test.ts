@@ -342,6 +342,7 @@ describe('createMcpEmailComposeHandlers - idempotency and unknown-outcome answer
     expect(described.message).toContain(
       'This email was already sent or attempted before you changed it. Check whether it went out before you send a changed copy.'
     );
+    expect(described.message).toContain('If it did not, start a new email to send the changed copy.');
     expectNoDeveloperOrMisleadingText(described.message);
   });
 

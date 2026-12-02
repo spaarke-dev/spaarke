@@ -56,6 +56,10 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
     private const string NoOidBody =
         """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.4","title":"Forbidden","status":403,"detail":"Access denied","reasonCode":"COMMUNICATION_NOT_AUTHORIZED"}""";
 
+    /// <summary>An app-only caller (recorded 2026-12-02 on 0c20e1dfa0: the one intended change, D-040-4).</summary>
+    private const string AppOnlyBody =
+        """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"detail":"Authentication required to send communications."}""";
+
     private static readonly Guid Matter = Guid.Parse("04004004-0400-4400-8400-000000000001");
     private static readonly Guid UnreadableDocument = Guid.Parse("04004004-0400-4400-8400-000000000002");
 
@@ -161,6 +165,24 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
         await AssertFrozenAsync(response, 403, ProblemJson, NoOidBody);
         _host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// An app-only token (sub == oid, an app role, no scp, no idtyp: the shape this tenant issues) is refused as a missing user. This is
+    /// the ONE intended change to the route's bytes in task 040 (uac-r2 review: the shared send method refuses
+    /// <c>CallerIdentity.IsApplication</c>; before, such a caller reached the record checks and, with no records to check, was allowed).
+    /// Recorded 2026-12-02 on 0c20e1dfa0; <c>notes/040-decisions.md</c> D-040-4.
+    /// </summary>
+    [Fact]
+    public async Task Send_AnAppOnlyToken_Returns401UserContextRequired_AndSendsNothing()
+    {
+        _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(association: ("sprk_matter", Matter)), appShaped: true));
+
+        await AssertFrozenAsync(response, 401, ProblemJson, AppOnlyBody);
+        _host.EmailSender.Sent.Should().BeEmpty();
+        _host.Probe.Calls.Should().BeEmpty("refused from the principal, before any Dataverse call");
     }
 
     // ── no bearer token / no resolvable caller → the route deny ──────────────────────────────────────────────

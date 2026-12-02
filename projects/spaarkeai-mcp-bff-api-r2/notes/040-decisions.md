@@ -62,3 +62,40 @@ is refused (`mcp.idempotency_key_reused`, 409).
 - Compose tool must return an HTML body (the editor drops plain-text line breaks): the server encodes a plain-text model body to HTML.
 - Known limits (K-class, ui-test pass at 043): no loading state between "Link documents" and the picker opening (needs a shared-library
   change); screen-reader reachability of the picker dialog after the Attach menu closes is unverified outside jsdom.
+
+## D-040-3 Send time bound vs FR-14 (OWNER QUESTION, provisional)
+FR-14: "every tool answers within 30 s". `spaarke_send_email` bounds the work it hands to the service at `SendTimeLimit` = 5 min and holds
+its key lock 15 min. A typical send answers in a few seconds (p95 is what NFR-01 measures), but a send with many attachments (up to 150,
+owner 2026-11-25: "the matter's documents as attachments") can exceed 30 s, and a 25 s bound would make large attachment sets
+impossible to send from Copilot. A start + status pair does not fit an irreversible user Send well either. Provisional: keep the 5 min
+bound (the widget waits 45 s, then shows "may not have been sent"; a retry with the same key never sends twice and answers
+"still sending" until the first finishes). Owner to confirm, or choose the 25 s bound.
+
+## D-040-4 REST send route: an app-only token is now refused (intended)
+uac-r2 review: the shared send method refuses `CallerIdentity.FromPrincipal(http.User).IsApplication` (idtyp=app or the structural
+sub == oid shape) as 401 `DATAVERSE_USER_CONTEXT_REQUIRED`, before any Dataverse call. The REST route runs the same method, so
+`POST /api/communications/send` with an app-only token changes from "record checks (allowed with no records)" to 401. This is the one
+intended REST byte change of 040, frozen in `CommunicationSendContractBaselineTests.Send_AnAppOnlyToken_Returns401UserContextRequired_AndSendsNothing`.
+No server, script or infra caller of the route sends with an app token (grep of src, infrastructure, scripts).
+
+## Publish size and CVEs (2026-12-02)
+Fresh builds, `dotnet publish -c Release`, `Compress-Archive`, widgets unbuilt on both sides: master 1d22ef7b7d = 43,837,863 B / 186
+files; branch e615a197cc = 43,865,922 B / 186 files; delta +28,059 B (+0.03 MB), same paths (only `Sprk.Bff.Api.dll`/`.pdb` grow).
+Built, the email-compose page (1.41 MB raw) adds a few hundred KB compressed. `dotnet list package --vulnerable --include-transitive`:
+none on either side. No PackageReference change (one conditional EmbeddedResource).
+
+## §11 answers for the remaining new surfaces
+- `CommunicationSendAccess` + `CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync`. Existing: the REST send filters'
+  checks. Extension: those checks moved verbatim into one method the REST filter now calls (REST bytes frozen). Cost of doing nothing:
+  the MCP tool would copy the send authorization (spec MUST NOT) and drift from REST.
+- `ListDocumentsTool.ReadMatterDocumentsAsCallerAsync`. Existing: `spaarke_list_documents`' read. Extension: extracted unchanged, the list
+  tool calls it. Cost of doing nothing: compose would copy the caller-scoped matter read and its narrowing.
+- `McpIdempotency.RunOnceAsync(lockDuration)`. Existing: the fixed 2 min lock. Extension: one optional parameter. Cost of doing nothing:
+  a send longer than 2 min loses its lock and a same-key retry sends a second email.
+
+## Known limits (K-class)
+- ADR-009 metrics: `TenantCache.TrySetIfAbsentAsync` / `RemoveIfValueAsync` call the multiplexer directly, so lock calls skip the cache
+  meter (`cache.redis_call_duration_ms`). Locks are not cached reads; the lock outcome is logged. Smoke-test the Redis transaction on dev
+  Redis at task 049 (the unit fake cannot evaluate the condition).
+- Compose suggestions: first 50 list rows (#3206); related-link documents (#3533). Replay re-authorizes first (#3534).
+- Draft "Related to" chip has no matter name (D-023-3, owner/uac-r2 decision pending).

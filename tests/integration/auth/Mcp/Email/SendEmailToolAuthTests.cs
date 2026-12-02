@@ -236,7 +236,7 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
             CommunicationId = Guid.Parse("04004004-0400-4400-8400-0000000000d1"),
             GraphMessageId = "graph-040",
             Status = CommunicationStatus.Send,
-            SentAt = DateTimeOffset.UtcNow,
+            SentAt = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero),
             From = "shared@firm.test",
         });
 
