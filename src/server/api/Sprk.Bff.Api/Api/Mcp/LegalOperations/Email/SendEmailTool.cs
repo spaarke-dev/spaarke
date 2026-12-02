@@ -354,7 +354,8 @@ internal sealed class SendEmailTool : McpToolDefinition
                     return (DocumentToolSupport.Failure(OutcomeUnknown(status), http), new RetryEntry(fingerprint, null, true, status));
                 }
             },
-            logger, cancellationToken, failClosed: true, lockDuration: SendLockDuration);
+            logger, cancellationToken, failClosed: true, lockDuration: SendLockDuration,
+            pendingEntry: () => RetryEntry.PendingOf(fingerprint));
     }
 
     /// <summary>The most attachment documents read at once by the same-matter check.</summary>
@@ -441,9 +442,15 @@ internal sealed class SendEmailTool : McpToolDefinition
 
     /// <summary>
     /// What the retry key keeps (no key, no address, no text): the payload's fingerprint, the communication id of a send, and whether the
-    /// attempt's outcome is unknown (with the status it answered).
+    /// attempt's outcome is unknown (with the status it answered). <see cref="IsPending"/>: the entry stored before the send
+    /// (<see cref="PendingOf"/>); it is outcome-unknown, so a call that finds it after its writer is gone answers "may have been sent".
     /// </summary>
-    internal sealed record RetryEntry(string Fingerprint, Guid? CommunicationId, bool OutcomeUnknown, int Status) : IMcpRetryEntry;
+    internal sealed record RetryEntry(string Fingerprint, Guid? CommunicationId, bool OutcomeUnknown, int Status, bool IsPending = false) : IMcpRetryEntry
+    {
+        /// <summary>The pending entry of a send with <paramref name="fingerprint"/>: outcome unknown (500) until the send's own entry replaces it.</summary>
+        internal static RetryEntry PendingOf(string fingerprint) =>
+            new(fingerprint, null, OutcomeUnknown: true, StatusCodes.Status500InternalServerError, IsPending: true);
+    }
 
     internal sealed record SendInput(
         string[] To,

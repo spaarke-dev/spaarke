@@ -6,6 +6,10 @@
 // Review of #3231 (lock ownership): the lock held the constant "locked" and was released by an unconditional delete, so a call whose
 // lock had expired, or a fail-open call that never took it, deleted the current holder's lock. Fixed with a per-call token and
 // ITenantCache.RemoveIfValueAsync (compare-and-delete), released only by the call that took the lock.
+// Adversarial review of task 040: (a) a fail-closed call wrote its retry entry only after the write, so a process that died (or a remember
+// that faulted) between the write and the remember lost the key and the retry wrote again: now a PENDING entry is stored before the run;
+// (b) a lock whose set committed but whose reply was lost held the key until it expired: now removed by compare-and-delete of the call's
+// own token.
 //
 // WHAT RUNS: the production McpIdempotency, IdempotencyFilter and TenantCache over a real MemoryDistributedCache (the in-memory mode
 // Development and Testing use). The only stand-in is a gate at the IDistributedCache boundary: it answers a lock-key read with what
@@ -105,15 +109,183 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     }
 
     [Fact]
-    public async Task RunOnce_FailClosed_RememberFaultsAfterTheWrite_ReturnsTheWritesResult()
+    public async Task RunOnce_FailClosed_RememberFaultsAfterTheWrite_ReturnsTheWritesResult_AndALaterCallDoesNotRunAgain()
+    {
+        // The pending entry is stored (the first set); the remember that should replace it faults (every later set).
+        var cache = new FaultingTenantCache(NewTenantCache(NewMemoryCache())) { FailSetsAfterTheFirst = true };
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(cache, "k", write, failClosed: true);
+        var later = await RunOnceAsync(cache, "k", write, failClosed: true);
+
+        result.IsError.Should().NotBe(true, "the write happened; a failed remember cannot un-run it");
+        TextOf(result).Should().Be("written");
+        write.Runs.Should().Be(1, "the pending entry outlived the failed remember, so the retry never writes a second time");
+        TextOf(later).Should().Be(ReplayedPendingText, "the retry answers 'may have written' from the pending entry");
+    }
+
+    // ---- McpIdempotency: the pending entry (fail closed) ---------------------------------------------------------------------------
+    // The retry entry was written only after the run returned, so "one write per key" rested on the lock outliving every step after the
+    // write, and a process that died between the write and the remember lost the key: the retry wrote again. Now a fail-closed call
+    // stores a PENDING entry before it runs.
+
+    [Fact]
+    public async Task RunOnce_FailClosed_ThePendingEntryIsStoredBeforeTheRun_AndReplacedByTheRunsEntry()
+    {
+        var cache = NewTenantCache(NewMemoryCache());
+        var write = new GatedWrite();
+
+        var call = RunOnceAsync(cache, "k", write, failClosed: true);
+        await write.FirstStarted;
+        var whileRunning = await StoredAsync(cache, "k");
+        write.Release();
+        await call;
+
+        whileRunning.Should().Be(new RetryEntry(FingerprintFor("k"), 0, IsPending: true), "the key is held in the store before the write runs");
+        (await StoredAsync(cache, "k")).Should().Be(new RetryEntry(FingerprintFor("k"), 1), "the run's own entry replaces the pending one");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailOpen_StoresNoPendingEntry()
+    {
+        var cache = NewTenantCache(NewMemoryCache());
+        var write = new GatedWrite();
+
+        var call = RunOnceAsync(cache, "k", write);
+        await write.FirstStarted;
+        var whileRunning = await StoredAsync(cache, "k");
+        write.Release();
+        await call;
+
+        whileRunning.Should().BeNull("fail-open callers keep today's behaviour: only a finished write is stored");
+        (await StoredAsync(cache, "k")).Should().Be(new RetryEntry(FingerprintFor("k"), 1));
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_PendingEntryWriteFails_Refuses503_AndRunsNothing()
     {
         var cache = new FaultingTenantCache(NewTenantCache(NewMemoryCache())) { FailSet = true };
         var write = GatedWrite.Open();
 
         var result = await RunOnceAsync(cache, "k", write, failClosed: true);
 
+        write.Runs.Should().Be(0, "without the pending entry the key could not outlive the call, so nothing runs");
+        ReasonCode(result).Should().Be(McpIdempotency.UnavailableReasonCode);
+        result.StructuredContent!.Value.GetProperty("status").GetInt32().Should().Be(503);
+        (await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k"))).Should().BeNull("the refused call released its lock");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_PendingEntryWithTheLockHeld_IsInProgress409_AndRunsNothing()
+    {
+        var cache = NewTenantCache(NewMemoryCache());
+        await SeedAsync(cache, "k", new RetryEntry(FingerprintFor("k"), 0, IsPending: true));
+        await cache.SetAsync(TenantId, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k"), 1, "the-writers-token");
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(cache, "k", write, failClosed: true);
+
+        write.Runs.Should().Be(0);
+        ReasonCode(result).Should().Be(McpIdempotency.KeyInProgressReasonCode, "its writer still holds the lock: it may still be running");
+        (await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k"))).Should().Be("the-writers-token");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_PendingEntryWithTheLockGone_TheProcessDied_ReplaysMayHaveWritten_AndRunsNothing()
+    {
+        // A process that stored its pending entry, wrote, and died before the remember: the lock has gone, the pending entry stays.
+        var cache = NewTenantCache(NewMemoryCache());
+        await SeedAsync(cache, "k", new RetryEntry(FingerprintFor("k"), 0, IsPending: true));
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(cache, "k", write, failClosed: true);
+
+        write.Runs.Should().Be(0, "the dead writer may have written: never a new run");
+        TextOf(result).Should().Be(ReplayedPendingText);
+        (await StoredAsync(cache, "k"))!.IsPending.Should().BeTrue("the replay keeps the pending entry");
+        (await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k"))).Should().BeNull("the replaying call released its lock");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_TheWritersLockLapsesWhileItRuns_ALaterCallReplaysThePendingEntry_AndNeverRunsAgain()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var cache = NewTenantCache(NewMemoryCache(time));
+        var slow = new GatedWrite();
+        var write = GatedWrite.Open();
+
+        var first = RunOnceAsync(cache, "k", slow, failClosed: true);
+        await slow.FirstStarted;
+        time.Advance(McpIdempotency.LockDuration + TimeSpan.FromSeconds(1));
+        var second = await RunOnceAsync(cache, "k", write, failClosed: true);
+        slow.Release();
+        await first;
+
+        write.Runs.Should().Be(0, "the first call's lock expired, but its pending entry still holds the key");
+        TextOf(second).Should().Be(ReplayedPendingText);
+        (await StoredAsync(cache, "k")).Should().Be(new RetryEntry(FingerprintFor("k"), 1), "the first call's own entry lands when it finishes");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_PendingEntryWithAnotherFingerprint_IsKeyReused409()
+    {
+        var cache = NewTenantCache(NewMemoryCache());
+        await SeedAsync(cache, "k", new RetryEntry(McpIdempotency.FingerprintOf("k", "another payload"), 0, IsPending: true));
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(cache, "k", write, failClosed: true);
+
+        write.Runs.Should().Be(0);
+        ReasonCode(result).Should().Be(McpIdempotency.KeyReusedReasonCode);
+    }
+
+    [Fact]
+    public async Task RunOnce_FailClosed_RunReturnsNoEntry_RemovesThePendingEntry_AndTheSameKeyRunsAgain()
+    {
+        var cache = NewTenantCache(NewMemoryCache());
+        var write = GatedWrite.Open();
+
+        var refused = await RunOnceAsync(cache, "k", write, failClosed: true, writes: false);
+        var storedAfterRefusal = await StoredAsync(cache, "k");
+        var retried = await RunOnceAsync(cache, "k", write, failClosed: true);
+
+        TextOf(refused).Should().Be("refused");
+        storedAfterRefusal.Should().BeNull("a definite 'did not write' keeps nothing: the pending entry is removed");
+        TextOf(retried).Should().Be("written");
+        write.Runs.Should().Be(2);
+    }
+
+    // ---- McpIdempotency: a lock whose set committed but whose reply was lost (#3231 review) ---------------------------------------
+
+    [Fact]
+    public async Task RunOnce_FailClosed_LockCommittedButItsReplyWasLost_IsRefused_AndRemovesItsOwnLock_SoTheRetryRuns()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var lossy = new FaultingTenantCache(inner) { CommitThenFailReservation = true };
+        var write = GatedWrite.Open();
+
+        var refused = await RunOnceAsync(lossy, "k", write, failClosed: true);
+        var orphan = await LockHeldAsync(inner, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k"));
+        var retried = await RunOnceAsync(inner, "k", write, failClosed: true);
+
+        ReasonCode(refused).Should().Be(McpIdempotency.UnavailableReasonCode);
+        orphan.Should().BeNull("the refused call removed the lock it may have taken (its own token only)");
+        TextOf(retried).Should().Be("written", "the retry is not refused in progress by an orphaned lock");
         write.Runs.Should().Be(1);
-        result.IsError.Should().NotBe(true, "the write happened; a failed remember cannot un-run it");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailOpen_LockCommittedButItsReplyWasLost_RunsAndThenRemovesItsOwnLock()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var lossy = new FaultingTenantCache(inner) { CommitThenFailReservation = true };
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(lossy, "k", write);
+
+        TextOf(result).Should().Be("written", "fail open: a lock fault still runs the write");
+        (await LockHeldAsync(inner, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "k")))
+            .Should().BeNull("the call removed the lock its lost reply had taken, so the key is not held until the lock expires");
     }
 
     [Fact]
@@ -187,8 +359,10 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
 
         write.Runs.Should().Be(1, "fail open: a lock fault still runs the write");
         result.IsError.Should().NotBe(true);
-        cache.Releases.Should().Be(0, "a call that never took the lock has none to release");
-        (await LockHeldAsync(inner, Scope.LockResource, retryId)).Should().Be("another-calls-token");
+        // A call whose lock faulted tries one compare-and-delete of its OWN token (the reply may have been lost after the set
+        // committed); it never matches another call's lock.
+        cache.Releases.Should().Be(1);
+        (await LockHeldAsync(inner, Scope.LockResource, retryId)).Should().Be("another-calls-token", "a call that never took the lock deletes no one's");
     }
 
     [Fact]
@@ -360,27 +534,52 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         return Results.Ok(new { sent = true });
     };
 
+    /// <summary>
+    /// One call of the production RunOnceAsync. A fail-closed call supplies its pending entry (as spaarke_send_email does). <c>writes</c>
+    /// false: the run returns no entry (a definite "did not write", which keeps nothing).
+    /// </summary>
     private static Task<CallToolResult> RunOnceAsync(
-        ITenantCache cache, string key, GatedWrite write, bool failClosed = false, TimeSpan? lockDuration = null)
+        ITenantCache cache, string key, GatedWrite write, bool failClosed = false, TimeSpan? lockDuration = null, bool writes = true)
     {
-        var fingerprint = McpIdempotency.FingerprintOf(key, "payload");
+        var fingerprint = FingerprintFor(key);
         return McpIdempotency.RunOnceAsync<RetryEntry>(
             Scope,
             cache,
             Caller(),
             key,
             fingerprint,
-            replay: earlier => new CallToolResult { Content = [new TextContentBlock { Text = $"replayed {earlier.Value}" }] },
+            replay: earlier => new CallToolResult
+            {
+                Content = [new TextContentBlock { Text = earlier.IsPending ? ReplayedPendingText : $"replayed {earlier.Value}" }],
+            },
             run: async () =>
             {
                 await write.RunAsync();
-                return (new CallToolResult { Content = [new TextContentBlock { Text = "written" }] }, new RetryEntry(fingerprint, 1));
+                return writes
+                    ? (new CallToolResult { Content = [new TextContentBlock { Text = "written" }] }, new RetryEntry(fingerprint, 1))
+                    : (new CallToolResult { Content = [new TextContentBlock { Text = "refused" }], IsError = true }, null);
             },
             NullLogger.Instance,
             CancellationToken.None,
             failClosed,
-            lockDuration);
+            lockDuration,
+            pendingEntry: failClosed ? () => new RetryEntry(fingerprint, 0, IsPending: true) : null);
     }
+
+    /// <summary>What a replay of a pending entry answers in these tests: the caller's "may have written".</summary>
+    private const string ReplayedPendingText = "replayed pending: may have written";
+
+    private static string FingerprintFor(string key) => McpIdempotency.FingerprintOf(key, "payload");
+
+    private static string TextOf(CallToolResult result) => ((TextContentBlock)result.Content.Single()).Text;
+
+    /// <summary>The retry entry stored under the caller's <paramref name="key"/>, or <c>null</c>.</summary>
+    private static Task<RetryEntry?> StoredAsync(ITenantCache cache, string key) =>
+        cache.GetAsync<RetryEntry>(TenantId, Scope.RetryResource, McpIdempotency.RetryIdOf(Caller(), key), McpIdempotency.CacheVersion);
+
+    /// <summary>Stores <paramref name="entry"/> under the caller's <paramref name="key"/>, as an earlier call (or a dead process) left it.</summary>
+    private static Task SeedAsync(ITenantCache cache, string key, RetryEntry entry) =>
+        cache.SetAsync(TenantId, Scope.RetryResource, McpIdempotency.RetryIdOf(Caller(), key), McpIdempotency.CacheVersion, entry, McpIdempotency.RetryWindow);
 
     private static HttpContext Caller() => new DefaultHttpContext
     {
@@ -399,7 +598,7 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     private static string? ReasonCode(CallToolResult result) =>
         result.StructuredContent is { } body && body.TryGetProperty("reasonCode", out var code) ? code.GetString() : null;
 
-    internal sealed record RetryEntry(string Fingerprint, int Value) : IMcpRetryEntry;
+    internal sealed record RetryEntry(string Fingerprint, int Value, bool IsPending = false) : IMcpRetryEntry;
 
     /// <summary>A write that counts its runs and waits until the test releases it, so two calls overlap while it runs.</summary>
     private sealed class GatedWrite
@@ -508,16 +707,23 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     }
 
     /// <summary>
-    /// The real cache with one step made to fault: the reservation (the lock) or the set (the remember step). Counts lock releases
-    /// (compare-and-delete and plain removes), so a test can show a call released nothing.
+    /// The real cache with one step made to fault: the reservation (the lock), every set, or every set after the first (the pending
+    /// entry stores, the remember faults). <see cref="CommitThenFailReservation"/>: the reservation is made in the store and THEN
+    /// faults, as a Redis reply lost after the command committed. Counts removes (compare-and-delete and plain), so a test can show a
+    /// call released nothing.
     /// </summary>
     private sealed class FaultingTenantCache(ITenantCache inner) : ITenantCache
     {
         private int _releases;
+        private int _sets;
 
         public bool FailReservation { get; init; }
 
+        public bool CommitThenFailReservation { get; init; }
+
         public bool FailSet { get; init; }
+
+        public bool FailSetsAfterTheFirst { get; init; }
 
         public int Releases => Volatile.Read(ref _releases);
 
@@ -530,8 +736,13 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         public Task<T?> GetAsync<T>(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default) =>
             inner.GetAsync<T>(tenantId, resource, id, version, cacheInstance, ct);
 
-        public Task SetAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
-            FailSet ? throw new InvalidOperationException("cache write failed") : inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+        public Task SetAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default)
+        {
+            var set = Interlocked.Increment(ref _sets);
+            return FailSet || (FailSetsAfterTheFirst && set > 1)
+                ? throw new InvalidOperationException("cache write failed")
+                : inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+        }
 
         public Task RemoveAsync(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default)
         {
@@ -542,7 +753,15 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         public Task<T> GetOrCreateAsync<T>(string tenantId, string resource, string id, int version, Func<CancellationToken, Task<T>> factory, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
             inner.GetOrCreateAsync(tenantId, resource, id, version, factory, ttl, cacheInstance, ct);
 
-        public Task<bool> TrySetIfAbsentAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan ttl, string cacheInstance = "default", CancellationToken ct = default) =>
-            FailReservation ? throw new InvalidOperationException("cache reservation failed") : inner.TrySetIfAbsentAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+        public async Task<bool> TrySetIfAbsentAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan ttl, string cacheInstance = "default", CancellationToken ct = default)
+        {
+            if (FailReservation)
+            {
+                throw new InvalidOperationException("cache reservation failed");
+            }
+
+            var taken = await inner.TrySetIfAbsentAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+            return CommitThenFailReservation ? throw new InvalidOperationException("reply lost after the reservation committed") : taken;
+        }
     }
 }

@@ -22,6 +22,12 @@ namespace Sprk.Bff.Api.Api.Mcp;
 internal interface IMcpRetryEntry
 {
     string Fingerprint { get; }
+
+    /// <summary>
+    /// <c>true</c> for the PENDING entry a fail-closed call stores before it runs (see <see cref="McpIdempotency"/>, "Pending entry"):
+    /// the write may be in flight or may have happened. Every other entry is a finished call's (the default).
+    /// </summary>
+    bool IsPending => false;
 }
 
 /// <summary>Where one tool keeps its retry entries and in-flight locks in <see cref="ITenantCache"/>, and the name its log lines carry.</summary>
@@ -57,7 +63,20 @@ internal sealed record McpIdempotencyScope(string ToolName, string RetryResource
 /// so a cache outage can let a retry write twice. A write that must never happen twice (<c>spaarke_send_email</c>, D-040-1) passes
 /// <c>failClosed: true</c>: a failed read or lock BEFORE the write refuses the call with <see cref="Unavailable"/> (503, "try again with
 /// the same key") and nothing runs. A failed remember AFTER the write cannot un-write it, so in either mode the write's own result is
-/// returned and a warning is logged (that key's retry may then write again).</para>
+/// returned and a warning is logged (fail open: that key's retry may then write again; fail closed: the pending entry stays, below).</para>
+/// <para><b>Pending entry (fail closed only).</b> Without it, "one write per key" rested on the lock outliving every step after the
+/// write, and a process that died between the write and the remember lost the key. So a fail-closed call, once it holds the lock and
+/// the re-read found nothing, stores the caller's PENDING entry (<c>pendingEntry</c>, <see cref="IMcpRetryEntry.IsPending"/>; kept for
+/// <see cref="RetryWindow"/>) BEFORE it runs; if that store fails the call is refused with <see cref="Unavailable"/> and nothing runs.
+/// When the run returns, its entry overwrites the pending one, or, when it returns none (a definite "did not write"), the pending entry
+/// is removed (compare-and-delete). A run that throws leaves it: its outcome is unknown. A later call that finds a pending entry with
+/// its own fingerprint answers <see cref="KeyInProgress"/> while the lock is held, and once the lock is gone (the process died, or the
+/// lock lapsed) it takes the lock and replays the pending entry (the caller's "may have written" answer), never a new run; a different
+/// fingerprint is <see cref="KeyReused"/>. So a remember that fails after the write leaves the pending entry, and a retry never writes
+/// twice. Fail-open callers store no pending entry.</para>
+/// <para><b>A lock fault.</b> A lock whose set committed but whose reply was lost would hold the key until it expires. The lock token is
+/// new to each call, so a call whose lock faulted removes it by compare-and-delete (best effort): before refusing (fail closed), or
+/// when it finishes (fail open). It can only ever delete its own.</para>
 /// </remarks>
 internal static class McpIdempotency
 {
@@ -123,7 +142,10 @@ internal static class McpIdempotency
     /// keeps nothing, so a refused or failed call can be retried). <paramref name="failClosed"/> (default <c>false</c>, fail open):
     /// when <c>true</c>, a cache fault reading or locking the key refuses the call with <see cref="Unavailable"/> and nothing runs.
     /// <paramref name="lockDuration"/> (default <see cref="LockDuration"/>): how long the in-flight lock lives; a call that can run
-    /// longer sets it above its own bound.
+    /// longer sets it above its own bound. <paramref name="pendingEntry"/>: required when <paramref name="failClosed"/> and refused
+    /// otherwise; the entry (<see cref="IMcpRetryEntry.IsPending"/> <c>true</c>, the same fingerprint) stored before
+    /// <paramref name="run"/> (class remarks, "Pending entry"). <paramref name="replay"/> is also given a pending entry whose writer
+    /// is gone, and answers it as "may have written".
     /// </summary>
     internal static async Task<CallToolResult> RunOnceAsync<TEntry>(
         McpIdempotencyScope scope,
@@ -136,19 +158,25 @@ internal static class McpIdempotency
         ILogger logger,
         CancellationToken cancellationToken,
         bool failClosed = false,
-        TimeSpan? lockDuration = null)
+        TimeSpan? lockDuration = null,
+        Func<TEntry>? pendingEntry = null)
         where TEntry : class, IMcpRetryEntry
     {
         var lockTtl = lockDuration ?? LockDuration;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lockTtl, TimeSpan.Zero, nameof(lockDuration));
+        if (failClosed != pendingEntry is not null)
+        {
+            throw new ArgumentException(
+                "A fail-closed call supplies a pending entry, and a fail-open call does not.", nameof(pendingEntry));
+        }
 
         var tenantId = TenantOf(http);
         var retryId = RetryIdOf(http, idempotencyKey);
 
+        bool SameInputs(TEntry earlier) => string.Equals(earlier.Fingerprint, fingerprint, StringComparison.Ordinal);
+
         CallToolResult Answer(TEntry earlier) =>
-            string.Equals(earlier.Fingerprint, fingerprint, StringComparison.Ordinal)
-                ? replay(earlier)
-                : McpToolResults.FromError(KeyReused, http.TraceIdentifier);
+            SameInputs(earlier) ? replay(earlier) : McpToolResults.FromError(KeyReused, http.TraceIdentifier);
 
         CallToolResult Refuse(string step)
         {
@@ -156,14 +184,15 @@ internal static class McpIdempotency
             return McpToolResults.FromError(Unavailable, http.TraceIdentifier);
         }
 
-        // 1. A call this caller already made with this key: the same inputs replay it; different inputs are refused.
+        // 1. A call this caller already made with this key: the same inputs replay it; different inputs are refused. A PENDING entry
+        //    with the same inputs is a call that may still be running: the lock below says whether it is (409) or is gone (replay).
         var (earlierEntry, readFaulted) = await ReadAsync<TEntry>(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
         if (readFaulted && failClosed)
         {
             return Refuse("read");
         }
 
-        if (earlierEntry is not null)
+        if (earlierEntry is not null && !(earlierEntry.IsPending && SameInputs(earlierEntry)))
         {
             return Answer(earlierEntry);
         }
@@ -179,13 +208,16 @@ internal static class McpIdempotency
 
         if (lockOutcome == LockOutcome.Faulted && failClosed)
         {
+            // The set may have committed though its reply was lost: free this call's own token so it does not hold the key.
+            await RemoveOrphanedLockAsync(cache, scope, tenantId, retryId, lockToken, logger);
             return Refuse("lock");
         }
 
         try
         {
             // 3. Read again now the lock is ours: a call that read before the first one finished, and locked after it released,
-            //    replays instead of writing a second time.
+            //    replays instead of writing a second time. A pending entry found while this call holds the lock is one whose writer
+            //    is gone (it died, or its lock lapsed): it may have written, so it is replayed, never run again.
             var (finishedMeanwhile, rereadFaulted) = await ReadAsync<TEntry>(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
             if (rereadFaulted && failClosed)
             {
@@ -197,22 +229,48 @@ internal static class McpIdempotency
                 return Answer(finishedMeanwhile);
             }
 
+            // 4. Fail closed: the pending entry is stored BEFORE the write, so the key outlives this process and this lock.
+            TEntry? pending = null;
+            if (pendingEntry is not null)
+            {
+                pending = pendingEntry();
+                if (!pending.IsPending || !SameInputs(pending))
+                {
+                    throw new InvalidOperationException("The pending entry must be pending and carry the call's fingerprint.");
+                }
+
+                if (!await TryStorePendingAsync(cache, scope, tenantId, retryId, pending, logger))
+                {
+                    return Refuse("pending-entry write");
+                }
+            }
+
             var (result, entry) = await run();
             if (entry is not null)
             {
-                // After the write: a fault here cannot un-write it, so the write's result is returned in either mode.
+                // After the write: a fault here cannot un-write it, so the write's result is returned in either mode (fail closed: the
+                // pending entry stays, and a retry answers "may have written").
                 await RememberAsync(cache, scope, tenantId, retryId, entry, logger);
+            }
+            else if (pending is not null)
+            {
+                // A definite "did not write": the key is free again.
+                await ForgetPendingAsync(cache, scope, tenantId, retryId, pending, logger);
             }
 
             return result;
         }
         finally
         {
-            // Only a call that took the lock releases it: a fail-open call whose lock faulted may be running beside the holder
-            // (or the lock may have committed though the reply was lost), and must not delete it.
+            // Only a call that took the lock releases it: a fail-open call whose lock faulted may be running beside the holder, and
+            // must not delete it. Its own lock, if the set committed though the reply was lost, is removed by compare-and-delete.
             if (lockOutcome == LockOutcome.Taken)
             {
                 await UnlockAsync(cache, scope, tenantId, retryId, lockToken, lockTtl, logger);
+            }
+            else if (lockOutcome == LockOutcome.Faulted)
+            {
+                await RemoveOrphanedLockAsync(cache, scope, tenantId, retryId, lockToken, logger);
             }
         }
     }
@@ -282,6 +340,65 @@ internal static class McpIdempotency
             logger.LogWarning(
                 "MCP tool {ToolName}: the retry-key write failed after the call ran ({ExceptionType}); its result is returned, and a retry with this key may run it again.",
                 scope.ToolName, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// Stores the pending entry before a fail-closed write; <c>false</c> when the store faulted (the call is then refused). On
+    /// <see cref="CancellationToken.None"/>, so a caller going away cannot leave a half-known store; a store that faulted but may have
+    /// committed is removed again (compare-and-delete), so a call that never ran does not leave its key reading "may have written".
+    /// </summary>
+    private static async Task<bool> TryStorePendingAsync<TEntry>(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, TEntry pending, ILogger logger)
+    {
+        try
+        {
+            await cache.SetAsync(tenantId, scope.RetryResource, retryId, CacheVersion, value: pending, ttl: RetryWindow, ct: CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                "MCP tool {ToolName}: the pending retry entry could not be stored ({ExceptionType}); refusing the call.",
+                scope.ToolName, ex.GetType().Name);
+            await ForgetPendingAsync(cache, scope, tenantId, retryId, pending, logger);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes this call's pending entry (compare-and-delete: only while it still holds exactly that entry), best effort. A fault leaves
+    /// it, so the key answers "may have written" until <see cref="RetryWindow"/> ends: the safe side for a write that must not repeat.
+    /// </summary>
+    private static async Task ForgetPendingAsync<TEntry>(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, TEntry pending, ILogger logger)
+    {
+        try
+        {
+            await cache.RemoveIfValueAsync(tenantId, scope.RetryResource, retryId, CacheVersion, expected: pending, ct: CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                "MCP tool {ToolName}: the pending retry entry could not be removed ({ExceptionType}); the key answers as possibly written until it expires.",
+                scope.ToolName, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// After a lock attempt that faulted: removes the lock only if it holds this call's token (the set committed though its reply was
+    /// lost). The token is new to this call, so this never deletes another call's lock. Best effort; a fault is logged and the lock expires.
+    /// </summary>
+    private static async Task RemoveOrphanedLockAsync(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, string lockToken, ILogger logger)
+    {
+        try
+        {
+            await cache.RemoveIfValueAsync(tenantId, scope.LockResource, retryId, CacheVersion, expected: lockToken, ct: CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug("MCP tool {ToolName}: removing a possibly orphaned retry-key lock failed ({ExceptionType}).", scope.ToolName, ex.GetType().Name);
         }
     }
 
