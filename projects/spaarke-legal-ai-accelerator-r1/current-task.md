@@ -30,6 +30,8 @@
 
 **Backlog from L-1 (not started):** `/accelerator-setup` should record the installed playbook (a stale "Spaarke baseline" profile makes the review skills ask); three approval cards per library save (gap #24).
 
+**D-1 delivery UX (2026-12-02, waiting on owner go):** `results.md` "D-1". The Cowork output folder gives file cards, the Output panel, a one-click right-pane preview (dashboard rendered; redline in Word for the web with tracked changes) and no approval card. Proposed changes to `nda-review` and `nda-library-review`: save there by default, list file cards, show 🔴🟡🟢 tables, add a "straight to redline" intake option. Needs a `src/accelerators` PR to master, then a fresh C-2/L-1 re-test. Workspaces: Frontier, no API, so no chat button.
+
 **Gap 1 file probe (#3257)** — `notes/poc-e2e/spe-file-probe/README.md`. Part A (Cowork script egress) can run now. Part B waits on owner's per-SHA deploy go for `spike_return_file` (`9e8f0ca8e0`, mcp-r2 / uac-r2).
 
 ## Open owner questions

@@ -813,6 +813,43 @@ That is the playbook, not the model: v1.0 accepted 3 years, but v1.2 (the playbo
    and a measured score; we still trail on an interactive grid, re-running one cell or column, and ad hoc columns
    (backlog 6-7 to 6-10).
 
+## D-1 how Cowork shows outputs (run by Claude in Chrome, 2026-12-02)
+
+Prompted by the owner's review of C-2 and L-1: the dashboards were not visible, and the outputs were hard to find.
+Two follow-ups in the L-1 task (no new review, no email). Evidence: `test-results/D-1 *.jpg`. Research:
+`.claude/agent-memory/researcher/cowork-output-display-and-workspaces-2026-12-02.md`.
+
+- **Why the owner saw no dashboard.** Both runs saved to a named OneDrive folder (the test prompts asked for it).
+  Files saved there appear in the reply as plain names only. They get no file card and do not show in the side
+  panel. The HTML itself renders well when opened from OneDrive.
+- **Saved in Cowork's own output folder** (`Documents/Cowork/Tasks/<task>/output`):
+  - the reply shows a file chip and a file card for each file;
+  - the side panel lists them under **Output**;
+  - no approval card was asked;
+  - clicking the dashboard card renders the full colored dashboard in the right-hand pane;
+  - clicking the internal redline card opens it in **Word for the web in the right-hand pane** (ribbon, Review tab,
+    *Open in Word* button), with the page-1 summary, tracked changes and margin comments visible.
+  - One click is still needed. No documented way lets a skill open the pane by itself.
+- **Color in chat works.** A Markdown table with 🔴 / 🟡 / 🟢 renders as colored dots. The grid shows NDAs × the
+  10 topics that are not green in every NDA, with a legend.
+- **Clickable links:** Cowork rendered every file it had saved (both folders and the data files) as a chip when
+  asked. Untested: whether the skill's own instruction gets the same result on a fresh run.
+- **Workspaces** (research, not tested):
+  - Copilot Notebooks renamed; a shared team space for files and references, with invited members, an activity
+    feed and comments;
+  - Frontier now, general availability expected December 2026;
+  - no API or skill action creates one or adds files to it;
+  - no documented messaging between members (Teams is the route), so the skill cannot offer a "Create workspace"
+    button.
+- **Proposed skill changes** (not made; `src/accelerators` → own PR to master, owner go needed):
+  1. Save to the Cowork output folder by default. Copy beside the original only when asked.
+  2. End the reply with the file cards, internal redline first. Say "click to open on the right; *Open in Word* for
+     desktop".
+  3. Use 🔴/🟡/🟢 in chat tables. For the library, show the non-green grid in chat.
+  4. `nda-review` intake card: add *Review first, then redline* / *Straight to the redline*. Straight builds without
+     the plan-approval card and still shows the change table.
+  5. Re-test C-2 and L-1 on a fresh run without a folder in the prompt.
+
 ## Word desktop runs the `spaarke-decisions` plugin (owner, 2026-11-26)
 
 The owner ran the admin-deployed **Spaarke** plugin's `spaarke-decisions` skill with **Spaarke MCP** in Word desktop,

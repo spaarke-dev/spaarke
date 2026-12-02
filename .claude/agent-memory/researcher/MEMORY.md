@@ -17,6 +17,7 @@
 - [Power Pages vs Entra External ID](power-pages-vs-entra-external-id-portal-2026-07-17.md) — portal choice
 
 ## Word add-in / Office / Teams
+- [Cowork output display, links, Workspaces vs Projects (2026-12-02)](cowork-output-display-and-workspaces-2026-12-02.md) — HTML preview documented but no auto-open; Workspaces = renamed Notebooks, Frontier, no API found
 - [NAA web/new Outlook fallback](naa-web-newoutlook-fallback-redirect-2026-11-03.md) — std PCA fallback; brk-multihub redirect = AADSTS7000471
 - [TAC INVALID_PRIVILEGE](teams-admin-center-invalid-privilege-2026-10-29.md) — "no admin role" page; New-TeamsApp alt
 - [Teams upload icon + Add disabled](teams-app-upload-icon-invalid-and-add-disabled-2026-10-29.md) — Add disabled = Available-to setting
