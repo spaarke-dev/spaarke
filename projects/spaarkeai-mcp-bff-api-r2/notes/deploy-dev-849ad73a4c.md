@@ -62,3 +62,5 @@ Owner said "Yes, deploy both" for MatterHeader 1.0.23 / RecordHeader 1.1.14, but
 | RecordHeader | RecordHeaderPcf 1.1.15.0 (02:18:57Z) | progress 100 | `cc_Spaarke.Records.RecordHeader/bundle.js` 124,574 bytes, envelope-aware |
 
 Both carry r2's 032d envelope parsing and the theme project's dark-mode work. Next: the 012 live check (a matter card's AI summary shows the TL;DR and narrative, not raw JSON), which needs a signed-in user.
+
+Then **32928f2e2d** (owner go, in uac-r2's session) = 2fe93e583f + master 1d22ef7b7d (#3518, #3525, #3527 docs); spike and probe unchanged; #3496's fix (727c73301d) not in it. Live 05:56:57Z, **GATE PASS** 06:34Z (45 requests; the only 5xx was uac-r2's catalog smoke; 4 BadImageFormatException = known #2549 burst; 0 external callers; DLL match; 28 MCP tools). Rollback: 2fe93e583f.
