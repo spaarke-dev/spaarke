@@ -207,3 +207,60 @@ Guard updates the first ArchTests run asked for:
 - A post whose outcome is unknown keeps the marker: at most one message, possibly none. The run is held, so an administrator sees it.
 - The door's marker write runs inside the handler's heartbeat window. A collision with a heartbeat write is absorbed by `WriteRunAsync`'s concurrency retries (both are fenced on the claim).
 - `ReturnDocumentRoles` comes from the harness's persisted outputs, so a ReturnRoles role the harness did not list is not released. The harness lists both.
+
+## 021c-1 — run changes for several subjects
+
+Scope: `notes/021c-design.md` §3 and the run side of §4, with the owner's change to §3 (`decisions.md`, last row, Q1): a subject the door fixed (ticked by the requester) is always reviewed, and one the classifier does not rate as the request type's document at or above the threshold is recorded as requester-asserted. Paths are under `src/server/api/Sprk.Bff.Api/`.
+
+### What changed
+
+| Change | File:line |
+|---|---|
+| `IntakeSubjectKeys.Scope(name, k)` / `Split(key)` / `OfSubject(...)`. k = 0 gives `name` and k ≥ 1 gives `name@k`. Only `@` plus a positive number with no leading zero is a subject; any other key is a subject-0 name as written | `Services/Intake/IntakeRunContracts.cs:115` |
+| State: `SubjectDocumentIds` (door-fixed before Classify; after Classify, the run's subjects whether fixed or selected), `Classifications` (per document; a null value means no readable text), `AssertedSubjectIds`. `Classification` stays subject 0's, or the first content document's when there is no subject | `IntakeRunContracts.cs:256`, `:262`, `:269` |
+| `IntakeRunCodes.TriageTooManySubjects = "intake.triage.too_many_subjects"` | `IntakeRunContracts.cs:80` |
+| `IntakePipeline:MaxSubjectsPerRun` (default 3) and `EffectiveMaxSubjectsPerRun()`, which falls back to 3 below 1 | `Configuration/IntakePipelineOptions.cs:74` |
+| `IntakeHarnessRequest.Subject` | `Services/Intake/Harnesses/IntakeHarnessContracts.cs:62` |
+| `OperationOfStep` and `IsRepairStep` split the key first (`segment@1` → segment; `redline.repair@1` is a repair step; `redline@1` is not) | `Services/Intake/Engine/IntakeEngineContract.cs:38`, `:55` |
+| Request type → its document type (`nda` → `nda`); 021c-4 moves this into the subject classifier's map | `Services/Intake/IntakeRunJobHandler.cs:68` |
+| Store verifies the fixed subjects, or all content when none are fixed | `IntakeRunJobHandler.cs:255` |
+| Classify runs per document through the one call site `ClassifyDocumentAsync` (`:898`, which 021c-4 swaps). Each document gets its own write, and the last document's result goes in the stage-completing write, so a run with N = 1 makes the same number of writes. A document with an entry is never classified again. Fixed subjects are kept and the asserted ones recorded; otherwise the request type's documents at or above the threshold are selected, in filing order | `IntakeRunJobHandler.cs:273` |
+| Route once per run. A state stored before subjects existed routes exactly as before (`RouteOnClassificationAsync`, `:623`). No subject → triage with today's code from `ClassificationTriage` (`:601`), else `triage.no_harness`. More subjects than the cap → `intake.triage.too_many_subjects`. Otherwise the harness is resolved from the request type and ITS document type, never from what the classifier said | `IntakeRunJobHandler.cs:571` |
+| Step-major harness loop: for each step, for each subject k. The key is `Scope(step, k)`; the call gets `Content = [subject k]`, `Subject = k` and subject k's completed steps with the suffix stripped. There is one Awaiting slot. A stage is complete only when every subject's keys are stored (`UnmarkedCompletedStages`, `:861`). A state stored before subjects existed runs one subject over all its content | `IntakeRunJobHandler.cs:366`, `:388` |
+| Persist once per subject, merged by `MergeOutputs` (`:917`). Roles and kinds are `Scope(name, k)`. The output document, standard and return roles come from subject 0 first. Approval is required if any subject needs it. Refused edits are counted exactly and capped at 25 | `IntakeRunJobHandler.cs:473` |
+| `HasValidSteps` refuses a step name containing `@`, so one subject's step cannot be another subject's key | `IntakeRunJobHandler.cs:956` |
+
+N = 1: step keys, output role and kind keys, output ids, write order and write count are unchanged, and the whole existing suite passes untouched. The stored state JSON gains `subjectDocumentIds` and `classifications` on a new run. Old stored states, with those fields null, take the paths they took before.
+
+### Tests (KEEP paths)
+
+- `tests/integration/data-mutation/Intake/IntakeRunJobHandlerTests.cs`, section "Task 021c-1":
+  - two fixed subjects: step-major order, per-subject content and completed view, keys `@1`, persist per subject merged, one approval trigger;
+  - crash after each of five stored results (first document classified, `segment@1`, `edit-plan@1`, `redline`, Persist): the resume repeats no classification and no stored step;
+  - a duplicate delivery while awaiting approval adds nothing;
+  - engine steps: one wait slot, subject 1's completion refused while subject 0's step is awaited, attempts segment 1 / segment@1 2 / redline 2 / redline@1 3;
+  - fixed subjects rated as another type or below the threshold are reviewed and listed as asserted;
+  - unfixed: selection in filing order; no subject → triage with today's code; four candidates over the default cap of 3 → `intake.triage.too_many_subjects`.
+- `tests/integration/seam/Intake/IntakeEngineStepModelTests.cs`: `Split`/`Scope` table (11 cases), `OperationOfStep` and `IsRepairStep` for `segment@1`, `redline@1`, `redline.repair@1`, `redline.repair@2` and `outputs@1`, attempts and `StepRunsDispatch` for subject keys.
+- `IntakeRunTestBed.cs`: `SeedDocument`, `ClassifyAs` (per-document answer), `FixSubjects`. The harness double records per-call subject, content, completed view and attempt, and files `OutputFor(k)` per subject (subject 0 unchanged).
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before: `IntakeRunJobHandler.cs` and `Engine/IntakeEngineContract.cs` copied back from HEAD, filter `IntakeRunJobHandlerTests\|IntakeEngineStepModelTests` | 15 failed, 51 passed (every new handler test, and the `segment@1`, `redline@1` and attempt cases). `redline.repair@1` already passed: the old prefix rule happens to give `redline` |
+| After: the same filter | 66 / 66 pass |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1459 passed, 4 skipped (live-model), 0 failed; it was 1429 before the 30 new cases |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass, with no guard change |
+| `dotnet format whitespace --verify-no-changes` on the five changed source files | clean |
+
+Not done: no publish-size measurement (no package or file added), no deploy.
+
+### Left for later pieces; known limits
+
+- **021c-2:** the NDA harness ignores `Subject`, so its deterministic ids and upload paths would collide for subject 1. No door creates a run with more than one subject yet: the Front Door names one document and sets no subjects. 021c-2 also adds `RefusedEdit.Subject` (merged refused edits carry no subject today), the state-size test and the 030b G5 entry.
+- **021c-3:** Return still releases only the unscoped roles (subject 0).
+- **021c-4:** the threshold is `EffectiveTriageConfidenceThreshold`, not yet the registry row's `sprk_confidencethreshold`. Fixed subjects of a request type with no classifier are still sent to `agreement-classify`. The request-type map lives in the handler.
+- **Persist** is not checkpointed per subject. A crash between two subjects' persists re-runs the earlier subject's persist on resume, as a crash inside Persist did before. That is safe because the harness persist is idempotent on deterministic ids.
+- **Behaviour change, N = 1, no fixed subjects:** a single document classified confidently as ANOTHER type on an NDA request now goes to `triage.no_harness`. Before, it went to the Binding with that document type, so the result depended on the Binding's match conditions. This is the §4 selection rule.

@@ -595,6 +595,255 @@ public sealed class IntakeRunJobHandlerTests
         bed.Dataverse.Writes.Should().BeEmpty("a run the resolver gives no owner is never written (fail closed)");
     }
 
+    // ── Task 021c-1: several subject documents in one run (design §3–§4, owner answers 2026-12-02) ───────────────────
+
+    private static readonly Guid SecondDocumentId = Guid.Parse("01300000-0000-4000-8000-0000000000d3");
+    private static readonly Guid ThirdDocumentId = Guid.Parse("01300000-0000-4000-8000-0000000000d4");
+    private static readonly Guid FourthDocumentId = Guid.Parse("01300000-0000-4000-8000-0000000000d5");
+
+    /// <summary>Two filed documents, both ticked by the requester (fixed subjects), both classified as NDAs.</summary>
+    private static async Task<(IntakeRunTestBed Bed, Guid RunId)> TwoFixedSubjectsAsync(bool externalEngineSteps = false)
+    {
+        var bed = new IntakeRunTestBed { Harness = new RecordingHarness("nda", externalEngineSteps) };
+        bed.SeedDocument(SecondDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "nda", 0.93);
+        bed.ClassifyAs(SecondDocumentId, "nda", 0.91);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId]);
+        bed.FixSubjects(runId, IntakeRunTestBed.DocumentId, SecondDocumentId);
+        return (bed, runId);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TwoFixedSubjects_RunsEachStepForEachSubjectUnderItsOwnKey_AndPersistsBothUnderOneApproval()
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var run = bed.Run(runId);
+        run.State.Completed.Should().Equal("Receive", "Store", "Classify", "Route", "Analyse", "Build", "Persist");
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+        run.State.Steps.Keys.Should().BeEquivalentTo("segment", "segment@1", "edit-plan", "edit-plan@1", "redline", "redline@1");
+
+        // Step-major, one subject after the other; each call sees its own subject and that subject's completed steps by name.
+        bed.Harness.Calls.Select(c => (c.Step, c.Subject)).Should().Equal(
+            ("segment", 0), ("segment", 1), ("edit-plan", 0), ("edit-plan", 1), ("redline", 0), ("redline", 1));
+        bed.Harness.Calls.Where(c => c.Subject == 0).Should().OnlyContain(c => c.Content.SequenceEqual(new[] { IntakeRunTestBed.DocumentId }));
+        bed.Harness.Calls.Where(c => c.Subject == 1).Should().OnlyContain(c => c.Content.SequenceEqual(new[] { SecondDocumentId }));
+        bed.Harness.Calls.Single(c => c is { Step: "redline", Subject: 1 }).Completed.Should().Equal("edit-plan", "segment");
+
+        // Persist once per subject, merged: subject 0 keeps today's keys, subject 1's are "@1"; the run shows subject 0's output.
+        bed.Harness.Persists.Select(p => p.Subject).Should().Equal(0, 1);
+        bed.Harness.Persists.Should().OnlyContain(p => p.Completed.SequenceEqual(new[] { "edit-plan", "redline", "segment" }));
+        run.State.Outputs!.DocumentIdsByRole.Should().BeEquivalentTo(new Dictionary<string, Guid>
+        {
+            ["redline"] = IntakeRunTestBed.OutputDocumentId,
+            ["redline@1"] = RecordingHarness.OutputFor(1),
+        });
+        run.State.Outputs.OutputDocumentId.Should().Be(IntakeRunTestBed.OutputDocumentId);
+        run.State.Outputs.ReturnDocumentRoles.Should().Equal("redline");
+        run.State.SubjectDocumentIds.Should().Equal(IntakeRunTestBed.DocumentId, SecondDocumentId);
+        run.State.Classification.Should().Be(new IntakeClassification(true, "nda", 0.93), "Classification stays subject 0's");
+        run.State.Classifications.Should().HaveCount(2);
+        run.State.AssertedSubjectIds.Should().BeNull("both subjects are classified as the request type's document");
+        bed.ClassifyCalls.Should().Be(2);
+        bed.Triggers.Should().ContainSingle(t => t.Kind == Sprk.Bff.Api.Services.Signals.SignalTriggerKind.IntakeAwaitingApproval, "one approval for the whole run");
+    }
+
+    public static TheoryData<string> TwoSubjectCrashPoints() => new()
+    {
+        "classify:first-document",
+        "step:segment@1",
+        "step:edit-plan@1",
+        "step:redline",
+        "stage:Persist",
+    };
+
+    [Theory]
+    [MemberData(nameof(TwoSubjectCrashPoints))]
+    public async Task ProcessAsync_TwoSubjects_CrashRightAfterAResultWasStored_ResumesWithoutRunningAnyStoredStepOrClassificationAgain(string crashPoint)
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+        bed.Dataverse.CrashAfter(crashPoint switch
+        {
+            "classify:first-document" => s => s.Classifications is { Count: 1 },
+            "stage:Persist" => s => s.IsCompleted(IntakeRunStage.Persist),
+            _ => s => s.Steps.ContainsKey(crashPoint["step:".Length..]),
+        });
+        var jobId = Guid.NewGuid();
+
+        var crashed = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId, jobId, deliveryCount: 1), CancellationToken.None);
+        var resumed = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId, jobId, deliveryCount: 2), CancellationToken.None);
+
+        crashed.Status.Should().Be(JobStatus.Failed, "the crash is retried");
+        resumed.Status.Should().Be(JobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+        bed.ClassifyCalls.Should().Be(2, "each document is classified once");
+        bed.Harness.StepCalls.Should().BeEquivalentTo(new Dictionary<string, int> { ["segment"] = 2, ["edit-plan"] = 2, ["redline"] = 2 },
+            "each subject's step runs once: a stored step is never run again");
+        bed.Run(runId).State.Steps.Should().HaveCount(6);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TwoSubjects_DuplicateDeliveryWhileAwaitingApproval_AddsNothing()
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        var before = bed.Run(runId).State;
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var after = bed.Run(runId).State;
+        bed.ClassifyCalls.Should().Be(2);
+        bed.Harness.StepCalls.Should().OnlyContain(kv => kv.Value == 2);
+        bed.Harness.PersistCalls.Should().Be(2);
+        bed.Harness.CreatedDocuments.Should().BeEquivalentTo(new[] { IntakeRunTestBed.OutputDocumentId, RecordingHarness.OutputFor(1) });
+        after.Steps.Should().BeEquivalentTo(before.Steps);
+        after.Outputs.Should().BeEquivalentTo(before.Outputs);
+        after.Markers.Should().BeEquivalentTo(before.Markers);
+        bed.Door.Keys.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TwoSubjectsWithEngineSteps_WaitInOneSlotOneSubjectAfterTheOther_UnderDistinctAttempts()
+    {
+        var (bed, runId) = await TwoFixedSubjectsAsync(externalEngineSteps: true);
+        Task<bool> Complete(string key) =>
+            bed.Store.RecordExternalStepResultAsync(runId, key, RecordingHarness.Reference(key, runId), CancellationToken.None);
+
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Run(runId).State.Awaiting.Should().BeEquivalentTo(new { Step = "segment", Dispatched = true });
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None); // a duplicate delivery waits
+        bed.Harness.StepCalls["segment"].Should().Be(1, "a duplicate delivery does not dispatch again");
+
+        (await Complete("segment@1")).Should().BeFalse("only the awaited subject's step can be recorded");
+        (await Complete("segment")).Should().BeTrue();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Run(runId).State.Awaiting.Should().BeEquivalentTo(new { Step = "segment@1", Dispatched = true });
+        bed.Run(runId).State.Completed.Should().NotContain(nameof(IntakeRunStage.Analyse), "subject 1's segment is not stored yet");
+
+        (await Complete("segment@1")).Should().BeTrue();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        (await Complete("redline")).Should().BeTrue();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        (await Complete("redline@1")).Should().BeTrue();
+        var resumed = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        resumed.Status.Should().Be(JobStatus.Completed);
+        var state = bed.Run(runId).State;
+        state.Completed.Should().Equal("Receive", "Store", "Classify", "Route", "Analyse", "Build", "Persist");
+        state.DispatchAttempts.Should().Equal(new Dictionary<string, int> { ["segment"] = 1, ["segment@1"] = 2, ["redline"] = 2, ["redline@1"] = 3 },
+            "two steps on one engine operation never share an attempt (key, output path, dispatch order)");
+        bed.Harness.Calls.Where(c => c.Step != "edit-plan").Select(c => (c.Step, c.Subject, c.DispatchAttempt))
+            .Should().Equal(("segment", 0, 1), ("segment", 1, 2), ("redline", 0, 2), ("redline", 1, 3));
+        bed.Harness.StepCalls.Should().BeEquivalentTo(new Dictionary<string, int> { ["segment"] = 2, ["edit-plan"] = 2, ["redline"] = 2 });
+    }
+
+    [Fact]
+    public async Task ProcessAsync_FixedSubjectsTheClassifierRatesBelowThresholdOrAsAnotherType_AreReviewedAndRecordedAsAsserted()
+    {
+        var bed = new IntakeRunTestBed();
+        bed.SeedDocument(SecondDocumentId);
+        bed.SeedDocument(ThirdDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "msa", 0.95);
+        bed.ClassifyAs(SecondDocumentId, "nda", 0.40);
+        bed.ClassifyAs(ThirdDocumentId, "nda", 0.92);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId]);
+        bed.FixSubjects(runId, IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId);
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var state = bed.Run(runId).State;
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval, "the requester's tick wins: no triage");
+        state.Route.Should().Be(new IntakeRouteDecision("nda", "nda", "nda", null), "a run with fixed subjects routes on its request type");
+        state.SubjectDocumentIds.Should().Equal(IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId);
+        state.AssertedSubjectIds.Should().Equal(IntakeRunTestBed.DocumentId, SecondDocumentId);
+        state.Classifications.Should().BeEquivalentTo(new Dictionary<Guid, IntakeClassification?>
+        {
+            [IntakeRunTestBed.DocumentId] = new(true, "msa", 0.95),
+            [SecondDocumentId] = new(true, "nda", 0.40),
+            [ThirdDocumentId] = new(true, "nda", 0.92),
+        }, "every subject is still classified, for the picker warning and the classifier signal");
+        state.Classification.Should().Be(new IntakeClassification(true, "msa", 0.95), "subject 0's");
+        bed.Harness.Calls.Select(c => c.Subject).Distinct().Should().Equal(0, 1, 2);
+        bed.Harness.PersistCalls.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SubjectsNotFixed_TheClassifierSelectsTheRequestTypesDocumentsAtOrAboveTheThreshold_InFilingOrder()
+    {
+        var bed = new IntakeRunTestBed();
+        bed.SeedDocument(SecondDocumentId);
+        bed.SeedDocument(ThirdDocumentId);
+        bed.SeedDocument(FourthDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "msa", 0.95);
+        bed.ClassifyAs(SecondDocumentId, "nda", 0.85);
+        bed.ClassifyAs(ThirdDocumentId, "nda", 0.60);
+        bed.ClassifyAs(FourthDocumentId, "nda", 0.97);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId, FourthDocumentId]);
+
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        var state = bed.Run(runId).State;
+        bed.ClassifyCalls.Should().Be(4, "with no picker every content document is classified");
+        state.SubjectDocumentIds.Should().Equal(SecondDocumentId, FourthDocumentId);
+        state.AssertedSubjectIds.Should().BeNull("selected subjects are never requester-asserted");
+        state.Classification.Should().Be(new IntakeClassification(true, "nda", 0.85), "subject 0's");
+        bed.Harness.Calls.Where(c => c.Subject == 0).Should().OnlyContain(c => c.Content.SequenceEqual(new[] { SecondDocumentId }));
+        bed.Harness.Calls.Where(c => c.Subject == 1).Should().OnlyContain(c => c.Content.SequenceEqual(new[] { FourthDocumentId }));
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SubjectsNotFixedAndNoDocumentIsTheRequestType_GoesToTriageWithTodaysCode()
+    {
+        var bed = new IntakeRunTestBed();
+        bed.SeedDocument(SecondDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "nda", 0.60);
+        bed.ClassifyAs(SecondDocumentId, "msa", 0.95);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId]);
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var state = bed.Run(runId).State;
+        state.SubjectDocumentIds.Should().BeEmpty();
+        state.Route!.TriageCode.Should().Be(IntakeRunCodes.TriageLowConfidence, "the first document's classification gives today's code");
+        state.Route.HarnessKey.Should().BeNull();
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Completed);
+        bed.Harness.StepCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SubjectsNotFixedAndMoreThanTheCap_GoesToTriageTooManySubjects()
+    {
+        var bed = new IntakeRunTestBed();
+        foreach (var id in new[] { SecondDocumentId, ThirdDocumentId, FourthDocumentId })
+        {
+            bed.SeedDocument(id);
+        }
+
+        foreach (var id in new[] { IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId, FourthDocumentId })
+        {
+            bed.ClassifyAs(id, "nda", 0.9);
+        }
+
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId, FourthDocumentId]);
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        new IntakePipelineOptions().EffectiveMaxSubjectsPerRun().Should().Be(3, "the default cap (owner Q2)");
+        var state = bed.Run(runId).State;
+        state.Route!.TriageCode.Should().Be("intake.triage.too_many_subjects");
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.Harness.StepCalls.Should().BeEmpty();
+    }
+
     private static Task SignalThenWait(TaskCompletionSource signal, Task wait)
     {
         signal.TrySetResult();

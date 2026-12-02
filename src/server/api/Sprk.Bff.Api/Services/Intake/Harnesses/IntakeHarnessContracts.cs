@@ -55,6 +55,13 @@ public sealed record IntakeHarnessRequest
     public int DispatchAttempt { get; init; } = 1;
 
     /// <summary>
+    /// Task 021c-1 (design §3): which of the run's subject documents this call is about, 0 first. <see cref="Content"/> then holds that
+    /// subject only, and the completed steps passed with it are that subject's, by step name. A harness keys anything it creates per
+    /// subject with <c>IntakeSubjectKeys.Scope(name, Subject)</c>, so subject 0 keeps the keys and ids of a run with one subject.
+    /// </summary>
+    public int Subject { get; init; }
+
+    /// <summary>
     /// True on the delivery of the run's job that is the last one the broker will make (<c>JobContract.IsFinalDelivery</c>): a step that
     /// would otherwise throw a transient fault for a retry, and can end in a defined outcome that lets the run go on, ends in it now.
     /// A step that has no such outcome ignores this.

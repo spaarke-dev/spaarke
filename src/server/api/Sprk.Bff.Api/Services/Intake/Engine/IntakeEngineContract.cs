@@ -25,6 +25,8 @@ public static class IntakeEngineOperations
     /// The engine operation a run step runs (task 015b-3a): the step's own name when it is an operation, or the part before the
     /// first <c>.</c> of <c>operation.suffix</c> when that part is a known operation (<c>redline.repair</c> runs <c>redline</c>: a
     /// repair step NAMES its operation, the way a step named <c>redline</c> does). Anything else is no engine operation (null).
+    /// Task 021c-1: a step key of a subject k ≥ 1 (<c>segment@1</c>, <c>redline.repair@1</c>, <see cref="IntakeSubjectKeys"/>) is split
+    /// first, so it runs the operation its step name runs.
     /// </summary>
     public static string? OperationOfStep(string? step)
     {
@@ -33,6 +35,7 @@ public static class IntakeEngineOperations
             return null;
         }
 
+        step = IntakeSubjectKeys.Split(step).Name;
         if (IsKnown(step))
         {
             return step;
@@ -47,7 +50,9 @@ public static class IntakeEngineOperations
     /// step is best effort: every outcome of its dispatch that is not a passed check is recorded as a skip
     /// (<see cref="IntakeEngineResultKinds.RepairSkipped"/>) and the run continues, never held or failed (owner rule 2026-12-01).
     /// </summary>
-    public static bool IsRepairStep(string? step) => OperationOfStep(step) is { } operation && operation != step;
+    /// <remarks>Task 021c-1: the key is split first (<c>redline.repair@1</c> is a repair step, <c>redline@1</c> is not).</remarks>
+    public static bool IsRepairStep(string? step) =>
+        OperationOfStep(step) is { } operation && operation != IntakeSubjectKeys.Split(step!).Name;
 
     /// <summary>The order the NDA harness dispatches them in; a dispatch later in this order is "ahead of" an earlier one.</summary>
     internal static int Order(string operation) => operation == Segment ? 1 : 2;

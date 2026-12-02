@@ -65,6 +65,20 @@ public sealed class IntakePipelineOptions
             ? TriageConfidenceThreshold
             : DefaultTriageConfidenceThreshold;
 
+    /// <summary>
+    /// Task 021c-1 (design §3, owner Q2 2026-12-02): the most subject documents one run reviews. Each subject adds about 1.5 KB to the run
+    /// state (<c>sprk_stagestatus</c>, 10 000 characters). A run whose classifier-selected subjects exceed it goes to manual triage
+    /// (<c>intake.triage.too_many_subjects</c>). App setting <c>IntakePipeline__MaxSubjectsPerRun</c>; read through
+    /// <see cref="EffectiveMaxSubjectsPerRun"/>.
+    /// </summary>
+    public int MaxSubjectsPerRun { get; set; } = DefaultMaxSubjectsPerRun;
+
+    /// <summary>3 (owner Q2).</summary>
+    public const int DefaultMaxSubjectsPerRun = 3;
+
+    /// <summary>The cap in force: <see cref="MaxSubjectsPerRun"/> when it is at least 1, else <see cref="DefaultMaxSubjectsPerRun"/>.</summary>
+    public int EffectiveMaxSubjectsPerRun() => MaxSubjectsPerRun >= 1 ? MaxSubjectsPerRun : DefaultMaxSubjectsPerRun;
+
     /// <summary>The engine job's plumbing (task 014): its request queue, the staging container and the hard timeout.</summary>
     public IntakeEngineOptions Engine { get; set; } = new();
 

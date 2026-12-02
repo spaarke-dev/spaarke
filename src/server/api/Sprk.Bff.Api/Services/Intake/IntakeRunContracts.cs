@@ -73,6 +73,12 @@ public static class IntakeRunCodes
     public const string TriageLowConfidence = "triage.low_confidence";
     public const string TriageNoHarness = "triage.no_harness";
 
+    /// <summary>
+    /// Task 021c-1 (design §4, owner Q2): a run with no door-fixed subjects where the classifier found more subject documents than
+    /// <c>IntakePipeline:MaxSubjectsPerRun</c> allows. A person decides which ones are reviewed.
+    /// </summary>
+    public const string TriageTooManySubjects = "intake.triage.too_many_subjects";
+
     /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
     public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
 
@@ -100,6 +106,66 @@ public static class IntakeRunCodes
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>
 public sealed record IntakeClassification(bool IsAgreement, string? SubDomain, double Confidence);
+
+/// <summary>
+/// Task 021c-1 (design §3): the one key convention of a run with several subject documents. Every per-subject key (a stored step, an
+/// output role, an output kind) is <c>name</c> for subject 0 and <c>name@k</c> for subject k ≥ 1, so a run with one subject stores
+/// exactly the keys it stored before subjects existed.
+/// </summary>
+public static class IntakeSubjectKeys
+{
+    /// <summary>The separator between a key's name and its subject number.</summary>
+    public const char Separator = '@';
+
+    /// <summary><paramref name="name"/> for subject 0, <c>name@k</c> for subject k ≥ 1.</summary>
+    public static string Scope(string name, int subject)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(subject);
+        return subject == 0 ? name : $"{name}{Separator}{subject.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>
+    /// The name and subject of a key made by <see cref="Scope"/>. Only a suffix of <c>@</c> and a positive number with no sign and no
+    /// leading zero is a subject; any other key (including <c>name@</c>, <c>name@0</c>, <c>name@x</c>) is a subject 0 name as written.
+    /// </summary>
+    public static (string Name, int Subject) Split(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        var at = key.LastIndexOf(Separator);
+        if (at <= 0 || at == key.Length - 1 || key[at + 1] is < '1' or > '9')
+        {
+            return (key, 0);
+        }
+
+        for (var i = at + 1; i < key.Length; i++)
+        {
+            if (key[i] is < '0' or > '9')
+            {
+                return (key, 0);
+            }
+        }
+
+        return int.TryParse(key.AsSpan(at + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var subject)
+            ? (key[..at], subject)
+            : (key, 0);
+    }
+
+    /// <summary>The entries of <paramref name="scoped"/> that belong to <paramref name="subject"/>, keyed by their name (suffix stripped).</summary>
+    public static Dictionary<string, T> OfSubject<T>(IReadOnlyDictionary<string, T> scoped, int subject)
+    {
+        var view = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var (key, value) in scoped)
+        {
+            var (name, k) = Split(key);
+            if (k == subject)
+            {
+                view[name] = value;
+            }
+        }
+
+        return view;
+    }
+}
 
 /// <summary>The routing decision the run stored (stage 4): a harness key, or a triage code.</summary>
 public sealed record IntakeRouteDecision(string? RequestType, string? DocumentType, string? HarnessKey, string? TriageCode);
@@ -181,11 +247,36 @@ public sealed class IntakeRunState
     /// <summary>The run's input: the request's filed documents the door named at create; verified by Store.</summary>
     public List<Guid> ContentDocumentIds { get; set; } = new();
 
+    /// <summary>
+    /// Task 021c-1 (design §3–§4): the documents the run reviews, subject 0 first. Set by the door when the requester ticked them (the
+    /// subjects are then FIXED: always reviewed, whatever the classifier says); otherwise null until Classify, which selects them and
+    /// stores the selection here in the write that completes the stage. Null after Classify only on a state stored before subjects
+    /// existed: that run has one subject and passes all its content to the harness, as it did then.
+    /// </summary>
+    public List<Guid>? SubjectDocumentIds { get; set; }
+
+    /// <summary>
+    /// Task 021c-1: the classification of each document Classify read, by document id (null value: no readable text). One write per
+    /// document; a document with an entry is never classified again. Ids, tokens and numbers only (ADR-015).
+    /// </summary>
+    public Dictionary<Guid, IntakeClassification?>? Classifications { get; set; }
+
+    /// <summary>
+    /// Task 021c-1 (owner Q1, 2026-12-02): the fixed subjects the classifier does not rate as the request type's document at or above
+    /// the threshold. They are reviewed anyway (the requester's tick wins) and listed here for the approval view and the classifier
+    /// feedback. Null when there is none.
+    /// </summary>
+    public List<Guid>? AssertedSubjectIds { get; set; }
+
+    /// <summary>Subject 0's classification (or, with no subject, the first content document's): what tasks 023/024 read.</summary>
     public IntakeClassification? Classification { get; set; }
 
     public IntakeRouteDecision? Route { get; set; }
 
-    /// <summary>Stored harness step results by step name (stages 5–6). A stored step never runs again.</summary>
+    /// <summary>
+    /// Stored harness step results by step key (stages 5–6): <see cref="IntakeSubjectKeys.Scope"/>(step name, subject). A stored step
+    /// never runs again.
+    /// </summary>
     public Dictionary<string, IntakeHarnessResultReference> Steps { get; set; } = new(StringComparer.Ordinal);
 
     public IntakeAwaitingStep? Awaiting { get; set; }

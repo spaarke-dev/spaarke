@@ -187,6 +187,49 @@ internal sealed class IntakeRunTestBed
 
     public int? RequestStage() => Dataverse.Get(IntakeRunStore.RequestEntity, RequestId).GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage)?.Value;
 
+    /// <summary>Task 021c-1: files one more live document on the request.</summary>
+    public Guid SeedDocument(Guid documentId)
+    {
+        Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, documentId)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, RequestId),
+        });
+        return documentId;
+    }
+
+    /// <summary>
+    /// Task 021c-1: the classifier's answer for one document (its text is <c>DOC-{id}</c>, so the classify call is matched by text). Every
+    /// call still counts in <see cref="ClassifyCalls"/> and <see cref="TextReads"/>.
+    /// </summary>
+    public void ClassifyAs(Guid documentId, string subDomain, double confidence, bool isAgreement = true)
+    {
+        var text = $"DOC-{documentId:N}";
+        TextReader
+            .Setup(r => r.ReadTextAsync(documentId, It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref TextReads))
+            .ReturnsAsync(text);
+        AgreementAi
+            .Setup(a => a.ClassifyAsync(It.Is<AgreementClassifyRequest>(r => r.DocumentText == text), It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref ClassifyCalls))
+            .ReturnsAsync(new AgreementClassifyResult
+            {
+                IsAgreement = isAgreement,
+                Candidates = [new AgreementCandidate(subDomain, confidence)],
+                Composite = false,
+                Reasoning = SecretReasoning,
+            });
+    }
+
+    /// <summary>Task 021c-1: what a door that lets the requester tick the subjects stores on the run (design §2, 021c-5).</summary>
+    public void FixSubjects(Guid runId, params Guid[] subjects)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.SubjectDocumentIds = subjects.ToList();
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
     /// <summary>What the approval endpoint (task 017) will do: record the approval and enqueue the run again.</summary>
     public void Approve(Guid runId)
     {
@@ -234,6 +277,16 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         new("redline", IntakeHarnessStage.Build, External: externalEngineSteps),
     ];
 
+    /// <summary>Task 021c-1: every step call in order: the step, the subject, the content it was given and the completed step names it saw.</summary>
+    public ConcurrentQueue<(string Step, int Subject, Guid[] Content, string[] Completed, int DispatchAttempt)> Calls { get; } = new();
+
+    /// <summary>Task 021c-1: the subject of every persist call, in order.</summary>
+    public ConcurrentQueue<(int Subject, Guid[] Content, string[] Completed)> Persists { get; } = new();
+
+    /// <summary>Task 021c-1: the output document the double files for a subject (subject 0: <see cref="IntakeRunTestBed.OutputDocumentId"/>).</summary>
+    public static Guid OutputFor(int subject) =>
+        subject == 0 ? IntakeRunTestBed.OutputDocumentId : Guid.Parse($"01300000-0000-4000-8000-0000000000e{subject}");
+
     public Task<IntakeHarnessStepOutcome> RunStepAsync(
         IntakeHarnessStep step,
         IntakeHarnessRequest request,
@@ -241,6 +294,8 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         CancellationToken cancellationToken)
     {
         StepCalls.AddOrUpdate(step.Name, 1, (_, n) => n + 1);
+        Calls.Enqueue((step.Name, request.Subject, request.Content.Select(c => c.DocumentId ?? Guid.Empty).ToArray(),
+            completedSteps.Keys.Order(StringComparer.Ordinal).ToArray(), request.DispatchAttempt));
         return Task.FromResult(step.External
             ? IntakeHarnessStepOutcome.Dispatched($"exec-{step.Name}")
             : IntakeHarnessStepOutcome.Completed(Reference(step.Name, request.RunId)));
@@ -255,15 +310,17 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref PersistCalls);
+        Persists.Enqueue((request.Subject, request.Content.Select(c => c.DocumentId ?? Guid.Empty).ToArray(), completedSteps.Keys.Order(StringComparer.Ordinal).ToArray()));
+        var output = OutputFor(request.Subject);
         lock (CreatedDocuments)
         {
-            CreatedDocuments.Add(IntakeRunTestBed.OutputDocumentId); // deterministic id: a repeat creates nothing new
+            CreatedDocuments.Add(output); // deterministic id: a repeat creates nothing new
         }
 
         return Task.FromResult(new IntakeHarnessPersistResult
         {
-            DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = IntakeRunTestBed.OutputDocumentId },
-            OutputDocumentId = IntakeRunTestBed.OutputDocumentId,
+            DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = output },
+            OutputDocumentId = output,
             ReturnPayload = new IntakeHarnessReturnPayload { DocumentRoles = ["redline"] },
             RefusedEdits = RefusedEdits,
         });
