@@ -275,6 +275,45 @@ internal static class McpIdempotency
         }
     }
 
+    /// <summary>
+    /// The replay of a FINISHED call this caller already made with <paramref name="idempotencyKey"/> and the same inputs, or <c>null</c>.
+    /// It reads the same entry <see cref="RunOnceAsync{TEntry}"/> does (the token's <c>tid</c>, the caller's <c>oid</c> and the key's
+    /// hash, <see cref="CacheVersion"/>), so one caller never sees another caller's entry. <c>null</c> when there is no entry, the entry
+    /// is PENDING (its call may still be running: <see cref="RunOnceAsync{TEntry}"/>'s lock decides), its fingerprint differs
+    /// (<see cref="RunOnceAsync{TEntry}"/> answers <see cref="KeyReused"/>), or the read faulted (logged; <see cref="RunOnceAsync{TEntry}"/>
+    /// reads again under its own fault mode). For a write whose checks before <see cref="RunOnceAsync{TEntry}"/> must not stand between a
+    /// retry and the result it already has (<c>spaarke_send_email</c>, #3534: a sent email's retry replays even when its authorization
+    /// would now fault or refuse).
+    /// </summary>
+    internal static async Task<CallToolResult?> TryReplayFinishedAsync<TEntry>(
+        McpIdempotencyScope scope,
+        ITenantCache cache,
+        HttpContext http,
+        string idempotencyKey,
+        string fingerprint,
+        Func<TEntry, CallToolResult> replay,
+        ILogger logger,
+        CancellationToken cancellationToken)
+        where TEntry : class, IMcpRetryEntry
+    {
+        TEntry? earlier;
+        try
+        {
+            earlier = await cache.GetAsync<TEntry>(TenantOf(http), scope.RetryResource, RetryIdOf(http, idempotencyKey), CacheVersion, ct: cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "MCP tool {ToolName}: the early retry-key read failed ({ExceptionType}); continuing with the full checks.",
+                scope.ToolName, ex.GetType().Name);
+            return null;
+        }
+
+        return earlier is { IsPending: false } && string.Equals(earlier.Fingerprint, fingerprint, StringComparison.Ordinal)
+            ? replay(earlier)
+            : null;
+    }
+
     private enum LockOutcome
     {
         Taken,

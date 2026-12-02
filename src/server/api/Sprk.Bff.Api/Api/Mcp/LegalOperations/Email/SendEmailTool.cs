@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
@@ -42,7 +43,10 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> 1. A signed-in caller (else <c>UserContextRequired</c>; no app-only fallback). 2. The closed argument set: a missing
-/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 3.
+/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 2b. A retry of a FINISHED attempt by this
+/// caller (a signed-in user: never an app token or a principal with no oid) with this key and payload (a send, or an outcome-unknown attempt) replays its result here, before steps 3 and 4
+/// (<see cref="McpIdempotency.TryReplayFinishedAsync{TEntry}"/>, #3534): a fault in the authorization, or access lost since the send,
+/// must not hide that the email already went. No entry, a pending one, another payload or a read fault go on to step 3 unchanged. 3.
 /// <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/> with the exact request that will be sent: it refuses an
 /// app token (<c>idtyp=app</c>) and more than <see cref="CommunicationRecordAuthorizationFilter.MaxAttachmentCount"/> attachments before
 /// any query, then proves the caller can read every attachment (the download decision and the internal-plane narrowing) and AppendTo the
@@ -307,6 +311,23 @@ internal sealed class SendEmailTool : McpToolDefinition
         CancellationToken cancellationToken,
         TimeProvider time)
     {
+        // 2b. A retry of a send this caller already finished with this key and payload replays its result BEFORE the checks below (#3534):
+        //     the email has gone (or may have), so a transient fault in the authorization, or access lost since, must not answer 503/403
+        //     instead of "already sent". Only a finished entry with the same fingerprint; anything else (none, pending, another payload, a
+        //     read fault) goes down the full path unchanged, where RunOnceAsync reads again and fails closed. Only for a principal the shared
+        //     method takes as a signed-in user (its principal-only preconditions, no I/O): an app token or one with no oid is never
+        //     answered from the cache, and goes on to step 3, which refuses it as before.
+        var fingerprint = FingerprintOf(input);
+        if (IsSignedInUser(http))
+        {
+            var replayed = await McpIdempotency.TryReplayFinishedAsync<RetryEntry>(
+                Scope, cache, http, input.IdempotencyKey, fingerprint, earlier => Replay(earlier, http), logger, cancellationToken);
+            if (replayed is not null)
+            {
+                return replayed;
+            }
+        }
+
         // 3. THE send authorization of POST /api/communications/send, with the exact request that will be sent. It refuses an app token
         //    and more than MaxAttachmentCount attachments before any query, proves the caller can read every attachment and AppendTo
         //    the matter, and so runs before anything is read about a document.
@@ -335,12 +356,9 @@ internal sealed class SendEmailTool : McpToolDefinition
 
         // 5. The retry key, fail closed (D-040-1), then the one send. The PENDING entry is stored before the send, so a process that
         //    dies after Graph accepted the email (or a remember that faults) leaves the key answering "may have been sent".
-        var fingerprint = FingerprintOf(input);
         return await McpIdempotency.RunOnceAsync<RetryEntry>(
             Scope, cache, http, input.IdempotencyKey, fingerprint,
-            replay: earlier => earlier.OutcomeUnknown
-                ? DocumentToolSupport.Failure(OutcomeUnknown(earlier.Status), http)
-                : SentResult(earlier.CommunicationId, replayed: true),
+            replay: earlier => Replay(earlier, http),
             run: async () =>
             {
                 // The service has no limit of its own: this one bounds the run (the caller going away cancels it too). How a failure is
@@ -497,6 +515,20 @@ internal sealed class SendEmailTool : McpToolDefinition
 
     /// <summary>The status of an error result: always an integer 400-599 (the client host does not clamp it).</summary>
     internal static int ClampStatus(int status) => status is >= 400 and <= 599 ? status : StatusCodes.Status500InternalServerError;
+
+    /// <summary>
+    /// Whether <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/>'s principal-only preconditions pass: not an
+    /// application token (<see cref="CallerIdentity"/>) and an authenticated caller with an <c>oid</c>
+    /// (<see cref="CommunicationAuthorizationFilter.CheckCallerIdentity"/>). Gates the early replay only; the refusal stays the shared method's.
+    /// </summary>
+    private static bool IsSignedInUser(HttpContext http) =>
+        !CallerIdentity.FromPrincipal(http.User).IsApplication && CommunicationAuthorizationFilter.CheckCallerIdentity(http.User) is null;
+
+    /// <summary>The answer to a retry of an earlier attempt: its send's result, or "may have been sent" for an outcome-unknown or pending one.</summary>
+    private static CallToolResult Replay(RetryEntry earlier, HttpContext http) =>
+        earlier.OutcomeUnknown
+            ? DocumentToolSupport.Failure(OutcomeUnknown(earlier.Status), http)
+            : SentResult(earlier.CommunicationId, replayed: true);
 
     private static CallToolResult SentResult(Guid? communicationId, bool replayed) =>
         DecisionToolCall.Success(replayed ? ReplayedText : SentText, new SentBody(communicationId?.ToString("D")));

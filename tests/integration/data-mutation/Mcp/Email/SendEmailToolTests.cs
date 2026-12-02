@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Configuration;
@@ -355,6 +356,79 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         _world.Host.EmailSender.Sent.Should().BeEmpty();
     }
 
+    // ---- 6b. #3534: the early replay covers finished attempts only --------------------------------------------------------------
+    // A retry of a finished attempt is answered before the shared send authorization (it ran first, so an outcome-unknown attempt's retry
+    // could answer 403 and invite a second send under a new key). Anything else still goes down the full path.
+
+    [Fact]
+    public async Task SendEmail_ARetryOfAnOutcomeUnknownAttempt_AfterTheCallerLostAccess_ReplaysOutcomeUnknown_WithoutAuthorization()
+    {
+        _world.SendThrough = (_, _, _) => throw new SdapProblemException("GRAPH_SEND_FAILED", "Graph send failed", "upstream", 502);
+        var arguments = Arguments();
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        ErrorOf(first).ReasonCode.Should().Be(SendEmailTool.OutcomeUnknownReasonCode);
+        _world.CallerMay(Matter, AccessRights.Read); // the shared authorization would now refuse (no AppendTo)
+        _world.Host.Probe.Calls.Clear();
+
+        var retry = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        ErrorOf(retry).Should().Be(ErrorOf(first), "the retry replays the attempt's own answer, not the authorization's 403");
+        ErrorOf(retry).ReasonCode.Should().Be("mcp.email_outcome_unknown");
+        _world.Host.Probe.Calls.Should().BeEmpty("the replay does not run the shared authorization");
+        _world.SendCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SendEmail_TheSameKeyWithAnotherSubject_StillRunsTheAuthorization_AndIsKeyReused409()
+    {
+        var arguments = Arguments();
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        first.IsError.Should().NotBe(true, Serialized(first));
+        _world.Host.Probe.Calls.Clear();
+
+        arguments["subject"] = "Re: another subject entirely";
+        var changed = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        ErrorOf(changed).ReasonCode.Should().Be(McpIdempotency.KeyReusedReasonCode);
+        _world.Host.Probe.Calls.Should().NotBeEmpty("a different payload is not replayed early: it goes through the authorization");
+        _world.SendCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SendEmail_APendingEntryUnderTheKey_GoesDownTheFullPath_ThroughTheAuthorization()
+    {
+        var arguments = Arguments();
+        SendEmailTool.TryReadArguments(ArgumentsOf(arguments), _world.CallerContext(), out var input, out _).Should().BeTrue();
+        var http = _world.CallerContext();
+        await _world.Host.Services.GetRequiredService<ITenantCache>().SetAsync(
+            McpIdempotency.TenantOf(http), SendEmailTool.RetryResource, McpIdempotency.RetryIdOf(http, KeyOf(arguments)), McpIdempotency.CacheVersion,
+            SendEmailTool.RetryEntry.PendingOf(SendEmailTool.FingerprintOf(input)), McpIdempotency.RetryWindow);
+        _world.CallerMay(Matter, AccessRights.Read); // the shared authorization refuses (no AppendTo)
+
+        var result = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((CommunicationRecordAuthorizationFilter.SendDenyReasonCode, StatusCodes.Status403Forbidden),
+            "a pending entry is not replayed early: its call may still be running, so the full path (and its lock) decides");
+        _world.Host.Probe.Calls.Should().NotBeEmpty();
+        _world.SendCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SendEmail_TheEarlyRetryKeyReadFaults_ContinuesThroughTheAuthorization_AndSends()
+    {
+        var cache = new FirstReadFaultsCache(_world.Host.Services.GetRequiredService<ITenantCache>());
+        _world.Cache = cache;
+
+        var result = await _world.SendAsync(_world.CallerContext(), Arguments());
+
+        result.IsError.Should().NotBe(true, Serialized(result));
+        TextOf(result).Should().Be(SendEmailTool.SentText);
+        cache.ReadFaults.Should().Be(1, "only the early read faulted; RunOnceAsync's own reads succeeded");
+        _world.Host.Probe.Calls.Should().NotBeEmpty("the call went on through the shared authorization");
+        _world.SendCalls.Should().Be(1);
+    }
+
     // ---- 7. no matter: refused before anything is read ---------------------------------------------------------------------------
 
     public static TheoryData<string> NoMatterCases => new() { "regardingId missing", "regardingEntityType missing", "regardingEntityType wrong" };
@@ -622,6 +696,40 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
 
         public Task<bool> RemoveIfValueAsync<T>(string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default) =>
             throw new InvalidOperationException("cache unlock fault");
+    }
+
+    /// <summary>The real cache whose FIRST read faults (the tool's early retry-key read); everything after it is the real cache.</summary>
+    private sealed class FirstReadFaultsCache(ITenantCache inner) : ITenantCache
+    {
+        private int _reads;
+
+        public int ReadFaults { get; private set; }
+
+        public Task<T?> GetAsync<T>(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default)
+        {
+            if (Interlocked.Increment(ref _reads) == 1)
+            {
+                ReadFaults++;
+                throw new InvalidOperationException("cache read fault");
+            }
+
+            return inner.GetAsync<T>(tenantId, resource, id, version, cacheInstance, ct);
+        }
+
+        public Task SetAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
+            inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+
+        public Task RemoveAsync(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default) =>
+            inner.RemoveAsync(tenantId, resource, id, version, cacheInstance, ct);
+
+        public Task<T> GetOrCreateAsync<T>(string tenantId, string resource, string id, int version, Func<CancellationToken, Task<T>> factory, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
+            inner.GetOrCreateAsync(tenantId, resource, id, version, factory, ttl, cacheInstance, ct);
+
+        public Task<bool> TrySetIfAbsentAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan ttl, string cacheInstance = "default", CancellationToken ct = default) =>
+            inner.TrySetIfAbsentAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+
+        public Task<bool> RemoveIfValueAsync<T>(string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default) =>
+            inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
     }
 
     /// <summary>Records every log call: the formatted message, each structured state value, and the exception with its text.</summary>

@@ -8,6 +8,7 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -562,7 +563,107 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         }
     }
 
+    // ---- #3534: a retry of a sent email replays before the authorization, for its own caller only ------------------------------
+    // The tool ran the shared send authorization and the attachment checks BEFORE it read the retry key, so the retry of an email that
+    // had already gone answered 403 (the caller lost access since) or the authorization's fault instead of "already sent", and the user
+    // could send it again with a new key. Now a finished entry with the same payload is replayed first; it is the caller's own (oid).
+
+    public static TheoryData<string> AuthorizationNowRefuses => new() { "access lost since the send", "the authorization faults" };
+
+    [Theory]
+    [MemberData(nameof(AuthorizationNowRefuses))]
+    public async Task SendEmail_ARetryOfASentEmail_WhenTheAuthorizationWouldNowRefuse_ReplaysTheCommunicationId_WithoutAuthorizationOrDocumentReads(string why)
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        _world.SendThrough = (_, _, _) => Task.FromResult(Sent());
+        var arguments = EmailToolsWorld.SendArguments(Matter, Guid.NewGuid().ToString("N"), [MatterDocument]);
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        first.IsError.Should().NotBe(true, Serialized(first));
+
+        if (why == "access lost since the send")
+        {
+            _world.CallerMay(Matter, AccessRights.Read);
+            _world.Host.Access.GrantDocument(MatterDocument, AccessRights.None);
+        }
+        else
+        {
+            _world.Host.Probe.ThrowOnEveryCall = new HttpRequestException("RetrievePrincipalAccess unavailable");
+        }
+
+        var http = _world.CallerContext();
+        var control = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(
+            http, SendEmailTool.RequestOf(Input([MatterDocument]), http), CancellationToken.None);
+        control.IsAllowed.Should().BeFalse("control: the shared authorization would refuse this send now");
+        _world.Host.Probe.Calls.Clear();
+        _world.Host.Access.DocumentCalls.Clear();
+        _world.Host.Documents.Invocations.Clear();
+
+        var retry = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        retry.IsError.Should().NotBe(true, Serialized(retry));
+        retry.StructuredContent!.Value.GetProperty("communicationId").GetString().Should().Be(SentCommunicationId.ToString("D"));
+        retry.Content.OfType<TextContentBlock>().Single().Text.Should().Be(SendEmailTool.ReplayedText);
+        _world.Host.Probe.Calls.Should().BeEmpty("the replay does not run the shared authorization");
+        _world.Host.Access.DocumentCalls.Should().BeEmpty("nor its attachment-read check");
+        _world.Host.Documents.Invocations.Should().BeEmpty("nor the same-matter document reads");
+        _world.SendCalls.Should().Be(1, "nothing was sent again");
+    }
+
+    [Fact]
+    public async Task SendEmail_AnotherCallerWithTheSameKeyAndPayload_DoesNotSeeTheEntry_AndIsRefusedByTheAuthorization()
+    {
+        // Must-not-fire: the early replay reads the caller's own entry (tid + oid + key hash), as RunOnceAsync does.
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.SendThrough = (_, _, _) => Task.FromResult(Sent());
+        var arguments = EmailToolsWorld.SendArguments(Matter, Guid.NewGuid().ToString("N"));
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        first.IsError.Should().NotBe(true, Serialized(first));
+        _world.CallerMay(Matter, AccessRights.Read); // the fake now refuses the send (no AppendTo)
+        _world.Host.Probe.Calls.Clear();
+
+        var other = _world.CallerContext();
+        other.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("tid", "test-tenant-id"), new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000999")],
+            "Test"));
+        var result = await _world.SendAsync(other, arguments);
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((CommunicationRecordAuthorizationFilter.SendDenyReasonCode, StatusCodes.Status403Forbidden));
+        _world.Host.Probe.Calls.Should().NotBeEmpty("another caller's call goes through the shared authorization");
+        _world.SendCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SendEmail_AnAppShapedTokenWithTheUsersOidAndAStoredSend_IsStillUserContextRequired_NotAReplay()
+    {
+        // Must-not-fire: the early replay is only for a principal the shared method takes as a signed-in user. An app-shaped token
+        // (sub == oid, a role, no scope) carrying an oid that has a stored send under the key is refused as before, not answered.
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.SendThrough = (_, _, _) => Task.FromResult(Sent());
+        var arguments = EmailToolsWorld.SendArguments(Matter, Guid.NewGuid().ToString("N"));
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        first.IsError.Should().NotBe(true, Serialized(first));
+
+        var result = await _world.SendAsync(_world.CallerContext(sub: EmailToolsWorld.CallerOid, roles: "Mail.Send"), arguments);
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((DataverseUserClientErrorCodes.UserContextRequired, StatusCodes.Status401Unauthorized));
+        _world.SendCalls.Should().Be(1);
+    }
+
     // ---- helpers -----------------------------------------------------------------------------------------------------------
+
+    private static readonly Guid SentCommunicationId = Guid.Parse("04004004-0400-4400-8400-0000000000d2");
+
+    private static SendCommunicationResponse Sent() => new()
+    {
+        CommunicationId = SentCommunicationId,
+        GraphMessageId = "graph-040",
+        Status = CommunicationStatus.Send,
+        SentAt = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero),
+        From = "shared@firm.test",
+    };
 
     private static SendCommunicationRequest SendRequest(Guid? association = null) => new()
     {
