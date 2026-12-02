@@ -344,18 +344,20 @@ export const ParameterFields: React.FC<{ action: DecisionAction; scope: StepScop
   // Task 190 (D-222): the composer's Cc and Bcc are the editor of an action's `cc` / `bcc`, so they are not separate fields too.
   const composerCodes = declaresCopies(action) ? [...EMAIL_MESSAGE_CODES, ...EMAIL_COPY_CODES] : EMAIL_MESSAGE_CODES;
   const fields = composed ? action.parameters.filter(p => !composerCodes.includes(p.code)) : action.parameters;
+  const renderField = (p: DecisionParameter): React.ReactNode =>
+    p.kind === 'Person' || p.kind === 'Lookup' ? (
+      <LookupParameter key={p.code} parameter={p} scope={scope} action={action} />
+    ) : p.kind === 'Boolean' ? (
+      <BooleanParameter key={p.code} parameter={p} scope={scope} action={action} />
+    ) : (
+      <ScalarParameter key={p.code} parameter={p} scope={scope} action={action} />
+    );
+  // Owner 2026-12-02: a composed (email) action's own fields (who the message is addressed to, e.g. send-budget-inquiry's
+  // Addressee firm) come BEFORE the composer's To, not after the message: they frame the email rather than follow it.
   return (
     <div className={styles.form} data-testid="parameter-fields">
+      {fields.map(renderField)}
       {composed ? <EmailMessageFields scope={scope} action={action} /> : null}
-      {fields.map(p =>
-        p.kind === 'Person' || p.kind === 'Lookup' ? (
-          <LookupParameter key={p.code} parameter={p} scope={scope} action={action} />
-        ) : p.kind === 'Boolean' ? (
-          <BooleanParameter key={p.code} parameter={p} scope={scope} action={action} />
-        ) : (
-          <ScalarParameter key={p.code} parameter={p} scope={scope} action={action} />
-        )
-      )}
     </div>
   );
 };
