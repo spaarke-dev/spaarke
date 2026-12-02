@@ -3,7 +3,7 @@
   <metadata>
     <title>The Outlook add-in runs in shared mailboxes and shared folders</title>
     <phase>Phase 7: fixes before close (owner 2026-12-01)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Package manifest change plus a version bump and a new packaging test; no pane or server code. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
     <model-tier>opus</model-tier>

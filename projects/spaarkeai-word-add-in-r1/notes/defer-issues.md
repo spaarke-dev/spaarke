@@ -55,6 +55,7 @@ GitHub states were read live on 2026-11-24. "Ours" means this project owns the f
 | ISS-042 | [#3137](https://github.com/spaarke-dev/spaarke/issues/3137) | Owners of `ChildRecordEndpoints` and `OntologyAdminCapabilityProbe` | Every MSAL OBO failure there is treated alike, so consent / policy blocks answer "sign in again" (a loop) and server faults look like caller faults. Office routes fixed in task 136. |
 | ISS-043 → **task 140** ✅ + **task 142** ✅ | [#3194](https://github.com/spaarke-dev/spaarke/issues/3194) (closed 2026-11-26) | Task 140 done 2026-11-26 (PR #3214, 152397ab11; owner live check PASS in the add-in). Reopened the same day: the reconciliation page still showed "No confident match" (reported through ontology-r1). Task 142 fixed the page's row mapper and the Console widget's own copy (PR #3254, 177b0ebb7c); owner re-check PASS 2026-11-26 | A Suggested inbound email with its regarding written stayed in Needs Review with "No confident match". Fixed: an Office save confirms the sole picked record; the panel shows a written regarding; the provenance cap kept no candidates. Details below. |
 | ISS-044 | [#3202](https://github.com/spaarke-dev/spaarke/issues/3202) | Communication owner (upload capture); after task 140 merges | Found by task 140 (2026-11-26). A NEW communication created by the Office upload capture on an auto-file-off tenant is created Suggested, although the user picked the record. Task 140 fixes only the reconciled (existing communication) paths. Fix: reuse `ConfirmedByTheSave`, including the sole-regarding condition, and get the authorization reviewer's OK (Resolved drives thread-continuity auto-filing). |
+| ISS-045 | [#3554](https://github.com/spaarke-dev/spaarke/issues/3554) | Communication owner (association engine + review panel) | Found by the owner's dev check 2026-12-02. The review panel's Related-to card took its title from an attachment's file name, not the record's name. Details below. |
 
 Not ours, and not filed by this project, though they mention it: #1564, #2178, #2226 (UAC-r2), #1102 and #1105 (UAC-r2 route sweeps).
 
@@ -1375,3 +1376,19 @@ Ours to note: `ReconciledEmailFiling` (task 121) files only an UNFILED communica
 
 **Entry-points**: `src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts` (`derivePrimaryReview`); `.../EmailAssociationsAndTracking/EmailConnectionsReview.tsx`; `src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs` (`BuildDecisionFieldsAsync`); `src/server/api/Sprk.Bff.Api/Services/Office/ReconciledEmailFiling.cs`.
 **Related**: #2421 (ISS-038).
+
+## ISS-045 — Email review panel: the Related-to card is titled with an attachment's file name instead of the record's name
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-02 (owner's dev check of tasks 143/146/147) |
+| **Source** | Owner screenshot of the review panel; static read of `provenance.ts` and the attachment-document rung |
+| **GitHub Issue** | [#3554](https://github.com/spaarke-dev/spaarke/issues/3554) |
+
+A mailbox-captured email auto-filed to a matter showed its primary Related-to card as an attachment's file name with "Matter · 90% match". `flattenPrimaryCandidates` falls back to `candidateDisplayName`, which takes the first `name="…"` token in any contributor's provenance; the attachment-document rung writes the attachment document's file name there. Failure: a reviewer cannot tell which record the email is related to and may confirm or undo the wrong one.
+
+**Entry-points**: `src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts` (`flattenPrimaryCandidates`, `candidateDisplayName`, `derivePrimaryReview`); `src/server/api/Sprk.Bff.Api/Services/Communication/Engine/Rungs/AttachmentDocumentAssociationRung.cs` (provenance string).
+**Suggested fix**: carry the record's display name as the candidate's `targetName` (or resolve it for the card); never title the card with an evidence token.
+**Related**: #3194 (ISS-043). The same check found the communication and its saved email disagreeing after a clear in the panel; that is task 144's scope, not this issue.

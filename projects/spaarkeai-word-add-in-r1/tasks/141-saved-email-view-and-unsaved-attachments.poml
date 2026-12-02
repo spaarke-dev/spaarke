@@ -3,7 +3,7 @@
   <metadata>
     <title>Saved email view: one compact "Saved to Spaarke" section, saved/unsaved attachments listed, and Save adds only the unsaved attachments</title>
     <phase>Phase 7: fixes before close (owner Outlook test feedback 2026-11-26)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Pane UI over SaveFlow plus a BFF change on the Office save and identity routes (an additive contract field and the add-attachments path); tests.</rigor-reason>
     <model-tier>opus</model-tier>

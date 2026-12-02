@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="148" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>The Quick Save dialog is compact and follows the light/dark theme</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-02)</phase>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Two client files (the dialog opener and its static page) plus a new jest suite; no server, route, manifest or package change. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Main session; small change.</model-tier-reason>
+    <effort>high</effort>
+    <deps>none</deps>
+    <tags>office-addins, frontend, testing</tags>
+  </metadata>
+
+  <prompt>Owner's Outlook check, 2026-12-02 (item 2): "if i select 'Quick Save' a very large outlook window opens; instead it should be a more compact dialog (also it doesn't seem to have theme light/dark matching the system setting--for me should be dark mode)". Owner go: "Yes, go ahead".</prompt>
+
+  <goal>The Quick Save dialog (Word and Outlook ribbon Quick Save, `shared/commands/quickSaveDialog.ts` + `shared/commands/notify.html`) opens as a small window and renders in the same light or dark theme as the host.</goal>
+
+  <constraints>
+    <constraint source="owner 2026-12-02">Compact: the requested dialog size shrinks (today `{ height: 30, width: 35 }`), and the page's content stays a compact centred block even when a host opens the window larger than asked. One size for every state still (an update in place must not clip a 400-character error).</constraint>
+    <constraint source="owner 2026-12-02">Theme: the page follows the host theme. The command passes the theme it can read (`Office.context.officeTheme`, same rule as `hooks/useTheme.ts` `detectSystemTheme`) as a URL parameter; without it the page uses `prefers-color-scheme`. Colours are CSS custom properties with a dark set (Fluent v9 neutral/brand values, ADR-021); the error text and the link stay readable in both. High contrast: `forced-colors` keeps system colours.</constraint>
+    <constraint source="task 089 / 110">Keep every existing behaviour: progress → result update in place (DialogApi 1.2) or close-and-reopen, link opened through the parent on the configured origin only, textContent rendering only (no HTML from the server), error auto-close 8 s, info 2.2 s, the command completed exactly once.</constraint>
+    <constraint source="project">No server, manifest or package change (the add-in site redeploys on merge; no admin-center upload). New tests in a new file; add it to `ci-gated-suites.txt` from the main session.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/office-addins/shared/commands/quickSaveDialog.ts</file>
+      <file>src/client/office-addins/shared/commands/notify.html</file>
+      <file>src/client/office-addins/shared/taskpane/hooks/useTheme.ts</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before tests (new file): the dialog is opened with the smaller size; the dialog URL carries `theme=dark` when the host theme is dark and `theme=light` when light, and no theme parameter when the host exposes none; the reopen path keeps the theme.</step>
+    <step>quickSaveDialog.ts: smaller size; theme detection shared with the pane's rule (no second divergent rule); theme parameter on every URL it opens.</step>
+    <step>notify.html: colour tokens, dark set via `?theme=` then `prefers-color-scheme`, compact centred content block.</step>
+    <step>Gates: office-addins jest (shared/commands + the new suite), eslint/prettier on touched files, typecheck count in changed files, production webpack build with the CI env.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Quick Save in Outlook (dark) opens a small dark dialog; in a light host a small light one; Word likewise.</criterion>
+    <criterion>Progress, success (with "Open in Spaarke") and a long error all fit and stay readable in both themes.</criterion>
+    <criterion>Negative: no change to what Quick Save saves, to the link origin check, or to when the command completes.</criterion>
+  </acceptance-criteria>
+</task>

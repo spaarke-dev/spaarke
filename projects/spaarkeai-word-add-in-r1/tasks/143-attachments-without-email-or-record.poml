@@ -3,7 +3,7 @@
   <metadata>
     <title>Save attachments without the email, and add attachments to a saved email that is not filed to a record</title>
     <phase>Phase 7: fixes before close (owner Outlook check of task 141, 2026-11-27)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF authorization rule change on the Office save add path, an identity-route read extension, and pane UI over SaveFlow; tests.</rigor-reason>
     <model-tier>opus</model-tier>
