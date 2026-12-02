@@ -20,6 +20,7 @@
 | A11 | **G3 in Word:** record mode (Chat or Agent), host (desktop or web) and whether a document is open with each capture. Word web did not run plugin skills; agent mode needs an editable copy | 021 | res:468-471, 611-615, 730-737 |
 | A12 | **G6:** record the Legal for Cowork toggle at the start of every run (the accelerator's notes once had it wrong). An `@`-mentioned declarative agent takes over the chat and Microsoft's Legal skills are not available in it, so "coexist in one Chat" is expected-no; test coexistence by toggles in Cowork. Use both named and unnamed prompts (routing is wording-sensitive) | 024 | res:13, 228, 302-303, 327, 508, 548 |
 | A13 | **G2:** do not rely on cross-package skill hand-off (untested); test one package at a time; record whether the skill inside an agent package loads (G2-Q1 did not name its marker skill on 2026-11-28) | 023 | SYN:66; res:844-846 |
+| A14 | **Accelerator test documents: use the package zip's clean copy, not the OneDrive file.** Since 2026-12-01 the OneDrive `Spaarke Test Documents/Brightwater Mutual NDA.docx` holds the owner's round-1 tracked changes, so a run that attaches it is not comparable with the accelerator's W4–W6 or C-2b. Our G1 and G6 runs use our own synthetic documents (G6 kit, "Use synthetic documents only"); this applies only if a run reuses an accelerator document | 022, 024 | accelerator `results.md` "C-2 re-run with the fallback rule" (`75450d8089`) |
 
 ## Part B: scoring proposals (owner decides before the first run)
 
@@ -28,7 +29,7 @@
 | # | Proposal | Task | Evidence |
 |---|---|---|---|
 | B1 | Ratings flip between identical runs (3 of 24 topics in two Word runs; 15, 18 and 20 changes from one baseline). Run each pilot decision twice in fresh chats and report the flip rate beside the FR-04 score, rather than one pass/fail | 022, 023 | res:160-162, 292; gap:43; MR:39 |
-| B2 | A clause already at the playbook fallback: count it as **meets the fallback, no edit, on the judgment list** (accelerator PR #3263, open; their runs W4/W5/W6 handled it three ways). Do not score a variant wrong for following that rule | 022 | res:690-726 |
+| B2 | A clause already at the playbook fallback: count it as **meets the fallback, no edit, on the judgment list** (accelerator PR #3263, merged 2026-12-02; their runs W4/W5/W6 handled it three ways, and their C-2b re-run under the merged rule made only the 7 required fixes plus 1 comment, leaving §2.1, §7.1, §10.1 and §14.3 unchanged on the judgment list, where W6 had upgraded two: accelerator `results.md` "C-2 re-run with the fallback rule", `75450d8089`). Do not score a variant wrong for following that rule | 022 | res:690-726 |
 | B3 | Dry-run the synthetic corpus and key before the pilot, with a typo scan: 5 of 9 accelerator misses were key errors. Fix "primary topic only" and "silent clause" scoring rules in the corpus README first | 022 | gap:30, 40-41; res:341-349 |
 | B4 | For variant (c), compare `documentChars` (already logged by the spike) with the source length to catch retyped or cut text; a content hash would need a spike change (owner's call) | 022 | res:897-898; cowork-access-to-spe-files:72 |
 
