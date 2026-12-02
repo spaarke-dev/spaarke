@@ -66,6 +66,15 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
     /// <summary>The parent types the tool offers: the entries of the route's authorizable set a user can name.</summary>
     internal static readonly string[] EntityTypes = ["matter", "project", "invoice"];
 
+    /// <summary>
+    /// The error when the shared method withheld every row because document access could not be checked (GitHub #3496): 503, the
+    /// REST warning code as the reason code. Retrying later can succeed.
+    /// </summary>
+    internal static readonly McpToolError AccessCheckUnavailable = new(
+        SearchWarningCode.AccessCheckUnavailable,
+        "Spaarke could not check which documents you can open, so no results are shown. This does not mean nothing matched. Try again in a moment.",
+        StatusCodes.Status503ServiceUnavailable);
+
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
         ["type"] = "object",
@@ -211,6 +220,16 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
         if (access is not { Outcome: SemanticSearchAccessOutcome.Allowed, Response: { } response })
         {
             return DocumentToolSupport.Failure(SearchToolSupport.ErrorOf(access), http);
+        }
+
+        // GitHub #3496: the shared method withheld every row because it could not check which documents the caller can open. Say so as
+        // an error, so the model never reports "no documents matched" for a search whose access check did not run.
+        if (response.Metadata.Warnings?.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable) == true)
+        {
+            logger.LogWarning(
+                "MCP tool {ToolName}: results withheld, document access could not be checked. CorrelationId={CorrelationId}",
+                ToolName, http?.TraceIdentifier);
+            return DocumentToolSupport.Failure(AccessCheckUnavailable, http);
         }
 
         return ResultOf(response, limit, offset, DecisionsTextSummary.ConsoleBaseUrl(environmentUrl), offsetContinues: entityType is not null);

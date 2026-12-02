@@ -206,4 +206,10 @@ public static class SearchWarningCode
     /// Search was partially successful with some results unavailable.
     /// </summary>
     public const string PartialResults = "PARTIAL_RESULTS";
+
+    /// <summary>
+    /// The check of which documents the caller can open could not run (Dataverse unreachable, a timeout, or no verified
+    /// caller), so every row was withheld. The empty page means "not checked", not "no match" (GitHub #3496).
+    /// </summary>
+    public const string AccessCheckUnavailable = "ACCESS_CHECK_UNAVAILABLE";
 }

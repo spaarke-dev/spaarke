@@ -87,7 +87,7 @@ public sealed class SearchToolsMustNotLeakTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task SearchDocuments_WhenTheDocumentAccessCheckIsWithheld_ReturnsNoRows_AndNoNextOffset(bool insideOneRecord)
+    public async Task SearchDocuments_WhenTheDocumentAccessCheckIsWithheld_IsAnAccessCheckUnavailableError_WithNoRows(bool insideOneRecord)
     {
         await using var host = await SearchToolsHost.StartAsync();
         var parent = Guid.NewGuid();
@@ -100,13 +100,12 @@ public sealed class SearchToolsMustNotLeakTests
             : await host.CallToolAsync(DocumentsTool, new { query = "agreement", limit = 2 });
 
         host.Trim.Calls.Should().BeGreaterThan(0, "the trim ran and withheld");
-        IsError(result).Should().BeFalse(result.GetRawText());
-        Items(result).Should().BeEmpty("a check that could not run returns no rows");
-        result.GetProperty("structuredContent").GetProperty("nextOffset").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
-        result.GetProperty("structuredContent").GetProperty("hasMore").GetBoolean().Should().BeFalse();
-        Text(result).Should().NotContain("Showing", "the text must not claim documents were shown").And.NotContain("SECRET-WITHHELD");
-        // GitHub #3496: today a withheld read reads the same as "No documents you can open matched that search."; that message is tracked there
-        // and asserted here only as no rows and no next offset, not as final wording.
+        // GitHub #3496: a check that could not run is an error, never "no documents matched" — and still no rows (fail closed).
+        IsError(result).Should().BeTrue(result.GetRawText());
+        Code(result).Should().Be(SearchWarningCode.AccessCheckUnavailable);
+        Status(result).Should().Be(503);
+        result.GetProperty("structuredContent").TryGetProperty("items", out _).Should().BeFalse("a withheld search carries no rows");
+        Text(result).Should().NotContain("No documents you can open matched").And.NotContain("SECRET-WITHHELD");
     }
 
     [Fact]

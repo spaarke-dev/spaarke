@@ -394,3 +394,8 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-01, same run; fails on clean master too.
 - **Cause:** the comment on `Sprk.Provisioning.ControlPlane.Core/Reconciler/HandlerRunInputs.cs:259` names `azureactivedirectoryobjectid` (a systemuser column, T266).
 - **Fix:** reword the comment or teach the guard to skip comments, with a must-not-fire control. customer-provisioning-orchestration-r1's line.
+
+## D-3496-1 — Console search clients do not show search warnings → #3528
+- **Found:** 2026-12-02, fixing #3496 (which r2 owns and fixed on this branch: REST warning `ACCESS_CHECK_UNAVAILABLE`, MCP isError 503).
+- **Gap:** the SemanticSearch code page, the SemanticSearchControl PCF and the Console search results widget read `metadata.warnings` but render none, so a withheld page still shows "no results" in the Console.
+- **Fix:** show a Fluent v9 MessageBar for `ACCESS_CHECK_UNAVAILABLE` in place of the empty state; jest per client. Client surfaces, outside r2's BFF and Copilot scope.
