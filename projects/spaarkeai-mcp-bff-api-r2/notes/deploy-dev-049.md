@@ -51,6 +51,19 @@ Expected after one test send:
 - 3 documents (+1 archived `.eml`);
 - nothing doubled.
 
+### Test send, attempt 1 (~16:35Z): routed to Copilot's built-in Outlook send, not to Spaarke
+
+The owner asked Copilot to send the test email. Copilot drafted it and sent it with its own built-in Outlook send (owner: "Copilot send"). No Spaarke tool was called:
+- no `POST /mcp/legal-operations` after uac-r2's 16:02Z checks;
+- no communication send request;
+- no new `sprk_communication` anywhere (dev App Insights and Dataverse, checked at 16:41Z).
+
+The email went straight from the owner's mailbox, so it is not filed to the matter.
+
+**For 041 / routing-eval run C:** this is one observed miss for `spaarke_compose_email` against Copilot's native mail capability, on an email prompt that named the matter. Copilot's own Outlook send competes for "draft/send an email" prompts. Run C should include prompts that do and do not name Spaarke or the matter. A description fix should make the matter-filing reason explicit: use Spaarke when the email is about a Spaarke matter or must be filed to one.
+
+Attempt 2: the owner names Spaarke in the prompt and presses Send in the Spaarke compose widget.
+
 ## Checks
 
 _To be filled:_
