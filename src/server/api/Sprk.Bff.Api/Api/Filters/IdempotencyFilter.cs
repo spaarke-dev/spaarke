@@ -275,7 +275,9 @@ public class IdempotencyFilter : IEndpointFilter
         }
 
         // Try to acquire lock to prevent race conditions. The lock holds a token new to this request, so only this request can
-        // release it (#3231). A cache fault fails open: the request runs, but holds no lock and so releases none.
+        // release it (#3231). A cache fault fails open: the request runs without a lock it knows it holds. The take may still have
+        // committed though its reply was lost (#3535), so when the request finishes it removes the lock by compare-and-delete of its own
+        // token, as McpIdempotency does; that can never delete another request's lock.
         var lockToken = Guid.NewGuid().ToString("N");
         var lockOutcome = await TryAcquireLockAsync(tenantId, idempotencyKey, lockToken, httpContext.RequestAborted);
         if (lockOutcome == LockOutcome.Held)
@@ -342,6 +344,12 @@ public class IdempotencyFilter : IEndpointFilter
             if (lockOutcome == LockOutcome.Taken)
             {
                 await ReleaseLockAsync(tenantId, idempotencyKey, lockToken);
+            }
+            else if (lockOutcome == LockOutcome.Faulted)
+            {
+                // #3535: the take faulted, but it may have committed though its reply was lost. Remove the lock only while it holds this
+                // request's own token, or retries with this key are refused 409 until it expires.
+                await RemoveOrphanedLockAsync(tenantId, idempotencyKey, lockToken);
             }
         }
     }
@@ -574,6 +582,29 @@ public class IdempotencyFilter : IEndpointFilter
         {
             _logger.LogWarning(ex, "Failed to release idempotency lock for key {IdempotencyKey}", idempotencyKey);
             // Lock will expire automatically
+        }
+    }
+
+    /// <summary>
+    /// After a lock take that faulted (#3535): removes the lock only if it holds this request's token (the take committed though its
+    /// reply was lost). The token is new to this request, so this never deletes another request's lock. On
+    /// <see cref="CancellationToken.None"/>, as <see cref="ReleaseLockAsync"/>. Best effort: a fault is logged and the lock expires.
+    /// </summary>
+    private async Task RemoveOrphanedLockAsync(string tenantId, string idempotencyKey, string lockToken)
+    {
+        try
+        {
+            await _cache.RemoveIfValueAsync(
+                tenantId,
+                resource: IdempotencyLockResource,
+                id: idempotencyKey,
+                version: 1,
+                expected: lockToken,
+                ct: CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Removing a possibly orphaned idempotency lock for key {IdempotencyKey} failed; it will expire", idempotencyKey);
         }
     }
 

@@ -11,6 +11,8 @@
 // (b) a lock whose set committed but whose reply was lost held the key until it expired: now removed by compare-and-delete of the call's
 // own token; (c) IdempotencyFilter took the lock without reading the response cache again, so a request that read "nothing cached" before
 // another ran and released ran the handler a second time: now it re-reads once it holds the lock.
+// GitHub #3535: (b) was fixed in McpIdempotency only. IdempotencyFilter still left a lock whose take committed but whose reply was lost,
+// so retries were refused 409 until it expired: now the filter, too, removes it by compare-and-delete of its own token.
 //
 // WHAT RUNS: the production McpIdempotency, IdempotencyFilter and TenantCache over a real MemoryDistributedCache (the in-memory mode
 // Development and Testing use). The only stand-in is a gate at the IDistributedCache boundary: it answers a lock-key read with what
@@ -418,7 +420,7 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     }
 
     [Fact]
-    public async Task IdempotencyFilter_FailOpen_LockFaulted_ReleasesNothing_AndTheHoldersLockStays()
+    public async Task IdempotencyFilter_FailOpen_LockFaulted_RemovesOnlyItsOwnToken_AndTheHoldersLockStays()
     {
         var inner = NewTenantCache(NewMemoryCache());
         var lockId = $"{CallerResolution.ResolveObjectId(Caller().User)}:same-key";
@@ -430,8 +432,60 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), Handler(handler));
 
         handler.Runs.Should().Be(1, "fail open: a lock fault still runs the handler");
-        cache.Releases.Should().Be(0, "a request that never took the lock has none to release");
-        (await LockHeldAsync(inner, "idempotency-lock", lockId)).Should().Be("another-requests-token");
+        // #3535: a request whose take faulted tries one compare-and-delete of its OWN token (the reply may have been lost after the
+        // take committed); it never matches another request's lock.
+        cache.Releases.Should().Be(1);
+        (await LockHeldAsync(inner, "idempotency-lock", lockId))
+            .Should().Be("another-requests-token", "a request that never took the lock deletes no one's");
+    }
+
+    // ---- IdempotencyFilter: a lock whose take committed but whose reply was lost (#3535) -------------------------------------------
+    // The filter treated a faulted take as "no lock of its own" and never removed its token, so a take that committed in Redis though
+    // its reply was lost held the key: every retry was refused 409 until the lock expired. Now, as McpIdempotency does, the request
+    // removes the lock by compare-and-delete of its own token when it finishes.
+
+    [Fact]
+    public async Task IdempotencyFilter_FailOpen_LockCommittedButItsReplyWasLost_RunsAndThenRemovesItsOwnLock_SoTheRetryIsNotRefused409()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var lossy = new FaultingTenantCache(inner) { CommitThenFailReservation = true };
+        var lockId = $"{CallerResolution.ResolveObjectId(Caller().User)}:same-key";
+        var runs = 0;
+        // The handler fails, so no response is cached: the retry's outcome then depends only on the lock.
+        EndpointFilterDelegate failing = _ =>
+        {
+            Interlocked.Increment(ref runs);
+            return ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status500InternalServerError));
+        };
+
+        var first = await new IdempotencyFilter(lossy, NullLogger<IdempotencyFilter>.Instance)
+            .InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), failing);
+        var orphan = await LockHeldAsync(inner, "idempotency-lock", lockId);
+        var retry = await new IdempotencyFilter(inner, NullLogger<IdempotencyFilter>.Instance)
+            .InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), failing);
+
+        first.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status500InternalServerError, "fail open: the request's own answer is unchanged");
+        orphan.Should().BeNull("the request removed the lock its lost reply had taken (its own token only)");
+        runs.Should().Be(2, "the retry ran: it was not refused while the orphaned lock lingered");
+        retry.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status500InternalServerError, "the handler's own answer, not 409 in progress");
+    }
+
+    [Fact]
+    public async Task IdempotencyFilter_FailOpen_LockReplyLost_AndTheRemovalFaults_StillReturnsTheHandlersResult()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var lossy = new FaultingTenantCache(inner) { CommitThenFailReservation = true, FailRemove = true };
+        var filter = new IdempotencyFilter(lossy, NullLogger<IdempotencyFilter>.Instance);
+        var handler = GatedWrite.Open();
+
+        var result = await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), Handler(handler));
+
+        handler.Runs.Should().Be(1);
+        lossy.Releases.Should().Be(1, "the request tried to remove its own lock");
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status200OK, "a fault removing the orphaned lock is swallowed; the lock then expires");
     }
 
     [Fact]
@@ -790,12 +844,17 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
 
         public bool FailSetsAfterTheFirst { get; init; }
 
+        /// <summary>Every compare-and-delete faults (after it is counted).</summary>
+        public bool FailRemove { get; init; }
+
         public int Releases => Volatile.Read(ref _releases);
 
         public Task<bool> RemoveIfValueAsync<T>(string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default)
         {
             Interlocked.Increment(ref _releases);
-            return inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
+            return FailRemove
+                ? throw new InvalidOperationException("cache remove failed")
+                : inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
         }
 
         public Task<T?> GetAsync<T>(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default) =>
