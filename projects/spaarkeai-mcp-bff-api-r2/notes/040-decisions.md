@@ -63,13 +63,14 @@ is refused (`mcp.idempotency_key_reused`, 409).
 - Known limits (K-class, ui-test pass at 043): no loading state between "Link documents" and the picker opening (needs a shared-library
   change); screen-reader reachability of the picker dialog after the Attach menu closes is unverified outside jsdom.
 
-## D-040-3 Send time bound vs FR-14 (OWNER QUESTION, provisional)
+## D-040-3 Send time bound vs FR-14 — DECIDED 2026-12-02: recorded exception (owner)
 FR-14: "every tool answers within 30 s". `spaarke_send_email` bounds the work it hands to the service at `SendTimeLimit` = 5 min and holds
 its key lock 15 min. A typical send answers in a few seconds (p95 is what NFR-01 measures), but a send with many attachments (up to 150,
 owner 2026-11-25: "the matter's documents as attachments") can exceed 30 s, and a 25 s bound would make large attachment sets
 impossible to send from Copilot. A start + status pair does not fit an irreversible user Send well either. Provisional: keep the 5 min
 bound (the widget waits 45 s, then shows "may not have been sent"; a retry with the same key never sends twice and answers
 "still sending" until the first finishes). Owner to confirm, or choose the 25 s bound.
+**Owner decision (2026-12-02, in this session): "Yes record as exception".** `spaarke_send_email` is exempt from FR-14's 30 s rule: it may run up to `SendTimeLimit` = 5 min (lock 15 min). Every other tool keeps the 30 s rule and the start + status pattern. Task 042 measures send latency and reports it against this bound, not against 30 s.
 
 ## D-040-4 REST send route: an app-only token is now refused (intended)
 uac-r2 review: the shared send method refuses `CallerIdentity.FromPrincipal(http.User).IsApplication` (idtyp=app or the structural
