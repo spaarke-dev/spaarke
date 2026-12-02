@@ -26,7 +26,29 @@ Documents on the matter (owner uploaded 2026-12-02): `Brightwater Mutual NDA WP3
 
 ## Deploy record
 
-_To be filled after the owner's go: candidate SHA, deployed and rollback SHAs, publish size (≤ 60 MB), gate result._
+Reported by uac-r2, which ran the deploy (2026-12-02 ~15:3xZ):
+
+| Item | Value |
+|---|---|
+| Owner's go | Given in uac-r2's session on the candidate SHA, which is where the go belongs. This session did not see the go itself; uac-r2 reports it. |
+| Deployed | `e95ba7d7a8` = the previous live build `32928f2e2d` + master `3ede489696` (PR #3537), with the dev-only spike and file probe carried on. Verified here: `e95ba7d7a8` is "Merge commit '3ede489696' into HEAD". |
+| Rollback | `32928f2e2d` (the previous live build) |
+| Merge | Six list files conflicted with the spike and probe; both sides were kept. `SpikeReturnFileToolTests` gained email-compose in its resource list (dev line only). |
+| After-deploy checks (uac-r2) | All 4 critical files match the build by SHA-256. `/healthz` 200. `tools/list` returns 30 tools, including `spaarke_compose_email` and `spaarke_send_email`. `resources/read ui://spaarke/email-compose.html` is byte-identical to the build (sha256 2FCA58F5…); the decisions widget also matches. `/healthz/catalog` is still 503, from known rows owned by other projects. |
+| 31-minute gate | Running; uac-r2 sends the result. |
+| Publish size | _uac-r2 to confirm (≤ 60 MB)._ |
+| Found | #3550: `scripts/Deploy-BffApi.ps1` checks that only 3 of the 5 widgets are embedded (it misses playbook-run and email-compose). No harm on this deploy. |
+
+### Before the test send (snapshot 2026-12-02)
+
+On matter `a95d1835-…`:
+- 1 communication: `eac2a82f-62ee-f111-84ea-002248359bb2`, "Email: Documents uploaded - document record", Outgoing, Send, from the owner's upload.
+- 2 documents.
+
+Expected after one test send:
+- 2 communications: the new one Outgoing, to the approved recipient, with one attachment;
+- 3 documents (+1 archived `.eml`);
+- nothing doubled.
 
 ## Checks
 
