@@ -2,7 +2,7 @@
  * useTodoKanbanPreferences — the user's Smart To Do Kanban preferences (thresholds, orientation, column order), one
  * copy for every host (#2972).
  *
- * All Smart To Do surfaces read and write ONE `sprk_userpreference` record per user (preference type 100000000,
+ * All Smart To Do surfaces read and write ONE `sprk_userpreferences` record per user (preference type 100000000,
  * JSON in `sprk_preferencevalue`). Before #2972 each host had its own copy of this hook, and the workspace copy knew
  * only the thresholds: saving a threshold there wrote `{ todayThreshold, tomorrowThreshold }` and dropped the
  * orientation and column order the code page had stored. This hook:
@@ -169,7 +169,7 @@ export function useTodoKanbanPreferences(options: IUseTodoKanbanPreferencesOptio
         if (cancelled) return;
         if (result.success && result.data.length > 0) {
           const record = result.data[0];
-          recordIdRef.current = record.sprk_userpreferenceid;
+          recordIdRef.current = record.sprk_userpreferencesid;
           finish(parseTodoKanbanPreferences(record.sprk_preferencevalue));
         } else {
           finish();

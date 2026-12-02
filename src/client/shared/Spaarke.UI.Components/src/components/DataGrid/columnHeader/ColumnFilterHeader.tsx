@@ -47,6 +47,7 @@ import {
   type PartialTheme,
 } from '@fluentui/react-components';
 import { Filter20Regular, Filter20Filled, Dismiss16Regular } from '@fluentui/react-icons';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -156,6 +157,7 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     ...shorthands.gap('4px'),
+    ...thinScrollbarStyle,
   },
   optionItem: {
     display: 'flex',

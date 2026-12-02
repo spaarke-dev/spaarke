@@ -92,6 +92,11 @@ public interface IBicepDeployRunner
 /// <see cref="H2aBicepInfraDeployHandler"/> from
 /// <c>run.Parameters.NonSecret[H2aBicepInfraDeployHandler.OpenAiLocationParameterKey]</c>.
 /// </param>
+/// <param name="EbillingEnabled">
+/// eBilling opt-in (intake <c>ebillingEnabled</c>, <see cref="Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule"/>):
+/// sent as customer.bicep's <c>deployEbilling</c> — the eBilling file store and the Content Understanding account
+/// (closes #2232 / #1915). Default <c>false</c>: a stamp without eBilling is unchanged.
+/// </param>
 public sealed record BicepDeployRequest(
     string CustomerId,
     string TenantId,
@@ -101,7 +106,8 @@ public sealed record BicepDeployRequest(
     string EnvironmentName,
     string Location,
     bool SignalREnabled,
-    string? OpenAiLocation = null)
+    string? OpenAiLocation = null,
+    bool EbillingEnabled = false)
 {
     /// <summary>The template's content version — the <c>bicepVer</c> of <c>infra-{customerId}-{bicepVer}</c>.</summary>
     public string BicepVersion => Template.Version;

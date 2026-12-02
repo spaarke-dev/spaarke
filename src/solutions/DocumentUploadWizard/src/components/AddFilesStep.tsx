@@ -33,6 +33,8 @@ import type {
     IFileValidationConfig,
 } from "@spaarke/ui-components/components/FileUpload";
 
+import { thinScrollbarStyle } from "@spaarke/ui-components/theme/scrollbar";
+
 import type { IAddFilesStepProps } from "../types";
 import { formatEntityTypeLabel } from "../entityLabel";
 
@@ -132,6 +134,7 @@ const useStyles = makeStyles({
         flex: "1 1 auto",
         minHeight: 0,
         overflowY: "auto",
+        ...thinScrollbarStyle,
     },
 });
 

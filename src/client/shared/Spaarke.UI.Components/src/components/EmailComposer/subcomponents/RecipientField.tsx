@@ -30,6 +30,7 @@ import {
 } from '@fluentui/react-components';
 import type { ILookupItem } from '../../../types/LookupTypes';
 import type { IRecipient } from '../EmailComposer.types';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -202,6 +203,7 @@ const useStyles = makeStyles({
     overflowY: 'auto',
     marginTop: tokens.spacingVerticalXXS,
     backgroundColor: tokens.colorNeutralBackground1,
+    ...thinScrollbarStyle,
   },
   resultItem: {
     display: 'flex',

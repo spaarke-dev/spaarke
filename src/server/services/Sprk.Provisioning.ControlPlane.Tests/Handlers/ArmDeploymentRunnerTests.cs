@@ -148,6 +148,68 @@ public sealed class ArmDeploymentRunnerTests
         success.Outputs.SignalRHostName.Should().Be("sprk-acme-prod-signalr.service.signalr.net");
     }
 
+    // ---------- eBilling (#2232 / #1915): deployEbilling in, four outputs back ----------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ebilling_SendsDeployEbilling_AsRequested(bool enabled)
+    {
+        string? deploymentBody = null;
+        var handler = ArmSdkTestFakes.NewHandler(request =>
+        {
+            if (request.Method == HttpMethod.Put && request.Content is not null
+                && request.RequestUri!.AbsolutePath.Contains("Microsoft.Resources/deployments", StringComparison.OrdinalIgnoreCase))
+            {
+                deploymentBody = request.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            }
+            return RespondHappyPath(request);
+        });
+
+        await NewRunner(handler).DeployAsync(NewRequest("Model1") with { EbillingEnabled = enabled }, CancellationToken.None);
+
+        using var body = System.Text.Json.JsonDocument.Parse(deploymentBody!);
+        body.RootElement.GetProperty("properties").GetProperty("parameters")
+            .GetProperty("deployEbilling").GetProperty("value").GetBoolean()
+            .Should().Be(enabled, "always sent, so an upgrade run without the opt-in deploys false explicitly");
+    }
+
+    [Fact]
+    public async Task Ebilling_Deployed_ReadsTheEbillingOutputs()
+    {
+        var handler = ArmSdkTestFakes.NewHandler(request => RespondHappyPath(request,
+            "\"signalrEnabled\": { \"type\": \"Bool\", \"value\": false }, \"signalrHostName\": { \"type\": \"String\", \"value\": \"\" }, " +
+            "\"ebillingDeployed\": { \"type\": \"Bool\", \"value\": true }, " +
+            "\"ebillingFileStoreBlobEndpoint\": { \"type\": \"String\", \"value\": \"https://sprkacmeprodbill.blob.core.windows.net/\" }, " +
+            "\"contentUnderstandingEndpoint\": { \"type\": \"String\", \"value\": \"https://sprk-acme-prod-cu.services.ai.azure.com/\" }, " +
+            "\"contentUnderstandingName\": { \"type\": \"String\", \"value\": \"sprk-acme-prod-cu\" }"));
+
+        var outcome = await NewRunner(handler).DeployAsync(NewRequest("Model1") with { EbillingEnabled = true }, CancellationToken.None);
+
+        var success = outcome.Should().BeOfType<BicepDeployOutcome.Success>().Subject;
+        success.Outputs.EbillingDeployed.Should().BeTrue();
+        success.Outputs.EbillingFileStoreBlobEndpoint.Should().Be("https://sprkacmeprodbill.blob.core.windows.net/");
+        success.Outputs.ContentUnderstandingEndpoint.Should().Be("https://sprk-acme-prod-cu.services.ai.azure.com/");
+        success.Outputs.ContentUnderstandingName.Should().Be("sprk-acme-prod-cu");
+    }
+
+    [Fact]
+    public async Task Ebilling_NotDeployed_TheOutputsAreFalseAndEmpty()
+    {
+        var outcome = await NewRunner(ArmSdkTestFakes.NewHandler(RespondHappyPath)).DeployAsync(NewRequest(), CancellationToken.None);
+
+        var success = outcome.Should().BeOfType<BicepDeployOutcome.Success>().Subject;
+        success.Outputs.EbillingDeployed.Should().BeFalse();
+        success.Outputs.EbillingFileStoreBlobEndpoint.Should().BeEmpty();
+        success.Outputs.ContentUnderstandingEndpoint.Should().BeEmpty();
+        success.Outputs.ContentUnderstandingName.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Ebilling_TheFourOutputsAreRequiredOfEveryPublishedTemplate()
+        => ArmDeploymentRunner.RequiredOutputNames.Should().Contain(
+            ["ebillingDeployed", "ebillingFileStoreBlobEndpoint", "contentUnderstandingEndpoint", "contentUnderstandingName"]);
+
     [Theory]
     [InlineData("https://spaarke-acme-prod-sbus.servicebus.windows.net:443/", "spaarke-acme-prod-sbus.servicebus.windows.net")]
     [InlineData("https://spaarke-acme-prod-sbus.servicebus.windows.net/", "spaarke-acme-prod-sbus.servicebus.windows.net")]

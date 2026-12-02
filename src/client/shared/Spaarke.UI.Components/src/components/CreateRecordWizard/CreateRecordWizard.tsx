@@ -38,6 +38,7 @@ import * as React from 'react';
 import { Button, MessageBar, MessageBarBody, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { PersonRegular, CalendarRegular, MailRegular } from '@fluentui/react-icons';
 
+import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { WizardShell } from '../Wizard/WizardShell';
 import type { IWizardShellHandle, IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 
@@ -116,14 +117,6 @@ function fileReducer(state: IFileState, action: FileAction): IFileState {
 // ---------------------------------------------------------------------------
 
 const useStyles = makeStyles({
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
-  },
   errorBar: {
     flexShrink: 0,
   },
@@ -705,12 +698,7 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       renderContent: () => (
         <>
           <div>
-            <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-              Add file(s)
-            </Text>
-            <Text size={200} className={styles.stepSubtitle}>
-              {filesStepSubtitle}
-            </Text>
+            <WizardStepHeader title="Add file(s)" subtitle={filesStepSubtitle} />
           </div>
 
           {fileState.validationErrors.length > 0 && (

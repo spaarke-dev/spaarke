@@ -24,6 +24,8 @@ import * as React from 'react';
 import { Button, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
 import { ChatRegular, MailRegular } from '@fluentui/react-icons';
 import { sanitizeEmailHtml } from '../../../utils/sanitizeEmailHtml';
+import { adaptEmailColoursForDark } from '../../../utils/adaptEmailColoursForDark';
+import { useEmailDarkColours } from '../../../hooks/useEmailDarkColours';
 import { ChannelBadge } from './ChannelBadge';
 import { PrivacyMarkers } from './PrivacyMarkers';
 import { MessageAttachments } from './MessageAttachments';
@@ -122,10 +124,12 @@ export const MessageRow: React.FC<IMessageRowProps> = ({
   const styles = useStyles();
   const cappedDepth = Math.min(Math.max(depth, 0), MAX_INDENT_DEPTH);
 
+  // Dark mode only (task 014): unreadable sender colours are adapted BEFORE the sanitizer, which keeps the last word.
+  const darkColours = useEmailDarkColours();
   const sanitizedHtml = React.useMemo(() => {
     if (message.bodyFormat !== 'html' || !message.body) return '';
-    return sanitizeEmailHtml(message.body);
-  }, [message.bodyFormat, message.body]);
+    return sanitizeEmailHtml(adaptEmailColoursForDark(message.body, darkColours));
+  }, [message.bodyFormat, message.body, darkColours]);
 
   const timestampLabel = message.sentOn ? new Date(message.sentOn).toLocaleString() : '';
 
