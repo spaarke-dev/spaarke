@@ -44,6 +44,14 @@ export const READY_WAIT_MS = 3000;
  */
 export const DIALOG_SIZE = { height: 25, width: 30 } as const;
 
+/**
+ * Task 148 (owner live check 2026-12-02, new Outlook for Windows: "still looks like a way too big popup"): with the
+ * default native window, new Outlook opened the dialog at roughly two thirds of the screen's width although the
+ * deployed bundle asked for 30 %. `displayInIframe` asks web-based hosts (Outlook on the web, new Outlook) to show the
+ * dialog as an overlay inside the host window, sized against that window; hosts that do not support it ignore it.
+ */
+export const DIALOG_OPTIONS = { ...DIALOG_SIZE, displayInIframe: true, promptBeforeOpen: false } as const;
+
 const MESSAGE_RECEIVED = 'dialogMessageReceived';
 const EVENT_RECEIVED = 'dialogEventReceived';
 
@@ -220,7 +228,7 @@ export async function openQuickSaveDialog(deps: QuickSaveDialogDeps): Promise<Qu
 
     return new Promise(resolve => {
       try {
-        Office.context.ui.displayDialogAsync(url, { ...DIALOG_SIZE, promptBeforeOpen: false }, result => {
+        Office.context.ui.displayDialogAsync(url, { ...DIALOG_OPTIONS }, result => {
           const opened = String(result?.status) === 'succeeded' && result.value ? result.value : null;
           if (!opened) {
             resolve(false);
