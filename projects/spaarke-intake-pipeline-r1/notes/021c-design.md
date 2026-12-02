@@ -141,3 +141,5 @@ No interface yet (ADR-010): a request-type → classifier map with one entry (ag
 - Rows with `suggested` = true are pre-ticked.
 - Ticking a row with `matchesRequestType` = false on a classifier type shows an inline warning: "Not recognised as a {request type} — it will still be reviewed", and an optional "Why is this a {request type}?" text box.
 - Finish needs every row settled, 1–3 ticks, and the warning acknowledged by the tick itself (no extra dialog).
+
+**Coordination (spa-r4, 2026-12-02):** r4 has no open or planned changes to NdaAssessmentWizard.tsx, intake-client.ts, ExternalIntakeEndpoints.cs or ExternalProjectDataEndpoints.cs, and is closing. Constraint for 021c-5: do NOT change the document delete route or its error codes (r4's DetailDocumentsDelete.test.tsx relies on the 409 has_related_records path). A reviewed subject gets related rows, so its delete takes that existing 409. Tell spa-r4 before adding any new error.
