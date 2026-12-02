@@ -264,3 +264,43 @@ Not done: no publish-size measurement (no package or file added), no deploy.
 - **021c-4:** the threshold is `EffectiveTriageConfidenceThreshold`, not yet the registry row's `sprk_confidencethreshold`. Fixed subjects of a request type with no classifier are still sent to `agreement-classify`. The request-type map lives in the handler.
 - **Persist** is not checkpointed per subject. A crash between two subjects' persists re-runs the earlier subject's persist on resume, as a crash inside Persist did before. That is safe because the harness persist is idempotent on deterministic ids.
 - **Behaviour change, N = 1, no fixed subjects:** a single document classified confidently as ANOTHER type on an NDA request now goes to `triage.no_harness`. Before, it went to the Binding with that document type, so the result depended on the Binding's match conditions. This is the §4 selection rule.
+
+## 021c-6 (client): picker component, review-path wizard steps, client functions
+
+Commit `44eaa5e579`. Client only; it follows the §8 contract of `021c-design.md`, and nothing on the server was touched or run.
+
+### What was built
+
+- **`DocumentSubjectPicker`** (`@spaarke/ui-components`, main barrel only, not `pcf-safe`): `components/DocumentSubjectPicker/`. Generic over the request type. Props: `rows` `{documentId, fileName, status, typeLabel, confidence, matchesRequestType, suggested, source, message?}`, `selectedIds`, `onSelectionChange`, `reasons`, `onReasonChange`, `requestTypeLabel` (running text, e.g. "non-disclosure agreement"), `maxSelected` (3), `onRetry?`, `disabled?`. A Fluent v9 `Table` with `useTableSelection`; `DataGridExternalHost` was not used (it is for Dataverse-backed rows).
+  - A pending row shows a spinner and has no tick; unreadable and unavailable rows show "Couldn't classify" and can be ticked; a `failed` row (never reached the server) shows the reason and a Retry.
+  - A ticked row with `source` = classifier and `matchesRequestType` = false shows "Not recognised as a {type} — it will still be reviewed" and an optional "Why is this a {type}?" box (1000 chars). A 4th tick is refused with a message and the selection is unchanged.
+  - The selection is controlled. Pre-ticking is the host's job when each classification settles: `applySuggestedSelection` is exported for that (a picker that pre-ticked on mount would undo the requester's choice on Back).
+- **`intake-client.ts`**: `uploadRequestDocument` (the existing `POST .../servicerequests/{id}/documents`, returns `sprk_documentid`), `classifyDocument`, `submitForReview`, `isIntakeDoorOff`, `reviewErrorMessage`. Ids are checked as GUIDs before a path is built. `submitForReview` refuses 0, more than 3 or duplicate ids locally, and sends only non-empty reasons of ticked ids.
+- **`NdaAssessmentWizard`**: choosing Review adds the steps "Documents" and "Choose what Legal reviews" through the shell's dynamic-step handle (and drops them for Issue). `useNdaReviewFlow` (in the wizard, so Back loses nothing) creates the request once on first entry to the second step, uploads each file once (one after another), and classifies at most 3 at a time. `canAdvance` needs the request, every row settled, and 1–3 ticks. Finish calls `submitForReview`; a 409 `EXT_INTAKE_DOOR_OFF` shows the success screen ("attached to the request, and Legal will pick it up"). The "add the draft under Documents" text is removed from the banner and the success screen. The issue path is byte-for-byte the old behaviour.
+
+### Results
+
+| Check | Result |
+|---|---|
+| ui-components jest, `DocumentSubjectPicker` | 18 / 18 pass |
+| ui-components jest, `src/__tests__` + `FileUpload` + picker | 810 tests pass; 1 suite (`recordHeader.integration`) cannot load: `@spaarke/auth` is not resolvable here (pre-existing, same cause as the 9 `tsc` errors in untouched files) |
+| ui-components `eslint` on the picker | clean. `tsc`: no error in the picker (the 9 existing errors are `@spaarke/auth` / `err` unknown in other files) |
+| external-spa `vitest run` | 2260 / 2261 pass. The one failure, `teams-home-auth.test.ts` "a theme failure is not a bootstrap failure", fails in isolation too and mocks `App`, so it does not import this change (pre-existing, not fixed) |
+| new: `tests/NdaReviewPath.test.tsx` | 26 / 26 (steps, create once, upload once, classify ≤ 3 at a time, Back keeps state, added file only, reason sent, empty reason not sent, 4th tick, unclassifiable, door-off, submit refusal then retry, create failure + Try again, upload failure + Retry, answers-edited warning, client calls) |
+| changed: `tests/IntakeWizards.test.tsx` | the NDA tests that finished on the review path now run the issue path; the review-path banner and "Next, not Submit" tests were rewritten |
+| external-spa `eslint src tests`, `tsc --noEmit`, `npm run build` | all pass |
+
+### Depends on the server routes (021c-4 and 021c-5, still being built)
+
+- `POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification` and `POST .../submit`, with the §8 bodies. The tests mock `bffApiCall`; nothing here has run against the real routes.
+- The upload route must keep answering 201 with the document row (`sprk_documentid`). The client reads that id.
+- The door-off 409 is read from `errorCode` or `reasonCode` of the ProblemDetails; if the server names the field differently, `isIntakeDoorOff` needs the new name.
+- A classify call that fails for any reason (including a door-off 409) shows "Couldn't classify" and the row can still be ticked; the server classifies it again at Submit.
+- Until 021c-5 deletes the upload trigger, an upload to a Front Door NDA request still starts a run on the first document, before Submit.
+
+### Known limits and out-of-scope findings
+
+- **The request is created when the second review step opens, with the answers as they were then.** There is no update route, so an edit made after Back does not reach the request. The picker step shows a warning when the answers differ from what was sent. Decision for the owner if that is not enough: a server update route, or lock the earlier steps once the request exists.
+- An abandoned wizard after that step leaves a request with uploaded files and no run (Q3 accepted this).
+- A file that was uploaded cannot be removed in the wizard (the external plane has no delete for a document); it can only be left unticked.
+- Invention, Trademark and Policy wizards are untouched: they do not use the picker (design Q4 is a later change).
