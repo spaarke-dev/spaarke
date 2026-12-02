@@ -32,7 +32,18 @@
 
 **D-1 delivery UX (2026-12-02):** `results.md` "D-1". The Cowork output folder gives file cards, the Output panel, a one-click right-pane preview (dashboard rendered; redline in Word for the web with tracked changes) and no approval card. **PR #3547 MERGED** (`97d3db3390`), synced here, worktree removed. OneDrive `SKILL.md` for both skills replaced (old copies archived).
 - **D-2 re-test PASSED** (`results.md`, "D-2"): single NDA, library and straight-to-redline. Each saves to the output folder with no save card; same scores as C-2 and L-1.
-- Open defect: the doubled version ("v1.2 v1.2") from `standards-protocol.md` line 37. The proposed fix is a `standards_line` from `playbook_parse.py`, via a `src/accelerators` PR (waiting on owner go).
+- **IN FLIGHT (owner said "Yes, fix it", 2026-12-02): doubled version fix.**
+  - Where: worktree `C:\code_files\spaarke-wt-accelerator-standards-line`, branch `fix/accelerator-standards-line`, from master. Uncommitted.
+  - Done: `core/engines/playbook_parse.py` has `standards_line(title, version)`, `collapse_repeated_version(text)` and a `standards_line` key in the `parse()` output.
+  - Next:
+    1. `review_visuals.py`: apply `collapse_repeated_version` at lines ~222 and ~280.
+    2. `library_grid.py`: apply it at ~115 and ~217.
+    3. `summary_table.py`: apply it at ~294. It needs a `sys.path` insert plus `import playbook_parse`. Legal-hold and nda-review both ship `playbook_parse`.
+    4. `core/shared-references/standards-protocol.md` line 37: tell the skills to copy `standards_line` from the parse output.
+    5. Tests: must-fire and must-not-fire for both functions, plus render tests.
+    6. Run build tests (63) and engine tests (107); `Build-Package.ps1`.
+    7. Open the PR. Merging needs the owner's go.
+    8. Sync here, update the OneDrive scripts and the `standards-protocol` reference, and record in `results.md`.
 - Watch: D-2c `[file_N]` placeholders.
 - User guide draft §7/§9/§10 matches. Workspaces: Frontier, no API, so no chat button.
 
