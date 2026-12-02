@@ -76,6 +76,9 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
         // Task 024: the run-status read of a request (the internal and external status routes, and the MCP status tool, task 044).
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStatusService>();
+        // Task 021a (FR-13): the Front Door door's trigger, called by the service-request document upload route after the document
+        // exists. Unconditional (the route maps unconditionally; its dependencies are); off by IntakePipeline:Doors:FrontDoor (ADR-032).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.FrontDoorIntake>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

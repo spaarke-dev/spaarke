@@ -1483,8 +1483,14 @@ public class ExternalDataService
     /// <exception cref="ArgumentException">An empty requester, a blank name, or blank intake data.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A request type outside <see cref="ServiceRequestTypes"/>.</exception>
     /// <exception cref="InvalidOperationException">An empty owning team (<see cref="RequireOwner"/>).</exception>
+    /// <param name="intake">
+    /// spaarke-intake-pipeline-r1 task 021a: the intake pipeline's three request columns, when the route decided this request enters
+    /// it (an NDA Assessment while the Front Door door is on). Null (every other request, or the door off): the payload is exactly the
+    /// six columns above, as before.
+    /// </param>
     internal static Dictionary<string, object?> BuildServiceRequestCreatePayload(
-        Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson)
+        Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson,
+        ServiceRequestIntakeColumns? intake = null)
     {
         if (requesterContactId == Guid.Empty)
             throw new ArgumentException("A service request needs the requester's contact id.", nameof(requesterContactId));
@@ -1496,7 +1502,7 @@ public class ExternalDataService
             throw new ArgumentException("sprk_intakedata is required.", nameof(intakeDataJson));
         RequireOwner(owningTeamId, "sprk_servicerequest");
 
-        return new Dictionary<string, object?>
+        var payload = new Dictionary<string, object?>
         {
             ["sprk_name"] = name,
             ["sprk_requesttype"] = requestType,
@@ -1505,7 +1511,33 @@ public class ExternalDataService
             [RequestedByBindKey] = $"/contacts({requesterContactId:D})",
             [OwnerBindKey] = $"/teams({owningTeamId})",
         };
+
+        if (intake is not null)
+        {
+            // Task 010 columns (notes/010-servicerequest-intake-columns.md): two local choices and a boolean. sprk_intakestage is
+            // column-secured; this create is app-only as the BFF application user, the profile's writer.
+            payload[ServiceRequestIntakeStageColumn] = intake.Stage;
+            payload[ServiceRequestIntakeChannelColumn] = intake.Channel;
+            payload[ServiceRequestSendEmailUpdatesColumn] = intake.SendEmailUpdates;
+        }
+
+        return payload;
     }
+
+    /// <summary><c>sprk_servicerequest.sprk_intakestage</c> (task 010; local choice, column-secured, BFF writer only).</summary>
+    internal const string ServiceRequestIntakeStageColumn = "sprk_intakestage";
+
+    /// <summary><c>sprk_servicerequest.sprk_intakechannel</c> (task 010; local choice).</summary>
+    internal const string ServiceRequestIntakeChannelColumn = "sprk_intakechannel";
+
+    /// <summary><c>sprk_servicerequest.sprk_sendemailupdates</c> (task 010; boolean, column default No).</summary>
+    internal const string ServiceRequestSendEmailUpdatesColumn = "sprk_sendemailupdates";
+
+    /// <summary>
+    /// The intake pipeline's columns a door writes on the request it creates (spaarke-intake-pipeline-r1 task 021a): the intake stage,
+    /// the channel and "send email updates". The route decides the values (the pipeline's own constants); this layer only writes them.
+    /// </summary>
+    public sealed record ServiceRequestIntakeColumns(int Stage, int Channel, bool SendEmailUpdates);
 
     /// <summary>
     /// Creates one <c>sprk_servicerequest</c> from a Legal Front Door submission, app-only (no OBO), and returns its id.
@@ -1517,9 +1549,9 @@ public class ExternalDataService
     // submission never reached Dataverse.
     public virtual async Task<Guid> CreateServiceRequestAsync(
         Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson,
-        CancellationToken ct = default)
+        CancellationToken ct = default, ServiceRequestIntakeColumns? intake = null)
     {
-        var body = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson);
+        var body = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson, intake);
 
         var token = await GetAppOnlyTokenAsync(ct);
 

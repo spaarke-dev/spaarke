@@ -78,6 +78,12 @@ public static class IntakeRunCodes
 
     /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
     public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
+
+    /// <summary>
+    /// Task 021a: a door created the run but its first <c>IntakeRun</c> job could not be sent. The run is held at Receive (status stays
+    /// Pending, nothing ran) so an administrator's run re-drive (task 023, <c>requireHeld</c>) sends it.
+    /// </summary>
+    public const string EnqueueFailed = "intake.enqueue_failed";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>

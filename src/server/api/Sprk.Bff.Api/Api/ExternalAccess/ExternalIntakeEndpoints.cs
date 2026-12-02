@@ -30,14 +30,21 @@
 //      429 or 5xx is a 503 (EXT_INTAKE_DATAVERSE_UNAVAILABLE, nothing submitted); any other failure is a 500. The route caps the
 //      whole body at 256 KB (413 above it). The request DTO is closed, so a requester,
 //      owner or creator named in the body never binds.
+//   5b. spaarke-intake-pipeline-r1 task 021a: an NDA Assessment, while IntakePipeline:Doors:FrontDoor is on, is created with
+//      sprk_intakestage = Submitted, sprk_intakechannel = Front Door and sprk_sendemailupdates = the channel default
+//      (FrontDoorIntake.IntakeColumnsFor). The DTO, status codes and error codes are unchanged; the run starts on the first
+//      document upload, never here.
 
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.ExternalAccess;
 
@@ -146,6 +153,7 @@ public static class ExternalIntakeEndpoints
         ModuleEntitlementResolver entitlements,
         ExternalDataService dataService,
         IRecordOwnershipResolver ownership,
+        IOptionsMonitor<IntakePipelineOptions> intakeOptions,
         ILogger<Program> logger,
         CancellationToken ct)
     {
@@ -286,11 +294,14 @@ public static class ExternalIntakeEndpoints
 
         var answersJson = WithSystemKeys(clientAnswers, department);
 
-        // 5. The create — app-only, the five intake columns and the owner.
+        // 5. The create — app-only, the five intake columns and the owner. spaarke-intake-pipeline-r1 task 021a: an NDA Assessment
+        //    while the Front Door door is on also gets the pipeline's stage (Submitted), channel (Front Door) and "send email updates"
+        //    (the channel default); its run starts on the first document upload (FrontDoorIntake), not here.
+        var intake = FrontDoorIntake.IntakeColumnsFor(requestType, intakeOptions.CurrentValue);
         try
         {
             var id = await dataService
-                .CreateServiceRequestAsync(principal.ContactId, owner.OwningTeamId!.Value, requestType, title, answersJson, ct)
+                .CreateServiceRequestAsync(principal.ContactId, owner.OwningTeamId!.Value, requestType, title, answersJson, ct, intake)
                 .ConfigureAwait(false);
 
             logger.LogInformation(

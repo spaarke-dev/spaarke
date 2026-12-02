@@ -18,11 +18,16 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -62,7 +67,7 @@ public sealed class ExternalIntakeEndpointsTests : IClassFixture<ExternalIntakeE
     // =====================================================================
 
     [Fact]
-    public async Task WorkforceSystemUser_SubmitsNdaAssessment_Gets201_AndTheRowCarriesTheSixIntakeColumns()
+    public async Task WorkforceSystemUser_SubmitsNdaAssessment_Gets201_AndTheRowCarriesTheSixIntakeColumnsAndThePipelinesThree()
     {
         var caller = IntakeTestData.SystemUser();
         _fixture.Principal = caller;
@@ -84,9 +89,69 @@ public sealed class ExternalIntakeEndpointsTests : IClassFixture<ExternalIntakeE
             ["sprk_direction"] = Inbound,
             ["sprk_RequestedBy@odata.bind"] = $"/contacts({caller.ContactId:D})",
             [ExternalDataService.OwnerBindKey] = $"/teams({RecordOwnershipResolverDouble.DefaultTeamId})",
-        }, "the intake writes exactly these six columns - the five of the request and the owning team; no creator stamp, nothing from the client");
+            // spaarke-intake-pipeline-r1 task 021a: an NDA Assessment with the Front Door door on (absent = on) enters the pipeline.
+            ["sprk_intakestage"] = IntakeRequestStages.Submitted,
+            ["sprk_intakechannel"] = IntakeChannels.FrontDoor,
+            ["sprk_sendemailupdates"] = false,
+        }, "the intake writes the five columns of the request, the owning team and the pipeline's stage, channel and email default; no creator stamp, nothing from the client");
         JsonDocument.Parse((string)row.Payload["sprk_intakedata"]!).RootElement.GetProperty("counterparty").GetString()
             .Should().Be("Contoso Ltd", "sprk_intakedata stores the submitted answers as JSON");
+    }
+
+    // =====================================================================
+    // spaarke-intake-pipeline-r1 task 021a: the Front Door door's create half
+    // =====================================================================
+
+    [Fact]
+    public async Task NdaAssessment_WithNoDocument_IsCreatedSubmitted_AndNoRunIsEnqueued()
+    {
+        // Amended criterion 2 (owner 2026-12-02): the run starts on the first document upload. A request that never gets one stays
+        // at stage Submitted with no run and nothing Failed: the create sends no job at all.
+        _fixture.Principal = IntakeTestData.WorkforceContact();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.PostAsync(Route, IntakeTestData.Body(NdaAssessment, "NDA", "{}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.Data.Created.Single().Payload["sprk_intakestage"].Should().Be(IntakeRequestStages.Submitted);
+        _fixture.SubmittedJobs.Should().BeEmpty("the create never enqueues a run; the upload does");
+    }
+
+    [Theory]
+    [InlineData(100000001)]
+    [InlineData(100000002)]
+    [InlineData(100000003)]
+    public async Task OtherRequestTypes_AreCreatedWithoutTheIntakeColumns(int requestType)
+    {
+        _fixture.Principal = IntakeTestData.WorkforceContact();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.PostAsync(Route, IntakeTestData.Body(requestType, "Request", "{}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.Data.Created.Single().Payload.Keys.Should().NotContain(
+            new[] { "sprk_intakestage", "sprk_intakechannel", "sprk_sendemailupdates" }, "only an NDA Assessment enters the Front Door pipeline in r1");
+    }
+
+    [Fact]
+    public async Task NdaAssessment_WithTheFrontDoorSwitchedOff_IsTheSixColumnCreateAsBefore()
+    {
+        _fixture.IntakeOptions.CurrentValue = new IntakePipelineOptions
+        {
+            Doors = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [FrontDoorIntake.DoorName] = false },
+        };
+        var caller = IntakeTestData.WorkforceContact();
+        _fixture.Principal = caller;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.PostAsync(Route, IntakeTestData.Body(NdaAssessment, "NDA", "{}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var row = _fixture.Data.Created.Single();
+        row.Payload.Keys.Should().BeEquivalentTo(
+            new[] { "sprk_name", "sprk_requesttype", "sprk_intakedata", "sprk_direction", ExternalDataService.RequestedByBindKey, ExternalDataService.OwnerBindKey },
+            "with the door off the create is exactly the pre-021 six columns");
+        _fixture.SubmittedJobs.Should().BeEmpty();
     }
 
     [Theory]
@@ -902,6 +967,12 @@ public abstract class IntakeFixture : ExternalCollaborationTestFixture
 
     public EntitlementOverride Entitlements { get; } = new();
 
+    /// <summary>Task 021a: the intake kill switches the route reads (the host's <c>IOptionsMonitor</c>); default: every door on.</summary>
+    internal TestOptionsMonitor IntakeOptions { get; } = new(new IntakePipelineOptions());
+
+    /// <summary>Task 021a: every job the host submitted (the job queue boundary). The create must submit none.</summary>
+    public ConcurrentQueue<JobContract> SubmittedJobs { get; } = new();
+
     public CallerPrincipal? Principal
     {
         get => _principals.Principal;
@@ -910,6 +981,8 @@ public abstract class IntakeFixture : ExternalCollaborationTestFixture
 
     public void Reset()
     {
+        IntakeOptions.CurrentValue = new IntakePipelineOptions();
+        SubmittedJobs.Clear();
         Data.Reset();
         Ownership.TeamId = RecordOwnershipResolverDouble.DefaultTeamId;
         Ownership.RefusalCode = RecordOwnerRefusal.SecureParentNotIsolated;
@@ -944,6 +1017,19 @@ public abstract class IntakeFixture : ExternalCollaborationTestFixture
             services.RemoveAll<ModuleEntitlementResolver>();
             services.AddScoped<ModuleEntitlementResolver>(sp => new FixtureEntitlementResolver(
                 sp.GetRequiredService<IOptions<ExternalAccessOptions>>(), Entitlements));
+
+            // Task 021a: the intake kill switches, switchable per test, and the job queue, recorded.
+            services.RemoveAll<IOptionsMonitor<IntakePipelineOptions>>();
+            services.AddSingleton<IOptionsMonitor<IntakePipelineOptions>>(IntakeOptions);
+            var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+                Options.Create(new ServiceBusOptions { QueueName = "sdap-jobs" }),
+                NullLogger<JobSubmissionService>.Instance,
+                new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+            jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+                .Callback((JobContract job, CancellationToken _) => SubmittedJobs.Enqueue(job))
+                .Returns(Task.CompletedTask);
+            services.RemoveAll<JobSubmissionService>();
+            services.AddSingleton(jobs.Object);
         });
     }
 
@@ -1038,7 +1124,7 @@ public sealed class InMemoryServiceRequestData : ExternalDataService
 
     public override Task<Guid> CreateServiceRequestAsync(
         Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson,
-        CancellationToken ct = default)
+        CancellationToken ct = default, ServiceRequestIntakeColumns? intake = null)
     {
         Interlocked.Increment(ref _createCalls);
         if (ThrowOnCreate is { } fault)
@@ -1046,7 +1132,7 @@ public sealed class InMemoryServiceRequestData : ExternalDataService
             throw fault;
         }
 
-        var payload = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson);
+        var payload = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson, intake);
         var id = Guid.NewGuid();
         _created.Enqueue(new CreatedServiceRequest(id, payload));
         return Task.FromResult(id);

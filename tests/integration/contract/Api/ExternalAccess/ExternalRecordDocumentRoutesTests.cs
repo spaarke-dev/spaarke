@@ -25,8 +25,10 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -1665,6 +1667,149 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     };
 
     // =====================================================================
+    // spaarke-intake-pipeline-r1 task 021a: the Front Door door's trigger. The first document uploaded to a Front Door NDA request
+    // starts its one intake run (owner decision 2026-12-02); the upload's response never changes. The REAL FrontDoorIntake and
+    // IntakeRunStore over the intake test bed's in-memory Dataverse (row versions and conditional writes as Dataverse has them).
+    // =====================================================================
+
+    [Fact]
+    public async Task FrontDoor_FirstUploadToAnNdaRequest_Is201_AndEnqueuesOneRunWithThatDocumentAsContent()
+    {
+        SeedIntakeRequest(RecordA);
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
+        var created = await upload.Content.ReadFromJsonAsync<ExternalDocumentDto>();
+        var runId = IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey);
+
+        var job = IntakeRunJobs().Should().ContainSingle("one upload, one run").Subject;
+        job.SubjectId.Should().Be(runId.ToString("D"));
+        job.IdempotencyKey.Should().Be($"intake-run:{RecordA:N}:frontdoor", "the door's deterministic key (ADR-004)");
+        var payload = job.Payload!.RootElement;
+        payload.GetProperty("requestId").GetGuid().Should().Be(RecordA);
+        payload.GetProperty("runId").GetGuid().Should().Be(runId);
+        payload.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(new[] { "requestId", "runId" }, "ids only in the payload");
+
+        var run = _fixture.Intake.Run(runId);
+        run.RequestId.Should().Be(RecordA);
+        run.Status.Should().Be((int)ProcessingJobStatus.Pending, "the orchestrator, not the door, starts the run");
+        run.State.ContentDocumentIds.Should().Equal(Guid.Parse(created!.SprkDocumentid!));
+        run.State.Markers.Should().Contain(FrontDoorIntake.EnqueuedMarker, FrontDoorIntake.EnqueueKey(RecordA));
+        run.State.Held.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FrontDoor_ASecondOrRetriedUpload_EnqueuesNoSecondRun()
+    {
+        SeedIntakeRequest(RecordA);
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var first = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+        var firstDocument = (await first.Content.ReadFromJsonAsync<ExternalDocumentDto>())!.SprkDocumentid!;
+        using var second = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        first.StatusCode.Should().Be(HttpStatusCode.Created);
+        second.StatusCode.Should().Be(HttpStatusCode.Created, "the second upload's response is unchanged");
+        IntakeRunJobs().Should().ContainSingle("the run is enqueued once per request");
+        _fixture.Intake.Run(IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey))
+            .State.ContentDocumentIds.Should().Equal(Guid.Parse(firstDocument));
+    }
+
+    [Fact]
+    public async Task FrontDoor_TheDoorSwitchedOff_UploadIs201_AndNothingIsEnqueuedOrCreated()
+    {
+        SeedIntakeRequest(RecordA);
+        _fixture.IntakeOptions.CurrentValue = new IntakePipelineOptions
+        {
+            Doors = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [FrontDoorIntake.DoorName] = false },
+        };
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created);
+        IntakeRunJobs().Should().BeEmpty();
+        (await _fixture.Intake.Store.ReadRunAsync(IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey), CancellationToken.None))
+            .Should().BeNull("the kill switch makes the door a no-op");
+        _fixture.SubmittedJobs.Should().NotBeEmpty("the upload's own profile job is unchanged");
+    }
+
+    /// <summary>Requests the door must not start: another type, another channel, no intake stage (created with the door off or before
+    /// 021a), or a stage past Submitted.</summary>
+    [Theory]
+    [InlineData(100000002, IntakeChannels.FrontDoor, IntakeRequestStages.Submitted)]
+    [InlineData(100000000, IntakeChannels.Console, IntakeRequestStages.Submitted)]
+    [InlineData(100000000, null, null)]
+    [InlineData(100000000, IntakeChannels.FrontDoor, IntakeRequestStages.InReview)]
+    public async Task FrontDoor_UploadToARequestTheDoorDoesNotStart_Is201_AndEnqueuesNothing(int requestType, int? channel, int? stage)
+    {
+        SeedIntakeRequest(RecordA, requestType, channel, stage);
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created);
+        IntakeRunJobs().Should().BeEmpty();
+        (await _fixture.Intake.Store.ReadRunAsync(IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey), CancellationToken.None))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FrontDoor_TheJobSendFails_UploadIs201_AndTheRunIsHeldForTheAdminReDrive()
+    {
+        SeedIntakeRequest(RecordA);
+        _fixture.JobFault = new InvalidOperationException("synthetic queue outage");
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created, "a failed enqueue never changes the upload's response");
+        var runId = IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey);
+        var run = _fixture.Intake.Run(runId);
+        run.Status.Should().Be((int)ProcessingJobStatus.Pending, "held, never Failed");
+        run.State.Held!.Code.Should().Be(IntakeRunCodes.EnqueueFailed);
+        run.State.Claim.Should().BeNull("the hold releases the claim it took");
+        run.State.Markers.Should().NotContainKey(FrontDoorIntake.EnqueuedMarker);
+        var row = _fixture.Intake.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        row.GetAttributeValue<string>(IntakeRunStore.RunErrorCode).Should().Be(IntakeRunCodes.EnqueueFailed);
+        row.GetAttributeValue<string>(IntakeRunStore.RunErrorMessage).Should().Contain(runId.ToString("D")).And.NotContain("brief.pdf");
+
+        // A later upload does not send it behind the administrator's back; the run re-drive (task 023) accepts it.
+        _fixture.JobFault = null;
+        using var again = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+        again.StatusCode.Should().Be(HttpStatusCode.Created);
+        IntakeRunJobs().Should().BeEmpty();
+        (await _fixture.Intake.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true))
+            .Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+    }
+
+    private IReadOnlyList<JobContract> IntakeRunJobs() =>
+        _fixture.SubmittedJobs.Where(j => j.JobType == IntakeRunJobHandler.JobTypeName).ToList();
+
+    /// <summary>A service request as the intake store reads it (synthetic): by default a Front Door NDA request at stage Submitted with no run.</summary>
+    private void SeedIntakeRequest(
+        Guid requestId, int requestType = FrontDoorIntake.NdaRequestType, int? channel = IntakeChannels.FrontDoor,
+        int? stage = IntakeRequestStages.Submitted)
+    {
+        var row = new Entity(IntakeRunStore.RequestEntity, requestId)
+        {
+            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
+        };
+        if (channel is { } c)
+            row[IntakeRunStore.RequestChannel] = new OptionSetValue(c);
+        if (stage is { } s)
+            row[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(s);
+        _fixture.Intake.Dataverse.Seed(row);
+    }
+
+    // =====================================================================
     // Fixture
     // =====================================================================
 
@@ -1763,8 +1908,19 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         /// <summary>Task 036: the caller's own Dataverse rights, as the upload route asks a Dataverse-decided caller for them.</summary>
         public CallerRecordAccessProbeDouble Probe { get; } = new();
 
+        /// <summary>
+        /// spaarke-intake-pipeline-r1 task 021a: the intake run store's Dataverse (the intake test bed's in-memory boundary), fresh per
+        /// test. Its default request and document rows use ids no route test names.
+        /// </summary>
+        internal IntakeRunTestBed Intake { get; private set; } = new();
+
+        /// <summary>Task 021a: the intake kill switches the Front Door trigger reads; default: every door on.</summary>
+        internal TestOptionsMonitor IntakeOptions { get; } = new(new IntakePipelineOptions());
+
         public void Reset()
         {
+            Intake = new IntakeRunTestBed();
+            IntakeOptions.CurrentValue = new IntakePipelineOptions();
             Data.Reset();
             Probe.Reset();
             Principal = null;
@@ -1962,6 +2118,13 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                     });
                 services.RemoveAll<JobSubmissionService>();
                 services.AddSingleton(jobs.Object);
+
+                // Task 021a: the REAL Front Door trigger over the REAL intake run store, whose Dataverse is the intake test bed's
+                // in-memory boundary (read per request, so each test's fresh bed is the one used); the job queue is the double above.
+                services.RemoveAll<FrontDoorIntake>();
+                services.AddScoped(sp => new FrontDoorIntake(
+                    Intake.Store, sp.GetRequiredService<JobSubmissionService>(), IntakeOptions, Intake.Time,
+                    NullLogger<FrontDoorIntake>.Instance));
 
                 services.AddSingleton<ILoggerProvider>(Logs);
             });
