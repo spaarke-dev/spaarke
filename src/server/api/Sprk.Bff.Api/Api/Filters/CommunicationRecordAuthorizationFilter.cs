@@ -367,10 +367,12 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             return CommunicationSendAccess.UserContextRequired;
         }
 
-        // An application token is not a user (ADR-028 A10; uac-r2 review of task 040): an application user has an oid and resolves
-        // to a systemuser, so without this the identity and caller preconditions below would admit it. Refused as a missing user,
-        // before any Dataverse call, from the principal only (never an argument). A user token is unaffected.
-        if (IsApplicationToken(http.User))
+        // An application token is not a user (ADR-028 A10; uac-r2 reviews of task 040): an application user has an oid and resolves
+        // to a systemuser, so without this the identity and caller preconditions below would admit it. Classified by the canonical
+        // CallerIdentity: idtyp=app, OR the structural sub == oid shape with no delegated scope (idtyp is an optional claim this
+        // deployment does not configure, so on its own it misses a real app token). Refused as a missing user, before any Dataverse
+        // call, from the principal only (never an argument). Only a positive Application is refused; Indeterminate keeps today's path.
+        if (CallerIdentity.FromPrincipal(http.User).IsApplication)
         {
             return CommunicationSendAccess.UserContextRequired;
         }
@@ -386,10 +388,6 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
         return denial is null ? CommunicationSendAccess.Allowed : ToSendAccess(denial);
     }
-
-    /// <summary>True when the principal carries an Entra <c>idtyp</c> claim of <c>app</c> (an application token, not a user).</summary>
-    private static bool IsApplicationToken(System.Security.Claims.ClaimsPrincipal user) =>
-        user.FindAll("idtyp").Any(c => string.Equals(c.Value, "app", StringComparison.Ordinal));
 
     /// <summary>A send denial as the shared outcome: the status and code REST sends, plus the exact answer the filter renders.</summary>
     private static CommunicationSendAccess ToSendAccess(Denial denial)

@@ -363,6 +363,55 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     }
 
     [Fact]
+    public async Task AuthorizeSendAsCallerAsync_AnAppShapedTokenWithNoIdtyp_IsUserContextRequired_BeforeAnyDataverseCall()
+    {
+        // idtyp is an optional claim this deployment does not configure: a real app-only token carries sub == oid, an app role and no
+        // scp. Classified by CallerIdentity's structural rule, it is refused as a missing user (uac-r2 review of task 040).
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        var http = _world.CallerContext(sub: EmailToolsWorld.CallerOid, roles: "Mail.Send");
+
+        var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(http, SendRequest(association: Matter), CancellationToken.None);
+
+        access.Outcome.Should().Be(CommunicationSendAccessOutcome.UserContextRequired);
+        access.Status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.Host.Probe.Calls.Should().BeEmpty("refused from the principal, before any Dataverse call");
+        _world.Host.Callers.Invocations.Should().BeEmpty();
+        _world.Host.CommunicationData.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AuthorizeSendAsCallerAsync_ADelegatedUserToken_ScpAndOidWithADifferentSub_IsAllowed()
+    {
+        // Control (must-not-fire): a normal delegated user token is not mistaken for an application.
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        var http = _world.CallerContext(sub: "pairwise-subject-not-the-oid", scp: "user_impersonation");
+
+        var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(http, SendRequest(association: Matter), CancellationToken.None);
+
+        access.IsAllowed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SendEmail_AnAppShapedTokenWithNoIdtyp_IsUserContextRequired_AndNothingIsSentOrRead()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        _world.Host.Documents.Invocations.Clear();
+
+        var result = await _world.SendAsync(
+            _world.CallerContext(sub: EmailToolsWorld.CallerOid, roles: "Mail.Send"),
+            EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
+
+        var (code, status, _) = ErrorOf(result);
+        code.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.Host.Probe.Calls.Should().BeEmpty();
+        _world.Host.Documents.Invocations.Should().BeEmpty();
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task SendEmail_AnAppToken_IsUserContextRequired_AndNothingIsSent()
     {
         _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);

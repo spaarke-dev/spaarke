@@ -65,8 +65,11 @@ internal sealed class EmailToolsWorld
     /// <summary>The requests the tool handed to the send seam.</summary>
     public List<SendCommunicationRequest> SendRequests { get; } = new();
 
-    /// <summary>A request context for the host's signed-in caller; <paramref name="withOid"/> false drops the oid, <paramref name="idtyp"/> adds one.</summary>
-    public HttpContext CallerContext(bool withOid = true, string? idtyp = null)
+    /// <summary>
+    /// A request context for the host's signed-in caller; <paramref name="withOid"/> false drops the oid, <paramref name="idtyp"/> adds
+    /// one, <paramref name="sub"/> adds a <c>sub</c> claim, <paramref name="scp"/> a delegated scope, <paramref name="roles"/> an app role.
+    /// </summary>
+    public HttpContext CallerContext(bool withOid = true, string? idtyp = null, string? sub = null, string? scp = null, string? roles = null)
     {
         var claims = new List<Claim> { new("tid", "test-tenant-id") };
         if (withOid)
@@ -77,6 +80,21 @@ internal sealed class EmailToolsWorld
         if (idtyp is not null)
         {
             claims.Add(new Claim("idtyp", idtyp));
+        }
+
+        if (sub is not null)
+        {
+            claims.Add(new Claim("sub", sub));
+        }
+
+        if (scp is not null)
+        {
+            claims.Add(new Claim("scp", scp));
+        }
+
+        if (roles is not null)
+        {
+            claims.Add(new Claim("roles", roles));
         }
 
         var http = new DefaultHttpContext
