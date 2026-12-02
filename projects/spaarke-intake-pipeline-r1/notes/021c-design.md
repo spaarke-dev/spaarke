@@ -105,3 +105,39 @@ No interface yet (ADR-010): a request-type → classifier map with one entry (ag
 - **Q4.** Request types without a classifier yet (Invention, Trademark, Policy): hide the picker (recommended), or show the table with the profile's generic type and nothing pre-ticked?
 - **Risk:** subjects run one after another, so 3 NDAs take about 3× the engine time.
 - **Risk:** it is unverified that `CommunicationService` can post as the shared mailbox; 021c-3 checks this first.
+
+## 8. Contract after the owner's answers (2026-12-02; binding for 021c-4, 021c-5, 021c-6)
+**Classify:** `POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification`. The response is 200:
+```json
+{ "documentId": "guid", "status": "classified|unreadable|unavailable",
+  "typeKey": "nda|msa|...|null", "typeLabel": "Non-Disclosure Agreement|Contract|...|null",
+  "confidence": 0.0-1.0 | null, "matchesRequestType": true|false, "suggested": true|false,
+  "source": "classifier|profile" }
+```
+- **Request type with a classifier (r1: NDA Assessment):**
+  - `source` = `classifier`;
+  - `matchesRequestType` = the document is the request type's subDomain at or above the threshold;
+  - `suggested` = `matchesRequestType`.
+- **Request type with no classifier (Q4):**
+  - `source` = `profile`, with `typeLabel` = the generic document type from the upload profile (null while the profile is not ready);
+  - `confidence` = null and `matchesRequestType` = false;
+  - `suggested` = false (nothing pre-ticked).
+- The `EXT_INTAKE_NO_CLASSIFIER` 409 is DROPPED: every type gets the table.
+
+**Submit:** `POST /api/v1/external/servicerequests/{id}/submit`. The body:
+```json
+{ "subjectDocumentIds": ["guid", ...],
+  "assertions": [ { "documentId": "guid", "reason": "string <= 1000 chars, optional" } ] }
+```
+- `subjectDocumentIds` holds 1–3 ids (Q2).
+- `assertions` is optional, with at most one entry per ticked document whose classification did not match. The reason is free text from the requester explaining why it is the review type (Q1).
+- The server re-derives the match itself and never trusts the client's view of the classification.
+- The reason is stored as a classifier signal through the existing AI feedback capture (`IFeedbackService` / `IPreferenceMemoryCapture`; 021c-4/5 decide the exact sink). It is data, never shown to another user, and never put in a prompt without review. Log the ids only.
+- Response: 202 `{ "runId": "guid" }`.
+- Errors (ProblemDetails, ADR-019): 400 `EXT_INTAKE_SUBJECTS_INVALID` (count 0 or above 3, duplicates, or an unknown document); 409 `EXT_INTAKE_DOOR_OFF`; 409 `EXT_INTAKE_ALREADY_SUBMITTED` (a different set after a run exists); 404 (record gate).
+
+**Picker UX (021c-6):**
+- One row per file: name, type label, confidence, and status. A spinner shows while the row is pending; "Couldn't classify" shows for unreadable or unavailable.
+- Rows with `suggested` = true are pre-ticked.
+- Ticking a row with `matchesRequestType` = false on a classifier type shows an inline warning: "Not recognised as a {request type} — it will still be reviewed", and an optional "Why is this a {request type}?" text box.
+- Finish needs every row settled, 1–3 ticks, and the warning acknowledged by the tick itself (no extra dialog).
