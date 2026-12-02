@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-02 (ISS-059 fix in PR #3530; ISS-018 source done in #3499)
+> **Last Updated:** 2026-12-02 (ISS-059 merged #3530; ISS-018 closed; DEF-057 PR #3543)
 > History: `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -11,7 +11,8 @@
 ## Now — read first
 
 - **ISS-059 DONE: #3530 merged 2026-12-02 (c43da8bf07), #3344 closed.** Fix on work 1e37e456c0: `focusReturn.ts` `topPageFocus` follows a focused iframe down (only our frame, or an ancestor whose document has nobody focused, is free). The issue's suggested `!doc.hasFocus()` would have been a no-op in frames. Opus review: no F-class; K1/K2 recorded in defer-issues. After merge the Console redeploys itself; nothing else to deploy for this. Close #3344 on merge.
-- **ISS-018 #2777:** columns in SpaarkeMaster source via #3499 (666ba9a61e). provisioning-r1 is building 1.3.4.0 (PR #3504). When 1.3.4.0 is published: close #2777, mark ISS-018 Done.
+- **DEF-057 #2631: PR #3543 open** (head df3b0b0514): `RecordOwnerUnresolvedException.UpdateNotWritten` gives update refusals at the Update Record node and the output mapping the update's own words; regression test `Issue2631_UpdateRefusalWordingTests`; publish delta −406 B. Review asked of uac-r2 (msg 4dce941a). Merge needs the owner's go; then close #2631.
+- **ISS-018 DONE 2026-12-02:** SpaarkeMaster 1.3.4.0 published 2026-12-01 from 30c3880a96 (publish run 46670343203); #2777 closed.
 - **ACME "eBilling on" (owner 2026-12-01, relayed to provisioning-r1):** order sent (1.3.4.0 → file store + settings → CU resource/defaults/analyzers/role/endpoint → BFF → `Set-BffDecisionRecordReaderRole.ps1` → `Ebilling__Enabled=true` last → W5 `-Billing -WhatIf` then real). provisioning-r1 asked its owner: wire file store + CU into provisioning (closes #2232, #1915) or do them by hand on ACME. Each live step needs the owner's OK in provisioning-r1's session.
 - **Dev:** BFF 849ad73a4c live 2026-12-01 ~23:03Z (uac-r2; rollback f796f0f763). Theme work #3516 merged (e767345bdc, hide-until-hover scrollbar); uac-r2 rebuilds the listed pages/PCFs from it on the owner's go in its session. Not ebilling work.
 - **Delivered, close after owner checks:** ISS-060 #3363, DEF-073 #3364 (checklist AC); ISS-061 #3365, ISS-062 #3366 (AE, from a record form); DEF-074 #3367 (AD); DEF-070 #3124 (AA); AF and AG (right pane, firm step wording).
