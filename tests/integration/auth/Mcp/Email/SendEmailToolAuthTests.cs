@@ -1,0 +1,448 @@
+// AUTH: spaarke_send_email is app-only and sends only what POST /api/communications/send would send, as the caller; spaarke_compose_email
+// drafts, as the caller, and never names a document outside the matter (spaarkeai-mcp-bff-api-r2 task 040; spec FR-12, NFR-05, NFR-06;
+// ADR-015, ADR-028, ADR-045). KEEP path: auth.
+//
+// WHAT RUNS: the tools' RunAsync over the REAL send authorization (CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync), the
+// REAL CommunicationService.SendAsync and the REAL matter-document read on the send route's contract host (EmailToolsWorld); the REAL BFF
+// host's tools/list (McpProgramHostFactory) for visibility; McpToolAuthorization.ValidateTool on the real tool.
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Mcp;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Tests.Api.Communication;
+using Sprk.Bff.Api.Tests.Api.Mcp;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationHost;
+
+namespace Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
+
+public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAuthorizationHost>
+{
+    private const string SendRoute = "/api/communications/send";
+
+    private static readonly Guid Matter = Guid.Parse("04004004-0400-4400-8400-0000000000a1");
+    private static readonly Guid OtherMatter = Guid.Parse("04004004-0400-4400-8400-0000000000a2");
+    private static readonly Guid MatterDocument = Guid.Parse("04004004-0400-4400-8400-0000000000b1");
+    private static readonly Guid OtherMattersDocument = Guid.Parse("04004004-0400-4400-8400-0000000000b2");
+    private static readonly Guid UnknownDocument = Guid.Parse("04004004-0400-4400-8400-0000000000b3");
+
+    /// <summary>A document name the caller must never see from another matter.</summary>
+    private const string ForeignName = "SECRET-FOREIGN-040.pdf";
+
+    private readonly EmailToolsWorld _world;
+
+    public SendEmailToolAuthTests(CommunicationRecordAuthorizationHost host) => _world = new EmailToolsWorld(host);
+
+    private static string Serialized(CallToolResult result) => JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
+
+    private static (string ReasonCode, int Status, string Message) ErrorOf(CallToolResult result)
+    {
+        result.IsError.Should().BeTrue(Serialized(result));
+        var body = result.StructuredContent!.Value;
+        return (body.GetProperty("reasonCode").GetString()!, body.GetProperty("status").GetInt32(), body.GetProperty("message").GetString()!);
+    }
+
+    // ---- visibility (NFR-06): the model can draft, never send ------------------------------------------------------------------
+
+    [Fact]
+    public async Task ToolsList_AsTheModelSeesIt_HasComposeAndNotSend_AndSendIsAppOnly()
+    {
+        using var factory = new McpProgramHostFactory();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
+        {
+            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        request.Headers.Authorization = new("Bearer", McpProgramHostFactory.MintToken(Guid.Parse("04004004-0400-4400-8400-0000000000c1")));
+
+        using var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = body.TrimStart().StartsWith('{')
+            ? body
+            : string.Join("\n", body.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.StartsWith("data:", StringComparison.Ordinal)).Select(l => l[5..].TrimStart()));
+        using var doc = JsonDocument.Parse(json);
+        var tools = doc.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToList();
+
+        // MCP Apps: a tool with no _meta.ui.visibility is visible to the model and the app; the host lists to the model only what names "model".
+        static string[] VisibilityOf(JsonElement tool) =>
+            tool.TryGetProperty("_meta", out var meta) && meta.TryGetProperty("ui", out var ui) && ui.TryGetProperty("visibility", out var v)
+                ? v.EnumerateArray().Select(x => x.GetString()!).ToArray()
+                : ["model", "app"];
+        var modelSees = tools.Where(t => VisibilityOf(t).Contains("model")).Select(t => t.GetProperty("name").GetString()).ToList();
+
+        modelSees.Should().Contain(ComposeEmailTool.ToolName).And.NotContain(SendEmailTool.ToolName);
+        var send = tools.Single(t => t.GetProperty("name").GetString() == SendEmailTool.ToolName);
+        VisibilityOf(send).Should().Equal("app");
+        send.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean().Should().BeFalse();
+        send.GetProperty("annotations").GetProperty("destructiveHint").GetBoolean().Should().BeTrue();
+        send.GetProperty("annotations").GetProperty("idempotentHint").GetBoolean().Should().BeTrue();
+        var compose = tools.Single(t => t.GetProperty("name").GetString() == ComposeEmailTool.ToolName);
+        compose.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean().Should().BeTrue();
+        compose.GetProperty("_meta").GetProperty("ui").GetProperty("resourceUri").GetString().Should().Be("ui://spaarke/email-compose.html");
+    }
+
+    [Fact]
+    public void ValidateTool_SendDeclaredModelVisible_RefusesStartup()
+    {
+        var services = new ServiceCollection().BuildServiceProvider();
+
+        var asBuilt = new SendEmailTool().Create(services);
+        var accept = () => McpToolAuthorization.ValidateTool(asBuilt, typeof(SendEmailTool));
+        accept.Should().NotThrow();
+        McpToolAuthorization.ModelCallableWrites.Should().NotContain(SendEmailTool.ToolName, "the send is never a model-callable write");
+
+        foreach (var meta in new JsonObject?[]
+                 {
+                     new() { ["ui"] = new JsonObject { ["visibility"] = new JsonArray("model", "app") } },
+                     new() { ["ui"] = new JsonObject { ["visibility"] = new JsonArray("model") } },
+                     new() { ["ui"] = new JsonObject() },
+                     null,
+                 })
+        {
+            var tool = new SendEmailTool().Create(services);
+            tool.ProtocolTool.Meta = meta;
+            var refuse = () => McpToolAuthorization.ValidateTool(tool, typeof(SendEmailTool));
+            refuse.Should().Throw<InvalidOperationException>(meta?.ToJsonString() ?? "null");
+        }
+    }
+
+    // ---- every REST refusal, mirrored: same reasonCode and status, nothing sent ------------------------------------------------
+
+    [Fact]
+    public async Task SendEmail_NoCaller_IsUserContextRequiredLikeTheSharedMethod_AndNothingIsSent()
+    {
+        var method = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(null, SendRequest(), CancellationToken.None);
+
+        var result = await _world.SendAsync(null, EmailToolsWorld.SendArguments(Matter));
+
+        var (code, status, _) = ErrorOf(result);
+        method.Outcome.Should().Be(CommunicationSendAccessOutcome.UserContextRequired);
+        (code, status).Should().Be((method.ReasonCode!, method.Status));
+        code.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.Probe.Calls.Should().BeEmpty("no caller, no Dataverse call");
+        _world.Host.Access.DocumentCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_NoOid_IsRestsCommunicationNotAuthorized403_AndNothingIsSent()
+    {
+        var rest = await RestAsync(RestBody(), withOid: false);
+
+        var result = await _world.SendAsync(_world.CallerContext(withOid: false), EmailToolsWorld.SendArguments(Matter));
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((rest.ReasonCode, rest.Status));
+        code.Should().Be(CommunicationAuthorizationFilter.NotAuthorizedReasonCode);
+        status.Should().Be(StatusCodes.Status403Forbidden);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AnAttachmentTheCallerCannotRead_IsRestsSendDeny403_AndNothingIsSent()
+    {
+        // The document IS the matter's (the same-matter check passes); the caller may not read it, so the shared method refuses.
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        await _world.Host.SeedAttachmentAsync(MatterDocument, "b!drive-161", "item-denied");
+        _world.Host.Access.GrantDocument(MatterDocument, AccessRights.None);
+        var rest = await RestAsync(RestBody(attachments: [MatterDocument], association: Matter));
+        _world.Host.Access.DocumentCalls.Clear();
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((rest.ReasonCode, rest.Status));
+        code.Should().Be(CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        status.Should().Be(StatusCodes.Status403Forbidden);
+        _world.Host.Access.DocumentCalls.Should().Contain(MatterDocument, "the refusal is the shared method's document-read check");
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AMatterWithoutAppendTo_IsRestsSendDeny403_AndNothingIsSent()
+    {
+        _world.CallerMay(Matter, AccessRights.Read); // readable, not attachable
+        var rest = await RestAsync(RestBody(association: Matter));
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter));
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((rest.ReasonCode, rest.Status));
+        code.Should().Be(CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_151Attachments_IsRestsAttachmentLimitExceeded400_BeforeAnyQuery()
+    {
+        var ids = Enumerable.Range(1, 151)
+            .Select(n => Guid.Parse("04004004-0400-4400-8401-" + n.ToString("D12", System.Globalization.CultureInfo.InvariantCulture)))
+            .ToArray();
+        var rest = await RestAsync(RestBody(attachments: ids));
+        _world.Host.Access.DocumentCalls.Clear();
+        _world.Host.Probe.Calls.Clear();
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: ids));
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((rest.ReasonCode, rest.Status));
+        code.Should().Be("ATTACHMENT_LIMIT_EXCEEDED");
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        _world.Host.Access.DocumentCalls.Should().BeEmpty();
+        _world.Host.Probe.Calls.Should().BeEmpty("the limit is answered before any query, as over REST");
+        _world.SendCalls.Should().Be(0);
+    }
+
+    // ---- the same-matter check (task 011 D4) -----------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("another matter's document")]
+    [InlineData("an unknown document")]
+    public async Task SendEmail_AnAttachmentNotOfTheRegardingMatter_IsOneNeutralRefusal_AndNothingIsSent(string which)
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.CallerMay(OtherMatter, AccessRights.Read | AccessRights.AppendTo);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        _world.MatterHasDocuments(OtherMatter, (OtherMattersDocument, ForeignName));
+        await _world.Host.SeedAttachmentAsync(OtherMattersDocument, "b!drive-161", "item-foreign");
+        _world.Host.Access.GrantDocument(OtherMattersDocument, AccessRights.Read); // readable: only the same-matter check can refuse it
+        var foreign = which == "an unknown document" ? UnknownDocument : OtherMattersDocument;
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument, foreign]));
+
+        var (code, status, message) = ErrorOf(result);
+        code.Should().Be(SendEmailTool.AttachmentNotInMatterReasonCode);
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        Serialized(result).Should().NotContain(foreign.ToString("D")).And.NotContain(ForeignName, "the refusal never says which id");
+        message.Should().Be(SendEmailTool.AttachmentNotInMatter.Message);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    // ---- paths only a non-REST caller reaches (uac-r2 review of task 040) ------------------------------------------------------
+
+    [Fact]
+    public async Task AuthorizeSendAsCallerAsync_NullContext_IsUserContextRequired_WithNoDataverseCall()
+    {
+        var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(null, SendRequest(), CancellationToken.None);
+
+        access.Outcome.Should().Be(CommunicationSendAccessOutcome.UserContextRequired);
+        access.Status.Should().Be(StatusCodes.Status401Unauthorized);
+        access.ReasonCode.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        access.Detail.Should().Be("Authentication required to send communications.");
+        _world.Host.Probe.Calls.Should().BeEmpty();
+        _world.Host.Access.DocumentCalls.Should().BeEmpty();
+        _world.Host.CommunicationData.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AuthorizeSendAsCallerAsync_AnAppToken_IsUserContextRequired_BeforeAnyDataverseCall()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo); // would be allowed for a user
+        var http = _world.CallerContext(idtyp: "app");
+
+        var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(http, SendRequest(association: Matter), CancellationToken.None);
+
+        access.Outcome.Should().Be(CommunicationSendAccessOutcome.UserContextRequired);
+        access.Status.Should().Be(StatusCodes.Status401Unauthorized);
+        access.ReasonCode.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        _world.Host.Probe.Calls.Should().BeEmpty("refused from the principal, before any Dataverse call");
+        _world.Host.Callers.Invocations.Should().BeEmpty();
+        _world.Host.CommunicationData.Invocations.Should().BeEmpty();
+
+        // Control (must-not-fire): the same request with a user token is allowed.
+        var user = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(
+            _world.CallerContext(idtyp: "user"), SendRequest(association: Matter), CancellationToken.None);
+        user.IsAllowed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SendEmail_AnAppToken_IsUserContextRequired_AndNothingIsSent()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+
+        var result = await _world.SendAsync(_world.CallerContext(idtyp: "app"), EmailToolsWorld.SendArguments(Matter));
+
+        var (code, status, _) = ErrorOf(result);
+        code.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> Refusals => new() { "user-context-required", "send-deny", "attachment-limit", "not-authorized" };
+
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public async Task SendEmail_EachRefusalOfTheSharedMethod_CarriesItsStatusReasonCodeAndDetail(string refusal)
+    {
+        var (expectedStatus, expectedCode, expectedDetail) = refusal switch
+        {
+            "user-context-required" => (StatusCodes.Status401Unauthorized, DataverseUserClientErrorCodes.UserContextRequired, "Authentication required to send communications."),
+            "send-deny" => (StatusCodes.Status403Forbidden, CommunicationRecordAuthorizationFilter.SendDenyReasonCode, "Access denied"),
+            "attachment-limit" => (StatusCodes.Status400BadRequest, "ATTACHMENT_LIMIT_EXCEEDED", "Maximum 150 attachments allowed. Received 151."),
+            _ => (StatusCodes.Status403Forbidden, CommunicationAuthorizationFilter.NotAuthorizedReasonCode, "Access denied"),
+        };
+        _world.CallerMay(Matter, AccessRights.Read); // no AppendTo: the send deny
+        var attachments = refusal == "attachment-limit"
+            ? Enumerable.Range(1, 151).Select(n => Guid.Parse("04004004-0400-4400-8402-" + n.ToString("D12", System.Globalization.CultureInfo.InvariantCulture))).ToArray()
+            : [];
+        HttpContext http = refusal switch
+        {
+            "user-context-required" => _world.CallerContext(idtyp: "app"),
+            "not-authorized" => _world.CallerContext(withOid: false),
+            _ => _world.CallerContext(),
+        };
+        var arguments = EmailToolsWorld.SendArguments(Matter, attachments: attachments);
+
+        var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(
+            http, SendEmailTool.RequestOf(Input(attachments), http), CancellationToken.None);
+        var result = await _world.SendAsync(http, arguments);
+
+        access.IsAllowed.Should().BeFalse();
+        (access.Status, access.ReasonCode, access.Detail).Should().Be((expectedStatus, expectedCode, expectedDetail));
+        var (code, status, message) = ErrorOf(result);
+        (code, status, message).Should().Be((access.ReasonCode!, access.Status, access.Detail!));
+        _world.SendCalls.Should().Be(0);
+    }
+
+    // ---- compose: as the caller, never naming a document outside the matter ----------------------------------------------------
+
+    [Fact]
+    public async Task ComposeEmail_SuggestedIdsOutsideTheMatter_AreDroppedUnnamed()
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.CallerMay(OtherMatter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        _world.MatterHasDocuments(OtherMatter, (OtherMattersDocument, ForeignName));
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            subject = "Hearing date",
+            body = "Dear client,\nThe hearing <moved>.\n\nRegards",
+            suggestedDocumentIds = new[] { OtherMattersDocument.ToString("D"), MatterDocument.ToString("D"), UnknownDocument.ToString("D"), "not-a-guid" },
+        });
+
+        result.IsError.Should().NotBe(true, Serialized(result));
+        var draft = result.StructuredContent!.Value.GetProperty("draft");
+        draft.GetProperty("suggestedDocuments").EnumerateArray().Select(d => (d.GetProperty("id").GetString(), d.GetProperty("name").GetString()))
+            .Should().Equal((MatterDocument.ToString("D"), "brief.pdf"));
+        draft.GetProperty("regarding").GetProperty("entityType").GetString().Should().Be("sprk_matter");
+        draft.GetProperty("regarding").GetProperty("id").GetString().Should().Be(Matter.ToString("D"));
+        draft.GetProperty("bodyFormat").GetString().Should().Be("HTML");
+        draft.GetProperty("body").GetString().Should().Be("<p>Dear client,<br>The hearing &lt;moved&gt;.</p><p>Regards</p>");
+        var serialized = Serialized(result);
+        serialized.Should().NotContain(OtherMattersDocument.ToString("D")).And.NotContain(UnknownDocument.ToString("D")).And.NotContain(ForeignName);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty("compose never sends");
+    }
+
+    [Fact]
+    public async Task ComposeEmail_AnUnreadableMatter_IsTheDocumentToolsUniformNotFound()
+    {
+        _world.MatterHasDocuments(OtherMatter, (OtherMattersDocument, ForeignName)); // never granted
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = OtherMatter.ToString("D"),
+            suggestedDocumentIds = new[] { OtherMattersDocument.ToString("D") },
+        });
+
+        var (code, status, message) = ErrorOf(result);
+        (code, status, message).Should().Be((DocumentToolSupport.NotFound.ReasonCode, DocumentToolSupport.NotFound.Status, DocumentToolSupport.NotFound.Message));
+        Serialized(result).Should().NotContain(ForeignName).And.NotContain(OtherMattersDocument.ToString("D"));
+    }
+
+    // ---- logs (NFR-05) ---------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task SendAndCompose_CapturedLogs_CarryNoAddressSubjectOrBody()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        var arguments = EmailToolsWorld.SendArguments(Matter, key: "log-key-040");
+
+        var sent = await _world.SendAsync(_world.CallerContext(), arguments);
+        var replayed = await _world.SendAsync(_world.CallerContext(), arguments);
+        var refused = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, key: "log-key-2", attachments: [UnknownDocument]));
+        var composed = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            to = new[] { "recipient@outside.com" },
+            subject = "Re: the hearing date",
+            body = "Please see attached.",
+        });
+
+        sent.IsError.Should().NotBe(true, Serialized(sent));
+        replayed.IsError.Should().NotBe(true);
+        refused.IsError.Should().BeTrue();
+        composed.IsError.Should().NotBe(true);
+        _world.Host.EmailSender.Sent.Should().ContainSingle("the replay sent nothing");
+        var lines = string.Join("\n", _world.Logs.Lines);
+        lines.Should().Contain(SendEmailTool.ToolName).And.Contain("recipient(s)").And.Contain(EmailToolsWorld.CorrelationId);
+        foreach (var secret in new[] { "recipient@outside.com", "copy@outside.com", "outside.com", "the hearing date", "Please see attached", "log-key" })
+        {
+            lines.Should().NotContain(secret);
+        }
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------------------------------------
+
+    private static SendCommunicationRequest SendRequest(Guid? association = null) => new()
+    {
+        To = ["recipient@outside.com"],
+        Subject = "Re: the hearing date",
+        Body = "<p>Please see attached.</p>",
+        Associations = association is { } id ? [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = id }] : null,
+    };
+
+    private static SendEmailTool.SendInput Input(Guid[] attachments) => new(
+        ["recipient@outside.com"], ["copy@outside.com"], "Re: the hearing date", "<p>Please see attached.</p>", BodyFormat.HTML, Matter, attachments, "key-040");
+
+    private static object RestBody(Guid[]? attachments = null, Guid? association = null) => new
+    {
+        to = new[] { "recipient@outside.com" },
+        cc = new[] { "copy@outside.com" },
+        subject = "Re: the hearing date",
+        body = "<p>Please see attached.</p>",
+        bodyFormat = "HTML",
+        communicationType = "Email",
+        sendMode = "SharedMailbox",
+        archiveToSpe = true,
+        associations = association is { } id ? new[] { new { entityType = "sprk_matter", entityId = id } } : null,
+        attachmentDocumentIds = attachments?.Select(a => a.ToString("D")).ToArray(),
+    };
+
+    /// <summary>The REST route's answer for the same input: its status and the reasonCode its problem body carries.</summary>
+    private async Task<(string ReasonCode, int Status)> RestAsync(object body, bool withOid = true)
+    {
+        using var response = await _world.Host.SendAsync(Request(HttpMethod.Post, SendRoute, body, withOid: withOid));
+        var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        var code = json["reasonCode"]?.GetValue<string>() ?? json["extensions"]?["code"]?.GetValue<string>() ?? json["code"]?.GetValue<string>();
+        _world.Host.EmailSender.Sent.Should().BeEmpty("the REST control refuses too");
+        return (code!, (int)response.StatusCode);
+    }
+}
