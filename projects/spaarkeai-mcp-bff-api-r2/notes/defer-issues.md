@@ -405,3 +405,14 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Where:** `Services/Jobs/IdempotencyService.cs:117`, `:139` (`TryAcquireAsync`, read-then-write on IDistributedCache).
 - **Failure:** two deliveries of one Service Bus message (or two scheduled-job instances) reading within one round trip both run the handler.
 - **Fix:** use the atomic `ITenantCache.TrySetIfAbsentAsync` (#3231) or the same transaction on the job store; overlap regression test. Outside 040 (job processing).
+
+## D-040-2 — Email tools follow only the direct sprk_matter lookup, not sprk_related{type} → #3533
+- **Found:** 2026-12-02, uac-r2 access review of task 040.
+- **Where:** compose suggestions (`GetDocumentsByMatterAsync`) and the send's same-matter check (`GetDocumentAsync` → `DocumentEntity.MatterId`).
+- **Failure:** a document linked to the matter only through `sprk_relatedmatter` cannot be suggested or attached (refused, fail closed; nothing leaks).
+- **Fix:** one shared "documents of a matter" membership (direct OR related link) used by both; overlaps #3206.
+
+## D-040-3 — A same-key send replay re-runs authorization first → #3534
+- **Found:** 2026-12-02, task 040 adversarial review B (K3).
+- **Failure:** a retry of a sent email can answer 503/403 (transient fault or lost access) instead of replaying the success. No duplicate send.
+- **Fix:** read the caller-scoped retry entry right after the caller check and replay before authorization.
