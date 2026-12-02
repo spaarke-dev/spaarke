@@ -258,3 +258,9 @@ Owner's words verbatim, then what each one means here.
 - **Decision:** owner, in the mcp-r2 session: "Yes record as exception". The send tool may run up to `SendTimeLimit` = 5 min (key lock 15 min). Every other tool keeps FR-14's 30 s rule and the start + status pattern.
 - **Why:** an irreversible user Send carrying up to 150 matter documents cannot be split into start + status cleanly, and a 25 s bound would make large attachment sets impossible to send from Copilot. A same-key retry never sends twice.
 - **Where it applies:** task 042 reports send latency against this bound; spec FR-14 / NFR-01 are read with this exception. Detail: `notes/040-decisions.md` D-040-3.
+
+## D-040-5: the email tools' "matter's documents" means the direct link only (#3533)
+
+**Owner decision (2026-12-02, in this session): "for #3533 the direct link is fine".** Option C.
+
+`spaarke_compose_email` suggests, and `spaarke_send_email` accepts, only the documents whose `sprk_matter` is the matter. This is the same set the matter form, the external grid and the workspace show. Documents linked only through `sprk_related{type}` stay out. Listing them would mean reading with the app identity after a single matter-level Read, and that could name a document filed under another, secure matter. Options A (record-family reader as the caller) and B (direct or related, with a per-document Read) were not taken. #3533 is closed as not planned. The cut-at-50 and ordering fix (#3206) is separate, on `work/spaarkeai-mcp-bff-api-r2-3206`.

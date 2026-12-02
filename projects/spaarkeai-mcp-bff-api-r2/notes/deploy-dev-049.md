@@ -22,7 +22,7 @@
 | Status | Working (Active) |
 | Owner | The owner's user, so the signed-in test user can read it |
 
-The matter has no documents, so the test send has no attachments. Attaching one would also exercise the per-attachment same-matter check. If we want that, upload one small document to the matter before the send.
+Documents on the matter (owner uploaded 2026-12-02): `Brightwater Mutual NDA WP3.docx` (`21be120d-641a-4cc2-8ed5-c6f3444262f1`, 30,286 B), the attachment for the test send, which also exercises the per-attachment same-matter check; and the archived upload notice `Documents uploaded - document record_20261202_150821.eml` (`d782a135-62ee-f111-84ea-002248359bb2`).
 
 ## Deploy record
 
