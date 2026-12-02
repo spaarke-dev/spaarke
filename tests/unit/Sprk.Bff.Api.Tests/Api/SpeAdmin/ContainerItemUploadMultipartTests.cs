@@ -124,6 +124,9 @@ public sealed class ContainerItemUploadMultipartTests
         {
         }
 
+        // The client can see the cancellation before the route has run its catch: wait for the route's 499 line or a global-handler Error.
+        await host.Logs.WaitForAsync(e => (e.Level == LogLevel.Debug && e.Message.Contains("answered 499")) || e.Level >= LogLevel.Error, TimeSpan.FromSeconds(30));
+
         host.Logs.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Level + ": " + e.Message).Should().BeEmpty("an abandoned upload is not a fault and must not reach the global handler");
         host.Logs.Entries.Should().Contain(e => e.Level == LogLevel.Debug && e.Message.Contains("answered 499"), "the route handled it");
     }
