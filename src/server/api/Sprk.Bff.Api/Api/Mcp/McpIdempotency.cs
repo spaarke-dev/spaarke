@@ -45,6 +45,14 @@ internal sealed record McpIdempotencyScope(string ToolName, string RetryResource
 /// conditional transaction; in-process: one step under a semaphore), as <c>IdempotencyFilter</c>'s is: of two calls with the same key
 /// that arrive within one round trip, exactly one takes it and the other is refused with <see cref="KeyInProgress"/>. (Before #3231 it
 /// was get-then-set, and both could pass it and both write.)</para>
+/// <para><b>Only the holder releases the lock (#3231).</b> The lock holds a token new to each call, and is released with
+/// <see cref="ITenantCache.RemoveIfValueAsync{T}"/>: deleted only while it still holds that call's token, and only by a call that
+/// took it. A call whose lock expired (it ran longer than the lock duration) does not delete the lock a later call took, and a
+/// fail-open call that never took the lock releases nothing. A lapse is logged as a warning, not silent.</para>
+/// <para><b>Lock duration.</b> <see cref="LockDuration"/> (2 minutes) by default. A write that must never run twice and can run
+/// longer passes <c>lockDuration</c> above its own bound (its timeout plus anything it does after the point of no return), so its
+/// lock cannot lapse while it is in flight. The lock is not used to cancel the write: past the point of no return (an email has
+/// gone out) cancelling cannot undo it.</para>
 /// <para><b>A cache fault.</b> By default it fails OPEN, as <c>IdempotencyFilter</c> does: a failed read or lock runs the write anyway,
 /// so a cache outage can let a retry write twice. A write that must never happen twice (<c>spaarke_send_email</c>, D-040-1) passes
 /// <c>failClosed: true</c>: a failed read or lock BEFORE the write refuses the call with <see cref="Unavailable"/> (503, "try again with
@@ -56,7 +64,10 @@ internal static class McpIdempotency
     /// <summary>How long a successful write answers its retry key.</summary>
     internal static readonly TimeSpan RetryWindow = TimeSpan.FromHours(24);
 
-    /// <summary>How long an in-flight call holds its key (a crashed call's lock expires).</summary>
+    /// <summary>
+    /// How long an in-flight call holds its key by default (a crashed call's lock expires). A call that can run longer passes its
+    /// own <c>lockDuration</c> to <see cref="RunOnceAsync{TEntry}"/>.
+    /// </summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(2);
 
     /// <summary>The <c>reasonCode</c> of a retry key reused with different inputs: this host's own.</summary>
@@ -80,7 +91,7 @@ internal static class McpIdempotency
 
     internal static McpToolError KeyInProgress { get; } = new(
         KeyInProgressReasonCode,
-        $"A request with this {McpToolAuthorization.IdempotencyKeyArgument} is still in progress. Try again shortly with the same {McpToolAuthorization.IdempotencyKeyArgument}.",
+        $"A request with this {McpToolAuthorization.IdempotencyKeyArgument} may still be in progress, so nothing new was started. Try again shortly with the same {McpToolAuthorization.IdempotencyKeyArgument}.",
         StatusCodes.Status409Conflict);
 
     internal static McpToolError Unavailable { get; } = new(
@@ -110,6 +121,8 @@ internal static class McpIdempotency
     /// <paramref name="fingerprint"/>); <paramref name="run"/> returns the call's result and, when it wrote, the entry to keep (<c>null</c>
     /// keeps nothing, so a refused or failed call can be retried). <paramref name="failClosed"/> (default <c>false</c>, fail open):
     /// when <c>true</c>, a cache fault reading or locking the key refuses the call with <see cref="Unavailable"/> and nothing runs.
+    /// <paramref name="lockDuration"/> (default <see cref="LockDuration"/>): how long the in-flight lock lives; a call that can run
+    /// longer sets it above its own bound.
     /// </summary>
     internal static async Task<CallToolResult> RunOnceAsync<TEntry>(
         McpIdempotencyScope scope,
@@ -121,9 +134,13 @@ internal static class McpIdempotency
         Func<Task<(CallToolResult Result, TEntry? Entry)>> run,
         ILogger logger,
         CancellationToken cancellationToken,
-        bool failClosed = false)
+        bool failClosed = false,
+        TimeSpan? lockDuration = null)
         where TEntry : class, IMcpRetryEntry
     {
+        var lockTtl = lockDuration ?? LockDuration;
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lockTtl, TimeSpan.Zero, nameof(lockDuration));
+
         var tenantId = TenantOf(http);
         var retryId = RetryIdOf(http, idempotencyKey);
 
@@ -150,8 +167,10 @@ internal static class McpIdempotency
             return Answer(earlierEntry);
         }
 
-        // 2. One call per key at a time: an atomic set-if-absent (#3231). A cache fault fails open unless failClosed.
-        var lockOutcome = await TryLockAsync(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
+        // 2. One call per key at a time: an atomic set-if-absent (#3231). A cache fault fails open unless failClosed. The lock holds
+        //    a token new to this call, so only this call can release it (#3231).
+        var lockToken = Guid.NewGuid().ToString("N");
+        var lockOutcome = await TryLockAsync(cache, scope, tenantId, retryId, lockToken, lockTtl, failClosed, logger, cancellationToken);
         if (lockOutcome == LockOutcome.Held)
         {
             return McpToolResults.FromError(KeyInProgress, http.TraceIdentifier);
@@ -188,7 +207,12 @@ internal static class McpIdempotency
         }
         finally
         {
-            await UnlockAsync(cache, scope, tenantId, retryId, logger);
+            // Only a call that took the lock releases it: a fail-open call whose lock faulted may be running beside the holder
+            // (or the lock may have committed though the reply was lost), and must not delete it.
+            if (lockOutcome == LockOutcome.Taken)
+            {
+                await UnlockAsync(cache, scope, tenantId, retryId, lockToken, lockTtl, logger);
+            }
         }
     }
 
@@ -217,12 +241,20 @@ internal static class McpIdempotency
     }
 
     private static async Task<LockOutcome> TryLockAsync(
-        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, bool failClosed, ILogger logger, CancellationToken ct)
+        ITenantCache cache,
+        McpIdempotencyScope scope,
+        string tenantId,
+        string retryId,
+        string lockToken,
+        TimeSpan lockTtl,
+        bool failClosed,
+        ILogger logger,
+        CancellationToken ct)
     {
         try
         {
             // Atomic (#3231): of two calls racing for one key, exactly one creates the lock entry.
-            return await cache.TrySetIfAbsentAsync(tenantId, scope.LockResource, retryId, CacheVersion, value: "locked", ttl: LockDuration, ct: ct)
+            return await cache.TrySetIfAbsentAsync(tenantId, scope.LockResource, retryId, CacheVersion, value: lockToken, ttl: lockTtl, ct: ct)
                 ? LockOutcome.Taken
                 : LockOutcome.Held;
         }
@@ -252,12 +284,19 @@ internal static class McpIdempotency
         }
     }
 
-    private static async Task UnlockAsync(ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, ILogger logger)
+    private static async Task UnlockAsync(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, string lockToken, TimeSpan lockTtl, ILogger logger)
     {
         try
         {
             // Not the caller's token: a call that is going away still frees its key (the lock would expire anyway).
-            await cache.RemoveAsync(tenantId, scope.LockResource, retryId, CacheVersion, ct: CancellationToken.None);
+            // Compare-and-delete (#3231): removed only while it still holds this call's token.
+            if (!await cache.RemoveIfValueAsync(tenantId, scope.LockResource, retryId, CacheVersion, expected: lockToken, ct: CancellationToken.None))
+            {
+                logger.LogWarning(
+                    "MCP tool {ToolName}: the retry-key lock had expired before the call finished (it ran longer than {LockDuration}); another call with this key may have run meanwhile. Its current holder's lock was left in place.",
+                    scope.ToolName, lockTtl);
+            }
         }
         catch (Exception ex)
         {

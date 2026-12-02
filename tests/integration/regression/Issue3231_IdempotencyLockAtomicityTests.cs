@@ -3,6 +3,9 @@
 // key that arrived within one round trip both saw "no lock" and both ran the write (two sprk_analysis rows; a handler run twice).
 // Fixed by ITenantCache.TrySetIfAbsentAsync (atomic), used by both. Also covers McpIdempotency's fail-closed mode (D-040-1): a cache
 // fault before the write refuses the call and nothing runs; the default stays fail-open.
+// Review of #3231 (lock ownership): the lock held the constant "locked" and was released by an unconditional delete, so a call whose
+// lock had expired, or a fail-open call that never took it, deleted the current holder's lock. Fixed with a per-call token and
+// ITenantCache.RemoveIfValueAsync (compare-and-delete), released only by the call that took the lock.
 //
 // WHAT RUNS: the production McpIdempotency, IdempotencyFilter and TenantCache over a real MemoryDistributedCache (the in-memory mode
 // Development and Testing use). The only stand-in is a gate at the IDistributedCache boundary: it answers a lock-key read with what
@@ -18,9 +21,11 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using ModelContextProtocol.Protocol;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Xunit;
 
@@ -135,7 +140,124 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         result.IsError.Should().NotBe(true);
     }
 
+    // ---- McpIdempotency: only the holder releases the lock (#3231 review) ------------------------------------------------------------
+    // The lock held the constant "locked" and was released with an unconditional delete, so a call whose lock had expired (it ran past
+    // the lock duration) deleted the lock of the call that took the key after it, and a fail-open call that never took the lock deleted
+    // the holder's. Either let a third call with the same key run too. Now the lock holds a per-call token and is released by
+    // compare-and-delete, only by a call that took it.
+
+    [Fact]
+    public async Task RunOnce_RunOutlivesItsLock_ReleaseLeavesTheNextHoldersLockInPlace()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var cache = NewTenantCache(NewMemoryCache(time));
+        var slow = new GatedWrite();
+        var next = new GatedWrite();
+
+        var first = RunOnceAsync(cache, "same-key", slow);
+        await slow.FirstStarted;
+        time.Advance(McpIdempotency.LockDuration + TimeSpan.FromSeconds(1));
+        var second = RunOnceAsync(cache, "same-key", next);
+        await next.FirstStarted;
+        var secondsLock = await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "same-key"));
+
+        slow.Release();
+        await first;
+
+        secondsLock.Should().NotBeNull("the second call took the key once the first call's lock expired");
+        (await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "same-key")))
+            .Should().Be(secondsLock, "the first call's release must not delete the lock the second call holds now");
+
+        next.Release();
+        await second;
+        (await LockHeldAsync(cache, Scope.LockResource, McpIdempotency.RetryIdOf(Caller(), "same-key")))
+            .Should().BeNull("the holder releases its own lock");
+    }
+
+    [Fact]
+    public async Task RunOnce_FailOpen_LockFaulted_ReleasesNothing_AndTheHoldersLockStays()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var retryId = McpIdempotency.RetryIdOf(Caller(), "same-key");
+        await inner.SetAsync(TenantId, Scope.LockResource, retryId, 1, "another-calls-token");
+        var cache = new FaultingTenantCache(inner) { FailReservation = true };
+        var write = GatedWrite.Open();
+
+        var result = await RunOnceAsync(cache, "same-key", write);
+
+        write.Runs.Should().Be(1, "fail open: a lock fault still runs the write");
+        result.IsError.Should().NotBe(true);
+        cache.Releases.Should().Be(0, "a call that never took the lock has none to release");
+        (await LockHeldAsync(inner, Scope.LockResource, retryId)).Should().Be("another-calls-token");
+    }
+
+    [Fact]
+    public async Task RunOnce_LockDurationGiven_KeyStaysLockedForThatLong_SecondCallIsRefusedInProgress()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var cache = NewTenantCache(NewMemoryCache(time));
+        var slow = new GatedWrite();
+        var write = GatedWrite.Open();
+
+        var first = RunOnceAsync(cache, "same-key", slow, lockDuration: TimeSpan.FromMinutes(10));
+        await slow.FirstStarted;
+        time.Advance(TimeSpan.FromMinutes(5));
+        var second = await RunOnceAsync(cache, "same-key", write);
+        slow.Release();
+        await first;
+
+        write.Runs.Should().Be(0, "past the default two minutes, a fail-closed caller's longer lock still holds the key");
+        ReasonCode(second).Should().Be(McpIdempotency.KeyInProgressReasonCode);
+        ((TextContentBlock)second.Content.Single()).Text.Should().Contain("Try again shortly");
+    }
+
     // ---- IdempotencyFilter ---------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task IdempotencyFilter_RequestOutlivesItsLock_ReleaseLeavesTheNextHoldersLockInPlace()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var cache = NewTenantCache(NewMemoryCache(time));
+        var filter = new IdempotencyFilter(cache, NullLogger<IdempotencyFilter>.Instance);
+        var slow = new GatedWrite();
+        var next = new GatedWrite();
+        var lockId = $"{CallerResolution.ResolveObjectId(Caller().User)}:same-key";
+
+        var first = filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), Handler(slow)).AsTask();
+        await slow.FirstStarted;
+        time.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
+        var second = filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), Handler(next)).AsTask();
+        await next.FirstStarted;
+        var secondsLock = await LockHeldAsync(cache, "idempotency-lock", lockId);
+
+        slow.Release();
+        await first;
+
+        secondsLock.Should().NotBeNull();
+        (await LockHeldAsync(cache, "idempotency-lock", lockId))
+            .Should().Be(secondsLock, "the first request's release must not delete the lock the second request holds now");
+
+        next.Release();
+        await second;
+        (await LockHeldAsync(cache, "idempotency-lock", lockId)).Should().BeNull("the holder releases its own lock");
+    }
+
+    [Fact]
+    public async Task IdempotencyFilter_FailOpen_LockFaulted_ReleasesNothing_AndTheHoldersLockStays()
+    {
+        var inner = NewTenantCache(NewMemoryCache());
+        var lockId = $"{CallerResolution.ResolveObjectId(Caller().User)}:same-key";
+        await inner.SetAsync(TenantId, "idempotency-lock", lockId, 1, "another-requests-token");
+        var cache = new FaultingTenantCache(inner) { FailReservation = true };
+        var filter = new IdempotencyFilter(cache, NullLogger<IdempotencyFilter>.Instance);
+        var handler = GatedWrite.Open();
+
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), Handler(handler));
+
+        handler.Runs.Should().Be(1, "fail open: a lock fault still runs the handler");
+        cache.Releases.Should().Be(0, "a request that never took the lock has none to release");
+        (await LockHeldAsync(inner, "idempotency-lock", lockId)).Should().Be("another-requests-token");
+    }
 
     [Fact]
     public async Task IdempotencyFilter_TwoOverlappingPostsWithOneKey_BothReadTheLockBeforeEitherWrites_RunTheHandlerOnce()
@@ -167,9 +289,24 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     private static IDistributedCache NewMemoryCache() =>
         new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
 
+    /// <summary>The in-memory store on a test clock, so a lock's expiry is reached by advancing time, not by waiting.</summary>
+    private static IDistributedCache NewMemoryCache(TimeProvider time) =>
+        new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions { Clock = new FakeClock(time) }));
+
     private static TenantCache NewTenantCache(IDistributedCache inner) => new(inner, NullLogger<TenantCache>.Instance);
 
-    private static Task<CallToolResult> RunOnceAsync(ITenantCache cache, string key, GatedWrite write, bool failClosed = false)
+    /// <summary>The value the lock entry holds now (the holder's token), or <c>null</c> when nothing holds it.</summary>
+    private static Task<string?> LockHeldAsync(ITenantCache cache, string lockResource, string id) =>
+        cache.GetAsync<string>(TenantId, lockResource, id, 1);
+
+    private static EndpointFilterDelegate Handler(GatedWrite handler) => async _ =>
+    {
+        await handler.RunAsync();
+        return Results.Ok(new { sent = true });
+    };
+
+    private static Task<CallToolResult> RunOnceAsync(
+        ITenantCache cache, string key, GatedWrite write, bool failClosed = false, TimeSpan? lockDuration = null)
     {
         var fingerprint = McpIdempotency.FingerprintOf(key, "payload");
         return McpIdempotency.RunOnceAsync<RetryEntry>(
@@ -186,7 +323,8 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
             },
             NullLogger.Instance,
             CancellationToken.None,
-            failClosed);
+            failClosed,
+            lockDuration);
     }
 
     private static HttpContext Caller() => new DefaultHttpContext
@@ -308,12 +446,31 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         public Task RemoveAsync(string key, CancellationToken token = default) => throw Down();
     }
 
-    /// <summary>The real cache with one step made to fault: the reservation (the lock) or the set (the remember step).</summary>
+    /// <summary>An <see cref="Microsoft.Extensions.Internal.ISystemClock"/> over a <see cref="TimeProvider"/>, for the memory cache's expiry.</summary>
+    private sealed class FakeClock(TimeProvider time) : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow => time.GetUtcNow();
+    }
+
+    /// <summary>
+    /// The real cache with one step made to fault: the reservation (the lock) or the set (the remember step). Counts lock releases
+    /// (compare-and-delete and plain removes), so a test can show a call released nothing.
+    /// </summary>
     private sealed class FaultingTenantCache(ITenantCache inner) : ITenantCache
     {
+        private int _releases;
+
         public bool FailReservation { get; init; }
 
         public bool FailSet { get; init; }
+
+        public int Releases => Volatile.Read(ref _releases);
+
+        public Task<bool> RemoveIfValueAsync<T>(string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _releases);
+            return inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
+        }
 
         public Task<T?> GetAsync<T>(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default) =>
             inner.GetAsync<T>(tenantId, resource, id, version, cacheInstance, ct);
@@ -321,8 +478,11 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         public Task SetAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
             FailSet ? throw new InvalidOperationException("cache write failed") : inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
 
-        public Task RemoveAsync(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default) =>
-            inner.RemoveAsync(tenantId, resource, id, version, cacheInstance, ct);
+        public Task RemoveAsync(string tenantId, string resource, string id, int version, string cacheInstance = "default", CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _releases);
+            return inner.RemoveAsync(tenantId, resource, id, version, cacheInstance, ct);
+        }
 
         public Task<T> GetOrCreateAsync<T>(string tenantId, string resource, string id, int version, Func<CancellationToken, Task<T>> factory, TimeSpan? ttl = null, string cacheInstance = "default", CancellationToken ct = default) =>
             inner.GetOrCreateAsync(tenantId, resource, id, version, factory, ttl, cacheInstance, ct);
