@@ -1242,6 +1242,42 @@ move rows to it and update the two seed files.
 
 ---
 
+### ISS-060 — VisualHost Calendar visual ignores the record context (Matter TASKS & EVENTS shows other matters' events)
+
+| Field | Value |
+|---|---|
+| **Status** | Open (VisualHost fix + SpaarkeMaster release) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-02 |
+| **Source** | Codex review comment on PR #3548 (ISS-057), confirmed in source |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3552 |
+
+**Description**
+
+`CalendarVisual` runs `sprk_fetchxmlquery` verbatim: no `sprk_contextfieldname` filter, no `{contextRecordId}`
+substitution. Those rows feed the day popover and the badge counts. The Matter form's TASKS & EVENTS card
+(`154bd4a4-…`) therefore shows the next ten qualifying events across every matter the user can read, and can omit
+the open matter's own. True on dev today and, since ISS-057, on new stamps (the seed copies dev's row). Read access
+still applies, so this is a correctness defect, not an access leak.
+
+**Entry-points**
+
+- `src/client/pcf/VisualHost/control/components/CalendarVisual.tsx:128-156`
+- `src/client/pcf/VisualHost/control/services/ViewDataService.ts` (`resolveQuery`, `substituteParameters`, `injectContextFilter`)
+- `src/client/pcf/VisualHost/control/components/DueDateCardList.tsx:76-97` (reference implementation)
+
+**Suggested fix**
+
+Resolve the query through `resolveQuery` with `contextRecordId`, then `injectContextFilter` on `sprk_contextfieldname`,
+as `DueDateCardList` does; test that the executed FetchXML carries the matter condition. Ships in the next
+SpaarkeMaster release; the seed row needs no change.
+
+**Estimated effort**: 2–3 h with tests, plus a SpaarkeMaster release
+**Blockers**: none
+**Related**: ISS-057 (#3548), ISS-039
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
