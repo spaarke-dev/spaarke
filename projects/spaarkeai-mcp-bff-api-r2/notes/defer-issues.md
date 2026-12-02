@@ -416,3 +416,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-02, task 040 adversarial review B (K3).
 - **Failure:** a retry of a sent email can answer 503/403 (transient fault or lost access) instead of replaying the success. No duplicate send.
 - **Fix:** read the caller-scoped retry entry right after the caller check and replay before authorization.
+
+## D-040-4 — IdempotencyFilter leaves a lock whose take committed but whose reply was lost → #3535
+- **Found:** 2026-12-02, task 040 server fix for the send retry paths.
+- **Where:** `Api/Filters/IdempotencyFilter.cs` (lock take via `ITenantCache.TrySetIfAbsentAsync`, #3231).
+- **Failure:** retries of that REST request answer 409 until the lock expires. No duplicate run.
+- **Fix:** best-effort `RemoveIfValueAsync` with the call's own token on a faulted take, as `McpIdempotency` now does; regression test.

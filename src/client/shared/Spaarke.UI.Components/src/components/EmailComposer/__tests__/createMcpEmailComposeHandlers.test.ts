@@ -346,6 +346,15 @@ describe('createMcpEmailComposeHandlers - idempotency and unknown-outcome answer
     expectNoDeveloperOrMisleadingText(described.message);
   });
 
+  it('mcp.email_not_sent (503): nothing was sent, try again, no developer text', async () => {
+    const { described } = await failWith('mcp.email_not_sent', 503);
+    expect(described.title).toBe('Email not sent');
+    expect(described.message).toContain(
+      "The email service couldn't send this email, so nothing was sent. Try sending again."
+    );
+    expectNoDeveloperOrMisleadingText(described.message);
+  });
+
   it('mcp.idempotency_unavailable (503): nothing was sent, try again', async () => {
     const { described } = await failWith('mcp.idempotency_unavailable', 503);
     expect(described.title).toBe('Email not sent');
@@ -360,6 +369,7 @@ describe('createMcpEmailComposeHandlers - idempotency and unknown-outcome answer
     ['mcp.idempotency_in_progress', 409],
     ['mcp.idempotency_key_reused', 409],
     ['mcp.idempotency_unavailable', 503],
+    ['mcp.email_not_sent', 503],
   ])('%s keeps the idempotency key: the next Send carries the same one', async (reasonCode, status) => {
     let calls = 0;
     const caller = fakeCaller(() =>

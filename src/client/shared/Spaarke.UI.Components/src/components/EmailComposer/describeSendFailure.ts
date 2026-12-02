@@ -49,6 +49,7 @@ export const MCP_SEND_OUTCOME_UNKNOWN_CODE = 'mcp.email_outcome_unknown';
 export const MCP_SEND_IN_PROGRESS_CODE = 'mcp.idempotency_in_progress';
 export const MCP_SEND_KEY_REUSED_CODE = 'mcp.idempotency_key_reused';
 export const MCP_SEND_IDEMPOTENCY_UNAVAILABLE_CODE = 'mcp.idempotency_unavailable';
+export const MCP_SEND_NOT_SENT_CODE = 'mcp.email_not_sent';
 
 /** The sentence `sendCommunication` already uses for an expired sign-in (kept identical). */
 const SIGN_IN_EXPIRED = 'Your sign-in has expired. Refresh the page and sign in again, then resend.';
@@ -225,6 +226,12 @@ export function describeSendFailure(err: unknown): ISendFailureDescription {
       'This email was already sent or attempted before you changed it.',
       'Check whether it went out before you send a changed copy.',
       'If it did not, start a new email to send the changed copy.',
+      'Your draft is still here.'
+    );
+  } else if (e.code === MCP_SEND_NOT_SENT_CODE) {
+    // The server proved the email never left (it failed before the send), and kept nothing under the key.
+    message = join(
+      "The email service couldn't send this email, so nothing was sent. Try sending again.",
       'Your draft is still here.'
     );
   } else if (e.code === MCP_SEND_IDEMPOTENCY_UNAVAILABLE_CODE) {

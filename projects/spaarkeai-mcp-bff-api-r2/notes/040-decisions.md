@@ -99,3 +99,17 @@ none on either side. No PackageReference change (one conditional EmbeddedResourc
   Redis at task 049 (the unit fake cannot evaluate the condition).
 - Compose suggestions: first 50 list rows (#3206); related-link documents (#3533). Replay re-authorizes first (#3534).
 - Draft "Related to" chip has no matter name (D-023-3, owner/uac-r2 decision pending).
+
+## Retry and duplicate-send fixes (2026-12-02, adversarial review B)
+- Fail-closed `RunOnceAsync` takes `pendingEntry` and writes it before the send. Same fingerprint + lock held → 409
+  `mcp.idempotency_in_progress`; lock gone → replay of the pending entry (outcome unknown), never a second send. Pending write
+  fails → 503 `mcp.idempotency_unavailable`, nothing sent. A faulted lock take removes its own token (both modes).
+- `SendEmailTool.ClassifyFailure`: `sendOutcome` "Unknown" (any status, incl. 408) or a 5xx with none → kept as outcome-unknown;
+  4xx without "Unknown" → refusal, nothing kept; "NotSent" or a raw exception (only possible before the Graph send,
+  `CommunicationService.cs:2723`/`:3010`) → nothing kept, new reason code **`mcp.email_not_sent`** (503, fixed text). The widget
+  has its own text for it ("nothing was sent. Try sending again"; the key is kept, which is safe because nothing is stored under it).
+- `IdempotencyFilter` (REST) re-reads its response cache after taking the lock.
+- Verified: every step after a successful Graph send on this tool's path catches its own failures (count, record, Message-Id stamp,
+  thread, archive, attachment rows, enrichment, participant indexer, arrived producer); `DeferPostSend` is not set by the tool. So a
+  post-send step cannot surface a 4xx that would free the key for a sent email.
+- Known limit: the REST filter's lost-reply lock (#3535, D-040-4 in defer-issues).
