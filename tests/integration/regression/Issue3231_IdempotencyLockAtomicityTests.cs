@@ -9,7 +9,8 @@
 // Adversarial review of task 040: (a) a fail-closed call wrote its retry entry only after the write, so a process that died (or a remember
 // that faulted) between the write and the remember lost the key and the retry wrote again: now a PENDING entry is stored before the run;
 // (b) a lock whose set committed but whose reply was lost held the key until it expired: now removed by compare-and-delete of the call's
-// own token.
+// own token; (c) IdempotencyFilter took the lock without reading the response cache again, so a request that read "nothing cached" before
+// another ran and released ran the handler a second time: now it re-reads once it holds the lock.
 //
 // WHAT RUNS: the production McpIdempotency, IdempotencyFilter and TenantCache over a real MemoryDistributedCache (the in-memory mode
 // Development and Testing use). The only stand-in is a gate at the IDistributedCache boundary: it answers a lock-key read with what
@@ -513,6 +514,28 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
             .Should().ContainSingle(code => code == StatusCodes.Status409Conflict);
     }
 
+    [Fact]
+    public async Task IdempotencyFilter_ARequestReadsNoResponse_ThenAnotherRunsAndReleases_TheFirstReplaysAfterTakingTheLock_AndTheHandlerRunsOnce()
+    {
+        // The filter took the lock without reading the response cache again: request B read "nothing cached" and was descheduled, A
+        // took the lock, ran, cached and released, then B took the free lock and ran the handler a second time.
+        var gate = new FirstReadGate(NewMemoryCache(), key => key.Contains(":idempotency-request:", StringComparison.Ordinal));
+        var filter = new IdempotencyFilter(NewTenantCache(gate), NullLogger<IdempotencyFilter>.Instance);
+        var handler = GatedWrite.Open();
+        var requestB = PostWithKey("same-key");
+        var requestA = PostWithKey("same-key");
+
+        var b = filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(requestB), Handler(handler)).AsTask();
+        await gate.FirstArrival;
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(requestA), Handler(handler));
+        gate.Open();
+        await b;
+
+        handler.Runs.Should().Be(1, "B read before A ran, but re-reads once it holds the lock and replays A's response");
+        requestA.Response.Headers["X-Idempotency-Status"].ToString().Should().Be("new");
+        requestB.Response.Headers["X-Idempotency-Status"].ToString().Should().Be("cached");
+    }
+
     // ---- helpers -------------------------------------------------------------------------------------------------------------------
 
     private static IDistributedCache NewMemoryCache() =>
@@ -654,6 +677,48 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
         {
             var answer = await inner.GetAsync(key, token);
             if (isLockKey(key))
+            {
+                _firstArrival.TrySetResult();
+                await _open.Task;
+            }
+
+            return answer;
+        }
+
+        public byte[]? Get(string key) => inner.Get(key);
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => inner.Set(key, value, options);
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            inner.SetAsync(key, value, options, token);
+
+        public void Refresh(string key) => inner.Refresh(key);
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => inner.RefreshAsync(key, token);
+
+        public void Remove(string key) => inner.Remove(key);
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => inner.RemoveAsync(key, token);
+    }
+
+    /// <summary>
+    /// A request descheduled between its read and its lock, made exact: the FIRST read of a matching key takes its answer from the store
+    /// at once, then waits for <see cref="Open"/> before returning it; every later read (and every other call) passes straight through.
+    /// </summary>
+    private sealed class FirstReadGate(IDistributedCache inner, Func<string, bool> isGatedKey) : IDistributedCache
+    {
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _firstArrival = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _gatedReads;
+
+        public Task FirstArrival => _firstArrival.Task;
+
+        public void Open() => _open.TrySetResult();
+
+        public async Task<byte[]?> GetAsync(string key, CancellationToken token = default)
+        {
+            var answer = await inner.GetAsync(key, token);
+            if (isGatedKey(key) && Interlocked.Increment(ref _gatedReads) == 1)
             {
                 _firstArrival.TrySetResult();
                 await _open.Task;

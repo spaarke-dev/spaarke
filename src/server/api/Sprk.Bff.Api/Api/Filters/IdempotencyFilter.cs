@@ -102,6 +102,8 @@ public static class IdempotencyFilterExtensions
 /// key that overlap, exactly one runs the handler and the other gets 409 (#3231; it was get-then-set, which let both run).
 /// The lock holds a token new to each request and is released with <see cref="ITenantCache.RemoveIfValueAsync{T}"/>, only by
 /// the request that took it, so a request whose lock expired does not delete a later request's lock (#3231).
+/// Once a replayable request holds the lock it reads the response cache again, so a request that read "nothing cached" before
+/// another with the same key ran and released replays that response instead of running the handler twice (#3231 review).
 /// A cache fault still fails open: the request runs without idempotency, and releases no lock.
 /// </remarks>
 public class IdempotencyFilter : IEndpointFilter
@@ -298,6 +300,19 @@ public class IdempotencyFilter : IEndpointFilter
 
         try
         {
+            // Read the response cache again now the lock is ours (#3231 review): a request that read "no response" and was then
+            // descheduled while another with the same key took the lock, ran, cached and released, replays that response instead of
+            // running the endpoint a second time. Only when this request may be replayed; a cache fault fails open (it runs).
+            if (replayable && lockOutcome == LockOutcome.Taken)
+            {
+                var finishedMeanwhile = await TryReadCachedResponseAsync(tenantId, idempotencyKey, correlationId, httpContext.RequestAborted);
+                if (finishedMeanwhile is not null)
+                {
+                    httpContext.Response.Headers[IdempotencyStatusHeader] = "cached";
+                    return DeserializeCachedResponse(finishedMeanwhile);
+                }
+            }
+
             // Execute the endpoint, once. An exception it throws propagates to the caller unchanged.
             var result = await next(context);
 
@@ -336,6 +351,23 @@ public class IdempotencyFilter : IEndpointFilter
         Taken,
         Held,
         Faulted,
+    }
+
+    /// <summary>The cached response under the key, or <c>null</c> when there is none or the read faulted (fail open, logged).</summary>
+    private async Task<string?> TryReadCachedResponseAsync(string tenantId, string idempotencyKey, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await _cache.GetAsync<string>(tenantId, resource: IdempotencyRequestResource, id: idempotencyKey, version: 1, ct: ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex,
+                "Error re-reading the idempotency cache after taking the lock for key {IdempotencyKey}, CorrelationId={CorrelationId}",
+                idempotencyKey,
+                correlationId);
+            return null;
+        }
     }
 
     /// <summary>
