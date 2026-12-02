@@ -43,7 +43,7 @@ Owner decides: (a) `closedToday` per category on `spaarke_show_decisions` (Servi
 
 | Field | Value |
 |---|---|
-| **Status** | Open — decided 2026-12-02 (owner): the next real tenant setup that follows the runbook is the test. The runbook's Status line says so, and tells whoever runs it to fix the guide and close #3509 |
+| **Status** | Handed off → customer-provisioning-orchestration-r1 (owner, 2026-12-02; label swapped on #3509). Decided 2026-12-02 (owner): the next real tenant setup that follows the runbook is the test. The runbook's Status line says so, and tells whoever runs it to fix the guide and close #3509 |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-01 |
 | **Source** | Task 042 close (`live-e2e-results.md` "Close"); success criterion 11; owner 2026-12-01: "we do need to test it - but I can't do it now" |
