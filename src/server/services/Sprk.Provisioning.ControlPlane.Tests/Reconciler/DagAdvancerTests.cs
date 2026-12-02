@@ -311,6 +311,22 @@ public sealed class DagAdvancerTests
     }
 
     [Fact]
+    public void ComputeReadyHandlers_ARunInFlightAcrossTheH7cDeploy_RunsH7cAndHoldsH12b()
+    {
+        // #2429 review: a run that was past H11 when the deploy added H7c has H9 and H11 completed. H12b's seeds own their new rows by
+        // H7c's teams and fail closed without them, so H12b names H7c directly (the path through H9 is already satisfied).
+        DagAdvancer.HandlerDependencies["H12b"].Should().Contain("H7c");
+
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H5", "H6", "H7b", "H7", "H10", "H11"));
+
+        ready.Should().Contain("H7c", "[H7c] = { H7b }, and H7b is done");
+        ready.Should().Contain("H12a", "H12a needs only H11");
+        ready.Should().NotContain("H12b", "H7c has not completed");
+    }
+
+    [Fact]
     public void ComputeReadyHandlers_AfterH3AndH5_H8ReadyButH9BlockedOnH4b()
     {
         // The EXEC-01 discriminator: after H3 (and H5 — task 165), H8 is ready but H9 is NOT — H8 is
