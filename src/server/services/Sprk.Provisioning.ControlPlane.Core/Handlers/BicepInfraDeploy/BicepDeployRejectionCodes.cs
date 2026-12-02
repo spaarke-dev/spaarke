@@ -117,6 +117,21 @@ public static class BicepDeployRejectionCodes
     public const string ResourceNameTaken = "resource-name-taken";
 
     /// <summary>
+    /// eBilling: an upgrade run of a stamp that has its eBilling Content Understanding account
+    /// (<c>sprk-{customerId}-{env}-cu</c>) does not send <c>ebillingEnabled</c>. Deploying would send
+    /// <c>deployEbilling = false</c>, and H2a's redeploy of the App Service replaces its app settings, so the stamp would
+    /// silently lose eBilling. Nothing deployed. Run parameters are fixed: the operator cancels the run and starts a new
+    /// one with <c>ebillingEnabled</c> <c>true</c> (keep it) or <c>false</c> (turn it off deliberately).
+    /// </summary>
+    public const string EbillingFlagRequiredOnUpgrade = "ebilling-flag-required-on-upgrade";
+
+    /// <summary>
+    /// eBilling: the upgrade-run check for an existing Content Understanding account could not read ARM. Nothing deployed;
+    /// fails closed (deploying without the answer could strip eBilling). Resumable — a transient ARM fault clears.
+    /// </summary>
+    public const string EbillingUpgradeCheckFailed = "ebilling-upgrade-check-failed";
+
+    /// <summary>
     /// HANDLER-06 (Wave 2 pre-dispatch remediation 2026-08-27) — F11 verbatim.
     /// The Cognitive Services scope of the Bicep deploy returned HTTP 409
     /// RequestConflict after the ArmDeploymentRunner exhausted its retry

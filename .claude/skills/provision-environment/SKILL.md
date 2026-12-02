@@ -618,6 +618,7 @@ if ($BatchIntakeFile) {
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
   $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
+  $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
   $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
   $notes          = $intake.notes               # optional
   # T245c — operator intake H11 / H14 / H4 need (schema-required; POST /api/runs re-validates with the handlers' rules)
@@ -1721,6 +1722,18 @@ if ($script:IsUpgradeRun) {
 # else with 400 secure_setup.dry_run_invalid.
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
+}
+# #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent as 'true' or 'false' when the intake sets it; absent = not sent.
+# Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file
+# store and the Content Understanding account, and H4b set up the CU defaults and invoice analyzers and then write the six
+# eBilling BFF settings (no setting is written if that setup fails). Send it on EVERY later upgrade run of an eBilling stamp:
+# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because the
+# redeploy would strip the eBilling settings. An explicit 'false' on such a stamp is a deliberate turn-off: the settings go,
+# the Azure resources stay.
+if ($ebillingEnabled -eq $true) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'true'
+} elseif ($ebillingEnabled -eq $false) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'false'
 }
 # ISS-036 — the BFF build pin: sent only when the intake sets it; absent = H9 deploys latest.json's build. H9 is the
 # guard: it refuses the run (before any swap) when the value is not latest.json's own buildId.

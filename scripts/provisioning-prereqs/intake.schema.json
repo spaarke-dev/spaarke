@@ -129,6 +129,11 @@
       "pattern": "^[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}-[0-9]+$",
       "description": "OPTIONAL (ISS-036, #2987). The BFF CI build H9 deploys, e.g. 2026.10.16-2 — publish-bff-artifact.yml's buildId, `yyyy.MM.dd-{run_number}`. Omit it and H9 deploys whatever latest.json names. Pin it on an UPGRADE run that changes the Dataverse solution but must not change the BFF: it is the only guard — H9 refuses the run (buildId mismatch, before any swap) when the value is not latest.json's own buildId, because latest.json is a single mutable pointer and H9 holds no verified gate data for any other build. Sent to POST /api/runs as nonSecretParameters.buildId (IntakeParameterCatalog). The format is this schema's own check: H9 and POST /api/runs only require non-blank and, at deploy, an exact match to the manifest's buildId; the schema may be stricter than the API, never looser."
     },
+    "ebillingEnabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "OPTIONAL (eBilling; closes #2232 and #1915 / ebilling-r1 DEF-001). true deploys the stamp's eBilling resources: H2a sends customer.bicep deployEbilling = true (a separate eBilling file-store storage account `sprk{customerId}{env}bill` wired through modules/ebilling-file-store.bicep, Defender malware scanning when the stamp environment is prod, and an Azure Content Understanding account `sprk-{customerId}-{env}-cu` in westus with its gpt-5.2 and text-embedding-3-large deployments); H4b sets the Content Understanding model defaults and creates the invoice analyzers (sprk_invoice_v2, sprk_invoice_v2p) before it writes anything, then writes Ebilling__Enabled=true, Ebilling__StoredFileReconcileEnabled=false, Finance__FileStore__BlobEndpoint, Finance__FileStore__TenantId (the Dataverse organization id), ContentUnderstanding__Endpoint and, on a non-prod stamp, Finance__FileStore__MalwareScanningEnabled=false. Omit it (or false) for no eBilling - nothing changes. Model 1 ONLY (allOf below): POST /api/runs refuses true on a Model 2 run (intake-ebilling-model2-unsupported - the analyzer setup needs a data-action role Azure Lighthouse cannot carry). Sent as nonSecretParameters.ebillingEnabled = 'true' | 'false' (exact, lower case; EbillingIntakeRule). Turn it on for an existing stamp with an upgrade run."
+    },
     "secureRecordSetupDryRun": {
       "type": "boolean",
       "default": false,
@@ -260,6 +265,18 @@
       "then": {
         "properties": {
           "profile": { "const": "customer-owned-model2" }
+        }
+      }
+    },
+    {
+      "description": "eBilling — Model 1 only (same rule as POST /api/runs and H2a: intake-ebilling-model2-unsupported).",
+      "if": {
+        "properties": { "tenancyModel": { "const": "Model2" } },
+        "required": ["tenancyModel"]
+      },
+      "then": {
+        "properties": {
+          "ebillingEnabled": { "const": false }
         }
       }
     },
