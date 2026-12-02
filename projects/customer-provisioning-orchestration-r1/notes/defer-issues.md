@@ -1278,6 +1278,45 @@ SpaarkeMaster release; the seed row needs no change.
 
 ---
 
+### ISS-061 — H0 TPM preflight counts an existing stamp's own AI deployments twice, so every eBilling upgrade run fails
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-02 |
+| **Source** | ACME upgrade run `4cd0a5f8-fb92-41ce-aa1e-217f7a903f01` (BFF 2026.12.02-126) failed at H0 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3575 |
+
+**Description**
+
+`ArmCognitiveServicesTpmProbe` computes `projected = observed + requested`. On a run against a stamp that already exists,
+`observed` already contains the stamp's own deployments, and `requested` asks for them again. The code comment accepts
+this, because the fresh-subscription OpenAI grants in westus3 allow twice the request. The eBilling Content
+Understanding deployment does not fit: in westus, `OpenAI.DataZoneStandard.gpt-5.2` has a limit of 100 and the stamp
+requests 100. ACME's first eBilling run (e054b844) passed with observed 0. Every later ACME run now fails H0 with
+"observed 100 + requested 100 = projected 200, quota 100", and so would every other eBilling stamp's second run. Nothing
+on the stamp changes; the run stops at H0. gpt-4o in westus3 fits only exactly (150 + 150 = 300).
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/Preflight/ArmCognitiveServicesTpmProbe.cs:15-28` (the accepted double count) and `:200-245` (`Evaluate`)
+- `PinnedModelCatalog.RequestedTpmByQuotaName` (requested capacity per quota name)
+- Run JSON `gateStates["preflight-quota-openai-tpm"].evidence.contentUnderstanding`
+
+**Suggested fix**
+
+Count the stamp's own existing deployments once: before evaluating, read the capacity of the deployments that already
+exist in the stamp's own Cognitive Services accounts (the stamp's resource group, by quota name), and request only the
+difference. PRQ-S-00 already guarantees one stamp per subscription. Test: a re-run whose deployments exist passes at
+limit = requested; a fresh stamp is unchanged; another account's usage in the subscription still counts.
+
+**Estimated effort**: 3-4 h with tests, plus an L2 Worker deploy
+**Blockers**: none. Workaround: a regional quota increase for gpt-5.2 DataZoneStandard in westus on the stamp subscription
+**Related**: ISS-038 (upgrade mode), task 247 (PinnedModelCatalog), the eBilling provisioning change (#3514)
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
