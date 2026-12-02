@@ -35,6 +35,7 @@ import {
   createHostContext,
   timelineShellStyles,
   type IHostFormPage,
+  readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
 import { resolveThreadId, resolveThreadIsPrivate } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
@@ -74,10 +75,7 @@ export interface ICommunicationTimelineAppProps {
 export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> = ({ context, version }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -92,9 +90,7 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'The communication timeline is',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });

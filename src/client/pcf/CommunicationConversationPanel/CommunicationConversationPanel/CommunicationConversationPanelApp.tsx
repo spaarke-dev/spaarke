@@ -23,6 +23,7 @@ import {
   usePcfAuthBootstrap,
   createHostContext,
   type IHostFormPage,
+  readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
 import { resolveRegardingContext } from './hostContext';
 import { buildPreviewModel } from './previewModel';
@@ -103,10 +104,7 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
   const title = (context.parameters.title?.raw ?? '').trim() || 'MESSAGES';
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
@@ -121,9 +119,7 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'The conversation panel is',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });

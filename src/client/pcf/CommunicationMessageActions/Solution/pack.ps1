@@ -1,4 +1,4 @@
-$version = "1.0.9"
+$version = "1.0.10"
 $solutionName = "CommunicationMessageActionsSolution"
 $outputPath = "bin"
 if (-not (Test-Path $outputPath)) { New-Item -ItemType Directory -Path $outputPath | Out-Null }

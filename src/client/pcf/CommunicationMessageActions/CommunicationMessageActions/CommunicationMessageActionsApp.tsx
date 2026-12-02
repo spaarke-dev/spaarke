@@ -40,6 +40,7 @@ import {
   usePcfAuthBootstrap,
   createHostContext,
   type IHostFormPage,
+  readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
 import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
@@ -111,10 +112,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -137,9 +135,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'Message actions are',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });
