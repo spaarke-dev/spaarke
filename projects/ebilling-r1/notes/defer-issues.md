@@ -392,7 +392,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work 2026-12-02: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. uac-r2 reviews (owner of the exception); merge needs the owner go. |
+| **Status** | Done 2026-12-02: #3543 merged as 41ccd8c97d (uac-r2 passed df3b0b0514; owner "Yes, merge"), #2631 closed. Reaches dev with the next BFF deploy. Fix: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-07 |
 | **Source** | ebilling-r1 task 165d adversarial review (pre-existing; not introduced by 165d) |
@@ -2682,7 +2682,7 @@ Concrete failure: an authenticated caller who sends a truncated upload gets a se
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed on work 2026-12-02: both tables declared `ExternalMarker.HardDeny` in `SecureChildLineage.OutsideLineage` (the existing hard-deny kind of policy, rule set, Procedure assignment; not the communication-content Never set, so `RefusedContentTables` and the duplicate-list guard are unchanged); `ExternalVisibility` hides an outside-lineage HardDeny row as Hidden/HardDeny (was Undecided/UnknownTable; neither is ever visible, and UnknownTable is not transient, so no consumer behaves differently). uac-r2 decides the registry semantics on the PR. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-25 |
 | **Source** | Task 189 (docs) model-vs-code check; option (c) agreed with uac-r2 |
