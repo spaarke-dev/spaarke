@@ -100,7 +100,7 @@ The order of checks on a firm named in the request body does not yet give NFR-01
 
 | Field | Value |
 |---|---|
-| **Status** | In progress. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. Remaining: add both columns to the next SpaarkeMaster version, and put the script on task 112's apply list. |
+| **Status** | Done 2026-12-02: SpaarkeMaster 1.3.4.0 published 2026-12-01 from master 30c3880a96 (publish run 46670343203), #2777 closed. Source done 2026-12-01: PR #3499 (merge 666ba9a61e, owner "Yes auto merge") adds both columns to SpaarkeMaster source, together with three more that also existed only on dev (`sprk_invoice.sprk_correctionnote`, `sprk_invoice.sprk_decisionnote`, `sprk_invoicecorrection.sprk_note`), all copied unchanged from a dev export. They ship in SpaarkeMaster 1.3.4.0, which provisioning-r1 is preparing for ACME, so no customer environment runs the scripts. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. |
 | **Urgency** | now |
 | **Filed** | 2026-11-13 (reported by ontology-r1 from the dev log) |
 | **Source** | Dev log, 2026-11-13 03:27:38Z: `POST /api/finance/matters/{id}/recalculate` → Dataverse 400 `0x80048d19` on the Pending Spend PATCH |
@@ -392,7 +392,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed on work 2026-12-02: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. uac-r2 reviews (owner of the exception); merge needs the owner go. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-07 |
 | **Source** | ebilling-r1 task 165d adversarial review (pre-existing; not introduced by 165d) |
@@ -2918,7 +2918,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Built on work (f2bb94b961 + review round 308f50b9cc; one Opus adversarial pass, its F-class findings fixed). uac-r2 checks the PR head before merge; merge needs the owner go |
+| **Status** | Delivered: merged 2026-11-29 (PR #3348, e14c0dab84), live on dev (Console run 46207638756; `sprk_createinvoicewizard` deployed by uac-r2 2026-11-29). Close #3336 once owner checklist AC passes. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
@@ -2958,7 +2958,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-12-02: master #3530 (merge c43da8bf07; fix 1e37e456c0 + lint 3b682c6c55); #3344 closed. The real cause was `focusReturn.ts` `topPageFocus`: any focused iframe on the top page counted as free, so a framed surface took focus from a sibling frame or from a real element in an ancestor document. The suggested `!doc.hasFocus()` in SprkModal's isKept would have changed nothing in a frame (isKept is read only while the frame holds focus) and, in a top-level page, would skip the return whenever the browser window lacks focus. Opus review: no fix-now finding; K2 a cross-origin ancestor frame now ends the retries ('unreadable') where the old rule took focus (no Dataverse host is cross-origin); K1 the behind-the-dialog exemption applies only in the top document (no path found) |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-28 |
 | **Source** | Found in passing by the ISS-058 review (Opus, 2026-11-28) |
@@ -2978,7 +2978,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered: master #3369 (673a698312, fix 7513b3eb46); live on dev with the 2026-11-30 page deploy. Close once owner checklist AC passes |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner test of checklist AB/AC (Console Quick Start → Create Invoice), 2026-11-29; cause found by running the wizard's queries on dev |
@@ -2998,7 +2998,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered: master #3369 (673a698312; 41458f55ab, 211fa94470, 841f6a64ec); live on dev (BFF 5d7286a9bb, wizard page 2026-11-30). Close once owner checklist AC passes |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner feedback on checklists AB and AC, 2026-11-29 |
@@ -3021,7 +3021,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered: master #3369 (673a698312, fix 05ca46f71d); live on dev with the 2026-11-30 page deploy. Close once owner checklist AE (from a record form) passes |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner test of checklist AB, 2026-11-29 |
@@ -3041,7 +3041,7 @@ After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered (owner option a, close the wizard while it processes): master #3408 (65c8f8c2bd); live on dev 2026-11-30 17:17Z. Close once owner checklist AE passes |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner test of checklist AC, 2026-11-29 |
@@ -3085,7 +3085,7 @@ Options (owner's choice): (a) let the user close the wizard once the submission 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Delivered: master #3394 (8945615fc6) + column fix #3413 (9bf61cb93d); live on dev 2026-11-30. Close once owner checklist AD passes |
 | **Urgency** | now |
 | **Filed** | 2026-11-29 |
 | **Source** | Owner feedback on checklist AA, 2026-11-29 (screenshots of Invoice Review and a Project form) |

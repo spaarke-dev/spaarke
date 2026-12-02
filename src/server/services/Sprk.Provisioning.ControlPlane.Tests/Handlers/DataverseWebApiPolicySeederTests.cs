@@ -130,24 +130,60 @@ public sealed partial class DataverseWebApiPolicySeederTests
     [Fact]
     public async Task IntakePolicies_AreCreatedWithTheReviewIntakeRequestsWorkType()
     {
-        // intake-pipeline task 019 (#3518) gave both intake policies the "Review intake requests" work type
-        // (option 100000006); before it they had none.
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
 
         (await seeder.SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
 
-        var intake = PolicyDefinition.Embedded.Single(d => d.Policies.Any(p => p.WorkType == "Review intake requests"));
-        intake.Policies.Should().HaveCount(2).And.OnlyContain(p => p.WorkType == "Review intake requests");
+        // spaarke-intake-pipeline-r1 task 019 gave both intake policies this work type (config/intake-approval.policies.json).
+        var intake = EmbeddedDefinition("intake-approval.policies.json").Policies;
+        intake.Should().HaveCount(2).And.OnlyContain(p => p.WorkType == "Review intake requests");
         var expected = fake.Options["sprk_policy.sprk_worktype"]["Review intake requests"];
-        foreach (var policy in intake.Policies)
+        foreach (var policy in intake)
         {
-            var policyId = policy.PolicyId.ToString("D");
-            var post = JsonOf(fake.Writes.Single(w => w.Method == "POST" && JsonOf(w).TryGetProperty("sprk_policyid", out var id) && id.GetString() == policyId));
-            post.GetProperty("sprk_worktype").GetInt32().Should().Be(expected);
-            fake.Policies[policy.PolicyId]["sprk_worktype"]!.GetValue<int>().Should().Be(expected);
+            var post = PolicyPost(fake, policy.PolicyId);
+            post.GetProperty("sprk_worktype").GetInt32().Should().Be(expected, policy.Code);
         }
     }
+
+    [Fact]
+    public async Task APolicyWithNoWorkType_IsCreatedWithANullWorkType()
+    {
+        // The intake kind still allows a policy with no work type (it shows under Other); no embedded policy has one now,
+        // so the intake definition is copied without its work types.
+        var json = JsonNode.Parse(EmbeddedJson("intake-approval.policies.json"))!.AsObject();
+        foreach (var policy in json["policies"]!.AsArray())
+        {
+            policy!["workType"] = null;
+        }
+
+        var definition = PolicyDefinition.FromJson("intake-approval.policies.json", json.ToJsonString());
+        definition.Policies.Should().NotBeEmpty().And.OnlyContain(p => p.WorkType == null);
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _, definitions: () => [definition]);
+
+        (await seeder.SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
+
+        foreach (var policy in definition.Policies)
+        {
+            PolicyPost(fake, policy.PolicyId).GetProperty("sprk_worktype").ValueKind.Should().Be(JsonValueKind.Null, policy.Code);
+            fake.Policies[policy.PolicyId]["sprk_worktype"].Should().BeNull(policy.Code);
+        }
+    }
+
+    private static PolicyDefinition EmbeddedDefinition(string fileName)
+        => PolicyDefinition.Embedded[PolicyDefinition.EmbeddedFiles.ToList().FindIndex(f => f.FileName == fileName)];
+
+    private static string EmbeddedJson(string fileName)
+    {
+        var resource = PolicyDefinition.EmbeddedFiles.Single(f => f.FileName == fileName).ResourceName;
+        using var stream = typeof(PolicyDefinition).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static JsonElement PolicyPost(FakeDataverse fake, Guid policyId)
+        => JsonOf(fake.Writes.Single(w => w.Method == "POST" && JsonOf(w).TryGetProperty("sprk_policyid", out var id) && id.GetString() == policyId.ToString("D")));
 
     // ======================= re-run: in sync, drift, ownership =======================
 
