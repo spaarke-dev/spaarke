@@ -335,6 +335,94 @@ describe('scheduleFocusReturn in an iframe (task 238 c)', () => {
     }
   });
 
+  it('must not fire (ISS-059): the top page shows ANOTHER iframe (a sibling page or a side pane holds the focus)', () => {
+    const sibling = makeFrame(); // e.g. a side pane's frame next to ours in the top document
+    const restoreTop = setTopActiveElement(sibling.iframe);
+    try {
+      const to = addButton(frame.doc);
+      frame.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: frame.doc, target: () => to });
+      advance(10_000);
+
+      expect(frame.winFocus).not.toHaveBeenCalled();
+      expect(frame.doc.activeElement).not.toBe(to);
+    } finally {
+      restoreTop();
+      sibling.iframe.remove();
+    }
+  });
+
+  describe('nested frame (the Console page in the platform shell, our page inside its modal)', () => {
+    let middle: Frame;
+    let inner: Frame;
+    let restoreTop: () => void;
+    let middleActive: Element | null;
+    beforeEach(() => {
+      frame.iframe.remove();
+      middle = makeFrame();
+      inner = makeFrame(middle.doc);
+      middleActive = null;
+      Object.defineProperty(middle.doc, 'activeElement', { get: () => middleActive, configurable: true });
+      restoreTop = setTopActiveElement(middle.iframe); // the top page shows the Console's frame
+      frame = inner; // afterEach removes it
+    });
+    afterEach(() => {
+      restoreTop();
+      middle.iframe.remove();
+    });
+
+    it('must not fire (ISS-059): the middle document has a real element focused (the Console modal header)', () => {
+      const consoleButton = middle.doc.createElement('button');
+      middle.doc.body.appendChild(consoleButton);
+      middleActive = consoleButton;
+      const to = addButton(inner.doc);
+      inner.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: inner.doc, target: () => to });
+      advance(10_000);
+
+      expect(inner.winFocus).not.toHaveBeenCalled();
+      expect(inner.doc.activeElement).not.toBe(to);
+    });
+
+    it('must not fire (ISS-059): the middle document shows another iframe than ours', () => {
+      const other = makeFrame(middle.doc);
+      middleActive = other.iframe;
+      const to = addButton(inner.doc);
+      inner.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: inner.doc, target: () => to });
+      advance(10_000);
+
+      expect(inner.winFocus).not.toHaveBeenCalled();
+    });
+
+    it('must fire: the middle document shows our iframe', () => {
+      middleActive = inner.iframe;
+      const to = addButton(inner.doc);
+      inner.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: inner.doc, target: () => to });
+      advance(200);
+
+      expect(inner.winFocus).toHaveBeenCalled();
+      expect(inner.doc.activeElement).toBe(to);
+    });
+
+    it('must fire: the middle document has nobody focused (its body)', () => {
+      middleActive = middle.doc.body;
+      const to = addButton(inner.doc);
+      inner.paneTakesFocus();
+
+      scheduleFocusReturn({ doc: inner.doc, target: () => to });
+      advance(200);
+
+      expect(inner.winFocus).toHaveBeenCalled();
+      expect(inner.doc.activeElement).toBe(to);
+    });
+  });
+
   it('does not take the focus back when the top page focused a real element after the frame landed', () => {
     const parentButton = document.createElement('button');
     document.body.appendChild(parentButton);
