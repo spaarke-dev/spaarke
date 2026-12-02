@@ -43,6 +43,7 @@
 - **specialist-legal-agents-r1** (standing request, 2026-11-28): send it each finding on Copilot Chat agents, Cowork skills/plugins, Word, the Spaarke MCP connector or NDA review as we record it (one line + where written). It sends us its results in our area (G6 coexistence, task 024). Its D-A13 (Microsoft-first markup) pairs with our Word edition decision.
 - **intake-pipeline-r1**: messages us before changing the closed refusal code set; we message it before changing the engine CLI contract.
   - 2026-12-01 FYI: its task 015b adds an opt-in `--comment-refused` flag (needs `--skip-unplaceable`) and a `notes` plan key to `ooxml_redline.py`, plus the matching `check_outputs.py` flag. Defaults are unchanged, and it isn't on master yet (their branch, merge `17cfb77e58`). No conflict with us: we have no local edits to either file. Our `ooxml_redline.py` is one master fix behind (`06b3e9f767`), so take both at the next engine sync (the PR #3263 step).
+  - 2026-12-01: PR #3518 (`c844397b16`) changes the `check_outputs.py` by-hand comment check to also accept an anchor matching the paragraph's text before this run's own insertions, so it no longer fails when one of our edits rewrote that text. No conflict with us. Take it at the same sync.
 - **mcp-r1 / mcp-r2** (`spaarkeai-mcp-bff-api-*`), **specialist-legal-agents-r1**, **accelerator-claude-r2**, **ontology-r1**, **provisioning-r1**: read-only from here.
 - `src/accelerators` changes go to master by their own PR, then sync into this branch.
 
