@@ -25,9 +25,23 @@ mcp-r2 (anonymous probes, after LIVE):
 | POST /mcp/legal-operations, no token | 401, `WWW-Authenticate: Bearer` | 401 |
 | GET /api/ai/playbooks/runs/{id}, no token | 401 | 401 |
 
+## Matter summary script (owner "Yes, run it", 2026-12-01)
+
+`Set-MatterSummaryCapability.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json`, after a `-WhatIf` run:
+- [a] SUM-MATTER@v1 (d5d9887e-e7ec-f111-84ea-002248359bb2): no change.
+- [b] SUM-MATTER-NARRATE@v1 (4f9cdb7a-e7ec-f111-84ea-7ced8dda31f8): PATCHED `sprk_systemprompt`.
+- [c] Binding 05618e5d-ab79-f111-ab0e-7ced8ddc4cc6 (chat-summarize / matter-summary): PATCHED from SUM-CHAT@v1 (eeb05bfd-…) to SUM-MATTER@v1, name "Summarize the current matter", new tool description.
+- A second `-WhatIf` run reports no change on all three.
+
+`Export-AiContent.ps1` (read-only) then ran. Committed: only the two SUM-MATTER action rows and the Binding change. Left out: a new dev action `agreement-edit-plan` (22172ab1-82ea-f111-84ea-00224820fd20), which belongs to another project's seed (`infra/dataverse/actions/agreement-edit-plan.action.json` on master). Its owner's next export brings it in. Provisioning AI seeder tests: 32/32.
+
 ## Still open (need a signed-in test user, or an owner go)
 
 - **019:** runbook E1 (uninstall and delete both "Spaarke AI" Registry rows) is not confirmed (decisions.md #5). Authenticated POST /api/agent/message → 404. Console smoke: worklist, Daily Briefing, a playbook run, an event list.
 - **029:** one call per Phase 1 tool returns isError false; Decisions widget renders in Copilot Chat; `notes/routing-eval-A.md`.
 - **039:** each Phase 2 tool once; `spaarke_run_playbook` start then status to completion; `spaarke_get_matter_summary` twice (start, then cached ≤ 3 s), after the matter-summary script re-run below; briefing and search widgets render in Copilot Chat; FR-13 restart check only with the owner's restart go; `notes/routing-eval-B.md`.
-- **After r2 is live (owner go each):** re-run `scripts/dataverse/Set-MatterSummaryCapability.ps1 -NarrateSystemPromptFile infra/dataverse/actions/sum-matter-narrate-v1.prompt.json`, then `Export-AiContent.ps1` and commit; deploy MatterHeader 1.0.23 and RecordHeader 1.1.14; 012 live check.
+- **After r2 is live (owner go each):** ~~matter summary script re-run~~ and ~~AI content export~~ (done, above); deploy MatterHeader 1.0.23 and RecordHeader 1.1.14; 012 live check.
+
+## Follow-on deploy
+
+uac-r2 then deployed **a49c4c75aa** (owner go) = 849ad73a4c + master 0478529063 (#3513); probe unchanged. Rollback: 849ad73a4c, which passed its gate at 23:35Z.
