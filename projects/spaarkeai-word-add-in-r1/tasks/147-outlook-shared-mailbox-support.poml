@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="147" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>The Outlook add-in runs in shared mailboxes and shared folders</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-01)</phase>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Package manifest change plus a version bump and a new packaging test; no pane or server code. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Main session; small change.</model-tier-reason>
+    <effort>high</effort>
+    <deps>none</deps>
+    <tags>office-addins, manifest, testing</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-12-01: "how do i turn on add-in for other mailboxes? like mailbox-central@…" → told: the add-in is assigned to the people who open a shared mailbox (Microsoft: never deploy an add-in to a shared mailbox), but our package does not declare shared-mailbox support, so the Spaarke buttons do not appear on a shared mailbox's emails → "Yes, add it".</prompt>
+
+  <goal>A user who has the Spaarke add-in and opens a shared mailbox (or a delegate's shared folder) sees the Spaarke group on its emails and can save them, exactly as in their own mailbox.</goal>
+
+  <constraints>
+    <constraint source="Microsoft Learn, 'Enable shared folders and shared mailbox scenarios in an Outlook add-in' (2026-03-23)">Unified manifest: `authorization.permissions.resourceSpecific` gains `{ "name": "Mailbox.SharedFolder", "type": "Delegated" }` — one entry covers shared folders and shared mailboxes. Declared in `outlook/manifest.json` (the per-host source); `mergeUnifiedManifest` unions it into the package. Keep the `Mailbox` 1.8 requirement: the add-in calls no 1.13 API, and raising it would drop the add-in from older Outlook clients.</constraint>
+    <constraint source="webpack.config.js">Bump `UNIFIED_PACKAGE.VERSION` (1.1.4 → 1.1.5) with a history line; the admin center refuses a same-version update. The owner uploads the package (owner-held action).</constraint>
+    <constraint source="task 116a">The pane already sends the email body and attachments read with Office.js, so a save does not depend on the server reading the mailbox. The server's light `sentDateTime` read uses `/me/messages/{id}`, which cannot see a shared mailbox item: it already keeps the pane's date and logs a warning, never fails the save. Not changed here (known limit).</constraint>
+    <constraint source="project">No pane, server, route or package change. New tests in a new file. Do not edit TASK-INDEX.md, current-task.md, any CLAUDE.md, `.claude/` from an agent.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/office-addins/outlook/manifest.json</file>
+      <file>src/client/office-addins/packaging/mergeUnifiedManifest.js</file>
+      <file>src/client/office-addins/packaging/__tests__/mergeUnifiedManifest.test.ts</file>
+      <file>src/client/office-addins/webpack.config.js</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before test (new file): the merged package grants `Mailbox.SharedFolder` (Delegated) and still grants `MailboxItem.ReadWrite.User`, and the Outlook runtime still requires Mailbox 1.8.</step>
+    <step>Add the permission to `outlook/manifest.json`; bump the package version.</step>
+    <step>Gates: packaging jest suites, eslint on touched files, production webpack build; inspect `dist/spaarke/manifest.json` for the permission and the version.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>The built package `dist/spaarke/manifest.json` lists `Mailbox.SharedFolder` (Delegated) alongside the existing permissions, and its version is 1.1.5.</criterion>
+    <criterion>Negative: no other permission, requirement, runtime or ribbon changes; the Word half is unchanged.</criterion>
+    <criterion>Owner check after upload: in a shared mailbox the Spaarke group appears on a received email, and Save to Spaarke saves it with its attachments.</criterion>
+  </acceptance-criteria>
+</task>
