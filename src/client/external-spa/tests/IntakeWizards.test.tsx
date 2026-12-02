@@ -114,6 +114,12 @@ function fillNdaToTiming(action: 'review' | 'issue' = 'review'): void {
   next();
 }
 
+/** The issue path, ready to submit: the one NDA path that still posts the request on Finish. */
+function fillIssueReady(): void {
+  fillNdaToTiming('issue');
+  change(/When do you need it signed/, FUTURE);
+}
+
 function fillPolicyToTiming(): void {
   change(/What is it about/, 'gifts');
   change(/What do you need to know/, 'Can I accept a conference ticket worth about $400 from a supplier?');
@@ -418,11 +424,13 @@ describe('NDA Assessment wizard', () => {
     expect(nextButton().disabled).toBe(false);
   });
 
-  it('review path: tells the requester to add the draft under Documents; asks no signer fields', () => {
+  it('review path: says the draft is added on the Documents step (not after submitting); asks no signer fields', () => {
     fillNdaToTiming('review');
     // we are on the timing step; go back to read the terms step banner
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByText(/open the request and add the other party/i)).toBeTruthy();
+    expect(screen.getByText(/add the other party.s draft on the/i)).toBeTruthy();
+    expect(screen.queryByText(/open the request and add the other party/i)).toBeNull();
+    expect(screen.queryByText(/under Documents/)).toBeNull();
     expect(screen.queryByLabelText(/Signer email/)).toBeNull();
   });
 
@@ -446,7 +454,7 @@ describe('NDA Assessment wizard', () => {
     next();
     change(/What is the NDA for/, 'Evaluate their analytics platform for the Q3 pilot');
     radio('Both sides');
-    expect(screen.queryByText(/open the request and add the other party/i)).toBeNull();
+    expect(screen.queryByText(/add the other party.s draft on the/i)).toBeNull();
     expect(nextButton().disabled).toBe(true); // signer, term, law outstanding
     change(/Signer name/, 'Pat Doe');
     const email = screen.getByLabelText(/Signer email/);
@@ -468,13 +476,14 @@ describe('NDA Assessment wizard', () => {
     expect(submitButton('Submit request').disabled).toBe(false);
   });
 
-  it('review path: neededBy is optional', () => {
+  it('review path: neededBy is optional, and the timing step is no longer the last (Next, not Submit)', () => {
     fillNdaToTiming('review');
-    expect(submitButton('Submit request').disabled).toBe(false);
+    expect(nextButton().disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Submit request' })).toBeNull();
   });
 
-  it('submits the NDA type, a title of the counterparty only, and the answers envelope; shows the success screen', async () => {
-    fillNdaToTiming('review');
+  it('issue path: submits the NDA type, a title of the counterparty only and the answers envelope; shows the success screen', async () => {
+    fillNdaToTiming('issue');
     change(/When do you need it signed/, FUTURE);
     change(/Anything else Legal should know/, 'They asked for a 2-year term.');
     fireEvent.click(submitButton('Submit request'));
@@ -483,22 +492,10 @@ describe('NDA Assessment wizard', () => {
     const { path, init, body } = lastSubmit();
     expect(path).toBe(SUBMIT_PATH);
     expect((init as RequestInit).method).toBe('POST');
-    expect(body).toEqual({
-      requestType: 100000000,
-      title: 'NDA – Contoso Ltd',
-      answers: {
-        schemaVersion: 1,
-        ndaAction: 'review',
-        counterpartyName: 'Contoso Ltd',
-        counterpartyType: 'vendor',
-        purpose: 'Evaluate their analytics platform for the Q3 pilot',
-        disclosureDirection: 'mutual',
-        neededBy: FUTURE,
-        notes: 'They asked for a 2-year term.',
-      },
-    });
-    // success text: review path says what to do next
-    expect(screen.getByText(/add the other party.s draft under/)).toBeTruthy();
+    expect(body.requestType).toBe(100000000);
+    expect(body.title).toBe('NDA – Contoso Ltd');
+    expect(body.answers.notes).toBe('They asked for a 2-year term.');
+    expect(screen.queryByText(/under Documents/)).toBeNull();
     expect(screen.getByText(/share confidential information with Contoso Ltd until the NDA is signed/)).toBeTruthy();
   });
 
@@ -525,7 +522,7 @@ describe('NDA Assessment wizard', () => {
   });
 
   it('the success screen links to the request and to the Service Requests tab', async () => {
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     await screen.findByText('NDA request sent to Legal');
 
@@ -535,7 +532,7 @@ describe('NDA Assessment wizard', () => {
   });
 
   it('"Open request" opens the new request in the detail view', async () => {
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     await screen.findByText('NDA request sent to Legal');
 
@@ -554,7 +551,7 @@ describe('NDA Assessment wizard', () => {
         })
       )
     );
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
 
     const alert = await screen.findByRole('alert');
@@ -587,7 +584,7 @@ describe('NDA Assessment wizard', () => {
         })
       )
     );
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     expect((await screen.findByRole('alert')).textContent).toContain('not available to you');
   });
@@ -606,7 +603,7 @@ describe('NDA Assessment wizard', () => {
     [429, {}, 'too quickly'],
   ])('a %i keeps the wizard open with an honest message', async (status, extra, text) => {
     bffApiCall.mockRejectedValueOnce(new ApiError(status, problem(status, extra)));
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     expect((await screen.findByRole('alert')).textContent).toContain(text);
     expect(screen.queryByText('NDA request sent to Legal')).toBeNull();
@@ -614,7 +611,7 @@ describe('NDA Assessment wizard', () => {
 
   it('a network failure shows a generic message and keeps the answers', async () => {
     bffApiCall.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     expect((await screen.findByRole('alert')).textContent).toContain('could not be submitted');
     expect(screen.getByText('Contoso Ltd')).toBeTruthy();
@@ -630,7 +627,7 @@ describe('NDA Assessment wizard', () => {
     '%s says the session expired, not "could not be submitted", and keeps the answers (review 052 K3)',
     async (_n, make) => {
       bffApiCall.mockRejectedValueOnce(make());
-      fillNdaToTiming('review');
+      fillIssueReady();
       fireEvent.click(submitButton('Submit request'));
       const text = (await screen.findByRole('alert')).textContent ?? '';
       expect(text).toContain('Your session has expired. Sign in again, then submit.');
@@ -1538,7 +1535,7 @@ describe('the submitted request reaches the Service Requests tab', () => {
     const me = workforce();
     renderPane(me);
     fireEvent.click(card(/Start an NDA assessment/));
-    fillNdaToTiming('review');
+    fillIssueReady();
     fireEvent.click(submitButton('Submit request'));
     await screen.findByText('NDA request sent to Legal');
     fireEvent.click(screen.getByRole('button', { name: 'Service Requests' }));

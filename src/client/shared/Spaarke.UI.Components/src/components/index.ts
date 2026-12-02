@@ -370,3 +370,8 @@ export * from './OntologyAdmin';
 // RecordDecisions - one record's open Decide items decided in the embedded DecisionWizard, hosted by the Record Decisions dialog
 // code page (spaarke-intake-pipeline-r1 task 018, FR-11). Main barrel only: not pcf-safe.
 export * from './RecordDecisions';
+
+// DocumentSubjectPicker - "choose what Legal reviews": a table of uploaded files with their recognised type, 1-3 ticks, an
+// inline warning and optional reason for a file not recognised as the request type. Generic over the request type; hosts pass
+// rows and callbacks. spaarke-intake-pipeline-r1 task 021c-6. Main barrel only: not pcf-safe.
+export * from './DocumentSubjectPicker';
