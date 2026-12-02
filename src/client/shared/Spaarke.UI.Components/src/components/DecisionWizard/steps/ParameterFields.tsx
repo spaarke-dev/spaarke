@@ -45,7 +45,8 @@ import type { StepScope } from '../decisionDraft';
 import { lockedNoteText } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
 import type { DecisionAction, DecisionParameter } from '../decisionWizardTypes';
-import { EMAIL_COPY_CODES, EMAIL_MESSAGE_CODES, EmailMessageFields, declaresCopies } from './EmailMessageFields';
+import { isEmailComposerAction, splitEmailParameters } from '../emailActionParameters';
+import { EmailMessageFields } from './EmailMessageFields';
 
 const useStyles = makeStyles({
   form: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalM },
@@ -336,14 +337,11 @@ export const ParameterFields: React.FC<{ action: DecisionAction; scope: StepScop
   const { locked } = useDecisionItem();
   if (action.parameters.length === 0) return null;
   // Task 160 (D-179): the plan's `composer: "email"` puts to / subject / body in the shared EmailComposer (compose-only). A locked
-  // review keeps the read-only fields below, which show exactly what will be sent.
-  const composed =
-    action.composer === 'email' &&
-    !locked &&
-    EMAIL_MESSAGE_CODES.every(code => action.parameters.some(p => p.code === code));
+  // review keeps the read-only fields, which show exactly what will be sent.
   // Task 190 (D-222): the composer's Cc and Bcc are the editor of an action's `cc` / `bcc`, so they are not separate fields too.
-  const composerCodes = declaresCopies(action) ? [...EMAIL_MESSAGE_CODES, ...EMAIL_COPY_CODES] : EMAIL_MESSAGE_CODES;
-  const fields = composed ? action.parameters.filter(p => !composerCodes.includes(p.code)) : action.parameters;
+  const composed = isEmailComposerAction(action) && !locked;
+  // Owner 2026-12-02: the action's own fields come first, locked or not; then the composer, or (locked) the composer's fields in plan order.
+  const { own, composer } = splitEmailParameters(action);
   const renderField = (p: DecisionParameter): React.ReactNode =>
     p.kind === 'Person' || p.kind === 'Lookup' ? (
       <LookupParameter key={p.code} parameter={p} scope={scope} action={action} />
@@ -352,12 +350,12 @@ export const ParameterFields: React.FC<{ action: DecisionAction; scope: StepScop
     ) : (
       <ScalarParameter key={p.code} parameter={p} scope={scope} action={action} />
     );
-  // Owner 2026-12-02: a composed (email) action's own fields (who the message is addressed to, e.g. send-budget-inquiry's
-  // Addressee firm) come BEFORE the composer's To, not after the message: they frame the email rather than follow it.
+  // Owner 2026-12-02: an email action's own fields (who the message is addressed to, e.g. send-budget-inquiry's Addressee firm)
+  // come BEFORE To, not after the message: they frame the email rather than follow it. The same order holds when locked.
   return (
     <div className={styles.form} data-testid="parameter-fields">
-      {fields.map(renderField)}
-      {composed ? <EmailMessageFields scope={scope} action={action} /> : null}
+      {own.map(renderField)}
+      {composed ? <EmailMessageFields scope={scope} action={action} /> : composer.map(renderField)}
     </div>
   );
 };
