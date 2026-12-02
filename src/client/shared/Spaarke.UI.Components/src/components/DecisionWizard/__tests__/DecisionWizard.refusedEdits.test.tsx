@@ -1,7 +1,8 @@
 /**
  * The edits left to make by hand, on the intake approval item (spaarke-intake-pipeline-r1 task 015b, FR-09f). The shared decision wizard
  * shows the plan's server-described `refusedEdits` on its first step, before any action: a "Changes to make by hand (N)" heading with the
- * exact count, then one line per listed edit (topic id and a short reason label from the closed map, with the edit index), and a note when
+ * exact count, then one line per listed edit (topic id and a short reason label from the closed map; never the plan index, which is not the
+ * clause table's row number), and a note when
  * the run listed fewer than it counted. Absent data: nothing shows. Codes and ids only: nothing but the labels the map holds is rendered
  * for a code, and a code outside the map shows the generic label, never the raw code.
  */
@@ -58,7 +59,7 @@ function setup(refusedEdits: DecisionRefusedEdits | null | undefined) {
 }
 
 describe('the approval item shows the edits left to make by hand', () => {
-  it('shows the exact count and each edit as topic, short reason label and index, before any action', async () => {
+  it('shows the exact count and each edit as topic and short reason label (never its plan index), before any action', async () => {
     setup({
       count: 2,
       shown: 2,
@@ -75,9 +76,11 @@ describe('the approval item shows the edits left to make by hand', () => {
     const rows = within(section).getAllByTestId('by-hand-edit');
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent(`nda.oral-disclosure - ${REFUSED_EDIT_LABELS.not_found}`);
-    expect(rows[0]).toHaveTextContent('Edit 19');
     expect(rows[1]).toHaveTextContent(`Topic not named - ${REFUSED_EDIT_LABELS.edit_invalid}`);
-    expect(rows[1]).toHaveTextContent('Edit 4');
+    // The plan's 0-based index is not the clause table's row number (1..N), so it is never shown as one.
+    expect(rows[0].textContent).not.toMatch(/Edit\s*\d/);
+    expect(rows[1].textContent).not.toMatch(/Edit\s*\d/);
+    expect(section.textContent).not.toContain('19');
     expect(within(section).queryByTestId('by-hand-capped')).toBeNull();
   });
 

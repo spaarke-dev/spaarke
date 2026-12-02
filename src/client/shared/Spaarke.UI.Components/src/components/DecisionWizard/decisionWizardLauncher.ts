@@ -30,6 +30,8 @@ export interface DecisionWizardLaunchRequest extends OpenItemEvent {
   openRecord?: DecisionOpenRecord;
   /** Called after an item was recorded, so the widget can refresh. */
   onRecorded?: (event: { signalId: string; alsoResolved: readonly string[] }) => void;
+  /** Called after a claim made in the wizard was answered (task 025), so the widget can refresh. */
+  onClaimChanged?: (event: { signalId: string }) => void;
 }
 
 export interface DecisionWizardLaunchResult {

@@ -126,7 +126,7 @@ describe('the claim states drawn from the data', () => {
   });
 
   it('unclaimed shows a Claim button on that row only', async () => {
-    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed' } }) }, jest.fn());
+    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed', canClaim: true } }) }, jest.fn());
     const lane = await openDecideLane();
 
     const buttons = within(lane).getAllByTestId('claim-button');
@@ -136,16 +136,42 @@ describe('the claim states drawn from the data', () => {
   });
 
   it('a service with no claim method offers no button for an unclaimed row', async () => {
-    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed' } }) });
+    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed', canClaim: true } }) });
     const lane = await openDecideLane();
 
     expect(within(lane).queryByTestId('claim-button')).toBeNull();
+  });
+
+  it.each([
+    ['absent', { state: 'unclaimed' }],
+    ['false', { state: 'unclaimed', canClaim: false }],
+    ['not a boolean', { state: 'unclaimed', canClaim: 'yes' }],
+  ])('an unclaimed row whose canClaim is %s says "Not claimed" and offers no Claim button', async (_label, claim) => {
+    renderWidget({ lanes: lanes({ a1: claim as Raw }) }, jest.fn());
+    const lane = await openDecideLane();
+
+    expect(within(claimLineOf(lane, 'Request one')!).getByTestId('claim-state')).toHaveTextContent(/^Not claimed$/);
+    expect(within(lane).queryByTestId('claim-button')).toBeNull();
+  });
+
+  it('the parser keeps canClaim only when it is exactly true', () => {
+    const data = parseWorklistResponse(
+      lanes({ a1: { state: 'unclaimed', canClaim: true }, a2: { state: 'unclaimed', canClaim: 'yes' } }),
+      'lanes'
+    );
+    const items = data.Decide.flatMap(g => g.items);
+    expect(items.find(i => i.signalId === A1)?.claim).toEqual({
+      state: 'unclaimed',
+      claimedByName: null,
+      canClaim: true,
+    });
+    expect(items.find(i => i.signalId === A2)?.claim?.canClaim).toBeUndefined();
   });
 });
 
 describe('claiming from the row', () => {
   it('one call per click even on a double click; on ok the lists are read again and the row shows the server state', async () => {
-    const bodies = { lanes: lanes({ a1: { state: 'unclaimed' } }) };
+    const bodies = { lanes: lanes({ a1: { state: 'unclaimed', canClaim: true } }) };
     let finish: (v: { ok: true }) => void = () => undefined;
     const claim = jest.fn(() => {
       bodies.lanes = lanes({ a1: { state: 'mine' } });
@@ -172,24 +198,35 @@ describe('claiming from the row', () => {
     expect(claim).toHaveBeenCalledTimes(1);
   });
 
-  it('a refusal shows the fixed sentence under the row (role=status), keeps the button and reads nothing again', async () => {
-    const claim = jest.fn().mockResolvedValue({ ok: false, message: 'Someone else has claimed this item.' });
-    const service = renderWidget({ lanes: lanes({ a1: { state: 'unclaimed' } }) }, claim);
+  it('a refusal shows the fixed sentence under the row (role=status) and reads the lists again, so the row takes the server state', async () => {
+    const bodies = { lanes: lanes({ a1: { state: 'unclaimed', canClaim: true } }) };
+    const claim = jest.fn(() => {
+      // Someone else claimed it first: the server's next read says so.
+      bodies.lanes = lanes({ a1: { state: 'other', claimedByName: 'Pat Doe' } });
+      return Promise.resolve({ ok: false as const, message: 'Someone else has claimed this item.' });
+    });
+    const service = renderWidget(bodies, claim);
     const lane = await openDecideLane();
     const reads = service.read.mock.calls.length;
 
     await act(async () => fireEvent.click(within(lane).getByTestId('claim-button')));
 
+    await waitFor(() => expect(service.read.mock.calls.length).toBeGreaterThan(reads));
     const failure = await within(lane).findByTestId('claim-failure');
     expect(failure).toHaveTextContent('Someone else has claimed this item.');
     expect(failure).toHaveAttribute('role', 'status');
-    expect(within(lane).getByTestId('claim-button')).toBeEnabled();
-    expect(service.read.mock.calls.length).toBe(reads);
+    await waitFor(() =>
+      expect(within(claimLineOf(lane, 'Request one')!).getByTestId('claim-state')).toHaveTextContent(
+        'Claimed by Pat Doe'
+      )
+    );
+    expect(within(lane).queryByTestId('claim-button')).toBeNull();
+    expect(claim).toHaveBeenCalledTimes(1);
   });
 
   it('a service that throws is shown as a plain retryable sentence, never its text', async () => {
     const claim = jest.fn().mockRejectedValue(new Error('boom: record 123'));
-    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed' } }) }, claim);
+    renderWidget({ lanes: lanes({ a1: { state: 'unclaimed', canClaim: true } }) }, claim);
     const lane = await openDecideLane();
 
     await act(async () => fireEvent.click(within(lane).getByTestId('claim-button')));

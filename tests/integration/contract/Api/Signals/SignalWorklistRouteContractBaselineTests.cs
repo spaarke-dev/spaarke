@@ -189,7 +189,7 @@ public sealed partial class SignalReadRouteTests
         world.Signal(Decide, core: (MatterType, matter), shortName: "Budget gap", title: "Fee change without a budget revision", firstDetected: "2026-11-04T09:00:00Z");
         world.Claims.Claims = new()
         {
-            [unclaimed] = new WorklistClaim(WorkItemClaimStates.Unclaimed),
+            [unclaimed] = new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: true),
             [mine] = new WorklistClaim(WorkItemClaimStates.Mine),
             [other] = new WorklistClaim(WorkItemClaimStates.Other, "Team Member B"),
         };
@@ -211,8 +211,11 @@ public sealed partial class SignalReadRouteTests
 
         var claims = ClaimsByTitle(observed.Body);
         claims["Unclaimed request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Unclaimed);
+        claims["Unclaimed request"]!.Value.GetProperty("canClaim").GetBoolean().Should().BeTrue("the caller could claim it, so the row may offer Claim");
         claims["My request"]!.Value.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Mine);
         claims["My request"]!.Value.TryGetProperty("claimedByName", out _).Should().BeFalse();
+        claims["My request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse("only an unclaimed item the caller could claim carries it");
+        claims["Their request"]!.Value.TryGetProperty("canClaim", out _).Should().BeFalse();
         claims["Their request"]!.Value.GetProperty("claimedByName").GetString().Should().Be("Team Member B");
         claims["Fee change without a budget revision"].Should().BeNull("a matter item needs no claim, so it carries no member");
         world.Claims.Asked.Should().ContainSingle("ONE describe for all of the handler's items").Which.Should().BeEquivalentTo(new[] { unclaimed, mine, other });

@@ -347,17 +347,27 @@ public sealed partial class DecisionCommitServiceTests
         }
 
         [Theory]
-        [InlineData(WorkItemClaimStates.Mine, true)]
-        [InlineData(WorkItemClaimStates.Unclaimed, false)]
-        public async Task Plan_200_IntakeApproval_TheClaimPrerequisite_IsSatisfiedOnlyWhenTheCallerHoldsTheClaim_AndNamesNobody(string state, bool satisfied)
+        [InlineData(WorkItemClaimStates.Mine, true, false)]
+        [InlineData(WorkItemClaimStates.Mine, true, true)]
+        [InlineData(WorkItemClaimStates.Unclaimed, false, false)]
+        [InlineData(WorkItemClaimStates.Unclaimed, false, true)]
+        public async Task Plan_200_IntakeApproval_TheClaimPrerequisite_IsSatisfiedOnlyWhenTheCallerHoldsTheClaim_AndNamesNobody(string state, bool satisfied, bool canClaim)
         {
-            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: RequestClaims(new WorklistClaim(state, "Ignored Name")));
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: RequestClaims(new WorklistClaim(state, "Ignored Name", canClaim)));
 
             observed.Status.Should().Be(200, observed.Body);
             var prerequisite = JsonDocument.Parse(observed.Body).RootElement.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle().Subject;
             prerequisite.GetProperty("satisfied").GetBoolean().Should().Be(satisfied);
             prerequisite.TryGetProperty("claimedByName", out _).Should().BeFalse("only another person's claim is named");
             prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("not serialized unless someone else holds it");
+            if (state == WorkItemClaimStates.Unclaimed && canClaim)
+            {
+                prerequisite.GetProperty("canClaim").GetBoolean().Should().BeTrue("an unclaimed item the caller could claim says so");
+            }
+            else
+            {
+                prerequisite.TryGetProperty("canClaim", out _).Should().BeFalse("not serialized unless the caller could claim an unclaimed item: Claim is offered only to someone who can use it");
+            }
         }
 
         // ── spaarke-intake-pipeline-r1 task 015b (FR-09f): the approval item's "changes to make by hand" ──────────────────────────────
@@ -365,7 +375,7 @@ public sealed partial class DecisionCommitServiceTests
         [Fact]
         public async Task Plan_200_IntakeApproval_WithEditsLeftByHand_ShowsTheExactCountTheListedCountAndEachEditsIndexCodeAndTopicOnly()
         {
-            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+            var claims = RequestClaims(new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: true));
             claims.RefusedEdits = new WorkItemRefusedEditsRead(true, RealisticRefusedEdits());
 
             var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);

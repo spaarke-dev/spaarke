@@ -266,7 +266,7 @@ describe('the wizard', () => {
   it('offers Claim only when the plan carries a claim prerequisite, and never claims by itself', async () => {
     const claim = jest.fn().mockResolvedValue({ ok: true });
     const plans = {
-      [ALPHA]: planFor(ALPHA, [{ kind: 'claim', satisfied: false }]),
+      [ALPHA]: planFor(ALPHA, [{ kind: 'claim', satisfied: false, canClaim: true }]),
       [BETA]: planFor(BETA),
     };
     const { service } = setup({ plans });
@@ -290,7 +290,7 @@ describe('the wizard', () => {
 
   it('claims through the wizard service, once per click, when the plan asks for it', async () => {
     const claim = jest.fn().mockResolvedValue({ ok: true });
-    const plans = { [ALPHA]: planFor(ALPHA, [{ kind: 'claim', satisfied: false }]) };
+    const plans = { [ALPHA]: planFor(ALPHA, [{ kind: 'claim', satisfied: false, canClaim: true }]) };
     const { service } = setup({ plans });
     Object.assign(service, { claim });
 

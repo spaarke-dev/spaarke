@@ -91,7 +91,8 @@ function makeServer() {
     const method = init?.method ?? 'GET';
     calls.push({ method, url });
     if (url.includes('/signals/worklist')) return ok(worklistBody);
-    if (url.endsWith(`/${MINE}/decision-plan`)) return ok(plan([{ kind: 'claim', satisfied: claimed }]));
+    if (url.endsWith(`/${MINE}/decision-plan`))
+      return ok(plan([{ kind: 'claim', satisfied: claimed, ...(claimed ? {} : { canClaim: true }) }]));
     if (url.endsWith(`/${MINE}/suppression`)) return ok(suppression({ signalId: MINE }));
     if (url.endsWith(`/${MINE}/claim`)) {
       claimed = true;

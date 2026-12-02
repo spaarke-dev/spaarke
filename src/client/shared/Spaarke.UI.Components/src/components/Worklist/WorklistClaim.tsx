@@ -3,11 +3,12 @@
  *
  * Part of `WorklistWidget`, like `IssueLine` is part of `MatterCard`: not exported from the barrel. It sits beside the line, never
  * inside it (the line is itself one button, so a nested one would be invalid). It is driven by the item's data, not by a host seam:
- *   unclaimed -> a "Claim" button; mine -> "Claimed by you"; other -> "Claimed by {name}" ("Claimed" when the name is masked).
+ *   unclaimed and the server says the caller can claim it (`canClaim`) -> a "Claim" button; unclaimed otherwise -> "Not claimed" and no
+ *   button; mine -> "Claimed by you"; other -> "Claimed by {name}" ("Claimed" when the name is masked).
  *
  * One call per click: a ref and the disabled state keep two clicks in one tick to one call. On success the row says "Claimed by you" at
- * once and `onDone` makes the widget read the lists again, so the server's answer replaces it; on a refusal the fixed sentence the
- * service returns is shown under the row (role="status") and the button stays so the person can try again.
+ * once; after ANY answer `onDone` makes the widget read the lists again, so the server's answer replaces what the row assumed. On a
+ * refusal the fixed sentence the service returns stays under the row (role="status") while the row takes the server's new state.
  *
  * Task: spaarke-intake-pipeline-r1, task 025. Fluent v9 tokens only (ADR-021). No React 18-only API (shared with PCF hosts).
  */
@@ -22,7 +23,7 @@ export interface WorklistClaimProps {
   claim: WorklistItemClaim;
   /** The service's claim, or undefined when the host has none (the Claim button is then not offered). */
   onClaim?: (signalId: string) => Promise<SignalClaimResult>;
-  /** Called after the claim succeeded: the widget reads the lists again. */
+  /** Called after the claim answered, whether it succeeded or was refused: the widget reads the lists again. */
   onDone: () => void;
 }
 
@@ -76,10 +77,12 @@ export const WorklistClaim: React.FC<WorklistClaimProps> = ({ signalId, claim, o
     setRunning(false);
     if (answer.ok) {
       setClaimedNow(true);
-      onDone();
     } else {
       setFailure(answer.message);
     }
+    // After any answer the lists are read again, so the server's state replaces this row's: a refusal usually means the row was stale
+    // (someone else holds it, the request moved on, or the caller's access changed). The failure sentence stays until the next try.
+    onDone();
   };
 
   const name = claim.claimedByName?.trim();
@@ -96,7 +99,15 @@ export const WorklistClaim: React.FC<WorklistClaimProps> = ({ signalId, claim, o
         {name ? `Claimed by ${name}` : 'Claimed'}
       </Caption1>
     );
-  } else if (onClaim) {
+  } else if (claim.canClaim !== true || !onClaim) {
+    // Unclaimed, but not by this caller: the server found they cannot claim it (not in the owning team, no write access, no single
+    // contact), or the host has no claim. Say so; offer nothing that would only fail.
+    body = (
+      <Caption1 className={styles.state} data-testid="claim-state">
+        Not claimed
+      </Caption1>
+    );
+  } else {
     body = (
       <Button
         size="small"

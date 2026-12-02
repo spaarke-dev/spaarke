@@ -309,6 +309,10 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           onRecorded: () => {
             outcome.recorded = true;
           },
+          // Task 025: a claim made in the wizard changes the row's claim: read the lanes again on close as well.
+          onClaimChanged: () => {
+            outcome.recorded = true;
+          },
         });
         if (!result.opened && result.reason === 'no-host') {
           if (opens.current.mounted) {
@@ -318,7 +322,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       } catch {
         if (opens.current.mounted) setNotice({ text: 'The decision wizard could not be opened.', intent: 'warning' });
       }
-      // What was recorded has left the lanes: read them again once the wizard is closed.
+      // What was recorded has left the lanes, or a claim changed a row: read them again once the wizard is closed.
       if (outcome.recorded && opens.current.mounted) reload();
     },
     [launchWizard, loaderFor, lookup, openLookup, openRecord, reload]

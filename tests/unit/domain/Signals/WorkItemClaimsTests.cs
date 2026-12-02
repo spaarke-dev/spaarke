@@ -25,6 +25,26 @@ public sealed class WorkItemClaimsTests
     public void ClaimOf_NoClaimer_IsUnclaimed_WithNoName() =>
         IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, null, "Stale Name", Caller).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed));
 
+    [Theory]
+    [InlineData(IntakeRequestStages.AwaitingApproval, true, true)]
+    [InlineData(IntakeRequestStages.NeedsTriage, true, true)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, false, false)]
+    [InlineData(IntakeRequestStages.InReview, true, false)]
+    [InlineData(IntakeRequestStages.Submitted, true, false)]
+    [InlineData(IntakeRequestStages.Returned, true, false)]
+    [InlineData(IntakeRequestStages.Closed, true, false)]
+    public void ClaimOf_NoClaimer_CanBeClaimedOnlyAtAClaimableStage_WhenTheCallerPassedTheClaimChecks(int stage, bool passedChecks, bool expectedCanClaim) =>
+        IntakeWorkItemClaimHandler.ClaimOf(stage, null, null, Caller, passedChecks).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: expectedCanClaim));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ClaimOf_AClaimedRequest_NeverCarriesCanClaim(bool passedChecks)
+    {
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Caller, null, Caller, passedChecks)!.CanClaim.Should().BeFalse();
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Holder, "Team Member B", Caller, passedChecks)!.CanClaim.Should().BeFalse();
+    }
+
     [Fact]
     public void ClaimOf_TheCallersOwnContact_IsMine_WithNoName() =>
         IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Caller, "Own Name", Caller).Should().Be(new WorklistClaim(WorkItemClaimStates.Mine));
@@ -47,6 +67,14 @@ public sealed class WorkItemClaimsTests
     public void ForClaim_IsSatisfiedOnlyWhenMine_AndNamesOnlyAnotherHolder(string state, bool satisfied, string? name, bool byOther) =>
         DecisionPlanPrerequisite.ForClaim(new WorklistClaim(state, "Team Member B"))
             .Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, satisfied, name, byOther));
+
+    [Theory]
+    [InlineData(WorkItemClaimStates.Unclaimed, true, true)]
+    [InlineData(WorkItemClaimStates.Unclaimed, false, false)]
+    [InlineData(WorkItemClaimStates.Mine, true, false)]
+    [InlineData(WorkItemClaimStates.Other, true, false)]
+    public void ForClaim_CarriesCanClaimOnlyForAnUnclaimedItemTheCallerCouldClaim(string state, bool canClaim, bool expected) =>
+        DecisionPlanPrerequisite.ForClaim(new WorklistClaim(state, CanClaim: canClaim)).CanClaim.Should().Be(expected);
 
     [Fact]
     public void ForClaim_AnotherHolderWhoseNameTheCallersReadMasked_IsStillHeldByAnother_NeverLooksUnclaimed()

@@ -43,9 +43,13 @@ public static class WorkItemClaimStates
 /// <param name="ClaimedByName">The claimer's display name from the caller's OWN read of the core record (the formatted value of its
 /// claimer column): a name only, never an id or an address. Null, and not serialized, when nobody holds it, when the caller holds it, or
 /// when the caller's read carries no display text for it (masked or secured).</param>
+/// <param name="CanClaim">Meaningful only for <see cref="WorkItemClaimStates.Unclaimed"/>: true when the caller could claim the item
+/// right now (the same checks the claim write runs: record Read and Write, owning team, one linked contact, a claimable stage), so a client
+/// offers Claim only to someone who can use it. The claim write stays the authority. Not serialized when false.</param>
 public sealed record WorklistClaim(
     string State,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false);
 
 /// <summary>
 /// One prerequisite of a decision plan (task 025): something the caller must do before the plan's actions can be taken. The plan's
@@ -56,11 +60,14 @@ public sealed record WorklistClaim(
 /// <param name="ClaimedByName">As <see cref="WorklistClaim.ClaimedByName"/>: the holder's display name when someone else holds it.</param>
 /// <param name="ClaimedByOther">True when someone else holds it, whether or not the caller's read carries their name (the row's
 /// <see cref="WorkItemClaimStates.Other"/>), so a masked holder is never shown as "unclaimed". Not serialized when false.</param>
+/// <param name="CanClaim">As <see cref="WorklistClaim.CanClaim"/>: true when the item is unclaimed and the caller could claim it now.
+/// Not serialized when false.</param>
 public sealed record DecisionPlanPrerequisite(
     string Kind,
     bool Satisfied,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClaimedByOther = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClaimedByOther = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false)
 {
     /// <summary>The item must be claimed by the caller before it is decided.</summary>
     public const string ClaimKind = "claim";
@@ -70,15 +77,17 @@ public sealed record DecisionPlanPrerequisite(
     public static DecisionPlanPrerequisite ForClaim(WorklistClaim claim)
     {
         var other = claim.State == WorkItemClaimStates.Other;
-        return new(ClaimKind, claim.State == WorkItemClaimStates.Mine, other ? claim.ClaimedByName : null, other);
+        return new(ClaimKind, claim.State == WorkItemClaimStates.Mine, other ? claim.ClaimedByName : null, other,
+            claim.State == WorkItemClaimStates.Unclaimed && claim.CanClaim);
     }
 }
 
 /// <summary>
-/// One edit left for the attorney to make by hand, as the decision plan shows it (task 015b, FR-09f): its index, the closed reason code
-/// and the pinned topic id. Never clause, plan or engine text (ADR-015); the client maps the code to a label from its own closed table.
+/// One edit left for the attorney to make by hand, as the decision plan shows it (task 015b, FR-09f): its plan index, the closed reason
+/// code and the pinned topic id. Never clause, plan or engine text (ADR-015); the client maps the code to a label from its own closed table.
 /// </summary>
-/// <param name="Index">The edit's 0-based index in the plan it was refused from.</param>
+/// <param name="Index">The edit's 0-based index in the plan it was refused from, for diagnostics only. It is NOT the clause table's row
+/// number (the table numbers its rows 1..N) and a client must not show it as one.</param>
 /// <param name="Code">The closed reason code (the engine's <c>EDIT_REFUSAL_CODES</c>, or <c>edit_invalid</c>).</param>
 /// <param name="TopicId">The pinned standard's topic id; null, and not serialized, when the edit named none.</param>
 public sealed record DecisionPlanRefusedEdit(

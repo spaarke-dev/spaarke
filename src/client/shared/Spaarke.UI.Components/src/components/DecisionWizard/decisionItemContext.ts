@@ -91,8 +91,10 @@ export interface DecisionClaimState {
   claimedByName: string | null;
   /** True when someone else holds it, named or not (a masked holder shows "Claimed", never the Claim button). */
   claimedByOther: boolean;
-  /** True when the host's service can claim: the Claim button is offered (only while nobody else holds it). */
+  /** True when the host's service can claim AND the plan says this caller could claim it: the Claim button is offered (only while nobody holds it). */
   canClaim: boolean;
+  /** True when the plan says this caller could claim the item, whether or not this host has a claim route (then the prompt points to Spaarke). */
+  callerCanClaim: boolean;
   /** True while the claim call is in flight (the button is disabled). */
   running: boolean;
   /** The fixed sentence of the last refused claim; null otherwise. */

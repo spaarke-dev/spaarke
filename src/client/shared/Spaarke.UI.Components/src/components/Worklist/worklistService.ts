@@ -308,7 +308,12 @@ function parseClaim(raw: unknown): WorklistItemClaim | null {
   if (!isObject(raw)) return null;
   const state = text(raw.state);
   if (!state || !CLAIM_STATES.has(state)) return null;
-  return { state: state as WorklistItemClaim['state'], claimedByName: text(raw.claimedByName) };
+  return {
+    state: state as WorklistItemClaim['state'],
+    claimedByName: text(raw.claimedByName),
+    // Only an explicit true offers Claim: an older server, or a caller who cannot claim, omits it.
+    ...(raw.canClaim === true ? { canClaim: true } : {}),
+  };
 }
 
 /** Task 174's `invoiceReview` member (a billing item). An object without an invoice id is not one: the item stays a normal item. */

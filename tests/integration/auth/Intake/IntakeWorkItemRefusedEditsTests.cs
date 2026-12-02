@@ -26,7 +26,7 @@ public sealed class IntakeWorkItemRefusedEditsTests
     ];
 
     private static Task<WorkItemRefusedEditsRead> ReadAsync(IntakeApprovalTestBed bed) =>
-        new IntakeWorkItemClaimHandler(bed.Service(), NullLogger<IntakeWorkItemClaimHandler>.Instance)
+        new IntakeWorkItemClaimHandler(bed.Service(), new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<IntakeWorkItemClaimHandler>.Instance)
             .ReadRefusedEditsAsync(IntakeRunTestBed.RequestId, CancellationToken.None);
 
     [Fact]

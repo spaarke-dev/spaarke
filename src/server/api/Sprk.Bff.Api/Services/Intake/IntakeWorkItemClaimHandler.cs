@@ -14,9 +14,14 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <para><b>Describe (the one fact).</b> One read of the requests AS THE CALLER (through the given caller-identity client) with the
 /// formatted-value annotations: a row with an intake stage is an intake request and needs a claim; its claimer column decides the state,
 /// and the column's display text, as the caller's own read returned it, is the name (uac-r2 pin 2: never an app-only read of the contact;
-/// a value with no display text is "claimed" with no name). "Mine" compares the claimer with the caller's own contact, resolved by the SAME
-/// function the claim write uses (<see cref="IntakeApprovalService.ResolveCallerContactAsync"/>), so "mine" is exactly the claim the commit
-/// route accepts. Nothing is cached across callers.</para>
+/// a value with no display text is "claimed" with no name). The caller's identity comes from <see cref="IntakeApprovalService.DescribeCallerClaimsAsync"/>
+/// for the request's caller (the injected <see cref="IHttpContextAccessor"/>), which uses the SAME functions the claim write uses: "mine" compares
+/// the claimer with the caller's single contact exactly as the claim write resolves it. An unclaimed request at a claimable stage
+/// (Awaiting approval or Needs triage) also carries <c>canClaim</c>: true only when the caller passes the claim's own checks (record Read and
+/// Write, owning-team membership, one linked contact), so a client offers Claim only to someone who can use it; <see cref="ClaimAsync"/> stays
+/// the authority and checks everything again. The identity is resolved once per call, with one batched rights lookup for all candidate rows,
+/// and only when some row has a claimer or is a candidate; an unidentifiable caller, an unreadable contact or no request context is "not
+/// answered" (null). Nothing is cached across callers.</para>
 /// <para><b>Claim.</b> <see cref="IntakeApprovalService.ClaimAsync"/> unchanged: the record check as the caller (Read AND Write), the owning
 /// team, the caller's single linked contact, then the harness switch, the state and the conditional write (uac-r2 pin 1 order). Its
 /// NotFound (any record-check failure, or a row that is not an intake request) is the route's uniform 404.</para>
@@ -42,12 +47,17 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
 
     private const string RequestKey = IntakeRunStore.RequestEntity + "id";
 
+    /// <summary>The Web API name of the owner lookup's value (a team or a user; only a team id can match a team membership).</summary>
+    internal const string OwnerValue = "_ownerid_value";
+
     private readonly IntakeApprovalService _approvals;
+    private readonly IHttpContextAccessor _http;
     private readonly ILogger<IntakeWorkItemClaimHandler> _logger;
 
-    public IntakeWorkItemClaimHandler(IntakeApprovalService approvals, ILogger<IntakeWorkItemClaimHandler> logger)
+    public IntakeWorkItemClaimHandler(IntakeApprovalService approvals, IHttpContextAccessor http, ILogger<IntakeWorkItemClaimHandler> logger)
     {
         _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
+        _http = http ?? throw new ArgumentNullException(nameof(http));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -58,7 +68,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
     {
         ArgumentNullException.ThrowIfNull(caller);
         var ids = coreIds.Where(id => id != Guid.Empty).Distinct().ToArray();
-        var rows = new List<(Guid Id, int? Stage, Guid? Claimer, string? Name)>();
+        var rows = new List<(Guid Id, int? Stage, Guid? Claimer, string? Name, Guid? OwningTeam)>();
         if (ids.Length == 0)
         {
             return new Dictionary<Guid, WorklistClaim>();
@@ -68,7 +78,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         {
             foreach (var chunk in ids.Chunk(SignalReadService.IdChunk))
             {
-                var path = $"{IntakeApprovalService.RequestEntitySet}?$select={RequestKey},{IntakeRunStore.RequestIntakeStage},{ClaimerValue}"
+                var path = $"{IntakeApprovalService.RequestEntitySet}?$select={RequestKey},{IntakeRunStore.RequestIntakeStage},{ClaimerValue},{OwnerValue}"
                     + $"&$filter={SignalReadService.InFilter(RequestKey, chunk)}";
                 var response = await caller.GetWithFormattedValuesAsync(path, ct).ConfigureAwait(false);
                 if (response is null || !response.IsSuccess || response.Body is not { } body
@@ -83,7 +93,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
                 {
                     if (ReadGuid(row, RequestKey) is { } id && chunk.Contains(id))
                     {
-                        rows.Add((id, ReadInt(row, IntakeRunStore.RequestIntakeStage), ReadGuid(row, ClaimerValue), ReadName(row)));
+                        rows.Add((id, ReadInt(row, IntakeRunStore.RequestIntakeStage), ReadGuid(row, ClaimerValue), ReadName(row), ReadGuid(row, OwnerValue)));
                     }
                 }
             }
@@ -94,23 +104,34 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
             return null;
         }
 
-        // The caller's own contact is needed only when some request has a claimer.
+        // The caller's identity is needed only when some request has a claimer ("mine") or could be claimed now (an unclaimed request at a
+        // claimable stage). It is resolved ONCE for the whole call, with one batched rights lookup for the candidate rows.
+        var candidates = rows.Where(r => r.Stage is { } s && IsClaimableStage(s) && (r.Claimer is not { } c || c == Guid.Empty))
+            .Select(r => (r.Id, r.OwningTeam)).ToList();
         Guid? callerContact = null;
-        if (rows.Any(r => r.Stage is not null && r.Claimer is not null))
+        IReadOnlySet<Guid> claimable = new HashSet<Guid>();
+        if (candidates.Count > 0 || rows.Any(r => r.Stage is not null && r.Claimer is not null))
         {
-            var resolved = await ResolveCallerContactAsync(caller, ct).ConfigureAwait(false);
-            if (!resolved.Answered)
+            if (_http.HttpContext is not { } http)
+            {
+                _logger.LogWarning("Intake claim: no request context to identify the caller; no claim state");
+                return null;
+            }
+
+            var facts = await _approvals.DescribeCallerClaimsAsync(http, candidates, ct).ConfigureAwait(false);
+            if (facts is null)
             {
                 return null;
             }
 
-            callerContact = resolved.ContactId;
+            callerContact = facts.ContactId;
+            claimable = facts.Claimable;
         }
 
         var claims = new Dictionary<Guid, WorklistClaim>();
-        foreach (var (id, stage, claimer, name) in rows)
+        foreach (var (id, stage, claimer, name, _) in rows)
         {
-            if (ClaimOf(stage, claimer, name, callerContact) is { } claim)
+            if (ClaimOf(stage, claimer, name, callerContact, claimable.Contains(id)) is { } claim)
             {
                 claims[id] = claim;
             }
@@ -119,11 +140,15 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         return claims;
     }
 
+    /// <summary>The stages a request can be claimed in: the approval's and the triage's (see <see cref="IntakeApprovalService"/>'s state checks).</summary>
+    private static bool IsClaimableStage(int stage) => stage is IntakeRequestStages.AwaitingApproval or IntakeRequestStages.NeedsTriage;
+
     /// <summary>
     /// THE claim state of one request as the caller read it (pure). No intake stage: not an intake request, no claim. No claimer:
-    /// unclaimed. The caller's own contact: mine (no name). Anyone else: other, named only by the display text the caller's read carried.
+    /// unclaimed, and <c>canClaim</c> only when the stage is claimable AND <paramref name="callerPassedClaimChecks"/> (team, one contact,
+    /// Read and Write). The caller's own contact: mine (no name). Anyone else: other, named only by the display text the caller's read carried.
     /// </summary>
-    internal static WorklistClaim? ClaimOf(int? intakeStage, Guid? claimer, string? claimerDisplayName, Guid? callerContactId)
+    internal static WorklistClaim? ClaimOf(int? intakeStage, Guid? claimer, string? claimerDisplayName, Guid? callerContactId, bool callerPassedClaimChecks = false)
     {
         if (intakeStage is null)
         {
@@ -132,7 +157,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
 
         if (claimer is not { } holder || holder == Guid.Empty)
         {
-            return new WorklistClaim(WorkItemClaimStates.Unclaimed);
+            return new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: IsClaimableStage(intakeStage.Value) && callerPassedClaimChecks);
         }
 
         if (callerContactId is { } mine && mine != Guid.Empty && mine == holder)
@@ -175,35 +200,6 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
 
     private static WorkItemClaimResult Unavailable() =>
         new(WorkItemClaimOutcome.Unavailable, UnavailableCode, "The request could not be claimed right now. Try again.");
-
-    /// <summary>The caller's own contact as the claim write resolves it: one contact that represents only them, else none. A fault, or a
-    /// caller the read cannot identify, is "not answered" (the describe then fails closed).</summary>
-    private async Task<(bool Answered, Guid? ContactId)> ResolveCallerContactAsync(IDataverseUserClient caller, CancellationToken ct)
-    {
-        try
-        {
-            var who = await caller.GetAsync("WhoAmI()", ct).ConfigureAwait(false);
-            if (who is null || !who.IsSuccess || ReadGuid(who.Body, "UserId") is not { } userId)
-            {
-                _logger.LogWarning("Intake claim: the caller could not be identified ({ErrorCode}); no claim state", who?.ErrorCode ?? "no-user-id");
-                return (false, null);
-            }
-
-            var contact = await _approvals.ResolveCallerContactAsync(userId, ct).ConfigureAwait(false);
-            if (contact.Status == UserContactStatus.Unreadable)
-            {
-                _logger.LogWarning("Intake claim: the caller's contact could not be read; no claim state");
-                return (false, null);
-            }
-
-            return (true, contact.Status == UserContactStatus.One && !contact.ContactRepresentsOthers ? contact.ContactId : null);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("Intake claim: the caller's contact could not be resolved ({ExceptionType}); no claim state", ex.GetType().Name);
-            return (false, null);
-        }
-    }
 
     private static Guid? ReadGuid(JsonElement? row, string name) =>
         row is { ValueKind: JsonValueKind.Object } r && r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String

@@ -149,7 +149,7 @@ public sealed class SignalClaimContractTests
         return new DecisionCapability(
             Unused<SignalReadService>(), access, Unused<DecisionPlanService>(), Unused<RuleBodyDescriber>(), Unused<SignalSuppressionService>(),
             side.User.Object, NullLogger<SignalSuppressionService>.Instance, Unused<DecisionCommitService>(), Unused<WorkItemPrivilege>(),
-            claimHandlers: [new IntakeWorkItemClaimHandler(service, NullLogger<IntakeWorkItemClaimHandler>.Instance)]);
+            claimHandlers: [new IntakeWorkItemClaimHandler(service, new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<IntakeWorkItemClaimHandler>.Instance)]);
     }
 
     private static async Task<WebApplication> HostAsync(SignalSide side, IntakeApprovalService service)

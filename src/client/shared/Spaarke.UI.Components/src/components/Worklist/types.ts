@@ -88,6 +88,11 @@ export type WorklistClaimState = 'unclaimed' | 'mine' | 'other';
 export interface WorklistItemClaim {
   state: WorklistClaimState;
   claimedByName?: string | null;
+  /**
+   * Meaningful only for `unclaimed`: true when the server found that the caller could claim the item now (the checks the claim itself
+   * runs). The Claim button is offered only then; absent or false shows "Not claimed" with no button. The claim stays the authority.
+   */
+  canClaim?: boolean;
 }
 
 /** True for a billing item (D-207): it carries an invoice to open in Invoice Review. */

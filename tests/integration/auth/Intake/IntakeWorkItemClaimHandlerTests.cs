@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Intake;
@@ -26,22 +28,21 @@ public sealed class IntakeWorkItemClaimHandlerTests
 {
     private const string AliceName = "Team Member A";
 
-    /// <summary>The caller's own Dataverse reads: the requests the caller may read (with the claimer's display text) and WhoAmI.</summary>
-    private sealed class CallerReads(IntakeApprovalTestBed bed, Caller caller) : IDataverseUserClient
+    /// <summary>The caller's own Dataverse reads: the requests the caller may read (with the claimer's display text). <see cref="Who"/> is
+    /// the caller of the request (null: no bearer token, so the caller cannot be identified). The describe asks no WhoAmI of this client.</summary>
+    private sealed class CallerReads(IntakeApprovalTestBed bed, Caller? who) : IDataverseUserClient
     {
+        public Caller? Who { get; } = who;
         public HashSet<Guid> Unreadable { get; } = new();
         public Dictionary<Guid, string> DisplayNames { get; } = new() { [Alice.ContactId] = AliceName, [Bob.ContactId] = "Team Member B" };
         public DataverseUserResponse? FormattedReadFails { get; set; }
-        public DataverseUserResponse? WhoAmIFails { get; set; }
         public List<string> FormattedReads { get; } = new();
         public List<string> PlainReads { get; } = new();
 
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             PlainReads.Add(relativePath);
-            return Task.FromResult(relativePath == "WhoAmI()"
-                ? WhoAmIFails ?? Ok(new Dictionary<string, object?> { ["UserId"] = caller.UserId.ToString("D") })
-                : DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "unscripted"));
+            return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "unscripted"));
         }
 
         public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken)
@@ -62,6 +63,7 @@ public sealed class IntakeWorkItemClaimHandlerTests
                     ["sprk_servicerequestid"] = id.ToString("D"),
                     [IntakeRunStore.RequestIntakeStage] = request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage)?.Value,
                     [IntakeWorkItemClaimHandler.ClaimerValue] = claimer?.ToString("D"),
+                    [IntakeWorkItemClaimHandler.OwnerValue] = request.GetAttributeValue<EntityReference>("ownerid")?.Id.ToString("D"),
                 };
                 if (claimer is { } c && DisplayNames.TryGetValue(c, out var name))
                     row[IntakeWorkItemClaimHandler.ClaimerValue + IntakeWorkItemClaimHandler.FormattedValueSuffix] = name;
@@ -79,22 +81,123 @@ public sealed class IntakeWorkItemClaimHandlerTests
         private static DataverseUserResponse Ok(object body) => DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(body));
     }
 
-    private static IntakeWorkItemClaimHandler Handler(IntakeApprovalTestBed bed) =>
-        new(bed.Service(), NullLogger<IntakeWorkItemClaimHandler>.Instance);
+    private static IntakeWorkItemClaimHandler Handler(IntakeApprovalTestBed bed, Caller? who, bool withHttpContext = true) =>
+        new(bed.Service(), new HttpContextAccessor { HttpContext = withHttpContext ? Http(who) : null }, NullLogger<IntakeWorkItemClaimHandler>.Instance);
 
     private static async Task<IReadOnlyDictionary<Guid, WorklistClaim>?> DescribeAsync(IntakeApprovalTestBed bed, CallerReads reads, params Guid[] ids) =>
-        await Handler(bed).DescribeAsync(reads, ids.Length == 0 ? [IntakeRunTestBed.RequestId] : ids, CancellationToken.None);
+        await Handler(bed, reads.Who).DescribeAsync(reads, ids.Length == 0 ? [IntakeRunTestBed.RequestId] : ids, CancellationToken.None);
+
+    private static WorklistClaim OnlyClaim(IReadOnlyDictionary<Guid, WorklistClaim>? claims) => claims![IntakeRunTestBed.RequestId];
 
     [Fact]
-    public async Task DescribeAsync_AnUnclaimedRequest_IsUnclaimed_AndAsksNoIdentity()
+    public async Task DescribeAsync_AnUnclaimedRequest_AMemberWithOneContactAndReadWrite_CanClaim_WithOneBatchedRightsLookup()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         var reads = new CallerReads(bed, Alice);
 
         var claims = await DescribeAsync(bed, reads);
 
-        claims![IntakeRunTestBed.RequestId].Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed));
-        reads.PlainReads.Should().BeEmpty("the caller's contact is needed only when a request has a claimer");
+        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: true));
+        reads.PlainReads.Should().BeEmpty("the caller is identified through the claim chain's own functions, not a WhoAmI on the describe's client");
+        bed.RightsBatches.Should().Equal([1], "one batched rights question for the candidate rows, never one call per row");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequestAtANeedsTriageStage_CanBeClaimedToo()
+    {
+        var bed = await new IntakeApprovalTestBed().NeedsTriageAsync();
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeTrue("a triage is claimed by the same chain");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerOutsideTheOwningTeam_CannotClaim_AndNoRightsAreAsked()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Teams[Alice.UserId] = [IntakeApprovalTestBed.OtherTeamId];
+
+        var claim = OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice)));
+
+        claim.Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "the item is unclaimed, but not by this caller");
+        bed.RightsBatches.Should().BeEmpty("only a row that passed the team check is probed");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_CannotClaim()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.TeamsFault.Add(Alice.UserId);
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("read-only")]
+    [InlineData("no-rights")]
+    [InlineData("probe-fault")]
+    public async Task DescribeAsync_AnUnclaimedRequest_WithoutReadAndWrite_CannotClaim_ButTheDescribeStillAnswers(string rights)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        switch (rights)
+        {
+            case "read-only": bed.Rights[Alice.Token] = AccessRights.Read; break;
+            case "no-rights": bed.Rights[Alice.Token] = AccessRights.None; break;
+            case "probe-fault": bed.RightsFault.Add(Alice.Token); break;
+        }
+
+        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
+
+        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a per-row rights failure is not claimable, never a failed describe");
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("represents-others")]
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWithoutExactlyOneOwnContact_CannotClaim_AndNoRightsAreAsked(string shape)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Contacts[Alice.UserId] = shape == "none"
+            ? new UserContactResolution(UserContactStatus.None, null, false, null, null)
+            : new UserContactResolution(UserContactStatus.One, Alice.ContactId, true, null, null);
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeFalse();
+        bed.RightsBatches.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.InReview)]
+    [InlineData(IntakeRequestStages.Returned)]
+    [InlineData(IntakeRequestStages.Closed)]
+    public async Task DescribeAsync_AnUnclaimedRequestAtAStageThatCannotBeClaimed_CannotClaim_AndNothingIsAskedOfTheCaller(int stage)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, new OptionSetValue(stage));
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+        bed.RightsBatches.Should().BeEmpty("a row at a stage nobody can claim is not a candidate");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_ANoRequestContext_OrACallerThatCannotBeIdentified_IsNull_NeverAGuessedState()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var reads = new CallerReads(bed, Alice);
+
+        (await Handler(bed, Alice, withHttpContext: false).DescribeAsync(reads, [IntakeRunTestBed.RequestId], CancellationToken.None)).Should().BeNull();
+        (await DescribeAsync(bed, new CallerReads(bed, null))).Should().BeNull("no bearer token: the caller is not identified");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_AClaimMadeByTheClaimChain_IsTheFactTheClaimAccepts()
+    {
+        // The describe's canClaim and the claim write answer the same question: what it offers, the claim accepts; what it withholds, the claim refuses.
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Teams[Bob.UserId] = [IntakeApprovalTestBed.OtherTeamId];
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeTrue();
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Bob))).CanClaim.Should().BeFalse();
+        (await bed.Service().ClaimAsync(Http(Bob), IntakeRunTestBed.RequestId, CancellationToken.None)).Outcome.Should().Be(IntakeApprovalOutcome.Forbidden);
+        (await bed.Service().ClaimAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None)).IsDone.Should().BeTrue();
     }
 
     [Fact]
@@ -134,8 +237,8 @@ public sealed class IntakeWorkItemClaimHandlerTests
         await DescribeAsync(bed, reads);
 
         reads.FormattedReads.Should().ContainSingle().Which.Should().StartWith(
-            $"{IntakeApprovalService.RequestEntitySet}?$select=sprk_servicerequestid,{IntakeRunStore.RequestIntakeStage},{IntakeWorkItemClaimHandler.ClaimerValue}&$filter=");
-        reads.PlainReads.Should().Equal("WhoAmI()");
+            $"{IntakeApprovalService.RequestEntitySet}?$select=sprk_servicerequestid,{IntakeRunStore.RequestIntakeStage},{IntakeWorkItemClaimHandler.ClaimerValue},{IntakeWorkItemClaimHandler.OwnerValue}&$filter=");
+        reads.PlainReads.Should().BeEmpty("the caller is identified by the claim chain's own functions, not a WhoAmI on this client");
     }
 
     [Fact]
@@ -171,11 +274,11 @@ public sealed class IntakeWorkItemClaimHandlerTests
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.SetClaimer(Bob.ContactId);
-        var reads = new CallerReads(bed, Alice);
+        var reads = new CallerReads(bed, fault == "who-am-i-fails" ? null : Alice);
         switch (fault)
         {
             case "read-fails": reads.FormattedReadFails = DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "down"); break;
-            case "who-am-i-fails": reads.WhoAmIFails = DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "down"); break;
+            case "who-am-i-fails": break; // no bearer token: the probe cannot name the caller
             case "contact-unreadable": bed.Contacts[Alice.UserId] = UserContactResolution.Failed(null, "down"); break;
         }
 

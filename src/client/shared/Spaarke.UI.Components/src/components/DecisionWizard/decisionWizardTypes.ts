@@ -154,6 +154,11 @@ export interface DecisionPrerequisite {
   satisfied: boolean;
   claimedByName?: string | null;
   claimedByOther?: boolean;
+  /**
+   * True when the item is unclaimed and the server found that the caller could claim it now (the checks the claim itself runs). The
+   * wizard offers Claim only then; absent or false (an older server, or a caller who cannot claim) offers none.
+   */
+  canClaim?: boolean;
 }
 
 /** Task 191 fix round 1: an unfinished review as the plan read returns it. */

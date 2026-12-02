@@ -181,7 +181,9 @@ export const FoundStep: React.FC = () => {
               <Body1>
                 {claim.canClaim
                   ? 'Claim this item before you decide it.'
-                  : 'Claim this item in Spaarke before you decide it.'}
+                  : claim.callerCanClaim
+                    ? 'Claim this item in Spaarke before you decide it.'
+                    : "Someone in the request's legal team must claim this item before it is decided."}
               </Body1>
               {claim.canClaim ? (
                 <Button
@@ -215,12 +217,12 @@ export const FoundStep: React.FC = () => {
           <ul className={styles.byHandList}>
             {refusedEdits.edits.map((edit, i) => (
               <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
+                {/* The edit's plan index is deliberately not shown: it is not the clause table's row number (1..N). */}
                 <Body1>
                   {edit.topicId ? edit.topicId : 'Topic not named'}
                   {' - '}
                   {refusedEditLabel(edit.code)}
                 </Body1>
-                <Caption1 className={styles.meta}> Edit {edit.index}</Caption1>
               </li>
             ))}
           </ul>

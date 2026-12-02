@@ -15,9 +15,9 @@ import { MATTERS } from './laneFixtures';
 import { PAGE_TOOL, PLAN_TOOL, PLANS, wizardHost, type ServerItem } from './wizardFixtures';
 import { button, mount, openItem } from './wizardHarness';
 
-const withClaim = (satisfied: boolean): ServerItem['plan'] => ({
+const withClaim = (satisfied: boolean, canClaim = true): ServerItem['plan'] => ({
   ...PLANS.reviseBudget,
-  prerequisites: [{ kind: 'claim', satisfied }],
+  prerequisites: [{ kind: 'claim', satisfied, ...(canClaim ? { canClaim: true } : {}) }],
 });
 
 describe('the claim prerequisite in the Copilot widget (no claim route)', () => {
@@ -34,6 +34,19 @@ describe('the claim prerequisite in the Copilot widget (no claim route)', () => 
     // Only the lane page and the plan were read: no claim (the widget has no such tool) and no commit.
     await waitFor(() => expect(host.callsTo(PLAN_TOOL).length).toBeGreaterThan(0));
     expect(host.calls.every(c => c.name === PAGE_TOOL || c.name === PLAN_TOOL)).toBe(true);
+  });
+
+  it('ClaimPrerequisite_UnsatisfiedAndTheCallerCannotClaim_SaysTheLegalTeamMustClaim_NoInvitationToClaim', async () => {
+    mount(wizardHost([{ n: 1, plan: withClaim(false, false), core: MATTERS.a.id }]));
+    await openItem();
+
+    const block = await screen.findByTestId('claim-prerequisite');
+    expect(
+      within(block).getByText("Someone in the request's legal team must claim this item before it is decided.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Claim this item in Spaarke before you decide it.')).toBeNull();
+    expect(screen.queryByTestId('claim-button')).toBeNull();
+    expect(button('Next')).toBeDisabled();
   });
 
   it('ClaimPrerequisite_HeldByTheCaller_ShowsClaimedByYou_AndNextIsUsable', async () => {

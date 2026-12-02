@@ -318,6 +318,115 @@ public class IntakeApprovalService
     internal virtual Task<UserContactResolution> ResolveCallerContactAsync(Guid systemUserId, CancellationToken ct) =>
         _people.ResolveContactForUserAsync(systemUserId, ct);
 
+    /// <summary>
+    /// What the caller of a describe can do with a set of requests (task 025): the caller's own single contact (what "mine" compares
+    /// against) and which of the candidate requests the caller passes the claim's checks for.
+    /// </summary>
+    /// <param name="ContactId">The caller's one linked contact as the claim write resolves it (exactly one that represents only them), else null.</param>
+    /// <param name="Claimable">The candidate request ids the caller may claim as far as the checks go: record Read AND Write, owning-team
+    /// membership and a single linked contact. The state of the request is NOT judged here.</param>
+    public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable);
+
+    /// <summary>
+    /// For the caller of <paramref name="http"/>: whether the caller could be answered, their single contact and which of
+    /// <paramref name="candidates"/> (request id, owning team id as the caller's read returned it) they may claim. The SAME functions as
+    /// <see cref="AuthorizeAsync"/> (token, the caller's user id, <see cref="IIdentityNormalizationService"/> team ids,
+    /// <see cref="ResolveCallerContactAsync"/>, Read and Write through the probe), in the same order, each failing closed. The caller is
+    /// resolved ONCE per call; the rights of all candidates that passed team and contact come from ONE batched probe call
+    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsAsync"/>, at most
+    /// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> lookups at once), so a page of rows costs one rights lookup per
+    /// candidate row and nothing else per row. It is information for a screen only: <see cref="ClaimAsync"/> checks everything again.
+    /// </summary>
+    /// <returns>Null when the caller could not be identified or their contact could not be read (the describe then fails closed). A team
+    /// read fault, a rights fault or a missing single contact is not null: those candidates are simply not claimable.</returns>
+    public virtual async Task<CallerClaimFacts?> DescribeCallerClaimsAsync(
+        HttpContext http, IReadOnlyCollection<(Guid RequestId, Guid? OwningTeamId)> candidates, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(candidates);
+        var none = (IReadOnlySet<Guid>)new HashSet<Guid>();
+        var token = TokenHelper.ExtractBearerTokenOrNull(http);
+
+        Guid userId;
+        UserContactResolution contact;
+        try
+        {
+            if (await _probe.GetCallerSystemUserIdAsync(token, ct).ConfigureAwait(false) is not { } caller || caller == Guid.Empty)
+            {
+                _logger.LogWarning("Intake claim describe: the caller could not be identified; no claim facts");
+                return null;
+            }
+
+            userId = caller;
+            contact = await ResolveCallerContactAsync(userId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake claim describe: the caller or their contact could not be resolved ({ExceptionType}); no claim facts", ex.GetType().Name);
+            return null;
+        }
+
+        if (contact.Status == UserContactStatus.Unreadable)
+        {
+            _logger.LogWarning("Intake claim describe: the caller's contact could not be read; no claim facts");
+            return null;
+        }
+
+        // The same rule as AuthorizeAsync step (3): one contact that represents only the caller, else none.
+        var single = contact.Status == UserContactStatus.One && !contact.ContactRepresentsOthers && contact.ContactId is { } c && c != Guid.Empty
+            ? contact.ContactId
+            : null;
+        var pool = candidates.Where(x => x.RequestId != Guid.Empty && x.OwningTeamId is { } t && t != Guid.Empty).DistinctBy(x => x.RequestId).ToList();
+        if (single is null || pool.Count == 0)
+        {
+            return new CallerClaimFacts(single, none);
+        }
+
+        // Step (2): the owning team. A faulted team read denies, as AuthorizeAsync does.
+        List<(Guid RequestId, Guid? OwningTeamId)> members;
+        try
+        {
+            var identity = await _identity.ResolveAsync(userId, ct).ConfigureAwait(false);
+            if ((identity.Faults & IdentityReadFaults.Teams) != 0)
+            {
+                return new CallerClaimFacts(single, none);
+            }
+
+            members = pool.Where(x => identity.TeamIds.Contains(x.OwningTeamId!.Value)).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake claim describe: the caller's teams could not be read ({ExceptionType}); nothing claimable", ex.GetType().Name);
+            return new CallerClaimFacts(single, none);
+        }
+
+        if (members.Count == 0)
+        {
+            return new CallerClaimFacts(single, none);
+        }
+
+        // Step (1): Read AND Write on each remaining request, as the caller, in ONE batched call.
+        try
+        {
+            var rights = await _probe.GetCallerRightsForRecordsAsync(token, members.Select(m => (RequestEntitySet, m.RequestId)).ToList(), ct).ConfigureAwait(false);
+            var claimable = new HashSet<Guid>();
+            for (var i = 0; i < members.Count && i < rights.Count; i++)
+            {
+                if (rights[i].HasFlag(AccessRights.Read) && rights[i].HasFlag(AccessRights.Write))
+                {
+                    claimable.Add(members[i].RequestId);
+                }
+            }
+
+            return new CallerClaimFacts(single, claimable);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake claim describe: the caller's rights on {Count} request(s) could not be read ({ExceptionType}); nothing claimable", members.Count, ex.GetType().Name);
+            return new CallerClaimFacts(single, none);
+        }
+    }
+
     /// <summary>The state refusal for <paramref name="action"/>, or null when the request and run allow it (or it is a retry of it).</summary>
     private static IntakeApprovalResult? StateOf(IntakeApprovalAction action, IntakeApprovalContext context)
     {

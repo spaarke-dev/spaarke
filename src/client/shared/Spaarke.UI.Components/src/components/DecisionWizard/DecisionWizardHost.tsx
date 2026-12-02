@@ -140,6 +140,7 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
       openRecord={request.openRecord ?? openRecord}
       onClose={close}
       onRecorded={event => request.onRecorded?.({ signalId: event.signalId, alsoResolved: event.alsoResolved })}
+      onClaimChanged={event => request.onClaimChanged?.(event)}
       uiScale={uiScale}
       collectBecause={collectBecause}
       evidenceLinks={evidenceLinks}
