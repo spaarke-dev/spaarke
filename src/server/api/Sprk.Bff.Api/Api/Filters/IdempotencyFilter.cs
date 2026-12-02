@@ -324,7 +324,7 @@ public class IdempotencyFilter : IEndpointFilter
             // fault is caught inside ReleaseLockAsync; the lock then expires.
             if (lockOutcome == LockOutcome.Taken)
             {
-                await ReleaseLockAsync(tenantId, idempotencyKey, lockToken, httpContext.RequestAborted);
+                await ReleaseLockAsync(tenantId, idempotencyKey, lockToken);
             }
         }
     }
@@ -515,18 +515,20 @@ public class IdempotencyFilter : IEndpointFilter
         }
     }
 
-    private async Task ReleaseLockAsync(string tenantId, string idempotencyKey, string lockToken, CancellationToken cancellationToken)
+    private async Task ReleaseLockAsync(string tenantId, string idempotencyKey, string lockToken)
     {
         try
         {
             // Compare-and-delete (#3231): removed only while it still holds this request's token.
+            // Not the request's token: a client that aborted has still run the handler, and its lock must be freed, or the retry is
+            // refused 409 until the lock expires (as McpIdempotency does).
             if (!await _cache.RemoveIfValueAsync(
                 tenantId,
                 resource: IdempotencyLockResource,
                 id: idempotencyKey,
                 version: 1,
                 expected: lockToken,
-                ct: cancellationToken))
+                ct: CancellationToken.None))
             {
                 _logger.LogWarning(
                     "Idempotency lock for key {IdempotencyKey} had expired before the request finished (it ran longer than {LockDuration}); another request with this key may have run meanwhile. Its current holder's lock was left in place.",

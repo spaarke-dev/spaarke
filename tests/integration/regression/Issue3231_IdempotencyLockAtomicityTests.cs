@@ -260,6 +260,35 @@ public sealed class Issue3231_IdempotencyLockAtomicityTests
     }
 
     [Fact]
+    public async Task IdempotencyFilter_ClientAbortsWhileTheHandlerRuns_ReleasesItsLock_SoTheRetryIsNotRefusedInProgress()
+    {
+        // The release used the request's own token: once the client aborted it threw, was caught, and the lock stayed for its whole
+        // TTL, so the user's retry was refused 409 for up to two minutes. The handler returns a failure so nothing is cached: the
+        // retry's outcome then depends only on the lock.
+        var cache = NewTenantCache(NewMemoryCache());
+        var filter = new IdempotencyFilter(cache, NullLogger<IdempotencyFilter>.Instance);
+        var lockId = $"{CallerResolution.ResolveObjectId(Caller().User)}:same-key";
+        using var abort = new CancellationTokenSource();
+        var abortedRequest = PostWithKey("same-key");
+        abortedRequest.RequestAborted = abort.Token;
+        var runs = 0;
+        EndpointFilterDelegate failing = async _ =>
+        {
+            Interlocked.Increment(ref runs);
+            await abort.CancelAsync();
+            return Results.StatusCode(StatusCodes.Status500InternalServerError);
+        };
+
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(abortedRequest), failing);
+
+        (await LockHeldAsync(cache, "idempotency-lock", lockId)).Should().BeNull("an aborted request still frees its key");
+        var retry = await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(PostWithKey("same-key")), failing);
+        runs.Should().Be(2, "the retry ran: it was not refused while the aborted request's lock lingered");
+        retry.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status500InternalServerError, "the handler's own answer, not 409 in progress");
+    }
+
+    [Fact]
     public async Task IdempotencyFilter_TwoOverlappingPostsWithOneKey_BothReadTheLockBeforeEitherWrites_RunTheHandlerOnce()
     {
         var gate = new LockReadGate(NewMemoryCache(), key => key.Contains(":idempotency-lock:", StringComparison.Ordinal));
