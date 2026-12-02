@@ -759,7 +759,7 @@ GET https://spaarkedev1.api.crm.dynamics.com/api/data/v9.2/emails?$filter=create
 2. Click **API Permissions** → **Add a permission** → **Microsoft Graph**
 3. For each permission:
    - Search for the permission (e.g., "Mail.Send")
-   - Select **Application permissions** (for `Mail.Send`/`Mail.Read` app-only) or **Delegated permissions** (for `Mail.Send` delegated)
+   - Select **Application permissions** (for `Mail.Send`/`Mail.Read`/`Mail.ReadWrite` app-only) or **Delegated permissions** (for `Mail.Send`/`Mail.ReadWrite` delegated)
    - Check the box and click **Add permissions**
 4. Click **Grant admin consent for [Tenant]** to grant consent
 
@@ -887,7 +887,7 @@ To grant the BFF API access to a new shared mailbox:
 | `Mail.ReadWrite` | Application | Threaded reply from a shared mailbox; mark inbound mail as read. Restricted by the same Application Access Policy | Intake status emails |
 | `Mail.ReadWrite` | Delegated | Threaded reply as the signed-in user (Graph `createReply` creates a draft first) | User-mode replies |
 
-**Phase 1-6**: Only `Mail.Send` (Application) is required. The Application Access Policy above restricts which mailboxes the app can use.
+**Phase 1-6**: Only `Mail.Send` (Application) is required for plain sends; threaded replies and intake status emails add `Mail.ReadWrite` (rows above). The Application Access Policy above restricts which mailboxes the app can use.
 
 **Phase 7**: Adds `Mail.Send` (Delegated) for user-context sending. This does NOT require an Application Access Policy because the user authenticates with their own credentials.
 
