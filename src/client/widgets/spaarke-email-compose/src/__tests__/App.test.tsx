@@ -243,6 +243,35 @@ describe('the compose widget: the draft', () => {
     expect(container.textContent).toContain('Hearing notice.pdf');
   });
 
+  it('shows a suggested attachment with its real size and counts it in the budget (#3556)', () => {
+    const { container } = mount(
+      host(
+        draftResult({ suggestedDocuments: [{ id: DOC_SUGGESTED, name: 'Brightwater NDA.docx', sizeBytes: 30286 }] })
+      ).connection
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Attachments (1)' }));
+    expect(container.textContent).toContain('Brightwater NDA.docx');
+    // 30,286 B is 29.6 KB: the row and the budget line both read it, and the budget line no longer starts from zero.
+    expect(container.textContent).toContain('29.6 KB / 35.0 MB');
+    expect(container.textContent).not.toContain('0 B / 35.0 MB');
+  });
+
+  it('flags suggested attachments that together pass the 35 MB budget (#3556)', () => {
+    const { container } = mount(
+      host(
+        draftResult({
+          suggestedDocuments: [
+            { id: DOC_SUGGESTED, name: 'Big one.pdf', sizeBytes: 20 * 1024 * 1024 },
+            { id: DOC_OTHER, name: 'Big two.pdf', sizeBytes: 20 * 1024 * 1024 },
+          ],
+        })
+      ).connection
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Attachments (2)' }));
+    expect(container.textContent).toContain('40.0 MB / 35.0 MB');
+    expect(container.textContent).toContain('Total attachment size exceeds 35.0 MB.');
+  });
+
   it('opens the composer again on a new draft', async () => {
     const first = host(draftResult());
     const view = mount(first.connection);
@@ -547,6 +576,33 @@ describe('parseComposeResult', () => {
         suggestedDocuments: [{ id: DOC_SUGGESTED, name: 'One.pdf' }],
       },
     });
+  });
+
+  it('keeps a suggested document size that is a non-negative number and treats any other as unknown (#3556)', () => {
+    const parsed = parseComposeResult(
+      draftResult({
+        suggestedDocuments: [
+          { id: DOC_SUGGESTED, name: 'Sized.pdf', sizeBytes: 30286 },
+          { id: DOC_OTHER, name: 'Zero.pdf', sizeBytes: 0 },
+          { id: 'c3333333-3333-4333-8333-333333333333', name: 'Negative.pdf', sizeBytes: -5 },
+          { id: 'd4444444-4444-4444-8444-444444444444', name: 'Text.pdf', sizeBytes: '12' },
+          { id: 'e5555555-5555-4555-8555-555555555555', name: 'Infinite.pdf', sizeBytes: Infinity },
+          { id: 'f6666666-6666-4666-8666-666666666666', name: 'Null.pdf', sizeBytes: null },
+          { id: '07777777-7777-4777-8777-777777777777', name: 'Absent.pdf' },
+        ],
+      })
+    );
+    expect(parsed.status).toBe('draft');
+    const docs = parsed.status === 'draft' ? parsed.draft.suggestedDocuments : [];
+    expect(docs.map(d => [d.name, d.sizeBytes])).toEqual([
+      ['Sized.pdf', 30286],
+      ['Zero.pdf', 0],
+      ['Negative.pdf', undefined],
+      ['Text.pdf', undefined],
+      ['Infinite.pdf', undefined],
+      ['Null.pdf', undefined],
+      ['Absent.pdf', undefined],
+    ]);
   });
 
   it('refuses a result that is no draft, and a draft for something other than a matter', () => {

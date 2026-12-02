@@ -195,7 +195,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             .Where(shown.ContainsKey)
             .Distinct()
             .Select(id => DocumentToolSupport.RowOf(shown[id]))
-            .Select(row => new SuggestedDocument(row.Id, row.Name))
+            .Select(row => new SuggestedDocument(row.Id, row.Name, row.SizeBytes))
             .ToList();
 
         var draft = new Draft(
@@ -298,7 +298,11 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     /// <summary>The regarding matter. <c>Name</c> is absent: the document source carries no matter name (D-023-names).</summary>
     internal sealed record Regarding(string EntityType, string Id, string? Name);
 
-    internal sealed record SuggestedDocument(string Id, string Name);
+    /// <summary>
+    /// A suggested attachment. <c>SizeBytes</c> is structured-only (ADR-015: the model-visible text names documents, never sizes); it is
+    /// omitted when the document's size is unknown, and the widget counts it toward the attachment budget.
+    /// </summary>
+    internal sealed record SuggestedDocument(string Id, string Name, long? SizeBytes);
 
     internal sealed record ComposeInput(Guid MatterId, string[] To, string[] Cc, string Subject, string Body, Guid[] SuggestedDocumentIds);
 
