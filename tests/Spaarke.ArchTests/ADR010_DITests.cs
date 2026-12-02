@@ -459,7 +459,13 @@ public class ADR010_DITests
         // ───────── Ceiling 175 → 176, 2026-12-01 (spaarke-intake-pipeline-r1 merge of master 0478529063) ─────────
         // Master is at 175 (the entries above); this branch adds the IIntakeHarness -> NdaIntakeHarness mapping (task 015 entry
         // above), so 175 + 1 = 176.
-        const int knownOneToOneCeiling = 176;
+        // ───────── Ceiling 176 → 177, 2026-12-02 (spaarke-intake-pipeline-r1 task 021b) ─────────
+        // IIntakeDoorReturn -> FrontDoorReturn. The interface is task 013's per-channel Return slot: IntakeRunJobHandler takes
+        // IEnumerable<IIntakeDoorReturn> and picks the door by IIntakeDoorReturn.Channel, so it is a multiple-implementation seam that
+        // has one implementation today (Console 022, email 043 and Copilot 044 each add a door). Doubled in tests (IntakeRunTestBed
+        // RecordingDoor, FrontDoorReturnTests MarkerWritingDoor). Accepted. Falsifiable: if no second door is planned any more, the
+        // handler takes the concrete FrontDoorReturn and the ceiling drops by 1.
+        const int knownOneToOneCeiling = 177;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

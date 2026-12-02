@@ -63,7 +63,7 @@ public static class JobProcessingModule
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
         // approval, is a persisted status). Unconditional: IAgreementAi resolves to its Null peer when the AI gate is off
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
-        // Door returns plug in as IIntakeDoorReturn (none yet: Front Door 021, Console 022, email 043, Copilot 044).
+        // Door returns plug in as IIntakeDoorReturn (Front Door 021b below; Console 022, email 043, Copilot 044 to come).
         services.Configure<IntakePipelineOptions>(configuration.GetSection(IntakePipelineOptions.SectionName));
         // Task 020 (FR-12): the requester status email. Called only by IntakeRunStore (the one owner of the request stage). Off until
         // IntakePipeline:StatusEmails:Enabled is true (ADR-032); it sends through CommunicationService, shared mailbox, app-only.
@@ -79,6 +79,10 @@ public static class JobProcessingModule
         // Task 021a (FR-13): the Front Door door's trigger, called by the service-request document upload route after the document
         // exists. Unconditional (the route maps unconditionally; its dependencies are); off by IntakePipeline:Doors:FrontDoor (ADR-032).
         services.AddScoped<Sprk.Bff.Api.Services.Intake.FrontDoorIntake>();
+        // Task 021b (FR-13 b/c): the Front Door door's Return (channel Front Door): release the approved ReturnRoles outputs through
+        // CoreAncestorResolver's Return release (uac-r2 reviews it), then the one return message. Unconditional, like the orchestrator
+        // that resolves it; a run reaches Return only after approval.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.FrontDoorReturn>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

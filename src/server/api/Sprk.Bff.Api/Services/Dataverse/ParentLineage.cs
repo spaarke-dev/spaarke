@@ -1679,6 +1679,9 @@ internal static class InheritedAccessPermission
             // provisional while its value is untouched.
             if (record is { OwnProvisional: true } && record.OwnPermission == ownValue)
                 parentless = record.KeepingProvisionalWith(parentless);
+            // Task 021b: the until-return hold is a plain own narrowing here; its marker stays while the value is untouched.
+            if (record is { OwnUntilReturn: true } && record.OwnPermission == ownValue)
+                parentless = record.KeepingUntilReturnWith(parentless);
             var writeParentless = record is null ? ownValue is not null : !parentless.SameAs(record);
             return new DocumentDecision
             {
@@ -1702,6 +1705,12 @@ internal static class InheritedAccessPermission
             false, SecureRootInheritance.PermissionOf(floorRank), false, own);
         if (stillProvisional && record is not null)
             next = record.KeepingProvisionalWith(next); // round 122: unreleased and untouched, so it stays provisional
+        // Task 021b: the until-return hold is a plain own narrowing to this rule (own stands, max(own, inherited)); its marker
+        // is kept while the stored value is untouched since the record was written, so the Return release can still find it.
+        // Any other stored value is a person's edit (round 87), and the record written for it carries no marker.
+        if (record is { OwnUntilReturn: true } && own == record.OwnPermission
+            && storedRank == Math.Max(SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission)))
+            next = record.KeepingUntilReturnWith(next);
         var writeRecord = record is null || !next.SameAs(record);
         return new DocumentDecision
         {

@@ -84,6 +84,18 @@ public static class IntakeRunCodes
     /// Pending, nothing ran) so an administrator's run re-drive (task 023, <c>requireHeld</c>) sends it.
     /// </summary>
     public const string EnqueueFailed = "intake.enqueue_failed";
+
+    /// <summary>
+    /// Task 021b: the Front Door's Return could not release the approved outputs (a document is not the run's approved output, its
+    /// version changed since approval, the release could not be decided, or its all-or-nothing write failed). Nothing was released.
+    /// </summary>
+    public const string ReturnReleaseFailed = "intake.return_release_failed";
+
+    /// <summary>
+    /// Task 021b: the outputs were released but the return message could not be posted (no author, the thread step failed, or a fault).
+    /// A re-drive counts the release as done and posts the message once.
+    /// </summary>
+    public const string ReturnMessageFailed = "intake.return_message_failed";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>
@@ -466,6 +478,37 @@ public sealed record IntakeReturnContext
     public IReadOnlyDictionary<string, Guid> DocumentIdsByRole { get; init; } = new Dictionary<string, Guid>();
     public IReadOnlyList<string> ReturnDocumentRoles { get; init; } = Array.Empty<string>();
     public string? CorrelationId { get; init; }
+
+    /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
+    /// document id → version id). A document with no entry was not approved.</summary>
+    public IReadOnlyDictionary<Guid, string> ApprovedVersions { get; init; } = new Dictionary<Guid, string>();
+
+    /// <summary>Task 021b: the run's markers as read before the door was called (marker name → key).</summary>
+    public IReadOnlyDictionary<string, string> Markers { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Task 021b: writes (key) or removes (null) one run marker through the delivery's own fenced run write, so a door can put its
+    /// marker down BEFORE a send and take it back when the send is known not to have happened.
+    /// </summary>
+    public required Func<string, string?, CancellationToken, Task> WriteMarkerAsync { get; init; }
+}
+
+/// <summary>Task 021b: how a door's return ended. <see cref="HoldCode"/> set (an <see cref="IntakeRunCodes"/> value): the run is held at
+/// Return with admin attention, never reported as returned.</summary>
+public sealed record IntakeDoorReturnOutcome
+{
+    public string? HoldCode { get; private init; }
+
+    /// <summary>A closed sub-code for the admin-attention text (never content).</summary>
+    public string? Detail { get; private init; }
+
+    public static IntakeDoorReturnOutcome Returned { get; } = new();
+
+    public static IntakeDoorReturnOutcome Held(string code, string? detail = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail };
+    }
 }
 
 /// <summary>
@@ -484,5 +527,7 @@ public interface IIntakeDoorReturn
     /// <summary>The <see cref="IntakeChannels"/> value this door returns through.</summary>
     int Channel { get; }
 
-    Task ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken);
+    /// <summary>Returns the run through the door. Task 021b: <see cref="IntakeDoorReturnOutcome.Held"/> holds the run at Return (the
+    /// orchestrator writes the hold); an exception is a retryable failure of the delivery, as before.</summary>
+    Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken);
 }

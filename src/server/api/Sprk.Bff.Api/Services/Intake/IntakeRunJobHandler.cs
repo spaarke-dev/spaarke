@@ -474,8 +474,28 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 DocumentIdsByRole = state.Outputs?.DocumentIdsByRole ?? new Dictionary<string, Guid>(),
                 ReturnDocumentRoles = state.Outputs?.ReturnDocumentRoles ?? Array.Empty<string>(),
                 CorrelationId = d.Job.CorrelationId,
+                // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
+                ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),
+                Markers = new Dictionary<string, string>(state.Markers, StringComparer.Ordinal),
+                WriteMarkerAsync = (name, key, t) => WriteAsync(d, IntakeRunStage.Return, s =>
+                {
+                    if (key is null)
+                    {
+                        s.Markers.Remove(name);
+                    }
+                    else
+                    {
+                        s.Markers[name] = key;
+                    }
+                }, t),
             };
-            await WhileHeartbeatingAsync(d, t => door.ReturnAsync(returnContext, t), ct).ConfigureAwait(false);
+            var returned = await WhileHeartbeatingAsync(d, t => door.ReturnAsync(returnContext, t), ct).ConfigureAwait(false);
+            if (returned.HoldCode is { } held)
+            {
+                // Task 021b: the door could not return (nothing reported as returned that was not); a re-drive calls it again.
+                return await HoldAsync(d, IntakeRunStage.Return, held, returned.Detail, ct).ConfigureAwait(false);
+            }
+
             state = await WriteAsync(d, IntakeRunStage.Return, s => s.MarkCompleted(IntakeRunStage.Return), ct).ConfigureAwait(false);
         }
 

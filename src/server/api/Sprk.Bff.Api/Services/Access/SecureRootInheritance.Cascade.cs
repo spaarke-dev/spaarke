@@ -334,9 +334,21 @@ internal sealed record AccessInheritance(
     internal bool OwnProvisional { get; private init; }
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 task 021b (uac-r2's release shape, point 1): the own narrowing is the SYSTEM hold an intake
+    /// harness puts on its outputs until the request's Return (<c>NdaIntakeHarness.RestrictUntilReturn</c>), not one a person
+    /// chose. Everywhere but the Return release it is a plain own narrowing: <see cref="OwnPermissionOf(int, int?, AccessInheritance?, int, bool, out bool)"/>
+    /// ignores it, so the reconciler keeps the Restricted as max(own, inherited). The Return release
+    /// (<c>CoreAncestorResolver.PlanReturnReleaseAsync</c>) lifts the narrowing only while this marker is still on the row and the
+    /// stored value is untouched; a narrowing a person set (no marker) stays (round 87). Set ONLY by
+    /// <see cref="OwnNarrowingUntilReturn"/> and read back by <see cref="Parse"/> (<c>AccessInheritanceUntilReturnMarkerGuardTests</c>);
+    /// a later record keeps it only through <see cref="KeepingUntilReturnWith"/>, and every <c>with</c> drops it.
+    /// </summary>
+    internal bool OwnUntilReturn { get; private init; }
+
+    /// <summary>
     /// Round 122 fix round 1 (K3): the copy constructor every <c>record with { … }</c> runs. It copies the facts and DROPS
     /// <see cref="OwnProvisional"/>, so a <c>with</c> can never carry the marker by accident; <see cref="KeepingProvisionalWith"/>
-    /// sets it again, explicitly.
+    /// sets it again, explicitly. Task 021b: it drops <see cref="OwnUntilReturn"/> the same way.
     /// </summary>
     private AccessInheritance(AccessInheritance original)
     {
@@ -346,7 +358,7 @@ internal sealed record AccessInheritance(
         FloorPermission = original.FloorPermission;
         OwnSecure = original.OwnSecure;
         OwnPermission = original.OwnPermission;
-        // OwnProvisional is deliberately not copied.
+        // OwnProvisional and OwnUntilReturn are deliberately not copied.
     }
 
     /// <summary>The column (Multiple lines of text) on <c>sprk_workassignment</c> and <c>sprk_project</c> (field-secured), and on
@@ -379,12 +391,13 @@ internal sealed record AccessInheritance(
     /// </summary>
     private sealed record Stored(
         int V, IReadOnlyList<string>? Parents, bool FloorSecure, int FloorPermission, bool OwnSecure, int? OwnPermission,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnProvisional);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnProvisional,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnUntilReturn = false);
 
-    /// <summary>The column's text.</summary>
+    /// <summary>The column's text. Task 021b: <c>ownUntilReturn</c> is written only when true, as <c>ownProvisional</c> is.</summary>
     internal string Serialize() =>
         JsonSerializer.Serialize(
-            new Stored(Version, Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional), Json);
+            new Stored(Version, Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional, OwnUntilReturn), Json);
 
     /// <summary>The record in <paramref name="text"/>: <c>(null, false)</c> when there is none yet, <c>(null, true)</c> when it
     /// cannot be read (never guessed at — the caller loosens nothing).</summary>
@@ -405,9 +418,15 @@ internal sealed record AccessInheritance(
                 || SecureRootInheritance.RankOf(stored.FloorPermission) < 0
                 || (stored.OwnPermission is { } own && SecureRootInheritance.RankOf(own) < 0))
                 return (null, true);
+
+            // Task 021b: the until-return marker exists only on an own Restricted, never with the provisional one (its factory
+            // writes exactly that). Any other shape was not written by the BFF: unreadable, so the row is only ever raised.
+            if (stored.OwnUntilReturn
+                && (stored.OwnProvisional || stored.OwnPermission != InheritedAccessPermission.Restricted))
+                return (null, true);
             return (new AccessInheritance(stored.Parents, stored.FloorSecure, stored.FloorPermission, stored.OwnSecure,
                 stored.OwnPermission)
-            { OwnProvisional = stored.OwnProvisional }, false);
+            { OwnProvisional = stored.OwnProvisional, OwnUntilReturn = stored.OwnUntilReturn }, false);
         }
         catch (JsonException)
         {
@@ -415,10 +434,12 @@ internal sealed record AccessInheritance(
         }
     }
 
-    /// <summary>Same facts (the parent list compared as a set), including the provisional marker (owner round 122).</summary>
+    /// <summary>Same facts (the parent list compared as a set), including the provisional marker (owner round 122) and the
+    /// until-return marker (task 021b).</summary>
     internal bool SameAs(AccessInheritance? other) =>
         other is not null && FloorSecure == other.FloorSecure && FloorPermission == other.FloorPermission
         && OwnSecure == other.OwnSecure && OwnPermission == other.OwnPermission && OwnProvisional == other.OwnProvisional
+        && OwnUntilReturn == other.OwnUntilReturn
         && new HashSet<string>(Parents, StringComparer.OrdinalIgnoreCase).SetEquals(other.Parents);
 
     /// <summary>
@@ -540,6 +561,44 @@ internal sealed record AccessInheritance(
             OwnProvisional = OwnProvisional && facts.OwnPermission == OwnPermission,
         };
     }
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 021b: <see cref="OwnNarrowing"/> of Restricted marked <see cref="OwnUntilReturn"/>: the
+    /// system hold an intake harness puts on each output it files, lifted only by the request's Return release
+    /// (<c>CoreAncestorResolver.PlanReturnReleaseAsync</c>). The ONE setter of the marker, called only by
+    /// <c>NdaIntakeHarness.RestrictUntilReturn</c> (<c>AccessInheritanceUntilReturnMarkerGuardTests</c>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="permission"/> is not Restricted.</exception>
+    internal static AccessInheritance OwnNarrowingUntilReturn(int permission)
+    {
+        if (permission != InheritedAccessPermission.Restricted)
+            throw new ArgumentOutOfRangeException(nameof(permission), permission, "The until-return hold is Restricted.");
+        return new AccessInheritance(Array.Empty<string>(), false, InheritedAccessPermission.Standard, false, permission)
+        {
+            OwnUntilReturn = true,
+        };
+    }
+
+    /// <summary>
+    /// Task 021b: <paramref name="facts"/> with this record's <see cref="OwnUntilReturn"/> kept, as
+    /// <see cref="KeepingProvisionalWith"/> keeps the provisional marker. The document rule calls it only while the stored value is
+    /// untouched since this record was written, and the marker is kept only when <paramref name="facts"/> carry the SAME own value.
+    /// </summary>
+    internal AccessInheritance KeepingUntilReturnWith(AccessInheritance facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new AccessInheritance(facts.Parents, facts.FloorSecure, facts.FloorPermission, facts.OwnSecure, facts.OwnPermission)
+        {
+            OwnUntilReturn = OwnUntilReturn && facts.OwnPermission == OwnPermission,
+        };
+    }
+
+    /// <summary>
+    /// Task 021b: this record with its own narrowing removed (no own value, no marker), the same parents and last floor. The
+    /// input of the Return release's decision (uac-r2 point 2): "<c>DecideDocument</c> on the record with the own narrowing removed".
+    /// </summary>
+    internal AccessInheritance WithoutOwnNarrowing() =>
+        new(Parents, FloorSecure, FloorPermission, OwnSecure: false, OwnPermission: null);
 }
 
 /// <summary>

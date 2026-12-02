@@ -1,0 +1,480 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses.Nda;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 021b (POML criteria 5, 6, 7; uac-r2's (b) and (g)): the Front Door door's Return
+/// (<see cref="FrontDoorReturn"/>) over an in-memory Dataverse (<see cref="SecureChildShareWorld"/>) with the REAL release
+/// (<see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> / <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/>,
+/// an all-or-nothing transaction) and the REAL external listing decision (<see cref="ExternalDocumentNarrowing"/>).
+/// </summary>
+/// <remarks>
+/// The door's four seams are the test's: the SPE version read, the BFF-identity provenance check, the author lookup and the
+/// thread post (<see cref="TestDoor"/>). The post's own behaviour (a systemuser author is Outgoing / Send; a coded problem wrote
+/// nothing) is <c>CommunicationService</c>'s and tested there. The release cases (a), (c)–(f) are <c>ReturnReleaseTests</c>.
+/// </remarks>
+public class FrontDoorReturnTests
+{
+    private const int Standard = InheritedAccessPermission.Standard;
+    private const int Restricted = InheritedAccessPermission.Restricted;
+    private const string Document = "sprk_document";
+    private const string RequestNumber = "SR-0042";
+    private const string ApprovedVersion = "v1";
+
+    private static readonly Guid RunId = Guid.Parse("021b0000-0000-4000-8000-0000000000a1");
+    private static readonly Guid RequestId = Guid.Parse("021b0000-0000-4000-8000-0000000000a2");
+    private static readonly Guid SourceDocument = Guid.Parse("021b0000-0000-4000-8000-0000000000a3");
+    private static readonly Guid Attorney = Guid.Parse("021b0000-0000-4000-8000-0000000000a4");
+
+    private static readonly Guid External = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole);
+    private static readonly Guid Clean = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole);
+    private static readonly Guid Redline = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.RedlineRole);
+
+    private readonly SecureChildShareWorld _world = SecureChildShareWorld.Standard();
+    private readonly CapturingLoggerProvider _logs = new();
+    private readonly Dictionary<string, string> _markers = new(StringComparer.Ordinal);
+
+    /// <summary>What happened, in order: <c>marker:{name}={key|null}</c>, <c>post</c>, <c>transaction</c>.</summary>
+    private readonly List<string> _events = new();
+
+    private readonly List<(Guid RequestId, string Body, CallerPrincipal Author)> _posts = new();
+    private Exception? _transactionFault;
+
+    public FrontDoorReturnTests()
+    {
+        _world.Add(IntakeRunStore.RequestEntity, RequestId, ("sprk_servicerequestnumber", RequestNumber));
+        // The requester's upload: filed on the request, never narrowed.
+        _world.OrdinaryChild(Document, SourceDocument);
+        _world.Set(Document, SourceDocument, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
+        foreach (var output in new[] { External, Clean, Redline })
+            PlantOutput(output);
+    }
+
+    // ── The release and the message (criteria 5, 6; uac-r2 (b)) ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReturnAsync_ApprovedRun_ReleasesExternalAndClean_KeepsTheRedlineHeld_ThenPostsOneMessage()
+    {
+        var door = Door();
+
+        var outcome = await door.ReturnAsync(Context(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Clean).Should().Be(Standard);
+        StoredLevel(Redline).Should().Be(Restricted, "owner 2026-12-02: the internal redline is never returned");
+        RecordOf(Redline).OwnUntilReturn.Should().BeTrue("the redline's row is not touched at all");
+
+        var post = _posts.Should().ContainSingle().Subject;
+        post.RequestId.Should().Be(RequestId, "the message is regarding the request, so the requester's bell fires");
+        post.Body.Should().Be($"{FrontDoorReturn.MessageText} Request {RequestNumber}.");
+        post.Author.SystemUserId.Should().Be(Attorney, "the approving attorney is the sender, never the app identity");
+        post.Author.Plane.Should().Be(CallerPrincipalPlane.Workforce);
+        _events.Should().Equal("transaction", $"marker:{FrontDoorReturn.MessageMarker}={FrontDoorReturn.MessageKey(RunId)}", "post");
+        _markers.Should().ContainKey(FrontDoorReturn.MessageMarker);
+    }
+
+    [Theory]
+    [InlineData(NdaIntakeHarness.RedlineRole)]
+    [InlineData("summary")]
+    public async Task ReturnAsync_ARoleOutsideTheReturnRoles_HoldsAndReleasesNothing(string role)
+    {
+        // uac-r2 (b): a role the harness does not return (the internal redline, or any other) is never released, and its
+        // presence holds the run rather than returning a partial set.
+        var outcome = await Door().ReturnAsync(Context() with
+        {
+            ReturnDocumentRoles = [NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole, role],
+        }, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be("role_not_returnable");
+        NothingReleasedAndNothingPosted();
+    }
+
+    [Theory]
+    [InlineData("not approved", "output_not_approved")]
+    [InlineData("a version changed since approval", "output_version_changed")]
+    [InlineData("no current version", "output_version_unreadable")]
+    [InlineData("not created by the BFF identity", "output_provenance")]
+    [InlineData("filed on another request", "output_provenance")]
+    [InlineData("not at the harness's id", "output_id_mismatch")]
+    [InlineData("a row that cannot be read", "output_unreadable")]
+    public async Task ReturnAsync_AnOutputThatFailsItsChecks_HoldsAndReleasesNothing(string shape, string detail)
+    {
+        var door = Door();
+        var context = Context();
+        switch (shape)
+        {
+            case "not approved":
+                context = context with { ApprovedVersions = new Dictionary<Guid, string> { [External] = ApprovedVersion } };
+                break;
+            case "a version changed since approval":
+                door.Versions[Clean] = "v2";
+                break;
+            case "no current version":
+                door.Versions[Clean] = null;
+                break;
+            case "not created by the BFF identity":
+                door.CreatedByTheBff.Remove(Clean);
+                break;
+            case "filed on another request":
+                _world.Set(Document, Clean, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, Guid.NewGuid()));
+                break;
+            case "not at the harness's id":
+                context = context with
+                {
+                    DocumentIdsByRole = new Dictionary<string, Guid>(context.DocumentIdsByRole) { [NdaIntakeHarness.CleanRole] = SourceDocument },
+                };
+                break;
+            case "a row that cannot be read":
+                _world.FailingRowReadsOf(Document, Clean);
+                break;
+        }
+
+        var outcome = await door.ReturnAsync(context, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(detail);
+        NothingReleasedAndNothingPosted();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_WhenTheReleaseWriteFails_HoldsWithNothingReleased_AndNoMessage()
+    {
+        // Criterion 5: the release is all or nothing; a failure holds the run and nothing is reported as returned.
+        _transactionFault = new System.Data.DBConcurrencyException("Test: a row changed since the plan.");
+
+        var outcome = await Door().ReturnAsync(Context(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be("release_write_failed");
+        NothingReleasedAndNothingPosted();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_WhenThePlanHolds_WritesNothing_AndNoMessage()
+    {
+        // Criterion 5 / uac-r2 (e): one output that cannot be decided holds the whole release.
+        _world.Set(Document, Clean, AccessInheritance.Column, "{not json");
+
+        var outcome = await Door().ReturnAsync(Context(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.RecordUnreadable);
+        NothingReleasedAndNothingPosted(recordUnreadable: Clean);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_RedeliveredWithTheMessageMarkerDown_PostsNothingAndWritesNothing()
+    {
+        // Criterion 6: one message per run. The marker is written before the post, so a redelivery after it posts none.
+        await Door().ReturnAsync(Context(), default);
+        _events.Clear();
+
+        var outcome = await Door().ReturnAsync(Context(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _posts.Should().ContainSingle();
+        _events.Should().BeEmpty("no read-modify-write, no transaction and no post on a redelivery");
+    }
+
+    [Fact]
+    public async Task ReturnAsync_ThreadUnavailable_TakesTheMarkerBackAndHolds_ThenTheReDrivePostsOnce_CountingTheReleaseAsDone()
+    {
+        // Criterion 6: a post refused with a coded problem wrote nothing visible (the thread step's 503 retires its row).
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+
+        var held = await door.ReturnAsync(Context(), default);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be("message_not_posted");
+        _markers.Should().NotContainKey(FrontDoorReturn.MessageMarker, "the marker is taken back, so a re-drive posts the message");
+        StoredLevel(External).Should().Be(Standard, "the release landed before the message");
+        _posts.Should().BeEmpty();
+
+        _events.Clear();
+        door.PostFault = null;
+        var redriven = await door.ReturnAsync(Context(), default);
+
+        redriven.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _posts.Should().ContainSingle();
+        _events.Should().NotContain("transaction", "the released outputs read as already released: nothing is written again");
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Redline).Should().Be(Restricted);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_PostWithAnUnknownOutcome_KeepsTheMarkerAndHolds_AndTheReDrivePostsNoSecondMessage()
+    {
+        // Known limit (at most one message): a fault that is not a coded refusal may have posted, so the marker stays.
+        var door = Door();
+        door.PostFault = new TimeoutException("Test: the post timed out.");
+
+        var held = await door.ReturnAsync(Context(), default);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be("message_outcome_unknown");
+        _markers.Should().ContainKey(FrontDoorReturn.MessageMarker);
+
+        door.PostFault = null;
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _posts.Should().BeEmpty("never a second message: the first may have landed");
+    }
+
+    [Fact]
+    public async Task ReturnAsync_NoSingleApprovingAttorney_HoldsTheMessage_NeverPostsAsAnotherIdentity()
+    {
+        var door = Door();
+        door.Author = null;
+
+        var held = await door.ReturnAsync(Context(), default);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be("author_unavailable");
+        _posts.Should().BeEmpty();
+        _markers.Should().NotContainKey(FrontDoorReturn.MessageMarker, "the marker is written only when a post is about to be made");
+    }
+
+    [Fact]
+    public async Task ReturnAsync_LogsAndMessage_CarryIdsAndCodesOnly()
+    {
+        // Criterion 7 (ADR-015): no document names, no clause text, no request title in the logs or the message.
+        foreach (var id in new[] { External, Clean, Redline, SourceDocument })
+            _world.Set(Document, id, "sprk_documentname", "Planted confidential clause text");
+        _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_name", "Planted request title");
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Planted problem title", statusCode: 503);
+
+        await door.ReturnAsync(Context(), default);
+        door.PostFault = null;
+        await door.ReturnAsync(Context(), default);
+
+        _logs.AllText().Should().NotContain("Planted");
+        _posts.Should().ContainSingle().Which.Body.Should().NotContain("Planted");
+    }
+
+    // ── uac-r2 (g): nothing visible before approval; after it, exactly external + clean ──────────────────────────
+
+    [Fact]
+    public async Task ExternalListing_BeforeTheReturn_HidesEveryOutput_AfterIt_ShowsExactlyExternalAndClean()
+    {
+        var before = await ExternalListingAsync();
+
+        before.Should().BeEquivalentTo([SourceDocument], "an output created by the harness is hidden until the request's Return");
+
+        (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        var after = await ExternalListingAsync();
+
+        after.Should().BeEquivalentTo([SourceDocument, External, Clean], "the internal redline stays hidden");
+    }
+
+    // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
+
+    [Fact]
+    public async Task ProcessAsync_DoorHolds_HoldsTheRunAtReturn_NotReturned_AndTheReDriveCompletes()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.CreateRunAsync();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Approve(runId);
+        bed.Door.HoldWith = IntakeRunCodes.ReturnReleaseFailed;
+
+        var held = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        held.Status.Should().Be(JobStatus.Poisoned);
+        bed.RunStatus(runId).Should().Be((int)ProcessingJobStatus.InProgress, "held is neither Failed nor Completed");
+        bed.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<string>(IntakeRunStore.RunErrorCode)
+            .Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        bed.RequestStage().Should().NotBe(IntakeRequestStages.Returned, "nothing is reported as returned that was not");
+
+        bed.Door.HoldWith = null;
+        var redriven = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        redriven.Status.Should().Be(JobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        bed.Door.Keys.Should().HaveCount(2, "the re-drive calls the door again");
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TheDoorsMarker_IsStoredOnTheRun_AndGivenToTheNextDelivery()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.CreateRunAsync();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Approve(runId);
+        var door = new MarkerWritingDoor();
+
+        (await bed.CreateHandler(door).ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        bed.Run(runId).State.Markers.Should().Contain(FrontDoorReturn.MessageMarker, FrontDoorReturn.MessageKey(runId));
+        door.HoldFirst = false;
+        (await bed.CreateHandler(door).ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        door.MarkersSeen[^1].Should().Contain(FrontDoorReturn.MessageMarker, FrontDoorReturn.MessageKey(runId),
+            "the re-drive's door sees the marker the first delivery wrote");
+    }
+
+    // ── seams ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The door, with its SPE, provenance, author and post seams answered by the test.</summary>
+    private sealed class TestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : FrontDoorReturn(null!, null!, release, null!, null!, null!, entities, test._logs.CreateLogger<FrontDoorReturn>())
+    {
+        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
+        public HashSet<Guid> CreatedByTheBff { get; } = [External, Clean, Redline];
+        public Guid? Author { get; set; } = Attorney;
+        public Exception? PostFault { get; set; }
+
+        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
+            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
+
+        internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
+            Task.FromResult(CreatedByTheBff.Contains(row.Id));
+
+        internal override Task<Guid?> ResolveAuthorUserAsync(Guid requestId, CancellationToken ct) => Task.FromResult(Author);
+
+        internal override Task PostMessageAsync(Guid requestId, string body, CallerPrincipal author, CancellationToken ct)
+        {
+            if (PostFault is { } fault)
+                throw fault;
+            test._events.Add("post");
+            test._posts.Add((requestId, body, author));
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>A door that writes the message marker through the handler's fenced write, then holds once.</summary>
+    private sealed class MarkerWritingDoor : IIntakeDoorReturn
+    {
+        public bool HoldFirst { get; set; } = true;
+        public List<IReadOnlyDictionary<string, string>> MarkersSeen { get; } = new();
+        public int Channel => IntakeChannels.FrontDoor;
+
+        public async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+        {
+            MarkersSeen.Add(context.Markers);
+            if (!context.Markers.ContainsKey(FrontDoorReturn.MessageMarker))
+                await context.WriteMarkerAsync(FrontDoorReturn.MessageMarker, FrontDoorReturn.MessageKey(context.RunId), cancellationToken);
+            return HoldFirst ? IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "message_outcome_unknown") : IntakeDoorReturnOutcome.Returned;
+        }
+    }
+
+    // ── harness ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private TestDoor Door()
+    {
+        var entities = Entities();
+        return new TestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+    }
+
+    /// <summary>The Return context the handler builds for an approved run whose outputs the harness filed.</summary>
+    private IntakeReturnContext Context() => new()
+    {
+        RequestId = RequestId,
+        RunId = RunId,
+        IdempotencyKey = $"intake-return:{RunId:N}",
+        DocumentIdsByRole = new Dictionary<string, Guid>
+        {
+            [NdaIntakeHarness.RedlineRole] = Redline,
+            [NdaIntakeHarness.ExternalRole] = External,
+            [NdaIntakeHarness.CleanRole] = Clean,
+        },
+        ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
+        ApprovedVersions = new Dictionary<Guid, string> { [Redline] = ApprovedVersion, [External] = ApprovedVersion, [Clean] = ApprovedVersion },
+        Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
+        WriteMarkerAsync = (name, key, _) =>
+        {
+            _events.Add($"marker:{name}={key ?? "null"}");
+            if (key is null)
+                _markers.Remove(name);
+            else
+                _markers[name] = key;
+            return Task.CompletedTask;
+        },
+    };
+
+    /// <summary>An output as the NDA harness creates it (task 015a): Restricted, with the until-return hold, filed on the request.</summary>
+    private void PlantOutput(Guid id)
+    {
+        var create = new CreateDocumentRequest { Name = "output", ContainerId = "container" };
+        NdaIntakeHarness.RestrictUntilReturn(create);
+        _world.OrdinaryChild(Document, id);
+        if (create.AccessPermission is { } level)
+            _world.Set(Document, id, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, id, AccessInheritance.Column, create.AccessInheritanceRecord);
+        _world.Set(Document, id, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
+    }
+
+    /// <summary>
+    /// The request's documents the external requester's listing shows: every document filed on the request, decided by the
+    /// production narrowing (<see cref="ExternalDocumentNarrowing"/>) over its rows as the module reads them.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>> ExternalListingAsync()
+    {
+        var ids = new[] { SourceDocument, External, Clean, Redline };
+        var rows = ids
+            .Select(id => ExternalDocumentNarrowing.FromEntity(_world.Retrieve(Document, id, ExternalDocumentNarrowing.FetchAttributes.ToArray())))
+            .ToList();
+        var decided = await ExternalDocumentNarrowing.DecideAsync(rows, NoRead, default);
+        decided.Faulted.Should().BeFalse();
+        return ids.Where(decided.IsVisible).ToList();
+    }
+
+    private static Task<IReadOnlyList<Dictionary<string, JsonElement>>> NoRead(string set, string odata, CancellationToken ct) =>
+        throw new InvalidOperationException($"No read was expected ({set}): the outputs have no parent document or communication.");
+
+    private IGenericEntityService Entities()
+    {
+        var entities = SecureChildShareWorld.EntitiesOver(() => _world);
+        entities
+            .Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                _events.Add("transaction");
+                if (_transactionFault is { } fault)
+                    throw fault; // the transaction failed: nothing landed
+                foreach (var request in requests.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>())
+                    _world.UpdateIfVersion(request.Target.LogicalName, request.Target.Id, request.Target.RowVersion,
+                        request.Target.Attributes.ToDictionary(a => a.Key, a => a.Value));
+                return Task.CompletedTask;
+            });
+        return entities.Object;
+    }
+
+    private void NothingReleasedAndNothingPosted(Guid? recordUnreadable = null)
+    {
+        foreach (var output in new[] { External, Clean, Redline })
+        {
+            StoredLevel(output).Should().Be(Restricted);
+            if (output != recordUnreadable)
+                RecordOf(output).OwnUntilReturn.Should().BeTrue();
+        }
+
+        _posts.Should().BeEmpty();
+        _markers.Should().NotContainKey(FrontDoorReturn.MessageMarker);
+    }
+
+    private int? StoredLevel(Guid document) => _world.ValueOf<OptionSetValue>(Document, document, InheritedAccessPermission.Column)?.Value;
+
+    private AccessInheritance RecordOf(Guid document)
+    {
+        var (record, unreadable) = AccessInheritance.Parse(_world.ValueOf<string>(Document, document, AccessInheritance.Column));
+        unreadable.Should().BeFalse();
+        return record!;
+    }
+}

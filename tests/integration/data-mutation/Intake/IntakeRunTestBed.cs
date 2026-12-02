@@ -150,7 +150,8 @@ internal sealed class IntakeRunTestBed
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
         Store.CreateRunAsync(RequestId, passKey, content.Length == 0 ? [DocumentId] : content, CorrelationId, initiatedBy: null, CancellationToken.None);
 
-    public IntakeRunJobHandler CreateHandler()
+    /// <summary>The handler over this bed; <paramref name="door"/> replaces <see cref="Door"/> (task 021b: a door that writes markers).</summary>
+    public IntakeRunJobHandler CreateHandler(IIntakeDoorReturn? door = null)
     {
         var routing = new Mock<IConsumerRoutingService>();
         routing
@@ -164,7 +165,7 @@ internal sealed class IntakeRunTestBed
             registry,
             AgreementAi.Object,
             TextReader.Object,
-            [Door],
+            [door ?? Door],
             Options,
             Signals.Object,
             Time,
@@ -275,14 +276,17 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
     public List<string> Keys { get; } = new();
     public int Channel { get; } = channel;
 
-    public Task ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+    /// <summary>Task 021b: when set, the door answers Held with this code (and records the key first).</summary>
+    public string? HoldWith { get; set; }
+
+    public Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         lock (Keys)
         {
             Keys.Add(context.IdempotencyKey);
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code) : IntakeDoorReturnOutcome.Returned);
     }
 }
 

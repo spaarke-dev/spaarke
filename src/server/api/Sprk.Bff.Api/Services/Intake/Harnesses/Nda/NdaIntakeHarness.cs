@@ -1409,15 +1409,24 @@ public class NdaIntakeHarness : IIntakeHarness
     /// for a submission. The external plane hides an own-Restricted document without a read (<c>ExternalDocumentNarrowing</c>,
     /// <c>own_restricted</c>), so the requester's documents list shows no output before approval; the request's owner team (the
     /// approvers) owns them, which Restricted does not narrow. Lifting it for <see cref="ReturnRoles"/> at Return is the door tasks'
-    /// (021, 043).
+    /// (021, 043). Task 021b (uac-r2's release shape, point 1): the record carries the until-return marker
+    /// (<see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilReturn"/>, whose ONE caller this is), so the
+    /// Return release can tell this system hold from a narrowing a person set. Everywhere else it is a plain own Restricted.
     /// </summary>
     internal static void RestrictUntilReturn(CreateDocumentRequest create)
     {
         ArgumentNullException.ThrowIfNull(create);
         const int restricted = InheritedAccessPermission.Restricted;
         create.AccessPermission = restricted;
-        create.AccessInheritanceRecord = Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(restricted).Serialize();
+        create.AccessInheritanceRecord = Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilReturn(restricted).Serialize();
     }
+
+    /// <summary>
+    /// Task 021b: the deterministic id of the output document this harness files for <paramref name="role"/> in run
+    /// <paramref name="runId"/> (the id <see cref="FileOutputAsync"/> creates at). The Front Door's Return release accepts a document
+    /// only at this id (uac-r2's release shape, point 3).
+    /// </summary>
+    internal static Guid OutputDocumentIdFor(Guid runId, string role) => DeterministicId(runId, "document:" + role);
 
     /// <summary>
     /// The <c>sprk_analysis</c> (regarding the request, of the submitted draft, stamped) and its clause-table
@@ -1719,7 +1728,8 @@ public class NdaIntakeHarness : IIntakeHarness
     }
 
     /// <summary>
-    /// True when the row's Access Permission is Restricted and its record holds a non-provisional own narrowing of Restricted: the one
+    /// True when the row's Access Permission is Restricted and its record holds a non-provisional own narrowing of Restricted marked
+    /// until return (task 021b): the one
     /// shape <see cref="RestrictUntilReturn"/> writes. A row at an output's id in any other state is not adopted.
     /// </summary>
     private static bool IsRestrictedOwnNarrowing(Entity row)
@@ -1731,7 +1741,7 @@ public class NdaIntakeHarness : IIntakeHarness
 
         var (record, unreadable) = Sprk.Bff.Api.Services.Access.AccessInheritance.Parse(
             row.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
-        return !unreadable && record is { OwnPermission: InheritedAccessPermission.Restricted, OwnProvisional: false };
+        return !unreadable && record is { OwnPermission: InheritedAccessPermission.Restricted, OwnProvisional: false, OwnUntilReturn: true };
     }
 
     /// <summary>Provenance of an analysis found at the run's id: created by the BFF identity, regarding this request, of this draft.</summary>

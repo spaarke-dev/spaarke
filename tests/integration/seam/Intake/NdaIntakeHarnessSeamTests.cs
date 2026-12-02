@@ -68,6 +68,12 @@ public sealed class NdaIntakeHarnessSeamTests
         outputs.ApprovalRequired.Should().BeTrue();
         outputs.DocumentIdsByRole.Keys.Should().BeEquivalentTo(NdaIntakeHarness.RedlineRole, NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
         outputs.ReturnDocumentRoles.Should().Equal(NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
+        foreach (var (role, id) in outputs.DocumentIdsByRole)
+        {
+            // Task 021b: the Front Door Return accepts an output only at this id, so it must be the id the harness created.
+            id.Should().Be(NdaIntakeHarness.OutputDocumentIdFor(runId, role), $"the {role} output is created at OutputDocumentIdFor");
+        }
+
         outputs.OutputDocumentId.Should().Be(outputs.DocumentIdsByRole[NdaIntakeHarness.RedlineRole]);
         bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<EntityReference>(IntakeRunStore.RunOutputDocument).Id
             .Should().Be(outputs.OutputDocumentId!.Value);
@@ -595,6 +601,7 @@ public sealed class NdaIntakeHarnessSeamTests
     [InlineData("an-item-with-the-wrong-name")]
     [InlineData("an-item-uploaded-by-a-person")]
     [InlineData("not-restricted")]
+    [InlineData("an-own-restricted-without-the-until-return-marker")] // task 021b: a person's narrowing is not the harness's hold
     public async Task ADocumentPlantedAfterTheOutputsStepWithoutProvenance_IsNotAdoptedOrUpdatedByPersist(string planted)
     {
         var bed = new NdaBed(Nda01);
@@ -602,7 +609,8 @@ public sealed class NdaIntakeHarnessSeamTests
         await bed.CompleteRedlineAsync(runId, check: "passed");
         bed.Run.Dataverse.CrashAfter(state => state.Steps.ContainsKey(NdaIntakeHarness.OutputsStep));
         (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed, "the delivery crashed right after the outputs step was stored");
-        var id = PlantExternalOutput(bed, runId, restricted: planted != "not-restricted");
+        var id = PlantExternalOutput(
+            bed, runId, restricted: planted != "not-restricted", untilReturn: planted != "an-own-restricted-without-the-until-return-marker");
         var uploadName = planted == "an-item-with-the-wrong-name" ? "not-this-runs-name.docx" : $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx";
         bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
         if (planted == "an-item-uploaded-by-a-person")
@@ -654,7 +662,7 @@ public sealed class NdaIntakeHarnessSeamTests
     /// request, the decided drive, Restricted with its own-narrowing record, no file metadata), or as the named difference makes it.
     /// </summary>
     private static Guid PlantExternalOutput(
-        NdaBed bed, Guid runId, bool restricted = true, bool record = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
+        NdaBed bed, Guid runId, bool restricted = true, bool record = true, bool untilReturn = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
     {
         var id = NdaIntakeHarness.DeterministicId(runId, "document:" + NdaIntakeHarness.ExternalRole);
         var row = new Entity(IntakeRunStore.DocumentEntity, id)
@@ -669,8 +677,12 @@ public sealed class NdaIntakeHarnessSeamTests
             row["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
             if (record)
             {
-                row["sprk_accessinheritance"] =
-                    Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
+                // Task 021b: the shape RestrictUntilReturn writes (the until-return hold), or a plain own narrowing a person could set.
+                var create = new CreateDocumentRequest { Name = "planted", ContainerId = NdaBed.DraftDrive };
+                NdaIntakeHarness.RestrictUntilReturn(create);
+                row["sprk_accessinheritance"] = untilReturn
+                    ? create.AccessInheritanceRecord!
+                    : Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
             }
         }
 
