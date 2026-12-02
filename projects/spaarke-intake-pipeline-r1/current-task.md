@@ -22,7 +22,7 @@
 | **Dev state** | Engine `mi-intake-engine-dev`, queues `intake-engine-requests`/`-completions`, `spaarke-intake-cae-dev` + `spaarke-intake-job-dev`, `intake-staging` (7-day rule). 010/011 columns live. 014 settings applied. `sprk_recorddecisions` page + launcher + ribbon on dev. |
 
 ## Open owner questions
-1. Which NDA outputs return to the requester on approval: external + clean (as built in 015a) or external only?
+1. ✅ Answered 2026-12-02: external + clean, as built.
 2. ✅ Answered 2026-12-02: yes. The source-standard columns are live on dev.
 3. Copilot-door default for send-email-updates (now OFF).
 4. Read-only dev check that the claimer column is unsecured (025 guard).
