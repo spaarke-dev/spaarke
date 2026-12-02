@@ -31,3 +31,4 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 050 (the `thin-scrollbar` rule's baseline holds 33 entries, over the POML's 25-per-rule trigger).
 - **What**: 33 shared-library scrollers outside FR-07's wizard and modal scope keep the native scrollbar. They are dark in dark mode (task 011) but not thin.
 - **r3 handling**: planned remainder (task 012 notes). The guard caps the rule at 33, so the list can only shrink; the burn-down is #3455.
+- **Resolved (2026-12-02, branch `fix/3455-thin-scrollbar-burndown`)**: by then other merges had cut the list to 24. Twenty slots now spread `thinScrollbarStyle`. Four hide their scrollbar on purpose (`QuickActionChips` chip row, `ModalScrollArea` with its own arrows, the `WorkspaceShell` outer scroller, the `RichFilePreview` thumbnail strip). The guard now accepts `scrollbarWidth: 'none'` as a pass, with controls. Baseline empty, cap 0.
