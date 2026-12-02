@@ -78,13 +78,13 @@ public sealed class BudgetInquiryComposerAndLinkTests
     {
         var users = new Users()
             .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
-            .On($"sprk_organizations({Firm:D})", new { _sprk_primarycontact1_value = Contact1.ToString("D"), _sprk_primarycontact2_value = Contact2.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = Contact1.ToString("D"), _sprk_primarycontact2_value = Contact2.ToString("D") })
             .On($"contacts({Contact1:D})", new { emailaddress1 = (string?)null, fullname = "No Mail" })
             .On($"contacts({Contact2:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
 
         var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
 
-        recipient.Should().Be(new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example"));
+        recipient.Should().Be(new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
         users.Gets.Should().OnlyContain(p => p.StartsWith("sprk_matters(") || p.StartsWith("sprk_organizations(") || p.StartsWith("contacts("),
             "every read is the caller's own, through the caller's client");
     }
@@ -140,6 +140,99 @@ public sealed class BudgetInquiryComposerAndLinkTests
         response.Actions[0].PrefillTo.Should().ContainSingle().Which.Should().Be(new DecisionRecipientDto(Contact2, "Lead Counsel", "lead@firm.example"));
         response.Actions[1].PrefillTo.Should().BeNull();
         DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan).Actions[0].PrefillTo.Should().BeNull();
+    }
+
+    // =================================================================================================
+    // Addressee firm pre-fill (issue #3549, DI-194): the firm whose contact supplied the To pre-fill, and only then
+    // =================================================================================================
+
+    [Fact]
+    public async Task Firm_prefill_is_carried_on_the_inquiry_when_the_firms_contact_supplied_To()
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = " Acme Law LLP ", _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().ContainSingle();
+        response.Actions[0].PrefillFirm.Should().Be(new DecisionLookupPrefillDto(Firm, "Acme Law LLP"));
+        users.Gets.Count(g => g.StartsWith("sprk_organizations(")).Should().Be(1, "the firm name rides the request the contact resolver already makes");
+    }
+
+    [Fact]
+    public async Task Firm_prefill_is_none_when_the_firm_has_no_contact_with_an_email_address()
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = (string?)null, fullname = "No Mail" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().BeNull();
+        response.Actions[0].PrefillFirm.Should().BeNull("no To pre-fill, no firm pre-fill");
+    }
+
+    [Fact]
+    public async Task Firm_prefill_is_none_when_the_matter_has_no_outside_firm()
+    {
+        var users = new Users().On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = (string?)null });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().BeNull();
+        response.Actions[0].PrefillFirm.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Firm_prefill_is_none_when_the_firm_name_is_blank_but_To_is_still_prefilled(string? name)
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = name, _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().ContainSingle();
+        response.Actions[0].PrefillFirm.Should().BeNull();
+    }
+
+    [Fact]
+    public void Firm_prefill_is_never_carried_on_another_action()
+    {
+        var plan = Plan("send-budget-inquiry", "revise-budget");
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan,
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+
+        response.Actions[0].PrefillFirm.Should().NotBeNull();
+        response.Actions[1].PrefillFirm.Should().BeNull();
+        var nextSteps = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(),
+            new ResolvedDecisionPlan([], [DecisionActionCatalog.All.Single(a => a.Code == "send-budget-inquiry")], []),
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+        nextSteps.NextSteps.Should().ContainSingle().Which.PrefillFirm.Should().BeNull("a Next step never carries a pre-fill");
+    }
+
+    [Fact]
+    public void Firm_prefill_serializes_only_when_present()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var plan = Plan("send-budget-inquiry");
+        var with = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan,
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+        var without = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan);
+
+        JsonSerializer.Serialize(with.Actions[0], options).Should().Contain($"\"prefillFirm\":{{\"id\":\"{Firm:D}\",\"name\":\"Acme Law LLP\"}}");
+        JsonSerializer.Serialize(without.Actions[0], options).Should().NotContain("prefillFirm");
     }
 
     // =================================================================================================

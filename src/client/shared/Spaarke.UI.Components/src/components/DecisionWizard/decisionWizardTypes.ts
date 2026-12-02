@@ -76,6 +76,17 @@ export interface DecisionAction {
   composer?: 'email' | null;
   /** Task 160 (D-179): the recipients To starts with (the outside firm's contact, read as the caller). Absent or null: To starts empty. */
   prefillTo?: DecisionRecipient[] | null;
+  /**
+   * Issue #3549 (DI-194): the Addressee firm (`outsideFirm`) starts with this firm: the one whose contact supplied `prefillTo`. A starting
+   * value, not a choice (the user can clear or change it, and it does not make the draft dirty). Absent or null: the field starts empty.
+   */
+  prefillFirm?: DecisionLookupPrefill | null;
+}
+
+/** A lookup value the plan pre-fills (issue #3549): the record's id and its display name. */
+export interface DecisionLookupPrefill {
+  id: string;
+  name: string;
 }
 
 /** A recipient the plan pre-fills To with (task 160): a contact the caller can read, with an email address. */
