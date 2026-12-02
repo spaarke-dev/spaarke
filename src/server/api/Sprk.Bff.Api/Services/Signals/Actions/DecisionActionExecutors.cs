@@ -1338,8 +1338,10 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
             : null;
 }
 
-/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address.</summary>
-public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email);
+/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address. <paramref name="FirmId"/> and
+/// <paramref name="FirmName"/> are set only when the contact was found through its firm (<see cref="OutsideFirmContactResolver.FirmPrimaryContactAsync"/>),
+/// and the name only when the firm's primary name is readable and not blank.</summary>
+public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email, Guid? FirmId = null, string? FirmName = null);
 
 /// <summary>
 /// The outside-firm contact resolver <c>send-reminder</c> uses (a firm's primary contact 1, then 2, with an email address), shared with
@@ -1355,14 +1357,20 @@ internal static class OutsideFirmContactResolver
     internal static async Task<OutsideFirmContact?> FirmPrimaryContactAsync(IDataverseUserClient user, Guid firmId, CancellationToken ct)
     {
         var firm = await user.GetAsync(
-            $"sprk_organizations({firmId:D})?$select=_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
+            $"sprk_organizations({firmId:D})?$select=sprk_organizationname,_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
         if (!firm.IsSuccess)
             return null;
+
+        var firmName = firm.Body is { ValueKind: JsonValueKind.Object } row
+            && row.TryGetProperty("sprk_organizationname", out var nameValue) && nameValue.ValueKind == JsonValueKind.String
+            && nameValue.GetString()?.Trim() is { Length: > 0 } trimmed
+                ? trimmed
+                : null;
 
         foreach (var column in new[] { "_sprk_primarycontact1_value", "_sprk_primarycontact2_value" })
         {
             if (ReadGuid(firm.Body, column) is { } contact && await ContactAsync(user, contact, ct).ConfigureAwait(false) is { } found)
-                return found;
+                return found with { FirmId = firmId, FirmName = firmName };
         }
 
         return null;
