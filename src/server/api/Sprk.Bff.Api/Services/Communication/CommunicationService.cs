@@ -3201,7 +3201,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     _logger.LogWarning(
                         optInEx,
-                        "Failed to check ArchiveOutgoingOptIn for user sender {FromMailbox} (defaulting to true) | CorrelationId: {CorrelationId}",
+                        "Failed to check ArchiveOutgoingOptIn for user sender {SenderMailbox} (defaulting to true) | CorrelationId: {CorrelationId}",
                         optInMailbox, correlationId);
                 }
             }
