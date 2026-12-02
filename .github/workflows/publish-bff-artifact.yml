@@ -45,7 +45,7 @@ on:
         required: false
         type: string
         default: ''
-  # Dry run only: proves a change to this workflow, to a widget (the decisions, briefing, search results and playbook run widgets' 3 MB size gates and the embedded-resource
+  # Dry run only: proves a change to this workflow, to a widget (the decisions, briefing, search results, playbook run and email compose widgets' 3 MB size gates and the embedded-resource
   # tests run here) or to the BFF project file (the EmbeddedResource that carries the widgets) still builds, gates and writes the manifest.
   pull_request:
     paths:
@@ -54,6 +54,7 @@ on:
       - 'src/client/widgets/spaarke-briefing/**'
       - 'src/client/widgets/spaarke-search-results/**'
       - 'src/client/widgets/spaarke-playbook-run/**'
+      - 'src/client/widgets/spaarke-email-compose/**'
       - 'src/client/widgets/shared/**'
       - 'src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/**'
       # The briefing widget's build shims re-export deep paths of the shared library (src/shims/uiComponents.ts, uiServices.ts), so any change there
@@ -194,6 +195,13 @@ jobs:
       # spaarkeai-mcp-bff-api-r2 task 037c (FR-16, NFR-03): the playbook run widget, embedded the same way (ui://spaarke/playbook-run.html).
       - name: 'Build the Spaarke playbook run widget (size gate: fails above 3 MB)'
         working-directory: src/client/widgets/spaarke-playbook-run
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      # spaarkeai-mcp-bff-api-r2 task 040 (FR-12, FR-16, NFR-03): the email compose widget, embedded the same way (ui://spaarke/email-compose.html).
+      - name: 'Build the Spaarke email compose widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-email-compose
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           npm run build

@@ -22,7 +22,7 @@ replays the first result (an outcome-unknown replay is an isError that says it m
 is refused (`mcp.idempotency_key_reused`, 409).
 
 ## Tool contract (fixed here; server and widget both build to it)
-- `spaarke_send_email` (011 D4): arguments `{ to: string[], cc?: string[], subject, body, bodyFormat: 'HTML'|'Text', regardingEntityType: 'sprk_matter',
+- `spaarke_send_email` (011 D4): arguments `{ to: string[], cc?: string[], subject, body, bodyFormat: 'HTML'|'PlainText' (the REST BodyFormat enum), regardingEntityType: 'sprk_matter',
   regardingId, attachmentDocumentIds?: string[], idempotencyKey }`; success `structuredContent.communicationId`; failure isError with
   `structuredContent = { reasonCode, message, status (int 400-599), correlationId? }`. Visibility `["app"]`.
 - `spaarke_compose_email`: model-visible, readOnlyHint true, no write. Arguments `{ matterId (required), to?: string[], cc?: string[], subject?, body?,
@@ -52,3 +52,13 @@ is refused (`mcp.idempotency_key_reused`, 409).
     its own document.) Note `sendCommunication` itself defaults to `false` when a caller omits it (`DocumentEmailWizard` passes `false`).
   - **SendMode**: `SharedMailbox` (`toBffSendMode`: `'sharedMailbox'` → `"SharedMailbox"`). The Console composer defaults to the shared
     mailbox; the MCP host locks it (`sendMode: 'sharedMailbox'`) and refuses `User` client-side.
+
+## Widget (2026-12-02, widget agent, sonnet)
+- `src/client/widgets/spaarke-email-compose/`: EmailComposer through `useMcpEmailHostProps` over the shared transport with `timeoutMs: 45_000`
+  (a timeout = no structuredContent = status 0 / NETWORK = "may not have been sent"; a retry reuses the key). Picker shows `{error, reference}`.
+  After a confirmed send the composer is replaced by an "Email sent" bar. Jest 2 suites / 76 tests; build + size gate pass.
+- Bundle: dist/index.html 1,410,071 bytes: over the 1 MB TARGET, under the 3 MB hard ceiling (NFR-03). Most of it is the composer's Lexical
+  editor + Fluent through shared source. Stated in the PR; not trimmed in this task.
+- Compose tool must return an HTML body (the editor drops plain-text line breaks): the server encodes a plain-text model body to HTML.
+- Known limits (K-class, ui-test pass at 043): no loading state between "Link documents" and the picker opening (needs a shared-library
+  change); screen-reader reachability of the picker dialog after the Attach menu closes is unverified outside jsdom.
