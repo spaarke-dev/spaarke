@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { webLightTheme, webDarkTheme, teamsHighContrastTheme, type Theme } from '@fluentui/react-components';
+import { hostThemeKindOf } from '../services/hostThemeKind';
 
 /**
  * Theme storage key for user preference persistence.
@@ -47,22 +48,9 @@ function detectSystemTheme(): ResolvedThemeType {
     }
   }
 
-  // Try to detect from Office context
+  // Try to detect from Office context (task 148: the one rule, shared with the Quick Save dialog)
   if (typeof Office !== 'undefined' && Office.context?.officeTheme) {
-    const officeTheme = Office.context.officeTheme;
-
-    // High contrast detection
-    if (officeTheme.controlBackgroundColor === '#000000' || officeTheme.bodyBackgroundColor === '#000000') {
-      return 'high-contrast';
-    }
-
-    // Dark mode detection based on background color
-    const bgColor = officeTheme.bodyBackgroundColor?.toLowerCase() || '';
-    if (bgColor.startsWith('#1') || bgColor.startsWith('#2') || bgColor.startsWith('#0')) {
-      return 'dark';
-    }
-
-    return 'light';
+    return hostThemeKindOf(Office.context.officeTheme);
   }
 
   // Fallback to system preference

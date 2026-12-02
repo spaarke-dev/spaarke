@@ -39,7 +39,8 @@ import {
   configuredSpaarkeAppName,
   openFileUrl,
 } from '@shared/taskpane/services/openRecordLauncher';
-import { openQuickSaveDialog } from '@shared/commands/quickSaveDialog';
+import { openQuickSaveDialog, DIALOG_SIZE } from '@shared/commands/quickSaveDialog';
+import { readHostThemeKind } from '@shared/taskpane/services/hostThemeKind';
 import { readSavedDocument, type QuickSaveResponse } from '@shared/commands/readSavedDocument';
 
 // Register global functions for Office to call
@@ -136,8 +137,11 @@ function notify(message: string, status: 'success' | 'error' = 'success'): void 
     // The text travels in the dialog URL, and an error can now carry the server's own detail — bound it so a long
     // reason cannot push the URL past what the host accepts (the dialog would then not open at all).
     const text = message.length > NOTIFY_MAX_CHARS ? `${message.slice(0, NOTIFY_MAX_CHARS - 1)}…` : message;
-    const url = `${window.location.origin}/word/commands-notify.html?message=${encodeURIComponent(text)}&status=${status === 'error' ? 'error' : 'info'}`;
-    const size = status === 'error' ? { height: 30, width: 35 } : { height: 20, width: 25 };
+    // Task 148: the page follows the host theme (passed in; a dialog cannot read it) and the error window is the
+    // Quick Save dialog's compact size.
+    const theme = readHostThemeKind();
+    const url = `${window.location.origin}/word/commands-notify.html?message=${encodeURIComponent(text)}&status=${status === 'error' ? 'error' : 'info'}${theme ? `&theme=${theme}` : ''}`;
+    const size = status === 'error' ? DIALOG_SIZE : { height: 20, width: 25 };
     Office.context.ui.displayDialogAsync(url, { ...size, promptBeforeOpen: false }, () => {
       // Best effort — a failed dialog open is not itself a failure of the command that called it.
     });
