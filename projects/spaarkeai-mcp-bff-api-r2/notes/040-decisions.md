@@ -30,3 +30,25 @@ is refused (`mcp.idempotency_key_reused`, 409).
   `structuredContent = { draft: { to: string[], cc: string[], subject: string, body: string, bodyFormat: 'HTML',
   regarding: { entityType: 'sprk_matter', id, name }, suggestedDocuments: [{ id, name }] } }`.
   `suggestedDocuments` keeps only ids that are documents of that matter the caller can read (others dropped, never named).
+
+## Step 1 findings (2026-12-02)
+- REST chain for `POST /api/communications/send` (`Api/CommunicationEndpoints.cs:111`): group `RequireAuthorization()` →
+  `CommunicationAuthorizationFilter` (identity: authenticated, else 401 problem; no `oid`, else 403 `COMMUNICATION_NOT_AUTHORIZED`) →
+  `CommunicationRecordAuthorizationFilter(Send)` (`CheckRequestShape` = nothing for Send; `CheckCallerPreconditionsAsync` = bearer token
+  + resolvable systemuser, else 403 `sdap.access.deny.communication.send`; `AuthorizeSendAsync` → `AuthorizeSendBodyAsync`: >150 ids =
+  400 `ATTACHMENT_LIMIT_EXCEEDED` before any query; every attachment readable (download decision + internal-plane narrowing); thread
+  visible; AppendTo on every association, the thread's regarding (thread with no associations) and every regarding copied from the
+  inherit-from communication; any deny = the one 403 `sdap.access.deny.communication.send`) → handler `SendCommunicationAsync`
+  (`:546`), which only calls `CommunicationService.SendAsync(request, context, ct)` and returns 200 `SendCommunicationResponse`.
+  Over REST the filter's own 401 problem is unreachable: an unauthenticated request is answered by the authentication challenge.
+- How the Console sends (the shape `spaarke_send_email` mirrors):
+  - **Associations**: `EmailComposer` state `associations` (`mapStateToSendRequest`, `EmailComposer.reducer.ts:426`), mapped by
+    `sendCommunication` (`services/communicationApi.ts`) to `[{ entityType, entityId, entityName }]`. The Console's blank compose
+    (`ConversationPane.tsx` → `SendEmailDialog`) starts with none; the user adds the record. Task 011's MCP host
+    (`createMcpEmailComposeHandlers.ts:340`) pins exactly one: `{ entityType: 'sprk_matter', entityId: <regarding matter> }`, not removable.
+  - **ArchiveToSpe**: `true`. The composer prop defaults to `true` (`EmailComposer.reducer.ts:187`), no host passes it and no control
+    changes it (no `SET_ARCHIVE_TO_SPE` dispatch outside tests), so every Console send sends `archiveToSpe: true`. (Server side, a send
+    filed to a record is archived either way, D-217 `ShouldArchiveOutgoing`; `true` additionally archives each outbound attachment as
+    its own document.) Note `sendCommunication` itself defaults to `false` when a caller omits it (`DocumentEmailWizard` passes `false`).
+  - **SendMode**: `SharedMailbox` (`toBffSendMode`: `'sharedMailbox'` → `"SharedMailbox"`). The Console composer defaults to the shared
+    mailbox; the MCP host locks it (`sendMode: 'sharedMailbox'`) and refuses `User` client-side.
