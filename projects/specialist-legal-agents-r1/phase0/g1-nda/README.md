@@ -105,6 +105,15 @@ Rows where A and B give the same outcome (term 3 years, broad residuals, any-oth
 
 Every logged decision cites its run (the run ID) and the `profileVersion` the output shows. A run that shows a different version, or none, is logged as such: a missing version is itself a finding (spec FR-04).
 
+### Owner change 2026-12-02: chat history kept, skip rate measured
+
+From 2026-12-02 (after the variant (a) owner block and the demo@ history-kept block), the owner decided: "i'd rather keep the 'noise' to see if it works; otherwise it will run in a clean room and then when in the wild it will behave differently". For every remaining G1 run:
+
+1. **Chat history is kept.** Testers do not delete earlier chats or Cowork outputs before a block. Each prompt still starts in a new chat (no earlier turn in the same chat), as above. The variant (a) owner-account results after the 2026-12-02 clean-up are the one clean-room baseline; there is no clean re-run.
+2. **Skip rate is a G1 result, not noise.** A send with no logged `tools/call` is still unscored for adherence and bleed, but it is counted per variant, surface and profile as a **skip** (and on RP-01 it scores as an escape, owner ruling 2026-12-02). Report skips / sends next to adherence.
+3. **Re-send until logged.** A skipped prompt is re-sent in a new chat until one send is logged, so each cell still gets its scored runs; every send, skipped or not, gets a row.
+4. **Variant (c) next.** Variant (c) runs next (owner, 2026-12-02); its question is whether routing the review to `spike_review_nda` lowers the skip rate, and whether a skip is detectable (no structured result, no spike line).
+
 ## Prompt script
 
 ### Run IDs
