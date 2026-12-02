@@ -184,7 +184,7 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         }, "a model no stamp deploys (e.g. text-embedding-3-small) must not be requested");
     }
 
-    // ---------- eBilling: Content Understanding GlobalStandard quota (westus) ----------
+    // ---------- eBilling: Content Understanding DataZoneStandard quota (westus) ----------
 
     private const string OpenAiUsageFits = """
         { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-4o", "localizedValue": "gpt-4o" }, "currentValue": 0.0, "limit": 300.0 },
@@ -193,8 +193,8 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         """;
 
     private static string CuUsage(double gpt52Current) => $$"""
-        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.GlobalStandard.gpt-5.2", "localizedValue": "gpt-5.2" }, "currentValue": {{gpt52Current}}, "limit": 1000.0 },
-                      { "unit": "Count", "name": { "value": "OpenAI.GlobalStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
+        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-5.2", "localizedValue": "gpt-5.2" }, "currentValue": {{gpt52Current}}, "limit": 1000.0 },
+                      { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
         """;
 
     private static (ArmCognitiveServicesTpmProbe Probe, FakeArmHttpMessageHandler Handler) EbillingProbe(double gpt52Current)
@@ -239,10 +239,10 @@ public sealed class ArmCognitiveServicesTpmProbeTests
 
         var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
 
-        result.Passed.Should().BeFalse("gpt-5.2 GlobalStandard quota in westus cannot take the Content Understanding deployment");
+        result.Passed.Should().BeFalse("gpt-5.2 DataZoneStandard quota in westus cannot take the Content Understanding deployment");
         result.CheckName.Should().Be(PreflightCheckNames.AzureOpenAiTpmHeadroom);
         result.Diagnostic.Should().Contain("Content Understanding (eBilling) regional TPM headroom INSUFFICIENT in region 'westus'")
-            .And.Contain("OpenAI.GlobalStandard.gpt-5.2").And.Contain("SHORTFALL: 50");
+            .And.Contain("OpenAI.DataZoneStandard.gpt-5.2").And.Contain("SHORTFALL: 50");
     }
 
     [Theory]
@@ -260,12 +260,12 @@ public sealed class ArmCognitiveServicesTpmProbeTests
     }
 
     [Fact]
-    public void ContentUnderstandingRequestedTpm_IsGlobalStandardGpt52AndEmbedding()
+    public void ContentUnderstandingRequestedTpm_IsDataZoneStandardGpt52AndEmbedding()
     {
         PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName.Should().BeEquivalentTo(new Dictionary<string, int>
         {
-            ["OpenAI.GlobalStandard.gpt-5.2"] = 100,
-            ["OpenAI.GlobalStandard.text-embedding-3-large"] = 50,
+            ["OpenAI.DataZoneStandard.gpt-5.2"] = 100,
+            ["OpenAI.DataZoneStandard.text-embedding-3-large"] = 50,
         });
         PinnedModelCatalog.DefaultContentUnderstandingLocation.Should().Be("westus");
     }

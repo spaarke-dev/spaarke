@@ -10,7 +10,8 @@
 //     models.completion = 'gpt-5.2' and models.embedding = 'text-embedding-3-large'; the service maps those model
 //     names to deployments through its defaults (PATCH /contentunderstanding/defaults — done by L2 H12a, not here).
 //     The deployment names equal the model names, as on dev (ebilling-r1 notes/003-model-deployments.md §4-§5).
-//     GlobalStandard, modest capacity, deployed one at a time (@batchSize(1): parallel deployments on one account
+//     DataZoneStandard (owner 2026-12-01: prompts are processed inside the US data zone, same SKU as openai.bicep),
+//     modest capacity, deployed one at a time (@batchSize(1): parallel deployments on one account
 //     conflict with HTTP 409 RequestConflict).
 //   - Role assignments:
 //       * stamp UAMI -> Cognitive Services Content Understanding Reader (analyze + read only; the BFF's runtime role).
@@ -42,14 +43,14 @@ param deployments array = [
     name: 'gpt-5.2'
     model: 'gpt-5.2'
     version: '2025-12-11'
-    sku: 'GlobalStandard'
+    sku: 'DataZoneStandard'
     capacity: 100
   }
   {
     name: 'text-embedding-3-large'
     model: 'text-embedding-3-large'
     version: '1'
-    sku: 'GlobalStandard'
+    sku: 'DataZoneStandard'
     capacity: 50
   }
 ]

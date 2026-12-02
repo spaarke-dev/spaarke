@@ -789,7 +789,7 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
         (($h1 | Where-Object { $_ -ne 'Microsoft.ManagedServices' } | Sort-Object -Unique) -join ',') | Should Be ($recipe -join ',')
     }
 
-    # Only the OpenAI `Deployments = new[] { ... };` block: ContentUnderstandingDeployments (GlobalStandard, region westus) has its own
+    # Only the OpenAI `Deployments = new[] { ... };` block: ContentUnderstandingDeployments (DataZoneStandard, region westus) has its own
     # quota and region, and PRQ-C-01 / PRQ-C-02 check the OpenAI region (westus3) only.
     $openAiBlock = [regex]::Match((Get-Content -Raw $script:Catalog), '(?s)\bDeployments\s*=\s*new\[\]\s*\{(?<b>.*?)\n\s*\};').Groups['b'].Value
     $dep = [regex]::Matches($openAiBlock, 'new PinnedDeployment\("(?<n>[^"]+)",\s*"(?<m>[^"]+)",\s*"(?<v>[^"]+)",\s*"(?<s>[^"]+)",\s*(?<c>\d+),\s*"(?<q>[^"]+)"')

@@ -36,7 +36,7 @@
 // every SKU, in the primary region. Test-AzureOpenAiTpmHeadroom.ps1's default mirrors the catalog.
 //
 // EBILLING (Content Understanding): when the run sets ebillingEnabled=true (exact lower case, as H2a reads it),
-// the probe ALSO checks the Content Understanding account's GlobalStandard deployments
+// the probe ALSO checks the Content Understanding account's DataZoneStandard deployments
 // (PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName: gpt-5.2 100, text-embedding-3-large 50) in
 // PinnedModelCatalog.DefaultContentUnderstandingLocation (customer.bicep contentUnderstandingLocation, westus).
 // Same Evaluate rule; the check fails when either set falls short, so a fresh eBilling stamp stops at H0 instead
@@ -148,7 +148,7 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
             return openAiResult;
         }
 
-        // eBilling: the Content Understanding account's GlobalStandard deployments, in its own region.
+        // eBilling: the Content Understanding account's DataZoneStandard deployments, in its own region.
         var cuRegion = PinnedModelCatalog.DefaultContentUnderstandingLocation;
         var cuUsage = string.Equals(cuRegion, region, StringComparison.OrdinalIgnoreCase)
             ? usage

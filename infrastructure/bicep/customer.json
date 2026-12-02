@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "6152783691171013585"
+      "templateHash": "10228908818546409602"
     }
   },
   "parameters": {
@@ -3124,7 +3124,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "11497921808295482383"
+              "templateHash": "13736682563132360434"
             }
           },
           "parameters": {
@@ -3161,14 +3161,14 @@
                   "name": "gpt-5.2",
                   "model": "gpt-5.2",
                   "version": "2025-12-11",
-                  "sku": "GlobalStandard",
+                  "sku": "DataZoneStandard",
                   "capacity": 100
                 },
                 {
                   "name": "text-embedding-3-large",
                   "model": "text-embedding-3-large",
                   "version": "1",
-                  "sku": "GlobalStandard",
+                  "sku": "DataZoneStandard",
                   "capacity": 50
                 }
               ],

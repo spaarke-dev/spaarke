@@ -206,7 +206,7 @@ public sealed class ArmTemplateInspectorTests
     }
 
     /// <summary>
-    /// eBilling lockstep: H0 checks GlobalStandard quota for PinnedModelCatalog.ContentUnderstandingDeployments in
+    /// eBilling lockstep: H0 checks DataZoneStandard quota for PinnedModelCatalog.ContentUnderstandingDeployments in
     /// DefaultContentUnderstandingLocation, so both must be exactly what customer.json deploys (content-understanding
     /// module's <c>deployments</c> default; customer.bicep's <c>contentUnderstandingLocation</c> default). H12a's
     /// defaults PATCH maps the analyzers' model names to those same deployment names.
@@ -264,6 +264,43 @@ public sealed class ArmTemplateInspectorTests
                     $"analyzer '{analyzer.AnalyzerId}' models.{role} must be a key of the defaults' modelDeployments");
             }
         }
+    }
+
+    /// <summary>
+    /// Owner rule (2026-12-01): prompts are processed inside the US data zone, so the eBilling Content Understanding
+    /// model deployments use the SAME SKU as the stamp's OpenAI deployments (<c>DataZoneStandard</c>), not
+    /// <c>GlobalStandard</c>. Asserted on the compiled customer.json (both modules' <c>deployments</c> defaults) and on
+    /// PinnedModelCatalog (both lists), so neither side can drift to another SKU without this failing.
+    /// </summary>
+    [Fact]
+    public void ContentUnderstandingDeployments_UseTheSameDataZoneSkuAsTheStampOpenAiDeployments()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json")));
+        var modules = template.RootElement.GetProperty("resources").EnumerateArray().ToList();
+
+        List<string?> DefaultSkus(string moduleNameParameter) => modules.Single(r =>
+                r.TryGetProperty("properties", out var p) && p.TryGetProperty("template", out var t)
+                && t.TryGetProperty("parameters", out var ps) && ps.TryGetProperty("deployments", out _)
+                && ps.TryGetProperty(moduleNameParameter, out _))
+            .GetProperty("properties").GetProperty("template").GetProperty("parameters")
+            .GetProperty("deployments").GetProperty("defaultValue").EnumerateArray()
+            .Select(d => d.GetProperty("sku").GetString()).ToList();
+
+        var openAiSkus = DefaultSkus("openAiName").Distinct().ToList();
+        var cuSkus = DefaultSkus("contentUnderstandingName");
+
+        openAiSkus.Should().ContainSingle("the stamp's OpenAI deployments share one SKU").Which.Should().Be("DataZoneStandard");
+        cuSkus.Should().NotBeEmpty();
+        cuSkus.Should().OnlyContain(s => s == openAiSkus[0],
+            "content-understanding.bicep deployments must use the stamp OpenAI data-zone SKU (US data zone), not GlobalStandard");
+
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().NotBeEmpty();
+        PinnedModelCatalog.ContentUnderstandingDeployments.Should().OnlyContain(
+            d => d.Sku == PinnedModelCatalog.Deployments[0].Sku,
+            "H0's Content Understanding quota check must use the same SKU as the OpenAI deployments");
+        PinnedModelCatalog.Deployments.Should().OnlyContain(d => d.Sku == openAiSkus[0]);
+        PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName.Keys.Should().BeEquivalentTo(
+            new[] { "OpenAI.DataZoneStandard.gpt-5.2", "OpenAI.DataZoneStandard.text-embedding-3-large" });
     }
 
     /// <summary>

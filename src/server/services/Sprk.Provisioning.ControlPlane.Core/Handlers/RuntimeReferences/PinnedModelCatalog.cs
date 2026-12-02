@@ -14,7 +14,7 @@
 // EBILLING (Content Understanding): ContentUnderstandingDeployments is the C# mirror of
 // modules/content-understanding.bicep's `deployments` default, and DefaultContentUnderstandingLocation of
 // customer.bicep's `contentUnderstandingLocation` default. Read by H0 azure-openai-tpm-headroom when the run
-// sets ebillingEnabled=true (GlobalStandard quota in that region). Kept apart from Deployments: H12c writes
+// sets ebillingEnabled=true (DataZoneStandard quota in that region, the same US data-zone SKU as the OpenAI deployments). Kept apart from Deployments: H12c writes
 // runtime-reference rows for the OpenAI account only. ArmTemplateInspectorTests
 // .ContentUnderstandingDeployments_MatchTheCompiledCustomerTemplate is the lockstep test.
 //
@@ -133,15 +133,15 @@ public static class PinnedModelCatalog
 
     /// <summary>
     /// The Content Understanding account's model deployments, in content-understanding.bicep order (eBilling stamps
-    /// only). Quota names are Azure's GlobalStandard usage names (<c>OpenAI.GlobalStandard.gpt-5.2</c> as read on dev,
-    /// ebilling-r1 notes/003-model-deployments.md §2).
+    /// only). Quota names are Azure's DataZoneStandard usage names (<c>OpenAI.DataZoneStandard.gpt-5.2</c>; owner 2026-12-01: US data zone, as the stamp OpenAI deployments;
+    /// ebilling-r1 notes/003-model-deployments.md §2 read the dev account's GlobalStandard names; the stamp deliberately differs).
     /// </summary>
     public static readonly IReadOnlyList<PinnedDeployment> ContentUnderstandingDeployments = new[]
     {
-        new PinnedDeployment("gpt-5.2", "gpt-5.2", "2025-12-11", "GlobalStandard", 100,
-            "OpenAI.GlobalStandard.gpt-5.2", ModelCapability.Chat),
-        new PinnedDeployment("text-embedding-3-large", "text-embedding-3-large", "1", "GlobalStandard", 50,
-            "OpenAI.GlobalStandard.text-embedding-3-large", ModelCapability.Embedding),
+        new PinnedDeployment("gpt-5.2", "gpt-5.2", "2025-12-11", "DataZoneStandard", 100,
+            "OpenAI.DataZoneStandard.gpt-5.2", ModelCapability.Chat),
+        new PinnedDeployment("text-embedding-3-large", "text-embedding-3-large", "1", "DataZoneStandard", 50,
+            "OpenAI.DataZoneStandard.text-embedding-3-large", ModelCapability.Embedding),
     };
 
     /// <summary>Requested TPM per Azure quota name for <see cref="ContentUnderstandingDeployments"/>.</summary>
