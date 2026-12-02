@@ -1525,34 +1525,60 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     // Relationship Query Operations (Visualization)
     // ========================================
 
-    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default)
+    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(
+        Guid matterId, Guid? excludeDocumentId = null, int limit = IDocumentDataverseService.DocumentsByRecordDefaultLimit, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, "Matter", ct);
+        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, limit, "Matter", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_project", projectId, excludeDocumentId, "Project", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_project", projectId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Project", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByInvoiceAsync(Guid invoiceId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_invoice", invoiceId, excludeDocumentId, "Invoice", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_invoice", invoiceId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Invoice", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_workassignment", workAssignmentId, excludeDocumentId, "WorkAssignment", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_workassignment", workAssignmentId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "WorkAssignment", ct);
     }
 
     private async Task<IEnumerable<DocumentEntity>> GetDocumentsByLookupAsync(
         string lookupField,
         Guid lookupValue,
         Guid? excludeDocumentId,
+        int limit,
         string entityDisplayName,
         CancellationToken ct)
     {
         _logger.LogDebug("Querying documents by {EntityDisplayName}: {LookupValue}", entityDisplayName, lookupValue);
+
+        var query = BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit);
+
+        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+
+        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
+            results.Entities.Count, entityDisplayName, lookupValue);
+
+        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+    }
+
+    /// <summary>
+    /// The query of the documents-by-record reads: the documents whose <paramref name="lookupField"/> is <paramref name="lookupValue"/>,
+    /// newest first (<c>modifiedon</c> descending, then <c>sprk_documentid</c> ascending, so ties never reorder between calls and a cut
+    /// keeps the same rows every time; GitHub #3206), at most <paramref name="limit"/> rows. Internal and pure (InternalsVisibleTo the BFF
+    /// tests): the order and the cut are pinned without a Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentsByLookupQuery(string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IDocumentDataverseService.DocumentsByRecordMaxLimit);
 
         var query = new QueryExpression("sprk_document")
         {
@@ -1563,7 +1589,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
                 "statuscode", "statecode", "createdon", "modifiedon"),
-            TopCount = 50,
+            TopCount = limit,
             Criteria = new FilterExpression
             {
                 Conditions =
@@ -1579,12 +1605,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 new ConditionExpression("sprk_documentid", ConditionOperator.NotEqual, excludeDocumentId.Value));
         }
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        query.AddOrder("modifiedon", OrderType.Descending);
+        query.AddOrder("sprk_documentid", OrderType.Ascending);
 
-        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
-            results.Entities.Count, entityDisplayName, lookupValue);
-
-        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+        return query;
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByConversationIndexAsync(string conversationIndexPrefix, Guid? excludeDocumentId = null, CancellationToken ct = default)

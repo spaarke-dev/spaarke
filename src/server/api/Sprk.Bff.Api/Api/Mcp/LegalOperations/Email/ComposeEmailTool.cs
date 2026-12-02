@@ -38,7 +38,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// exist and one the caller may not read give the one not-found the document tools give (<see cref="DocumentToolSupport.NotFound"/>).
 /// <c>suggestedDocuments</c> keeps only ids that are that matter's documents the caller may see, in the order given; any other id is
 /// dropped without being named. No caller is <c>UserContextRequired</c>; nothing falls back to app-only. This list-based filter is a read of
-/// what the caller sees (the same source as <c>spaarke_list_documents</c>), so its cut at the service's row limit is #3206; the send
+/// what the caller sees (the same source as <c>spaarke_list_documents</c>), so it knows only the matter's newest 50 (#3206); the send
 /// (<see cref="SendEmailTool"/>) does not use it and checks each attachment by the document's own matter.</para>
 /// <para><b>Body.</b> The model's body is always treated as PLAIN TEXT and encoded to HTML (<see cref="ToHtml"/>): every character is
 /// HTML-escaped, a blank line starts a new <c>&lt;p&gt;</c> and a single line break is a <c>&lt;br&gt;</c>. Markup the model sends is

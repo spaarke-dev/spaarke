@@ -41,7 +41,23 @@ public interface IDocumentDataverseService
     Task<IEnumerable<DocumentEntity>> GetDocumentsByParentAsync(Guid parentDocumentId, CancellationToken ct = default);
 
     // Relationship query operations (visualization)
-    Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// How many rows the documents-by-record queries (<see cref="GetDocumentsByMatterAsync"/> and the project, invoice and work
+    /// assignment siblings) return when the caller names no limit: the limit every caller had before the limit was a parameter.
+    /// </summary>
+    const int DocumentsByRecordDefaultLimit = 50;
+
+    /// <summary>The most rows one Dataverse query returns (<c>QueryExpression.TopCount</c>'s maximum).</summary>
+    const int DocumentsByRecordMaxLimit = 5000;
+
+    /// <summary>
+    /// A matter's documents by their <c>sprk_matter</c> lookup, newest first: <c>modifiedon</c> descending, then the document id, so the
+    /// order, and which rows a cut keeps, are the same on every call (GitHub #3206). At most <paramref name="limit"/> rows (1 to
+    /// <see cref="DocumentsByRecordMaxLimit"/>); a caller that must know whether the matter holds more asks for one row more than it shows.
+    /// </summary>
+    Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(
+        Guid matterId, Guid? excludeDocumentId = null, int limit = DocumentsByRecordDefaultLimit, CancellationToken ct = default);
     Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default);
     Task<IEnumerable<DocumentEntity>> GetDocumentsByInvoiceAsync(Guid invoiceId, Guid? excludeDocumentId = null, CancellationToken ct = default);
     Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default);

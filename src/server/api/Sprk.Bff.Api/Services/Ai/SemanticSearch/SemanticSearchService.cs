@@ -1027,7 +1027,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
         // since the PCF caller and BFF contract both occur in the wild.
         IEnumerable<DocumentEntity> documents = request.EntityType.ToLowerInvariant() switch
         {
-            "matter" or "sprk_matter" => await _documentService.GetDocumentsByMatterAsync(parentGuid, null, cancellationToken),
+            "matter" or "sprk_matter" => await _documentService.GetDocumentsByMatterAsync(parentGuid, null, ct: cancellationToken),
             "project" or "sprk_project" => await _documentService.GetDocumentsByProjectAsync(parentGuid, null, cancellationToken),
             "invoice" or "sprk_invoice" => await _documentService.GetDocumentsByInvoiceAsync(parentGuid, null, cancellationToken),
             "workassignment" or "sprk_workassignment" => await _documentService.GetDocumentsByWorkAssignmentAsync(parentGuid, null, cancellationToken),

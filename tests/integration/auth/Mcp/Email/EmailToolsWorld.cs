@@ -109,7 +109,7 @@ internal sealed class EmailToolsWorld
 
     /// <summary>The matter's documents as <see cref="IDocumentDataverseService.GetDocumentsByMatterAsync"/> returns them.</summary>
     public void MatterHasDocuments(Guid matterId, params (Guid Id, string Name)[] documents) =>
-        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(documents.Select(d => new DocumentEntity
             {
                 Id = d.Id.ToString("D"),
