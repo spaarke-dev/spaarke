@@ -205,4 +205,40 @@ public interface ITenantCache
         throw new NotImplementedException(
             "SetSlidingAsync is not implemented by this ITenantCache adapter. " +
             "Production TenantCache overrides it; override in test doubles when needed.");
+
+    /// <summary>
+    /// Stores <paramref name="value"/> under the tenant-scoped key ONLY if no value is there, as one atomic step, and
+    /// says whether this call created it. Two callers racing for one key: exactly one gets <c>true</c>. The entry is
+    /// an ordinary one afterwards: <see cref="GetAsync{T}"/> reads it and <see cref="RemoveAsync"/> removes it.
+    /// </summary>
+    /// <remarks>
+    /// <para>For an in-flight lock or a reservation (#3231): a get followed by a set lets two callers that arrive within
+    /// one round trip both see "absent" and both proceed.</para>
+    /// <para>Justified per CLAUDE.md §11 (spaarkeai-mcp-bff-api-r2 D-040-1). (1) Existing — <see cref="ITenantCache"/>,
+    /// <c>McpIdempotency</c> and <c>IdempotencyFilter</c>, whose locks were get-then-set over this abstraction.
+    /// (2) Extension — this IS the extension: one method on the existing abstraction over the same Redis store.
+    /// (3) Cost of doing nothing — two overlapping requests with one idempotency key both run the write (two
+    /// <c>sprk_analysis</c> rows; a duplicate external email for <c>spaarke_send_email</c>).</para>
+    /// </remarks>
+    /// <param name="tenantId">Tenant ID. Required; must be non-empty.</param>
+    /// <param name="resource">Resource type. Required; must be non-empty.</param>
+    /// <param name="id">Resource identifier. Required; must be non-empty.</param>
+    /// <param name="version">Schema version of the cached payload.</param>
+    /// <param name="value">Value to store. JSON-serialized via <c>System.Text.Json</c>.</param>
+    /// <param name="ttl">Absolute expiration; required and positive, so a holder that never removes the key does not hold it forever.</param>
+    /// <param name="cacheInstance">Reserved for multi-instance routing per NFR-12. Only <c>"default"</c> is registered today.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>true</c> when this call created the entry; <c>false</c> when one was already there.</returns>
+    Task<bool> TrySetIfAbsentAsync<T>(
+        string tenantId,
+        string resource,
+        string id,
+        int version,
+        T value,
+        TimeSpan ttl,
+        string cacheInstance = "default",
+        CancellationToken ct = default) =>
+        throw new NotImplementedException(
+            "TrySetIfAbsentAsync is not implemented by this ITenantCache adapter. " +
+            "Production TenantCache overrides it; override in test doubles when needed.");
 }

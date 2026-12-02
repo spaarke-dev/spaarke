@@ -160,6 +160,26 @@ public sealed class InMemoryTenantCache : ITenantCache
         return Task.CompletedTask;
     }
 
+    /// <summary>Atomic under the store's lock, as <c>TenantCache</c>'s in-process reservation is (#3231).</summary>
+    public Task<bool> TrySetIfAbsentAsync<T>(
+        string tenantId, string resource, string id, int version,
+        T value, TimeSpan ttl,
+        string cacheInstance = "default", CancellationToken ct = default)
+    {
+        var key = BuildKey(tenantId, resource, id, version);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
+        lock (_gate)
+        {
+            if (_store.TryGetValue(key, out var existing) && !IsExpired(existing))
+            {
+                return Task.FromResult(false);
+            }
+
+            _store[key] = (bytes, DateTimeOffset.UtcNow + ttl, null, DateTimeOffset.UtcNow);
+            return Task.FromResult(true);
+        }
+    }
+
     private static bool IsExpired((byte[] Bytes, DateTimeOffset? AbsoluteExpiry, TimeSpan? Sliding, DateTimeOffset LastAccess) entry)
     {
         if (entry.AbsoluteExpiry.HasValue && entry.AbsoluteExpiry.Value < DateTimeOffset.UtcNow)
