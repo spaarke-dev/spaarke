@@ -98,6 +98,9 @@ public static class IdempotencyFilterExtensions
 /// Per ADR-008, this is implemented as an endpoint filter rather than global middleware.
 /// Per ADR-009 (amended), uses <see cref="ITenantCache"/> (Redis wrapper) for cross-request caching
 /// with mandatory tenant scoping (FR-05).
+/// The in-flight lock is taken with <see cref="ITenantCache.TrySetIfAbsentAsync{T}"/>, so of two requests with the same
+/// key that overlap, exactly one runs the handler and the other gets 409 (#3231; it was get-then-set, which let both run).
+/// A cache fault still fails open: the request runs without idempotency.
 /// </remarks>
 public class IdempotencyFilter : IEndpointFilter
 {
@@ -474,18 +477,9 @@ public class IdempotencyFilter : IEndpointFilter
     {
         try
         {
-            var existingLock = await _cache.GetAsync<string>(
-                tenantId,
-                resource: IdempotencyLockResource,
-                id: idempotencyKey,
-                version: 1,
-                ct: cancellationToken);
-            if (!string.IsNullOrEmpty(existingLock))
-            {
-                return false;
-            }
-
-            await _cache.SetAsync<string>(
+            // Atomic set-if-absent (#3231): of two requests racing for one key, exactly one creates the lock. A get followed by a
+            // set let both see "no lock" within one round trip and both run the handler.
+            return await _cache.TrySetIfAbsentAsync<string>(
                 tenantId,
                 resource: IdempotencyLockResource,
                 id: idempotencyKey,
@@ -493,7 +487,6 @@ public class IdempotencyFilter : IEndpointFilter
                 value: "locked",
                 ttl: LockDuration,
                 ct: cancellationToken);
-            return true;
         }
         catch (Exception ex)
         {

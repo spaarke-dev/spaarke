@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Api.Mcp;
 // spaarkeai-mcp-bff-api-r2 task 031 (spec NFR-06; verifier fix round, F2: one retry helper).
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
-//   Existing: ITenantCache, and IdempotencyFilter's get-then-set lock (an endpoint filter bound to HTTP POST and the X-Idempotency-Key
+//   Existing: ITenantCache, and IdempotencyFilter's lock (an endpoint filter bound to HTTP POST and the X-Idempotency-Key
 //     header, so a tool cannot use it). This helper is the same store and the same lock for a tool call.
 //   Extension: it holds the one copy of what StartAnalysisTool had inline (key hash, input fingerprint, read, lock, remember, unlock),
 //     so tasks 030 and 036 call it instead of copying it.
@@ -41,10 +41,15 @@ internal sealed record McpIdempotencyScope(string ToolName, string RetryResource
 /// <para><b>Order.</b> read the entry, take the lock, read the entry AGAIN (a call that read before the first finished, then took the lock
 /// after the first released it, replays instead of writing twice), run, store the entry, release the lock. The entry is stored and the lock
 /// released with <see cref="CancellationToken.None"/>: a call whose caller has gone away has already written, and must still leave the key.</para>
-/// <para><b>Limit, stated (D-031-1, #3231).</b> The lock is get-then-set, as <c>IdempotencyFilter</c>'s is: <see cref="ITenantCache"/> has
-/// no set-if-absent, so two calls with the same key that arrive within one round trip can both pass it and both write. A cache fault fails
-/// open (the write runs), as <c>IdempotencyFilter</c> does, so a cache outage can also let a retry write twice. Both belong to the cache
-/// abstraction, not to a tool: the fix is an atomic set-if-absent on <see cref="ITenantCache"/>, used here and in the filter.</para>
+/// <para><b>The lock is atomic (#3231, D-040-1).</b> It is taken with <see cref="ITenantCache.TrySetIfAbsentAsync{T}"/> (Redis: a
+/// conditional transaction; in-process: one step under a semaphore), as <c>IdempotencyFilter</c>'s is: of two calls with the same key
+/// that arrive within one round trip, exactly one takes it and the other is refused with <see cref="KeyInProgress"/>. (Before #3231 it
+/// was get-then-set, and both could pass it and both write.)</para>
+/// <para><b>A cache fault.</b> By default it fails OPEN, as <c>IdempotencyFilter</c> does: a failed read or lock runs the write anyway,
+/// so a cache outage can let a retry write twice. A write that must never happen twice (<c>spaarke_send_email</c>, D-040-1) passes
+/// <c>failClosed: true</c>: a failed read or lock BEFORE the write refuses the call with <see cref="Unavailable"/> (503, "try again with
+/// the same key") and nothing runs. A failed remember AFTER the write cannot un-write it, so in either mode the write's own result is
+/// returned and a warning is logged (that key's retry may then write again).</para>
 /// </remarks>
 internal static class McpIdempotency
 {
@@ -60,6 +65,12 @@ internal static class McpIdempotency
     /// <summary>The <c>reasonCode</c> of a retry key whose first call has not finished: this host's own.</summary>
     internal const string KeyInProgressReasonCode = "mcp.idempotency_in_progress";
 
+    /// <summary>
+    /// The <c>reasonCode</c> of a fail-closed call refused because its retry key could not be read or reserved (a cache fault): this
+    /// host's own. Nothing ran; the same key may be retried.
+    /// </summary>
+    internal const string UnavailableReasonCode = "mcp.idempotency_unavailable";
+
     private const int CacheVersion = 1;
 
     internal static McpToolError KeyReused { get; } = new(
@@ -71,6 +82,11 @@ internal static class McpIdempotency
         KeyInProgressReasonCode,
         $"A request with this {McpToolAuthorization.IdempotencyKeyArgument} is still in progress. Try again shortly with the same {McpToolAuthorization.IdempotencyKeyArgument}.",
         StatusCodes.Status409Conflict);
+
+    internal static McpToolError Unavailable { get; } = new(
+        UnavailableReasonCode,
+        $"This {McpToolAuthorization.IdempotencyKeyArgument} could not be checked just now, so nothing was done. Try again with the same {McpToolAuthorization.IdempotencyKeyArgument}.",
+        StatusCodes.Status503ServiceUnavailable);
 
     /// <summary>The tenant the key lives under: the token's <c>tid</c> (<c>IdempotencyFilter</c>'s rule).</summary>
     internal static string TenantOf(HttpContext http)
@@ -92,7 +108,8 @@ internal static class McpIdempotency
     /// Runs <paramref name="run"/> at most once for this caller and <paramref name="idempotencyKey"/> (see the class remarks).
     /// <paramref name="replay"/> turns an earlier entry into the result (called only when its fingerprint equals
     /// <paramref name="fingerprint"/>); <paramref name="run"/> returns the call's result and, when it wrote, the entry to keep (<c>null</c>
-    /// keeps nothing, so a refused or failed call can be retried).
+    /// keeps nothing, so a refused or failed call can be retried). <paramref name="failClosed"/> (default <c>false</c>, fail open):
+    /// when <c>true</c>, a cache fault reading or locking the key refuses the call with <see cref="Unavailable"/> and nothing runs.
     /// </summary>
     internal static async Task<CallToolResult> RunOnceAsync<TEntry>(
         McpIdempotencyScope scope,
@@ -103,7 +120,8 @@ internal static class McpIdempotency
         Func<TEntry, CallToolResult> replay,
         Func<Task<(CallToolResult Result, TEntry? Entry)>> run,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool failClosed = false)
         where TEntry : class, IMcpRetryEntry
     {
         var tenantId = TenantOf(http);
@@ -114,23 +132,47 @@ internal static class McpIdempotency
                 ? replay(earlier)
                 : McpToolResults.FromError(KeyReused, http.TraceIdentifier);
 
+        CallToolResult Refuse(string step)
+        {
+            logger.LogWarning("MCP tool {ToolName}: the retry-key {Step} failed; the call is refused and nothing ran (fail closed).", scope.ToolName, step);
+            return McpToolResults.FromError(Unavailable, http.TraceIdentifier);
+        }
+
         // 1. A call this caller already made with this key: the same inputs replay it; different inputs are refused.
-        if (await ReadAsync<TEntry>(cache, scope, tenantId, retryId, logger, cancellationToken) is { } earlierEntry)
+        var (earlierEntry, readFaulted) = await ReadAsync<TEntry>(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
+        if (readFaulted && failClosed)
+        {
+            return Refuse("read");
+        }
+
+        if (earlierEntry is not null)
         {
             return Answer(earlierEntry);
         }
 
-        // 2. One call per key at a time (IdempotencyFilter's get-then-set lock; a cache fault fails open).
-        if (!await TryLockAsync(cache, scope, tenantId, retryId, logger, cancellationToken))
+        // 2. One call per key at a time: an atomic set-if-absent (#3231). A cache fault fails open unless failClosed.
+        var lockOutcome = await TryLockAsync(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
+        if (lockOutcome == LockOutcome.Held)
         {
             return McpToolResults.FromError(KeyInProgress, http.TraceIdentifier);
+        }
+
+        if (lockOutcome == LockOutcome.Faulted && failClosed)
+        {
+            return Refuse("lock");
         }
 
         try
         {
             // 3. Read again now the lock is ours: a call that read before the first one finished, and locked after it released,
             //    replays instead of writing a second time.
-            if (await ReadAsync<TEntry>(cache, scope, tenantId, retryId, logger, cancellationToken) is { } finishedMeanwhile)
+            var (finishedMeanwhile, rereadFaulted) = await ReadAsync<TEntry>(cache, scope, tenantId, retryId, failClosed, logger, cancellationToken);
+            if (rereadFaulted && failClosed)
+            {
+                return Refuse("read");
+            }
+
+            if (finishedMeanwhile is not null)
             {
                 return Answer(finishedMeanwhile);
             }
@@ -138,6 +180,7 @@ internal static class McpIdempotency
             var (result, entry) = await run();
             if (entry is not null)
             {
+                // After the write: a fault here cannot un-write it, so the write's result is returned in either mode.
                 await RememberAsync(cache, scope, tenantId, retryId, entry, logger);
             }
 
@@ -149,38 +192,46 @@ internal static class McpIdempotency
         }
     }
 
-    private static async Task<TEntry?> ReadAsync<TEntry>(
-        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, ILogger logger, CancellationToken ct)
+    private enum LockOutcome
+    {
+        Taken,
+        Held,
+        Faulted,
+    }
+
+    private static async Task<(TEntry? Entry, bool Faulted)> ReadAsync<TEntry>(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, bool failClosed, ILogger logger, CancellationToken ct)
         where TEntry : class
     {
         try
         {
-            return await cache.GetAsync<TEntry>(tenantId, scope.RetryResource, retryId, CacheVersion, ct: ct);
+            return (await cache.GetAsync<TEntry>(tenantId, scope.RetryResource, retryId, CacheVersion, ct: ct), false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("MCP tool {ToolName}: the retry-key read failed ({ExceptionType}); running without it.", scope.ToolName, ex.GetType().Name);
-            return null;
+            logger.LogWarning(
+                "MCP tool {ToolName}: the retry-key read failed ({ExceptionType}); {Consequence}.",
+                scope.ToolName, ex.GetType().Name, failClosed ? "refusing the call" : "running without it");
+            return (null, true);
         }
     }
 
-    private static async Task<bool> TryLockAsync(
-        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, ILogger logger, CancellationToken ct)
+    private static async Task<LockOutcome> TryLockAsync(
+        ITenantCache cache, McpIdempotencyScope scope, string tenantId, string retryId, bool failClosed, ILogger logger, CancellationToken ct)
     {
         try
         {
-            if (!string.IsNullOrEmpty(await cache.GetAsync<string>(tenantId, scope.LockResource, retryId, CacheVersion, ct: ct)))
-            {
-                return false;
-            }
-
-            await cache.SetAsync(tenantId, scope.LockResource, retryId, CacheVersion, value: "locked", ttl: LockDuration, ct: ct);
-            return true;
+            // Atomic (#3231): of two calls racing for one key, exactly one creates the lock entry.
+            return await cache.TrySetIfAbsentAsync(tenantId, scope.LockResource, retryId, CacheVersion, value: "locked", ttl: LockDuration, ct: ct)
+                ? LockOutcome.Taken
+                : LockOutcome.Held;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("MCP tool {ToolName}: the retry-key lock failed ({ExceptionType}); running without it.", scope.ToolName, ex.GetType().Name);
-            return true;
+            logger.LogWarning(
+                "MCP tool {ToolName}: the retry-key lock failed ({ExceptionType}); {Consequence}.",
+                scope.ToolName, ex.GetType().Name, failClosed ? "refusing the call" : "running without it");
+            return LockOutcome.Faulted;
         }
     }
 
@@ -195,7 +246,9 @@ internal static class McpIdempotency
         }
         catch (Exception ex)
         {
-            logger.LogWarning("MCP tool {ToolName}: the retry-key write failed ({ExceptionType}).", scope.ToolName, ex.GetType().Name);
+            logger.LogWarning(
+                "MCP tool {ToolName}: the retry-key write failed after the call ran ({ExceptionType}); its result is returned, and a retry with this key may run it again.",
+                scope.ToolName, ex.GetType().Name);
         }
     }
 
