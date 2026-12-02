@@ -748,6 +748,8 @@ GET https://spaarkedev1.api.crm.dynamics.com/api/data/v9.2/emails?$filter=create
 | `Mail.Send` | Application | Shared mailbox outbound email | Phase 1-2 |
 | `Mail.Read` | Application | Shared mailbox inbound monitoring | Phase 4-5 |
 | `Mail.Send` | Delegated | Individual user send (OBO) | Phase 3 |
+| `Mail.ReadWrite` | Application | Threaded reply from a shared mailbox (Graph `createReply` makes a draft); mark inbound mail as read | Intake status emails |
+| `Mail.ReadWrite` | Delegated | Threaded reply as the signed-in user (`createReply` draft in the user's mailbox) | User-mode replies |
 
 ### How to Grant Permissions
 
@@ -882,6 +884,8 @@ To grant the BFF API access to a new shared mailbox:
 | `Mail.Send` | Application | Send email from shared mailboxes on behalf of the app | Phase 1 (Phases 1-6) |
 | `Mail.Read` | Application | Monitor shared mailbox for inbound email processing | Phase 8 |
 | `Mail.Send` | Delegated | Send email as the signed-in user (send-as-self) | Phase 7 |
+| `Mail.ReadWrite` | Application | Threaded reply from a shared mailbox; mark inbound mail as read. Restricted by the same Application Access Policy | Intake status emails |
+| `Mail.ReadWrite` | Delegated | Threaded reply as the signed-in user (Graph `createReply` creates a draft first) | User-mode replies |
 
 **Phase 1-6**: Only `Mail.Send` (Application) is required. The Application Access Policy above restricts which mailboxes the app can use.
 
