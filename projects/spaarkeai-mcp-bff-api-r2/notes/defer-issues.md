@@ -399,3 +399,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-02, fixing #3496 (which r2 owns and fixed on this branch: REST warning `ACCESS_CHECK_UNAVAILABLE`, MCP isError 503).
 - **Gap:** the SemanticSearch code page, the SemanticSearchControl PCF and the Console search results widget read `metadata.warnings` but render none, so a withheld page still shows "no results" in the Console.
 - **Fix:** show a Fluent v9 MessageBar for `ACCESS_CHECK_UNAVAILABLE` in place of the empty state; jest per client. Client surfaces, outside r2's BFF and Copilot scope.
+
+## D-040-1 — Job idempotency lock is get-then-set too → #3532
+- **Found:** 2026-12-02, task 040 (#3231 fix agent).
+- **Where:** `Services/Jobs/IdempotencyService.cs:117`, `:139` (`TryAcquireAsync`, read-then-write on IDistributedCache).
+- **Failure:** two deliveries of one Service Bus message (or two scheduled-job instances) reading within one round trip both run the handler.
+- **Fix:** use the atomic `ITenantCache.TrySetIfAbsentAsync` (#3231) or the same transaction on the job store; overlap regression test. Outside 040 (job processing).
