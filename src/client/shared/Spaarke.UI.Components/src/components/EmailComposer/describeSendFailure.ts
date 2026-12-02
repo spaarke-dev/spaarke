@@ -235,8 +235,12 @@ export function describeSendFailure(err: unknown): ISendFailureDescription {
       'Your draft is still here.'
     );
   } else if (e.code === MCP_SEND_IDEMPOTENCY_UNAVAILABLE_CODE) {
+    // Only THIS attempt is known not to have sent: an earlier press of Send for the same email may have gone out and its
+    // answer been lost, and the server could not check (PR #3537 review). Never claim the email was not sent.
+    title = "Couldn't send right now";
     message = join(
-      'Spaarke could not reserve this send just now, so nothing was sent. Try again.',
+      "Spaarke couldn't check or reserve this send just now, so this attempt didn't send anything.",
+      "If you already pressed Send for this email, check the matter's sent email record before you try again.",
       'Your draft is still here.'
     );
   } else if (e.code === SEND_FAILURE_UNCONFIRMED_CODE) {

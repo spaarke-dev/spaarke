@@ -355,11 +355,14 @@ describe('createMcpEmailComposeHandlers - idempotency and unknown-outcome answer
     expectNoDeveloperOrMisleadingText(described.message);
   });
 
-  it('mcp.idempotency_unavailable (503): nothing was sent, try again', async () => {
-    const { described } = await failWith('mcp.idempotency_unavailable', 503);
-    expect(described.title).toBe('Email not sent');
+  it('mcp.idempotency_unavailable (503): this attempt sent nothing, but never claims the email was not sent', async () => {
+    const { err, described } = await failWith('mcp.idempotency_unavailable', 503);
+    expect(mayHaveBeenSent(err)).toBe(true);
+    expect(described.title).toBe("Couldn't send right now");
+    expect(described.title).not.toMatch(/not sent/i);
+    expect(described.message).not.toMatch(/nothing was sent|was not sent/i);
     expect(described.message).toContain(
-      'Spaarke could not reserve this send just now, so nothing was sent. Try again.'
+      "If you already pressed Send for this email, check the matter's sent email record before you try again."
     );
     expectNoDeveloperOrMisleadingText(described.message);
   });
