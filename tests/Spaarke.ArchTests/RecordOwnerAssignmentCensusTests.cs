@@ -865,7 +865,11 @@ public class RecordOwnerAssignmentCensusTests
             "H12b search-index catalog seed (#3515, owner decision 2026-10-29 (B)): a NEW sprk_aisearchindex picker row (files: Document; "
             + "records: Matter, Project, Invoice) is created owned by the Customer Configuration Owners team (design §13.3a: whatever "
             + "creates these rows follows FR-39's rules); read back (a mis-owned run's rows are deleted); an existing row is never "
-            + "re-owned or overwritten."),
+            + "overwritten; one owned by anyone else is re-owned through ReownBody."),
+        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "ReownBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b search-index catalog seed re-own (design §13.3a; owner decision 2026-12-01): an EXISTING sprk_aisearchindex row of a "
+            + "seeded key owned by anyone else is re-owned to the Customer Configuration Owners team by a conditional PATCH (If-Match: *) "
+            + "whose body is this owner bind alone, before any create; the owner is read back. Rows of other keys are never touched."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>

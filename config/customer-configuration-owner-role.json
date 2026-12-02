@@ -17,7 +17,7 @@
     {
       "logicalName": "sprk_aisearchindex",
       "privilegeName": "prvReadsprk_AISearchIndex",
-      "reason": "Field-mapping #2399: a seeded customer configuration table (the AI Search index catalog the Semantic Search picker lists and DataverseAllowedIndexesProvider adds to its allow-list). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates the four picker rows owned by it (#3515), and rows created before that, or by another seeder, keep the seeding identity until an operator re-owns them.",
+      "reason": "Field-mapping #2399: a seeded customer configuration table (the AI Search index catalog the Semantic Search picker lists and DataverseAllowedIndexesProvider adds to its allow-list). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates the four picker rows owned by it (#3515) and re-owns to it the existing rows of those keys; other rows (an administrator's own picker rows, or a stamp whose H12b ran before that) keep their owner until a new run or an operator re-owns them.",
       "evidence": "Read-only, spaarkedev1, 2026-10-28: metadata names the table's Read privilege prvReadsprk_AISearchIndex (Id=559088ff-9fe5-48a0-86e8-201d575e3322); the table is UserOwned (schema name sprk_AISearchIndex). Its 11 rows are user-owned in the root business unit today. Dataverse refuses an owner team that lacks the privilege with the check config/secure-record-owner-role.json records verbatim for sprk_invoice.",
       "addedBy": "unified-access-control-r2 task 194b R4b-3b"
     },

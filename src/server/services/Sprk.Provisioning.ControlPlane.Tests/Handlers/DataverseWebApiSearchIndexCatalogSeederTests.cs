@@ -3,14 +3,16 @@
 //
 // #3515: H12b scope "search-index-catalog" (DataverseWebApiSearchIndexCatalogSeeder). The four Semantic Search picker rows (files:
 // Document, the default; records: Matter, Project, Invoice), keyed by (index name, target entity type), owned on the create by the
-// Customer Configuration Owners team (FR-39) and read back. Covered: a fresh stamp; a re-run (no writes); drift and foreign owners
-// reported on every matched row, never written; another default keeps the files row non-default; every precondition fails closed
+// Customer Configuration Owners team (FR-39) and read back. Covered: a fresh stamp; a re-run (no writes); drift reported, never
+// written; every matched row of a seeded key with another owner re-owned by an owner-only conditional PATCH and read back, before any
+// create (a refused or unverified re-own fails and deletes nothing; an administrator's row of another key is never touched); another
+// default keeps the files row non-default; every precondition fails closed
 // with no request; a create that does not read back as written (another owner, another column value, a read-back GET that fails or
 // throws) deletes the run's rows (and names them when the delete fails); a resume after a partial create creates only the missing
 // keys.
 //
-// ADR-038: a real HttpClient over a hand-rolled stateful fake Dataverse (no Mock<HttpMessageHandler>), which applies the POSTs and
-// DELETEs it receives so the seeder's read-back sees what it wrote.
+// ADR-038: a real HttpClient over a hand-rolled stateful fake Dataverse (no Mock<HttpMessageHandler>), which applies the POSTs,
+// PATCHes and DELETEs it receives so the seeder's read-back sees what it wrote.
 // -----------------------------------------------------------------------------
 
 using System.Collections.Immutable;
@@ -88,7 +90,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
         fake.Requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Get, "one read of the table, no write");
         fake.Rows.Should().HaveCount(4);
-        result.Diagnostic.Should().Contain("0 created").And.Contain("4 unchanged").And.NotContain("DRIFTED").And.NotContain("NOT re-owned");
+        result.Diagnostic.Should().Contain("0 created").And.Contain("4 unchanged").And.NotContain("DRIFTED").And.NotContain("re-owned");
     }
 
     [Fact]
@@ -121,7 +123,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
     }
 
     [Fact]
-    public async Task SeedAsync_ForeignOwnersOnMatchedRows_EveryOneIsNamed_NeverReowned()
+    public async Task SeedAsync_ForeignOwnersOnMatchedRows_EveryOneIsReowned_OwnerOnly_ReadBack()
     {
         var fake = new FakeDataverse();
         await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
@@ -135,14 +137,83 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         fake.Rows.Add(filesCopy);
         fake.Requests.Clear();
 
+        // An administrator's own row of another key, owned by someone else, is never touched.
+        var adminRow = (JsonObject)fake.Row(RecordsIndex, Matter).DeepClone();
+        var adminRowId = Guid.NewGuid().ToString("D");
+        adminRow["sprk_aisearchindexid"] = adminRowId;
+        adminRow["sprk_targetentitytype"] = All;
+        adminRow["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.Rows.Add(adminRow);
+        var before = fake.Rows.Select(r => r.ToJsonString()).ToList();
+
         var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
 
-        result.Status.Should().Be(AppConfigSeederStatus.Ok, "report only");
-        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "an existing row is never re-owned or written");
-        matters["_ownerid_value"]!.GetValue<string>().Should().Be(OtherOwnerId.ToString("D"));
-        result.Diagnostic.Should().Contain("2 existing row(s) are owned by someone other than the Customer Configuration Owners team")
-            .And.Contain("NOT re-owned").And.Contain(matters["sprk_aisearchindexid"]!.GetValue<string>()).And.Contain(filesCopyId)
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Patches.Select(p => p.Uri.AbsolutePath).Should().BeEquivalentTo(
+            new[] { $"/api/data/v9.2/sprk_aisearchindexes({matters["sprk_aisearchindexid"]!.GetValue<string>()})", $"/api/data/v9.2/sprk_aisearchindexes({filesCopyId})" },
+            "only the foreign-owned rows of seeded keys are re-owned");
+        fake.Patches.Should().OnlyContain(p => p.Body == $"{{\"ownerid@odata.bind\":\"/teams({TeamId:D})\"}}", "the re-own body is the owner bind alone");
+        fake.PatchIfMatch.Should().OnlyContain(h => h == "*", "a conditional PATCH never creates a row deleted since the read");
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post || r.Method == HttpMethod.Delete);
+        matters["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
+        filesCopy["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
+        adminRow["_ownerid_value"]!.GetValue<string>().Should().Be(OtherOwnerId.ToString("D"), "a row of another key is the administrator's");
+        // Apart from the two owners, every row is unchanged.
+        fake.Rows.Select(r => r.ToJsonString()).Should().Equal(before.Select((json, i) =>
+        {
+            var node = JsonNode.Parse(json)!.AsObject();
+            var id = node["sprk_aisearchindexid"]!.GetValue<string>();
+            if (id == matters["sprk_aisearchindexid"]!.GetValue<string>() || id == filesCopyId)
+            {
+                node["_ownerid_value"] = TeamId.ToString("D");
+            }
+
+            return node.ToJsonString();
+        }));
+        result.Diagnostic.Should().Contain("2 existing row(s) owned by someone other than the Customer Configuration Owners team were re-owned")
+            .And.Contain(matters["sprk_aisearchindexid"]!.GetValue<string>()).And.Contain(filesCopyId)
             .And.Contain(OtherOwnerId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task SeedAsync_ReownPatchIsRefused_FailsBeforeAnyCreate_DeletesNothing_AndAResumeReownsIt()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+        var matters = fake.Row(RecordsIndex, Matter);
+        matters["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.Rows.Remove(fake.Row(RecordsIndex, Invoice));            // a missing key too: the re-own runs before any create
+        fake.FailPatch = HttpStatusCode.Forbidden;
+        fake.Requests.Clear();
+
+        var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("re-owning the existing").And.Contain(matters["sprk_aisearchindexid"]!.GetValue<string>())
+            .And.Contain("403").And.Contain("No other column of the row was written");
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post || r.Method == HttpMethod.Delete);
+        matters["_ownerid_value"]!.GetValue<string>().Should().Be(OtherOwnerId.ToString("D"));
+
+        fake.FailPatch = null;
+        var resumed = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+        resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
+        matters["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
+        fake.Posts.Should().ContainSingle("the missing key is created on the resume");
+    }
+
+    [Fact]
+    public async Task SeedAsync_ReownedRowReadsBackWithAnotherOwner_Fails()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+        fake.Row(FilesIndex, Document)["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.PatchIgnoresOwner = true;
+
+        var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("re-owning the existing").And.Contain("reads back owned by").And.Contain(OtherOwnerId.ToString("D"));
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Delete);
     }
 
     [Fact]
@@ -466,6 +537,17 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
 
         public List<(HttpMethod Method, Uri Uri, string? Body)> Posts => Requests.Where(r => r.Method == HttpMethod.Post).ToList();
 
+        public List<(HttpMethod Method, Uri Uri, string? Body)> Patches => Requests.Where(r => r.Method == HttpMethod.Patch).ToList();
+
+        /// <summary>The If-Match header of each PATCH, in order (null when absent).</summary>
+        public List<string?> PatchIfMatch { get; } = new();
+
+        /// <summary>When set, every PATCH is answered with this status and changes nothing.</summary>
+        public HttpStatusCode? FailPatch { get; set; }
+
+        /// <summary>When true, a PATCH answers 204 but the owner stays as it was.</summary>
+        public bool PatchIgnoresOwner { get; set; }
+
         public JsonObject Row(string name, int targetType) => Rows.First(r =>
             r["sprk_searchindexname"]!.GetValue<string>() == name && r["sprk_targetentitytype"]!.GetValue<int>() == targetType);
 
@@ -487,6 +569,43 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
                 return Rows.RemoveAll(r => r["sprk_aisearchindexid"]!.GetValue<string>() == id) > 0
                     ? new HttpResponseMessage(HttpStatusCode.NoContent)
                     : Json(HttpStatusCode.NotFound, "{\"error\":{\"message\":\"not found\"}}");
+            }
+
+            if (request.Method == HttpMethod.Patch)
+            {
+                var ifMatch = request.Headers.TryGetValues("If-Match", out var values) ? string.Join(",", values) : null;
+                PatchIfMatch.Add(ifMatch);
+                if (FailPatch is { } failPatch)
+                {
+                    return Json(failPatch, "{\"error\":{\"message\":\"patch refused\"}}");
+                }
+
+                var id = GuidInParentheses().Match(path).Groups[1].Value;
+                var target = Rows.FirstOrDefault(r => r["sprk_aisearchindexid"]!.GetValue<string>() == id);
+                if (target is null)
+                {
+                    // Without If-Match a PATCH of a missing id is an upsert that creates it; the seeder must never send one.
+                    return ifMatch == "*"
+                        ? Json(HttpStatusCode.PreconditionFailed, "{\"error\":{\"message\":\"no row\"}}")
+                        : throw new InvalidOperationException($"a PATCH without If-Match: * would create {path}");
+                }
+
+                foreach (var property in JsonNode.Parse(body!)!.AsObject())
+                {
+                    if (property.Key == "ownerid@odata.bind")
+                    {
+                        if (!PatchIgnoresOwner)
+                        {
+                            target["_ownerid_value"] = GuidInParentheses().Match(property.Value!.GetValue<string>()).Groups[1].Value;
+                        }
+                    }
+                    else
+                    {
+                        target[property.Key] = property.Value?.DeepClone();
+                    }
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
 
             if (!path.EndsWith("/sprk_aisearchindexes", StringComparison.Ordinal))

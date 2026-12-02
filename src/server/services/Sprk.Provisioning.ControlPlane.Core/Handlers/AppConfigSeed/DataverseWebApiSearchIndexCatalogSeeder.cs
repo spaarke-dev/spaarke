@@ -31,8 +31,13 @@
 //     canonical, non-retired names (ICanonicalIndexCatalog). Any miss fails the scope closed.
 //   - KEY = (sprk_searchindexname, sprk_targetentitytype). The table's rows (active and inactive) are read once and all four keys
 //     are judged before any write. A key with a row is never written: a managed column that differs, an inactive row or a second
-//     row for the key is reported as drift, and every matched row owned by anyone but the team is named (report only, never
-//     re-owned). There is no PATCH. Only missing keys are created.
+//     row for the key is reported as drift and left unchanged (the administrator's values win). Only missing keys are created.
+//   - RE-OWN (design §13.3a "an existing row whose owner is not the team is reassigned to it"; owner decision 2026-12-01): every
+//     row matched by a seeded key and owned by anyone but the team is re-owned to it, before any create: a conditional PATCH
+//     (If-Match: *, so a row deleted since the read is never re-created) whose body is the owner bind alone (ReownBody), so no
+//     other column is written, then the owner read back. A row with no readable id, a refused PATCH or another owner after it
+//     fails the scope; nothing is deleted (the row is not this run's) and a resume re-owns it again. Rows of other keys (an
+//     administrator's own picker rows) are never touched.
 //   - DEFAULT: the files row is created with sprk_isdefault=true unless an active row other than the files key is already the
 //     default; then it is created with sprk_isdefault=false and the diagnostic says so (never two defaults; the administrator's
 //     row is never touched).
@@ -42,7 +47,7 @@
 //     (newest first; a 404 counts as removed) and fails the scope, so a resume re-creates them under the team; when a delete
 //     fails, the failure names the rows left, which an operator must delete or re-own before resuming.
 //     Known limit: a cancellation of the run (its token) propagates without deleting; a row created just before it is
-//     unverified, and a resume finds it as an existing row (its owner and columns are still judged and reported).
+//     unverified, and a resume finds it as an existing row (its columns are judged and reported, its owner re-owned if needed).
 //   - The bearer token is a parameter of every request; nothing holds it.
 //
 // WHY A NEW SEEDER (CLAUDE.md section 11):
@@ -207,7 +212,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
 
             var missing = new List<CatalogRow>();
             var drift = new List<string>();
-            var foreignOwned = new List<string>();
+            var foreignOwned = new List<(Guid Id, string? Owner, string Label)>();
             var unchanged = 0;
             foreach (var row in expected)
             {
@@ -229,7 +234,15 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
                     rowDrift.AddRange(Differences(row, existing).Select(d => $"{Text(existing, "sprk_aisearchindexid") ?? "(id unreadable)"} {d}"));
                     if (!IsOwnedBy(existing, teamId))
                     {
-                        foreignOwned.Add($"{row.Seed.Label} ({Text(existing, "sprk_aisearchindexid") ?? "id unreadable"}) owned by '{Text(existing, "_ownerid_value") ?? "(unreadable)"}'");
+                        var idText = Text(existing, "sprk_aisearchindexid");
+                        if (!Guid.TryParse(idText, out var existingId) || existingId == Guid.Empty)
+                        {
+                            throw new SeedFailure(
+                                $"an existing {row.Seed.Label} row owned by '{Text(existing, "_ownerid_value") ?? "(unreadable)"}' has no readable " +
+                                $"sprk_aisearchindexid ('{idText ?? "(none)"}'), so it cannot be re-owned. Nothing was written.");
+                        }
+
+                        foreignOwned.Add((existingId, Text(existing, "_ownerid_value"), row.Seed.Label));
                     }
                 }
 
@@ -244,6 +257,12 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
                 {
                     unchanged++;
                 }
+            }
+
+            // ---- re-own: every matched row owned by anyone but the team, owner only, read back (before any create) ----
+            foreach (var (existingId, owner, label) in foreignOwned)
+            {
+                await ReownAsync(envUri, token, existingId, owner, label, teamId, run, cancellationToken).ConfigureAwait(false);
             }
 
             // ---- write: the missing keys, each owned on the create and read back before the next ----
@@ -274,13 +293,13 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
                 text += $" {drift.Count} key(s) DRIFTED from the seed and were left unchanged (report only): {string.Join("; ", drift)}.";
             }
 
-            if (foreignOwned.Count > 0)
+            if (run.Reowned.Count > 0)
             {
-                text += $" {foreignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were NOT re-owned " +
-                    $"(report only; re-owning live rows needs the owner's go): {string.Join("; ", foreignOwned)}.";
+                text += $" {run.Reowned.Count} existing row(s) owned by someone other than the {OwnerTeamLabel} were re-owned to it " +
+                    $"(read back; no other column written): {string.Join("; ", run.Reowned)}.";
             }
 
-            return AppConfigSeederResult.Ok(text, BuildEvidence(run.Labels(), unchanged, drift, foreignOwned));
+            return AppConfigSeederResult.Ok(text, BuildEvidence(run.Labels(), unchanged, drift, run.Reowned));
         }
         catch (SeedFailure failure)
         {
@@ -449,7 +468,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
 
         return AppConfigSeederResult.Failed(
             $"search-index catalog seed FAILED: {problem} {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. " +
-            "A resume would find them as existing rows and only report them, so an operator must delete them or re-own them to " +
+            "A resume would find them as existing rows and keep them unverified, so an operator must delete them or re-own them to " +
             $"the {OwnerTeamLabel} {teamId:D} before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
     }
 
@@ -506,6 +525,49 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
         ["sprk_targetentitytype"] = row.Seed.TargetEntityType,
         ["sprk_displayorder"] = row.Seed.DisplayOrder,
         ["sprk_isdefault"] = row.IsDefault,
+        ["ownerid@odata.bind"] = $"/teams({teamId:D})",
+    };
+
+    /// <summary>
+    /// Re-owns one existing row to the team (design §13.3a; owner decision 2026-12-01): a conditional PATCH (<c>If-Match: *</c>, so a
+    /// row deleted since the read is never re-created) whose body is the owner bind alone (<see cref="ReownBody"/>), then the owner
+    /// read back. Throws a <see cref="SeedFailure"/> on a refused PATCH, a missing row or another owner after it; nothing is deleted.
+    /// </summary>
+    private async Task ReownAsync(
+        Uri envUri, string bearerToken, Guid id, string? owner, string label, Guid teamId, SeedRun run, CancellationToken cancellationToken)
+    {
+        var what = $"re-owning the existing {label} row {id:D} (owned by '{owner ?? "(unreadable)"}') to the {OwnerTeamLabel} {teamId:D}";
+        var done = run.Reowned.Count > 0 ? $" Re-owned before the failure: {string.Join("; ", run.Reowned)}." : string.Empty;
+        using (var patchRequest = BuildRequest(HttpMethod.Patch, $"{EntitySet}({id:D})", envUri, bearerToken))
+        {
+            patchRequest.Headers.Add("If-Match", "*");
+            patchRequest.Content = JsonContent.Create(ReownBody(teamId));
+            using var patchResponse = await _httpClient.SendAsync(patchRequest, cancellationToken).ConfigureAwait(false);
+            if (!patchResponse.IsSuccessStatusCode)
+            {
+                var body = await patchResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                throw new SeedFailure(
+                    $"{what} failed: PATCH returned {(int)patchResponse.StatusCode} {patchResponse.StatusCode}. Body: {WorklistGridConfiguration.Truncate(body)}. " +
+                    "No other column of the row was written. Check that the team holds the Customer Configuration Owner role (H7c)." + done);
+            }
+        }
+
+        var readBack = await RowByIdAsync(envUri, bearerToken, id, cancellationToken).ConfigureAwait(false);
+        if (readBack is null || !IsOwnedBy(readBack.Value, teamId))
+        {
+            throw new SeedFailure(
+                $"{what} failed: the row reads back " +
+                (readBack is null ? "absent" : $"owned by '{Text(readBack.Value, "_ownerid_value") ?? "(unreadable)"}'") +
+                $", not owned by the team (FR-39). No other column of the row was written." + done);
+        }
+
+        run.Reowned.Add($"{label} ({id:D}), was '{owner ?? "(unreadable)"}'");
+    }
+
+    /// <summary>The re-own body of an existing catalog row: the owner bind to the Customer Configuration Owners team, and nothing
+    /// else, so no other column of an existing row is ever written (FR-39, design §13.3a).</summary>
+    private static Dictionary<string, object?> ReownBody(Guid teamId) => new(StringComparer.Ordinal)
+    {
         ["ownerid@odata.bind"] = $"/teams({teamId:D})",
     };
 
@@ -607,9 +669,9 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
             ? " Every key is find-then-create-if-missing, so a resume is safe."
             : $" Created before the failure (owned by the team and read back): {string.Join(", ", run.Labels())}; a resume creates only the missing keys.";
 
-    private static JsonElement BuildEvidence(IReadOnlyList<string> created, int unchanged, IReadOnlyList<string> drift, IReadOnlyList<string> foreignOwned)
+    private static JsonElement BuildEvidence(IReadOnlyList<string> created, int unchanged, IReadOnlyList<string> drift, IReadOnlyList<string> reowned)
     {
-        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { created, unchanged, drift, notReowned = foreignOwned }));
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { created, unchanged, drift, reowned }));
         return doc.RootElement.Clone();
     }
 
@@ -637,10 +699,13 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
     /// <summary>One catalog row as this run writes (or expects) it.</summary>
     private sealed record CatalogRow(CatalogSeedRow Seed, string Endpoint, bool IsDefault);
 
-    /// <summary>One <see cref="SeedAsync"/> run: the rows it created (newest last), for removal and the diagnostic. It holds no token.</summary>
+    /// <summary>One <see cref="SeedAsync"/> run: the rows it created (newest last), for removal and the diagnostic, and the existing
+    /// rows it re-owned to the team. It holds no token.</summary>
     private sealed class SeedRun
     {
         public List<(Guid Id, string Label)> Created { get; } = new();
+
+        public List<string> Reowned { get; } = new();
 
         /// <summary>The created rows as the diagnostics name them.</summary>
         public List<string> Labels() => Created.Select(c => $"{c.Label} ({c.Id:D})").ToList();
