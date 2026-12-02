@@ -142,7 +142,7 @@ function notify(message: string, status: 'success' | 'error' = 'success'): void 
     const theme = readHostThemeKind();
     const url = `${window.location.origin}/word/commands-notify.html?message=${encodeURIComponent(text)}&status=${status === 'error' ? 'error' : 'info'}${theme ? `&theme=${theme}` : ''}`;
     const size = status === 'error' ? DIALOG_SIZE : { height: 20, width: 25 };
-    Office.context.ui.displayDialogAsync(url, { ...size, promptBeforeOpen: false }, () => {
+    Office.context.ui.displayDialogAsync(url, { ...size, displayInIframe: true, promptBeforeOpen: false }, () => {
       // Best effort — a failed dialog open is not itself a failure of the command that called it.
     });
   } catch {

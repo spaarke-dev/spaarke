@@ -66,6 +66,11 @@ describe('Quick Save dialog opener: compact size and the host theme (task 148)',
     expect(displayDialogAsync.mock.calls[0]![1]).toMatchObject({ height: 25, width: 30, promptBeforeOpen: false });
   });
 
+  it('openQuickSaveDialog_WebBasedHost_AsksForAnInWindowOverlay (owner live check 2026-12-02)', async () => {
+    await open();
+    expect(displayDialogAsync.mock.calls[0]![1]).toMatchObject({ displayInIframe: true });
+  });
+
   it('openQuickSaveDialog_DarkHost_PassesThemeDark', async () => {
     setHostTheme({ bodyBackgroundColor: '#292929', controlBackgroundColor: '#3d3d3d' });
     await open();
