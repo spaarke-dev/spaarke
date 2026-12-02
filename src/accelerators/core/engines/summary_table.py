@@ -41,6 +41,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import playbook_parse  # noqa: E402  (collapse_repeated_version for the provenance line)
 try:
     from lxml import etree
     import safe_docx
@@ -292,7 +293,7 @@ def insert_summary(doc, plan, intro, refusals=None):
         sub += " – " + " and ".join(ag["parties"])
     block.append(para([run(sub, size_half_pts=18, italic=True)], after=60))
     if plan.get("provenance"):
-        block.append(para([run(plan["provenance"], size_half_pts=16, italic=True, colour="404040")], after=60))
+        block.append(para([run(playbook_parse.collapse_repeated_version(plan["provenance"]), size_half_pts=16, italic=True, colour="404040")], after=60))
     block.append(para([run(fill_intro(intro, plan, len(rows)), size_half_pts=17)], after=120))
     if ratings:
         block.append(build_ratings_table(ratings))
