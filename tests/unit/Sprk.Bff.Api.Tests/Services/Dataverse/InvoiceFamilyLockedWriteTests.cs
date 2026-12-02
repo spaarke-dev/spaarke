@@ -796,6 +796,41 @@ public class InvoiceFamilyLockedWriteTests
         unknownRecordWrites.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// DI-189 (#3432): the <c>systemuser</c> row as the PRODUCTION record read returns it from Dataverse's JSON
+    /// (<see cref="Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead"/>): an enabled user with a writing access mode is allowed;
+    /// a disabled one, or any other mode, is denied.
+    /// </summary>
+    [Theory]
+    [InlineData("false", "0", true)]   // Read-Write
+    [InlineData("false", "4", true)]   // Non-interactive
+    [InlineData("false", "1", false)]  // Administrative
+    [InlineData("false", "2", false)]  // Read
+    [InlineData("true", "0", false)]   // disabled
+    [InlineData("false", "null", false)]
+    public async Task PersonState_ReadThroughTheRealRecordRead_AllowsOnlyAnEnabledWritingUser(string isDisabled, string accessMode, bool allowed)
+    {
+        var row = await Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.ReadAsync(
+            "systemuser",
+            $"{{\"@odata.etag\":\"W/\\\"1\\\"\",\"isdisabled\":{isDisabled},\"accessmode\":{accessMode},\"systemuserid\":\"{Person}\"}}",
+            PersonStateColumns);
+        var (records, writes) = Records();
+        PersonIs(records, row);
+
+        var code = await Write(records, "sprk_invoice", InvoiceId, LockedOnly, Person, AllAllowed());
+
+        if (allowed)
+        {
+            code.Should().BeNull();
+            writes.Should().ContainSingle();
+        }
+        else
+        {
+            code.Should().Be(LockedWriteDeniedCode);
+            writes.Should().BeEmpty();
+        }
+    }
+
     [Theory]
     [InlineData(null, 0L)]      // isdisabled unreadable
     [InlineData(false, null)]   // accessmode unreadable
