@@ -105,3 +105,12 @@ _To be filled:_
 - [x] one test send archives one communication to the test matter: `3fca65ee-71ee-f111-84ea-7ced8ddb6f85`, plus 1 attachment and 1 .eml;
 - [ ] the briefing, search and Decisions widgets still render;
 - [ ] routing-eval run C prepared.
+
+## After 049: email routing fix (PR #3560)
+
+| Item | Value |
+|---|---|
+| PR #3560 | Merged 2026-12-02 18:57Z as `5b3c0e476b2e5327b6b537f9dcddb44e728ca2df` (owner: "Yes, merge on green"). spaarke-email skill + package 1.1.0; sharper `spaarke_compose_email` description; #3556 attachment size; #3550 widget list + ArchTest guard. |
+| Copilot package 1.1.0 | Built from bb431a94a2 (`spaarke-plugin.zip`, 5 entries: manifest, two icons, skills spaarke-decisions and spaarke-email). **Uploaded by the owner ~20:30Z** as a new version of app `68427ffa-ce23-4bed-9cdf-f1d6ed16eec4` (register row C3). Re-test from ~21:15Z, after propagation. |
+| BFF part | Not on dev yet. uac-r2 was deploying `e0d810b019` (master 75ec15fb36, which does not include #3560) at ~19:5xZ. The #3560 merge SHA was sent to uac-r2 at 20:35Z for the next candidate; the owner's go goes in uac-r2's session. |
+| Re-test | Copilot Chat and Cowork, the same matter-email prompt. Pass = both open the Spaarke compose widget; the suggested attachment shows its real size (after the BFF deploy). If Chat still opens Outlook's draft card: decision on a Spaarke-only declarative agent (reverses the no-agent decision). Chat skills need Copilot Premium. |
