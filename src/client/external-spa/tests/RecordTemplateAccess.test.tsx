@@ -255,7 +255,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /**
  * Task 009: each section's header actions, by section id (sections without one are left out). Task 034: the Messages thread's

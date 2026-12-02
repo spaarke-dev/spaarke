@@ -121,6 +121,24 @@ import { documentRow, rowAction } from './documentsGridHarness';
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 60000 };
+
+/**
+ * The service request's Delete button in the record bar. The bar is the labelled variant, so the button is named by its text
+ * ("Delete"); the longer "Delete request" is its accessible description.
+ */
+const deleteRequestButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Delete' },
+    SLOW
+  );
+
+/** The record bar has no Delete button (hide, don't disable): no record-action-delete, and none named Delete in the bar. */
+function expectNoDeleteRequest(dialog: HTMLElement): void {
+  expect(within(dialog).queryByTestId('record-action-delete')).toBeNull();
+  const bar = within(dialog).queryByTestId('record-command-bar');
+  if (bar) expect(within(bar).queryByRole('button', { name: 'Delete' })).toBeNull();
+}
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const ME = guid(7); // the signed-in contact
@@ -1524,7 +1542,7 @@ async function recallDialog(): Promise<HTMLElement> {
 
 /** Requester, a request with no related record: Delete, confirm, and the server's answer. */
 async function deleteTheRequest(dialog: HTMLElement): Promise<void> {
-  fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW));
+  fireEvent.click(await deleteRequestButton(dialog));
   const confirm = await confirmDialog(/^Delete service request$/);
   fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
 }
@@ -1535,7 +1553,7 @@ describe('service request: who sees Delete', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe }));
       const dialog = await openDetail('sr');
-      const button = await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW);
+      const button = await deleteRequestButton(dialog);
       expect(button).toBeTruthy();
       expect(within(dialog).getAllByRole('button', { name: /delete|remove/i })).toHaveLength(1);
       // Nothing is sent until the user confirms.
@@ -1556,7 +1574,7 @@ describe('service request: who sees Delete', () => {
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('No Documents', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-actions')).toBeNull();
     },
     SLOW
@@ -1569,7 +1587,7 @@ describe('service request: who sees Delete', () => {
       const dialog = await openDetail('matter');
       await within(dialog).findByTestId('record-detail-documents');
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
     },
     SLOW
   );
@@ -1596,13 +1614,13 @@ describe('service request: delete', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe }));
       const dialog = await openDetail('sr');
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW));
+      fireEvent.click(await deleteRequestButton(dialog));
       const confirm = await confirmDialog(/^Delete service request$/);
       expect(within(confirm).getByText(/Delete "Request R"\?/)).toBeTruthy();
       fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByText(/^Delete service request$/)).toBeNull());
       expect(deleteCalls()).toHaveLength(0);
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1617,7 +1635,7 @@ describe('service request: delete', () => {
       expect(await within(dialog).findByTestId('record-detail-deleted', undefined, SLOW)).toBeTruthy();
       expect(within(dialog).getByText('This service request was deleted')).toBeTruthy();
       expect(deleteCalls()).toEqual([[SR_ROUTE, { method: 'DELETE' }]]);
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('record-detail-messages')).toBeNull();
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
     },
@@ -1645,7 +1663,7 @@ describe('service request: delete', () => {
       );
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1734,7 +1752,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('No Documents', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-actions')).toBeNull();
     },
     SLOW
@@ -1745,7 +1763,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: { ...requestedByMe, statecode: 0, statuscode: 1 } }));
       const dialog = await openDetail('sr');
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1784,7 +1802,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const error = await within(dialog).findByTestId('delete-own-error', undefined, SLOW);
       expect(error.textContent).toBe(SR_CLOSED_MESSAGE);
       expect(error.textContent).not.toMatch(/try again|stored file/i);
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByRole('button', { name: 'Send recall request' })).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();
@@ -1909,7 +1927,7 @@ describe('service request: 409 has_related_records and the recall request', () =
       // The thread is re-read from the server (never appended from the 201 body).
       await waitFor(() => expect(messageReads().length).toBe(readsBefore + 1));
       // The request now has a message, so the delete (which would 409 again) and the 409 notice are gone.
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(messagePosts()).toHaveLength(1);
     },

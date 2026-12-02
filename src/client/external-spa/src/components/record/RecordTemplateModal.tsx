@@ -500,10 +500,12 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
     };
   };
   // At phone width the secondary actions go to the bar's own "More actions" menu (task 048); its API is unchanged.
-  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => ({
-    ...actionOf(actionId),
-    overflow: isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId),
-  }));
+  // The bar is the labelled variant (owner 2026-12-02): icon and text, left-aligned, like the model-driven form's command
+  // bar. Each inline button carries `record-action-{id}`; an overflowed one keeps the bar's `record-command-bar-item-{id}`.
+  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => {
+    const overflow = isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId);
+    return { ...actionOf(actionId), overflow, testId: overflow ? undefined : `record-action-${actionId}` };
+  });
   // A section's header actions (task 009): its offered ones only, as `HeaderToolbar` icon slots (hide, don't disable).
   const headerActionsOf = (section: RecordSectionId): IHeaderToolbarSlot[] =>
     (config.sectionActions?.[section] ?? [])
@@ -682,6 +684,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
             {ready && record && (
               <div className={styles.chrome} data-testid="record-template-chrome">
                 <RecordCommandBar
+                  variant="labelled"
                   className={styles.commandBar}
                   actions={actions}
                   ariaLabel={`${config.label} actions`}

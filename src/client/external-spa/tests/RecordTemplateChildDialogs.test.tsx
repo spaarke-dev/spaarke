@@ -839,7 +839,8 @@ describe('Delete request from the phone "More actions" menu (D-50)', () => {
       const parent = await openRecord(onClose);
       const bar = within(parent).getByTestId('record-command-bar');
       // At phone width Delete request is in the overflow, not inline.
-      expect(within(bar).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expect(within(bar).queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(within(bar).queryByTestId('record-action-delete')).toBeNull();
       const more = within(bar).getByRole('button', { name: 'More actions' });
       more.focus();
       fireEvent.click(more);
@@ -878,8 +879,18 @@ describe('Delete request: a ConfirmModal inside the record modal', () => {
       const onClose = vi.fn();
       const parent = await openRecord(onClose);
       // Not a create action: it stays in the record header (task 009).
-      expectActionIn(parent, await within(parent).findByRole('button', { name: 'Delete request' }), 'record');
-      const { button, child } = await openChild('Delete request', 'Delete service request');
+      // The record header is the labelled bar: the button is named by its visible text (`Delete`); its tooltip is the longer
+      // "Delete request" (a description, shown on hover).
+      const recordBar = within(parent).getByTestId('record-command-bar');
+      expectActionIn(parent, await within(recordBar).findByRole('button', { name: 'Delete' }), 'record');
+      const { button, child } = await openChild(
+        () => within(recordBar).findByRole('button', { name: 'Delete' }),
+        'Delete service request'
+      );
+      expect(button.getAttribute('data-testid')).toBe('record-action-delete');
+      expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+        'Delete request'
+      );
 
       expectCancelLeft(child, 'Delete');
       expect(await tabWrapsInside(child)).toBe(true);
