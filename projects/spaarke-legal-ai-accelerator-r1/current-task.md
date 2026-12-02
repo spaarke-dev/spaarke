@@ -34,16 +34,13 @@
 - **D-2 re-test PASSED** (`results.md`, "D-2"): single NDA, library and straight-to-redline. Each saves to the output folder with no save card; same scores as C-2 and L-1.
 - **IN FLIGHT (owner said "Yes, fix it", 2026-12-02): doubled version fix.**
   - Where: worktree `C:\code_files\spaarke-wt-accelerator-standards-line`, branch `fix/accelerator-standards-line`, from master. Uncommitted.
-  - Done: `core/engines/playbook_parse.py` has `standards_line(title, version)`, `collapse_repeated_version(text)` and a `standards_line` key in the `parse()` output.
+  - **PR #3559** is open (`ab0fe17377`). Engine tests 114 pass (7 new), build tests 63 pass, package builds. intake-pipeline-r1 was told about the additive output key.
   - Next:
-    1. `review_visuals.py`: apply `collapse_repeated_version` at lines ~222 and ~280.
-    2. `library_grid.py`: apply it at ~115 and ~217.
-    3. `summary_table.py`: apply it at ~294. It needs a `sys.path` insert plus `import playbook_parse`. Legal-hold and nda-review both ship `playbook_parse`.
-    4. `core/shared-references/standards-protocol.md` line 37: tell the skills to copy `standards_line` from the parse output.
-    5. Tests: must-fire and must-not-fire for both functions, plus render tests.
-    6. Run build tests (63) and engine tests (107); `Build-Package.ps1`.
-    7. Open the PR. Merging needs the owner's go.
-    8. Sync here, update the OneDrive scripts and the `standards-protocol` reference, and record in `results.md`.
+    1. Owner's go to merge.
+    2. Take `core/engines/{playbook_parse,review_visuals,library_grid,summary_table}.py`, the tests and `core/shared-references/standards-protocol.md` here from master.
+    3. Remove the worktree with Remove-WorktreeSafe.
+    4. Update OneDrive: each skill's `scripts/` copies of those engines, plus `references/standards-protocol.md`, for nda-review, nda-library-review and legal-hold-review. Archive the old copies first.
+    5. A quick library re-run to confirm the subtitle; record in `results.md`.
 - Watch: D-2c `[file_N]` placeholders.
 - User guide draft §7/§9/§10 matches. Workspaces: Frontier, no API, so no chat button.
 
