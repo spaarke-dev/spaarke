@@ -291,6 +291,42 @@ once as an error). The stamp's Redis evicts least-recently-used keys under memor
 month's figure at 0. The keyless proof's two calls per provisioning run are outside the limit by design. Decisions:
 `projects/customer-provisioning-orchestration-r1/notes/t254-ai-spend-limit-decisions.md`.
 
+#### 3.2c Optional eBilling (`ebillingEnabled`; closes #2232 and #1915 / ebilling-r1 DEF-001)
+
+**Off is the default.** Intake `ebillingEnabled: true` (sent as `nonSecretParameters.ebillingEnabled = "true"`; exactly
+`true` or `false`, lower case — POST /api/runs refuses anything else, `intake-ebilling-enabled-invalid`) gives the stamp
+everything eBilling needs, with no manual step:
+
+| Step | What it does |
+|---|---|
+| H0 | `azure-openai-tpm-headroom` also checks **DataZoneStandard** quota in `westus` (the Content Understanding region) for `gpt-5.2` (100K TPM, quota `OpenAI.DataZoneStandard.gpt-5.2`) and `text-embedding-3-large` (50K TPM); a shortfall fails the run up front, like the OpenAI deployments. |
+| H2a (fresh runs) | The name check also covers `sprk{customerId}{env}bill` (storage) and the `sprk-{customerId}-{env}-cu` custom subdomain (`checkDomainAvailability`); a name another tenant holds fails with `resource-name-taken` before the deploy, as for the base names. |
+| H2a | Sends customer.bicep `deployEbilling = true`, which deploys: **the eBilling file store**, a storage account of its own, `sprk{customerId}{env}bill` (keyless, 30-day blob soft delete), wired through `modules/ebilling-file-store.bicep` (the stamp UAMI holds the custom file-store role on each eBilling container only; Defender malware scanning when the stamp environment is `prod`). And **an Azure Content Understanding account**, `sprk-{customerId}-{env}-cu` (`AIServices`, S0, local auth disabled), in `contentUnderstandingLocation` (default `westus`), with `gpt-5.2` (2025-12-11, DataZoneStandard, 100K TPM) and `text-embedding-3-large` (1, DataZoneStandard, 50K TPM) deployments. Roles: the stamp UAMI gets **Cognitive Services Content Understanding Reader**; the L2 identity gets **Content Understanding Contributor** (H4b's setup). H2a records `ebillingDeployed` and the two endpoints on the run. |
+| H5 | Records the environment's Dataverse **organization id** from its WhoAmI answer. On an eBilling stamp a WhoAmI answer without one fails H5 (Resumable). |
+| H4b | **First** (before any setting is written) sets the Content Understanding model defaults (`PATCH /contentunderstanding/defaults`) and creates the invoice analyzers `sprk_invoice_v2` (GA 2025-11-01) and `sprk_invoice_v2p` (2026-06-01-preview, the BFF's primary) from `infrastructure/content-understanding/`, as the L2 identity on the stamp's own account host only — create-if-missing, verified `ready` and equal to the file after the create. An analyzer in status `creating` is waited for; one in status `failed` that equals its file is re-created; a property only the service returns is tolerated outside `fieldSchema`. An analyzer that exists and **differs** from its file refuses the step before anything is written (Resumable `content-understanding-analyzer-differs`): a changed definition is a new analyzer version; correct the same id on purpose with `Deploy-Analyzers.ps1 -Replace`, then resume. Any other setup failure is Resumable `content-understanding-setup-failed`; an endpoint off the stamp's account is refused (`content-understanding-endpoint-refused` — cancel the run and start a new one). The first call waits out the Contributor role's propagation (bounded). Because H4b's write is what turns `Ebilling__Enabled` on — and on an upgrade run restarts the live BFF — the BFF never runs with eBilling on before its analyzers exist. Then writes six settings on both slots: `Ebilling__Enabled=true`, `Ebilling__StoredFileReconcileEnabled=false` (**always** false — the reconcile job deletes blobs; DEF-044), `Finance__FileStore__BlobEndpoint`, `Finance__FileStore__TenantId` (the Dataverse organization id, **not** the Entra tenant), `ContentUnderstanding__Endpoint`, and, on a non-prod stamp only, `Finance__FileStore__MalwareScanningEnabled=false` (a prod stamp scans; absent = on). A stamp without eBilling gets none of them. |
+
+**Model 1 only.** POST /api/runs refuses `true` on a Model 2 run (`intake-ebilling-model2-unsupported`), and H2a checks
+again. H4b's analyzer setup needs a data-action role for the L2 identity on the account; a Model 2 stamp is in the
+customer's tenant, where a role assignment cannot name Spaarke's principal, and Azure Lighthouse does not support roles
+with DataActions ([Learn](https://learn.microsoft.com/azure/lighthouse/concepts/tenants-users-roles#role-support-for-azure-lighthouse)).
+
+**Turning it on for an existing stamp**: an upgrade run with `ebillingEnabled: true`. Keep `ebillingEnabled: true` on
+every later run of an eBilling stamp. `deployEbilling = false` removes no resource (an incremental deployment never
+deletes), but H2a's redeploy resets the App Service's app settings and H4b then writes no eBilling setting, so the stamp
+loses eBilling. H2a therefore refuses a run against an existing stamp (`provisionedOn` or `upgradeOfProvisionedOn` sent)
+that leaves the key out while the stamp has its Content Understanding account `sprk-{customerId}-{env}-cu`: rejection
+`ebilling-flag-required-on-upgrade`, before anything is deployed. Run parameters are fixed, so cancel the run and start
+a new one with `ebillingEnabled: true`, or `false` to turn eBilling off deliberately (an explicit `false` proceeds). If
+H2a cannot read ARM to check, it fails closed with `ebilling-upgrade-check-failed`; resume once ARM is reachable.
+
+**Replaced manual steps.** Before this, an eBilling stamp needed an operator to deploy `modules/ebilling-file-store.bicep`
+by hand, create a Content Understanding resource (DEF-001), set its model defaults and run
+`scripts/content-understanding/Deploy-Analyzers.ps1` against it, and set the `Finance__FileStore__*`,
+`ContentUnderstanding__Endpoint` and `Ebilling__*` app settings. All of that is now the run's. `Deploy-Analyzers.ps1`
+stays the tool for a deliberate `-Replace` and for non-stamp environments. Still manual: the eBilling Dataverse schema and
+security scripts ship in SpaarkeMaster or run as before (§7.11 S26/S27), and PRQ-C-03 checks the two eBilling names
+(`…bill`, `…-cu`) on every run, because the prerequisites recipe cannot see intake.
+
 **Keyless (owner D13, T244)**: AI Search, Azure OpenAI, Document Intelligence, Content Safety (T246), Service Bus, Cosmos DB
 and (when enabled) SignalR have local (key/SAS) auth disabled, Storage has shared-key access disabled, and Redis has access keys
 disabled (T242). The BFF reaches every one with the stamp UAMI; L2 holds Search roles for H2b and the H13 probe. The
@@ -1916,6 +1952,14 @@ pwsh scripts/Apply-WorklistGridConfiguration.ps1 -DataverseUrl https://<env>.crm
 pwsh scripts/Apply-WorklistGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -Verify -RequireRow
 ```
 
+**External record Documents grid configuration (external access R4, D-28 #2963).** The Documents section of every record in the external SPA reads its grid from `sprk_gridconfiguration` `286be8b4-f96f-4d5a-b1d5-82fd83ca9693` (`config/external-record-documents.gridconfiguration.json`). Without that row the section shows a load error and no Upload. A **release** applies and verifies it in Phase 2b, right after the worklist row and with the same rules: it runs only after the worklist step succeeds, a failure blocks Phase 3 for that environment, and `-SkipPhase OntologyConfig` skips both rows. **Provisioning does not seed it yet:** H12b seeds only the worklist row, so a stamp provisioned through L2 alone has no Documents row until a release runs against it, or until you run the script by hand (tracked as D-51 for the provisioning project):
+
+```powershell
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -WhatIf
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com
+pwsh scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 -DataverseUrl https://<env>.crm.dynamics.com -Verify -RequireRow
+```
+
 Ontology policies (#2300): H12b's `policies` scope creates the Do-lane, know-promotion and intake-approval policies from `config/*.policies.json` on every run, owned by `Spaarke Restricted Content Owners` (H7c). A new policy is created **enabled** (owner decision 2026-11-30, "Yes, on by default"), so the Worklist shows items after the first nightly evaluation; an existing policy's enabled flag is never changed (an administrator may have turned it off) and an existing row is never re-owned. A published version is immutable: a change is a new version entry in the definition. A stamp gets new or changed policies on its next L2 run (a new or upgrade run); between runs, or for an environment L2 does not manage, run all three: `scripts/Apply-DoLanePolicies.ps1 -CustomerBusinessUnit <customer top unit>`, the same with `-DefinitionPath config/know-promotion.policies.json`, and `scripts/intake/Apply-IntakeApprovalPolicy.ps1 -CustomerBusinessUnit <customer top unit>` (each: dry run, apply, then `-Verify -RequireRows`). The scripts create a new policy **disabled** (for dev authoring); on a stamp, enable each policy they created. Neither H12b nor the scripts write a policy row of another rule domain. An administrator's change made through the product wins over the seed (owner decision 2026-11-30): H12b and the scripts write nothing for a policy an administrator retired or moved to a newly published version, and say so in their result ("left as is"; `-Verify` does not count it as drift). A current-version pointer to a version that is not in the definition and is not such a publish (absent, another policy's, inactive or ended) is refused by both, never re-pointed: an administrator settles it. The release script does not apply policies: it has no per-environment customer unit, and without one the rows would be owned by the operator (D-197 allows that on dev only).
 
 ### 7.9 Phase 9 — Post-Deploy Integrations (H14)
@@ -3094,6 +3138,17 @@ App Service restarts the app on a settings change. Cached principals and root se
 **Turn it off (the kill switch):** set `ExternalAccess__ImpersonatedRootSets__Enabled=false`, or delete the setting. The
 next composition uses the membership rules again. The "on" state writes nothing, so there is nothing to undo.
 
+### 12.9 Microsoft's Dataverse MCP server: do not allow it for end users (FR-18)
+
+In an environment that runs Spaarke, do not allow the Dataverse MCP client for end users. If named analysts need it, allow it read-only for them. End-user AI surfaces (Copilot, the Console) use the Spaarke MCP server only; Microsoft's built-in Dataverse MCP server (`https://<org>.crm.dynamics.com/api/mcp`) stays a developer and admin tool. Reasons:
+
+1. **Writes bypass the BFF.** Its create, update and delete tools write straight to Dataverse and skip the server-side write path (one owner per invariant, security fails closed), the confirmation gate and the Decision Record.
+2. **Reads follow Dataverse security roles only.** Spaarke's caller-scoping (privileged-item redaction, unified access control, SharePoint Embedded document access) does not apply.
+3. **It competes for tool choice.** If both servers are connected, Copilot can pick a generic `create_record` over a governed Spaarke tool.
+4. **It is metered.** Calls from agents built outside Copilot Studio are charged unless the tenant's licences cover them (qualifying Dynamics 365 Premium or a Microsoft 365 Copilot user licence).
+
+Where to control it: Power Platform admin center, Environments, the environment, Settings, Product, Features, "Dataverse Model Context Protocol". Leave a client's "Is Enabled" at No under Advanced Settings (the allowed-client list is per client app, so it cannot name individual users), or clear "Allow MCP clients to interact with Dataverse MCP server" to switch the server off for the environment (this also stops Copilot Studio agents that use it). Microsoft documents no read-only mode and no per-tool control for this server, so "read-only for named analysts" means giving those analysts a Dataverse security role with no create, write, delete or append privileges. Details and sources: `projects/spaarkeai-mcp-bff-api-r2/notes/dataverse-mcp-recheck-2026-11.md` (checked 2026-11-25).
+
 ---
 
 ## 13. Troubleshooting
@@ -3184,8 +3239,6 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | AI Document Intelligence module | [`AI-DEPLOYMENT-GUIDE.md`](AI-DEPLOYMENT-GUIDE.md) |
 | Email / Communication Service | [`COMMUNICATION-DEPLOYMENT-GUIDE.md`](COMMUNICATION-DEPLOYMENT-GUIDE.md) |
 | Per-customer Copilot agent (T257) | §7.12 above; for the customer's IT: [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) |
-| M365 Copilot integration | [`M365-COPILOT-DEPLOYMENT-GUIDE.md`](M365-COPILOT-DEPLOYMENT-GUIDE.md) |
-| Declarative agent | [`DECLARATIVE-AGENT-BUILD-AND-DEPLOY-GUIDE.md`](DECLARATIVE-AGENT-BUILD-AND-DEPLOY-GUIDE.md) |
 | Office add-ins | [`office-addins-deployment-checklist.md`](office-addins-deployment-checklist.md) |
 | AI playbook deploy recipe | [`ai-guide-playbook-deploy-recipe.md`](ai-guide-playbook-deploy-recipe.md) |
 | Cross-cutting verification quick-reference | [`DEPLOYMENT-VERIFICATION-GUIDE.md`](DEPLOYMENT-VERIFICATION-GUIDE.md) |
@@ -3230,6 +3283,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-11-23 | §7.4 and §7.11 S28: H7b procedure 11 also checks the three private-context references (field-mapping 056b) where they exist, as it does the direct recipient; `Set-ThreadFlagFieldSecurity.ps1` secures eight columns. A Worker with procedure 11 re-runs H7b on every existing stamp once (verify only). | `customer-provisioning-orchestration-r1` (master test failure after 056b) |
 | 2026-11-30 | §5 H7c row (new), H12b and H13 rows, §7.8 "Ontology policies" (was "Known gap"), §7.11: H7c creates the customer owner teams, the `Billing Rule Reader` role (never assigned) and the cross-unit org setting, accepting Dataverse's two companion settings (ISS-053 #3399; also fixed in `Set-CustomerOwnerTeams.ps1`); H12b's `policies` scope creates the ontology policies enabled (owner 2026-11-30) and owned by the restricted-content team; H13 re-checks both. Review of #2300: an administrator's retire or publish through the product wins over the seed (H12b and H13 leave it alone); §5.1 gains H7c's edges; §7.8 names all three policy scripts and that they create policies disabled. |
 | 2026-11-30 | §5 H12b row, §7.8 "Worklist grid configuration" and §7.10: H12b's `worklist` scope creates the ontology worklist row on a new stamp (lint, create or update, read-back), and H13 checks it is IN SYNC (`h13-worklist-configuration`); a release (Phase 2b) still owns the upgrade from the old row. | `customer-provisioning-orchestration-r1` ISS-050 (#3379) |
+| 2026-11-30 | §7.8 "External record Documents grid configuration": a release applies and verifies the external record Documents grid row in Phase 2b after the worklist row (external access R4, D-28 #2963); provisioning does not seed it yet (D-51). |
 
 ---
 

@@ -180,6 +180,31 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     }
 
     [Fact]
+    public async Task GetRun_ShowsTheStatusEmailsThatWereNotSent_AsKeysAndCodesOnly()
+    {
+        // Task 020 (FR-12) review F4: a failed requester status email is a run-state entry; the admin read lists it.
+        var (bed, runId, _) = await HeldRunAsync();
+        var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.StatusEmailFailures = new Dictionary<string, string>
+        {
+            [IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.NeedsTriage)] = "intake.status_email_send_failed",
+        };
+        row[IntakeRunStore.RunState] = state.Serialize();
+        bed.Dataverse.Seed(row);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, text) = await GetAsync(client, $"{Base}/runs/{runId}");
+
+        status.Should().Be(HttpStatusCode.OK);
+        var failures = body!["statusEmailFailures"]!.AsArray();
+        failures.Should().HaveCount(1);
+        failures[0]!["key"]!.GetValue<string>().Should().Be($"status-email-failed:{IntakeRequestStages.NeedsTriage}");
+        failures[0]!["code"]!.GetValue<string>().Should().Be("intake.status_email_send_failed");
+        text.Should().NotContain("@", "no address");
+    }
+
+    [Fact]
     public async Task GetRun_ForAnOfficeJobOrAnUnknownId_Is404WithTheSameErrorCode()
     {
         var bed = _fixture.Arrange();

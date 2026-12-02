@@ -52,8 +52,13 @@ export { NavMapClient } from './NavMapClient';
 export type { NavMapClientOptions, EntitySetNameResponse, CollectionNavigationResponse } from './NavMapClient';
 
 // Document Record Service (Dataverse CRUD)
-export { DocumentRecordService } from './DocumentRecordService';
-export type { DocumentRecordServiceOptions, EntityConfigResolver, DocumentFileAttacher } from './DocumentRecordService';
+export { DocumentRecordService, resolveParentBinding, UnsupportedParentError } from './DocumentRecordService';
+export type {
+  DocumentRecordServiceOptions,
+  EntityConfigResolver,
+  DocumentFileAttacher,
+  ParentBinding,
+} from './DocumentRecordService';
 
 // IDataverseClient implementation (Code Pages). The PCF-side PcfDataverseClient
 // was DELETED 2026-10-03 (reuse audit C-26): zero instantiation sites.

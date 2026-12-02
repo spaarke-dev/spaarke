@@ -53,10 +53,11 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Insights.InsightsIngestJobHandler>();
 
         // Intake pipeline (spaarke-intake-pipeline-r1 task 012, FR-08): the harness registry, built from every
-        // registered IIntakeHarness (none yet; the NDA harness is task 015, one AddScoped<IIntakeHarness, …> line
-        // here). Scoped because IConsumerRoutingService (RoutingModule, unconditional) and the harnesses are scoped.
-        // Unconditional: it has no AI dependency of its own.
+        // registered IIntakeHarness (one AddScoped<IIntakeHarness, …> line each). Scoped because IConsumerRoutingService
+        // (RoutingModule, unconditional) and the harnesses are scoped. Unconditional: it has no AI dependency of its own.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IntakeHarnessRegistry>();
+        // Task 015 (FR-09): the NDA harness, key "nda" (Binding row from task 012).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IIntakeHarness, Sprk.Bff.Api.Services.Intake.Harnesses.Nda.NdaIntakeHarness>();
 
         // Intake run orchestrator (task 013, FR-07). ADR-052 placement: queue → ADR-004 IJobHandler in the BFF, with the run
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
@@ -64,12 +65,17 @@ public static class JobProcessingModule
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
         // Door returns plug in as IIntakeDoorReturn (none yet: Front Door 021, Console 022, email 043, Copilot 044).
         services.Configure<IntakePipelineOptions>(configuration.GetSection(IntakePipelineOptions.SectionName));
+        // Task 020 (FR-12): the requester status email. Called only by IntakeRunStore (the one owner of the request stage). Off until
+        // IntakePipeline:StatusEmails:Enabled is true (ADR-032); it sends through CommunicationService, shared mailbox, app-only.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeStatusNotifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStore>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeContentTextReader>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();
         // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
         // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
+        // Task 024: the run-status read of a request (the internal and external status routes, and the MCP status tool, task 044).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStatusService>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

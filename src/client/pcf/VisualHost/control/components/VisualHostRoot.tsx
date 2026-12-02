@@ -89,6 +89,16 @@ const WIZARD_KEY_TO_PAGE: Readonly<Record<string, string>> = {
   'report-card': 'sprk_createreportcardwizard',
 };
 
+// Dialog frame title per wizard page, so the "+" shows the same title as the ribbon launches
+// (`sprk_secure_child_ribbon.js` `ns.WIZARDS`, `sprk_wizard_commands.js`). Keyed by the same page names as
+// WIZARD_KEY_TO_PAGE. The ribbon scripts are plain JS and cannot share this constant; `wizardDialogTitles.test.ts`
+// fails when the two drift (spec FR-17). The test reads this file as text.
+const WIZARD_PAGE_TO_TITLE: Readonly<Record<string, string>> = {
+  sprk_createeventwizard: 'Create New Event',
+  sprk_createinvoicewizard: 'Create New Invoice',
+  sprk_createreportcardwizard: 'Create New Report Card',
+};
+
 const ENTITY_TO_WIZARD_KEY: Readonly<Record<string, string>> = {
   sprk_event: 'event',
   sprk_invoice: 'invoice',
@@ -433,6 +443,8 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
       position: 1 as const,
       width: OOB_MODAL_SIZES.wizard.width,
       height: OOB_MODAL_SIZES.wizard.height,
+      // Frame title, same string the ribbon launch passes for this wizard (FR-17). The only frame property set.
+      title: WIZARD_PAGE_TO_TITLE[page],
     };
 
     try {
@@ -1022,7 +1034,7 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
         ))}
 
       {/* Version badge - lower left, unobtrusive (controlled by showVersion PCF prop) */}
-      {showVersion && <span className={styles.versionBadge}>v1.4.40 • 2026-10-09</span>}
+      {showVersion && <span className={styles.versionBadge}>v1.4.41 • 2026-11-30</span>}
 
       {/* Main chart area */}
       <div className={styles.chartContainer}>

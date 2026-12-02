@@ -16,13 +16,15 @@ export type WorklistLane = 'Decide' | 'Do';
 export type PastDueWording = 'overdue' | 'late';
 
 /**
- * `sprk_policy.sprk_worktype` (task 007): what has to be done. Decide: askOutsideCounsel, approveOrRebudget, chaseReply.
+ * `sprk_policy.sprk_worktype` (task 007): what has to be done. Decide: askOutsideCounsel, approveOrRebudget, chaseReply, and
+ * reviewIntake (task 019: an intake request waiting for approval or triage, option value 100000006).
  * Do: finishOrReschedule, comingDue, chaseResponse. The route maps the option value; each item has exactly one.
  */
 export type WorkType =
   | 'askOutsideCounsel'
   | 'approveOrRebudget'
   | 'chaseReply'
+  | 'reviewIntake'
   | 'finishOrReschedule'
   | 'comingDue'
   | 'chaseResponse';
@@ -61,6 +63,11 @@ export interface WorklistItem {
    * and never the Decision wizard. Every other item omits it.
    */
   invoiceReview?: InvoiceReviewTarget | null;
+  /**
+   * Set by the route (task 025) on a Decide-lane open row whose item needs a claim before it is decided (the intake request). The row
+   * shows Claim, "Claimed by you" or "Claimed by {name}" from it. Every other row omits it and renders exactly as before.
+   */
+  claim?: WorklistItemClaim | null;
 }
 
 /** The invoice (and optionally the line) a billing item is decided on in the Invoice Review page (D-207). */
@@ -69,6 +76,23 @@ export interface InvoiceReviewTarget {
   invoiceId: string;
   /** `sprk_billingevent` id of the line the Signal is about; absent or null for an invoice-level item. */
   lineId?: string | null;
+}
+
+/** Who holds a Decide-lane item's claim, from the caller's point of view (decided by the route against the caller, never by the client). */
+export type WorklistClaimState = 'unclaimed' | 'mine' | 'other';
+
+/**
+ * Set by the route (spaarke-intake-pipeline-r1 task 025) on a Decide-lane open row whose item needs a claim; absent on every other
+ * row. `claimedByName` is a display name only, and may be absent or null (masked) even when `state` is `other`.
+ */
+export interface WorklistItemClaim {
+  state: WorklistClaimState;
+  claimedByName?: string | null;
+  /**
+   * Meaningful only for `unclaimed`: true when the server found that the caller could claim the item now (the checks the claim itself
+   * runs). The Claim button is offered only then; absent or false shows "Not claimed" with no button. The claim stays the authority.
+   */
+  canClaim?: boolean;
 }
 
 /** True for a billing item (D-207): it carries an invoice to open in Invoice Review. */

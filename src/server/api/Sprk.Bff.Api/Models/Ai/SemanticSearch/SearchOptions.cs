@@ -11,10 +11,13 @@ public sealed record SearchOptions
     /// <summary>Largest accepted <see cref="Offset"/>. A next page that would start beyond it is not offered.</summary>
     public const int MaxOffset = 1000;
 
+    /// <summary>Largest accepted <see cref="Limit"/>.</summary>
+    public const int MaxLimit = 50;
+
     /// <summary>
     /// Maximum number of results to return. Range: 1-50, default: 20.
     /// </summary>
-    [Range(1, 50, ErrorMessage = "Limit must be between 1 and 50")]
+    [Range(1, MaxLimit, ErrorMessage = "Limit must be between 1 and 50")]
     [JsonPropertyName("limit")]
     public int Limit { get; init; } = 20;
 

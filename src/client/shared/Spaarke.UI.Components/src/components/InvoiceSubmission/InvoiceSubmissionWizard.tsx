@@ -304,8 +304,8 @@ export interface InvoiceSubmissionWizardProps extends InvoiceSubmissionCallbacks
 }
 
 /**
- * PDF only. FileUploadZone accepts a file whose extension OR MIME type is in its accepted set, and the Word / Excel
- * MIME types are always in it, so the extension list alone would let a .docx through: the custom validator closes that.
+ * PDF only. FileUploadZone decides by extension (`acceptedExtensions: ['.pdf']`), so a .docx or .txt is already refused
+ * there. This validator closes the remaining gap: a file NAMED .pdf whose declared MIME type is something else.
  * A convenience only; the server checks the declared type and the %PDF- header.
  */
 function pdfOnly(file: File): string | null {

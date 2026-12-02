@@ -21,6 +21,34 @@ public static class IntakeEngineOperations
 
     public static bool IsKnown(string? operation) => operation is Segment or Redline;
 
+    /// <summary>
+    /// The engine operation a run step runs (task 015b-3a): the step's own name when it is an operation, or the part before the
+    /// first <c>.</c> of <c>operation.suffix</c> when that part is a known operation (<c>redline.repair</c> runs <c>redline</c>: a
+    /// repair step NAMES its operation, the way a step named <c>redline</c> does). Anything else is no engine operation (null).
+    /// </summary>
+    public static string? OperationOfStep(string? step)
+    {
+        if (string.IsNullOrEmpty(step))
+        {
+            return null;
+        }
+
+        if (IsKnown(step))
+        {
+            return step;
+        }
+
+        var dot = step.IndexOf('.');
+        return dot > 0 && dot < step.Length - 1 && IsKnown(step[..dot]) ? step[..dot] : null;
+    }
+
+    /// <summary>
+    /// True for a step named <c>operation.suffix</c> (task 015b: <c>redline.repair</c>), a repair of a first pass that already stands. Such a
+    /// step is best effort: every outcome of its dispatch that is not a passed check is recorded as a skip
+    /// (<see cref="IntakeEngineResultKinds.RepairSkipped"/>) and the run continues, never held or failed (owner rule 2026-12-01).
+    /// </summary>
+    public static bool IsRepairStep(string? step) => OperationOfStep(step) is { } operation && operation != step;
+
     /// <summary>The order the NDA harness dispatches them in; a dispatch later in this order is "ahead of" an earlier one.</summary>
     internal static int Order(string operation) => operation == Segment ? 1 : 2;
 
@@ -39,6 +67,35 @@ public static class IntakeEngineResultKinds
 
     /// <summary>A completed <c>redline</c> whose <c>check_outputs</c> passed (a failed check never stores a result): the .docx files, <c>check-report.json</c> and <c>refused-report.json</c> are under the prefix.</summary>
     public const string RedlinePassed = "engine-redline-passed";
+
+    /// <summary>
+    /// A repair step (<see cref="IntakeEngineOperations.IsRepairStep"/>) whose dispatch did not end in a passed check: its <c>Reference</c> is
+    /// the closed token <see cref="IntakeEngineRepairSkips.TokenFor"/> (<c>repair_skipped:{code}</c>), not an output prefix. Nothing under
+    /// the dispatch's prefix is used.
+    /// </summary>
+    public const string RepairSkipped = "engine-repair-skipped";
+}
+
+/// <summary>The closed tokens of a repair step that was skipped (<see cref="IntakeEngineResultKinds.RepairSkipped"/>): a code only, never content.</summary>
+public static class IntakeEngineRepairSkips
+{
+    /// <summary>The prefix of every skip token.</summary>
+    public const string Prefix = "repair_skipped:";
+
+    internal static readonly string[] Codes = ["check_failed", "plan_does_not_fit", "contract_error", "input_invalid", "timeout"];
+
+    /// <summary>The token for the code a hold or fail would have carried (<see cref="IntakeEngineCodes"/>); an unknown code is a contract error.</summary>
+    public static string TokenFor(string engineCode) => Prefix + engineCode switch
+    {
+        IntakeEngineCodes.CheckFailed => "check_failed",
+        IntakeEngineCodes.PlanDoesNotFit => "plan_does_not_fit",
+        IntakeEngineCodes.InputInvalid => "input_invalid",
+        IntakeEngineCodes.Timeout => "timeout",
+        _ => "contract_error",
+    };
+
+    public static bool IsToken(string? reference) =>
+        reference is not null && reference.StartsWith(Prefix, StringComparison.Ordinal) && Codes.Contains(reference[Prefix.Length..], StringComparer.Ordinal);
 }
 
 /// <summary>The job types of the engine's three messages.</summary>

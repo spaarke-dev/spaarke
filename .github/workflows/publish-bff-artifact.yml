@@ -18,6 +18,16 @@
 # latest.json as `latest.previous.json` (the rollback pointer), then the new `latest.json`, read back.
 # A red gate fails the run BEFORE anything is uploaded, so latest.json only ever names a green build.
 # Nothing is ever deleted. Rollback: copy latest.previous.json over latest.json.
+#
+# Input `sha` (optional, manual runs only): the master commit to build and publish. Empty = the dispatched ref's
+# HEAD (github.sha), as before. Why: the dev gate certifies one specific master commit and takes 30-50 minutes,
+# during which master moves on, so "build master's HEAD" could never publish the commit that was gated. Rule: a
+# non-empty `sha` must be a full 40-hex commit SHA AND an ancestor of (or equal to) origin/master at run time
+# (`git merge-base --is-ancestor`); anything else fails before the build. The run itself is still dispatched on
+# master (publish:true is refused elsewhere — the OIDC subject trusts refs/heads/master), so only master history
+# can be published. The resolved commit is SOURCE_SHA, used for the checkout, the manifest `sha`, the blob metadata
+# `sourcesha`, the re-run check and the summary. Note: THIS workflow file always comes from the dispatched master
+# (GitHub's behaviour), while the sources, widgets, gates and scripts it runs come from `sha`.
 # ============================================================================
 
 name: Publish BFF Artifact (H9)
@@ -30,12 +40,28 @@ on:
         required: false
         type: boolean
         default: false
-  # Dry run only: proves a change to this workflow, to the decisions widget (its 3 MB size gate and the embedded-resource test run here)
-  # or to the BFF project file (the EmbeddedResource that carries the widget) still builds, gates and writes the manifest.
+      sha:
+        description: 'Optional. Full 40-hex master commit SHA to build (must be on origin/master). Empty = the dispatched ref''s HEAD. Use it to publish a gated commit after master moved on.'
+        required: false
+        type: string
+        default: ''
+  # Dry run only: proves a change to this workflow, to a widget (the decisions, briefing, search results and playbook run widgets' 3 MB size gates and the embedded-resource
+  # tests run here) or to the BFF project file (the EmbeddedResource that carries the widgets) still builds, gates and writes the manifest.
   pull_request:
     paths:
       - '.github/workflows/publish-bff-artifact.yml'
       - 'src/client/widgets/spaarke-decisions/**'
+      - 'src/client/widgets/spaarke-briefing/**'
+      - 'src/client/widgets/spaarke-search-results/**'
+      - 'src/client/widgets/spaarke-playbook-run/**'
+      - 'src/client/widgets/shared/**'
+      - 'src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/**'
+      # The briefing widget's build shims re-export deep paths of the shared library (src/shims/uiComponents.ts, uiServices.ts), so any change there
+      # changes the built page and its size gate.
+      - 'src/client/shared/Spaarke.UI.Components/src/**'
+      - 'src/client/shared/Spaarke.DailyBriefing.Components/**'
+      # The search results widget imports the Console's SearchResultsWidget by relative path (task 035).
+      - 'src/client/shared/Spaarke.AI.Widgets/src/**'
       - 'src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj'
 
 permissions:
@@ -64,8 +90,52 @@ jobs:
       ON_MASTER: ${{ github.ref == 'refs/heads/master' }}
 
     steps:
+      # SOURCE_SHA is the ONE commit identity for the rest of the job (checkout, manifest, blob metadata, re-run
+      # check, summary). The input reaches the script through env, never interpolated into it.
+      - name: Resolve the source commit (input sha or github.sha)
+        shell: bash
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SHA_INPUT}" ]; then
+            source_sha="${GITHUB_SHA}"
+            echo "No sha input: building the dispatched ref's HEAD ${source_sha}."
+          else
+            # Whole-string match (not grep's per-line), so a multi-line value cannot pass or reach GITHUB_ENV.
+            if ! [[ "${SHA_INPUT}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::Input sha '${SHA_INPUT}' is not a full 40-character hex commit SHA. Pass the full SHA of a master commit (git rev-parse <commit>), or leave it empty to build the dispatched ref's HEAD."
+              exit 1
+            fi
+            source_sha="$(printf '%s' "${SHA_INPUT}" | tr 'A-F' 'a-f')"
+            echo "sha input: building ${source_sha} (dispatched ref HEAD is ${GITHUB_SHA})."
+          fi
+          echo "SOURCE_SHA=${source_sha}" >> "$GITHUB_ENV"
+
+      # Empty sha input: ref '' and fetch-depth 1, i.e. checkout's defaults, exactly as before (github.sha, which
+      # SOURCE_SHA equals). With a sha: check out SOURCE_SHA with full history (fetch-depth 0) for the ancestor check.
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.sha != '' && env.SOURCE_SHA || '' }}
+          fetch-depth: ${{ inputs.sha == '' && 1 || 0 }}
+
+      - name: Verify the source commit is on master (input sha only)
+        if: inputs.sha != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin +refs/heads/master:refs/remotes/origin/master
+          head_sha="$(git rev-parse HEAD)"
+          if [ "${head_sha}" != "${SOURCE_SHA}" ]; then
+            echo "::error::Checked out ${head_sha}, expected ${SOURCE_SHA}."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${SOURCE_SHA}" refs/remotes/origin/master; then
+            echo "::error::Input sha ${SOURCE_SHA} is not an ancestor of (or equal to) origin/master ($(git rev-parse refs/remotes/origin/master)). Only master commits can be built and published; merge first."
+            exit 1
+          fi
+          echo "${SOURCE_SHA} is on origin/master."
 
       - name: Refuse a publish from a branch other than master
         if: env.PUBLISH == 'true' && env.ON_MASTER != 'true'
@@ -107,6 +177,27 @@ jobs:
           npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
+      # spaarkeai-mcp-bff-api-r2 task 034 (FR-09, FR-16, NFR-03): the Daily Briefing widget, embedded the same way (ui://spaarke/briefing.html).
+      - name: 'Build the Spaarke briefing widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-briefing
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      # spaarkeai-mcp-bff-api-r2 task 035 (FR-16, NFR-03): the search results widget, embedded the same way (ui://spaarke/search-results.html).
+      - name: 'Build the Spaarke search results widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-search-results
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      # spaarkeai-mcp-bff-api-r2 task 037c (FR-16, NFR-03): the playbook run widget, embedded the same way (ui://spaarke/playbook-run.html).
+      - name: 'Build the Spaarke playbook run widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-playbook-run
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
       - name: Build
         run: dotnet build ${{ env.API_PROJECT }} -c Release --no-restore
 
@@ -126,15 +217,45 @@ jobs:
           fi
           echo "Decisions widget is embedded."
 
+      - name: Verify the briefing widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.briefing.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the briefing widget (Sprk.Bff.Api.Widgets.briefing.html). The widget build step did not produce src/client/widgets/spaarke-briefing/dist/index.html."
+            exit 1
+          fi
+          echo "Briefing widget is embedded."
+
+      - name: Verify the search results widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.search-results.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the search results widget (Sprk.Bff.Api.Widgets.search-results.html). The widget build step did not produce src/client/widgets/spaarke-search-results/dist/index.html."
+            exit 1
+          fi
+          echo "Search results widget is embedded."
+
+      - name: Verify the playbook run widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.playbook-run.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the playbook run widget (Sprk.Bff.Api.Widgets.playbook-run.html). The widget build step did not produce src/client/widgets/spaarke-playbook-run/dist/index.html."
+            exit 1
+          fi
+          echo "Playbook run widget is embedded."
+
       # The contract test that reads ui://spaarke/decisions.html back through a real MCP host is a SkippableFact: in a build made
       # WITHOUT the widget it skips, and a skip is reported green. Here the widget was built first, so the built case MUST run and pass;
       # a skipped or missing result fails the job. (The not-built case is expected to be the skipped one.) Release is the configuration
       # the earlier steps built, so nothing is rebuilt but the test project.
-      - name: 'Gate: decisions widget resource serves the built page (the built case must run, not skip)'
+      - name: 'Gate: widget resources serve the built pages (the built case of each must run, not skip)'
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test tests/unit/Sprk.Bff.Api.Tests/             -c Release             --filter "FullyQualifiedName~DecisionsWidgetResourceTests"             --logger "trx;LogFileName=widget-resource.trx"             --results-directory ./gate-results/widget
+          dotnet test tests/unit/Sprk.Bff.Api.Tests/             -c Release             --filter "FullyQualifiedName~DecisionsWidgetResourceTests|FullyQualifiedName~BriefingWidgetResourceTests|FullyQualifiedName~SearchResultsWidgetResourceTests|FullyQualifiedName~PlaybookRunWidgetResourceTests"             --logger "trx;LogFileName=widget-resource.trx"             --results-directory ./gate-results/widget
           python3 - <<'PY'
           import glob, sys
           import xml.etree.ElementTree as ET
@@ -142,18 +263,19 @@ jobs:
           ns = '{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}'
           files = glob.glob('gate-results/widget/**/*.trx', recursive=True)
           if not files:
-              print('::error::No trx file was written for DecisionsWidgetResourceTests.')
+              print('::error::No trx file was written for the widget resource tests.')
               sys.exit(1)
           outcomes = {}
           for path in files:
               for result in ET.parse(path).getroot().iter(ns + 'UnitTestResult'):
                   outcomes[result.get('testName')] = result.get('outcome')
-          built = {name: outcome for name, outcome in outcomes.items() if 'ResourcesRead_WhenTheWidgetIsBuilt' in name}
-          print('DecisionsWidgetResourceTests outcomes:', outcomes)
-          if len(built) != 1 or set(built.values()) != {'Passed'}:
-              print('::error::The built-widget case of DecisionsWidgetResourceTests did not run and pass (found: %s). A skip means the BFF under test did not embed the widget.' % (built or 'no such test'))
-              sys.exit(1)
-          print('Built-widget case passed.')
+          print('Widget resource test outcomes:', outcomes)
+          for widget_tests in ('DecisionsWidgetResourceTests', 'BriefingWidgetResourceTests', 'SearchResultsWidgetResourceTests', 'PlaybookRunWidgetResourceTests'):
+              built = {name: outcome for name, outcome in outcomes.items() if widget_tests in name and 'ResourcesRead_WhenTheWidgetIsBuilt' in name}
+              if len(built) != 1 or set(built.values()) != {'Passed'}:
+                  print('::error::The built-widget case of %s did not run and pass (found: %s). A skip means the BFF under test did not embed the widget.' % (widget_tests, built or 'no such test'))
+                  sys.exit(1)
+              print('Built-widget case of %s passed.' % widget_tests)
           PY
 
       - name: Compute build identifiers (buildId + sha)
@@ -164,7 +286,7 @@ jobs:
           # date + monotonic run number: unique per workflow, human-sortable.
           build_id="$(date -u +%Y.%m.%d)-${{ github.run_number }}"
           echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
-          echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: 'Gate: god-class ratchet (tests/Spaarke.ArchTests/GodClassGuardTests.cs)'
         id: gate-godclass
@@ -275,7 +397,7 @@ jobs:
           blob() { az storage blob "$@" --account-name "${ACCOUNT}" --container-name "${CONTAINER}" --auth-mode login; }
 
           # The zip first: latest.json must never name a missing blob.
-          blob upload --name "${ZIP_NAME}" --file "out/${ZIP_NAME}" --overwrite true --metadata "sourcesha=${GITHUB_SHA}"
+          blob upload --name "${ZIP_NAME}" --file "out/${ZIP_NAME}" --overwrite true --metadata "sourcesha=${SOURCE_SHA}"
           blob upload --name "bff-api-${BUILD_ID}-${GITHUB_RUN_ATTEMPT}.json" --file out/manifest.json --overwrite false
 
           # Rollback pointer: keep the manifest being replaced. A re-run of THIS commit finds its own manifest in latest
@@ -283,7 +405,7 @@ jobs:
           latest_exists=$(blob exists --name latest.json --query exists -o tsv)
           if [ "${latest_exists}" = "true" ]; then
             blob download --name latest.json --file out/previous-latest.json --overwrite true
-            if grep -q "${GITHUB_SHA}" out/previous-latest.json; then
+            if grep -q "${SOURCE_SHA}" out/previous-latest.json; then
               echo "latest already names this commit (re-run) — keeping the existing rollback pointer."
             else
               blob upload --name latest.previous.json --file out/previous-latest.json --overwrite true
@@ -297,7 +419,7 @@ jobs:
           import json, os
           m = json.load(open('out/readback.json'))
           assert m['buildId'] == os.environ['BUILD_ID'] and m['artifactBlobName'] == os.environ['ZIP_NAME'], m
-          assert m['sha'] == os.environ['GITHUB_SHA'], m
+          assert m['sha'] == os.environ['SOURCE_SHA'], m
           print('latest.json read back:', m)
           PY
 
@@ -307,7 +429,7 @@ jobs:
         run: |
           {
             echo "### BFF artifact for H9"
-            echo "- Build: \`${{ steps.build-id.outputs.build_id }}\` (sha \`${{ github.sha }}\`) — mode: $([ "${PUBLISH}" = "true" ] && echo '**published**' || echo 'dry run (nothing uploaded)')"
+            echo "- Build: \`${{ steps.build-id.outputs.build_id }}\` (sha \`${SOURCE_SHA:-unresolved}\`; dispatched ref HEAD \`${GITHUB_SHA}\`) — mode: $([ "${PUBLISH}" = "true" ] && echo '**published**' || echo 'dry run (nothing uploaded)')"
             echo "- Blob: \`${{ steps.zip.outputs.zip_name }}\`; manifest → \`latest.json\` (container \`${CONTAINER}\`)"
             echo "- Gates: god-class ${{ steps.gate-status.outputs.godclass }}, tenant isolation ${{ steps.gate-status.outputs.archtests }}, naming ${{ steps.gate-status.outputs.naming }}"
           } >> "$GITHUB_STEP_SUMMARY"

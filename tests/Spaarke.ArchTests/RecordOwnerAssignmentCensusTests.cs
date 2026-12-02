@@ -168,7 +168,7 @@ public class RecordOwnerAssignmentCensusTests
             "CreateDocumentAsync — throws when CreateDocumentRequest.OwningTeamId is absent; every caller resolves the "
             + "team (Office save, upload finalization, email attachments, POST /api/v1/documents)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysis", 1, Disposition.Seam,
-            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence and "
+            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence, NdaIntakeHarness and "
             + "AppOnlyAnalysisService resolve it from the document / regarding record."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysisoutput", 1, Disposition.Seam,
             "CreateAnalysisOutputAsync — throws without AnalysisOutputEntity.OwningTeamId; the output is content of its "
@@ -184,9 +184,9 @@ public class RecordOwnerAssignmentCensusTests
 
         // ── Routed: the file resolves the owner and writes it ───────────────────────────────────────────────────
         new CensusEntry("DataverseWebApiService.cs", "sprk_eventlog", 1, Disposition.Routed,
-            "CreateEventLogAsync takes the owner positionally; EventEndpoints resolves it as content of the event "
+            "CreateEventLogAsync takes the owner positionally; EventsCapability resolves it as content of the event "
             + "(RecordOwnershipContext.ContentOf) for every log row it writes.",
-            OwnerFile: "EventEndpoints.cs"),
+            OwnerFile: "EventsCapability.cs"),
         new CensusEntry("ObservationMirrorMapper.cs", "sprk_analysis", 1, Disposition.Routed,
             "The mapper builds the mirrored analysis row; DataverseObservationMirror resolves its owner from the row's "
             + "parent lookups (ForChild) and skips the mirror on a refusal.",
@@ -400,9 +400,9 @@ public class RecordOwnerAssignmentCensusTests
             "A service request is a root with no parent, so the owner is the default team of the business unit that owns the "
             + "requester's contact (target = the contact; owner decision 2026-10-11, I-6), resolved before the create; "
             + "unresolved refuses with 500 EXT_INTAKE_OWNER_UNRESOLVED and ExternalDataService refuses an empty team."),
-        new UnscannedWriter("EventEndpoints.cs", "seam caller (CreateEventLogAsync)",
+        new UnscannedWriter("EventsCapability.cs", "seam caller (CreateEventLogAsync)",
             "The event row is created by RecordCreationService (field-mapping task 031), which decides its owner; the audit row takes the "
-            + "owner the service wrote. The re-file route (PUT /{id}) was deleted by task 159 (owner round 10 item 1)."),
+            + "owner the service wrote. The re-file route (PUT /{id}) was deleted by task 159 (owner round 10 item 1). spaarkeai-mcp-bff-api-r2 task 006 moved the create and complete bodies out of EventEndpoints.cs into this file."),
         new UnscannedWriter("AnalysisEndpoints.cs", "seam caller (CreateAnalysisAsync)",
             "Promote resolves the owner from the document and regarding record; create goes through RecordCreationService (field-mapping "
             + "task 031). A refusal is a 409 (the fork route was deleted by task 162)."),
@@ -410,6 +410,10 @@ public class RecordOwnerAssignmentCensusTests
             "Outputs are owned like their analysis; a refusal skips the analysis and its outputs."),
         new UnscannedWriter("AppOnlyAnalysisService.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
             "App-only profile analyses owned from the document; a refusal skips (best-effort shape)."),
+        new UnscannedWriter("NdaIntakeHarness.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync, CreateDocumentAsync)",
+            "spaarke-intake-pipeline-r1 task 015: the NDA review regarding its service request and of the submitted draft, its clause "
+            + "table, and the output documents, each owned from ForChild over its own lookups (secure-if-any) before the create; a "
+            + "refusal throws before anything is created. Deterministic ids; a row found at one is used only when its provenance holds."),
         new UnscannedWriter("DataverseObservationMirror.cs", "owner of ObservationMirrorMapper's row",
             "ForChild over the mirrored row; a refusal skips the mirror."),
         new UnscannedWriter("UploadFinalizationWorker.cs", "seam caller (CreateDocumentAsync, artifact creates)",
@@ -495,8 +499,8 @@ public class RecordOwnerAssignmentCensusTests
     private static readonly IReadOnlyList<OwnerSeam> Seams = new[]
     {
         new OwnerSeam("DataverseServiceClientImpl.cs", "CreateDocumentAsync", Refusal),
-        new OwnerSeam("DataverseServiceClientImpl.cs", "CreateAnalysisAsync", Refusal),
-        new OwnerSeam("DataverseServiceClientImpl.cs", "CreateAnalysisOutputAsync", Refusal),
+        new OwnerSeam("DataverseServiceClientImpl.cs", "BuildAnalysisForCreateAsync", Refusal),
+        new OwnerSeam("DataverseServiceClientImpl.cs", "BuildAnalysisOutputForCreate", Refusal),
         new OwnerSeam("DataverseServiceClientImpl.cs", "CreateEmailArtifactAsync", Calls("RequireArtifactOwner")),
         new OwnerSeam("DataverseServiceClientImpl.cs", "CreateAttachmentArtifactAsync", Calls("RequireArtifactOwner")),
         new OwnerSeam("DataverseServiceClientImpl.cs", "RequireArtifactOwner", Refusal),
@@ -625,10 +629,10 @@ public class RecordOwnerAssignmentCensusTests
 
         new OwnerWriteEntry("DataverseServiceClientImpl.cs", "CreateDocumentAsync", 1, OwnerWriteKind.Seam,
             "CreateDocumentRequest.OwningTeamId — throws without it."),
-        new OwnerWriteEntry("DataverseServiceClientImpl.cs", "CreateAnalysisAsync", 1, OwnerWriteKind.Seam,
-            "The caller's resolved team — throws without it."),
-        new OwnerWriteEntry("DataverseServiceClientImpl.cs", "CreateAnalysisOutputAsync", 1, OwnerWriteKind.Seam,
-            "AnalysisOutputEntity.OwningTeamId — throws without it."),
+        new OwnerWriteEntry("DataverseServiceClientImpl.cs", "BuildAnalysisForCreateAsync", 1, OwnerWriteKind.Seam,
+            "The caller's resolved team — throws without it (CreateAnalysisAsync's row builder, task 015)."),
+        new OwnerWriteEntry("DataverseServiceClientImpl.cs", "BuildAnalysisOutputForCreate", 1, OwnerWriteKind.Seam,
+            "AnalysisOutputEntity.OwningTeamId — throws without it (CreateAnalysisOutputAsync's row builder, task 015)."),
         new OwnerWriteEntry("DataverseServiceClientImpl.cs", "CreateEmailArtifactAsync", 1, OwnerWriteKind.Seam,
             "The OwningTeamId request property — RequireArtifactOwner refuses without it."),
         new OwnerWriteEntry("DataverseServiceClientImpl.cs", "CreateAttachmentArtifactAsync", 1, OwnerWriteKind.Seam,
@@ -3234,8 +3238,8 @@ public class RecordOwnerAssignmentCensusTests
         // RecordCreationService (the row above: DecideOwnerAsync names the caller via WhoAmI), so EventEndpoints.OwnershipContextFor,
         // EventEndpoints.CreateEventInDataverseAsync and AnalysisEndpoints.CreateAnalysis no longer create or decide an owner and
         // left this list. The event's creation LOG row (below, and here) still names the person whose create it records.
-        new PersonBearingWriter("EventEndpoints.cs", "WriteCreatedAuditLogAsync", "the caller whose create the event's creation log row records"),
-        new PersonBearingWriter("EventEndpoints.cs", "ResolveEventLogOwnerAsync", "the caller whose change a log row records"),
+        new PersonBearingWriter("EventsCapability.cs", "WriteCreatedAuditLogAsync", "the caller whose create the event's creation log row records"),
+        new PersonBearingWriter("EventsCapability.cs", "ResolveEventLogOwnerAsync", "the caller whose change a log row records"),
         // (ForkAnalysis left with POST /api/ai/analysis/fork, deleted by task 162 under owner round 10 item 1.)
         new PersonBearingWriter("AnalysisEndpoints.cs", "PromoteSession", "promote caller"),
         new PersonBearingWriter("AnalysisResultPersistence.cs", "StoreDocumentProfileOutputsAsync", "the user who ran the profile"),
@@ -3280,8 +3284,8 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("DecisionRecordWriter.cs", "OwnershipContextOf", "the deciding user (ConfirmedByUserId) of the Decision Record (ontology task 142, #1783); none for a communications-gate decision (task 042: Guid.Empty, no person) or a condition-cleared closure (task 153: the nightly job asks for nobody)"),
         new PersonBearingWriter("SignalWriter.cs", "OwnershipContextOf", "the person who asked for the Signal (SignalWriteRequest.RequestedBy; null for every job-raised Signal) (ontology task 143, #1783)"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateDocumentAsync", "seam: writes CreatedByPersonId"),
-        new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateAnalysisAsync", "seam: writes createdByPersonId"),
-        new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateAnalysisOutputAsync", "seam: writes CreatedByPersonId"),
+        new PersonBearingWriter("DataverseServiceClientImpl.cs", "BuildAnalysisForCreateAsync", "seam: writes CreatedByPersonId"),
+        new PersonBearingWriter("DataverseServiceClientImpl.cs", "BuildAnalysisOutputForCreate", "seam: writes CreatedByPersonId"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateEmailArtifactAsync", "seam: maps CreatedByPersonId"),
         // R3 task 030 (FR-25): the external portal stamps its resolved principal (systemuser -> sprk_createdbyperson, contact -> sprk_createdbycontact).
         new PersonBearingWriter("ExternalDataService.cs", "StampCreator", "the resolved external principal"),

@@ -37,7 +37,7 @@ public class CustomerStampKeylessTemplateTests
     private static readonly IReadOnlyDictionary<string, int> LocalAuthTypes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
     {
         ["Microsoft.Search/searchServices"] = 1,
-        ["Microsoft.CognitiveServices/accounts"] = 3, // OpenAI + Document Intelligence + Content Safety (T246)
+        ["Microsoft.CognitiveServices/accounts"] = 4, // OpenAI + Document Intelligence + Content Safety (T246) + Content Understanding (eBilling, deployEbilling)
         ["Microsoft.ServiceBus/namespaces"] = 1,
         ["Microsoft.DocumentDB/databaseAccounts"] = 1, // Cosmos — added by the owner 2026-10-06
         ["Microsoft.SignalRService/signalR"] = 0, // optional (signalrEnabled); checked whenever present

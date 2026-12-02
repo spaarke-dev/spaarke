@@ -64,6 +64,14 @@ public static class IntakeParameterCatalog
     public const string OpenAiMonthlyLimitUsd = "openAiMonthlyLimitUsd";
 
     /// <summary>
+    /// OPTIONAL eBilling opt-in (closes #2232 / #1915): <c>true</c> makes H2a deploy the stamp's eBilling file store and
+    /// Content Understanding account (customer.bicep <c>deployEbilling</c>), H4b set up the analyzers and then write the
+    /// eBilling settings. <c>false</c> or absent = no eBilling (the default). Exact lower case; Model 1 only. Rule:
+    /// <see cref="Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule"/>, applied at POST /api/runs and by H2a.
+    /// </summary>
+    public const string EbillingEnabled = "ebillingEnabled";
+
+    /// <summary>
     /// A run against an existing stamp: the registry row's current <c>sprk_provisionedon</c>, the operator's
     /// acknowledgement that the run re-runs THIS provisioned stamp. POST /api/runs requires it, equal to the row's, whenever
     /// the row records a provisioning (<see cref="Sprk.Provisioning.ControlPlane.Core.Models.RegistryRunAdmissionRule"/>,
@@ -223,13 +231,14 @@ public static class IntakeParameterCatalog
         new(ReferenceDataPack, "Starter taxonomy pack H12b seeds into the reference tables (matter, practice-area, project, document, contact and organization types, and the UTBMS billing code sets and codes with the default code set of the matter and practice-area types): legal-standard | none. Absent → 'legal-standard' stored at CreateRun (data-setup plan D4, owner decision B); 'none' for a customer who brings its own taxonomy. Existing rows are never changed. Validated at POST /api/runs; H12b."),
         new("location", "Primary Azure region for customer.bicep (H2a; default westus2)."),
         new("signalrEnabled", "Deploy SignalR (H2a; default false)."),
+        new(EbillingEnabled, "OPTIONAL eBilling opt-in: 'true' | 'false' (exact lower case; absent = false). True deploys the eBilling file-store storage account and the Content Understanding account (H2a, customer.bicep deployEbilling), sets up the Content Understanding analyzers and then writes the eBilling BFF settings (H4b). Model 1 only: POST /api/runs refuses true for Model 2 (EbillingIntakeRule)."),
         new("requestedIndexes", "Subset of AI Search indexes to create (H2b; default all)."),
         new("speContainerDisplayName", "SPE root container display name (H8)."),
         new("healthCheckPath", "BFF health probe path (H9; default /healthz)."),
         new("buildId", "BFF build to deploy (H9 optional — defaults to latest.json). H13 reads the deployed build from H9's output."),
 
         // --- Upgrade mode (an existing stamp) ---------------------------------------
-        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). Read by the endpoint only — no handler runs in upgrade mode on it."),
+        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). No handler runs in upgrade mode on it; H2a reads it only to mark a run against an existing stamp for its eBilling check (ebillingEnabled must be sent when the stamp has its Content Understanding account)."),
         new("provisionedOn", "Upgrade mode: when the stamp was first provisioned (H0, H2a, H4, H4b). H0 then requires the four version keys below."),
         new("currentBffVersion", "Upgrade run: deployed BFF version (H0 compatibility check)."),
         new("currentSolutionVersion", "Upgrade run: deployed solution version (H0 compatibility check)."),

@@ -95,6 +95,9 @@ public sealed class WorkforceCeilingRouteFamilyTests : IClassFixture<ExternalDel
         { "GET", $"/servicerequests/{ServiceRequest}/messages", None, "sprk_servicerequest", AccessRights.Read },
         { "POST", $"/projects/{Project}/messages", Json, "sprk_communication", AccessRights.Create },
         { "POST", $"/servicerequests/{ServiceRequest}/messages", Json, "sprk_servicerequest", AccessRights.AppendTo },
+        // Intake run status (spaarke-intake-pipeline-r1 task 024, uac-r2 ruling (a)): the request and the run rows it returns
+        { "GET", $"/servicerequests/{ServiceRequest}/runs", None, "sprk_servicerequest", AccessRights.Read },
+        { "GET", $"/servicerequests/{ServiceRequest}/runs", None, "sprk_processingjob", AccessRights.Read },
         // Contact-side grants (the record from the body)
         { "POST", "/contact-grants", "grant", "sprk_externalrecordaccess", AccessRights.Create },
         { "POST", "/contact-grants", "grant", "sprk_project", AccessRights.AppendTo },

@@ -2,7 +2,7 @@
 
 > **Portfolio**: [Project #1224](https://github.com/spaarke-dev/spaarke/issues/1224) · [Board #2](https://github.com/users/spaarke-dev/projects/2) — _auto-registered 2026-10-04 (existence only; Epic/Task Count/Start Date not yet set)_
 
-> **Status**: Code Complete (pending deployment)
+> **Status**: Deployed to dev (2026-03-31); open gaps moved to `spaarke-mda-darkmode-theme-r3`
 > **Branch**: `work/spaarke-mda-darkmode-theme-r2`
 > **Created**: 2026-03-30
 
@@ -18,6 +18,8 @@ Fix inconsistent light/dark mode rendering across Spaarke surfaces by consolidat
 - [ ] Theme flyout on ALL entity forms and grids
 - [ ] Cross-device theme persistence via Dataverse
 - [ ] Theme protocol documented
+
+> Open gaps moved to r3: the unmet criteria above are owned by [spaarke-mda-darkmode-theme-r3](../spaarke-mda-darkmode-theme-r3/README.md). They stay unticked until r3 verifies them.
 
 ## Key Files
 

@@ -191,19 +191,27 @@ export function renderMatchReason(raw: string): React.ReactNode[] {
 
 // Recreated locally per `.claude/patterns/ui/thin-scrollbar.md` — the add-in does not depend on
 // `@spaarke/ui-components` (this project's documented ADR-012 Path-A exception). Values match the
-// canonical `src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts` exactly. Semantic tokens
-// only (ADR-021): `colorNeutralStroke1` resolves to the correct thumb color in both light and dark
-// theme automatically — no hardcoded hex, no light/dark branching.
+// canonical `src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts` exactly (hidden until
+// hover / focus-within, ADR-051 A1). Semantic tokens only (ADR-021): `colorNeutralStroke1` resolves to
+// the correct thumb color in both light and dark theme automatically — no hardcoded hex, no branching.
 const thinScrollbarStyle: GriffelStyle = {
   scrollbarWidth: 'thin',
-  scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+  scrollbarColor: 'transparent transparent',
   '::-webkit-scrollbar': { width: '8px', height: '8px' },
   '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
   '::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
+    backgroundColor: 'transparent',
     borderRadius: tokens.borderRadiusMedium,
   },
-  '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  ':hover': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
+  },
+  ':focus-within': {
+    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
+    '::-webkit-scrollbar-thumb': { backgroundColor: tokens.colorNeutralStroke1 },
+  },
 };
 
 const useStyles = makeStyles({

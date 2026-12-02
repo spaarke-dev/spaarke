@@ -47,6 +47,9 @@ internal sealed class IntakeApprovalTestBed
     /// <summary>Per caller: the probe throws instead of answering.</summary>
     public HashSet<string> RightsFault { get; } = new();
 
+    /// <summary>The target count of each batched rights question the probe was asked (one entry per call).</summary>
+    public List<int> RightsBatches { get; } = new();
+
     /// <summary>Per user: the teams the identity read answers (default: the owning team).</summary>
     public Dictionary<Guid, IReadOnlyList<Guid>> Teams { get; } = new();
 
@@ -74,6 +77,22 @@ internal sealed class IntakeApprovalTestBed
                 return Task.FromResult(set == IntakeApprovalService.RequestEntitySet && token is not null
                     ? Rights.GetValueOrDefault(token, AccessRights.Read | AccessRights.Write)
                     : AccessRights.None);
+            });
+        // The batched question (task 025's describe): the same answer per target as the single question above, and each call is recorded.
+        Probe.Setup(p => p.GetCallerRightsForRecordsAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+            .Returns((string? token, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
+            {
+                RightsBatches.Add(targets.Count);
+                if (token is not null && RightsFault.Contains(token))
+                {
+                    throw new HttpRequestException("probe fault");
+                }
+
+                return Task.FromResult<IReadOnlyList<AccessRights>>(targets
+                    .Select(t => t.EntitySet == IntakeApprovalService.RequestEntitySet && token is not null
+                        ? Rights.GetValueOrDefault(token, AccessRights.Read | AccessRights.Write)
+                        : AccessRights.None)
+                    .ToArray());
             });
         Probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns((string? token, CancellationToken _) => Task.FromResult(Caller.ByToken(token)?.UserId));

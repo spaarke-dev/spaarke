@@ -325,6 +325,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // Task 030b: the SPE file pointer, in this same write.
         StageDocumentFilePointer(document, request);
 
+        // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
+        StageDocumentIntakeFields(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
@@ -447,6 +450,37 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (!string.IsNullOrEmpty(pointer.WebUrl))
             document["sprk_filepath"] = pointer.WebUrl;
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedServiceRequestId"/> (<c>sprk_relatedservicerequest</c>, the lookup to
+    /// <c>sprk_servicerequest</c>) and <see cref="CreateDocumentRequest.SourceStandard"/> (<c>sprk_sourcestandard</c>) onto the
+    /// document <see cref="CreateDocumentAsync"/> creates, so an intake output is filed on its request and stamped in the ONE
+    /// create write (spaarke-intake-pipeline-r1 task 015). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentFilePointer"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An empty request id (refused before any write).</exception>
+    internal static void StageDocumentIntakeFields(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedServiceRequestId is { } requestId)
+        {
+            if (requestId == Guid.Empty)
+                throw new InvalidOperationException("A document is filed on a service request by that request's id (task 015).");
+
+            document[DocumentRelatedServiceRequestColumn] = new EntityReference(ServiceRequestEntityName, requestId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SourceStandard))
+            document[SourceStandardColumn] = request.SourceStandard;
+    }
+
+    // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
+    // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
+    private const string DocumentRelatedServiceRequestColumn = "sprk_relatedservicerequest";
+    private const string ServiceRequestEntityName = "sprk_servicerequest";
+    private const string SourceStandardColumn = "sprk_sourcestandard";
 
     // Task 130: sprk_document.sprk_relatedcommunication → sprk_communication (DocumentLinkFields), and the document's own
     // Access Permission (docs/data-model/child-access-permission.md). The SDK writes by LOGICAL name.
@@ -572,11 +606,57 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         };
     }
 
-    public async Task<Guid> CreateAnalysisAsync(Guid? documentId, string? name = null, Guid? playbookId = null, AnalysisRegardingTarget? regarding = null, Guid? owningTeamId = null, Guid? createdByPersonId = null, CancellationToken ct = default)
+    public Task<Guid> CreateAnalysisAsync(Guid? documentId, string? name = null, Guid? playbookId = null, AnalysisRegardingTarget? regarding = null, Guid? owningTeamId = null, Guid? createdByPersonId = null, CancellationToken ct = default) =>
+        CreateAnalysisAsync(new AnalysisCreateRequest
+        {
+            DocumentId = documentId,
+            Name = name,
+            PlaybookId = playbookId,
+            Regarding = regarding,
+            OwningTeamId = owningTeamId,
+            CreatedByPersonId = createdByPersonId,
+        }, ct);
+
+    public async Task<Guid> CreateAnalysisAsync(AnalysisCreateRequest request, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var analysis = await BuildAnalysisForCreateAsync(
+            request,
+            QueryRecordTypeRefAsync,
+            (entity, id, columns, token) => _serviceClient.RetrieveAsync(entity, id, new ColumnSet(columns), token),
+            _logger,
+            ct);
+
+        var analysisId = await _serviceClient.CreateAsync(analysis, ct);
+        _logger.LogInformation(
+            "[DATAVERSE] Created analysis {AnalysisId} (document={DocumentId}, playbook={PlaybookId}, regarding={Regarding})",
+            analysisId, request.DocumentId, request.PlaybookId,
+            request.Regarding is { } regarding ? $"{regarding.EntityLogicalName}:{regarding.RecordId}"
+                : request.RegardingServiceRequestId is { } serviceRequest ? $"{ServiceRequestEntityName}:{serviceRequest}" : "(none)");
+        return analysisId;
+    }
+
+    /// <summary>
+    /// The <c>sprk_analysis</c> row <see cref="CreateAnalysisAsync(AnalysisCreateRequest, CancellationToken)"/> creates, with its
+    /// two display reads passed in (as <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, Func{string, CancellationToken, Task{Entity?}}, Func{string, Guid, string[], CancellationToken, Task{Entity}}, ILogger, CancellationToken)"/>),
+    /// so the whole create is testable without a live <see cref="ServiceClient"/> (spaarke-intake-pipeline-r1 task 015). Every
+    /// refusal is thrown before any read.
+    /// </summary>
+    internal static async Task<Entity> BuildAnalysisForCreateAsync(
+        AnalysisCreateRequest request,
+        Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
+        Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var documentId = request.DocumentId;
+        var regarding = request.Regarding;
+
         // FR-D9: at least one anchor is required — a source document OR a regarding (matter/project)
         // target. A document-less analysis is valid ONLY when a regarding target makes it discoverable.
-        if ((documentId is null || documentId.Value == Guid.Empty) && regarding is null)
+        // Task 015: a regarding service request is such a target too.
+        if ((documentId is null || documentId.Value == Guid.Empty) && regarding is null && request.RegardingServiceRequestId is null)
         {
             throw new ArgumentException(
                 "CreateAnalysisAsync requires either a documentId or a regarding target (FR-D9).", nameof(documentId));
@@ -584,22 +664,36 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         // unified-access-control-r2 task 146: the owner is resolved upstream and its absence REFUSES — before any
         // write — rather than leaving the BFF application user owning an analysis of a secure document in root.
-        if (owningTeamId is not { } teamId || teamId == Guid.Empty)
+        if (request.OwningTeamId is not { } teamId || teamId == Guid.Empty)
         {
             throw new InvalidOperationException(
                 "CreateAnalysisAsync requires the owning team resolved by IRecordOwnershipResolver; refusing to create "
                 + "an app-owned sprk_analysis (task 146).");
         }
 
+        // Task 015: one regarding set per row (the denormalized fields name one record).
+        if (request.RegardingServiceRequestId is { } serviceRequestId && (regarding is not null || serviceRequestId == Guid.Empty))
+        {
+            throw new ArgumentException(
+                "A regarding service request is a non-empty id, and is not combined with another regarding target (task 015).",
+                nameof(request));
+        }
+
         var analysis = new Entity("sprk_analysis")
         {
-            ["sprk_name"] = name ?? $"Analysis {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
+            ["sprk_name"] = request.Name ?? $"Analysis {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
             ["statuscode"] = new OptionSetValue(1), // Active
             ["ownerid"] = new EntityReference("team", teamId),
         };
 
+        // Task 015: a caller-fixed primary key (a deterministic id); every positional caller leaves it null.
+        if (request.Id is { } fixedId && fixedId != Guid.Empty)
+        {
+            analysis.Id = fixedId;
+        }
+
         // Task 146 c1-r1 (owner round 13 item 9): the person who asked — createdby is the application user here.
-        RecordCreatorPersonColumn.StampIfKnown(analysis, createdByPersonId);
+        RecordCreatorPersonColumn.StampIfKnown(analysis, request.CreatedByPersonId);
 
         // Document anchor is now optional (FR-D9). Only bind when supplied.
         if (documentId is { } docId && docId != Guid.Empty)
@@ -608,9 +702,15 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         // Set playbook lookup if provided
-        if (playbookId.HasValue)
+        if (request.PlaybookId.HasValue)
         {
-            analysis["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", playbookId.Value);
+            analysis["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", request.PlaybookId.Value);
+        }
+
+        // Task 015: the standard the analysis was produced against (scripts/Add-IntakeSourceStandardColumns.ps1).
+        if (!string.IsNullOrWhiteSpace(request.SourceStandard))
+        {
+            analysis[SourceStandardColumn] = request.SourceStandard;
         }
 
         // FR-D9 (ADR-024): write the polymorphic regarding field-set when a target was supplied. Uses the
@@ -618,16 +718,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // risk) and mirrors IncomingAssociationResolver's denormalized-field write exactly.
         if (regarding is not null)
         {
-            await PopulateAnalysisRegardingAsync(analysis, regarding, ct);
+            await PopulateAnalysisRegardingAsync(analysis, regarding, readRecordTypeRef, retrieve, logger, ct);
+        }
+        else if (request.RegardingServiceRequestId is { } requestId)
+        {
+            // Task 015: the same field set on the service-request lookup (sprk_analysis.sprk_regardingservicerequest).
+            await PopulateAnalysisRegardingAsync(
+                analysis, new AnalysisRegardingTarget(ServiceRequestEntityName, requestId, null), AnalysisRegardingServiceRequestColumn,
+                readRecordTypeRef, retrieve, logger, ct);
         }
 
-        var analysisId = await _serviceClient.CreateAsync(analysis, ct);
-        _logger.LogInformation(
-            "[DATAVERSE] Created analysis {AnalysisId} (document={DocumentId}, playbook={PlaybookId}, regarding={Regarding})",
-            analysisId, documentId, playbookId,
-            regarding is null ? "(none)" : $"{regarding.EntityLogicalName}:{regarding.RecordId}");
-        return analysisId;
+        return analysis;
     }
+
+    // Task 015: sprk_analysis.sprk_regardingservicerequest → sprk_servicerequest (the solution's sprk_analysis Entity.xml).
+    private const string AnalysisRegardingServiceRequestColumn = "sprk_regardingservicerequest";
 
     /// <summary>
     /// Resolves the denormalized regarding values (true name + reference number from the target record,
@@ -638,23 +743,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// come from the target record. Resolver-lookup failures are non-fatal (they are for display); the
     /// entity-specific lookup that drives the Analyses subgrid is always staged.
     /// </summary>
-    private Task PopulateAnalysisRegardingAsync(Entity analysis, AnalysisRegardingTarget target, CancellationToken ct) =>
-        PopulateAnalysisRegardingAsync(
-            analysis,
-            target,
-            QueryRecordTypeRefAsync,
-            (entity, id, columns, token) => _serviceClient.RetrieveAsync(entity, id, new ColumnSet(columns), token),
-            _logger,
-            ct);
-
-    /// <summary>
-    /// The body of <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, CancellationToken)"/> with
-    /// its two Dataverse reads passed in (task 097 round 10), so the I/O path is testable without a live
-    /// <see cref="ServiceClient"/>.
-    /// </summary>
-    internal static async Task PopulateAnalysisRegardingAsync(
+    /// <remarks>Its two Dataverse reads are passed in (task 097 round 10), so the I/O path is testable without a live
+    /// <see cref="ServiceClient"/>; <see cref="CreateAnalysisAsync(AnalysisCreateRequest, CancellationToken)"/> passes the
+    /// service client's.</remarks>
+    internal static Task PopulateAnalysisRegardingAsync(
         Entity analysis,
         AnalysisRegardingTarget target,
+        Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
+        Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
+        ILogger logger,
+        CancellationToken ct) =>
+        PopulateAnalysisRegardingAsync(
+            analysis, target, RegardingRecordType.GetRegardingLookupFieldByEntity(target.EntityLogicalName),
+            readRecordTypeRef, retrieve, logger, ct);
+
+    /// <summary>
+    /// <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, Func{string, CancellationToken, Task{Entity?}}, Func{string, Guid, string[], CancellationToken, Task{Entity}}, ILogger, CancellationToken)"/>
+    /// on a named lookup column: the matter / project map's column, or (task 015) the service-request column. A null column is an
+    /// unsupported target and throws before any I/O.
+    /// </summary>
+    private static async Task PopulateAnalysisRegardingAsync(
+        Entity analysis,
+        AnalysisRegardingTarget target,
+        string? lookupField,
         Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
         Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
         ILogger logger,
@@ -663,7 +774,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         var entityLogicalName = target.EntityLogicalName;
 
         // Fail fast on an unsupported target BEFORE any I/O (the stager validates again as defense-in-depth).
-        if (RegardingRecordType.GetRegardingLookupFieldByEntity(entityLogicalName) is null)
+        if (lookupField is null)
         {
             throw new ArgumentException(
                 $"Unsupported regarding entity type '{entityLogicalName}' for sprk_analysis (expected sprk_matter or sprk_project).",
@@ -673,7 +784,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         var (resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName) = await ResolveAnalysisRegardingValuesAsync(
             entityLogicalName, target.RecordId, readRecordTypeRef, retrieve, logger, ct);
 
-        StageAnalysisRegardingFields(analysis, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
+        StageAnalysisRegardingFields(analysis, lookupField, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
     }
 
     /// <summary>
@@ -780,6 +891,19 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 $"Unsupported regarding entity type '{target.EntityLogicalName}' for sprk_analysis (expected sprk_matter or sprk_project).",
                 nameof(target));
 
+        StageAnalysisRegardingFields(analysis, lookupField, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
+    }
+
+    /// <summary>The field set on a named lookup column (the matter / project map's, or task 015's service-request column).</summary>
+    private static void StageAnalysisRegardingFields(
+        Entity analysis,
+        string lookupField,
+        AnalysisRegardingTarget target,
+        string? resolvedName,
+        string? resolvedNumber,
+        Guid? recordTypeRefId,
+        string? recordTypeRefName)
+    {
         // Entity-specific lookup — the load-bearing field for the Analyses-tab subgrid relationship.
         analysis[lookupField] = new EntityReference(target.EntityLogicalName, target.RecordId);
 
@@ -802,6 +926,18 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     public async Task<Guid> CreateAnalysisOutputAsync(AnalysisOutputEntity output, CancellationToken ct = default)
+    {
+        var entity = BuildAnalysisOutputForCreate(output);
+        var outputId = await _serviceClient.CreateAsync(entity, ct);
+        _logger.LogDebug("[DATAVERSE] Created analysis output {OutputId} for analysis {AnalysisId}", outputId, output.AnalysisId);
+        return outputId;
+    }
+
+    /// <summary>
+    /// The <c>sprk_analysisoutput</c> row <see cref="CreateAnalysisOutputAsync"/> creates (pure, so the create is testable without a
+    /// live <see cref="ServiceClient"/>; spaarke-intake-pipeline-r1 task 015). The owner refusal is thrown here, before any write.
+    /// </summary>
+    internal static Entity BuildAnalysisOutputForCreate(AnalysisOutputEntity output)
     {
         ArgumentNullException.ThrowIfNull(output);
 
@@ -835,9 +971,13 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             entity["sprk_sortorder"] = output.SortOrder.Value;
         }
 
-        var outputId = await _serviceClient.CreateAsync(entity, ct);
-        _logger.LogDebug("[DATAVERSE] Created analysis output {OutputId} for analysis {AnalysisId}", outputId, output.AnalysisId);
-        return outputId;
+        // Task 015: a caller-fixed primary key (a deterministic id); every other caller leaves it null.
+        if (output.FixedId is { } fixedId && fixedId != Guid.Empty)
+        {
+            entity.Id = fixedId;
+        }
+
+        return entity;
     }
 
     /// <summary>FR-14 (task 051) — the Review Summary Memo READ path. Most-recent-first so a

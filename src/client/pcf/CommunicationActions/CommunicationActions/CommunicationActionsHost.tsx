@@ -6,7 +6,7 @@
 import * as React from 'react';
 import { useMemo } from 'react';
 import { FluentProvider } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { usePcfTheme } from '@spaarke/ui-components/dist/pcf-safe';
 import { IInputs } from './generated/ManifestTypes';
 import { CommunicationActionsApp } from './CommunicationActionsApp';
 
@@ -20,11 +20,11 @@ function resolveReadOnly(context: ComponentFramework.Context<IInputs>): boolean 
 }
 
 export const CommunicationActionsHost: React.FC<ICommunicationActionsHostProps> = ({ context, version }) => {
-  const theme = useMemo(() => resolveThemeWithUserPreference(context), [context]);
+  const { theme, isDark } = usePcfTheme(context);
   const readOnly = useMemo(() => resolveReadOnly(context), [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%' }}>
+    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
       <CommunicationActionsApp context={context} readOnly={readOnly} version={version} />
     </FluentProvider>
   );

@@ -1,0 +1,9 @@
+{
+  "$comment": "Mirror of sprk_analysisaction.sprk_inputschema for SUM-MATTER@v1 (spaarkeai-mcp-bff-api-r2 task 032d, notes/032-design.md item 7). The matter-summary capability takes NO arguments: the matter is the session's server-set host record (CodedWorkflowContext.HostRecord, set by SessionDispatchOrchestrator), never a model- or user-supplied value, so the schema declares no properties and an empty required set. Written to Dataverse by scripts/dataverse/Set-MatterSummaryCapability.ps1. CI-validated against the OpenAI function-parameters subset by CatalogInputSchemaContractTests. Property-level \"required\": true is FORBIDDEN (invalid JSON Schema); use the object-level required array. actionCode carries the version suffix like its sibling SUM-CHAT@v1.",
+  "actionCode": "SUM-MATTER@v1",
+  "environment": "spaarkedev1",
+  "inputSchema": {
+    "type": "object",
+    "properties": {}
+  }
+}

@@ -249,14 +249,16 @@ describe('with a client URL (design C)', () => {
     expect(new URL(frame().getAttribute('src')!).searchParams.get('theme')).toBe('light');
   });
 
-  it('the theme is dark when the app set the dark URL flag and nothing is stored (the "auto" user with a dark app)', async () => {
+  // The stored choice is the only input (spaarke-mda-darkmode-theme-r3 FR-10, owner decision D2: no "Auto"):
+  // the app's dark URL flag alone no longer makes the review dark.
+  it('the theme stays light when the app set the dark URL flag but nothing is stored (FR-10: stored choice only)', async () => {
     window.history.pushState({}, '', '/?flags=themeOption%3Ddarkmode');
     try {
       renderWidget({ invoiceReviewClientUrl: CLIENT });
       await ready();
       await userEvent.click(line(INV_LINE));
       await screen.findByRole('dialog');
-      expect(new URL(frame().getAttribute('src')!).searchParams.get('theme')).toBe('dark');
+      expect(new URL(frame().getAttribute('src')!).searchParams.get('theme')).toBe('light');
     } finally {
       window.history.pushState({}, '', '/');
     }

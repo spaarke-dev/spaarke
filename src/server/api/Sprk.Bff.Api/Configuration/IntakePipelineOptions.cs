@@ -68,6 +68,9 @@ public sealed class IntakePipelineOptions
     /// <summary>The engine job's plumbing (task 014): its request queue, the staging container and the hard timeout.</summary>
     public IntakeEngineOptions Engine { get; set; } = new();
 
+    /// <summary>The status emails (task 020, FR-12): their kill switch and the links they carry. Section <c>IntakePipeline:StatusEmails</c>.</summary>
+    public IntakeStatusEmailOptions StatusEmails { get; set; } = new();
+
     /// <summary>True unless <see cref="Doors"/> sets <paramref name="door"/> to false.</summary>
     public bool IsDoorEnabled(string door) => IsEnabled(Doors, door);
 
@@ -87,6 +90,33 @@ public sealed class IntakePipelineOptions
 
         return true;
     }
+}
+
+/// <summary>
+/// The requester status emails (spaarke-intake-pipeline-r1 task 020, FR-12), bound from <c>IntakePipeline:StatusEmails</c> and read
+/// through <c>IOptionsMonitor</c> on every use.
+/// </summary>
+/// <remarks>
+/// <para><b>Off until the owner enables it</b> (ADR-032): unlike the door and harness switches, an absent <see cref="Enabled"/> is
+/// <b>false</b>, because a first status email must never reach a real requester before the owner has said so. Off, every stage change
+/// still updates the request's stage; only the email is skipped.</para>
+/// <para>§11: <i>Existing</i> - <see cref="IntakePipelineOptions.Doors"/> (default on, a door switch). <i>Extension</i> - it cannot say
+/// "default off" for one capability without changing every door. <i>Cost of doing nothing</i> - an enabled-by-default email would send
+/// to real addresses on the first deploy.</para>
+/// </remarks>
+public sealed class IntakeStatusEmailOptions
+{
+    /// <summary>True to send status emails. App setting <c>IntakePipeline__StatusEmails__Enabled</c>. Absent: false.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// The link of a Front Door request, an absolute https URL with a <c>{requestId}</c> placeholder (replaced by the request's id).
+    /// Absent or not an absolute https URL: the email carries no link.
+    /// </summary>
+    public string? FrontDoorRequestUrlTemplate { get; set; }
+
+    /// <summary>The link of a request for every other channel (the Console), same shape as <see cref="FrontDoorRequestUrlTemplate"/>.</summary>
+    public string? ConsoleRequestUrlTemplate { get; set; }
 }
 
 /// <summary>

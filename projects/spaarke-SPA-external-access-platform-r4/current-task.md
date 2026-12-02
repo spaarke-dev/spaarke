@@ -1,16 +1,17 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-30 (task 080 done; standards edits applied)
+> **Last Updated**: 2026-12-01 (D-53 merged and live on dev)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active** | None. Task 058 (P4 deploy + E2E) is done: #3395 merged (`ddb69061fb`). D-49 #3370 and D-50 #3371 are fixed: #3397 merged (`8f73e70678`), deployed to dev, and checked there at 375px. |
-| **Branch** | `work/spaarke-SPA-external-access-platform-r4-task-080`, cut from `-notes-1130` (#3407, still open) on 2026-11-30. |
-| **Task 080** | Done 2026-11-30. The owner chose "Approve all three". (a) icon map row in `docs/standards/MODAL-DESIGN-SYSTEM.md` §9; (b) child-dialog paragraph in §5; (c) no-Xrm bullet in `.claude/patterns/ui/record-modal-selection.md` Key Rules. Record: `notes/task-080-standards-proposals.md`, `notes/task-080-notes.md`. |
-| **Next action** | Task 090 (wrap-up, including `/test-diet`), through task-execute, after the owner's go. 016 stays wip. |
+| **Active** | R4 closing fixes DONE (owner chose "Recommended set", 2026-11-30): #3437 (D-15, D-24, D-28, D-32, guide §7.8) merged `9340a84008`; #3438 (D-27) merged `c21023c9f7`. All live on dev; #2810 #2939 #2962 #2963 #3009 closed. D-53 done and live on dev (see below). |
+| **Housekeeping (done 2026-11-30)** | Closed delivered #2508 #2490 #2489 #2466 #2453 #2452 #2446 #2447 #2192 #1828; D-21 #2892 closed; D-10 #2717 closed (superseded by #2800); R4 label added to #2800 #2810 #2823; D-43/D-44/D-47 handed off to uac-r2 (accepted, labels swapped). Filed D-51 #3426 (provisioning seed, proposed owner provisioning project) and D-52 #3433 (per-row Delete). #2445 waits for the 016 retest. |
+| **Task 080** | Done 2026-11-30 (#3411 merged). |
+| **D-53** | Owner chose the product fix (2026-12-01): `/project/{id}` → record view, ProjectPage retired, Contacts section + Invite user in the project record. Branch `work/spaarke-SPA-external-access-platform-r4-d53` (`4641111d80` + review fixes `beda207545`); one adversarial review done, all F findings fixed; full SPA suite 2235/2235. Merged #3484 (`690006cb04`), live on dev, #3469 closed. |
+| **Next action** | Owner retest 016 items 3–7 (then close #2445). Then task 090 (wrap-up, /test-diet) on the owner's go. |
 
 ## Task 058 result
 - Pass on dev: FR-24 partner and ungranted workforce; FR-30 (D-47 #3315 confirmed live, owner uac-r2); FR-31 (0 acme faults in 13+ h); FR-32 layout and real record sections at 375px.
@@ -30,8 +31,9 @@
   - no console errors.
 
 ## Live on dev
-- SPA `8f73e70678` (run 46445536278, tag `external-spa-dev-8f73e70678`, headSha checked). Rollback: SPA `b5caaae5c3` (tag `external-spa-dev-b5caaae5c3`). This build also carries ebilling-r1's shared SprkModal/FormModal/ConfirmModal focus changes (#3394 and earlier), which the owner accepted with the go.
-- BFF `fe9df633b4` (uac-r2; LIVE ~14:35Z; GATE PASS 15:10Z: external 9 of 9 OK, no new faults, 0 exceptions, `/healthz` 200; rollback `7efc3135dc`). Before it, `7efc3135dc` had a GATE PASS at 14:12Z.
+- SPA `690006cb04` (2026-12-01, owner "Yes deploy"; run 46625887389, tag `external-spa-dev-690006cb04`, headSha checked). Carries D-53 plus other projects' shared-UI changes (#3461 auto-hide scrollbar; #3466/#3467 upload file types). Dev check passed (partner session): `/project/{id}` opens the record view, Contacts + Invite user (Cancel only, no grant), non-GUID → 404, no console errors. Rollback: SPA `9340a84008` (tag `external-spa-dev-9340a84008`).
+- BFF on dev is `95a90cd362` (uac-r2, 2026-12-01): GATE PASS, 0 external 4xx/5xx, paired with SPA `690006cb04`.
+- BFF: uac-r2 owns dev BFF deploys. `78c2de884c` (with #3438 canDelete) GATE PASS; later SHAs (`39f197151f`, then `a2ae130777` from master `66ffa8f3ef`) deployed by uac-r2 on the owner's go.
 - Teams package 1.2.0 (unchanged since R3).
 - Deploy rule: dispatch from tag `external-spa-dev-<sha>` and check the run's headSha. Tell the owner first when the build carries more than the approved change.
 
@@ -47,7 +49,7 @@
 - `useHostRowSource` row in `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
 
 ## Filed
-- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331; D-49 #3370 (done); D-50 #3371 (done).
+- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331; D-49 #3370 (done); D-50 #3371 (done); D-51 #3426; D-52 #3433; D-53 #3469.
 
 ## Merge trap
 Master holds older squashes of this project's notes. On a master merge, keep the branch's `projects/spaarke-SPA-external-access-platform-r4/**` (`git checkout --ours`), after checking that the squash is master's only commit to those files.

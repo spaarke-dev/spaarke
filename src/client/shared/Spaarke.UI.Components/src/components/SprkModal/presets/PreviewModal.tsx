@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { SprkModal } from '../SprkModal';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 
 /**
  * PreviewModal — thin `SprkModal` config for rich document/file preview (spec
@@ -39,6 +40,7 @@ const useStyles = makeStyles({
     padding: tokens.spacingHorizontalL,
     borderLeft: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     overflow: 'auto',
+    ...thinScrollbarStyle,
   },
   metaRow: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS },
   metaLabel: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },

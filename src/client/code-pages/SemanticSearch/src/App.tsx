@@ -50,6 +50,8 @@ import { SearchResultsTimeline } from './components/SearchResultsTimeline';
 import { VisualizationSettings } from './components/VisualizationSettings';
 import { useSavedSearches } from './hooks/useSavedSearches';
 import { useDocumentActions } from '@spaarke/ui-components/hooks/useDocumentActions';
+// Deep import (not the barrel) per ADR-012: the barrel pulls the Lexical editor, which this webpack build cannot resolve.
+import { ThemeToggle } from '@spaarke/ui-components/components/ThemeToggle';
 import { getBffBaseUrl } from './services/apiBase';
 import { useSemanticSearch } from './hooks/useSemanticSearch';
 import { useRecordSearch } from './hooks/useRecordSearch';
@@ -88,6 +90,12 @@ export interface AppProps {
    * threaded it yet.
    */
   urlParams?: AppUrlParams;
+
+  /**
+   * Show the Light/Dark theme toggle in the command bar (spaarke-mda-darkmode-theme-r3 FR-19). `index.tsx` sets it only
+   * when the page runs full page (the sitemap entry carries no launch data). Default false: embedded runs show none.
+   */
+  showThemeToggle?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +259,7 @@ export const App: React.FC<AppProps> = ({
   initialSavedSearchId,
   isDark,
   urlParams,
+  showThemeToggle = false,
 }) => {
   const styles = useStyles();
 
@@ -930,6 +939,12 @@ export const App: React.FC<AppProps> = ({
           timelineColorBy={timelineColorBy}
           onTimelineColorByChange={setTimelineColorBy}
         />
+        {showThemeToggle && (
+          <>
+            <span className={styles.commandBarSeparator} aria-hidden="true" />
+            <ThemeToggle />
+          </>
+        )}
       </div>
 
       {/* Content row: filter pane + main results area */}
