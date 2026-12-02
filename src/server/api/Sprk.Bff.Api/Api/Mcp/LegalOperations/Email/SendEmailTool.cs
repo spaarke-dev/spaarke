@@ -378,7 +378,7 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// downloads, the record preparation), including a cancellation by the time limit or the caller.</item>
     /// </list>
     /// </summary>
-    private static (CallToolResult Result, RetryEntry? Entry) ClassifyFailure(Exception ex, string fingerprint, HttpContext http, ILogger logger)
+    private static (CallToolResult Result, RetryEntry? Kept) ClassifyFailure(Exception ex, string fingerprint, HttpContext http, ILogger logger)
     {
         if (ex is SdapProblemException problem)
         {
