@@ -233,7 +233,8 @@ if (-not $SkipBuild) {
     # spaarkeai-mcp-bff-api-r2 task 034 added the Daily Briefing widget (ui://spaarke/briefing.html), built and embedded the same way.
     # Task 035 added the search results widget (ui://spaarke/search-results.html), built and embedded the same way.
     # Task 037c added the playbook run widget (ui://spaarke/playbook-run.html), built and embedded the same way.
-    foreach ($WidgetName in @("decisions", "briefing", "search-results", "playbook-run")) {
+    # Task 040 added the email compose widget (ui://spaarke/email-compose.html), built and embedded the same way.
+    foreach ($WidgetName in @("decisions", "briefing", "search-results", "playbook-run", "email-compose")) {
         $WidgetDir = "$RepoRoot\src\client\widgets\spaarke-$WidgetName"
         Push-Location $WidgetDir
         try {

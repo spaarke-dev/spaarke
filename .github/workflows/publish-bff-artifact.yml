@@ -255,6 +255,16 @@ jobs:
           fi
           echo "Playbook run widget is embedded."
 
+      - name: Verify the email compose widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.email-compose.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the email compose widget (Sprk.Bff.Api.Widgets.email-compose.html). The widget build step did not produce src/client/widgets/spaarke-email-compose/dist/index.html."
+            exit 1
+          fi
+          echo "Email compose widget is embedded."
+
       # The contract test that reads ui://spaarke/decisions.html back through a real MCP host is a SkippableFact: in a build made
       # WITHOUT the widget it skips, and a skip is reported green. Here the widget was built first, so the built case MUST run and pass;
       # a skipped or missing result fails the job. (The not-built case is expected to be the skipped one.) Release is the configuration
@@ -263,7 +273,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test tests/unit/Sprk.Bff.Api.Tests/             -c Release             --filter "FullyQualifiedName~DecisionsWidgetResourceTests|FullyQualifiedName~BriefingWidgetResourceTests|FullyQualifiedName~SearchResultsWidgetResourceTests|FullyQualifiedName~PlaybookRunWidgetResourceTests"             --logger "trx;LogFileName=widget-resource.trx"             --results-directory ./gate-results/widget
+          dotnet test tests/unit/Sprk.Bff.Api.Tests/             -c Release             --filter "FullyQualifiedName~DecisionsWidgetResourceTests|FullyQualifiedName~BriefingWidgetResourceTests|FullyQualifiedName~SearchResultsWidgetResourceTests|FullyQualifiedName~PlaybookRunWidgetResourceTests|FullyQualifiedName~EmailComposeWidgetResourceTests"             --logger "trx;LogFileName=widget-resource.trx"             --results-directory ./gate-results/widget
           python3 - <<'PY'
           import glob, sys
           import xml.etree.ElementTree as ET
@@ -278,7 +288,7 @@ jobs:
               for result in ET.parse(path).getroot().iter(ns + 'UnitTestResult'):
                   outcomes[result.get('testName')] = result.get('outcome')
           print('Widget resource test outcomes:', outcomes)
-          for widget_tests in ('DecisionsWidgetResourceTests', 'BriefingWidgetResourceTests', 'SearchResultsWidgetResourceTests', 'PlaybookRunWidgetResourceTests'):
+          for widget_tests in ('DecisionsWidgetResourceTests', 'BriefingWidgetResourceTests', 'SearchResultsWidgetResourceTests', 'PlaybookRunWidgetResourceTests', 'EmailComposeWidgetResourceTests'):
               built = {name: outcome for name, outcome in outcomes.items() if widget_tests in name and 'ResourcesRead_WhenTheWidgetIsBuilt' in name}
               if len(built) != 1 or set(built.values()) != {'Passed'}:
                   print('::error::The built-widget case of %s did not run and pass (found: %s). A skip means the BFF under test did not embed the widget.' % (widget_tests, built or 'no such test'))
