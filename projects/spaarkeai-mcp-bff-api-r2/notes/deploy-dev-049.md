@@ -86,11 +86,22 @@ Research (researcher agent, 2026-12-02; `.claude/agent-memory/researcher/chat-vs
 
 The Cowork widget showed the suggested attachment as 0 B: filed as #3556.
 
+### Test send, attempt 2 (Cowork, Spaarke widget, 17:00:53Z): PASS
+
+The owner pressed Send in the Spaarke compose widget in Cowork ("it went through correctly"). Verified in Dataverse:
+- **Exactly one new communication:** `3fca65ee-71ee-f111-84ea-7ced8ddb6f85`.
+  - Subject "MCP-R2-049-TEST – Brightwater Mutual NDA WP3".
+  - Outgoing, status Send, from the shared mailbox, sent by the owner.
+  - Regarding MCP-R2-049-TEST, with 1 attachment.
+- **One attachment row:** `53ca65ee-…` → document `21be120d-…`, `Brightwater Mutual NDA WP3.docx`. That is the matter's own document, so it is the same-matter attachment path.
+- **Exactly one new archived `.eml`:** `49ca65ee-71ee-f111-84ea-7ced8ddb6f85`, related to that communication.
+- **Totals after the send:** 2 communications and 3 documents, matching the snapshot plus one send. Nothing doubled.
+
 ## Checks
 
 _To be filled:_
 - [x] `tools/list`: `spaarke_send_email` is app-only (`visibility ["app"]`), so the model view lacks it;
-- [ ] the compose widget opens;
-- [ ] one test send archives one communication to the test matter (record the `sprk_communicationid`);
+- [x] the compose widget opens (Cowork; in Chat, Copilot used its own Outlook draft, which PR #3560 addresses);
+- [x] one test send archives one communication to the test matter: `3fca65ee-71ee-f111-84ea-7ced8ddb6f85`, plus 1 attachment and 1 .eml;
 - [ ] the briefing, search and Decisions widgets still render;
 - [ ] routing-eval run C prepared.
