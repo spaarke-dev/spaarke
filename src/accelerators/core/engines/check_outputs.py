@@ -4,7 +4,7 @@ Python 3 standard library + lxml only. Imports ooxml_redline.py and safe_docx.py
 
 Usage:
   python check_outputs.py PLAN.json INTERNAL.docx CLEAN.docx --original ORIGINAL.docx
-         [--external EXTERNAL.docx] [--refused REPORT.json]
+         [--external EXTERNAL.docx] [--refused REPORT.json [--comment-refused]]
 
 Checks (each reported as {"name", "ok", "detail"}):
   plan               the plan passes the closed-set contract (no unknown or misspelt keys)
@@ -27,6 +27,13 @@ Checks (each reported as {"name", "ok", "detail"}):
                      one "Changes to make by hand" row per refused edit, "Not applied" on each refused edit's
                      summary row, and no refused bookmark in the document. Without --refused, a by-hand table
                      fails the summary check.
+  --comment-refused  (needs --refused; the report must have been written by ooxml_redline.py --comment-refused)
+                     the comments check also expects exactly one by-hand comment (BYHAND_MARKER, then the edit's
+                     comment or the refusal reason, or the note's comment) in the internal redline for each refused
+                     edit whose paragraph resolved (code other than para_not_found / para_not_unique) and for each
+                     plan note that resolved one, each anchored to a paragraph holding its edit's or note's "para";
+                     the external and clean copies carry none (the external and clean checks already fail on any
+                     new comment). Without the flag a by-hand comment is an unexpected comment and fails.
 Exit codes: 0 all checks pass, 1 a check failed, 2 bad input.
 """
 import argparse
@@ -43,7 +50,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from lxml import etree
     import safe_docx
-    from ooxml_redline import PlanError, RATING_FILLS, STORY_PART, q, read_refusals, strip_drawings, validate_plan, W
+    from ooxml_redline import (BYHAND_MARKER, NO_PARAGRAPH_CODES, PlanError, RATING_FILLS, Redliner,
+                               STORY_PART, byhand_text, edit_byhand_text, norm, q, read_note_refusals, read_refusals,
+                               strip_drawings, validate_plan, W)
     from summary_table import MANUAL_HEADERS, NOT_APPLIED
 except ImportError as ex:
     print(json.dumps({"error": f"cannot import dependencies: {ex}"}), file=sys.stderr)
@@ -218,6 +227,63 @@ def comment_integrity(pkg):
     return refs - ids, ids - refs
 
 
+def expected_by_hand(plan, refused_edits, refused_notes):
+    """(comment text, paragraph key) of each by-hand comment the internal redline must carry."""
+    want = [(edit_byhand_text(plan["edits"][i], code), plan["edits"][i]["para"])
+            for i, code in sorted(refused_edits.items()) if code not in NO_PARAGRAPH_CODES]
+    want += [(byhand_text(n["comment"]), n["para"])
+             for i, n in enumerate(plan.get("notes") or []) if i not in refused_notes]
+    return want
+
+
+def text_before_run(p, author, date):
+    """The paragraph's text as the engine saw it when it resolved paragraph keys, before this run's edits: like
+    Redliner.full_text, but without the text this run inserted (an ins with the plan's author and date). Deleted text
+    stays, as in full_text, so an original span an edit replaced still reads in order."""
+    def ours(el):
+        return any(a.tag == q("ins") and a.get(q("author")) == author and a.get(q("date")) == date
+                   for a in el.iterancestors())
+    return norm("".join((t.text or "") if t.tag in (q("t"), q("delText")) else " "
+                        for t in p.iter(q("t"), q("delText"), q("tab"), q("br")) if not (t.tag == q("t") and ours(t))))
+
+
+def by_hand_comments(pkg, ids, author=None, date=None):
+    """(text, texts of the paragraph the comment starts in) for each new comment that begins with BYHAND_MARKER.
+    The texts are the paragraph's full text now and, when the plan's author is given, its text before this run: notes
+    and refused edits resolve their key before later edits change the paragraph (PR #3518 review), so an applied
+    edit inside a key's span must not unanchor a correctly placed comment. Both texts are the comment's OWN paragraph."""
+    paras = {}
+    for el in pkg.doc.iter(q("commentRangeStart")):
+        owner = next(el.iterancestors(q("p")), None)
+        if owner is not None:
+            texts = [Redliner.full_text(owner)]
+            if author is not None:
+                texts.append(text_before_run(owner, author, date))
+            paras[el.get(q("id"))] = texts
+    out = []
+    if pkg.comments is not None:
+        for c in pkg.comments.findall(q("comment")):
+            cid = c.get(q("id"))
+            text = "".join(t.text or "" for t in c.iter(q("t")))
+            if cid in ids and text.startswith(BYHAND_MARKER):
+                out.append((text, paras.get(cid)))
+    return out
+
+
+def by_hand_problems(want, got):
+    """Match each expected by-hand comment to one actual comment with the same text on a paragraph holding its key."""
+    got, problems = list(got), []
+    for text, key in want:
+        hit = next((g for g in got if g[0] == text and g[1] is not None and any(norm(key) in t for t in g[1])), None)
+        if hit is None:
+            problems.append("a refused edit or note has no by-hand comment on its paragraph")
+        else:
+            got.remove(hit)
+    if got:
+        problems.append(f"{len(got)} by-hand comment(s) match no refused edit or note")
+    return problems
+
+
 def summary_tables(doc):
     """(revisions table, ratings table, by-hand table) of the summary page; None where absent. A ratings table's
     third header cell reads "Rating"; the by-hand table's headers are MANUAL_HEADERS; the revisions table is the
@@ -269,25 +335,37 @@ def ratings_problems(want, tbl):
     return problems
 
 
-def check(plan, internal, clean, original, external=None, refused=None):
-    """refused: the parsed REPORT.json of a skip-mode run, or None for a normal run."""
+def check(plan, internal, clean, original, external=None, refused=None, comment_refused=False):
+    """refused: the parsed REPORT.json of a skip-mode run, or None for a normal run.
+    comment_refused: the run was ooxml_redline --skip-unplaceable --comment-refused (needs refused)."""
     results = []
 
     def add(name, ok, detail=""):
         results.append({"name": name, "ok": bool(ok), "detail": detail})
 
     try:
-        validate_plan(plan)
+        validate_plan(plan, allow_notes=comment_refused)
         add("plan", True, "plan matches the contract")
     except PlanError as ex:
         add("plan", False, str(ex))
 
-    refused_edits, refused_marks = {}, {}
+    refused_edits, refused_marks, refused_notes = {}, {}, {}
+    if comment_refused and refused is None:
+        add("refusals", False, "--comment-refused needs the refusal report (--refused)")
+        return results
     if refused is not None:
         try:
             refused_edits, refused_marks = read_refusals(refused, plan)
+            noted = read_note_refusals(refused, plan)
+            if comment_refused and noted is None:
+                raise ValueError("the report was not written with --comment-refused (no note counts)")
+            if noted is not None and not comment_refused:
+                raise ValueError("the report was written with --comment-refused; check with --comment-refused")
+            if noted is not None:
+                refused_notes = noted[1]
             add("refusals", True, f"{len(refused_edits)} edit(s) and {len(refused_marks)} bookmark(s) refused; "
-                                  "the edits are listed for the attorney")
+                                  "the edits are listed for the attorney"
+                                  + (f"; {len(refused_notes)} note(s) refused" if comment_refused else ""))
         except ValueError as ex:
             add("refusals", False, str(ex))
             return results
@@ -349,11 +427,18 @@ def check(plan, internal, clean, original, external=None, refused=None):
 
     new_ids = red.comment_ids() - org.comment_ids()
     want_c = Counter(e["comment"] for e in applied["edits"] if e.get("comment"))
+    by_hand_want = expected_by_hand(plan, refused_edits, refused_notes) if comment_refused else []
+    want_c.update(t for t, _ in by_hand_want)
     got_c = red.comment_texts(new_ids)
     dangling, unanchored = comment_integrity(red)
-    add("comments", got_c == want_c and not dangling and not unanchored,
+    anchor_problems = (by_hand_problems(by_hand_want, by_hand_comments(
+        red, new_ids, plan.get("author", "Reviewer"), plan.get("date", "2026-01-01T00:00:00Z")))
+        if comment_refused else [])
+    add("comments", got_c == want_c and not dangling and not unanchored and not anchor_problems,
         f"new comments {sum(got_c.values())}/{sum(want_c.values())}, text match {got_c == want_c}; "
-        f"dangling references {sorted(dangling)}; unanchored comments {sorted(unanchored)}")
+        f"dangling references {sorted(dangling)}; unanchored comments {sorted(unanchored)}"
+        + (f"; by-hand comments {len(by_hand_want)} expected: {sorted(set(anchor_problems)) or 'all anchored'}"
+           if comment_refused else ""))
 
     s_problems = []
     names = [b.get(q("name")) for b in red.doc.iter(q("bookmarkStart"))]
@@ -456,7 +541,12 @@ def main(argv=None):
     ap.add_argument("--original", required=True)
     ap.add_argument("--external")
     ap.add_argument("--refused", metavar="REPORT", help="refusal report from ooxml_redline.py --skip-unplaceable")
+    ap.add_argument("--comment-refused", action="store_true", help="with --refused: the report comes from "
+                    "ooxml_redline.py --comment-refused; expect the by-hand comments in the internal redline only")
     a = ap.parse_args(argv)
+    if a.comment_refused and not a.refused:
+        print(json.dumps({"error": "--comment-refused needs --refused"}), file=sys.stderr)
+        return 2
     try:
         with open(a.plan, encoding="utf-8") as f:
             plan = json.load(f)
@@ -467,7 +557,7 @@ def main(argv=None):
     except (OSError, ValueError) as ex:
         print(json.dumps({"error": f"cannot read plan or report: {ex}"}), file=sys.stderr)
         return 2
-    results = check(plan, a.internal, a.clean, a.original, a.external, refused)
+    results = check(plan, a.internal, a.clean, a.original, a.external, refused, a.comment_refused)
     ok = all(r["ok"] for r in results)
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps({"ok": ok, "checks": results}, ensure_ascii=False, indent=1))

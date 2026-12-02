@@ -1,6 +1,6 @@
 # Current Task State - spaarke-legal-ai-accelerator-r1 (tiered package: individual base/advanced)
 
-> **Last Updated**: 2026-11-30 (v0.8 uploaded; coordination review + guard; Claude Desktop session `acclerator-r1`)
+> **Last Updated**: 2026-12-02 (PR #3263 merged + synced; PR #3536 open; Claude Desktop session `acclerator-r1`)
 > **Branch**: `work/spaarke-legal-ai-accelerator-r1` · **Worktree**: `C:\code_files\spaarke-wt-spaarke-legal-ai-accelerator-r1` · **PR**: #2528 (draft, unmerged)
 > Earlier checkpoints verbatim: `notes/handoff-history/2026-11.md` (the pre-rewrite file of 2026-11-27 is appended there). Narrative: `git log`.
 > This worktree's memory (`~/.claude/projects/c--code-files-spaarke-wt-spaarke-legal-ai-accelerator-r1/memory/`) is NOT auto-loaded; read it at start.
@@ -11,7 +11,8 @@
 |---|---|
 | **Active** | WP-6 DONE 2026-11-27: all five runs passed, hash-exact (`results.md`, "WP-6 runs"). New finding: Word's Copilot has two code runners (Office.js via sub-agent; HTML `(doc) => {}` with a Copilot-written shim); error channel proven on the HTML runner only. Probe still installed (P1b, app id `9248c601-…`) |
 | **Next action** | WP-7: owner uploaded v0.8 on 2026-11-29 as an **update of P1b** (same id `9248c601-…`; admin-test-2 not used, no P1c; coordination told). Owner runs 7a–7d about 45 min after upload, once `spaarke-word-probe-office-error` shows (checklist in `tier-test-script.md` WP-7). Then: record results in `results.md`; send findings to specialist-legal-agents-r1 |
-| **Uncommitted** | None (except the owner's untracked `notes/copilot v claude nda comparison/` — never commit it) |
+| **Also next** | C-2 re-run of `/nda-review` (W6 comparison) with the fallback rule: PR #3263 merged 2026-12-02 (`d944ac83df`), engines + nda skills synced, package rebuilt. Owner's `Documents/Cowork/Skills/nda-review/` must be replaced with `src/accelerators/build/out/package/individual-base/Documents/Cowork/Skills/nda-review/` first. Cowork runs in Chrome (m365.cloud.microsoft), so Claude in Chrome can drive it |
+| **Uncommitted** | `src/accelerators/practices/nda/accelerator.yaml`: identical to PR #3536 (nda-library-review ships `ooxml_redline`; master build fails without it). After #3536 merges: `git checkout origin/master -- src/accelerators/practices/nda/accelerator.yaml`, commit. Never commit the owner's untracked `notes/copilot v claude nda comparison/` |
 
 ### Admin-upload finding (2026-11-27, settled)
 - The admin center refuses an app id already uploaded through Cowork › Customize › Plugins, even after removal ("We couldn't validate this manifest file", no detail). New id = accepted. Size and 0.x version were not the cause. Recorded in `results.md` (WP-6 setup, Correction 2) and `copilot-app-components.md`.
@@ -25,7 +26,7 @@
 
 **Surfaces research spike (done 2026-11-27)** — `notes/research/office-surfaces-2026-11/` (start `00-synthesis.md`). Microsoft owns open-document editing; third parties add skills + MCP; federated MCP connector is the only route documented across Word/Excel/PowerPoint/Outlook; add-in agent actions cancelled 2026-06-17; Copilot Chat Premium runs skills with Python. Owner decisions open (synthesis §6): Chat as second host; Word-edition design now or after WP-6; federated connector (MCP projects); store/certification vs zero-secret auth; Excel/PowerPoint later; move synthesis to `docs/architecture/`. Proposed skill guard: never edit the source file in place (CC-14 risk).
 
-**PR #3263** (nda-review fallback rule; branch `fix/accelerator-nda-fallback-rule`, worktree `C:\code_files\spaarke-wt-accelerator-fallback-rule`): open, merge is the owner's. After merge: `git checkout origin/master -- src/accelerators/core/engines src/accelerators/practices/nda/skills` here, rebuild, owner replaces `Documents/Cowork/Skills/nda-review/`, re-run W6. Remove worktree only via `scripts/worktree/Remove-WorktreeSafe.ps1` on owner OK.
+**PR #3263** MERGED 2026-12-02 (owner go). Engines + nda skills synced from master (also brings intake 015b, #3518 and `06b3e9f767`); engine tests 107 OK, build tests 63 OK; package rebuilt. Left: owner's OneDrive `nda-review` folder replaced, then re-run W6 as C-2. Worktrees `C:\code_files\spaarke-wt-accelerator-fallback-rule` and `C:\code_files\spaarke-wt-accelerator-libreview-engine` (PR #3536, open): remove only via `scripts/worktree/Remove-WorktreeSafe.ps1` on owner OK.
 
 **Gap 1 file probe (#3257)** — `notes/poc-e2e/spe-file-probe/README.md`. Part A (Cowork script egress) can run now. Part B waits on owner's per-SHA deploy go for `spike_return_file` (`9e8f0ca8e0`, mcp-r2 / uac-r2).
 

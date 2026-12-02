@@ -6,7 +6,7 @@ xml.etree for writing (ElementTree rewrites namespace prefixes and breaks mc:Ign
 Usage:
   python ooxml_redline.py PLAN.json ORIGINAL.docx REDLINE.docx
          [--external EXTERNAL.docx] [--clean CLEAN.docx] [--dry-run]
-         [--skip-unplaceable REPORT.json]
+         [--skip-unplaceable REPORT.json [--comment-refused]]
 
 Outputs:
   REDLINE    tracked changes + one margin comment per commented edit + bookmarks
@@ -50,6 +50,21 @@ Skip and report (--skip-unplaceable REPORT.json), for unattended runs where nobo
      "bookmarks_refused": [{"bookmark": "NDA_Sec10", "code": "para_not_unique"}]}
   Codes: EDIT_REFUSAL_CODES and BOOKMARK_REFUSAL_CODES below. summary_table.py and check_outputs.py take the
   same file with --refused. With --dry-run only REPORT.json is written. Without the flag nothing changes.
+
+By-hand comments (--comment-refused, only together with --skip-unplaceable; for the intake pipeline, which has no
+attorney at the keyboard when an edit is refused): the INTERNAL redline carries a margin comment, anchored to the whole
+paragraph, for
+  - each refused edit whose "para" resolved to exactly one paragraph (any code except para_not_found and
+    para_not_unique): BYHAND_MARKER, then the edit's own "comment" when it has one, else the refusal reason text;
+  - each plan "notes" entry whose "para" resolves to exactly one paragraph (same exact match as an edit; a note never
+    changes text): BYHAND_MARKER, then the note's "comment".
+The comment is anchored to the paragraph the edit or note already resolved (no second text search), by the engine's
+author. It is one of our comments, so the external copy (our comments stripped by id) and the clean copy (all comments
+stripped) never carry it. A note whose para matches no paragraph or several is listed in REPORT.json, gets no comment:
+    {..., "notes_total": 2, "notes_refused": [{"note": 1, "code": "para_not_unique"}]}      # 0-based index into notes
+  "notes_total" and "notes_refused" are written only with the flag. "notes" is accepted only with the flag
+  (NOTE_KEYS: para, comment, topic); without it the key is refused like any unknown key. check_outputs.py takes the
+  same flag. Without the flag nothing changes.
 """
 import argparse
 import copy
@@ -103,6 +118,8 @@ LEAD_RE = re.compile(r"^\s*(?:(?:section|article|clause)\s+)?(?:\d+(?:\.\d+)*\.?
 
 PLAN_KEYS = {"author", "initials", "date", "strip_drawings_in_clean", "provenance", "agreement", "review_basis",
              "bookmarks", "unchanged", "ratings", "edits"}
+NOTES_KEY = "notes"  # accepted only with --comment-refused (validate_plan allow_notes)
+NOTE_KEYS = {"para", "topic", "comment"}
 EDIT_KEYS = {"para", "find", "old", "replace", "after", "insert", "comment", "topic", "summary"}
 SUMMARY_KEYS = {"n", "section", "bookmark", "issue", "revision", "priority"}
 # Rating label -> cell shading for the page-1 "Review summary" (Spaarke Review Method, "Ratings shown as colours"):
@@ -127,6 +144,7 @@ class PlanError(Exception):
     def __init__(self, message, code=None, edit=None, bookmark=None):
         super().__init__(message)
         self.code, self.edit, self.bookmark = code, edit, bookmark
+        self.para = None  # the paragraph an edit had resolved before it was refused (set by Redliner.apply)
 
     def as_json(self):
         """The exit-3 stderr line: the message plus, for a placement failure, the same code (and edit index or
@@ -153,7 +171,21 @@ EDIT_REFUSAL_CODES = {
     "nothing_after_heading": "the clause has no text after its number and heading",
 }
 BOOKMARK_REFUSAL_CODES = {"para_not_found", "para_not_unique", "bookmark_exists"}
+NOTE_REFUSAL_CODES = {"para_not_found", "para_not_unique"}  # a note is anchored by the para match alone
+# Codes after which no paragraph was resolved, so a refused edit has nothing to anchor a by-hand comment to.
+NO_PARAGRAPH_CODES = {"para_not_found", "para_not_unique"}
 REPORT_KEYS = {"engine", "report_version", "edits_total", "edits_applied", "refused", "bookmarks_refused"}
+REPORT_NOTE_KEYS = {"notes_total", "notes_refused"}  # added to the report by --comment-refused
+BYHAND_MARKER = "Change to make by hand:"
+
+
+def byhand_text(comment_or_reason):
+    return f"{BYHAND_MARKER} {comment_or_reason}"
+
+
+def edit_byhand_text(edit, code):
+    """The by-hand comment for a refused edit: the edit's own comment when it has one, else the reason."""
+    return byhand_text(edit.get("comment") or EDIT_REFUSAL_CODES[code])
 
 
 def read_refusals(report, plan):
@@ -161,8 +193,9 @@ def read_refusals(report, plan):
 
     Raises ValueError when the report is not one ooxml_redline.py wrote for this plan.
     """
-    if not isinstance(report, dict) or set(report) != REPORT_KEYS:
-        raise ValueError(f"refusal report needs exactly {sorted(REPORT_KEYS)}")
+    if not isinstance(report, dict) or set(report) not in (REPORT_KEYS, REPORT_KEYS | REPORT_NOTE_KEYS):
+        raise ValueError(f"refusal report needs exactly {sorted(REPORT_KEYS)}"
+                         f" (plus {sorted(REPORT_NOTE_KEYS)} when written with --comment-refused)")
     if report["engine"] != "ooxml_redline" or type(report["report_version"]) is not int or report["report_version"] != 1:
         raise ValueError("refusal report is not an ooxml_redline version 1 report")
     if any(type(report[k]) is not int for k in ("edits_total", "edits_applied")):  # True == 1 and 1.0 == 1
@@ -195,11 +228,51 @@ def read_refusals(report, plan):
     return edits_refused, marks_refused
 
 
-def validate_plan(plan):
-    """Closed-set check of the plan shape. A misspelt key must never turn an edit into a no-op."""
+def read_note_refusals(report, plan):
+    """The notes half of a --comment-refused report: (notes_total, {note index: code}), or None when the report has no
+    note keys (written without the flag). Raises ValueError when the note keys do not fit the plan.
+    Call after read_refusals, which has checked the rest of the report."""
+    if REPORT_NOTE_KEYS - set(report):
+        return None
+    notes = plan.get("notes") or []
+    total, listed = report["notes_total"], report["notes_refused"]
+    if type(total) is not int or total != len(notes):
+        raise ValueError(f"refusal report counts {total!r} notes; the plan has {len(notes)}")
+    refused = {}
+    for r in listed if isinstance(listed, list) else [None]:
+        if not isinstance(r, dict) or set(r) != {"note", "code"} or type(r["note"]) is not int \
+                or not isinstance(r["code"], str):
+            raise ValueError("each refused note needs exactly an integer 'note' and a string 'code'")
+        if not 0 <= r["note"] < len(notes) or r["note"] in refused:
+            raise ValueError(f"refused note {r['note']} is out of range or listed twice")
+        if r["code"] not in NOTE_REFUSAL_CODES:
+            raise ValueError(f"refused note {r['note']}: unknown code {r['code']!r}")
+        refused[r["note"]] = r["code"]
+    return total, refused
+
+
+def validate_plan(plan, allow_notes=False):
+    """Closed-set check of the plan shape. A misspelt key must never turn an edit into a no-op.
+
+    allow_notes: accept the comment-only "notes" list (--comment-refused); otherwise "notes" is an unknown key."""
     if not isinstance(plan, dict):
         raise PlanError("plan must be a JSON object")
-    errors = [f"unknown plan key {k!r}" for k in plan if k not in PLAN_KEYS]
+    errors = [f"unknown plan key {k!r}" for k in plan if k not in PLAN_KEYS and not (allow_notes and k == NOTES_KEY)]
+    if allow_notes and NOTES_KEY in plan:
+        notes = plan[NOTES_KEY]
+        if not isinstance(notes, list):
+            errors.append("'notes' must be a list")
+            notes = []
+        for i, n in enumerate(notes):
+            if not isinstance(n, dict) or not {"para", "comment"} <= set(n) or set(n) - NOTE_KEYS:
+                errors.append(f"note {i}: needs 'para' and 'comment', and may add 'topic' only")
+                continue
+            for k in n:
+                if not isinstance(n[k], str):
+                    errors.append(f"note {i}: {k!r} must be a string")
+            for k in ("para", "comment"):
+                if isinstance(n[k], str) and not n[k].strip():
+                    errors.append(f"note {i}: {k!r} must not be blank")
     if not isinstance(plan.get("edits"), list):
         errors.append("plan needs an 'edits' list")
     for name in (plan.get("bookmarks") or {}).values():
@@ -383,8 +456,14 @@ class Redliner:
             pos += len(txt)
         return out
 
+    @staticmethod
+    def editable_text(p):
+        """The editable text: the paragraph's direct-child runs only, outside any existing revision, hyperlink or
+        content control (what an edit is placed in; segment_clauses --anchor-text reports it)."""
+        return "".join(Redliner._run_char(c) for r in p.findall(q("r")) for c in r if c.tag != q("rPr"))
+
     def text(self, p):
-        return "".join(t for _, _, t in self.runs(p))
+        return self.editable_text(p)
 
     def _split(self, p, off):
         for r, s, t in self.runs(p):
@@ -498,6 +577,14 @@ class Redliner:
         ce.addnext(rr)
         self.stats["comments"] += 1
 
+    def comment_paragraph(self, p, text):
+        """A margin comment over the whole of an already-resolved paragraph (no text search)."""
+        kids = [c for c in p if c.tag != q("pPr")]
+        if not kids:  # cannot happen for a paragraph a non-blank para key matched; never leave a dangling comment
+            return False
+        self._comment(kids[0], kids[-1], text)
+        return True
+
     @staticmethod
     def _to_deleted(r):
         for c in r:
@@ -530,8 +617,9 @@ class Redliner:
         self.atomize(p)
         try:
             self._apply(p, e)
-        except PlanError:
+        except PlanError as ex:
             p.getparent().replace(p, before)
+            ex.para = before  # the paragraph this edit resolved, as it is in the document now
             raise
         self.coalesce(p)
 
@@ -795,10 +883,14 @@ def accept_all(root):
     return root
 
 
-def run(plan, src, dst, external=None, clean=None, dry_run=False, skip_unplaceable=False):
+def run(plan, src, dst, external=None, clean=None, dry_run=False, skip_unplaceable=False, comment_refused=False):
     """Apply the plan. With skip_unplaceable, an edit or bookmark that does not fit is left out and recorded;
-    the result then carries "refused" (a count) and "report" (the REPORT.json content)."""
-    validate_plan(plan)
+    the result then carries "refused" (a count) and "report" (the REPORT.json content).
+    comment_refused (needs skip_unplaceable): by-hand comments in the internal redline for refused edits whose
+    paragraph resolved and for plan "notes"; the report gains notes_total / notes_refused (see the module doc)."""
+    if comment_refused and not skip_unplaceable:
+        raise ValueError("comment_refused needs skip_unplaceable")
+    validate_plan(plan, allow_notes=comment_refused)
     rl = Redliner(src, plan.get("author", "Reviewer"), plan.get("initials", ""),
                   plan.get("date", "2026-01-01T00:00:00Z"))
     refused, marks_refused = [], []
@@ -813,6 +905,15 @@ def run(plan, src, dst, external=None, clean=None, dry_run=False, skip_unplaceab
             if not placement_failure(ex):
                 raise PlanError(str(ex), ex.code, bookmark=name if ex.code else None) from None
             marks_refused.append({"bookmark": name, "code": ex.code})
+    notes = (plan.get(NOTES_KEY) or []) if comment_refused else []
+    notes_refused, by_hand = [], 0
+    for i, n in enumerate(notes):  # before edits change the text, like bookmarks; a note never changes text
+        try:
+            p = rl.find_para(n["para"])
+        except PlanError as ex:
+            notes_refused.append({"note": i, "code": ex.code})
+            continue
+        by_hand += rl.comment_paragraph(p, byhand_text(n["comment"]))
     edits = plan.get("edits", [])
     for i, e in enumerate(edits):
         try:
@@ -821,6 +922,8 @@ def run(plan, src, dst, external=None, clean=None, dry_run=False, skip_unplaceab
             if not placement_failure(ex):
                 raise PlanError(f"edit {i}: {ex}", ex.code, edit=i) from None
             refused.append({"edit": i, "code": ex.code})
+            if comment_refused and ex.para is not None and ex.code not in NO_PARAGRAPH_CODES:
+                by_hand += rl.comment_paragraph(ex.para, edit_byhand_text(e, ex.code))
     if not dry_run:
         rl.save_redline(dst)
         if external:
@@ -833,6 +936,9 @@ def run(plan, src, dst, external=None, clean=None, dry_run=False, skip_unplaceab
         result["report"] = {"engine": "ooxml_redline", "report_version": 1, "edits_total": len(edits),
                             "edits_applied": len(edits) - len(refused), "refused": refused,
                             "bookmarks_refused": marks_refused}
+        if comment_refused:
+            result["by_hand_comments"] = by_hand
+            result["report"].update({"notes_total": len(notes), "notes_refused": notes_refused})
     return result
 
 
@@ -846,18 +952,24 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="validate the plan against the document; write nothing")
     ap.add_argument("--skip-unplaceable", metavar="REPORT", help="apply every edit that fits, list the rest in "
                     "REPORT (JSON, codes only) and exit 0; for unattended runs")
+    ap.add_argument("--comment-refused", action="store_true", help="with --skip-unplaceable: add a by-hand comment to "
+                    "the internal redline for each refused edit whose paragraph resolved, and for each plan note")
     a = ap.parse_args(argv)
+    skip = a.skip_unplaceable is not None
+    if a.comment_refused and not skip:
+        print(json.dumps({"error": "--comment-refused needs --skip-unplaceable"}), file=sys.stderr)
+        return 2
     try:
         with open(a.plan, encoding="utf-8") as f:
             plan = json.load(f)
     except (OSError, ValueError) as ex:
         print(json.dumps({"error": f"cannot read plan: {ex}"}), file=sys.stderr)
         return 2
-    skip = a.skip_unplaceable is not None
     try:
         if skip and os.path.exists(a.skip_unplaceable):  # a failed run must not leave an earlier run's report
             os.remove(a.skip_unplaceable)
-        result = run(plan, a.original, a.redline, a.external, a.clean, a.dry_run, skip_unplaceable=skip)
+        result = run(plan, a.original, a.redline, a.external, a.clean, a.dry_run, skip_unplaceable=skip,
+                     comment_refused=a.comment_refused)
         if skip:
             with open(a.skip_unplaceable, "w", encoding="utf-8") as f:
                 json.dump(result.pop("report"), f, indent=1)
