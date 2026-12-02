@@ -64,6 +64,28 @@ The email went straight from the owner's mailbox, so it is not filed to the matt
 
 Attempt 2: the owner names Spaarke in the prompt and presses Send in the Spaarke compose widget.
 
+### Chat vs Cowork (owner, ~16:50Z, with screenshots)
+
+The same prompt behaved differently on the two surfaces:
+- **Copilot Chat** answered with Copilot's own Outlook draft card, which inserted the document as a SharePoint link.
+- **Cowork** called `spaarke_compose_email` and showed the Spaarke widget, with the matter chip and a real attachment.
+
+The owner wants one behaviour on both, so users don't have to know which surface to pick.
+
+Research (researcher agent, 2026-12-02; `.claude/agent-memory/researcher/chat-vs-cowork-email-tool-routing-2026-12-02.md`):
+- Microsoft documents no precedence between built-in capabilities and connector tools.
+- The one GA lever Spaarke controls in Chat is a plugin-package **skill**. Chat skills are GA as of Nov 2026, for Copilot Premium only.
+- Our package has only `spaarke-decisions`, so nothing steers email.
+- Ranked options:
+  1. a `spaarke-email` skill;
+  2. sharper tool and connector descriptions;
+  3. org prompts;
+  4. a Spaarke-only declarative agent, which reverses the no-agent decision and does nothing for Cowork;
+  5. waiting for Home routing (undocumented).
+- Feeds task 041 and routing-eval run C.
+
+The Cowork widget showed the suggested attachment as 0 B: filed as #3556.
+
 ## Checks
 
 _To be filled:_
