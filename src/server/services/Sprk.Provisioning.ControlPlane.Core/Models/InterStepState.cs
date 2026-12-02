@@ -354,8 +354,8 @@ public sealed class InterStepState
     /// <summary>
     /// #2429 (H7c): the memberless Owner team "Spaarke Customer Configuration Owners" in the customer's top business unit,
     /// holding that unit's copy of "Customer Configuration Owner". Canonical "D" GUID. H12b binds the owner of the
-    /// customer configuration rows it seeds to it (field-mapping FR-39; a later change). Written only once H7c has
-    /// verified both teams.
+    /// customer configuration rows it creates to it (field-mapping FR-39: the field-mapping profiles and rules). Written
+    /// only once H7c has verified both teams.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="CustomerBusinessUnitId"/>).</remarks>
     [JsonPropertyName("customerConfigurationOwnerTeamId")]

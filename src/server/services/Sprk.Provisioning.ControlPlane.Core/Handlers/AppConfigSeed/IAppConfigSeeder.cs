@@ -98,12 +98,18 @@ public interface IAppConfigSeeder
 /// before H12b). Read only by the policies seeder, which owns the rows it creates by it and refuses to write without it; <c>null</c>
 /// when the caller does not have one.
 /// </param>
+/// <param name="CustomerConfigurationOwnerTeamId">
+/// #2429 / field-mapping design §13.3a FR-39: the customer's configuration owner team
+/// (<c>InterStepState.CustomerConfigurationOwnerTeamId</c>, written by H7c, which runs before H12b). Read only by the field-mapping
+/// seeder, which owns the rows it creates by it and refuses to write without it; <c>null</c> when the caller does not have one.
+/// </param>
 public sealed record AppConfigSeedInput(
     string CustomerId,
     string TenantId,
     string TargetDataverseUrl,
     string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack,
-    string? RestrictedContentOwnerTeamId = null);
+    string? RestrictedContentOwnerTeamId = null,
+    string? CustomerConfigurationOwnerTeamId = null);
 
 /// <summary>
 /// Well-known scope names used by <see cref="IAppConfigSeeder.ScopeName"/>.
@@ -161,6 +167,7 @@ public static class AppConfigSeedScopes
     /// <c>sprk_fieldmappingrule</c>). Seeded by the GREENFIELD
     /// <see cref="DataverseWebApiFieldMappingSeeder"/> (task 152 — no repo
     /// source ever existed for this scope; see that class's file header).
+    /// FR-39 (#2429): rows it creates are owned by the Customer Configuration Owners team.
     /// </summary>
     public const string FieldMapping = "field-mapping";
 
