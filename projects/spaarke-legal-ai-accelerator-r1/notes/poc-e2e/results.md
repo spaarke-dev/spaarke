@@ -868,7 +868,7 @@ Issues found:
    `core/shared-references/standards-protocol.md` line 37, `Standards: <playbook title> v<version>`. Our playbook
    titles already end in the version, so the model sometimes adds it twice. It is the same defect as Act 6
    "v1.0 v1.0". The fix belongs in a script (enforcement ladder): `playbook_parse.py` returns a ready
-   `standards_line` with the version once, and the protocol says to copy it. Not fixed yet.
+   `standards_line` with the version once, and the protocol says to copy it. Fixed by PR #3559; D-3 below passes.
 2. In D-2c, four of the five file names in the reply rendered as raw `[file_15]`-style placeholders instead of chips. The
    cards at the bottom and the Output panel were fine. This is Cowork's own citation rendering; D-2a and D-2b
    rendered every chip. Watch it.
@@ -877,6 +877,31 @@ Issues found:
 4. The cards at the bottom follow Cowork's own order (audit pack first), not the skill's. The inline chips follow the
    skill's order.
 5. The library `data` records land as five loose `.review.json` files in the output folder, not in a subfolder.
+
+## D-3 standards line after PR #3559 (run by Claude in Chrome, 2026-12-02)
+
+PR #3559 was not merged at run time, because GitHub Actions was in a major outage and no CI could run; auto-merge is on.
+The OneDrive files were uploaded from the PR's head commit `ab0fe17377` (built package, hashes equal to source,
+line endings normalised to LF). The old copies of all four skills are in
+`Spaarke test archive (not current)/2026-12-02 before standards-line fix (PR 3559)/`.
+
+Uploaded:
+- `playbook_parse.py` to nda-review, nda-library-review, legal-hold-review and accelerator-setup;
+- `review_visuals.py` to nda-review and nda-library-review;
+- `summary_table.py` to nda-review and legal-hold-review;
+- `library_grid.py` to nda-library-review;
+- `references/standards-protocol.md` to nda-review and nda-library-review.
+
+Also found and fixed: the OneDrive **legal-hold-review** was several versions behind the package. `SKILL.md`,
+`check_outputs.py`, `ooxml_redline.py`, `safe_docx.py`, `segment_clauses.py` and `summary_table.py` were older; its
+references and assets matched. All six were replaced with the package versions. The next Legal Hold run therefore tests the
+current skill for the first time since those changes; earlier Legal Hold results on this tenant came from the older copy.
+
+| Run | Prompt | Result |
+|---|---|---|
+| D-3 library | "Review the NDAs in my OneDrive folder Spaarke Test Documents/Test Outputs/L-1 NDA set 2026-12-02 against our NDA playbook and show me which pass and which violate. No email." (Spaarke MCP off, fresh task) | **Pass.** Dashboard subtitle and chat both read "Spaarke NDA – Mutual v1.2 (customer playbook)", with the version once. 5 RED / 10 YELLOW / 105 GREEN; L-1 was 9 YELLOW / 106 GREEN, so one cell differs, which is model variance. 112/112 quotes found. Same three documents violate. No card this time; it went straight through in about 2.5 min. Colour grid, file chips and cards; the dashboard opens on the right. Evidence: `test-results/D-3 library dashboard standards line once.jpg` |
+
+Still open from D-2: the Output panel lists the five `.review.json` files loose, though the chat now calls them "a folder".
 
 ## Word desktop runs the `spaarke-decisions` plugin (owner, 2026-11-26)
 

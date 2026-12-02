@@ -32,15 +32,14 @@
 
 **D-1 delivery UX (2026-12-02):** `results.md` "D-1". The Cowork output folder gives file cards, the Output panel, a one-click right-pane preview (dashboard rendered; redline in Word for the web with tracked changes) and no approval card. **PR #3547 MERGED** (`97d3db3390`), synced here, worktree removed. OneDrive `SKILL.md` for both skills replaced (old copies archived).
 - **D-2 re-test PASSED** (`results.md`, "D-2"): single NDA, library and straight-to-redline. Each saves to the output folder with no save card; same scores as C-2 and L-1.
-- **IN FLIGHT (owner said "Yes, fix it", 2026-12-02): doubled version fix.**
-  - Where: worktree `C:\code_files\spaarke-wt-accelerator-standards-line`, branch `fix/accelerator-standards-line`, from master. Uncommitted.
-  - **PR #3559** is open (`ab0fe17377`). Engine tests 114 pass (7 new), build tests 63 pass, package builds. intake-pipeline-r1 was told about the additive output key.
-  - Next:
-    1. Owner's go to merge.
-    2. Take `core/engines/{playbook_parse,review_visuals,library_grid,summary_table}.py`, the tests and `core/shared-references/standards-protocol.md` here from master.
-    3. Remove the worktree with Remove-WorktreeSafe.
-    4. Update OneDrive: each skill's `scripts/` copies of those engines, plus `references/standards-protocol.md`, for nda-review, nda-library-review and legal-hold-review. Archive the old copies first.
-    5. A quick library re-run to confirm the subtitle; record in `results.md`.
+- **Doubled version fix: PR #3559 (`ab0fe17377`), owner said "merge after CI".** GitHub Actions was in a major outage on 2026-12-02, so no CI ran; **auto-merge is ON** (merge commit).
+  - Already done: OneDrive updated from the PR head and old copies archived; the stale legal-hold-review was brought to package level; **D-3 re-run PASSED** (`results.md`, "D-3"). Spaarke MCP is back ON.
+  - Worktree `C:\code_files\spaarke-wt-accelerator-standards-line` (branch `fix/accelerator-standards-line`) is still there.
+  - Next, once #3559 has merged:
+    1. `git checkout origin/master -- src/accelerators/core/engines/{playbook_parse,review_visuals,library_grid,summary_table}.py src/accelerators/core/engines/tests/{test_engines,test_standards_line}.py src/accelerators/core/shared-references/standards-protocol.md`, then commit and push.
+    2. Remove the worktree with Remove-WorktreeSafe and delete the local branch.
+  - If CI fails: fix it on the branch, rebuild, and re-upload the changed files (same OneDrive folders).
+- **Legal Hold:** the next run is the first on the current skill (OneDrive held an older copy until 2026-12-02).
 - Watch: D-2c `[file_N]` placeholders.
 - User guide draft §7/§9/§10 matches. Workspaces: Frontier, no API, so no chat button.
 
