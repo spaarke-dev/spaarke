@@ -24,6 +24,7 @@ import {
   Text,
   Textarea,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components';
 import {
@@ -78,6 +79,8 @@ const useStyles = makeStyles({
     margin: 0,
   },
   valueText: { margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+  // Fluent's Text sets `white-space: normal` on its own element, so a value shown in one keeps its paragraph breaks only with this on the Text itself.
+  preWrap: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   box: {
     display: 'flex',
     flexDirection: 'column',
@@ -210,7 +213,7 @@ export const ConfirmStep: React.FC = () => {
                   </Badge>
                 </div>
                 {rows.map(r => (
-                  <Caption1 key={r.code} className={styles.meta}>
+                  <Caption1 key={r.code} className={mergeClasses(styles.meta, styles.preWrap)}>
                     {r.label}: {r.text}
                   </Caption1>
                 ))}
@@ -295,7 +298,7 @@ export const ConfirmStep: React.FC = () => {
                         <Caption1 className={styles.meta}>{r.label}</Caption1>
                       </dt>
                       <dd className={styles.valueText}>
-                        <Body1>{r.text}</Body1>
+                        <Body1 className={styles.preWrap}>{r.text}</Body1>
                       </dd>
                     </React.Fragment>
                   ))}
@@ -316,7 +319,7 @@ export const ConfirmStep: React.FC = () => {
                 <li key={n.code} className={styles.row}>
                   <Body1>{n.label}</Body1>
                   {rows.map(r => (
-                    <Caption1 key={r.code} className={styles.meta}>
+                    <Caption1 key={r.code} className={mergeClasses(styles.meta, styles.preWrap)}>
                       {r.label}: {r.text}
                     </Caption1>
                   ))}

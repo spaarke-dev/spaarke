@@ -501,6 +501,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
           id: stepId,
           label: action.label,
           isSkippable: true,
+          // A recorded decision replays with the action the person left out still marked skipped (dashed), not ticked.
+          settledSkipped: replayable && resolution.steps?.find(s => s.code === code)?.taken !== true,
           canAdvance: () => {
             const l = latest.current;
             return l ? (l.resolution ? true : stepValid(action, l.draft, actionScope(code))) : false;
@@ -527,7 +529,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
       }
       return null;
     },
-    [plan, cards, canonicalOrder]
+    [plan, cards, canonicalOrder, replayable, resolution]
   );
 
   syncRef.current = {
