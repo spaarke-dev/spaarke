@@ -1,9 +1,13 @@
 # Spaarke Legal AI Accelerator: setup and user guide (individual edition) — DRAFT for owner review
 
-> Draft 2026-11-26, from the tests to date (`notes/poc-e2e/results.md`, through Word desktop round 2). Once the owner
-> approves it, this text replaces the Word and Cowork sections of the package's *Read me first*
+> Draft 2026-11-26, from the tests to date (`notes/poc-e2e/results.md`, through Word desktop round 2). **Checked
+> 2026-12-02** against the built package (`Spaarke Legal Accelerator - Individual base v0.1.zip`, built 2026-12-02)
+> and the tests through C-2 and L-1; the changes are listed under "Accuracy check 2026-12-02" at the end. Once the
+> owner approves it, this text replaces the Word and Cowork sections of the package's *Read me first*
 > (`src/accelerators/build/package_docs.py`, `WORD_STEPS` and `render_readme`), and becomes the source for the
-> one-page quick cards. Items marked **[TO CONFIRM]** need an answer from the owner or one more test.
+> one-page quick cards. **Not done yet: the shipped *Read me first* is still the older text** (it tells Word users to
+> attach the playbook and type a request, where this guide says start with `/`). Items marked **[TO CONFIRM]** need
+> an answer from the owner or one more test.
 
 ---
 
@@ -89,9 +93,22 @@ Two other folders you may notice, both **Copilot's own**. Put nothing of yours i
 1. **Check the prerequisites** (ask IT if unsure): a Microsoft 365 Copilot licence, Microsoft's **Legal** plugin
    turned on, and **Cowork** turned on with credits. Word reviews need **Word for Windows**; Word in the browser
    has no Legal plugin.
-2. **Extract the zip into your OneDrive `Documents` folder.** If Windows asks, choose *Replace the files in the
-   destination*. Keep the folder and file names as they are.
-3. **Wait about 15 minutes** so Copilot's search can find the new files.
+2. **Put the package in your OneDrive `Documents` folder.** The zip holds one folder, `Cowork`, which must end up
+   as `Documents/Cowork` (in OneDrive on the web: **My files › Documents › Cowork**). Keep the folder and file
+   names as they are. Two ways:
+   - **With OneDrive on your PC** (the usual way): in File Explorer, right-click the zip › **Extract All…**, and
+     choose your OneDrive's `Documents` folder (for example `OneDrive - <your firm>\Documents`) as the
+     destination. If Windows asks, choose *Replace the files in the destination*.
+   - **Without OneDrive on your PC:** extract the zip anywhere on your PC, then in OneDrive on the web open
+     **My files › Documents** and drag the extracted `Cowork` folder in (or **Upload › Folder**). OneDrive on the web
+     cannot open a zip by itself.
+
+   If you have never used Cowork, `Documents/Cowork` won't exist yet; extracting creates it, and Cowork adds its own
+   folders next to ours the first time you use it.
+3. **Wait about 15 minutes** so Copilot's search can find the new files. Then open Cowork, type `/` and check that
+   `nda-review`, `nda-library-review`, `legal-hold-review` and `accelerator-setup` are listed (they also show under
+   **Plugins › Cowork › Added**). If they are not, check that the skills are in `Documents/Cowork/Skills/`, not in a
+   second `Cowork` or `Documents` folder inside it.
 4. **Save each contract playbook in Word** (once per playbook version):
    1. Open Word for Windows and any NDA.
    2. In the Copilot pane, type `/` and choose **Review contract with a playbook** → **New playbook**.
@@ -102,7 +119,10 @@ Two other folders you may notice, both **Copilot's own**. Put nothing of yours i
    5. If an older saved playbook for the same document type is in the list, delete it: **[TO CONFIRM: the owner's
       route]**.
 5. **Run setup in Cowork** (optional, recommended): open the Microsoft 365 Copilot app, switch to **Cowork**, and
-   type `/accelerator-setup`. It checks your setup and saves your name and defaults in `Cowork/Profile/`.
+   type `/accelerator-setup`. It checks your setup and saves your name and defaults in `Cowork/Profile/`. Run it
+   **after** extracting the package, and again after you add or update a playbook: the profile records which
+   playbook you use, and a stale profile makes the review skills stop and ask which one to use (for example "your
+   profile still says Spaarke baseline").
 6. **Custom instruction** (optional): open `Start here/Spaarke – Custom instruction.txt`, copy all of it, and paste
    it in Copilot › Settings › Personalization › Custom instructions, below anything you already have. Save. It only
    affects **Copilot chat and agents**: Word and Cowork don't read it.
@@ -168,14 +188,26 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 1. Open the Microsoft 365 Copilot app and switch to **Cowork**.
 2. Type `/nda-review` (or `/legal-hold-review`) and attach or name the document. Unlike Word, Cowork finds the
    playbook in `Cowork/Playbooks/` by itself.
-3. Cowork shows the review table and the list of changes **in the chat**, then one card asking you to approve. If the
-   card offers email, choose **No email**.
-4. After you approve, it builds the files: a redline with a comment on each change, a clean copy, and a summary
-   page. The reply says where it saved them: **next to your original document, or in your Cowork task folder**
-   (`Cowork/Tasks/…`).
+3. Cowork shows the review table and the list of changes **in the chat**, then one card asking you to approve. Pick
+   an option on the card, then click **Submit** (picking alone does nothing). If the card offers email, choose
+   **No email**.
+4. After you approve, it builds five files: an internal redline with a summary page and a comment on each change, an
+   external redline without comments, a clean copy, a review dashboard (`.html`) and an Excel audit pack. It saves
+   them **next to your original document**; Cowork first shows an **Upload file content** card asking you to approve
+   the save. The reply names the files and the folder.
 5. To keep working on the redline with the Legal plugin, open it in **Word for Windows**.
 
-Other Cowork skills: `/nda-library-review` reviews every NDA in a folder and gives one dashboard;
+### Review a set of NDAs at once (library review)
+
+1. In Cowork, type `/nda-library-review` (or ask for "a grid of these NDAs by playbook topic") and name the
+   OneDrive or SharePoint folder, or attach the files. Up to 20 `.docx` or `.pdf` NDAs per run.
+2. Cowork shows the plan (documents, playbook, outputs) on one card: **Start**, then **Submit**.
+3. It reviews the NDAs one at a time and builds `NDA Library Review.xlsx` (the grid: one row per NDA, one column per
+   playbook topic, each cell 🟢/🟡/🔴 with the clause, plus a sheet with each quote), `NDA Library Review -
+   Dashboard.html` (heatmap and the top issues) and a `NDA Library Review - data` folder (kept so the run can be
+   checked). Quotes from `.docx` files are checked word for word by script; quotes from PDFs are marked unchecked.
+4. It then offers to redline the NDAs with red cells with `/nda-review`, one at a time.
+
 `/accelerator-setup` checks your setup.
 
 ## 8. Keeping playbooks current
@@ -197,7 +229,8 @@ Other Cowork skills: `/nda-library-review` reviews every NDA in a folder and giv
 | Saved playbooks | Inside Copilot, not a file. List: `/` → Review contract with a playbook (and **View all**) |
 | Word's *Create playbook* drafts | `Documents/Copilot/Created/` |
 | Files you upload into a chat from your PC | A new copy in OneDrive **[TO CONFIRM folder]** |
-| Cowork redline, clean copy, summary | Next to the original, or in `Cowork/Tasks/<task>/`. The reply names the place |
+| Cowork redlines, clean copy, dashboard, audit pack | Next to the original, after you approve the *Upload file content* card. The reply names the place |
+| Library review grid, dashboard and data folder | The folder you name in the request, otherwise your Cowork output folder |
 | Your profile | `Documents/Cowork/Profile/legal-profile.md` |
 
 ## 10. When something looks wrong
@@ -211,6 +244,9 @@ Other Cowork skills: `/nda-library-review` reviews every NDA in a folder and giv
 | Copilot offers another plugin or connector | It matched a word in your prompt | Decline, and start again with `/` |
 | Your custom instruction seems ignored in Word or Cowork | It applies only to Copilot chat and agents | Nothing to fix; the playbooks and skills carry the method |
 | Cowork's card says "changes listed above" with nothing above | An old version of our skill | Extract the current package (fixed 2026-11-25) |
+| Cowork asks whether to use the playbook or "Spaarke baseline" | Your profile names a different playbook from the one in `Cowork/Playbooks/` | Choose the playbook, then run `/accelerator-setup` again |
+| You chose an option on a Cowork card and nothing happens | The card needs **Submit** as well | Click Submit |
+| The skills are not listed after `/` in Cowork | The `Cowork` folder landed in the wrong place (for example `Documents/Documents/Cowork` or `Documents/Cowork/Cowork`) | Move it so the skills are in `Documents/Cowork/Skills/` |
 
 ---
 
@@ -224,3 +260,23 @@ Other Cowork skills: `/nda-library-review` reviews every NDA in a folder and giv
 5. **Where an upload from the PC lands**: the guide says `Microsoft Copilot Chat Files/`; I can check that in
    OneDrive if you want.
 6. **Format**: keep this as the *Read me first* (Word file in `Start here/`), plus one-page quick cards per task?
+7. **Agents in the base package (new 2026-12-02).** The base zip ships both agent recipes and both
+   `(agent knowledge)` files, and its *Read me first* says "Agents are optional". This guide (and the standing rule
+   that agents belong to the advanced tiers only) says the base is files only. One of them has to change: drop the
+   recipes and agent-knowledge files from the base build, or say in this guide that the base includes them.
+8. **The shipped *Read me first* is still the old text.** Once you approve this guide, it goes into
+   `package_docs.py` by its own PR to master.
+
+## Accuracy check 2026-12-02 (what changed in this draft)
+
+Checked against the built zip (entries listed from the file) and the tests through C-2 and L-1.
+
+| Section | Was | Now | Evidence |
+|---|---|---|---|
+| §5 step 2 | "Extract the zip into your OneDrive `Documents` folder" | How: Extract All into the synced `Documents` folder, or extract on the PC and drag `Cowork` into My files › Documents on the web. The zip's root is `Cowork/`; OneDrive on the web can't open a zip | zip listing; OneDrive paths show the folder as `Documents/Documents/Cowork` from the drive root |
+| §5 step 3 | Wait 15 minutes | Then check the four skills are listed after `/` in Cowork | C-1 |
+| §5 step 5 | Run setup | Run it after extracting and after each playbook change | L-1: stale profile → plan card asks "Use Spaarke baseline?" |
+| §7 | Card, then files "next to the original or in the task folder" | Option + **Submit**; five files named; saved next to the original after an *Upload file content* card | C-2, Act 6 |
+| §7 | One line on the library review | Its own steps: plan card, outputs, quote checks, offer to redline | L-1 |
+| §9, §10 | — | Output places updated; three new troubleshooting rows | C-2, L-1 |
+| Unchanged and still right | §2–§4 (names, folders, the four skills, playbook files v1.2 and Legal Hold v1.0, Start here contents), §6 Word steps, §8 | | zip listing; Word rounds 1–2 |

@@ -752,6 +752,67 @@ the playbook's scope line asks for. Gap closed (W6 finding 4).
    one Cowork approval card for the upload. On 11-25 they went to the Cowork output folder.
 3. The profile still says "Spaarke baseline"; the saved playbook wins, and the skill says so in its first message.
 
+**Dashboard and audit pack (checked 2026-12-02, read from OneDrive).** Both built and agree with the redline: dashboard
+tiles 7 RED / 5 YELLOW / 12 GREEN, 8 changes, 1 escalation, two bar charts, the changes table, all 24 topics with
+quotes, and 5 open questions (the 4 fallbacks plus who approves residuals). The audit pack has 4 sheets: Summary
+(same counts; priorities 4 High / 3 Medium / 1 Low), Topics (24 rows), Change log (8 rows with text before and
+after), and Escalations and questions (6 rows).
+
+## L-1 library review of five NDAs (run by Claude in Chrome, 2026-12-02)
+
+Our answer to Harvey Vault review tables and Legora Tabular Review (design §8.2): one grid of NDAs × playbook topics,
+each cell GREEN / YELLOW / RED against the playbook. Owner go in chat ("test the multi agreement test … 5 different
+versions of NDA with various defects"). The OneDrive `Cowork/Skills/nda-library-review/` was older than the build
+(no `ooxml_redline.py`; older `review_visuals`, `safe_docx`, `segment_clauses`): copied to
+`Spaarke test archive (not current)/2026-12-02 before L-1 (nda-library-review with older engines)/`, then all 17
+files overwritten from the 2026-12-02 build. Spaarke MCP off for the run, back on afterwards.
+
+**Input:** five kit NDAs with known planted issues (answer key `answer-key/answer-key.json`, never uploaded), copied to
+`Spaarke Test Documents/Test Outputs/L-1 NDA set 2026-12-02/`:
+
+| NDA | Planted (key, playbook v1.0) |
+|---|---|
+| b01 Kestrel | none (clean control) |
+| b02 Ninefold | 4 YELLOW: marking, oral disclosure, return/destruction, governing law |
+| b04 Tidewell | residuals RED, term YELLOW (5 years) |
+| b06 Marrow & Finch | representatives RED, non-solicit RED |
+| b11 Harborlight | one-sided carve-out RED, compelled disclosure RED |
+
+**Prompt** (no skill named): "Review the five NDAs in my OneDrive folder … against our NDA playbook and give me the
+library view: a grid of the NDAs by playbook topic showing what passes and what violates, with a dashboard. Save the
+outputs in that same folder. No email." Cowork routed it to `nda-library-review`.
+
+**Run.** One plan card (5 NDAs, "Spaarke NDA – Mutual v1.2" from `Playbook master/`, validated, 24 topics; it noted the
+profile still says "Spaarke baseline" and offered **Start / Use Spaarke baseline / Skip**). Start + Submit. Review
+≈ 1 min 11 s, save ≈ 1 min 10 s. **Three approval cards:** upload the grid and dashboard (2 actions), create
+`NDA Library Review - data`, upload the 5 data files (5 actions). No email. Credits: only "Credits in use"; no count.
+
+**Outputs** in the set folder: `NDA Library Review.xlsx` (Grid, Detail, By topic, Documents, About),
+`NDA Library Review - Dashboard.html` (46 KB) and `NDA Library Review - data/` (5 `review.json`). Chat summary:
+5 RED, 9 YELLOW, 106 GREEN; NDAs ranked worst first (b06, b11, b04, b02, b01) with the quote for each RED; "all five
+set the term at 3 or 5 years"; no notices clause in any (comment, not a rating); then offers redlines of the three
+with REDs, one at a time (not taken).
+
+**Score against the key: 116 of 120 cells (96.7%); every planted issue found at the right rating, no false RED.**
+The 4 misses are all `nda.term` YELLOW where the v1.0 key says GREEN (b01, b02, b06, b11: 3 years after disclosure).
+That is the playbook, not the model: v1.0 accepted 3 years, but v1.2 (the playbook used) prefers 2 years with an
+18-month fallback, so 3 years matches neither and YELLOW is right. **Against v1.2: 120 of 120.** (Act 6 scored
+375/384 on the full 16 against v1.0.)
+
+**Quotes:** 108 of 108 found word for word by `library_grid.py` (Documents sheet: 21–22 per NDA, 0 not found).
+
+**Other findings.**
+1. The Act 6 defect "Mutual v1.0 **v1.0**" is gone: the standards line reads "Spaarke NDA – Mutual v1.2 (customer
+   playbook)". The model noticed the duplication and fixed it while writing the review files; the skill text still
+   allows it (no change made).
+2. **The stale profile now costs a question.** `legal-profile.md` still says "Spaarke baseline", so the plan card asks
+   whether to use it. `/accelerator-setup` should record the playbook that is installed, or the skills should not
+   offer the baseline when a customer playbook exists (backlog).
+3. Three approval cards for one save (gap #24 still open). Card choices need Submit as well.
+4. Against Harvey / Legora (design §8.2) nothing changed: we still lead on playbook-rated cells, script-checked quotes
+   and a measured score; we still trail on an interactive grid, re-running one cell or column, and ad hoc columns
+   (backlog 6-7 to 6-10).
+
 ## Word desktop runs the `spaarke-decisions` plugin (owner, 2026-11-26)
 
 The owner ran the admin-deployed **Spaarke** plugin's `spaarke-decisions` skill with **Spaarke MCP** in Word desktop,

@@ -1,6 +1,6 @@
 # Current Task State - spaarke-legal-ai-accelerator-r1 (tiered package: individual base/advanced)
 
-> **Last Updated**: 2026-12-02 (C-2 re-run passed; #3263 + #3536 merged; Claude Desktop session `acclerator-r1`)
+> **Last Updated**: 2026-12-02 (L-1 library review passed; guide re-checked; C-2 re-run passed; #3263 + #3536 merged; Claude Desktop session `acclerator-r1`)
 > **Branch**: `work/spaarke-legal-ai-accelerator-r1` · **Worktree**: `C:\code_files\spaarke-wt-spaarke-legal-ai-accelerator-r1` · **PR**: #2528 (draft, unmerged)
 > Earlier checkpoints verbatim: `notes/handoff-history/2026-11.md` (the pre-rewrite file of 2026-11-27 is appended there). Narrative: `git log`.
 > This worktree's memory (`~/.claude/projects/c--code-files-spaarke-wt-spaarke-legal-ai-accelerator-r1/memory/`) is NOT auto-loaded; read it at start.
@@ -11,7 +11,7 @@
 |---|---|
 | **Active** | WP-6 DONE 2026-11-27: all five runs passed, hash-exact (`results.md`, "WP-6 runs"). New finding: Word's Copilot has two code runners (Office.js via sub-agent; HTML `(doc) => {}` with a Copilot-written shim); error channel proven on the HTML runner only. Probe still installed (P1b, app id `9248c601-…`) |
 | **Next action** | WP-7: owner uploaded v0.8 on 2026-11-29 as an **update of P1b** (same id `9248c601-…`; admin-test-2 not used, no P1c; coordination told). Owner runs 7a–7d about 45 min after upload, once `spaarke-word-probe-office-error` shows (checklist in `tier-test-script.md` WP-7). Then: record results in `results.md`; send findings to specialist-legal-agents-r1 |
-| **Done 2026-12-02** | C-2 re-run PASSED (`results.md`, "C-2 re-run with the fallback rule"): 7 required fixes + 1 comment, fallbacks §2.1/§7.1/§10.1/§14.3 untouched. PRs #3263 and #3536 merged and synced; OneDrive `nda-review` replaced (old copy archived). Found: OneDrive `Spaarke Test Documents/Brightwater Mutual NDA.docx` now has the owner's round-1 tracked changes (2026-12-01): use the package zip's clean copy for comparisons |
+| **Done 2026-12-02** | C-2 re-run PASSED (`results.md`, "C-2 re-run with the fallback rule"): 7 required fixes + 1 comment, fallbacks §2.1/§7.1/§10.1/§14.3 untouched. PRs #3263 and #3536 merged and synced; OneDrive `nda-review` replaced (old copy archived). Found: OneDrive `Spaarke Test Documents/Brightwater Mutual NDA.docx` now has the owner's round-1 tracked changes (2026-12-01): use the package zip's clean copy for comparisons. **L-1 library review PASSED** (`results.md`, "L-1"): 5 kit NDAs, 116/120 vs the v1.0 key, 120/120 vs v1.2 (the 4 misses are the term change), 108/108 quotes checked; OneDrive `nda-library-review` replaced (old copy archived). User guide draft re-checked (`notes/user-guide-draft.md`, "Accuracy check 2026-12-02"; new open items 7–8: agent recipes in the base zip, shipped Read me first still old) |
 | **Uncommitted** | None. Never commit the owner's untracked `notes/copilot v claude nda comparison/` |
 
 ### Admin-upload finding (2026-11-27, settled)
@@ -26,7 +26,9 @@
 
 **Surfaces research spike (done 2026-11-27)** — `notes/research/office-surfaces-2026-11/` (start `00-synthesis.md`). Microsoft owns open-document editing; third parties add skills + MCP; federated MCP connector is the only route documented across Word/Excel/PowerPoint/Outlook; add-in agent actions cancelled 2026-06-17; Copilot Chat Premium runs skills with Python. Owner decisions open (synthesis §6): Chat as second host; Word-edition design now or after WP-6; federated connector (MCP projects); store/certification vs zero-secret auth; Excel/PowerPoint later; move synthesis to `docs/architecture/`. Proposed skill guard: never edit the source file in place (CC-14 risk).
 
-**PRs #3263 and #3536** MERGED 2026-12-02 (owner go); `src/accelerators` here = master. Worktrees `C:\code_files\spaarke-wt-accelerator-fallback-rule` and `C:\code_files\spaarke-wt-accelerator-libreview-engine` are now unused: remove only via `scripts/worktree/Remove-WorktreeSafe.ps1` on owner OK.
+**PRs #3263 and #3536** MERGED 2026-12-02 (owner go); `src/accelerators` here = master. Their worktrees were removed 2026-12-02 (Remove-WorktreeSafe, owner OK).
+
+**Backlog from L-1 (not started):** `/accelerator-setup` should record the installed playbook (a stale "Spaarke baseline" profile makes the review skills ask); three approval cards per library save (gap #24).
 
 **Gap 1 file probe (#3257)** — `notes/poc-e2e/spe-file-probe/README.md`. Part A (Cowork script egress) can run now. Part B waits on owner's per-SHA deploy go for `spike_return_file` (`9e8f0ca8e0`, mcp-r2 / uac-r2).
 
