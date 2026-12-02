@@ -188,14 +188,18 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 1. Open the Microsoft 365 Copilot app and switch to **Cowork**.
 2. Type `/nda-review` (or `/legal-hold-review`) and attach or name the document. Unlike Word, Cowork finds the
    playbook in `Cowork/Playbooks/` by itself.
-3. Cowork shows the review table and the list of changes **in the chat**, then one card asking you to approve. Pick
-   an option on the card, then click **Submit** (picking alone does nothing). If the card offers email, choose
-   **No email**.
-4. After you approve, it builds five files: an internal redline with a summary page and a comment on each change, an
-   external redline without comments, a clean copy, a review dashboard (`.html`) and an Excel audit pack. It saves
-   them **next to your original document**; Cowork first shows an **Upload file content** card asking you to approve
-   the save. The reply names the files and the folder.
-5. To keep working on the redline with the Legal plugin, open it in **Word for Windows**.
+3. The first card asks only what your profile doesn't already say, including **Review first, then redline** or
+   **Straight to the redline**. Pick an option, then click **Submit** (picking alone does nothing).
+4. Cowork shows the review in the chat: the topics that need attention (🔴 must change, 🟡 acceptable fallback or
+   small difference) and the list of changes. With *Review first*, one card asks you to approve the changes; with
+   *Straight to the redline*, it builds at once. If a card offers email, choose **No email**.
+5. It builds five files: an internal redline with a summary page and a comment on each change, an external redline
+   without comments, a clean copy, a review dashboard and an Excel audit pack. They're saved in this task's Cowork
+   output folder, and the reply ends with a card for each one; they're also listed under **Output** on the right.
+   - **Click the redline card** to open it in Word on the right, with the tracked changes and comments. **Open in
+     Word** takes it to Word for Windows, where you can keep working with the Legal plugin.
+   - **Click the dashboard card** to see the colored dashboard on the right.
+   - To have the files beside your original as well, say so in the request. Cowork asks you to approve that save.
 
 ### Review a set of NDAs at once (library review)
 
@@ -206,6 +210,8 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
    playbook topic, each cell 🟢/🟡/🔴 with the clause, plus a sheet with each quote), `NDA Library Review -
    Dashboard.html` (heatmap and the top issues) and a `NDA Library Review - data` folder (kept so the run can be
    checked). Quotes from `.docx` files are checked word for word by script; quotes from PDFs are marked unchecked.
+   The chat shows the grid in color (one row per NDA, a column for each topic that isn't green everywhere), and the
+   reply ends with file cards: **click the dashboard card** to see the heatmap on the right.
 4. It then offers to redline the NDAs with red cells with `/nda-review`, one at a time.
 
 `/accelerator-setup` checks your setup.
@@ -229,8 +235,8 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 | Saved playbooks | Inside Copilot, not a file. List: `/` → Review contract with a playbook (and **View all**) |
 | Word's *Create playbook* drafts | `Documents/Copilot/Created/` |
 | Files you upload into a chat from your PC | A new copy in OneDrive **[TO CONFIRM folder]** |
-| Cowork redlines, clean copy, dashboard, audit pack | Next to the original, after you approve the *Upload file content* card. The reply names the place |
-| Library review grid, dashboard and data folder | The folder you name in the request, otherwise your Cowork output folder |
+| Cowork redlines, clean copy, dashboard, audit pack | This task's Cowork output folder (`Documents/Cowork/Tasks/<task>/output`): cards in the reply and **Output** on the right. Also beside the original if you ask |
+| Library review grid, dashboard and data folder | The same: the task's Cowork output folder, plus any folder you name |
 | Your profile | `Documents/Cowork/Profile/legal-profile.md` |
 
 ## 10. When something looks wrong
@@ -245,6 +251,7 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 | Your custom instruction seems ignored in Word or Cowork | It applies only to Copilot chat and agents | Nothing to fix; the playbooks and skills carry the method |
 | Cowork's card says "changes listed above" with nothing above | An old version of our skill | Extract the current package (fixed 2026-11-25) |
 | Cowork asks whether to use the playbook or "Spaarke baseline" | Your profile names a different playbook from the one in `Cowork/Playbooks/` | Choose the playbook, then run `/accelerator-setup` again |
+| The reply lists file names but there are no cards, and nothing under **Output** | The files were saved only to another folder | Ask Cowork to save a copy in its output folder, or open them from that folder in OneDrive |
 | You chose an option on a Cowork card and nothing happens | The card needs **Submit** as well | Click Submit |
 | The skills are not listed after `/` in Cowork | The `Cowork` folder landed in the wrong place (for example `Documents/Documents/Cowork` or `Documents/Cowork/Cowork`) | Move it so the skills are in `Documents/Cowork/Skills/` |
 
@@ -279,4 +286,5 @@ Checked against the built zip (entries listed from the file) and the tests throu
 | §7 | Card, then files "next to the original or in the task folder" | Option + **Submit**; five files named; saved next to the original after an *Upload file content* card | C-2, Act 6 |
 | §7 | One line on the library review | Its own steps: plan card, outputs, quote checks, offer to redline | L-1 |
 | §9, §10 | — | Output places updated; three new troubleshooting rows | C-2, L-1 |
+| §7, §9, §10 (later 2026-12-02) | Saved next to the original | Cowork output folder; file cards; one-click preview on the right; color tables; *Straight to the redline*. **Depends on PR #3547 merging and a fresh re-test** | D-1 |
 | Unchanged and still right | §2–§4 (names, folders, the four skills, playbook files v1.2 and Legal Hold v1.0, Start here contents), §6 Word steps, §8 | | zip listing; Word rounds 1–2 |
