@@ -80,11 +80,14 @@ For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-f
 - **Try to set the thumb length** — it is native/proportional; not a CSS knob.
 - **Hand-write a hover reveal** — the canonical style already is one. Removing a scrollbar entirely (`scrollbar-width: none`) needs a stated reason in a comment (e.g. a horizontal tab strip that scrolls by its own controls).
 
+**Enforced by:** the `thin-scrollbar` rule in `src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts`. In `@spaarke/ui-components`, a `makeStyles` slot with `overflow*: auto|scroll` must spread `thinScrollbarStyle` / `thinScrollbarDescendantStyle` or set `scrollbarWidth: 'none'`. The baseline is empty and capped at 0 (#3455), so a new slot cannot be listed instead of being fixed.
+
 ## Live examples
 
 - Canonical: `src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts`
 - Code Page root (descendant variant): `src/solutions/SmartTodo/src/SmartTodoApp.tsx` (`page` slot)
-- Single-scroller consumers: `DataGrid.tsx` `gridScroll` (canonical, converged 2026-08-31), `WorkspaceShell.styles.ts`, `SprkModal`/`ModalScrollArea.tsx`, `ConversationWorkspace` ThreadList
+- Single-scroller consumers: `DataGrid.tsx` `gridScroll` (canonical, converged 2026-08-31), `SprkModal.tsx`, `ConversationWorkspace` ThreadList, `KanbanBoard.tsx`, `CommunicationTimeline.tsx`
+- Hidden on purpose (`scrollbarWidth: 'none'`, reason in a comment): `ModalScrollArea.tsx` (scrolls by its chevrons), the `WorkspaceShell.styles.ts` outer shell (sections carry their own scrollbars), `QuickActionChips.tsx` chip row, the `RichFilePreview.tsx` thumbnail cell (the iframe draws its own)
 
 ## Related
 

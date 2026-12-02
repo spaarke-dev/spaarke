@@ -114,11 +114,11 @@ const OFFICE_ADDINS = /^src\/client\/office-addins\//;
 
 /**
  * Escalation threshold of task 050: more than 25 baseline entries for one rule means the owning fix task likely missed scope.
- * `thin-scrollbar` holds 33 (task 012 limited FR-07 to ten files and left the rest for this baseline); the override below is
- * recorded in projects/spaarke-mda-darkmode-theme-r3/notes/task-050-notes.md for the owner to confirm or lower.
+ * `thin-scrollbar` is capped at 0: its baseline was worked down to empty (#3455), so a scroll slot without the shared style
+ * fails the build and cannot be listed instead.
  */
 const BASELINE_CAP_DEFAULT = 25;
-const BASELINE_CAP: Readonly<Partial<Record<ThemeGuardRule, number>>> = { 'thin-scrollbar': 33 };
+const BASELINE_CAP: Readonly<Partial<Record<ThemeGuardRule, number>>> = { 'thin-scrollbar': 0 };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Comment- and string-aware walk (copied from wizardLookupPatternGuard.test.ts, with a view switch).
@@ -358,8 +358,16 @@ const SCROLLING_OVERFLOW = new RegExp(
 const THIN_SCROLLBAR_SPREAD = new RegExp(
   String.raw`\.\.\.\s*(?:[A-Za-z0-9_$]+\s*\.\s*)*thinScrollbar(?:Descendant)?Style${NOT_IDENT_AFTER}`
 );
+/**
+ * A slot that hides its scrollbar on purpose (`scrollbarWidth: 'none'`: a chip row, a scroller with its own arrows, an outer
+ * scroller whose sections carry their own scrollbars) shows no native scrollbar, so it passes. `scrollbarWidth` set to any
+ * other value does not.
+ */
+const HIDDEN_SCROLLBAR = new RegExp(
+  String.raw`${NOT_IDENT_BEFORE}['"]?(?:scrollbarWidth|scrollbar-width)['"]?\s*:\s*['"\`]none['"\`]`
+);
 
-/** Number of `makeStyles` slots with a scrolling overflow and no thin-scrollbar spread. */
+/** Number of `makeStyles` slots with a scrolling overflow, no thin-scrollbar spread and no hidden scrollbar. */
 function slotsWithoutThinScrollbar(source: string): number {
   const code = codeOnly(source);
   const text = stripComments(source);
@@ -380,7 +388,8 @@ function slotsWithoutThinScrollbar(source: string): number {
         depth--;
         if (depth === 0 && slotStart !== -1) {
           const slot = text.slice(slotStart, i + 1);
-          if (SCROLLING_OVERFLOW.test(slot) && !THIN_SCROLLBAR_SPREAD.test(slot)) count++;
+          if (SCROLLING_OVERFLOW.test(slot) && !THIN_SCROLLBAR_SPREAD.test(slot) && !HIDDEN_SCROLLBAR.test(slot))
+            count++;
           slotStart = -1;
         }
       }
@@ -762,6 +771,16 @@ const MUST_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       "const s = makeStyles({ pane: { ':hover': { overflowY: 'auto' } } });"
     ),
     fx('a mixed value', UIC_STYLE, "const s = makeStyles({ pane: { overflow: 'hidden auto' } });"),
+    fx(
+      'a scrollbar set thin by hand, not hidden',
+      UIC_STYLE,
+      "const s = makeStyles({ pane: { overflowY: 'auto', scrollbarWidth: 'thin' } });"
+    ),
+    fx(
+      'a hidden scrollbar in a different slot does not help',
+      UIC_STYLE,
+      "const s = makeStyles({\n  a: { overflowY: 'auto' },\n  b: { overflowX: 'auto', scrollbarWidth: 'none' },\n});"
+    ),
   ],
   'step-subtitle-style': [
     fx(
@@ -962,6 +981,16 @@ const MUST_NOT_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       UIC_STYLE,
       "const s = makeStyles({ a: { ...thinScrollbarStyle, height: '100%', overflowY: 'auto' } });"
     ),
+    fx(
+      'a scrollbar hidden on purpose',
+      UIC_STYLE,
+      "const s = makeStyles({ a: { overflowX: 'auto', scrollbarWidth: 'none', '::-webkit-scrollbar': { display: 'none' } } });"
+    ),
+    fx(
+      'a hidden scrollbar under a quoted kebab key',
+      UIC_STYLE,
+      "const s = makeStyles({ a: { overflowY: 'scroll', 'scrollbar-width': 'none' } });"
+    ),
     fx('overflow hidden', UIC_STYLE, "const s = makeStyles({ a: { overflow: 'hidden' } });"),
     fx(
       'overflow visible and clip',
@@ -1055,7 +1084,7 @@ const MIN_MUST_FIRE: Readonly<Record<ThemeGuardRule, number>> = {
   'spaarke_theme-key': 6,
   'local-theme-detector': 7,
   'wizard-hide-title': 6,
-  'thin-scrollbar': 7,
+  'thin-scrollbar': 9,
   'step-subtitle-style': 4,
   'hex-colour': 7,
   'auto-theme-value': 10,
@@ -1065,7 +1094,7 @@ const MIN_MUST_NOT_FIRE: Readonly<Record<ThemeGuardRule, number>> = {
   'spaarke_theme-key': 6,
   'local-theme-detector': 10,
   'wizard-hide-title': 14,
-  'thin-scrollbar': 12,
+  'thin-scrollbar': 14,
   'step-subtitle-style': 8,
   'hex-colour': 12,
   'auto-theme-value': 14,

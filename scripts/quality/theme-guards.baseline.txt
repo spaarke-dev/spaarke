@@ -35,28 +35,3 @@ step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/AssociateT
 step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/NextStepsStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
 step-subtitle-style|src/solutions/DocumentUploadWizard/src/components/SummaryStep.tsx|Pre-existing hand-copied step header in a code page, outside task 010's UIC list; not changed by this project.
 #
-# thin-scrollbar: UIC slots with overflow auto|scroll that FR-07 / task 012 did not cover (task 012 notes: "task 050's baseline lists them").
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AccessGrantModal/AccessNotesBell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AiSummaryPopover/AiSummaryPopover.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/AppErrorBoundary/AppErrorBoundary.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/CommunicationTimeline.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/subcomponents/MessageRow.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/ConversationView/subcomponents/MessageBubble.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/DiffCompareView/DiffCompareView.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/FilePreview/RichFilePreview.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/GetStartedCards/GetStartedCardsWidget.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/Kanban/KanbanBoard.tsx|Pre-existing scroll slots outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/LinearRunProgress/LinearRunProgressList.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/OntologyAdmin/RuleWizard/steps/TestStep.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/Playbook/ScopeConfigurator.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/PlaybookLibraryShell/PlaybookLibraryShell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RecordFamilyModal/RecordFamilyModal.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/fields/TextareaField.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/RichTextEditor.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SidePane/SidePaneShell.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SlashCommandMenu/SlashCommandMenu.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkChat/QuickActionChips.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatActionMenu.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkModal/ModalScrollArea.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/TodoDetail/TodoDetail.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/WorkspaceShell.styles.ts|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.

@@ -24,6 +24,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { Alert20Regular } from '@fluentui/react-icons';
 
 /** One informational note shown behind the bell. */
@@ -57,6 +58,7 @@ const useStyles = makeStyles({
     maxWidth: 'min(420px, 80vw)',
     maxHeight: 'min(480px, 70vh)',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
   },
   heading: {
     fontWeight: tokens.fontWeightSemibold,

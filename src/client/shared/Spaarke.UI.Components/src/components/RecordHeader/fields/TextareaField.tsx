@@ -47,6 +47,7 @@ import {
   Textarea,
   Spinner,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 
 const { useCallback, useEffect, useRef, useState } = React;
 
@@ -209,6 +210,7 @@ const useStyles = makeStyles({
     maxWidth: '480px',
     maxHeight: '480px',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     padding: tokens.spacingVerticalM,
   },
   popoverLabel: {

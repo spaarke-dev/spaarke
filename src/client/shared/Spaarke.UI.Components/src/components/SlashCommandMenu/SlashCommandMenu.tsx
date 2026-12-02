@@ -40,6 +40,7 @@
 
 import * as React from 'react';
 import { makeStyles, mergeClasses, tokens, Text } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { SettingsRegular, BookTemplateRegular, GlobeRegular } from '@fluentui/react-icons';
 import { type SlashCommandMenuProps, type SlashCommand, type SlashCommandSource } from './slashCommandMenu.types';
 
@@ -99,6 +100,7 @@ const useStyles = makeStyles({
     boxShadow: tokens.shadow16,
     maxHeight: '280px',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     zIndex: 1200,
     outline: 'none',
   },
