@@ -62,8 +62,8 @@ describe('Quick Save dialog opener: compact size and the host theme (task 148)',
 
   it('openQuickSaveDialog_AnyHost_OpensAtTheCompactSize', async () => {
     await open();
-    expect(DIALOG_SIZE).toEqual({ height: 25, width: 25 });
-    expect(displayDialogAsync.mock.calls[0]![1]).toMatchObject({ height: 25, width: 25, promptBeforeOpen: false });
+    expect(DIALOG_SIZE).toEqual({ height: 25, width: 30 });
+    expect(displayDialogAsync.mock.calls[0]![1]).toMatchObject({ height: 25, width: 30, promptBeforeOpen: false });
   });
 
   it('openQuickSaveDialog_DarkHost_PassesThemeDark', async () => {

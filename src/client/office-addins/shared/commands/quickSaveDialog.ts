@@ -40,8 +40,9 @@ export const READY_WAIT_MS = 3000;
  * One size for every state, so an update in place never clips an error. Percentages of the display (Office floors them
  * at 250 px high / 150 px wide). Task 148 (owner 2026-12-02: "a very large outlook window opens; instead it should be a
  * more compact dialog"): was 30 × 35; the page also keeps its content a compact centred block if a host opens it larger.
+ * Width stays at 30 so a 400-character error still fits above the Close button on a scaled 1280-wide display.
  */
-export const DIALOG_SIZE = { height: 25, width: 25 } as const;
+export const DIALOG_SIZE = { height: 25, width: 30 } as const;
 
 const MESSAGE_RECEIVED = 'dialogMessageReceived';
 const EVENT_RECEIVED = 'dialogEventReceived';
