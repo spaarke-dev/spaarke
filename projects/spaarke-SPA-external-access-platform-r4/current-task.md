@@ -1,59 +1,40 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-02 (labelled record command bar merged and live on dev)
+> **Last Updated**: 2026-12-02 ~23:10Z (task 090 in progress, checkpoint)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Active** | R4 closing fixes DONE (owner chose "Recommended set", 2026-11-30): #3437 (D-15, D-24, D-28, D-32, guide §7.8) merged `9340a84008`; #3438 (D-27) merged `c21023c9f7`. All live on dev; #2810 #2939 #2962 #2963 #3009 closed. D-53 done and live on dev (see below). |
-| **Housekeeping (done 2026-11-30)** | Closed delivered #2508 #2490 #2489 #2466 #2453 #2452 #2446 #2447 #2192 #1828; D-21 #2892 closed; D-10 #2717 closed (superseded by #2800); R4 label added to #2800 #2810 #2823; D-43/D-44/D-47 handed off to uac-r2 (accepted, labels swapped). Filed D-51 #3426 (provisioning seed, proposed owner provisioning project) and D-52 #3433 (per-row Delete). #2445 waits for the 016 retest. |
-| **Task 080** | Done 2026-11-30 (#3411 merged). |
-| **D-53** | Owner chose the product fix (2026-12-01): `/project/{id}` → record view, ProjectPage retired, Contacts section + Invite user in the project record. Branch `work/spaarke-SPA-external-access-platform-r4-d53` (`4641111d80` + review fixes `beda207545`); one adversarial review done, all F findings fixed; full SPA suite 2235/2235. Merged #3484 (`690006cb04`), live on dev, #3469 closed. |
-| **Task 016** | Done 2026-12-02: owner retest items 3–7 pass on dev SPA `690006cb04` / BFF `2fe93e583f`; #2445 closed. |
-| **Command bar (owner 2026-12-02)** | "Make the command bar look the same [as the model-driven form]: icon with words, left aligned … all entities." `RecordTemplateModal` now uses the shared `RecordCommandBar` `variant="labelled"` (no shared-lib change); inline buttons carry `record-action-{id}`; order unchanged; section-header actions stay icons. Tests: new `tests/RecordTemplateCommandBar.test.tsx` (16 must-fire fail without the variant) + 7 files moved from aria-label names to visible text (longer wording asserted as the description). Merged #3565 (`b3968a45eb`), live on dev (see below). |
-| **Next action** | Task 090 (wrap-up, /test-diet) on the owner's go. |
+| **Task** | 090 — project wrap-up (`tasks/090-wrapup-project.poml`), FULL rigor, owner go "Start 090" 2026-12-02 |
+| **Branch** | `work/spaarke-SPA-external-access-platform-r4-wrapup`, cut from `origin/master` `1f8d474460`. The old `work/spaarke-SPA-external-access-platform-r4` branch is 1410 commits behind and not used. All R4 code is already on master through 27 code PRs. |
+| **Status** | in-progress: POML step 1 (reviews running), step 2 done, step 3 (test-diet) running, step 4 done, step 5 mostly done |
+| **Next action** | Wait for the 4 background agents (below). Triage their findings F1–F4 / K1–K4 and fix every F with the implementer. Act on `notes/test-diet-report.md`. Then: repo-cleanup removals, README/plan Complete, lessons-learned, drift check, TASK-INDEX 016 token + 090 ✅, `/devops-project-archive`, final suites, wrap-up PR. |
 
-## Task 058 result
-- Pass on dev: FR-24 partner and ungranted workforce; FR-30 (D-47 #3315 confirmed live, owner uac-r2); FR-31 (0 acme faults in 13+ h); FR-32 layout and real record sections at 375px.
-- Covered by tests (owner choice "Record rest as tests"; dev has no such accounts): FR-24 granted (no workforce grants exist on dev), FR-25, FR-26, FR-27, FR-28 (503 and not-invited).
-- Deferred to the owner: Teams dark theme, high contrast and the Teams mobile client.
-- D-49 and D-50, found in the E2E, are now done (see `notes/defer-issues.md`).
+## Review scope
+- R4 code PRs: 2681 2818 2837 2840 2886 2894 2900 2929 2941 2971 2976 3000 3033 3048 3055 3113 3160 3180 3203 3267 3311 3322 3333 3397 3437 3484 3565 (docs PRs 3395 3407 3411 3470 3485 3567 are out of scope).
+- File list (271 existing product files, via `gh api --paginate`): scratchpad `r4-files.txt`; .NET tests (41): `r4-dotnet-tests.txt`. NOTE: `gh pr view --json files` caps at 100 files per PR. Use the paginated API.
 
-## D-49/D-50 fix (done 2026-11-30)
-- D-49: `phoneLayout.ts` `CUSTOM_BUTTON_SELECTOR`, which gives every native button without a `fui-` class 44 × 44px at phone width. At phone width, `RecordDetailFields.tsx` rows align on the first baseline and `InvoicesSection.tsx` rows centre their content.
-- D-50: `createAction.tsx` `currentFocusTarget`, where an item of a portalled menu resolves to its open menu button (never a submenu item), else to the topmost dialog.
-- Tests in `MobileLayout.test.tsx` and `RecordTemplateChildDialogs.test.tsx`; the must-fire tests fail on the old code. One adversarial review: findings 1, 3 and 5 fixed; finding 2 (an invoice row centres instead of baseline-aligning) accepted as cosmetic.
-- Full suite on `8f73e70678`: the run under load had 13 timeouts (~136 s each). All 10 affected files pass when rerun on their own, so these were load, not defects.
-- Dev check at 375px (partner test session, built-in browser):
-  - invoice row 44px; event titles 44–60px;
-  - event record → More actions → Change status → Cancel leaves focus on More actions inside the event record;
-  - Esc closes only the event record;
-  - no console errors.
+## Background agents (launched 2026-12-02 ~22:40Z; all read-only except the test-diet report)
+- Adversarial pass A (opus): auth/access files + DocumentOperationsEndpoints delete-409 (FR-06/07/08/09/18/24–28/30).
+- Adversarial pass B (opus): the full change set + FR requirements trace.
+- Code-review + adr-check (sonnet): over the 271 files.
+- Test-diet (sonnet): writes `notes/test-diet-report.md` for the 41 .NET test files + a sweep of the client tests.
+
+## Done in 090 so far
+- **Step 2 (SC-7):** `notes/sc7-issue-checklist.md` written (uncommitted). Closed with evidence today: #2271 (PR #2681), #2275 (PR #3311), #2499 (PR #3322, R4 label added). Every other SC-7 issue was already closed; #2163 is closed as a duplicate of #2578. Hand-off table lists #2270/#2278 (uac-r2), #1840/#1737 (deferred), #2534 (auth-sor-r1), plus 28 open R4-labelled defer issues.
+- **Step 4 (BFF hygiene):** master `1f8d474460` publish (Release, `Compress-Archive` Optimal): 186 files, **43,872,857 B (43.9 MB)**, ≤ 55 MB; `dotnet list package --vulnerable --include-transitive`: none. Per-task deltas are recorded in each task's notes (e.g. 002 +2.5 KB, 008 +4.9 KB, 014 +10.7 KB).
+- **Step 5 (repo-cleanup):** `notes/debug|drafts|handoffs|spikes` hold only `.gitkeep`, so remove them. Keep `notes/task-030-raw/` (FR-18a evidence). No untracked source files, no conflict markers, no large files, no spaces in names.
+- **TASK-INDEX:** row 016 shows "✅" without `[done]`; fix it to `✅ [done]`.
+
+## Owner questions to batch at the end
+- Homes for the 28 open R4-labelled defer issues after the archive (proposal goes in `notes/task-090-notes.md`). Likely groups: shared DataGrid items (#2823 #2961 #3008 #3046 #3050 #3129 #2960) → the dataset-grid framework owners; SprkModal (#2704 #2707) → the modal-system project; external SPA/BFF items → an External Access follow-up (R5) or uac-r2; #3159 → ebilling-r1; #3426 → customer-provisioning-orchestration-r1.
+- Older open questions: filing-reference footer; export-hardening gaps (private); docx preview as an Idea; "client is reviewing" text; `useHostRowSource` CAPABILITY-INDEX row (`.claude` edit).
 
 ## Live on dev
-- SPA `b3968a45eb` (2026-12-02, owner "Yes deploy"; run 46966044814, tag `external-spa-dev-b3968a45eb`, headSha checked). Carries the labelled record command bar (#3565). It also carries other projects' shared-UI changes already on master: thin scrollbars and wizard tweaks (#3562, #3530, #3544, #3545). The theme rework (#3516) was already on dev, from `e767345bdc`, which another session deployed at 06:16Z. Dev check (partner session, 20:46–20:51Z, built-in browser): the project PRJ-000044 and document records show icon + text, left-aligned (Refresh, Download, Copy link). The dark theme renders the bar readably; switched back to light afterwards. No console errors. Rollback: SPA `e767345bdc` (tag `external-spa-dev-e767345bdc`).
-- BFF on dev is `e0d810b019` (uac-r2, live ~20:41Z 2026-12-02; gate result pending from uac-r2).
-- Earlier: SPA `690006cb04` (2026-12-01, owner "Yes deploy"; run 46625887389, tag `external-spa-dev-690006cb04`, headSha checked). Carries D-53 plus other projects' shared-UI changes (#3461 auto-hide scrollbar; #3466/#3467 upload file types). Dev check passed (partner session): `/project/{id}` opens the record view, Contacts + Invite user (Cancel only, no grant), non-GUID → 404, no console errors. Rollback: SPA `9340a84008` (tag `external-spa-dev-9340a84008`).
-- Earlier BFF: `2fe93e583f`; before that `95a90cd362` (GATE PASS 2026-12-01, paired with SPA `690006cb04`).
-- BFF: uac-r2 owns dev BFF deploys. `78c2de884c` (with #3438 canDelete) GATE PASS; later SHAs (`39f197151f`, then `a2ae130777` from master `66ffa8f3ef`) deployed by uac-r2 on the owner's go.
-- Teams package 1.2.0 (unchanged since R3).
-- Deploy rule: dispatch from tag `external-spa-dev-<sha>` and check the run's headSha. Tell the owner first when the build carries more than the approved change.
-
-## Next tasks
-- 090 (wrap-up), on the owner's go.
-- Board: Tasks Completed is 42/46 (item `PVTI_lAHODW0Pv84BEgWuzhHt-CE`, field `PVTF_lAHODW0Pv84BEgWuzhWPlLY`, project `PVT_kwHODW0Pv84BEgWu`).
-
-## Owner questions open
-- Track the raw filing-reference footer seen in an older PRJ-000046 system email?
-- Track the residual export-hardening gaps privately?
-- Docx preview as an Idea?
-- "The client is reviewing this invoice." beyond the Information field?
-- `useHostRowSource` row in `.claude/patterns/CAPABILITY-INDEX.md` row 31 (`.claude` edit, owner approval)?
-
-## Filed
-- D-24 #2939 … D-42 #3201; D-43 #3264; D-44 #3265; D-47 #3315; D-48 #3331; D-49 #3370 (done); D-50 #3371 (done); D-51 #3426; D-52 #3433; D-53 #3469.
+- SPA `b3968a45eb` (2026-12-02, run 46966044814). Rollback `e767345bdc`. Dev check passed (partner, 20:46–20:51Z).
+- BFF `37c0881fae` (uac-r2, live ~22:16Z; gate result was due ~22:48Z). uac-r2 owns dev BFF deploys.
 
 ## Merge trap
-Master holds older squashes of this project's notes. On a master merge, keep the branch's `projects/spaarke-SPA-external-access-platform-r4/**` (`git checkout --ours`), after checking that the squash is master's only commit to those files.
+Master holds older squashes of this project's notes. This wrap-up branch is cut from master, so no conflict is expected. On any later master merge, keep this branch's `projects/spaarke-SPA-external-access-platform-r4/**` after checking.
