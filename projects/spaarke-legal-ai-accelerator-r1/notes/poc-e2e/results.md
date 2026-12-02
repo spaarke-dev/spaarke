@@ -727,6 +727,31 @@ The playbook's scope line says "acceptable end state; fallbacks in order", so a 
 5. **W5's clause audit is the strongest report format of the three** (risk column, clauses that pass, housekeeping,
    judgment items). Worth comparing with our summary page and audit pack before changing either.
 
+## C-2 re-run with the fallback rule (run by Claude in Chrome, 2026-12-02)
+
+Owner go in chat: merge #3263 and #3536, replace the OneDrive skill folder, and test. Skill rebuilt from master
+`d944ac83df` (#3263 fallback rule) + #3536. The old `Documents/Cowork/Skills/nda-review/` was copied to
+`Spaarke test archive (not current)/2026-12-02 before C-2 (nda-review without fallback rule)/`; then all 21 files
+were overwritten in place (OneDrive keeps the earlier versions). Cowork in Chrome (copilot.cloud.microsoft), Spaarke
+MCP switched off for the run and back on afterwards, `/` listed one `nda-review`. Medium effort, "Auto" model.
+
+| Run | Input | Result |
+|---|---|---|
+| C-2a | Copy of the current OneDrive `Spaarke Test Documents/Brightwater Mutual NDA.docx` (39,011 bytes) | **Not a W6 comparison: that file is no longer the clean original.** It holds pending "round-1" tracked changes dated 1 December (the owner's, last modified 2026-12-01), which delete §3.2, §4.4, §8 and §10 and add several fixes. The skill noticed them, said it would not touch them, and planned 3 items (add §4.1 reverse engineering; comment on the effective date; comment on the §§8/10 numbering gaps). Plan not approved; no files built. Behaviour on a document with pending revisions looks right |
+| C-2b | `Brightwater Mutual NDA - C2 clean 2026-12-02.docx`, extracted from the package's `Spaarke test documents v0.1.zip` (39,781 bytes, 0 tracked changes), in `Spaarke Test Documents/Test Outputs/` | **Pass.** No question card (profile defaults: Mutual, Balanced). Provenance `Standards: Spaarke NDA – Mutual v1.2 (customer playbook) · Skill: nda-review v0.1.2-poc`, from `Playbook master/` (beats the profile's "Spaarke baseline", by design). 24 topics: 12 Meets, 5 acceptable fallback, 7 Does not meet. **8 planned items = the 7 required fixes + 1 comment-only** (blank effective date). **§2.1, §7.1, §10.1, §14.3 listed as "Fallbacks I'm accepting without changes (questions for you)"** and their text in the Clean Revised copy is identical to the original (checked word for word). §3.2, §4.4, §8.1 read "Intentionally Omitted", numbering kept. Internal redline: page-1 summary with all 24 topics and their IDs, proposed-revisions table, "Reviewed with no change" list. Skill's own checks passed. 5 files saved **next to the original** after a Cowork "Upload file content" approval (5 actions). "No email". Source copy unchanged (still 39,781 bytes). Credits: the panel shows only "Unlimited credits", no count per task. Wall time ≈ 1 min 32 s review + ≈ 50 s build |
+
+**Against W6.** W6 made 9 changes, 2 of them not called for (§2.1, §7 upgraded to preferred). C-2b makes the 7
+required changes plus one comment and leaves every fallback alone, which is what W5 (Claude for Legal) did and what
+the playbook's scope line asks for. Gap closed (W6 finding 4).
+
+**Other findings.**
+1. **The OneDrive "clean" test original was edited by hand on 2026-12-01** (round-1 tracked changes and a comment).
+   Any re-run that copies `Spaarke Test Documents/Brightwater Mutual NDA.docx` is no longer comparable with W4–W6.
+   The package zip still has the clean original.
+2. **Output location changed since 2026-11-25:** the files now land next to the original (as our notes said), after
+   one Cowork approval card for the upload. On 11-25 they went to the Cowork output folder.
+3. The profile still says "Spaarke baseline"; the saved playbook wins, and the skill says so in its first message.
+
 ## Word desktop runs the `spaarke-decisions` plugin (owner, 2026-11-26)
 
 The owner ran the admin-deployed **Spaarke** plugin's `spaarke-decisions` skill with **Spaarke MCP** in Word desktop,
