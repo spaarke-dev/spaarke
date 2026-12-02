@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>One theme rule statement; align patterns, ADR-021 table and docs</title>
+    <phase>5 Guards, rules and records</phase>
+    <gate>blocked: needs 020, 022, 040</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation in .claude/ constraints, patterns and a concise ADR (explicit constraints and ADRs); no code files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation alignment against a written spec (FR-23) and the code merged by 020, 022 and 040</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>020, 022, 040</deps>
+    <tags>documentation, config</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make `.claude/constraints/theme-consistency.md` the single theme rule statement (Light/Dark only, the FR-10 resolution rule, the D3 placement rule), with an "Enforced by:" line per rule; point the two pattern files at it with their contradictions removed; set ADR-021's theme table to stock Fluent; and update `docs/architecture/ui-dialog-shell-architecture.md` and `docs/standards/MODAL-DESIGN-SYSTEM.md`. The ADR-006 amendment is task 062, not this task.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced in maintaining Spaarke's AI-facing constraints, patterns and concise ADRs.</role>
+  <goal>The six named documents state one consistent set of theme rules that match the code; each rule in theme-consistency.md carries "Enforced by:"; no document says "Auto", treats the URL flag or navbar colour as a resolution input, or tells authors to hand-add the Theme menu ribbon per entity.</goal>
+
+  <context>
+    <background>FR-23 (F15, D1-D4): the rule documents contradict each other and the code (finding 15). After 020 (Light/Dark only, stored choice, default light), 022 (applyMdaTheme as the one MDA-only URL-flag routine with a parity-tested copy in sprk_ThemeMenu.js) and 040 (one ribbon definition and script), the docs must describe what the code now does. Code wins (root CLAUDE.md §2). Enforcement ladder: root CLAUDE.md §16.</background>
+    <relevant-files>
+      <file role="modify">.claude/constraints/theme-consistency.md (the single rule statement)</file>
+      <file role="modify">.claude/patterns/pcf/theme-management.md (point to the constraint; remove contradictions)</file>
+      <file role="modify">.claude/patterns/ui/fluent-v9-theming.md (point to the constraint; remove contradictions)</file>
+      <file role="modify">.claude/adr/ADR-021-fluent-design-system.md ("Dark Mode Support" table: stock Fluent)</file>
+      <file role="modify">docs/adr/ADR-021-fluent-ui-design-system.md (the same theme table, lines near 159-161, only)</file>
+      <file role="modify">docs/architecture/ui-dialog-shell-architecture.md (URL flag section near line 132; replace the "Every main entity needs the Theme menu ribbon" prose near line 148)</file>
+      <file role="modify">docs/standards/MODAL-DESIGN-SYSTEM.md (theme section; record-launch frame statement near line 135)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (the code the rules describe)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/ThemeSwitch/README.md (task 040 procedure)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts (task 050 rule ids, if merged)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Light/Dark only; one resolution rule</dependency>
+      <dependency task="022" status="pending">applyMdaTheme single MDA-only routine + parity test</dependency>
+      <dependency task="040" status="pending">ThemeSwitch definition and Set-ThemeSwitchRibbon.ps1 procedure</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-23">Applies to theme-consistency.md: it states, as the one source: Light/Dark only (a stored `auto`, missing or unknown value reads light); resolution only from the stored choice in `spaarke-theme` via `themeStorage` (never the OS, navbar colour or URL flag); Dataverse sync via `useTheme({ webApi, userId })`, newer wins by `modifiedon`; the URL flag is only the MDA shell switch, applied only in a model-driven top window; the D3 placement rule (HomepageGrid and main Form command bars plus full-page code pages; never subgrids, wizards, modals, side panes or embedded parts).</constraint>
+    <constraint source="project">Applies to every rule in theme-consistency.md: one "Enforced by:" line naming the strongest mechanism (type, lint, guard test with rule id, script -Verify, hook) or "prose only" with a one-line reason it cannot be mechanised (root CLAUDE.md §16).</constraint>
+    <constraint source="FR-23">Applies to the two pattern files: they link to theme-consistency.md for the rules and keep only how-to code; any sentence that contradicts the constraint is removed, not reworded into a second rule.</constraint>
+    <constraint source="ADR-021">Applies to both ADR-021 copies: only the theme table changes (D4 stock Fluent: Light `webLightTheme`, Dark `webDarkTheme`); no other ADR text is changed in this task.</constraint>
+    <constraint source="FR-23">Applies to ui-dialog-shell-architecture.md: it marks `flags=themeOption%3Ddarkmode` as undocumented and unsupported (best effort, MDA dark mode unsupported) and replaces the per-entity ribbon prose with the FR-18 procedure (ThemeSwitch/ and its dry run, -Apply, -Verify).</constraint>
+    <constraint source="project">Applies to scope: ADR-006 files are tasks 024's and 062's, and `.claude/patterns/ui/record-modal-selection.md` is task 062's; do not edit them here.</constraint>
+    <constraint source="project">Applies to all text: no person names; state rules, not weaknesses (public repo).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md (Checklist G, enforcement ladder)</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/docs-standards/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-23, D1-D4, Success Criterion 9)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/CLAUDE.md (§2 binding rules, §6 gotchas)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/theme-review-findings-2026-11-29.md (finding 15)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Rule with Enforced by" location="src/client/shared/Spaarke.UI.Components/src/__tests__/wizardLookupPatternGuard.test.ts (header)">State the rule, then "Enforced by: ..." naming the guard and the CI job that runs it.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the six documents and the code they describe (themeStorage.ts, useTheme.ts, sprk_ThemeMenu.js, ThemeSwitch/README.md). List every theme statement that conflicts, in task notes.</step>
+    <step order="2">Rewrite theme-consistency.md as the single rule statement (FR-23 constraint), each rule with "Enforced by:" (themeGuards rule ids from task 050, the applyMdaTheme parity test from 022, the useTheme sync tests from 021, Set-ThemeSwitchRibbon.ps1 -Verify from 040, the DataGridPageShell render test from 042; "prose only: reason" where none exists). Keep the Office add-in exception.</step>
+    <step order="3">Edit theme-management.md and fluent-v9-theming.md: add a pointer to the constraint at the top; remove contradicting text (Auto, OS listeners, navbar/URL resolution, priority chains that differ).</step>
+    <step order="4">Update the theme table in both ADR-021 copies to stock Fluent (Light `webLightTheme`, Dark `webDarkTheme`); leave the high-contrast row stating existing use only, not offered by the switch.</step>
+    <step order="5">Update ui-dialog-shell-architecture.md (URL flag unsupported; FR-18 procedure) and MODAL-DESIGN-SYSTEM.md (Light/Dark only; the navigateTo frame stays light as a platform limit, with record launches moving to SprkModal only if phase 6 lands, linking FR-20).</step>
+    <step order="6">Grep the six files for `Auto`, `auto`, `prefers-color-scheme`, `spaarke_theme`, `ThemeMenuRibbons` and `navbar`; each remaining hit is either correct (an explicit prohibition) or fixed.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="8">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the code merged by 020/022/040 differs from FR-10, FR-12 or FR-18 as the spec states them, STOP and escalate (root CLAUDE.md §2, §6) rather than documenting either version.</trigger>
+    <trigger>If reconciling high-contrast statements (the ADR-021 row versus the pattern's "never use teamsHighContrastTheme") needs a policy choice, STOP and escalate with both texts.</trigger>
+    <trigger>If any change to ADR-021 goes beyond its theme table, STOP: that is an ADR amendment (root CLAUDE.md §6.5, Path B) needing the owner.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">Grep across the six documents and the code</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">.claude/constraints/theme-consistency.md</output>
+    <output type="docs">.claude/patterns/pcf/theme-management.md</output>
+    <output type="docs">.claude/patterns/ui/fluent-v9-theming.md</output>
+    <output type="docs">.claude/adr/ADR-021-fluent-design-system.md</output>
+    <output type="docs">docs/adr/ADR-021-fluent-ui-design-system.md</output>
+    <output type="docs">docs/architecture/ui-dialog-shell-architecture.md</output>
+    <output type="docs">docs/standards/MODAL-DESIGN-SYSTEM.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">theme-consistency.md states Light/Dark only, the FR-10 resolution rule, the sync rule, the MDA-only URL-flag rule and the D3 placement rule, and every rule has an "Enforced by:" line (mechanism or "prose only" plus reason).</criterion>
+    <criterion testable="true">Both pattern files link to theme-consistency.md and contain no rule that contradicts it.</criterion>
+    <criterion testable="true">Both ADR-021 theme tables list stock Fluent (`webLightTheme`, `webDarkTheme`); no other ADR-021 text changed.</criterion>
+    <criterion testable="true">ui-dialog-shell-architecture.md marks the URL flag as undocumented and unsupported and describes the FR-18 procedure; the "Every main entity needs the Theme menu ribbon" prose and the ThemeMenuRibbons instructions are gone.</criterion>
+    <criterion testable="true">MODAL-DESIGN-SYSTEM.md states Light/Dark only and the light navigateTo frame as a platform limit.</criterion>
+    <criterion testable="true">Negative: none of the six documents offers "Auto", names the OS, navbar colour or URL flag as a resolution input, or names `spaarke_theme` other than as a prohibition.</criterion>
+    <criterion testable="true">Negative: no two of the six documents state conflicting theme rules (task notes list each conflict found in step 1 and how it was resolved).</criterion>
+    <criterion testable="true">Negative: ADR-006 files and record-modal-selection.md are unchanged by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23 (all but the ADR-006 revisions, which are tasks 024 and 062), Success Criterion 9 (partial). If task 050 has not merged yet, cite the guard rule ids from its POML and confirm them before the PR.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

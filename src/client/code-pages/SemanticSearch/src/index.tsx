@@ -42,6 +42,13 @@ const initialScope = appParams.scope ?? '';
 const initialEntityId = appParams.entityId ?? '';
 const initialSavedSearchId = appParams.savedSearchId ?? '';
 
+// FR-19 (spaarke-mda-darkmode-theme-r3): the Light/Dark toggle shows at full page only. The sitemap entry carries no
+// launch data. Every in-app launcher (the Console search tool, the SemanticSearchControl PCF) opens this page in a
+// dialog with a `data` envelope, so any envelope or any parsed launch parameter hides the toggle.
+const isFullPage =
+  !new URLSearchParams(window.location.search).has('data') &&
+  Object.values(appParams).every(value => value === undefined);
+
 // ---------------------------------------------------------------------------
 // Theme detection (ADR-026 4-level priority)
 // ---------------------------------------------------------------------------
@@ -82,6 +89,7 @@ function renderApp(): void {
         initialSavedSearchId={initialSavedSearchId}
         isDark={isDark}
         urlParams={appParams}
+        showThemeToggle={isFullPage}
       />
     </FluentProvider>
   );

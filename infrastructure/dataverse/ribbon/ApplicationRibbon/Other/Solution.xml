@@ -1,0 +1,88 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<ImportExportXml version="9.2.26113.135" SolutionPackageVersion="9.2" languagecode="1033" generatedBy="CrmLive" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" OrganizationVersion="9.2.26113.135" OrganizationSchemaType="Standard" CRMServerServiceabilityVersion="9.2.26113.00135">
+  <SolutionManifest>
+    <UniqueName>ApplicationRibbon</UniqueName>
+    <LocalizedNames>
+      <LocalizedName description="Application Ribbon" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions />
+    <Version>1.3.0.1</Version>
+    <Managed>0</Managed>
+    <Publisher>
+      <UniqueName>Spaarke</UniqueName>
+      <LocalizedNames>
+        <LocalizedName description="Spaarke" languagecode="1033" />
+      </LocalizedNames>
+      <Descriptions>
+        <Description description="Spaarke Publisher" languagecode="1033" />
+      </Descriptions>
+      <EMailAddress xsi:nil="true"></EMailAddress>
+      <SupportingWebsiteUrl xsi:nil="true"></SupportingWebsiteUrl>
+      <CustomizationPrefix>sprk</CustomizationPrefix>
+      <CustomizationOptionValuePrefix>10000</CustomizationOptionValuePrefix>
+      <Addresses>
+        <Address>
+          <AddressNumber>1</AddressNumber>
+          <AddressTypeCode>1</AddressTypeCode>
+          <City xsi:nil="true"></City>
+          <County xsi:nil="true"></County>
+          <Country xsi:nil="true"></Country>
+          <Fax xsi:nil="true"></Fax>
+          <FreightTermsCode xsi:nil="true"></FreightTermsCode>
+          <ImportSequenceNumber xsi:nil="true"></ImportSequenceNumber>
+          <Latitude xsi:nil="true"></Latitude>
+          <Line1 xsi:nil="true"></Line1>
+          <Line2 xsi:nil="true"></Line2>
+          <Line3 xsi:nil="true"></Line3>
+          <Longitude xsi:nil="true"></Longitude>
+          <Name xsi:nil="true"></Name>
+          <PostalCode xsi:nil="true"></PostalCode>
+          <PostOfficeBox xsi:nil="true"></PostOfficeBox>
+          <PrimaryContactName xsi:nil="true"></PrimaryContactName>
+          <ShippingMethodCode xsi:nil="true"></ShippingMethodCode>
+          <StateOrProvince xsi:nil="true"></StateOrProvince>
+          <Telephone1 xsi:nil="true"></Telephone1>
+          <Telephone2 xsi:nil="true"></Telephone2>
+          <Telephone3 xsi:nil="true"></Telephone3>
+          <TimeZoneRuleVersionNumber xsi:nil="true"></TimeZoneRuleVersionNumber>
+          <UPSZone xsi:nil="true"></UPSZone>
+          <UTCOffset xsi:nil="true"></UTCOffset>
+          <UTCConversionTimeZoneCode xsi:nil="true"></UTCConversionTimeZoneCode>
+        </Address>
+      </Addresses>
+    </Publisher>
+    <RootComponents>
+      <RootComponent type="50" schemaName=":RibbonDiffXml" behavior="0" />
+    </RootComponents>
+    <MissingDependencies>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_openSprkChatPane" displayName="sprk_openSprkChatPane" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeAuto16.svg" displayName="sprk_ThemeAuto16.svg" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeDark16.svg" displayName="sprk_ThemeDark16.svg" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeLight16.svg" displayName="sprk_ThemeLight16.svg" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeMenu.js" displayName="sprk_ThemeMenu.js" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeMenu16.svg" displayName="sprk_ThemeMenu16.svg" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+      <MissingDependency>
+        <Required type="61" schemaName="sprk_ThemeMenu32.svg" displayName="sprk_ThemeMenu32.svg" solution="Active" />
+        <Dependent type="50" schemaName=":RibbonDiffXml" displayName=":RibbonDiffXml" parentSchemaName="ribboncustomization" parentDisplayName="Application Ribbons" />
+      </MissingDependency>
+    </MissingDependencies>
+  </SolutionManifest>
+</ImportExportXml>

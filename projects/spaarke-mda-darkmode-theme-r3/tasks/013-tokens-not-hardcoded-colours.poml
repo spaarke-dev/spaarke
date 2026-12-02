@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Replace hard-coded colours with tokens</title>
+    <phase>1 Shared-library visual fixes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include pcf; modifies .ts/.tsx/.css in the shared library, three PCFs and two code pages</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Six named sites with the replacement token given for each; mechanical with PCF version bumps</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>pcf, react, frontend, fluent-ui</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace the hard-coded colours at the six FR-08 sites with Fluent v9 tokens so their text and overlays stay readable in dark mode (F9, F8), and bump the three affected PCFs' versions.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 tokens, PCF builds (platform React 16, build:prod) and the PCF version-bump procedure.</role>
+  <goal>None of the six sites contains a hex, rgb or named colour; each uses the token named below; the three PCFs carry a bumped patch version in every location and build under 5 MB; the two code pages build.</goal>
+
+  <context>
+    <background>Findings F9 (text that stays dark on a dark background) and F8 (SpeDocumentViewer overlay stays white). regardingRowStyles.ts states a documented exception to ADR-021 for OOB parity; spec FR-08 removes it, because the tokens have the same light values (colorNeutralForeground3 is the #616161 grey and colorNeutralForeground1 the #242424 near-black in webLightTheme), so light mode is unchanged and dark mode becomes readable. Spec FR-08, NFR-06.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/theme/regardingRowStyles.ts (:46 '#616161' -&gt; tokens.colorNeutralForeground3; :57 '#242424' -&gt; tokens.colorNeutralForeground1; header comment :10-11 and the inline comments :41, :52 drop the hex values and the ADR-021 exception sentence)</file>
+      <file role="modify">src/client/pcf/CommunicationConnections/CommunicationConnections/CommunicationConnectionsApp.tsx (:129 '#242424' -&gt; tokens.colorNeutralForeground1)</file>
+      <file role="modify">src/client/pcf/RegardingResolver/RegardingResolver/RegardingResolverApp.tsx (:385 '#242424' -&gt; tokens.colorNeutralForeground1)</file>
+      <file role="modify">src/solutions/sprk_communicationconversationpage/src/main.tsx (bootstrap-failure fallback :82-92: render through createRoot inside FluentProvider with resolveCodePageTheme(), the detail line using tokens.colorNeutralForeground3, instead of an innerHTML string with inline colours)</file>
+      <file role="modify">src/solutions/FindSimilarCodePage/src/main.tsx (:102 color "red" -&gt; tokens.colorPaletteRedForeground1)</file>
+      <file role="modify">src/client/pcf/SpeDocumentViewer/control/css/SpeDocumentViewer.css (:198 rgba(255, 255, 255, 0.9) -&gt; var(--colorNeutralBackgroundAlpha2); remove the overlay selector from the dark-override block :203)</file>
+      <file role="modify">PCF version locations for CommunicationConnections, RegardingResolver and SpeDocumentViewer (ControlManifest.Input.xml, version footer constant, Solution solution.xml, pack.ps1 if hard-coded), per docs/guides/PCF-DEPLOYMENT-GUIDE.md Step 4</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx:170-179 (same token pair for label/value text)</file>
+      <file role="canonical-reference">src/client/pcf/SpeDocumentViewer/control/SpeDocumentViewer.tsx:358-359 (the overlay renders inside FluentProvider, so CSS variables resolve)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-021">Each of the six sites uses exactly the token named in relevant-files; none keeps a hex, rgb or named colour, including as a CSS var() fallback.</constraint>
+    <constraint source="project">Only the colour values, the stated comments and the conversation-page fallback rendering change; font family, size, weight, padding and layout at each site stay as they are.</constraint>
+    <constraint source="ADR-022">The three PCFs keep platform React 16.14.0 and Fluent 9.46.2, are built with npm run build:prod (never npm run build) and stay under 5 MB; each gets one patch version bump in every location the PCF-DEPLOYMENT-GUIDE lists.</constraint>
+    <constraint source="project">PCFs keep importing the shared library through dist/ or pcf-safe paths (src/client/pcf/CLAUDE.md); build the shared library first so dist/ holds the new regardingRowStyles.</constraint>
+    <constraint source="project">The generated SpeDocumentViewer.css copies under src/client/pcf/SpeDocumentViewer/solution/Controls/ and src/dataverse/solutions/SpaarkeMaster/Controls/ are not hand-edited; the pack and the task 045 deploy refresh them.</constraint>
+    <constraint source="project">This task does not touch SpeDocumentViewerHost.tsx (task 031), the PCF theme listeners (task 032) or other dark-override rules in SpeDocumentViewer.css; it deploys nothing (task 045 does).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-12: a comment becomes the constraint)</file>
+    </files>
+    <patterns>
+      <pattern name="Fluent v9 theming" location=".claude/patterns/ui/fluent-v9-theming.md">Semantic tokens in light and dark.</pattern>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">PCF FluentProvider ownership; tokens resolve inside it.</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped reference for the PCF builds.</pattern>
+      <pattern name="Visual anchor" location="src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx">The same Foreground1/Foreground3 pair used for primary and secondary text.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Edit regardingRowStyles.ts (values and comments per relevant-files); run npm run build in src/client/shared/Spaarke.UI.Components.</step>
+    <step order="2">Edit CommunicationConnectionsApp.tsx:129 and RegardingResolverApp.tsx:385 (import tokens if not already imported).</step>
+    <step order="3">Edit the two code-page fallbacks per relevant-files.</step>
+    <step order="4">Edit SpeDocumentViewer.css:198 and drop the overlay selector from the dark-override block.</step>
+    <step order="5">Bump the patch version of CommunicationConnections (1.7.5), RegardingResolver (1.6.6) and SpeDocumentViewer (1.0.29) in every PCF-DEPLOYMENT-GUIDE Step 4 location.</step>
+    <step order="6">Run npm run build:prod in each of the three PCF folders and record bundle sizes; run their Jest suites (CommunicationConnectionsApp.test.tsx, RegardingResolverApp.test.tsx, SpeDocumentViewer __tests__); run npm run build in the two code-page folders (npm install --legacy-peer-deps --no-audit --no-fund first if needed).</step>
+    <step order="7">Grep the six sites for #[0-9a-fA-F], rgb, rgba and named colours; expect none. Record in task notes the consumers to rebuild in task 045 (the three PCFs, the two code pages).</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a token named here does not exist in the platform Fluent version (9.46.2) used by the PCFs, STOP and escalate per root CLAUDE.md §6 with the nearest available token; do not keep a hex fallback.</trigger>
+    <trigger>If a PCF bundle reaches 5 MB or build:prod fails for a reason unrelated to this change, STOP and report it rather than changing build settings.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Regarding and connection rows readable">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_communication&amp;id={communication-id}</url>
+      <steps>
+        <step>Open a record form with RegardingResolver and CommunicationConnections (on dev after task 045 deploys)</step>
+        <step>Verify the field labels, record names and section titles render</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Light mode looks unchanged; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and reopen the same form</step>
+        <step>Verify labels, names and titles are light text on the dark background (no #242424 or #616161 text)</step>
+        <step>Open a document in SpeDocumentViewer and watch the loading overlay: it is dark and translucent, not white</step>
+      </steps>
+      <expected>All six sites readable in dark mode; colours come from tokens</expected>
+    </test>
+    <test name="Code-page error fallbacks">
+      <steps>
+        <step>In a local build, force the bootstrap of the conversation page and of Find Similar to fail</step>
+        <step>View each fallback in Light and Dark</step>
+      </steps>
+      <expected>Fallback text is readable in both themes and rendered inside FluentProvider</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm run build (UIC, code pages); npm run build:prod (PCFs); npx jest</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/theme/regardingRowStyles.ts</output>
+    <output type="code">src/client/pcf/CommunicationConnections/CommunicationConnections/CommunicationConnectionsApp.tsx</output>
+    <output type="code">src/client/pcf/RegardingResolver/RegardingResolver/RegardingResolverApp.tsx</output>
+    <output type="code">src/solutions/sprk_communicationconversationpage/src/main.tsx</output>
+    <output type="code">src/solutions/FindSimilarCodePage/src/main.tsx</output>
+    <output type="code">src/client/pcf/SpeDocumentViewer/control/css/SpeDocumentViewer.css</output>
+    <output type="config">version files of the three PCFs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">regardingRowStyles.ts fieldLabel uses tokens.colorNeutralForeground3 and recordName tokens.colorNeutralForeground1; the file contains no hex colour and no longer states an ADR-021 exception.</criterion>
+    <criterion testable="true">CommunicationConnectionsApp.tsx and RegardingResolverApp.tsx title styles use tokens.colorNeutralForeground1.</criterion>
+    <criterion testable="true">The conversation-page fallback renders inside FluentProvider with a token colour, and the Find Similar fallback uses tokens.colorPaletteRedForeground1.</criterion>
+    <criterion testable="true">SpeDocumentViewer.css line 198 uses var(--colorNeutralBackgroundAlpha2) and the overlay selector is gone from the dark-override block.</criterion>
+    <criterion testable="true">Negative: grep of the six sites finds no hex, rgb/rgba or named colour.</criterion>
+    <criterion testable="true">Negative: in light mode the rendered colours of the label and value text are unchanged.</criterion>
+    <criterion testable="true">Each of the three PCFs has one patch bump in every guide location, builds with npm run build:prod under 5 MB, and its existing Jest suite passes; the two code pages build.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-08, NFR-06; findings F8, F9. The removed exception was recorded as "SRFR-039 Path A" in set-regarding-and-field-mapping-resolver-r1; spec FR-08 supersedes it (tokens have the same light values). Tasks 031 and 032 later edit SpeDocumentViewerHost.tsx and the CommunicationConnections/RegardingResolver hosts and bump again; that is expected. No new tests: the hex guard for UIC style code arrives in task 050.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

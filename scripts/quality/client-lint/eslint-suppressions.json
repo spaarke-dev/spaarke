@@ -1301,10 +1301,10 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 2
     },
     "no-restricted-syntax": {
-      "count": 6
+      "count": 5
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmUserId.ts": {
@@ -1362,11 +1362,6 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/LegalWorkspace/src/components/FilePreview/filePreviewService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
@@ -1382,7 +1377,7 @@
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 11
+      "count": 10
     }
   },
   "src/solutions/LegalWorkspace/src/components/WorkspaceLoadingStates.tsx": {
