@@ -605,10 +605,11 @@ public class RecordOwnerAssignmentCensusTests
         /// Customer Configuration Owners" team in its top business unit (customer configuration belongs there, never the root: UAC
         /// round 136). H7c creates and verifies the team and hands its id to H12b through
         /// <c>InterStepState.CustomerConfigurationOwnerTeamId</c>; the seeds never resolve it themselves. Why the resolver does not
-        /// apply: configuration rows name no core record, and the control plane has no reference to the BFF. An existing row is never
-        /// re-owned (report only). The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
+        /// apply: configuration rows name no core record, and the control plane has no reference to the BFF. An existing row owned by anyone
+        /// else is re-owned to the team (design §13.3a; owner decision 2026-12-01) through an owner-only member, so nothing else of it
+        /// is written. The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
         /// (<see cref="EveryCustomerConfigurationWriteIsNarrow"/>): the member's owner value is the team id parsed from
-        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those two tables, and no PATCH carries an owner.
+        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those two tables, and a PATCH carries an owner only through an owner-only member.
         /// </summary>
         CustomerConfiguration,
 
@@ -844,10 +845,15 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "ProfileCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
             "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingprofile row is created owned by the customer's memberless "
             + "Customer Configuration Owners team, whose id H7c records in InterStepState.CustomerConfigurationOwnerTeamId; the owner is "
-            + "read back; an existing row is never re-owned (named in the result)."),
+            + "read back; an existing row owned by anyone else is re-owned through ReownBody (named in the result)."),
         new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "RuleCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
             "H12b field-mapping seed (FR-39, #2429): a NEW sprk_fieldmappingrule row is created owned by the same Customer Configuration "
-            + "Owners team as its profile; read back; an existing rule is never re-owned."),
+            + "Owners team as its profile; read back; an existing rule owned by anyone else is re-owned through ReownBody."),
+        new OwnerWriteEntry("DataverseWebApiFieldMappingSeeder.cs", "ReownBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b field-mapping seed re-own (design §13.3a: an existing row whose owner is not the team is reassigned to it; owner "
+            + "decision 2026-12-01): an EXISTING profile or rule owned by anyone else (pre-FR-39 rows are root-owned by the control-plane "
+            + "identity, which users of the customer's business units cannot read, #2399) is re-owned to the same Customer Configuration "
+            + "Owners team by a conditional PATCH (If-Match: *) whose body is this owner bind alone; the owner is read back."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -1087,22 +1093,59 @@ public class RecordOwnerAssignmentCensusTests
 
     // #2429 / FR-39: a CustomerConfiguration owner write has the same narrow shape as a RestrictedContentConfiguration one, with its own
     // team and tables: the owner value is the team id the file parsed from CustomerConfigurationOwnerTeamId (H7c's Customer Configuration
-    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping tables only, and no PATCH
-    // carries an owner (an existing row is never re-owned).
+    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping tables only, and a PATCH
+    // carries an owner only through an OWNER-ONLY member (design §13.3a re-own, owner decision 2026-12-01): its body writes the owner
+    // key and nothing else, so re-owning an existing row never writes another column of it.
     private static readonly Regex CustomerConfigurationTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bCustomerConfigurationOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
     private static readonly string[] CustomerConfigurationSets =
         { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"" };
 
-    /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, and the only tables it creates.</summary>
-    private sealed record TeamConfigurationShape(string Kind, string TeamProperty, Regex TeamParse, string[] Sets);
+    /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, the only tables it creates, and
+    /// whether an existing row may be re-owned to the team through an owner-only member.</summary>
+    private sealed record TeamConfigurationShape(string Kind, string TeamProperty, Regex TeamParse, string[] Sets, bool AllowsOwnerOnlyReown);
 
     private static readonly TeamConfigurationShape RestrictedContentShape = new(
-        nameof(OwnerWriteKind.RestrictedContentConfiguration), "RestrictedContentOwnerTeamId", RestrictedContentTeamParse, RestrictedContentConfigurationSets);
+        nameof(OwnerWriteKind.RestrictedContentConfiguration), "RestrictedContentOwnerTeamId", RestrictedContentTeamParse, RestrictedContentConfigurationSets,
+        AllowsOwnerOnlyReown: false);
 
     private static readonly TeamConfigurationShape CustomerConfigurationShape = new(
-        nameof(OwnerWriteKind.CustomerConfiguration), "CustomerConfigurationOwnerTeamId", CustomerConfigurationTeamParse, CustomerConfigurationSets);
+        nameof(OwnerWriteKind.CustomerConfiguration), "CustomerConfigurationOwnerTeamId", CustomerConfigurationTeamParse, CustomerConfigurationSets,
+        AllowsOwnerOnlyReown: true);
+
+    /// <summary>A dictionary key write of any kind (<c>["name"] =</c>) in a member body.</summary>
+    private static readonly Regex AnyKeyWrite = new(@"\[\s*(?:""[^""]*""|\w+)\s*\]\s*=(?![=>])", RegexOptions.Compiled);
+
+    /// <summary>
+    /// An owner-only member: its body writes the owner key exactly once and no other key, so a PATCH that sends it changes the owner
+    /// and nothing else (design §13.3a re-own).
+    /// </summary>
+    private static bool IsOwnerOnlyMember(string body, IReadOnlySet<string> globalKeys)
+        => OwnerWritesIn(body, globalKeys).Count() == 1 && AnyKeyWrite.Matches(body).Count == 1
+           && !Regex.IsMatch(body, @"\.(?:Add|TryAdd|SetAttributeValue)\s*\(");
+
+    /// <summary>The PATCH request local a statement assigns: <c>var r = ... HttpMethod.Patch ...;</c>.</summary>
+    private static readonly Regex PatchRequestLocal = new(@"\b(?<name>\w+)\s*=\s*[^;=]*\bHttpMethod\.Patch\b", RegexOptions.Compiled);
+
+    /// <summary>Each PATCH statement of <paramref name="code"/>, followed by every <c>&lt;request&gt;.Content = ...;</c> statement of
+    /// the request local it assigns (a body set after the request is built is part of the PATCH).</summary>
+    private static IEnumerable<string> PatchStatementsWithContent(string code)
+    {
+        foreach (Match patch in PatchStatement.Matches(code))
+        {
+            var start = code.LastIndexOfAny(new[] { ';', '{', '}' }, patch.Index) + 1;
+            var statement = code[start..(patch.Index + patch.Length)];
+            var local = PatchRequestLocal.Match(statement);
+            if (local.Success)
+            {
+                var content = new Regex(@"\b" + Regex.Escape(local.Groups["name"].Value) + @"\.Content\s*=[^;]*;");
+                statement += " " + string.Join(" ", content.Matches(code, patch.Index + patch.Length).Select(m => m.Value));
+            }
+
+            yield return statement;
+        }
+    }
 
     [Fact(DisplayName = "#2429 (FR-39): a CustomerConfiguration owner write takes the H7c configuration team id and its file creates only configuration rows")]
     public void EveryCustomerConfigurationWriteIsNarrow()
@@ -1193,6 +1236,32 @@ public class RecordOwnerAssignmentCensusTests
 
         // And the two kinds stay apart: a policy seed's sanctioned shape is not a CustomerConfiguration one, nor the reverse.
         Assert.NotEmpty(TeamConfigurationProblems(sanctioned, "Seeded.cs", "Body", none, RestrictedContentShape));
+
+        // Design §13.3a re-own (owner decision 2026-12-01). Must-not-fire: an existing row re-owned by a PATCH whose body, set on the
+        // next statement, is an OWNER-ONLY member; checked as the re-own member and as the create member.
+        const string reownMember = "private static Dictionary<string, object?> Reown(Guid teamId) => new() { [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
+        const string reownSend = "using var p = BuildRequest(HttpMethod.Patch, new Uri(envUri, $\"sprk_fieldmappingrules({id:D})\"), t); " +
+            "p.Headers.Add(\"If-Match\", \"*\"); p.Content = Json(Reown(teamId)); ";
+        var reown = sanctioned.Replace("} private", reownSend + "} " + reownMember + " private");
+        Assert.Empty(TeamConfigurationProblems(reown, "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.Empty(TeamConfigurationProblems(reown, "Seeded.cs", "Body", none, CustomerConfigurationShape));
+
+        // Must-fire, one change at a time: the re-own member writes another column too; the CREATE member's body set on a PATCH on the
+        // next statement (the request local is followed); an inline owner in the PATCH's content; the re-own member given another
+        // team; and the re-own shape under the policies kind, which never re-owns.
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("{ [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };", "{ [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\", [\"sprk_name\"] = \"x\" };"),
+            "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("p.Content = Json(Reown(teamId));", "p.Content = Json(Body(n, teamId));"), "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("p.Content = Json(Reown(teamId));", "p.Content = Json(new Dictionary<string, object?> { [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" });"),
+            "Seeded.cs", "Body", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("Json(Reown(teamId))", "Json(Reown(otherTeam))"), "Seeded.cs", "Reown", none, CustomerConfigurationShape));
+        Assert.NotEmpty(TeamConfigurationProblems(
+            reown.Replace("CustomerConfigurationOwnerTeamId", "RestrictedContentOwnerTeamId").Replace("\"sprk_fieldmappingprofiles\"", "\"sprk_policies\""),
+            "Seeded.cs", "Reown", none, RestrictedContentShape));
     }
 
     /// <summary>The problems of one team-owned configuration member of <paramref name="shape"/> (see the two section comments).</summary>
@@ -1232,16 +1301,22 @@ public class RecordOwnerAssignmentCensusTests
         foreach (var set in sets.Where(s => !shape.Sets.Contains(s, StringComparer.Ordinal)))
             yield return $"{fileName}: creates through a POST to {set}, not only {string.Join(" / ", shape.Sets.Select(x => x.Trim('"')))} ({shape.Kind})";
 
-        // A PATCH never carries an owner: an existing row is never re-owned.
+        // A PATCH carries no owner (RestrictedContentConfiguration: an existing row is never re-owned). The PATCH is its statement plus
+        // every `<request>.Content = ...` statement of the request local it assigns, so a body set on the next line is seen too.
+        // CustomerConfiguration (design §13.3a; owner decision 2026-12-01) may re-own an existing row, but only through an OWNER-ONLY
+        // member (its body writes the owner key and no other key): no inline owner, and never a create member's body in a PATCH.
         var memberCall = new Regex(@"\b" + Regex.Escape(member) + @"\s*\(");
         var ownerLocals = new Regex(@"\bvar\s+(?<name>\w+)\s*=\s*" + Regex.Escape(member) + @"\s*\(").Matches(code)
             .Select(m => new Regex(@"\b" + Regex.Escape(m.Groups["name"].Value) + @"\b")).ToList();
-        foreach (Match patch in PatchStatement.Matches(code))
+        var reownMember = shape.AllowsOwnerOnlyReown && IsOwnerOnlyMember(body, globalKeys);
+        foreach (var statement in PatchStatementsWithContent(code))
         {
-            var statement = patch.Value;
-            if (OwnerWritesIn(statement, globalKeys).Any() || statement.Contains("ownerid", StringComparison.OrdinalIgnoreCase)
-                || memberCall.IsMatch(statement) || ownerLocals.Any(local => local.IsMatch(statement)))
-                yield return $"{fileName}: a PATCH carries an owner (`{statement.Trim()}`); an existing row is never re-owned";
+            var inline = OwnerWritesIn(statement, globalKeys).Any() || statement.Contains("ownerid", StringComparison.OrdinalIgnoreCase);
+            var viaMember = memberCall.IsMatch(statement) || ownerLocals.Any(local => local.IsMatch(statement));
+            if (inline || (viaMember && !reownMember))
+                yield return $"{fileName}: a PATCH carries an owner (`{statement.Trim()}`)" + (shape.AllowsOwnerOnlyReown
+                    ? "; an existing row is re-owned only through an owner-only member"
+                    : "; an existing row is never re-owned");
         }
 
         foreach (var problem in TeamValueProblems(code, fileName, member, team.Groups["name"].Value, shape))

@@ -24,14 +24,14 @@
     {
       "logicalName": "sprk_fieldmappingprofile",
       "privilegeName": "prvReadsprk_FieldMappingProfile",
-      "reason": "Field-mapping #2399: a seeded customer configuration table (a field-mapping profile). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates new profiles owned by it (FR-39, #2429), and rows created before that, or by another seeder (field-mapping task 004), keep the seeding identity until an operator re-owns them.",
+      "reason": "Field-mapping #2399: a seeded customer configuration table (a field-mapping profile). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates new profiles owned by it (FR-39, #2429) and re-owns to it the existing profiles it matches; other rows (another seeder's, such as field-mapping task 004, or a stamp whose H12b ran before that) keep the seeding identity until a new run or an operator re-owns them.",
       "evidence": "Read-only, spaarkedev1, 2026-10-28: metadata names the table's Read privilege prvReadsprk_FieldMappingProfile (Id=50aab728-0a03-4113-95dd-1c7ebf8e7187); the table is UserOwned (schema name sprk_FieldMappingProfile). Its 7 rows are user-owned in the root business unit today. Dataverse refuses an owner team that lacks the privilege with the check config/secure-record-owner-role.json records verbatim for sprk_invoice.",
       "addedBy": "unified-access-control-r2 task 194b R4b-3b"
     },
     {
       "logicalName": "sprk_fieldmappingrule",
       "privilegeName": "prvReadsprk_FieldMappingRule",
-      "reason": "Field-mapping #2399: a seeded customer configuration table (a field-mapping rule of a profile). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates new rules owned by it (FR-39, #2429), and rows created before that, or by another seeder (field-mapping task 004), keep the seeding identity until an operator re-owns them.",
+      "reason": "Field-mapping #2399: a seeded customer configuration table (a field-mapping rule of a profile). A customer's rows are owned by this team in the customer's top business unit; provisioning's H12b creates new rules owned by it (FR-39, #2429) and re-owns to it the existing rules it matches; other rows (another seeder's, such as field-mapping task 004, or a stamp whose H12b ran before that) keep the seeding identity until a new run or an operator re-owns them.",
       "evidence": "Read-only, spaarkedev1, 2026-10-28: metadata names the table's Read privilege prvReadsprk_FieldMappingRule (Id=02b8f2a1-ed17-4c5b-82a3-37395a4ebd32); the table is UserOwned (schema name sprk_FieldMappingRule). Its 40 rows are user-owned in the root business unit today. Dataverse refuses an owner team that lacks the privilege with the check config/secure-record-owner-role.json records verbatim for sprk_invoice.",
       "addedBy": "unified-access-control-r2 task 194b R4b-3b"
     }

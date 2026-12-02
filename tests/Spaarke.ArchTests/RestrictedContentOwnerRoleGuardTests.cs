@@ -22,8 +22,8 @@ namespace Spaarke.ArchTests;
 /// (<see cref="RecordOwnershipResolver.RestrictedContentTables"/>), under the BFF's compiled team name
 /// (<see cref="RestrictedContentOwnerTeam.DefaultOwnerTeamName"/>, a fail-closed lookup key).</item>
 /// <item><c>config/customer-configuration-owner-role.json</c>: the customer configuration tables
-/// (<see cref="CustomerConfigurationTables"/>), which the BFF never resolves (provisioning's H12b creates new field-mapping rows owned by the team, FR-39 #2429; older rows keep
-/// the seeding identity until an operator re-owns them). None may be
+/// (<see cref="CustomerConfigurationTables"/>), which the BFF never resolves (provisioning's H12b creates new field-mapping rows owned by the team and re-owns the existing ones it
+/// matches, FR-39 #2429; other rows keep the seeding identity until a new run or an operator re-owns them). None may be
 /// a hard-deny table, an ownership parent or a secure-child table: those are customer records whose owner the resolver
 /// decides.</item>
 /// </list>

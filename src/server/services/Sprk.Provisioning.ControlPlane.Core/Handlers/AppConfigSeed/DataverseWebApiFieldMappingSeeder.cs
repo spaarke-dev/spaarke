@@ -96,13 +96,17 @@
 //   - Each created row's owner is read back; a different owner fails the scope (no retry under another owner). Any read-back
 //     that does not verify the row (another owner, an unreadable owner, a missing row, a GET that fails or throws) DELETES every
 //     row this run created (rules before their profile) before failing: a resume would otherwise find the unverified row as an
-//     existing one, only report it and pass. When a delete fails, the scope fails naming the rows left, which an operator must
+//     existing one and pass without verifying it was created as intended. When a delete fails, the scope fails naming the rows left, which an operator must
 //     delete or re-own before resuming (fail closed).
 //     Known limit: a cancellation of the run (its token) propagates without deleting; a row created just before it is
-//     unverified, and a resume finds it as an existing row (its owner is still reported).
-//   - An existing row owned by anyone else is NOT re-owned: it is named in the result text (report only, the policies scope's
-//     rule; re-owning live rows is an owner-approved action, §13.2 (b)). Every row the lookup matches is checked, not only the
-//     first.
+//     unverified, and a resume finds it as an existing row (and re-owns it if its owner is not the team).
+//   - An existing row owned by anyone else is RE-OWNED to the team (design §13.3a "an existing row whose owner is not the team is
+//     reassigned to it"; owner decision 2026-12-01): a conditional PATCH (If-Match: *, so it never creates a row) whose body is the
+//     owner bind alone, so no other column of an existing row is ever written; then its owner is read back. Rows owned by the root
+//     or the provisioning identity are not readable by users of the customer's business units (#2399), which is why they are
+//     re-owned rather than reported. A failed re-own or read-back fails the scope (nothing is deleted: the row is not this run's);
+//     a resume re-owns it again. Every row the lookup matches is checked, not only the first; each re-owned row is named in the
+//     result.
 //
 // AUTH: DefaultAzureCredential pinned to the L2 UAMI — same DAG-position
 // rationale as the sibling task 151 seeders (H12b runs after H10 in
@@ -342,13 +346,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         var okDiagnostic = $"field-mapping seed OK — {processed.Count} profile(s) processed: {string.Join("; ", processed)}. " +
             $"Rows created by this run are owned by the {OwnerTeamLabel} {teamId:D} (read back).";
-        if (run.ForeignOwned.Count > 0)
+        if (run.Reowned.Count > 0)
         {
-            okDiagnostic += $" {run.ForeignOwned.Count} existing row(s) are owned by someone other than the {OwnerTeamLabel} and were NOT " +
-                $"re-owned (report only; re-owning live rows needs the owner's go): {string.Join("; ", run.ForeignOwned)}.";
+            okDiagnostic += $" {run.Reowned.Count} existing row(s) owned by someone other than the {OwnerTeamLabel} were re-owned to it " +
+                $"(read back; no other column written): {string.Join("; ", run.Reowned)}.";
         }
 
-        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed, run.ForeignOwned));
+        return AppConfigSeederResult.Ok(okDiagnostic, BuildEvidence(processed, run.Reowned));
     }
 
     /// <summary>
@@ -512,19 +516,31 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                 $"profile lookup GET infrastructure error: {ex.GetType().Name}: {ex.Message}"));
         }
 
+        string? existingProfileId = null;
+        var foreignProfiles = new List<ForeignRow>();
         using (getDoc)
         {
             var values = getDoc.RootElement.GetProperty("value");
             if (values.GetArrayLength() > 0)
             {
-                var existingId = values[0].GetProperty("sprk_fieldmappingprofileid").GetString()!;
-                foreach (var row in values.EnumerateArray())
-                {
-                    NoteForeignOwner(row, teamId, $"profile '{profileName}' ({IdText(row, "sprk_fieldmappingprofileid")})", run.ForeignOwned);
-                }
-
-                return (existingId, $"skipped (exists: {existingId})", null);
+                existingProfileId = values[0].GetProperty("sprk_fieldmappingprofileid").GetString()!;
             }
+
+            if (ForeignRows(values, "sprk_fieldmappingprofileid", teamId, id => $"profile '{profileName}' ({id})", foreignProfiles) is { } idProblem)
+            {
+                return (null, string.Empty, AppConfigSeederResult.Failed(idProblem));
+            }
+        }
+
+        if (existingProfileId is not null)
+        {
+            if (await ReownAllAsync(envUri, bearerToken, "sprk_fieldmappingprofiles", "sprk_fieldmappingprofileid", foreignProfiles, teamId, run,
+                    cancellationToken).ConfigureAwait(false) is { } reownFailure)
+            {
+                return (null, string.Empty, reownFailure);
+            }
+
+            return (existingProfileId, $"skipped (exists: {existingProfileId})", null);
         }
 
         using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingprofiles", envUri, bearerToken);
@@ -601,20 +617,32 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                 $"rule lookup GET infrastructure error: {ex.GetType().Name}: {ex.Message}"), string.Empty);
         }
 
+        string? existingRuleId = null;
+        var foreignRules = new List<ForeignRow>();
         using (getDoc)
         {
             var values = getDoc.RootElement.GetProperty("value");
             if (values.GetArrayLength() > 0)
             {
-                var existingId = values[0].GetProperty("sprk_fieldmappingruleid").GetString()!;
-                foreach (var row in values.EnumerateArray())
-                {
-                    NoteForeignOwner(row, teamId,
-                        $"rule '{rule.SourceField} -> {rule.TargetField}' of '{profileName}' ({IdText(row, "sprk_fieldmappingruleid")})", run.ForeignOwned);
-                }
-
-                return (null, $"skipped (exists: {existingId})");
+                existingRuleId = values[0].GetProperty("sprk_fieldmappingruleid").GetString()!;
             }
+
+            if (ForeignRows(values, "sprk_fieldmappingruleid", teamId,
+                    id => $"rule '{rule.SourceField} -> {rule.TargetField}' of '{profileName}' ({id})", foreignRules) is { } idProblem)
+            {
+                return (AppConfigSeederResult.Failed(idProblem), string.Empty);
+            }
+        }
+
+        if (existingRuleId is not null)
+        {
+            if (await ReownAllAsync(envUri, bearerToken, "sprk_fieldmappingrules", "sprk_fieldmappingruleid", foreignRules, teamId, run,
+                    cancellationToken).ConfigureAwait(false) is { } reownFailure)
+            {
+                return (reownFailure, string.Empty);
+            }
+
+            return (null, $"skipped (exists: {existingRuleId})");
         }
 
         using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingrules", envUri, bearerToken);
@@ -684,48 +712,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     private async Task<AppConfigSeederResult?> ReadBackOwnerAsync(
         Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, SeedRun run, CancellationToken cancellationToken)
     {
-        var getUri = new Uri(envUri,
-            $"{Api}{entitySet}?$filter={Uri.EscapeDataString($"{idColumn} eq {id:D}")}&$select={idColumn},_ownerid_value");
-        string problem;
-        var ownerMismatch = false;
-        try
+        var (problem, ownerMismatch) = await CheckOwnerAsync(envUri, bearerToken, entitySet, idColumn, id, teamId, "this run created", cancellationToken)
+            .ConfigureAwait(false);
+        if (problem is null)
         {
-            using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
-            using var getResponse = await _httpClient.SendAsync(getRequest, cancellationToken).ConfigureAwait(false);
-            var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (!getResponse.IsSuccessStatusCode)
-            {
-                problem = $"owner read-back GET {entitySet} {id:D} returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. Body: {Truncate(text, 400)}";
-            }
-            else
-            {
-                using var doc = JsonDocument.Parse(text);
-                var values = doc.RootElement.GetProperty("value");
-                if (values.GetArrayLength() == 0)
-                {
-                    problem = $"owner read-back: the {entitySet} row {id:D} this run created is absent.";
-                }
-                else
-                {
-                    var owner = OwnerOf(values[0]);
-                    if (Guid.TryParse(owner, out var ownerId) && ownerId == teamId)
-                    {
-                        return null;
-                    }
-
-                    ownerMismatch = true;
-                    problem = $"the {entitySet} row {id:D} this run created is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} " +
-                        "(FR-39).";
-                }
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            problem = $"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}";
+            return null;
         }
 
         // A row this run created that is not verified is never left for a resume to find as an existing row.
@@ -743,9 +734,110 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
 
         return AppConfigSeederResult.Failed(
             problem + $" {left.Count} row(s) this run created could not be removed: {string.Join("; ", left)}. A resume would find them as " +
-            $"existing rows and only report them, so an operator must delete them or re-own them to the {OwnerTeamLabel} {teamId:D} " +
+            $"existing rows and keep them unverified, so an operator must delete them or re-own them to the {OwnerTeamLabel} {teamId:D} " +
             "before resuming." + (removed.Count > 0 ? $" Removed: {string.Join(", ", removed)}." : string.Empty));
     }
+
+    /// <summary>
+    /// Reads one row's owner by id. Returns (null, false) when the team owns it; otherwise the problem (an error status, an absent row,
+    /// a GET that throws) and whether it was an owner mismatch. <paramref name="whose"/> names the row in the problem text.
+    /// </summary>
+    private async Task<(string? Problem, bool OwnerMismatch)> CheckOwnerAsync(
+        Uri envUri, string bearerToken, string entitySet, string idColumn, Guid id, Guid teamId, string whose, CancellationToken cancellationToken)
+    {
+        var getUri = new Uri(envUri,
+            $"{Api}{entitySet}?$filter={Uri.EscapeDataString($"{idColumn} eq {id:D}")}&$select={idColumn},_ownerid_value");
+        try
+        {
+            using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
+            using var getResponse = await _httpClient.SendAsync(getRequest, cancellationToken).ConfigureAwait(false);
+            var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!getResponse.IsSuccessStatusCode)
+            {
+                return ($"owner read-back GET {entitySet} {id:D} returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. Body: {Truncate(text, 400)}", false);
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            var values = doc.RootElement.GetProperty("value");
+            if (values.GetArrayLength() == 0)
+            {
+                return ($"owner read-back: the {entitySet} row {id:D} {whose} is absent.", false);
+            }
+
+            var owner = OwnerOf(values[0]);
+            return Guid.TryParse(owner, out var ownerId) && ownerId == teamId
+                ? (null, false)
+                : ($"the {entitySet} row {id:D} {whose} is owned by '{owner ?? "(unreadable)"}', not the {OwnerTeamLabel} {teamId:D} (FR-39).", true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return ($"owner read-back GET {entitySet} {id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}", false);
+        }
+    }
+
+    /// <summary>
+    /// Re-owns each existing row the lookup matched whose owner is not the team (design §13.3a; owner decision 2026-12-01): a
+    /// conditional PATCH (<c>If-Match: *</c>, so a row deleted since the lookup is never re-created) whose body is the owner bind
+    /// alone (<see cref="ReownBody"/>), then the owner read back. The first failure fails the scope; nothing is deleted (an existing
+    /// row is not this run's) and a resume re-owns it again. Each re-owned row is named in <see cref="SeedRun.Reowned"/>.
+    /// </summary>
+    private async Task<AppConfigSeederResult?> ReownAllAsync(
+        Uri envUri, string bearerToken, string entitySet, string idColumn, IReadOnlyList<ForeignRow> rows, Guid teamId, SeedRun run,
+        CancellationToken cancellationToken)
+    {
+        foreach (var row in rows)
+        {
+            string? problem;
+            try
+            {
+                using var patchRequest = BuildRequest(HttpMethod.Patch, new Uri(envUri, $"{Api}{entitySet}({row.Id:D})"), bearerToken);
+                patchRequest.Headers.Add("If-Match", "*");
+                patchRequest.Content = JsonContent.Create(ReownBody(teamId));
+                using var patchResponse = await _httpClient.SendAsync(patchRequest, cancellationToken).ConfigureAwait(false);
+                if (patchResponse.IsSuccessStatusCode)
+                {
+                    (problem, _) = await CheckOwnerAsync(envUri, bearerToken, entitySet, idColumn, row.Id, teamId, "just re-owned", cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    var body = await patchResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    problem = $"re-own PATCH {entitySet} {row.Id:D} returned {(int)patchResponse.StatusCode} {patchResponse.StatusCode}. Body: {Truncate(body, 400)}";
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                problem = $"re-own PATCH {entitySet} {row.Id:D} infrastructure error: {ex.GetType().Name}: {ex.Message}";
+            }
+
+            if (problem is not null)
+            {
+                return AppConfigSeederResult.Failed(
+                    $"re-owning the existing {row.What} (owned by '{row.Owner ?? "(unreadable)"}') to the {OwnerTeamLabel} {teamId:D} failed: " +
+                    problem + " No other column of the row was written. Check that the team holds the Customer Configuration Owner role (H7c). " +
+                    (run.Reowned.Count > 0 ? $"Re-owned before the failure: {string.Join("; ", run.Reowned)}. " : string.Empty));
+            }
+
+            run.Reowned.Add($"{row.What}, was '{row.Owner ?? "(unreadable)"}'");
+        }
+
+        return null;
+    }
+
+    /// <summary>The re-own body of an existing configuration row: the owner bind to the Customer Configuration Owners team, and nothing
+    /// else, so no other column of an existing row is ever written (FR-39, design §13.3a).</summary>
+    private static Dictionary<string, object?> ReownBody(Guid teamId) => new(StringComparer.Ordinal)
+    {
+        ["ownerid@odata.bind"] = $"/teams({teamId:D})",
+    };
 
     /// <summary>
     /// Deletes every row this run created, newest first (a profile's rules before the profile they are bound to). A row already gone
@@ -791,18 +883,35 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         return (removed, left);
     }
 
-    /// <summary>Names an existing row owned by anyone other than the team (report only: never re-owned).</summary>
-    private static void NoteForeignOwner(JsonElement row, Guid teamId, string what, List<string> foreignOwned)
-    {
-        var owner = OwnerOf(row);
-        if (!Guid.TryParse(owner, out var ownerId) || ownerId != teamId)
-        {
-            foreignOwned.Add($"{what} owned by '{owner ?? "(unreadable)"}'");
-        }
-    }
+    /// <summary>An existing row the lookup matched whose owner is not the team: its id, its current owner text and how it is named.</summary>
+    private sealed record ForeignRow(Guid Id, string? Owner, string What);
 
-    private static string IdText(JsonElement row, string idColumn)
-        => row.TryGetProperty(idColumn, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "(id unreadable)";
+    /// <summary>
+    /// Adds to <paramref name="rows"/> every row of a lookup's <paramref name="values"/> owned by anyone other than the team (every
+    /// match, not only the first). Returns a problem when such a row has no readable id (it could not be re-owned), else null.
+    /// </summary>
+    private static string? ForeignRows(JsonElement values, string idColumn, Guid teamId, Func<string, string> describe, List<ForeignRow> rows)
+    {
+        foreach (var row in values.EnumerateArray())
+        {
+            var owner = OwnerOf(row);
+            if (Guid.TryParse(owner, out var ownerId) && ownerId == teamId)
+            {
+                continue;
+            }
+
+            var idText = row.TryGetProperty(idColumn, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            if (!Guid.TryParse(idText, out var id) || id == Guid.Empty)
+            {
+                return $"an existing row matched by the lookup ({idColumn} '{idText ?? "(unreadable)"}') is owned by '{owner ?? "(unreadable)"}' " +
+                    "and has no readable id, so it cannot be re-owned.";
+            }
+
+            rows.Add(new ForeignRow(id, owner, describe(id.ToString("D"))));
+        }
+
+        return null;
+    }
 
     private static string? OwnerOf(JsonElement row)
         => row.TryGetProperty("_ownerid_value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -824,9 +933,9 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
     }
 
-    private static JsonElement BuildEvidence(IReadOnlyList<string> processed, IReadOnlyList<string> foreignOwned)
+    private static JsonElement BuildEvidence(IReadOnlyList<string> processed, IReadOnlyList<string> reowned)
     {
-        var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { profiles = processed, notReowned = foreignOwned }));
+        var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { profiles = processed, reowned }));
         return doc.RootElement.Clone();
     }
 
@@ -847,11 +956,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     private static string Truncate(string s, int max)
         => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "...[truncated]";
 
-    /// <summary>One <see cref="SeedAsync"/> run: the rows it created (in creation order) and the existing rows it found owned by
-    /// someone other than the team.</summary>
+    /// <summary>One <see cref="SeedAsync"/> run: the rows it created (in creation order) and the existing rows it re-owned to the
+    /// team.</summary>
     private sealed class SeedRun
     {
-        public List<string> ForeignOwned { get; } = new();
+        public List<string> Reowned { get; } = new();
 
         public List<(string EntitySet, Guid Id)> Created { get; } = new();
 

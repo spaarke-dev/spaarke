@@ -27,8 +27,9 @@
 //   T7  Active DI registration (AppConfigSeedModule.cs) contains zero
 //       `new DeferredAppConfigSeeder(` call sites (acceptance criterion #1).
 //   FR-39 (#2429, design §13.3a): every created profile and rule is owned ON THE CREATE by the Customer Configuration Owners
-//       team and read back; a missing team id fails closed with no request; an existing row owned by anyone else is reported,
-//       never re-owned or written (every matching row is checked, not only the first); a read-back that does not verify the row
+//       team and read back; a missing team id fails closed with no request; an existing row owned by anyone else is re-owned
+//       to the team by a conditional (If-Match: *) PATCH whose body is the owner bind alone, then read back; a refused re-own or a
+//       wrong owner after it fails the scope and deletes nothing (every matching row is checked, not only the first); a read-back that does not verify the row
 //       (an owner that is not the team, a GET that fails or throws) fails the scope after deleting the rows the run created, so a
 //       resume re-creates them under the team and no "retry is safe" claim is made (when a delete fails, the failure names the
 //       rows an operator must remove).
@@ -193,7 +194,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         fake.Requests.Should().NotContain(r => r.Method != HttpMethod.Get && r.Method != HttpMethod.Post,
             "no PATCH or Assign follows a create");
         fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
-        result.Diagnostic.Should().Contain(TeamId.ToString("D")).And.NotContain("NOT re-owned");
+        result.Diagnostic.Should().Contain(TeamId.ToString("D")).And.NotContain("re-owned to it");
 
         // Each created row's owner is read back by its id.
         fake.Requests.Count(r => r.Method == HttpMethod.Get && Uri.UnescapeDataString(r.Uri.Query).Contains("sprk_fieldmappingprofileid eq "))
@@ -222,7 +223,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
     }
 
     [Fact]
-    public async Task SeedAsync_ExistingRowsOwnedByAnotherOwner_AreNamedInTheResult_NeverReowned_NoWrite()
+    public async Task SeedAsync_ExistingRowsOwnedByAnotherOwner_AreReownedToTheTeam_ByAnOwnerOnlyConditionalPatch_AndReadBack()
     {
         var fake = new FakeDataverse();
         // Rows seeded before FR-39 (no owner bind) are owned by the provisioning identity, not the team (ACME: 3 profiles, 20 rules).
@@ -232,17 +233,91 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             row["_ownerid_value"] = OtherOwnerId.ToString("D");
         }
 
+        var before = fake.Profiles.Concat(fake.Rules).Select(r => r.ToJsonString()).ToList();
         fake.Requests.Clear();
 
         var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
 
-        result.Status.Should().Be(AppConfigSeederStatus.Ok, "report only: an existing row's owner is drift, not a failure");
-        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "an existing row is never written, re-owned or assigned");
-        fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == OtherOwnerId.ToString("D"));
-        result.Diagnostic.Should().Contain($"{ProfileCount + RuleCount} existing row(s) are owned by someone other than the Customer Configuration Owners team")
-            .And.Contain("NOT re-owned")
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
+        fake.Patches().Should().HaveCount(ProfileCount + RuleCount, "each foreign-owned row is re-owned once");
+        fake.Patches().Should().OnlyContain(p => p.Body == $"{{\"ownerid@odata.bind\":\"/teams({TeamId:D})\"}}",
+            "the re-own body is the owner bind alone: no other column of an existing row is written");
+        fake.PatchIfMatch.Should().OnlyContain(h => h == "*", "a conditional PATCH never creates a row deleted since the lookup");
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post || r.Method == HttpMethod.Delete);
+        // Apart from the owner, every column is unchanged.
+        fake.Profiles.Concat(fake.Rules).Select(r =>
+        {
+            var copy = (JsonObject)r.DeepClone();
+            copy["_ownerid_value"] = OtherOwnerId.ToString("D");
+            return copy.ToJsonString();
+        }).Should().Equal(before);
+        result.Diagnostic.Should().Contain($"{ProfileCount + RuleCount} existing row(s) owned by someone other than the Customer Configuration Owners team were re-owned to it")
             .And.Contain("profile 'Matter to Event (Attorney Matrix)'")
             .And.Contain(OtherOwnerId.ToString("D"));
+
+        // A second run finds every row team-owned: nothing more is written.
+        fake.Requests.Clear();
+        var again = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        again.Status.Should().Be(AppConfigSeederStatus.Ok);
+        again.Diagnostic.Should().NotContain("re-owned");
+        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
+    }
+
+    [Fact]
+    public async Task SeedAsync_ReownPatchIsRefused_FailsNamingTheRow_DeletesNothing_AndAResumeReownsIt()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Profiles[0]["_ownerid_value"] = OtherOwnerId.ToString("D");
+        var profileId = fake.Profiles[0]["sprk_fieldmappingprofileid"]!.GetValue<string>();
+        fake.FailPatch = HttpStatusCode.Forbidden;
+        fake.Requests.Clear();
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("re-owning the existing profile 'Matter to Event (Attorney Matrix)'")
+            .And.Contain(profileId).And.Contain(OtherOwnerId.ToString("D")).And.Contain("403")
+            .And.Contain("No other column of the row was written");
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Delete || r.Method == HttpMethod.Post, "an existing row is never deleted");
+        fake.Profiles.Should().HaveCount(ProfileCount);
+        fake.Profiles[0]["_ownerid_value"]!.GetValue<string>().Should().Be(OtherOwnerId.ToString("D"));
+
+        fake.FailPatch = null;
+        var resumed = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
+        fake.Profiles[0]["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task SeedAsync_ReownedRowReadsBackWithAnotherOwner_Fails()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Rules[0]["_ownerid_value"] = OtherOwnerId.ToString("D");
+        fake.PatchIgnoresOwner = true;   // Dataverse answered 204 but kept the owner
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("re-owning the existing rule")
+            .And.Contain("just re-owned is owned by").And.Contain("not the Customer Configuration Owners team");
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Delete);
+    }
+
+    [Fact]
+    public async Task SeedAsync_ExistingRowWithNoReadableOwner_IsReowned()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Profiles[1].Remove("_ownerid_value");
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("1 existing row(s)").And.Contain("was '(unreadable)'");
+        fake.Profiles[1]["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
     }
 
     [Fact]
@@ -299,7 +374,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         var resumed = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
 
         resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
-        resumed.Diagnostic.Should().NotContain("NOT re-owned");
+        resumed.Diagnostic.Should().NotContain("re-owned to it");
         fake.Profiles.Should().HaveCount(ProfileCount);
         fake.Rules.Should().HaveCount(RuleCount);
         fake.Profiles.Concat(fake.Rules).Should().OnlyContain(row => row["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
@@ -319,7 +394,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             .And.Contain($"sprk_fieldmappingrules {ruleId}")
             .And.Contain($"sprk_fieldmappingprofiles {profileId}")
             .And.Contain("an operator must delete them or re-own them")
-            .And.NotContain("a full retry is safe", "a resume would report the left rows as existing and pass");
+            .And.NotContain("a full retry is safe", "a resume would accept the left rows as existing ones");
     }
 
     [Theory]
@@ -365,7 +440,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
     }
 
     [Fact]
-    public async Task SeedAsync_SeveralExistingRowsMatchOneSeedRow_EveryForeignOwnedMatchIsNamed()
+    public async Task SeedAsync_SeveralExistingRowsMatchOneSeedRow_EveryForeignOwnedMatchIsReowned()
     {
         var fake = new FakeDataverse();
         await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
@@ -387,9 +462,13 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("2 existing row(s) are owned by someone other than the Customer Configuration Owners team")
+        result.Diagnostic.Should().Contain("2 existing row(s) owned by someone other than the Customer Configuration Owners team were re-owned")
             .And.Contain(profileCopyId).And.Contain(ruleCopyId);
-        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "report only: nothing is written");
+        fake.Patches().Select(p => p.Uri.AbsolutePath).Should().BeEquivalentTo(
+            new[] { $"/api/data/v9.2/sprk_fieldmappingprofiles({profileCopyId})", $"/api/data/v9.2/sprk_fieldmappingrules({ruleCopyId})" },
+            "only the foreign-owned matches are written, never the team-owned originals");
+        profileCopy["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
+        ruleCopy["_ownerid_value"]!.GetValue<string>().Should().Be(TeamId.ToString("D"));
     }
 
     // ---------- T3 idempotency: everything already exists ----------
@@ -405,7 +484,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
-        result.Diagnostic.Should().Contain("skipped").And.NotContain("NOT re-owned");
+        result.Diagnostic.Should().Contain("skipped").And.NotContain("re-owned to it");
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post,
             "a re-run against fully-seeded data must be a pure no-op — find-then-skip, never a duplicate insert");
 
@@ -606,7 +685,64 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
                 return Delete(path);
             }
 
+            if (request.Method == HttpMethod.Patch)
+            {
+                var ifMatch = request.Headers.TryGetValues("If-Match", out var values) ? string.Join(",", values) : null;
+                PatchIfMatch.Add(ifMatch);
+                return Patch(path, body!, ifMatch);
+            }
+
             throw new InvalidOperationException($"unexpected request: {request.Method} {request.RequestUri}");
+        }
+
+        /// <summary>The If-Match header of each PATCH, in order (null when absent).</summary>
+        public List<string?> PatchIfMatch { get; } = new();
+
+        /// <summary>When set, every PATCH is answered with this status and changes nothing.</summary>
+        public HttpStatusCode? FailPatch { get; set; }
+
+        /// <summary>When true, a PATCH answers 204 but the owner stays as it was (Dataverse ignored the bind).</summary>
+        public bool PatchIgnoresOwner { get; set; }
+
+        public List<(HttpMethod Method, Uri Uri, string? Body)> Patches()
+            => Requests.Where(r => r.Method == HttpMethod.Patch).ToList();
+
+        private HttpResponseMessage Patch(string path, string body, string? ifMatch)
+        {
+            if (FailPatch is { } status)
+            {
+                return Json(status, "{\"error\":{\"message\":\"patch refused\"}}");
+            }
+
+            var id = GuidInParentheses().Match(path).Groups[1].Value;
+            var (rows, idColumn) = path.Contains("/sprk_fieldmappingprofiles(", StringComparison.Ordinal) ? (Profiles, "sprk_fieldmappingprofileid")
+                : path.Contains("/sprk_fieldmappingrules(", StringComparison.Ordinal) ? (Rules, "sprk_fieldmappingruleid")
+                : throw new InvalidOperationException($"unexpected PATCH {path}");
+            var row = rows.FirstOrDefault(r => r[idColumn]!.GetValue<string>() == id);
+            if (row is null)
+            {
+                // Without If-Match a PATCH of a missing id is an upsert that creates it; the seeder must never send one.
+                return ifMatch == "*"
+                    ? Json(HttpStatusCode.PreconditionFailed, "{\"error\":{\"message\":\"no row\"}}")
+                    : throw new InvalidOperationException($"a PATCH without If-Match: * would create {path}");
+            }
+
+            foreach (var property in JsonNode.Parse(body)!.AsObject())
+            {
+                if (property.Key == "ownerid@odata.bind")
+                {
+                    if (!PatchIgnoresOwner)
+                    {
+                        row["_ownerid_value"] = GuidInParentheses().Match(property.Value!.GetValue<string>()).Groups[1].Value;
+                    }
+                }
+                else
+                {
+                    row[property.Key] = property.Value?.DeepClone();
+                }
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
 
         /// <summary>When set, every DELETE is answered with this status and removes nothing.</summary>
