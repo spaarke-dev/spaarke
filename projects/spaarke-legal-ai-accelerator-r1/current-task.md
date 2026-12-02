@@ -30,20 +30,11 @@
 
 **Backlog from L-1 (not started):** `/accelerator-setup` should record the installed playbook (a stale "Spaarke baseline" profile makes the review skills ask); three approval cards per library save (gap #24).
 
-**D-1 delivery UX (2026-12-02):** `results.md` "D-1". The Cowork output folder gives file cards, the Output panel, a one-click right-pane preview (dashboard rendered; redline in Word for the web with tracked changes) and no approval card. Owner said go: **PR #3547** (branch `feat/accelerator-cowork-delivery`, worktree `C:\code_files\spaarke-wt-accelerator-cowork-delivery`).
-- Changes `nda-review` and `nda-library-review`:
-  - save to the output folder by default;
-  - 🔴🟡 tables in chat;
-  - file cards at the end;
-  - nda-review intake adds "Straight to the redline".
-- Tests pass and the package builds; not merged.
-- Next:
-  1. Owner merges #3547.
-  2. Sync it here and remove the worktree with Remove-WorktreeSafe.
-  3. Replace the OneDrive `nda-review` and `nda-library-review` skills, archiving the old copies.
-  4. Re-test C-2 and L-1 on fresh tasks without a folder in the prompt (Spaarke MCP off).
-- The user guide draft §7/§9/§10 already describes the new behaviour.
-- Workspaces: Frontier, no API, so no chat button.
+**D-1 delivery UX (2026-12-02):** `results.md` "D-1". The Cowork output folder gives file cards, the Output panel, a one-click right-pane preview (dashboard rendered; redline in Word for the web with tracked changes) and no approval card. **PR #3547 MERGED** (`97d3db3390`), synced here, worktree removed. OneDrive `SKILL.md` for both skills replaced (old copies archived).
+- **D-2 re-test PASSED** (`results.md`, "D-2"): single NDA, library and straight-to-redline. Each saves to the output folder with no save card; same scores as C-2 and L-1.
+- Open defect: the doubled version ("v1.2 v1.2") from `standards-protocol.md` line 37. The proposed fix is a `standards_line` from `playbook_parse.py`, via a `src/accelerators` PR (waiting on owner go).
+- Watch: D-2c `[file_N]` placeholders.
+- User guide draft §7/§9/§10 matches. Workspaces: Frontier, no API, so no chat button.
 
 **Gap 1 file probe (#3257)** — `notes/poc-e2e/spe-file-probe/README.md`. Part A (Cowork script egress) can run now. Part B waits on owner's per-SHA deploy go for `spike_return_file` (`9e8f0ca8e0`, mcp-r2 / uac-r2).
 

@@ -850,6 +850,34 @@ Two follow-ups in the L-1 task (no new review, no email). Evidence: `test-result
      the plan-approval card and still shows the change table.
   5. Re-test C-2 and L-1 on a fresh run without a folder in the prompt.
 
+## D-2 re-test after PR #3547 (run by Claude in Chrome, 2026-12-02)
+
+PR #3547 was merged (`97d3db3390`). Only the two `SKILL.md` files changed in OneDrive; the old ones are in
+`Spaarke test archive (not current)/2026-12-02 before D-1 (NDA SKILL.md before PR 3547)/`. Spaarke MCP was off
+for the run and is on again. Three fresh Cowork tasks were run with no folder named in any prompt. Evidence:
+`test-results/D-2 *.jpg`.
+
+| Run | Prompt | Result |
+|---|---|---|
+| D-2a single NDA | "Review the NDA … C2 clean 2026-12-02.docx against our NDA playbook. No email." | **Pass.** Same as C-2: 7 RED / 5 YELLOW / 12 GREEN, 8 changes, checks ok. No intake card (profile defaults; "review" means review first). Plan in chat with 🔴/🟡, one *Approve and build* card. Five files in the task output folder: inline chips, cards, **Output** panel, **no save approval card**. Topic table 🔴/🟡 with legend. Cards open on the right (Word for the web, dashboard page). About 3.5 min in all |
+| D-2b library | "Review the NDAs in … L-1 NDA set 2026-12-02 against our NDA playbook and show me which pass and which violate. No email." | **Pass.** Same as L-1: 5 RED / 9 YELLOW / 106 GREEN, 112/112 quotes found. Earlier outputs in the folder skipped. Colour grid in chat (10 non-green topics plus a Passes/Violates column), one line per RED, file chips and cards, dashboard opens on the right. One card (Start). About 2 min |
+| D-2c straight to redline | "Just redline this NDA against our playbook: … b04 - Tidewell …docx. No email." | **Pass, two small issues.** No card at all; built in about 65 s. 1 RED (residuals, escalated, deleted), 1 YELLOW (term 5→2 years, edited), preamble comment |
+
+Issues found:
+1. **Doubled version in the library dashboard subtitle:** "Spaarke NDA – Mutual v1.2 v1.2". It was not in L-1. The cause is
+   `core/shared-references/standards-protocol.md` line 37, `Standards: <playbook title> v<version>`. Our playbook
+   titles already end in the version, so the model sometimes adds it twice. It is the same defect as Act 6
+   "v1.0 v1.0". The fix belongs in a script (enforcement ladder): `playbook_parse.py` returns a ready
+   `standards_line` with the version once, and the protocol says to copy it. Not fixed yet.
+2. In D-2c, four of the five file names in the reply rendered as raw `[file_15]`-style placeholders instead of chips. The
+   cards at the bottom and the Output panel were fine. This is Cowork's own citation rendering; D-2a and D-2b
+   rendered every chip. Watch it.
+3. In D-2c, the change table appeared only in the final reply, not before the build. The skill asks for it before
+   building. This is minor because the final reply carries it.
+4. The cards at the bottom follow Cowork's own order (audit pack first), not the skill's. The inline chips follow the
+   skill's order.
+5. The library `data` records land as five loose `.review.json` files in the output folder, not in a subfolder.
+
 ## Word desktop runs the `spaarke-decisions` plugin (owner, 2026-11-26)
 
 The owner ran the admin-deployed **Spaarke** plugin's `spaarke-decisions` skill with **Spaarke MCP** in Word desktop,
