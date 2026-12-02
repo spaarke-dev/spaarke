@@ -97,9 +97,65 @@ public class IntakeContentTextReader
         return extracted.Text;
     }
 
+    /// <summary>
+    /// Task 015: the SPE file behind a request's filed document, for a harness that hands the original bytes to the engine (the NDA
+    /// redline must run on the draft itself, not on its text). The same row read and pointer check as <see cref="ReadTextAsync"/>:
+    /// null when the document is missing, has no file, or its pointer is refused (reason logged as a code). Transport faults throw.
+    /// </summary>
+    public virtual async Task<IntakeSourceFile?> LocateSourceAsync(Guid documentId, CancellationToken ct)
+    {
+        Entity row;
+        try
+        {
+            row = await _entities.RetrieveAsync("sprk_document", documentId, DocumentColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return Unlocated(documentId, "document_missing");
+        }
+
+        var driveId = row.GetAttributeValue<string>("sprk_graphdriveid");
+        var itemId = row.GetAttributeValue<string>("sprk_graphitemid");
+        var fileName = row.GetAttributeValue<string>("sprk_filename");
+        if (string.IsNullOrWhiteSpace(driveId) || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(fileName))
+        {
+            return Unlocated(documentId, "no_file");
+        }
+
+        if (!await _containers.IsDocumentPointerContainerAllowedAsync(documentId, driveId, itemId, ct).ConfigureAwait(false))
+        {
+            return Unlocated(documentId, "pointer_refused");
+        }
+
+        return new IntakeSourceFile(documentId, driveId, itemId, fileName);
+    }
+
+    /// <summary>
+    /// Task 015: opens a file <see cref="LocateSourceAsync"/> verified, app-only through <see cref="ISpeFileOperations"/> (ADR-007).
+    /// An empty download throws, so the caller's delivery retries rather than staging nothing.
+    /// </summary>
+    public virtual async Task<Stream> OpenSourceAsync(IntakeSourceFile source, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return await _spe.DownloadFileAsync(source.DriveId, source.ItemId, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Intake content {source.DocumentId} downloaded empty.");
+    }
+
+    private IntakeSourceFile? Unlocated(Guid documentId, string reason)
+    {
+        _logger.LogInformation("Intake content {DocumentId} has no usable file ({Reason})", documentId, reason);
+        return null;
+    }
+
     private string? Unreadable(Guid documentId, string reason)
     {
         _logger.LogInformation("Intake content {DocumentId} has no readable text ({Reason})", documentId, reason);
         return null;
     }
 }
+
+/// <summary>
+/// A request's filed document whose SPE pointer was verified (task 015): ids and the stored file name. The file name is the
+/// requester's and is used only to name the outputs; it is never logged.
+/// </summary>
+public sealed record IntakeSourceFile(Guid DocumentId, string DriveId, string ItemId, string FileName);

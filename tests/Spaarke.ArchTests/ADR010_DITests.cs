@@ -426,6 +426,12 @@ public class ADR010_DITests
         // routes, and the MCP tools in tasks 022–024). The tools' tests fake its outcomes to prove the isError and Partial mapping
         // without a Dataverse world. Accepted on NAMED IMMINENT consumers, as IDecisionLookupSearch is. Falsifiable: if 022–024
         // complete without a double of it, register the concrete and lower by 1.
+        // ───────── Ceiling RAISED 172 → 173, 2026-12-01 (spaarke-intake-pipeline-r1 task 015; +0 interfaces, +1 mapping) ─────────
+        // IIntakeHarness -> NdaIntakeHarness. The interface is not new (task 013); it counted as 0 mappings until its first
+        // implementation was registered. Seam justification: spec FR-08 makes it the plug-in point for one harness per request
+        // type, resolved as IEnumerable<IIntakeHarness> by IntakeHarnessRegistry and matched to a Binding row by Key (ADR-010
+        // "genuine seam"; the invoice harness is Phase 3). It is 1:1 today only because NDA is the first harness. Falsifiable:
+        // if a second harness registers, this mapping stops counting and the ceiling drops back by 1.
         // ───────── Ceiling RAISED 172 → 173, 2026-11-27 (spaarkeai-mcp-bff-api-r2 task 037a; +1 interface) ─────────
         // IAnalysisStartAi -> AnalysisStartService. SEAM JUSTIFICATION: it is a Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10
         // bullet 3), the same category as IPlaybookRunAi and IFileSummarizeAi above: the MCP tool spaarke_start_analysis may name only
@@ -450,7 +456,10 @@ public class ADR010_DITests
         // ───────── Ceiling 174 → 175, 2026-11-29 (spaarkeai-mcp-bff-api-r2 merge of master 37f1c49c71) ─────────
         // Master is at 172 (the ICallerClientView entry above); this branch adds its three listed interfaces (IAnalysisStartAi,
         // IPlaybookRunAi, IEventsCapability), so 172 + 3 = 175.
-        const int knownOneToOneCeiling = 175;
+        // ───────── Ceiling 175 → 176, 2026-12-01 (spaarke-intake-pipeline-r1 merge of master 0478529063) ─────────
+        // Master is at 175 (the entries above); this branch adds the IIntakeHarness -> NdaIntakeHarness mapping (task 015 entry
+        // above), so 175 + 1 = 176.
+        const int knownOneToOneCeiling = 176;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

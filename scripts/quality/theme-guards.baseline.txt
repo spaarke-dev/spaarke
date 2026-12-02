@@ -60,6 +60,3 @@ thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkChat/S
 thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/SprkModal/ModalScrollArea.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
 thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/TodoDetail/TodoDetail.tsx|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
 thin-scrollbar|src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/WorkspaceShell.styles.ts|Pre-existing scroll slot outside FR-07's ten-file list (task 012 notes); no thin-scrollbar spread yet.
-#
-# wizard-hide-title: embedded WizardShell elements with no hideTitle attribute.
-wizard-hide-title|src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionItemWizard.tsx|pre-existing; hideTitle pass-through coming from spaarke-intake-pipeline-r1 task 018 (ADR-050 embedded under platform chrome)

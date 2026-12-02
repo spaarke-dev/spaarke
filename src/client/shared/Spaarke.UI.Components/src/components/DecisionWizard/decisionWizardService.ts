@@ -5,6 +5,7 @@
  *   GET  /api/v1/signals/{id}/decision-plan   task 036   the steps of the wizard
  *   GET  /api/v1/signals/{id}/suppression     task 034   the dismissal count the dismissal step shows
  *   POST /api/v1/signals/{id}/decision        task 043   the ONE write (D-17): one review, one record
+ *   POST /api/v1/signals/{id}/claim           task 025   claims the item for the caller (the claim prerequisite; shared `claimSignal`)
  *
  * Failures reach the wizard in two ways and both are handled: the injected fetch THROWS an `ApiError` (problem details
  * parsed) or RETURNS a non-2xx `Response`. The commit route's failure body is the ProblemDetails of
@@ -13,6 +14,7 @@
  * Task: spaarke-ontology-platform-r1, task 058.
  */
 
+import { claimSignal } from '../../utils/claimSignal';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 import type { IThrownProblemDetails } from '../../utils/thrownFetchError';
@@ -144,6 +146,8 @@ export function createDecisionWizardService({ fetch, baseUrl }: DecisionWizardSe
       const plan = await getJson<DecisionPlan>(url(signalId, 'decision-plan'), 'The decision plan');
       return { ...plan, unfinished: unfinishedFrom(plan.unfinished) };
     },
+
+    claim: signalId => claimSignal({ fetch, baseUrl, signalId }),
 
     getSuppression: signalId => getJson<SuppressionStatus>(url(signalId, 'suppression'), 'The dismissal history'),
 

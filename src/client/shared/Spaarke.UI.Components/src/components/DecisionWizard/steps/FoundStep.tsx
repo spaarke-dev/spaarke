@@ -24,8 +24,12 @@ import {
   AccordionPanel,
   Badge,
   Body1,
+  Button,
   Caption1,
   Link,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
   Text,
   makeStyles,
   tokens,
@@ -34,6 +38,7 @@ import { cleanGuid } from '../../../utils/guid';
 import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import { useDecisionItem } from '../decisionItemContext';
+import { refusedEditLabel } from '../refusedEditLabels';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalL },
@@ -50,6 +55,28 @@ const useStyles = makeStyles({
   formal: { fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 },
   otherList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
   lineLink: { alignSelf: 'flex-start' },
+  // The edits left to make by hand (intake approval item, task 015b): a count, a short list, and the cap note.
+  byHand: {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: tokens.spacingVerticalXS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  byHandList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
+  // The claim prerequisite (task 025): a prompt, one button and the answer.
+  claim: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    rowGap: tokens.spacingVerticalS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
 });
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -68,7 +95,9 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
 }
 
 export const FoundStep: React.FC = () => {
-  const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks } = useDecisionItem();
+  const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, claim } = useDecisionItem();
+  // Task 015b: the edits left to make by hand (an intake approval item); none, nothing shows.
+  const refusedEdits = plan.refusedEdits && plan.refusedEdits.count > 0 ? plan.refusedEdits : null;
   // Items closed in this session (recorded here, or resolved by Also resolve) are no longer open.
   const otherOpen = item.otherOpenItems.filter(o => !closedIds.has(o.signalId));
   const styles = useStyles();
@@ -136,6 +165,75 @@ export const FoundStep: React.FC = () => {
           ))}
         </Caption1>
       </div>
+
+      {claim && !closed ? (
+        <div className={styles.claim} data-testid="claim-prerequisite">
+          {claim.satisfied ? (
+            <Caption1 className={styles.meta} data-testid="claim-held">
+              Claimed by you
+            </Caption1>
+          ) : claim.claimedByOther ? (
+            <Body1 data-testid="claim-other">
+              {claim.claimedByName ? `Claimed by ${claim.claimedByName}.` : 'Claimed by someone else.'}
+            </Body1>
+          ) : (
+            <>
+              <Body1>
+                {claim.canClaim
+                  ? 'Claim this item before you decide it.'
+                  : claim.callerCanClaim
+                    ? 'Claim this item in Spaarke before you decide it.'
+                    : "Someone in the request's legal team must claim this item before it is decided."}
+              </Body1>
+              {claim.canClaim ? (
+                <Button
+                  appearance="primary"
+                  disabled={claim.running}
+                  icon={claim.running ? <Spinner size="tiny" /> : undefined}
+                  onClick={claim.run}
+                  data-testid="claim-button"
+                >
+                  Claim
+                </Button>
+              ) : null}
+            </>
+          )}
+          {claim.failure ? (
+            <MessageBar intent="error" role="status" data-testid="claim-failure">
+              <MessageBarBody>{claim.failure}</MessageBarBody>
+            </MessageBar>
+          ) : null}
+        </div>
+      ) : null}
+
+      {refusedEdits && !closed ? (
+        <div className={styles.byHand} data-testid="by-hand">
+          <Text weight="semibold" data-testid="by-hand-heading">
+            Changes to make by hand ({refusedEdits.count})
+          </Text>
+          <Caption1 className={styles.meta}>
+            These changes could not be placed in the document, so the copy you approve does not contain them.
+          </Caption1>
+          <ul className={styles.byHandList}>
+            {refusedEdits.edits.map((edit, i) => (
+              <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
+                {/* The edit's plan index is deliberately not shown: it is not the clause table's row number (1..N). */}
+                <Body1>
+                  {edit.topicId ? edit.topicId : 'Topic not named'}
+                  {' - '}
+                  {refusedEditLabel(edit.code)}
+                </Body1>
+              </li>
+            ))}
+          </ul>
+          {refusedEdits.shown < refusedEdits.count ? (
+            <Caption1 className={styles.meta} data-testid="by-hand-capped" role="status">
+              Showing {refusedEdits.shown} of {refusedEdits.count}. The clause table filed with the outputs lists every
+              one.
+            </Caption1>
+          ) : null}
+        </div>
+      ) : null}
 
       {item.sentence ? (
         <blockquote className={styles.sentence} data-testid="rule-sentence">

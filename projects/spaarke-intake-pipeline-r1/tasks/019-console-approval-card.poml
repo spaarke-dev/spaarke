@@ -1,54 +1,72 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="019" project="spaarke-intake-pipeline-r1">
   <metadata>
-    <title>FR-11: Console approval Work Item card (Fluent v9): outputs, clause table, Claim / Approve / Reject through the task-017 endpoint</title>
+    <title>FR-11: Console decides intake Work Items in the shared Decision wizard: no-dismissal path, per-action left-open note, Claim (wizard + Worklist row), intake work type</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
-    <rigor-reason>Modifies and creates .tsx/.ts code in src/solutions/SpaarkeAi (frontend, fluent-ui tags).</rigor-reason>
+    <rigor-reason>Modifies .ts/.tsx in the shared @spaarke/ui-components DecisionWizard and Worklist (ontology-owned components used by the Console, LegalWorkspace and the Copilot widget), the SpaarkeAi host, a C# Console label file and a Dataverse option set.</rigor-reason>
     <model-tier>sonnet</model-tier>
-    <model-tier-reason>Single UI component composed from existing ConsoleKit / StatusBadge parts with an explicit visual spec and a fixed endpoint contract.</model-tier-reason>
+    <model-tier-reason>Each change is small and fully specified (exact files, line areas, must-fire / must-not-fire tests); the shared-lib blast radius is held by optional seams and ontology-r1's review, not by model judgment.</model-tier-reason>
     <effort>high</effort>
     <parallel-group>P1-D</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>017</deps>
-    <tags>frontend, fluent-ui, react, typescript</tags>
-    <estimated-effort>4-5 hours</estimated-effort>
+    <deps>017, 016</deps>
+    <tags>frontend, fluent-ui, react, typescript, dataverse</tags>
+    <estimated-effort>5-6 hours</estimated-effort>
   </metadata>
 
-  <prompt>Build the Console card an attorney uses to decide an intake approval Work Item: it shows the request, the run's output documents and the page-1 clause table, and offers Claim, Approve and Reject, each calling `POST /api/intake/runs/{runId}/decision` (task 017) through `authenticatedFetch`. Compose it from `@spaarke/ui-components` parts first (ADR-012); add only what does not exist.</prompt>
-  <role>SPAARKE platform developer. Expert in React 19 code pages, Fluent UI v9 and @spaarke/ui-components. Follow ADRs strictly.</role>
-  <goal>`IntakeApprovalCard.tsx` and `intakeApprovalService.ts` in the Console, mounted where the Console shows an intake approval Work Item, with the visual spec below, every 017 status code mapped to a user message, dark mode correct, and component tests.</goal>
+  <prompt>Make the Console's existing Decision wizard work for the intake Work Items tasks 016 and 017 raise (approval: `approve-intake` / `reject-intake`; triage: `complete-triage`). There is NO separate intake card (owner, 2026-11-30: "Reuse the wizard"). Four changes: (A) an empty `plan.dismissalReasons` means no dismissal path; (B) a per-action left-open note so a completed triage does not say "Inquiry sent"; (C) Claim offered BOTH in the wizard (an optional pre-decision seam) and on the Worklist row (an optional host callback), both calling `POST /api/v1/intake/requests/{requestId}/claim` through ONE client function (owner, 2026-11-30: "add both"); (D) a new intake work type so the items stop showing under "Other".</prompt>
+  <role>SPAARKE platform developer. Expert in React 19 code pages, Fluent UI v9 and @spaarke/ui-components. Follows ADRs strictly; treats the DecisionWizard and Worklist as another project's shared components (ontology-r1 reviews every change to them).</role>
+  <goal>An attorney in the Console opens an intake approval or triage item, claims it (from the row or inside the wizard), and records Approve, Reject or Complete triage without hitting a dismissal dead end or a wrong status message; the item is counted and labelled as intake, not "Other". Every other Decide / Do item, the Copilot decisions widget and LegalWorkspace behave exactly as before.</goal>
 
   <context>
-    <background>Spec FR-11 and Owner Clarification "Approve UI" (Console Work Item AND MDA form, one endpoint). The approval Work Item is a Dataverse `task` created by 017 (regarding the request). Precedent for a type-specific Work Item action in the Console: Worklist billing items open Invoice Review through a host callback (`openInvoiceReview`) instead of the Decision wizard. Data reads (output documents, clause-table rows on `sprk_analysisoutput`) follow `docs/standards/DATA-ACCESS-DECISION-CRITERIA.md`.</background>
+    <background>Task 017 replaced the planned `task` + `/api/intake/runs/{runId}/decision` endpoint with a Decide-lane Signal on `sprk_servicerequest` (policy POL-INTAKE-APPROVAL; task 016 adds POL-INTAKE-TRIAGE). The Console lists it in the Worklist and opens the shared DecisionWizard, which already renders Approve (optional "Approval note") and Reject (required "Reason for rejecting") from the catalog and commits through `POST /api/v1/signals/{signalId}/decision`. The plan for an intake item offers NO dismissal reasons (ontology-r1 F1). Approve, reject and complete-triage require a prior claim by the caller (otherwise the commit refuses, 409-class). Claim is NOT a decision: it has its own route, writes no Decision Record, and answers 200 / 401 / 403 / 404 / 409 (`INTAKE_RUN_WRONG_STATE` or `INTAKE_ALREADY_CLAIMED`) / 503 (`INTAKE_DISABLED` or `INTAKE_UNAVAILABLE`) with a `reasonCode` extension. Sources: `notes/017-approval.md`, `notes/016-triage.md`, `notes/decisions.md` (2026-11-28 rows), this POML's notes (items 1–6 carried from 016/017). The NDA outputs and clause table are task 015's output and are NOT shown by this task (see notes).</background>
     <relevant-files>
-      <file role="new">src/solutions/SpaarkeAi/src/components/workspace/IntakeApprovalCard.tsx</file>
-      <file role="new">src/solutions/SpaarkeAi/src/services/intakeApprovalService.ts</file>
-      <file role="new">src/solutions/SpaarkeAi/src/components/workspace/__tests__/IntakeApprovalCard.test.tsx</file>
-      <file role="canonical-reference">src/solutions/SpaarkeAi/src/components/conversation/DocumentPerItemCards.tsx (Console card chrome: makeStyles + tokens, Button usage)</file>
-      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/ConsoleKit/index.ts (RecordRow, StatusBar, EvidenceLine, consoleStatus badges)</file>
-      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/StatusBadge/index.ts</file>
-      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/Worklist/openInvoiceReview.ts and WorklistWidget.tsx (host-callback precedent for a type-specific Work Item: prop `openInvoiceReview`)</file>
-      <file role="canonical-reference">src/solutions/SpaarkeAi/src/services/authInit.ts (authenticatedFetch :96)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/steps/ConfirmStep.tsx (~327-345: dismissal mode when no action is picked)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/decisionDraft.ts (dismissalValid)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/decisionRecording.ts (~121-126: left-open note)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionItemWizard.tsx (~556: left-open status text; the pre-decision seam's placement)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx (DecisionWizardProps :56-103: add the optional pre-decision seam)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/decisionWizardLauncher.ts and DecisionWizardHost.tsx (carry the seam through a launch, like loadItem)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Worklist/WorklistWidget.tsx (add the optional row Claim callback, mirroring `openInvoiceReview` :97-100, :330-341)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Worklist/types.ts (WorkType union: the new intake value)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Worklist/laneCountFilters.ts (+ __tests__/laneCountFilters.parity.test.ts corpus)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/DecideLaneCategories.cs (the Copilot lane label for the new work type)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Policy/Entity.xml (sprk_worktype: one new local option, next free value)</file>
+      <file role="modify">config/intake-approval.policies.json (set the new work type on both intake policies, as the definition kind allows; read by `scripts/intake/Apply-IntakeApprovalPolicy.ps1`, which stays NOT RUN, and by `IntakeApprovalPolicyDefinitionTests`)</file>
+      <file role="new">src/solutions/SpaarkeAi/src/services/intakeClaimService.ts (the ONE claim call: `claimIntakeRequest(requestId)` via `authenticatedFetch`, typed result with the reasonCode → message map)</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/shell/ThreePaneShell.tsx or the SpaarkeAi Worklist / DecisionWizardHost mount (wire the two optional seams for intake items only)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/Worklist/WorklistWidget.tsx `openInvoiceReview` (optional host callback for one item kind; absent = unchanged)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx optional seams `collectBecause`, `evidenceLinks`, `confirmGuardMs` ("Absent or false: … as before")</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Intake/IntakeApprovalEndpoints.cs (claim route, reason codes, fixed details)</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/src/services/authInit.ts (authenticatedFetch)</file>
     </relevant-files>
     <dependencies>
-      <dependency task="017" status="pending">Decision endpoint, status codes, Work Item regarding the request.</dependency>
+      <dependency task="017" status="complete">Decide-lane approval, claim route, approve-intake / reject-intake.</dependency>
+      <dependency task="016" status="complete">Triage item and complete-triage.</dependency>
     </dependencies>
   </context>
 
   <constraints>
-    <constraint source="ADR-012">SCOPE = every visual part of the card. Use `RecordRow`, `StatusBar`/`CONSOLE_STATE_BADGES` and `StatusBadge` from `@spaarke/ui-components` where they fit; a new shared-lib component is out of scope. If surfacing the card needs a WorklistWidget prop, make only an additive optional prop mirroring `openInvoiceReview` and run `/conflict-check`.</constraint>
-    <constraint source="ADR-021">SCOPE = the new component. Fluent v9 only, `tokens.*` for every color/spacing/radius, no hex or rgb literals, icons from `@fluentui/react-icons` (currentColor); theme from the host FluentProvider (dark mode must work).</constraint>
-    <constraint source="ADR-028">SCOPE = every BFF call in `intakeApprovalService.ts`. Use `authenticatedFetch` from `services/authInit.ts`; no other token code.</constraint>
-    <constraint source="ADR-002">SCOPE = the card. It never writes stage, run or assigned attorney directly; decisions go only through the 017 endpoint. Buttons disable while a call is in flight (no double submit).</constraint>
-    <constraint source="ADR-015">SCOPE = client logging and telemetry. Ids and status codes only; never document text, clause text or the reject reason.</constraint>
-    <constraint source="project">SCOPE = visual direction (binding): Fluent v9 `Card` (appearance "filled-alternative"), full pane width, padding `tokens.spacingVerticalM`/`spacingHorizontalM`, gap `spacingVerticalS`. Header: request name (Subtitle2) + StatusBadge "Awaiting approval" + harness label "NDA review" (Caption1, `colorNeutralForeground3`) + the pinned standard version. Section "Outputs": one `RecordRow` per output document (icon `DocumentRegular`, name, open link). Section "Clause table": Fluent `Table` size="small", columns Topic | Our position | Action (Edited / Comment / Manual), first 8 rows then a "Show all" Link. Footer right-aligned: Button appearance="primary" "Approve", Button "Reject" (opens a Dialog with a required Textarea "Reason"), Button appearance="subtle" "Claim" (only when no attorney assigned). Errors in a `MessageBar` intent="error" above the footer.</constraint>
+    <constraint source="owner 2026-11-30">SCOPE = this task. No separate intake approval card and no second decision surface: decisions are recorded only by the shared DecisionWizard through the commit route.</constraint>
+    <constraint source="ADR-012">SCOPE = every change under `src/client/shared/Spaarke.UI.Components/`. Additive and optional only: a new prop / launch field whose absence leaves current behaviour byte-for-byte the same. The shared components take data and callbacks through props; no intake route, `fetch` or Xrm in the shared lib (the SpaarkeAi host supplies the claim callback). Run `/conflict-check` (hot path).</constraint>
+    <constraint source="owner 2026-11-30">SCOPE = Claim. One client function (`intakeClaimService.claimIntakeRequest`) serves BOTH the wizard seam and the Worklist row; both show the same messages from the same reasonCode map. After a 200 the wizard re-enables the decision actions and the Worklist reloads the row.</constraint>
+    <constraint source="ontology-r1 2026-11-28">SCOPE = the no-dismissal fix (A). An empty `dismissalReasons` hides the dismissal box and its validation; with no action picked the panel says to choose one of the item's actions to continue. A plan WITH dismissal reasons behaves exactly as today. Applies to the approval plan and the triage plan `["complete-triage"]`.</constraint>
+    <constraint source="ontology-r1 2026-11-28">SCOPE = the left-open note (B). The note is chosen per taken action: `complete-triage` → "Triage completed; the item closes shortly"; the inquiry actions keep "Inquiry sent, still open"; the Suppressed disclosure note is unchanged.</constraint>
+    <constraint source="ADR-002">SCOPE = the client. Nothing writes stage, run, claimer or Signal state through Xrm.WebApi; claim goes only through the claim route, decisions only through the commit route.</constraint>
+    <constraint source="ADR-021">SCOPE = new or changed UI. Fluent v9, `tokens.*` only, no colour literals, icons from `@fluentui/react-icons`, dark mode correct. Claim is a Button (appearance "primary" in the wizard when it is the only possible next step; "subtle" on the row), disabled while the call is in flight.</constraint>
+    <constraint source="ADR-028">SCOPE = the claim call. `authenticatedFetch` from `services/authInit.ts`; no other token code.</constraint>
+    <constraint source="ADR-015">SCOPE = client logging. Ids, status and reason codes only; never the reject reason, approval note or document text.</constraint>
+    <constraint source="project CLAUDE.md §5">SCOPE = the work type option (D). Editing `sprk_Policy/Entity.xml` in solution source is allowed; importing the solution or adding the option on dev needs the owner's OK first. The option is the next free local value; ontology-r1 reviews it with `DecideLaneCategories.cs`, `laneCountFilters.ts` and the parity corpus.</constraint>
+    <constraint source="tests/CLAUDE.md">SCOPE = tests. Jest/RTL tests beside the changed shared components (KEEP paths); a C# test for the new DecideLaneCategories label if that file has one. Every behaviour change has a must-fire and a must-not-fire test.</constraint>
   </constraints>
 
   <knowledge>
     <files>
+      <file>projects/spaarke-intake-pipeline-r1/notes/017-approval.md</file>
+      <file>projects/spaarke-intake-pipeline-r1/notes/016-triage.md</file>
       <file>.claude/skills/fluent-v9-component/SKILL.md</file>
       <file>.claude/constraints/pcf.md</file>
       <file>.claude/constraints/theme-consistency.md</file>
@@ -60,102 +78,108 @@
       <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
       <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
       <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
       <file>.claude/skills/ui-test/SKILL.md</file>
       <file>.claude/skills/code-page-deploy/SKILL.md</file>
     </files>
     <patterns>
+      <pattern name="Optional seam on a shared component" location="src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx">`collectBecause` / `evidenceLinks`: "Absent or false: … as before".</pattern>
+      <pattern name="Item-kind host callback on the Worklist" location="src/client/shared/Spaarke.UI.Components/src/components/Worklist/WorklistWidget.tsx">`openInvoiceReview`.</pattern>
       <pattern name="Fluent v9 authoring" location=".claude/patterns/ui/fluent-v9-component-authoring.md">makeStyles + tokens, no literals.</pattern>
       <pattern name="Fluent v9 theming" location=".claude/patterns/ui/fluent-v9-theming.md">Host FluentProvider; dark mode.</pattern>
-      <pattern name="Control init" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped; the card has no PCF init.</pattern>
+      <pattern name="Control init" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped; no PCF here.</pattern>
       <pattern name="Theme management" location=".claude/patterns/pcf/theme-management.md">Tag-mapped; follow the host theme.</pattern>
     </patterns>
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Load the knowledge files; confirm where the Console shows Work Items (Worklist via the embedded workspace, or a Console surface) and pick the mount point; declare RIGOR FULL, tier sonnet, effort high.</step>
-    <step order="2">Write `intakeApprovalService.ts`: `decide(runId, action, reason?)` → typed result `{ ok } | { status, errorCode, message }`; read helpers for the run's output documents and clause-table rows per the data-access criteria.</step>
-    <step order="3">Write `IntakeApprovalCard.tsx` per the visual constraint; map 401/403 → "Only the owning legal team can decide this request", 404 → "This request no longer needs a decision", 409 → "Already decided or claimed — refreshed" (reload), 503 → "Intake approval is turned off".</step>
-    <step order="4">Mount it for intake approval Work Items (additive host-callback prop if the Worklist is the surface).</step>
-    <step order="5">Write component tests (render, each response mapping, reject requires a reason, buttons disabled in flight); run `npm run build` and tests in src/solutions/SpaarkeAi.</step>
-    <step order="6">Update TASK-INDEX.md: set this task's status cell to `✅ [done]`.</step>
-    <step order="7">Document the chosen mount point and any deviation in projects/spaarke-intake-pipeline-r1/notes/.</step>
+    <step order="1">Load the knowledge files and the claim route; run `/conflict-check`; confirm where the SpaarkeAi Console mounts the Worklist and the DecisionWizardHost; declare RIGOR FULL, tier sonnet, effort high.</step>
+    <step order="2">(A) No-dismissal path in ConfirmStep.tsx + decisionDraft.ts. Tests: must-fire for an approval plan and for the triage plan (no dismissal box, guidance text shown, recording possible once an action is picked); must-not-fire for an ordinary Decide plan whose dismissal still works.</step>
+    <step order="3">(B) Per-action left-open note in decisionRecording.ts / DecisionItemWizard.tsx. Tests: must-fire for complete-triage; must-not-fire for the budget inquiry (keeps "Inquiry sent, still open").</step>
+    <step order="4">(D) Work type: add the option to `sprk_Policy/Entity.xml` (next free local value), the WorkType union, the lane count filters + parity corpus, the DecideLaneCategories label, and the intake policy definitions. Do not import or seed.</step>
+    <step order="5">(C) Claim: write `intakeClaimService.ts` (reasonCode → message: 403/INTAKE_FORBIDDEN "Only the request's owning team can claim it"; 404 "This request no longer needs a decision"; 409 INTAKE_ALREADY_CLAIMED "Someone else has claimed this request"; 409 INTAKE_RUN_WRONG_STATE "This request is no longer waiting for approval or triage"; 503 INTAKE_DISABLED "Intake approval is switched off right now"; other 503 / network "The request could not be claimed right now. Try again."). Add the optional wizard seam (a pre-decision action the host supplies per item: label, run, result message) and the optional Worklist row callback; wire both in SpaarkeAi for Decide items whose core record type is `sprk_servicerequest` and whose work type is the intake work type.</step>
+    <step order="6">Tests: the seam and the row callback absent → no Claim anywhere and every existing test passes unchanged; present → Claim shown on intake rows only, one call per click (disabled in flight), each reasonCode mapped, 200 reloads the row / re-enables the wizard actions. Run the shared-lib tests, `npm run build` and tests in src/solutions/SpaarkeAi, the BFF build if DecideLaneCategories changed, and client-lint before push.</step>
+    <step order="7">Send ontology-r1 the change for review (their components); fix findings.</step>
+    <step order="8">Update TASK-INDEX.md: set this task's status cell to `✅ [done]`.</step>
+    <step order="9">Document deviations, the mount points and the follow-ups in projects/spaarke-intake-pipeline-r1/notes/019-console-intake-decide.md.</step>
   </steps>
 
   <escalation>
-    <trigger>If showing the card requires changing more than one additive optional prop in `@spaarke/ui-components` Worklist or any edit in `src/solutions/LegalWorkspace/`, STOP and escalate (shared-lib/hot-path change beyond this task).</trigger>
-    <trigger>If the data-access criteria require a BFF read for outputs or clause rows and no endpoint exists (task 024 is the run-status read), STOP and escalate rather than adding a BFF endpoint here.</trigger>
+    <trigger>If any change to the shared DecisionWizard or Worklist cannot be made additive and optional (an existing prop, default or test result would change), STOP and escalate.</trigger>
+    <trigger>If wiring the seams needs any edit in `src/solutions/LegalWorkspace/` or in `src/client/widgets/spaarke-decisions/`, STOP and escalate (other hosts; out of scope).</trigger>
+    <trigger>If identifying an intake item needs data the Worklist row does not carry (core record type and work type), STOP and escalate rather than adding a BFF read.</trigger>
+    <trigger>Before adding the work type option on dev or importing the solution, STOP and get the owner's explicit OK.</trigger>
   </escalation>
 
   <justification>
-    <existing>CAPABILITY-INDEX: no intake/approval card row. Closest: `DocumentPerItemCards.tsx` (action cards, chat-routed, no decision call); `ConsoleKit` parts (RecordRow, StatusBar) and `StatusBadge` are reused; Worklist `openInvoiceReview` is the type-specific Work Item precedent (plan §2 "No work-item card component exists yet").</existing>
-    <extension>No: DocumentPerItemCards sends chat instructions for a document tab, not a record decision; the Decision wizard records Decide-lane judgments, not intake approvals. The card composes the existing parts.</extension>
-    <cost-of-doing-nothing>An attorney in the Console cannot see the NDA outputs and clause table next to the decision, so approval happens only in the model-driven form, breaking the owner's "both surfaces" decision (FR-11 e).</cost-of-doing-nothing>
+    <existing>The shared DecisionWizard already renders and commits approve-intake / reject-intake / complete-triage; the Worklist already lists the items. The claim route exists (017). `openInvoiceReview` is the precedent for an item-kind host callback; `collectBecause` / `evidenceLinks` for optional wizard seams.</existing>
+    <extension>Yes, and only that: two optional seams, a no-dismissal branch, a per-action note and one work type option. The one new file is the SpaarkeAi claim client (the shared lib must not call routes).</extension>
+    <cost-of-doing-nothing>An intake item opened in the Console is stuck in an empty "Reason for dismissing" box, cannot be claimed (so approve and reject are refused), says "Inquiry sent" after a completed triage, and is counted under "Other": FR-11's Console path does not work.</cost-of-doing-nothing>
   </justification>
 
   <ui-tests>
-    <test name="Card renders for an approval Work Item">
+    <test name="Claim from the row and from the wizard">
       <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
       <steps>
-        <step>Open the Console with a synthetic NDA run in AwaitingApproval.</step>
-        <step>Open its Work Item; verify header, Outputs rows (3 documents), clause table (≤ 8 rows + Show all), Approve/Reject/Claim.</step>
-        <step>Check the console for errors.</step>
+        <step>With a synthetic request in Awaiting approval (policy seeded on dev with the owner's go), open the Console Worklist.</step>
+        <step>Click Claim on the intake row; verify one POST to `/api/v1/intake/requests/{id}/claim` and the row reloads claimed.</step>
+        <step>On a second unclaimed item, open the wizard; verify Claim is shown and Approve / Reject become available after it succeeds.</step>
+        <step>Check the browser console for errors.</step>
       </steps>
-      <expected>Card renders per the visual spec with no console errors.</expected>
+      <expected>One call per click; same messages in both places; no console errors.</expected>
     </test>
-    <test name="Approve and Reject">
+    <test name="Approve, Reject, Complete triage">
       <steps>
-        <step>Click Approve; verify one POST to `/api/intake/runs/{run-id}/decision` with action "approve" and the card shows the approved state.</step>
-        <step>On another run click Reject; verify the Dialog requires a reason and the POST carries action "reject".</step>
-        <step>Double-click Approve quickly; verify one request is sent.</step>
+        <step>Approve a claimed approval item; verify no dismissal box appears and the item closes.</step>
+        <step>Reject another; verify the reason is required.</step>
+        <step>Complete a claimed triage item; verify the status reads "Triage completed; the item closes shortly".</step>
       </steps>
-      <expected>One call per decision; state updates; no duplicate submits.</expected>
+      <expected>Each decision records once through the commit route; no dead end.</expected>
     </test>
-    <test name="Forbidden and conflict">
+    <test name="Other items unchanged">
       <steps>
-        <step>As a user outside the owning team, click Approve.</step>
-        <step>Approve a run already approved from the MDA form.</step>
+        <step>Open an ordinary Decide item with dismissal reasons and a budget inquiry item.</step>
       </steps>
-      <expected>403 shows the team MessageBar; 409 shows "Already decided" and reloads.</expected>
+      <expected>No Claim button; dismissal and "Inquiry sent, still open" behave as before.</expected>
     </test>
     <test name="Dark Mode Compliance (ADR-021)">
       <steps>
-        <step>Switch the Console to dark theme.</step>
-        <step>Verify card, table, badges, dialog and MessageBar adapt (no white backgrounds, no black text); icons use currentColor.</step>
+        <step>Switch the Console to dark theme; open the Worklist and the wizard on an intake item.</step>
       </steps>
-      <expected>All colors come from Fluent v9 tokens.</expected>
+      <expected>Claim buttons, guidance text and messages use tokens; no light-only styling.</expected>
     </test>
   </ui-tests>
 
   <tools>
-    <tool name="npm">Build and test src/solutions/SpaarkeAi (`npm run build`, tests)</tool>
+    <tool name="npm">Build and test Spaarke.UI.Components and src/solutions/SpaarkeAi</tool>
+    <tool name="dotnet">BFF build + tests if DecideLaneCategories.cs changes</tool>
   </tools>
 
   <outputs>
-    <output type="code">src/solutions/SpaarkeAi/src/components/workspace/IntakeApprovalCard.tsx</output>
-    <output type="code">src/solutions/SpaarkeAi/src/services/intakeApprovalService.ts</output>
-    <output type="test">src/solutions/SpaarkeAi/src/components/workspace/__tests__/IntakeApprovalCard.test.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/** (no-dismissal path, left-open note, optional pre-decision seam)</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/Worklist/** (optional row claim callback, intake work type, count filters)</output>
+    <output type="code">src/solutions/SpaarkeAi/src/services/intakeClaimService.ts and the SpaarkeAi wiring</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/DecideLaneCategories.cs</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Policy/Entity.xml</output>
+    <output type="test">Jest/RTL tests beside the changed shared components and in src/solutions/SpaarkeAi</output>
+    <output type="doc">projects/spaarke-intake-pipeline-r1/notes/019-console-intake-decide.md</output>
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Given an intake approval Work Item, the Console shows the card with header, output documents, clause table and the three actions per the visual spec.</criterion>
-    <criterion testable="true">Approve, Reject and Claim each send exactly one POST to `/api/intake/runs/{runId}/decision` with the matching action via `authenticatedFetch`; buttons are disabled while in flight.</criterion>
-    <criterion testable="true">Reject cannot be sent without a non-empty reason; cancelling the dialog sends nothing.</criterion>
-    <criterion testable="true">Negative: 401/403, 404, 409 and 503 each show their mapped message; 409 reloads the card; a network failure shows an error MessageBar and leaves the buttons usable.</criterion>
-    <criterion testable="true">The card writes nothing to Dataverse directly and logs no document, clause or reason text.</criterion>
-    <criterion testable="true">Dark mode renders with tokens only (no color literals in the new files).</criterion>
-    <criterion testable="true">SpaarkeAi builds and its tests pass. Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">A plan with no dismissal reasons (approval and triage) shows no dismissal box, tells the user to choose an action, and records once an action is picked.</criterion>
+    <criterion testable="true">Negative: a plan with dismissal reasons dismisses exactly as before (existing tests unchanged and passing).</criterion>
+    <criterion testable="true">After complete-triage the status reads the triage note; negative: a budget inquiry still reads "Inquiry sent, still open".</criterion>
+    <criterion testable="true">Claim appears on the Worklist row AND in the wizard for intake items only; both call `POST /api/v1/intake/requests/{requestId}/claim` through `claimIntakeRequest` once per click, disabled while in flight.</criterion>
+    <criterion testable="true">Each claim outcome (200, 401/403, 404, 409 ALREADY_CLAIMED, 409 WRONG_STATE, 503 DISABLED, other 503 / network) shows its mapped message in both places; 200 reloads the row and enables the wizard's actions.</criterion>
+    <criterion testable="true">Negative: with neither optional seam supplied (LegalWorkspace, the Copilot widget), nothing renders differently and their tests pass unchanged.</criterion>
+    <criterion testable="true">The new work type option exists in solution source with the next free local value; intake rows count under it, not "Other"; the parity corpus and DecideLaneCategories cover it.</criterion>
+    <criterion testable="true">Negative: no client code writes stage, claimer, run or Signal state through Xrm.WebApi, and nothing logs a reason, note or document text.</criterion>
+    <criterion testable="true">Shared-lib, SpaarkeAi (and BFF, if touched) build and tests pass; client-lint passes; ontology-r1 has reviewed the shared-component changes.</criterion>
   </acceptance-criteria>
 
-  <notes>Unconfirmed at authoring time: which Console surface lists Work Items (the Worklist lives in `@spaarke/ui-components` and is registered by `src/solutions/LegalWorkspace/src/sections/worklist.registration.ts`). Step 1 settles it; the escalation trigger bounds the change. Deploy is in task 029 (code-page-deploy / `scripts/Deploy-SpaarkeAi.ps1`). Synthetic NDAs only for any demo data (NFR-10).
-
-REVISE FOR THE DECIDE LANE before running. Since task 017, approval is a Decide-lane Work Item: a plan with `approve-intake` / `reject-intake` committed through the decision commit route, plus the claim route. It is not a `task` plus an endpoint; see `notes/017-approval.md` and `notes/decisions.md` 2026-11-28. Carried in from 017 (ontology-r1, 2026-11-28):
-(1) MUST land before the intake approval policy is enabled. The shared DecisionWizard does not treat an empty `plan.dismissalReasons` as "no dismissal". With no action picked, the panel goes into dismissal mode with an empty "Reason for dismissing" dropdown (ConfirmStep.tsx ~327-345), and `decisionDraft.ts` dismissalValid never passes, so the user is stuck. Fix: an empty list means no dismissal path; the panel says to choose one of the item's actions to continue, and hides the dismissal box. Jest tests: must-fire for an intake-shaped plan; must-not-fire for an ordinary Decide plan, whose dismissal still works. Run client-lint before push. ontology-r1 reviews it (their component).
-(2) The work type. Today the item shows under "Other". Add the new `sprk_policy.sprk_worktype` option: an ontology-table schema change, owner approval, in the solution source where sprk_policy lives, the next free local value. Add the Console labels (`DecideLaneCategories.cs`, `laneCountFilters.ts`) and the parity corpus. ontology-r1 reviews.
-(3) Approve needs a prior claim, so the card offers Claim first.
-Carried in from 016 (2026-11-28). Both MUST land before either intake policy (POL-INTAKE-APPROVAL, POL-INTAKE-TRIAGE) is enabled:
-(4) Item (1) also covers the triage plan `["complete-triage"]`, which offers no dismissal.
-(5) The wizard's left-open message is wrong for complete-triage. Every non-resolving outcome (InquirySent or Unchanged) gets the inquiry note, so a completed triage says "Inquiry sent, still open" (`src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/decisionRecording.ts` ~121-126, `DecisionItemWizard.tsx` ~556). Fix: a per-action left-open note, for example "Triage completed; the item closes shortly". Keep the inquiry note for the inquiry actions. Jest must-fire test for complete-triage; must-not-fire test for the budget inquiry. ontology-r1 reviews it (their component).
-(6) A triage item is claimed the same way as an approval item (the claim route accepts Needs triage), so the triage card also offers Claim first.</notes>
+  <notes>Revised 2026-11-30 for the Decide lane (owner: "Reuse the wizard"; Claim: "can we add both? wouldn't this be the better UX?" → yes: row and wizard, one client function). The earlier IntakeApprovalCard design (a `task` + `/api/intake/runs/{runId}/decision`) is superseded by task 017.
+Carried items, all covered above: (1) and (4) the no-dismissal path for the approval and triage plans; (2) the work type; (3) and (6) Claim first for approval and triage items; (5) the per-action left-open note. Items (1), (4) and (5) MUST land before either intake policy (POL-INTAKE-APPROVAL, POL-INTAKE-TRIAGE) is enabled.
+Not in this task: showing the NDA outputs and clause table beside the decision (they do not exist until task 015; add them as evidence the item carries, after 015, through the existing evidence lines — a follow-up to settle with ontology-r1 when 015 lands). The Copilot decisions widget gets no Claim here: an intake item decided there without a claim is refused (fails closed); a Copilot claim belongs with the MCP tools (task 044). Deploy is in task 029 (code-page-deploy / `scripts/Deploy-SpaarkeAi.ps1`). Synthetic NDAs only (NFR-10).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

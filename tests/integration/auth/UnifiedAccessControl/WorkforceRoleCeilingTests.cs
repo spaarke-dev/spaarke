@@ -297,6 +297,9 @@ public sealed class WorkforceRoleCeilingTests
     {
         WorkforceRoleCeilingGate.SubmitServiceRequest.Should().Equal(new WorkforceCeilingRequirement(ServiceRequest, AccessRights.Create));
         WorkforceRoleCeilingGate.ReadServiceRequests.Should().Equal(new WorkforceCeilingRequirement(ServiceRequest, AccessRights.Read));
+        // spaarke-intake-pipeline-r1 task 024 (uac-r2 ruling (a)): the run-status route also returns sprk_processingjob rows.
+        WorkforceRoleCeilingGate.ReadServiceRequestRuns.Should().Equal(
+            new WorkforceCeilingRequirement(ServiceRequest, AccessRights.Read), new WorkforceCeilingRequirement("sprk_processingjob", AccessRights.Read));
         WorkforceRoleCeilingGate.ReadServiceRequestDocuments.Should().Equal(
             new WorkforceCeilingRequirement(ServiceRequest, AccessRights.Read), new WorkforceCeilingRequirement(Document, AccessRights.Read));
         WorkforceRoleCeilingGate.UploadServiceRequestDocument.Should().Equal(

@@ -68,7 +68,7 @@ internal sealed class ShowDecisionsTool : McpToolDefinition
         "Use for: showing the signed-in user's Spaarke Decide lane, the Work Items waiting for their decision: the count per category "
         + "(as the Spaarke Console's category cards show them) and the top items, each with a link to open it in Spaarke. Where the host "
         + "shows widgets, the decisions widget lists the whole lane and is where items are decided. The optional category narrows the top "
-        + "items to one card: all, invoiceDecisions, askOutsideCounsel, approveOrRebudget, chaseReply or other. Privileged items are only "
+        + "items to one card: all, invoiceDecisions, reviewIntake, askOutsideCounsel, approveOrRebudget, chaseReply or other. Privileged items are only "
         + "counted, as 'N privileged items — open to review'; they are reviewed in the widget or in Spaarke. "
         + "Not for: completing, dismissing or changing a decision (that happens in the widget or in Spaarke); the Do lane or items already "
         + "decided or closed; searching documents, matters or email; the details of one item.";

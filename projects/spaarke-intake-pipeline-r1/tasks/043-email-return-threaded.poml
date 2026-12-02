@@ -111,7 +111,7 @@
     <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-20. Threading in the requester's real client (Outlook) is verified live in task 049 with an owner-approved address.</notes>
+  <notes>Spec FR-20. Threading in the requester's real client (Outlook) is verified live in task 049 with an owner-approved address. From task 015a review (2026-12-01): the NDA harness creates every output Restricted (visible to the owning legal team, not the requester). The return step releases only the harness's ReturnRoles outputs (never the internal redline), through the canonical document write path, and attaches only those.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

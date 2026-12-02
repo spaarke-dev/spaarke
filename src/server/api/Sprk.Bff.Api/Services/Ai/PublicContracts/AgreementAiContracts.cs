@@ -1,3 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 // Request / result DTOs and the typed failure of IAgreementAi (spaarke-intake-pipeline-r1 task 004, FR-02).
@@ -141,7 +145,141 @@ public sealed record AgreementEditPlan
 /// An edit the BFF refused: its 0-based index in the model's <c>edits</c> array, why (<see cref="AgreementRefusalCodes"/>), and its
 /// pinned topic id (empty when the edit named no topic of the pinned standard: model text is never carried here).
 /// </summary>
-public sealed record AgreementRefusedEdit(int Index, string Code, string TopicId);
+/// <remarks>
+/// <see cref="Content"/> is the refused edit itself, kept so the caller can hand it back to
+/// <see cref="IAgreementAi.ReplanRefusedEditsAsync"/> for ONE rewrite (spaarke-intake-pipeline-r1 task 015b). It is document text:
+/// it is never part of equality, never serialized (<see cref="JsonIgnoreAttribute"/>) and prints as a placeholder, so logging the record,
+/// formatting it into a message or comparing it in a test failure cannot reveal it (ADR-015). The caller that needs it reads
+/// <see cref="Content"/> explicitly and writes it only to the staged plan blob.
+/// </remarks>
+public sealed record AgreementRefusedEdit(int Index, string Code, string TopicId)
+{
+    /// <summary>The refused edit, or null when none could be kept (a topic outside the pinned standard, or an engine refusal the caller did not supply it for).</summary>
+    [JsonIgnore]
+    public AgreementEditContent? Content { get; init; }
+
+    /// <summary>Index, code and topic only: the content never takes part in equality (see the remarks).</summary>
+    public bool Equals(AgreementRefusedEdit? other) =>
+        other is not null && Index == other.Index && string.Equals(Code, other.Code, StringComparison.Ordinal)
+        && string.Equals(TopicId, other.TopicId, StringComparison.Ordinal);
+
+    public override int GetHashCode() => HashCode.Combine(Index, Code, TopicId);
+}
+
+/// <summary>
+/// A refused edit's text, in the Action's edit shape (<c>topic</c>, <c>para</c>, <c>find</c>, <c>old</c>, <c>replace</c>, <c>after</c>,
+/// <c>insert</c>, <c>comment</c>, <c>summaryRow</c>). Document text: <see cref="ToString"/> withholds it, and it is never logged or put in
+/// an exception message (ADR-015). It may be written to the staged plan blob and nowhere a log or the run state would pick it up.
+/// </summary>
+public sealed class AgreementEditContent
+{
+    private static readonly string[] Members = ["topic", "para", "find", "old", "replace", "after", "insert", "comment"];
+
+    /// <summary>The edit's <c>para</c> key as the model wrote it (empty when it wrote none). Needed to anchor a by-hand comment.</summary>
+    public string Para { get; }
+
+    /// <summary>The edit as a JSON object in the Action's edit shape.</summary>
+    public string EditJson { get; }
+
+    public AgreementEditContent(string para, string editJson)
+    {
+        Para = para ?? throw new ArgumentNullException(nameof(para));
+        EditJson = editJson ?? throw new ArgumentNullException(nameof(editJson));
+    }
+
+    /// <summary>
+    /// Converts one edit of a plan (the engine's shape: <c>summary</c> with <c>n</c> and <c>bookmark</c>) into the Action's edit shape, for an
+    /// edit the redline engine refused. Members the plan edit does not have become null.
+    /// </summary>
+    /// <exception cref="ArgumentException">The element is not a plan edit object with string <c>para</c> and <c>topic</c> members.</exception>
+    public static AgreementEditContent FromPlanEdit(JsonElement planEdit)
+    {
+        if (planEdit.ValueKind != JsonValueKind.Object
+            || !planEdit.TryGetProperty("para", out var para) || para.ValueKind != JsonValueKind.String
+            || !planEdit.TryGetProperty("topic", out var topic) || topic.ValueKind != JsonValueKind.String)
+        {
+            throw new ArgumentException("The element is not a plan edit with para and topic members.", nameof(planEdit));
+        }
+
+        var model = new JsonObject();
+        foreach (var name in Members)
+        {
+            model[name] = planEdit.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+
+        JsonNode? row = null;
+        if (planEdit.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Object)
+        {
+            var summaryRow = new JsonObject();
+            foreach (var name in new[] { "section", "issue", "revision", "priority" })
+            {
+                summaryRow[name] = summary.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            }
+
+            row = summaryRow;
+        }
+
+        model["summaryRow"] = row;
+        return new AgreementEditContent(para.GetString()!, model.ToJsonString(ContentJson));
+    }
+
+    private static readonly JsonSerializerOptions ContentJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Withheld on purpose (see the class remarks).</summary>
+    public override string ToString() => "[refused edit content withheld]";
+}
+
+/// <summary>Input of <see cref="IAgreementAi.ReplanRefusedEditsAsync"/>.</summary>
+public sealed record AgreementReplanRequest
+{
+    /// <summary>The same segmentation <see cref="AgreementEditPlanRequest.SegmentationJson"/> carried: the closed <c>para_key</c> list and the engine's anchor texts.</summary>
+    public required string SegmentationJson { get; init; }
+
+    /// <summary>
+    /// The plan as it stands without the refused edits: <see cref="AgreementEditPlan.PlanJson"/> with every edit the engine refused removed (an
+    /// edit the pre-check refused is not in it already). It is replayed through the anchor pre-check so a rewrite is checked against the clause
+    /// as the kept edits leave it, and the accepted rewrites are appended to it.
+    /// </summary>
+    public required string KeptPlanJson { get; init; }
+
+    /// <summary>
+    /// The edits to rewrite, from <see cref="AgreementEditPlan.RefusedEdits"/> (and, for an engine refusal, built by the caller with
+    /// <see cref="AgreementEditContent.FromPlanEdit"/>). <see cref="AgreementRefusedEdit.Index"/> must be unique. One without a
+    /// <see cref="AgreementRefusedEdit.Content"/> or with no pinned topic is not sent to the model and comes back in
+    /// <see cref="AgreementReplanResult.StillRefused"/> as it was.
+    /// </summary>
+    public required IReadOnlyList<AgreementRefusedEdit> RefusedEdits { get; init; }
+
+    public string? TenantId { get; init; }
+
+    /// <summary>An identifier for log correlation (the request, run or document id). Never content.</summary>
+    public Guid? SubjectId { get; init; }
+}
+
+/// <summary>A refused edit that got an accepted rewrite: the refused edit's index and its topic. The rewrite itself is in <see cref="AgreementReplanResult.PlanJson"/>.</summary>
+public sealed record AgreementEditReplacement(int RefusedIndex, string TopicId);
+
+/// <summary>
+/// Result of one <see cref="IAgreementAi.ReplanRefusedEditsAsync"/> call: the plan with the accepted rewrites appended to the kept edits, which
+/// refused edits got one, and which did not. The facade never asks again.
+/// </summary>
+public sealed record AgreementReplanResult
+{
+    /// <summary>The kept plan plus the accepted rewrites (appended in refused-index order), schema-valid and ready for the engine; the kept plan unchanged when there is none.</summary>
+    public required string PlanJson { get; init; }
+
+    /// <summary>The number of edits in <see cref="PlanJson"/>.</summary>
+    public required int EditCount { get; init; }
+
+    /// <summary>The refused edits that got a rewrite which passed the exact-match pre-check, by refused index.</summary>
+    public required IReadOnlyList<AgreementEditReplacement> Replacements { get; init; }
+
+    /// <summary>
+    /// The refused edits with no accepted rewrite: the model wrote none, or its rewrite failed the pre-check (then <see cref="AgreementRefusedEdit.Code"/>
+    /// is the pre-check's code for the rewrite), or the edit was not sent. <see cref="AgreementRefusedEdit.Content"/> stays the ORIGINAL edit.
+    /// </summary>
+    public required IReadOnlyList<AgreementRefusedEdit> StillRefused { get; init; }
+}
 
 /// <summary>A finding on a section that cannot be edited (its <c>para_key</c> is null), with the model's comment for an attorney.</summary>
 public sealed record AgreementUnplaceableFinding(string TopicId, int SectionIndex, string Comment);

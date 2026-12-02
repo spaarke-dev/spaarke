@@ -63,7 +63,8 @@ import type { InvoiceBrowseSet } from './invoiceReviewBrowse';
 import { InvoiceReviewModal } from './InvoiceReviewModal';
 import { INVOICE_REVIEW_FAILED } from './openInvoiceReview';
 import { hasInvoiceReview } from './types';
-import type { InvoiceReviewTarget, OpenItemEvent, WorklistLane } from './types';
+import type { InvoiceReviewTarget, OpenItemEvent, WorklistItem, WorklistLane } from './types';
+import { WorklistClaim } from './WorklistClaim';
 import { useWorklistData } from './useWorklistData';
 import { useWorklistRefresh } from './useWorklistRefresh';
 import { WorklistRefreshBar } from './WorklistRefreshBar';
@@ -186,6 +187,19 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   // "Check for new items": the nightly Signal re-evaluation run on demand (server-side cooldown); the lists are read again when it ends.
   const refresh = useWorklistRefresh(service, reload);
 
+  // The row's claim (task 025), drawn from the item's own `claim` member: a Claim button, "Claimed by you" or "Claimed by {name}" under
+  // the row, and the lanes are read again after a claim succeeds. A row without `claim` renders exactly as before.
+  const claimItem = service.claim ? (id: string) => service.claim!(id) : undefined;
+  const renderItemAction = React.useCallback(
+    (item: WorklistItem): React.ReactNode =>
+      item.claim ? (
+        <WorklistClaim signalId={item.signalId} claim={item.claim} onClaim={claimItem} onDone={reload} />
+      ) : null,
+    // `service` is the dependency: `claimItem` is derived from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [service, reload]
+  );
+
   // Component state only: nothing here is stored, so a reload opens with every filter off.
   const [filters, setFilters] = React.useState<Record<WorklistLane, LaneFilterKey>>({ Decide: 'all', Do: 'all' });
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -295,6 +309,10 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           onRecorded: () => {
             outcome.recorded = true;
           },
+          // Task 025: a claim made in the wizard changes the row's claim: read the lanes again on close as well.
+          onClaimChanged: () => {
+            outcome.recorded = true;
+          },
         });
         if (!result.opened && result.reason === 'no-host') {
           if (opens.current.mounted) {
@@ -304,7 +322,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       } catch {
         if (opens.current.mounted) setNotice({ text: 'The decision wizard could not be opened.', intent: 'warning' });
       }
-      // What was recorded has left the lanes: read them again once the wizard is closed.
+      // What was recorded has left the lanes, or a claim changed a row: read them again once the wizard is closed.
       if (outcome.recorded && opens.current.mounted) reload();
     },
     [launchWizard, loaderFor, lookup, openLookup, openRecord, reload]
@@ -538,6 +556,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           onOpenItem={event => void openWizard(event, 'lanes')}
           onStart={() => startLane(lane)}
           aggregateRow={lane === 'Do' ? aggregateRow : undefined}
+          renderItemAction={renderItemAction}
         />
       ))}
 

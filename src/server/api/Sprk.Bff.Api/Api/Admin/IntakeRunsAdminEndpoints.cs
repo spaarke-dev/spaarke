@@ -58,6 +58,9 @@ public sealed record IntakeAwaitingDto(string Step, DateTimeOffset Since, bool D
 /// <summary>The routing decision the run stored: keys and a triage code only.</summary>
 public sealed record IntakeRouteDto(string? RequestType, string? DocumentType, string? HarnessKey, string? TriageCode);
 
+/// <summary>A requester status email that was not sent (task 020, FR-12): the request stage it was for and the closed code. Never the address or the text.</summary>
+public sealed record IntakeStatusEmailFailureDto(string Key, string Code);
+
 /// <summary>The 200 body of one run: the list fields plus the stages and the stored state's ids and flags. Never document text.</summary>
 public sealed record IntakeRunDetailDto(
     [property: JsonPropertyName("run")] IntakeRunSummaryDto Run,
@@ -73,7 +76,8 @@ public sealed record IntakeRunDetailDto(
     [property: JsonPropertyName("route")] IntakeRouteDto? Route,
     IReadOnlyList<Guid> ContentDocumentIds,
     Guid? OutputDocumentId,
-    IReadOnlyList<string> StoredSteps);
+    IReadOnlyList<string> StoredSteps,
+    IReadOnlyList<IntakeStatusEmailFailureDto> StatusEmailFailures);
 
 /// <summary>One dead-lettered intake message. Ids, the closed reason and counts only: never the body, its properties or its error text.</summary>
 public sealed record IntakeDlqMessageDto(
@@ -327,7 +331,8 @@ public static class IntakeRunsAdminEndpoints
             state?.Route is { } route ? new IntakeRouteDto(route.RequestType, route.DocumentType, route.HarnessKey, route.TriageCode) : null,
             state?.ContentDocumentIds ?? [],
             state?.Outputs?.OutputDocumentId,
-            state?.Steps.Keys.Order(StringComparer.Ordinal).ToList() ?? []);
+            state?.Steps.Keys.Order(StringComparer.Ordinal).ToList() ?? [],
+            state?.StatusEmailFailures?.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => new IntakeStatusEmailFailureDto(f.Key, f.Value)).ToList() ?? []);
     }
 
     // ── Runs: re-drive a held run (#3353) ───────────────────────────────────────────────────────────────────────

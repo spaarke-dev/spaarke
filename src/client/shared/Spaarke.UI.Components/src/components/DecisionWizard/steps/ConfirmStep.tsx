@@ -31,6 +31,7 @@ import {
   deriveRecordClass,
   excludedBy,
   fieldLabel,
+  hasDismissalPath,
   isDismissal,
   nextScope,
   stepValues,
@@ -52,6 +53,7 @@ import {
   suppressionEffect,
 } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
+import { leftOpenCopy } from '../decisionRecording';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import type { DecisionAction, DecisionCommitFailure, DecisionPlan } from '../decisionWizardTypes';
 import { LockedNote } from './ParameterFields';
@@ -179,7 +181,8 @@ export const ConfirmStep: React.FC = () => {
         {resolution.reason ? <Body1 data-testid="dismissal-reason">Reason: {resolution.reason}</Body1> : null}
         {resolution.leftOpen ? (
           <Body1 data-testid="left-open">
-            The inquiry was sent and the decision recorded. This item stays open until the work is done.
+            {leftOpenCopy(resolution.steps)?.detail ??
+              'The inquiry was sent and the decision recorded. This item stays open until the work is done.'}
           </Body1>
         ) : null}
         {warnings.length > 0 ? (
@@ -232,7 +235,11 @@ export const ConfirmStep: React.FC = () => {
   }
 
   // ---- Open item: the review ---------------------------------------------------------------------
-  const dismissal = isDismissal(plan, draft);
+  const skippedAll = isDismissal(plan, draft);
+  // A plan with no dismissal reasons (intake approval / triage) has no dismissal path: skipping everything records nothing, so the
+  // panel asks for one of the item's actions instead of a reason. A plan with reasons is unchanged.
+  const mustChoose = skippedAll && !hasDismissalPath(plan);
+  const dismissal = skippedAll && !mustChoose;
   const derived = deriveRecordClass(plan, draft);
   const visible = visibleActions(plan, draft);
   const taken = takenActions(plan, draft);
@@ -252,8 +259,17 @@ export const ConfirmStep: React.FC = () => {
       <Body1>
         {dismissal
           ? 'You skipped every action, so this is recorded as a dismissal. Nothing else will be written.'
-          : 'Recording writes a new Decision Record and carries out what you took. Nothing has been written yet.'}
+          : mustChoose
+            ? 'Nothing has been written yet.'
+            : 'Recording writes a new Decision Record and carries out what you took. Nothing has been written yet.'}
       </Body1>
+      {mustChoose ? (
+        <MessageBar intent="info" data-testid="choose-action">
+          <MessageBarBody>
+            This item cannot be dismissed. Go back and take one of its actions to continue.
+          </MessageBarBody>
+        </MessageBar>
+      ) : null}
 
       <ul className={styles.list} data-testid="offered-actions">
         {plan.actions.map(a => {
@@ -311,19 +327,21 @@ export const ConfirmStep: React.FC = () => {
         </div>
       ) : null}
 
-      <div className={styles.box} data-testid="record-class">
-        <Text weight="semibold">
-          Recorded as:{' '}
-          {derived.recordClass === 'Judgement'
-            ? 'a judgement'
-            : derived.recordClass === 'Routine'
-              ? 'routine work'
-              : 'a dismissal'}
-        </Text>
-        <Caption1 className={styles.meta} data-testid="record-class-why">
-          {derived.why}
-        </Caption1>
-      </div>
+      {mustChoose ? null : (
+        <div className={styles.box} data-testid="record-class">
+          <Text weight="semibold">
+            Recorded as:{' '}
+            {derived.recordClass === 'Judgement'
+              ? 'a judgement'
+              : derived.recordClass === 'Routine'
+                ? 'routine work'
+                : 'a dismissal'}
+          </Text>
+          <Caption1 className={styles.meta} data-testid="record-class-why">
+            {derived.why}
+          </Caption1>
+        </div>
+      )}
 
       {dismissal ? (
         <div className={styles.box} data-testid="dismissal">

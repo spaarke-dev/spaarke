@@ -53,7 +53,7 @@ public sealed class ShowDecisionsToolTests
         var properties = schema.GetProperty("properties").EnumerateObject().ToList();
         properties.Select(p => p.Name).Should().Equal("category");
         properties[0].Value.GetProperty("enum").EnumerateArray().Select(v => v.GetString())
-            .Should().Equal("all", "invoiceDecisions", "askOutsideCounsel", "approveOrRebudget", "chaseReply", "other");
+            .Should().Equal("all", "invoiceDecisions", "reviewIntake", "askOutsideCounsel", "approveOrRebudget", "chaseReply", "other");
     }
 
     [Fact]
@@ -292,6 +292,7 @@ public sealed class ShowDecisionsToolTests
         {
             ["all"] = 9,
             ["invoiceDecisions"] = 3,
+            ["reviewIntake"] = 0, // task 019: the closed-today counts carry every key, zero when none (the card itself shows only while it holds an item)
             ["askOutsideCounsel"] = 2,
             ["approveOrRebudget"] = 1,
             ["chaseReply"] = 1,
@@ -440,7 +441,8 @@ public sealed class ShowDecisionsToolTests
             .ToDictionary(c => c.GetProperty("key").GetString()!, c => c.GetProperty("count").GetInt32());
         seed.Privileged.Should().NotBeEmpty("the parity is only shown over a set that holds privileged items");
         cards["all"].Should().Be(200, "the cards count the privileged items");
-        ClosedToday(result).Should().Equal(cards);
+        // A conditional card (Invoice decisions, Review intake requests, Other) is absent from the cards while empty; the closed-today counts carry every key, zero when none.
+        ClosedToday(result).Should().Equal(DecideLaneCategories.Keys.ToDictionary(k => k, k => cards.GetValueOrDefault(k)));
     }
 
     private static Guid? OidOf(ClaimsPrincipal? user) =>
