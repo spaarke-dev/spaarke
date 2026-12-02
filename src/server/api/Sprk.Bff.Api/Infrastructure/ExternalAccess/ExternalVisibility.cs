@@ -255,13 +255,15 @@ internal static class ExternalVisibility
                 }
                 else if (!SecureChildLineage.IsChild(node.Table))
                 {
-                    // Outside the lineage: Never (communication content) hides; anything else is not the registry's to decide.
-                    subject.Add(
-                        SecureChildLineage.ExternalMarkerOf(node.Table)?.Kind == ExternalMarkerKind.Never
-                            ? ExternalVisibilityVerdict.Hidden : ExternalVisibilityVerdict.Undecided,
-                        SecureChildLineage.ExternalMarkerOf(node.Table)?.Kind == ExternalMarkerKind.Never
-                            ? ExternalVisibilityReason.NeverExternal : ExternalVisibilityReason.UnknownTable,
-                        node);
+                    // Outside the lineage: Never (communication content) and HardDeny (the Procedure and its versions, ISS-054)
+                    // hide; anything else is not the registry's to decide (Undecided, never visible either).
+                    var (verdict, reason) = SecureChildLineage.ExternalMarkerOf(node.Table)?.Kind switch
+                    {
+                        ExternalMarkerKind.Never => (ExternalVisibilityVerdict.Hidden, ExternalVisibilityReason.NeverExternal),
+                        ExternalMarkerKind.HardDeny => (ExternalVisibilityVerdict.Hidden, ExternalVisibilityReason.HardDeny),
+                        _ => (ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.UnknownTable),
+                    };
+                    subject.Add(verdict, reason, node);
                 }
                 else
                 {

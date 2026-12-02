@@ -192,6 +192,24 @@ public sealed class ExternalVisibilityTests
         _world.EntityReads.Should().BeEmpty();
     }
 
+    /// <summary>ebilling-r1 ISS-054 (#3143): the Procedure and its versions sit outside the lineage and are hard-deny: Hidden
+    /// for that reason (before: Undecided, UnknownTable), without a read. A table the registry does not know stays Undecided.</summary>
+    [Theory]
+    [InlineData("sprk_procedure")]
+    [InlineData("sprk_procedureversion")]
+    [InlineData("SPRK_ProcedureVersion")]
+    public async Task AHardDenyTableOutsideTheLineage_IsHiddenAsHardDeny_WithoutARead(string table)
+    {
+        var decision = await DecideOne(table, Guid.NewGuid());
+
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.HardDeny);
+        _world.EntityReads.Should().BeEmpty();
+
+        (await DecideOne("sprk_procedurex", Guid.NewGuid())).Reason.Should().Be(ExternalVisibilityReason.UnknownTable,
+            "a neighbouring name is not the registry's (must not fire)");
+    }
+
     [Theory]
     [InlineData("internal")]
     [InlineData("blank")]
