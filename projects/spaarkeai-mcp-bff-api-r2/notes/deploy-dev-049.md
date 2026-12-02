@@ -36,7 +36,8 @@ Reported by uac-r2, which ran the deploy (2026-12-02 ~15:3xZ):
 | Merge | Six list files conflicted with the spike and probe; both sides were kept. `SpikeReturnFileToolTests` gained email-compose in its resource list (dev line only). |
 | After-deploy checks (uac-r2) | All 4 critical files match the build by SHA-256. `/healthz` 200. `tools/list` returns 30 tools, including `spaarke_compose_email` and `spaarke_send_email`. `resources/read ui://spaarke/email-compose.html` is byte-identical to the build (sha256 2FCA58F5…); the decisions widget also matches. `/healthz/catalog` is still 503, from known rows owned by other projects. |
 | 31-minute gate | Running; uac-r2 sends the result. |
-| Publish size | _uac-r2 to confirm (≤ 60 MB)._ |
+| Publish size | 43.65 MB deploy package (previous live 32928f2e2d: 43.24 MB), +0.41 MB. Under the +5 MB and 55 MB thresholds. |
+| Send tool hidden from the model | Signed-in `tools/list` on `/mcp/legal-operations` (uac-r2): `spaarke_send_email` `_meta` = `{"ui":{"visibility":["app"]}}`, exactly `["app"]`. For contrast, `spaarke_compose_email` = `{"ui":{"resourceUri":"ui://spaarke/email-compose.html","visibility":["model","app"]}}`. |
 | Found | #3550: `scripts/Deploy-BffApi.ps1` checks that only 3 of the 5 widgets are embedded (it misses playbook-run and email-compose). No harm on this deploy. |
 
 ### Before the test send (snapshot 2026-12-02)
@@ -53,7 +54,7 @@ Expected after one test send:
 ## Checks
 
 _To be filled:_
-- [ ] `tools/list` (model view) lacks `spaarke_send_email`;
+- [x] `tools/list`: `spaarke_send_email` is app-only (`visibility ["app"]`), so the model view lacks it;
 - [ ] the compose widget opens;
 - [ ] one test send archives one communication to the test matter (record the `sprk_communicationid`);
 - [ ] the briefing, search and Decisions widgets still render;
