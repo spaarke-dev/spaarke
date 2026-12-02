@@ -1,0 +1,19 @@
+{
+  "metadata": {
+    "purpose": "sprk_chartdefinition record for VisualHost 'Due Date Card List'. Main forms reference this row by the static chartDefinitionId parameter, so it is seeded with the fixed recordId.",
+    "source": "Exported from spaarkedev1 on 2026-12-02 (customer-provisioning-orchestration-r1). Reporting lookups (sprk_reportingentity / sprk_reportingview) are omitted: VisualHost does not read them and their target rows are not provisioned.",
+    "version": "1.0"
+  },
+  "recordId": "54ccfb01-3805-f111-8406-7c1e525abd8b",
+  "record": {
+    "sprk_name": "Due Date Card List",
+    "sprk_baseviewid": "491e5733-fb04-f111-8407-7ced8d1dc988",
+    "sprk_chartid": "54ccfb01-3805-f111-8406-7c1e525abd8b",
+    "sprk_contextfieldname": "sprk_regardingrecordid",
+    "sprk_drillthroughtarget": "sprk_eventspage.html",
+    "sprk_entitylogicalname": "sprk_event",
+    "sprk_onclickaction": 100000001,
+    "sprk_optionsjson": "{\"aiSummaryField\": \"sprk_tasksummary\"}",
+    "sprk_visualtype": 100000009
+  }
+}
