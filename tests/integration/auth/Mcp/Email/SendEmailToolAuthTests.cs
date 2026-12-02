@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp;
@@ -160,13 +161,13 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     [Fact]
     public async Task SendEmail_AnAttachmentTheCallerCannotRead_IsRestsSendDeny403_AndNothingIsSent()
     {
-        // The document IS the matter's (the same-matter check passes); the caller may not read it, so the shared method refuses.
+        // The document IS the matter's; the caller may not read it, so the shared method refuses (it runs before the same-matter check).
         _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
-        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
-        await _world.Host.SeedAttachmentAsync(MatterDocument, "b!drive-161", "item-denied");
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
         _world.Host.Access.GrantDocument(MatterDocument, AccessRights.None);
         var rest = await RestAsync(RestBody(attachments: [MatterDocument], association: Matter));
         _world.Host.Access.DocumentCalls.Clear();
+        _world.Host.Documents.Invocations.Clear();
 
         var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
 
@@ -175,6 +176,7 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         code.Should().Be(CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
         status.Should().Be(StatusCodes.Status403Forbidden);
         _world.Host.Access.DocumentCalls.Should().Contain(MatterDocument, "the refusal is the shared method's document-read check");
+        _world.Host.Documents.Invocations.Should().BeEmpty("the document is never read for the same-matter check once the shared method refused");
         _world.SendCalls.Should().Be(0);
         _world.Host.EmailSender.Sent.Should().BeEmpty();
     }
@@ -215,28 +217,110 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         _world.SendCalls.Should().Be(0);
     }
 
-    // ---- the same-matter check (task 011 D4) -----------------------------------------------------------------------------------
+    // ---- the same-matter check: the document's own matter (task 011 D4; decision D7, #3206) ------------------------------------
+    // It runs AFTER the shared send authorization, so it never tells a caller anything about a document they cannot read.
+
+    [Fact]
+    public async Task SendEmail_AMatterDocumentBeyondTheFirst50ListRows_IsAcceptedAndSent()
+    {
+        // The matter's list source returns at most 50 rows in no useful order (#3206): the attachment is the matter's but is not among them.
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        var listed = Enumerable.Range(1, 50)
+            .Select(n => (Guid.Parse("04004004-0400-4400-8403-" + n.ToString("D12", System.Globalization.CultureInfo.InvariantCulture)), $"listed-{n}.pdf"))
+            .ToArray();
+        _world.MatterHasDocuments(Matter, listed);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        // The send seam is stubbed: this test is about what reaches the service (the attachment id), not the service's own container checks.
+        _world.SendThrough = (_, _, _) => Task.FromResult(new SendCommunicationResponse
+        {
+            CommunicationId = Guid.Parse("04004004-0400-4400-8400-0000000000d1"),
+            GraphMessageId = "graph-040",
+            Status = CommunicationStatus.Send,
+            SentAt = DateTimeOffset.UtcNow,
+            From = "shared@firm.test",
+        });
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
+
+        result.IsError.Should().NotBe(true, Serialized(result));
+        _world.SendCalls.Should().Be(1);
+        _world.SendRequests.Single().AttachmentDocumentIds.Should().Equal(MatterDocument.ToString("D"));
+    }
 
     [Theory]
     [InlineData("another matter's document")]
-    [InlineData("an unknown document")]
-    public async Task SendEmail_AnAttachmentNotOfTheRegardingMatter_IsOneNeutralRefusal_AndNothingIsSent(string which)
+    [InlineData("a document with no matter")]
+    public async Task SendEmail_AReadableAttachmentOfAnotherMatterOrNone_IsOneNeutralRefusal_AndNothingIsSent(string which)
     {
         _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
-        _world.CallerMay(OtherMatter, AccessRights.Read | AccessRights.AppendTo);
-        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
-        _world.MatterHasDocuments(OtherMatter, (OtherMattersDocument, ForeignName));
-        await _world.Host.SeedAttachmentAsync(OtherMattersDocument, "b!drive-161", "item-foreign");
-        _world.Host.Access.GrantDocument(OtherMattersDocument, AccessRights.Read); // readable: only the same-matter check can refuse it
-        var foreign = which == "an unknown document" ? UnknownDocument : OtherMattersDocument;
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        // Readable (the shared method allows it): only the same-matter check can refuse it.
+        await _world.DocumentOfMatterAsync(OtherMattersDocument, which == "a document with no matter" ? null : OtherMatter, ForeignName);
 
-        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument, foreign]));
+        var result = await _world.SendAsync(
+            _world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument, OtherMattersDocument]));
 
         var (code, status, message) = ErrorOf(result);
         code.Should().Be(SendEmailTool.AttachmentNotInMatterReasonCode);
         status.Should().Be(StatusCodes.Status400BadRequest);
-        Serialized(result).Should().NotContain(foreign.ToString("D")).And.NotContain(ForeignName, "the refusal never says which id");
+        Serialized(result).Should().NotContain(OtherMattersDocument.ToString("D")).And.NotContain(ForeignName, "the refusal never says which id");
         message.Should().Be(SendEmailTool.AttachmentNotInMatter.Message);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AnUnknownAttachmentId_IsRefusedByTheSharedMethod_BeforeTheDocumentIsRead_AndNothingIsSent()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+
+        // UnknownDocument is not granted to the caller: the shared method's document-read check refuses it (REST's 403 deny), not the same-matter check.
+        var result = await _world.SendAsync(
+            _world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument, UnknownDocument]));
+
+        var (code, status, message) = ErrorOf(result);
+        code.Should().Be(CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        status.Should().Be(StatusCodes.Status403Forbidden);
+        message.Should().NotContain(UnknownDocument.ToString("D"));
+        Serialized(result).Should().NotContain(UnknownDocument.ToString("D"));
+        _world.Host.Documents.Invocations.Should().BeEmpty("the same-matter check never ran");
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AReadableAttachmentWithNoDocumentRow_IsOneNeutralRefusal_AndNothingIsSent()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        _world.Host.Access.GrantDocument(UnknownDocument, AccessRights.Read); // readable per the access source; GetDocumentAsync answers null
+
+        var result = await _world.SendAsync(
+            _world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument, UnknownDocument]));
+
+        var (code, status, message) = ErrorOf(result);
+        code.Should().Be(SendEmailTool.AttachmentNotInMatterReasonCode);
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        message.Should().NotContain(UnknownDocument.ToString("D"));
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AFaultReadingTheAttachmentDocument_IsTheUniformFault_AndNothingIsSent()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        _world.Host.Documents.Setup(d => d.GetDocumentAsync(MatterDocument.ToString("D"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("secret-fault-text 04004004"));
+
+        var result = await _world.SendAsync(_world.CallerContext(), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
+
+        var (code, status, message) = ErrorOf(result);
+        (code, status, message).Should().Be((DocumentToolSupport.Unavailable.ReasonCode, DocumentToolSupport.Unavailable.Status, DocumentToolSupport.Unavailable.Message));
+        Serialized(result).Should().NotContain("secret-fault-text");
+        string.Join("\n", _world.Logs.Lines).Should().Contain(nameof(InvalidOperationException)).And.NotContain("secret-fault-text");
         _world.SendCalls.Should().Be(0);
         _world.Host.EmailSender.Sent.Should().BeEmpty();
     }
@@ -288,6 +372,26 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         var (code, status, _) = ErrorOf(result);
         code.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
         status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.SendCalls.Should().Be(0);
+        _world.Host.EmailSender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendEmail_AnAppTokenWithAttachments_IsUserContextRequired_BeforeAnyMatterProbeOrDocumentRead()
+    {
+        _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        await _world.DocumentOfMatterAsync(MatterDocument, Matter);
+        _world.Host.Documents.Invocations.Clear();
+
+        var result = await _world.SendAsync(_world.CallerContext(idtyp: "app"), EmailToolsWorld.SendArguments(Matter, attachments: [MatterDocument]));
+
+        var (code, status, _) = ErrorOf(result);
+        code.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+        status.Should().Be(StatusCodes.Status401Unauthorized);
+        _world.Host.Probe.Calls.Should().BeEmpty("the app token is refused before the matter is probed");
+        _world.Host.Documents.Invocations.Should().BeEmpty("no document or matter-document read happens for an app token");
+        _world.Host.Access.DocumentCalls.Should().BeEmpty();
         _world.SendCalls.Should().Be(0);
         _world.Host.EmailSender.Sent.Should().BeEmpty();
     }

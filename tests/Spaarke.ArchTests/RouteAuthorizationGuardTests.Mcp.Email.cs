@@ -20,7 +20,7 @@ public partial class RouteAuthorizationGuardTests
             "FR-12, NFR-06, app-only write (visibility [\"app\"]): one email through CommunicationService.SendAsync (ADR-045) with exactly "
             + "IHttpContextAccessor.HttpContext. THE send authorization of POST /api/communications/send "
             + "(CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync) decides first; the tool copies no check. It adds only "
-            + "the closed argument check, the same-matter check of the attachments over spaarke_list_documents' source, and a fail-closed "
+            + "the closed argument check, the same-matter check of the attachments (each document's own MatterId via IDocumentDataverseService.GetDocumentAsync, after the shared authorization; #3206), and a fail-closed "
             + "retry key per caller (McpIdempotency). Bare [Authorize]."),
     };
 }

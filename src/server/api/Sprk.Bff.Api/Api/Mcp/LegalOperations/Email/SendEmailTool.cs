@@ -27,8 +27,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: POST /api/communications/send (its filters' checks, now one shared method) and CommunicationService.SendAsync; McpIdempotency
-//     (the retry key every MCP write uses, atomic since #3231, fail-closed for this tool, D-040-1); ListDocumentsTool's matter-document read
-//     (the same-matter check's source).
+//     (the retry key every MCP write uses, atomic since #3231, fail-closed for this tool, D-040-1); IDocumentDataverseService.GetDocumentAsync
+//     (the same-matter check's source: the document's own DocumentEntity.MatterId, decision D7, #3206).
 //   Extension: all are reused unchanged; this tool adds only the closed argument check, the same-matter check over that read (task 011 D4:
 //     the picker is not the control that keeps an attachment inside the matter) and the retry entry's shape.
 //   Cost of doing nothing: the Copilot email widget cannot send (FR-12), and a retry after a timeout would send the email twice.
@@ -41,16 +41,20 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> 1. A signed-in caller (else <c>UserContextRequired</c>; no app-only fallback). 2. The closed argument set: a missing
-/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 3. The same-matter check: every attachment
-/// id must be a document of the regarding matter as the caller sees it (<see cref="ListDocumentsTool.ReadMatterDocumentsAsCallerAsync"/>,
-/// the source of <c>spaarke_list_documents</c>); a foreign, unknown, hidden or unreadable-matter id is ONE neutral refusal
-/// (<see cref="AttachmentNotInMatterReasonCode"/>) that never says which. More than
-/// <see cref="CommunicationRecordAuthorizationFilter.MaxAttachmentCount"/> attachments skip this step so the shared method answers REST's
-/// <c>ATTACHMENT_LIMIT_EXCEEDED</c> 400. 4. <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/> with the
-/// exact request that will be sent: its refusal is returned with REST's reasonCode and status; the tool copies no check (ADR-045,
-/// spec MUST NOT). 5. The retry key (<see cref="McpIdempotency"/>, fail CLOSED: a cache fault sends nothing, 503), then
-/// <see cref="CommunicationService.SendAsync"/> with the matter association, <c>ArchiveToSpe</c> on, the shared mailbox, the attachment
-/// ids and the request's correlation id: the shape the Console send uses (040 Step 1).</para>
+/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 3.
+/// <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/> with the exact request that will be sent: it refuses an
+/// app token (<c>idtyp=app</c>) and more than <see cref="CommunicationRecordAuthorizationFilter.MaxAttachmentCount"/> attachments before
+/// any query, then proves the caller can read every attachment (the download decision and the internal-plane narrowing) and AppendTo the
+/// matter. Its refusal is returned with REST's reasonCode and status; the tool copies no check (ADR-045, spec MUST NOT). 4. The
+/// same-matter check (decision D7, #3206), only after step 3 has allowed the caller, so it never tells them anything about a document
+/// they cannot read: each attachment id is read (<see cref="IDocumentDataverseService.GetDocumentAsync"/>, at most 8 at a time) and its
+/// own <see cref="DocumentEntity.MatterId"/> must be the regarding matter. A missing document, one with no matter and one of another
+/// matter are ONE neutral refusal (<see cref="AttachmentNotInMatterReasonCode"/>) that never says which; a read that throws is the
+/// uniform fault (<see cref="DocumentToolSupport.Unavailable"/>) and nothing is sent. The matter's document list is not the source: it
+/// returns at most 50 rows in no useful order, so a matter's document beyond them would be wrongly refused. 5. The retry key
+/// (<see cref="McpIdempotency"/>, fail CLOSED: a cache fault sends nothing, 503), then <see cref="CommunicationService.SendAsync"/> with
+/// the matter association, <c>ArchiveToSpe</c> on, the shared mailbox, the attachment ids and the request's correlation id: the shape the
+/// Console send uses (040 Step 1).</para>
 /// <para><b>Retry key (D-040-2).</b> Bound to a fingerprint of the payload (recipients sorted, subject, a hash of the body, format,
 /// matter, attachments sorted). Stored: a send (its communication id) and an OUTCOME-UNKNOWN attempt (any failure that is not a definite
 /// 4xx refusal: a 5xx, a Graph or transport fault, a timeout). A definite 4xx refusal stores nothing, so the user can correct and send
@@ -86,8 +90,8 @@ internal sealed class SendEmailTool : McpToolDefinition
     internal const string LockResource = "mcp-send-email-lock";
 
     /// <summary>
-    /// The <c>reasonCode</c> of a send with an attachment that is not a document of the regarding matter as the caller sees it (another
-    /// matter's, unknown, hidden, or the matter itself unreadable): this host's own, one code for all, never naming which id.
+    /// The <c>reasonCode</c> of a send with an attachment that is not a document of the regarding matter (its own <c>MatterId</c> is another
+    /// matter, none, or the document is missing): this host's own, one code for all, never naming which id.
     /// </summary>
     internal const string AttachmentNotInMatterReasonCode = "mcp.email_attachment_not_in_matter";
 
@@ -208,13 +212,12 @@ internal sealed class SendEmailTool : McpToolDefinition
         ITenantCache cache,
         CommunicationService communications,
         IDocumentDataverseService documents,
-        CallerRecordAccessProbe probe,
         TimeProvider time,
         ILogger<SendEmailTool> logger,
         CancellationToken cancellationToken) =>
         DecisionToolCall.LogAroundAsync(
             logger, time, ToolName, accessor.HttpContext,
-            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, cache, communications.SendAsync, documents, probe, logger, cancellationToken),
+            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, cache, communications.SendAsync, documents, logger, cancellationToken),
             result => result.IsError == true ? 0 : 1);
 
     /// <summary>
@@ -227,7 +230,6 @@ internal sealed class SendEmailTool : McpToolDefinition
         ITenantCache cache,
         Func<SendCommunicationRequest, HttpContext?, CancellationToken, Task<SendCommunicationResponse>> send,
         IDocumentDataverseService documents,
-        CallerRecordAccessProbe probe,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -245,7 +247,7 @@ internal sealed class SendEmailTool : McpToolDefinition
         CallToolResult? result = null;
         try
         {
-            result = await SendCheckedAsync(input, http!, cache, send, documents, probe, logger, cancellationToken);
+            result = await SendCheckedAsync(input, http!, cache, send, documents, logger, cancellationToken);
             return result;
         }
         finally
@@ -264,37 +266,33 @@ internal sealed class SendEmailTool : McpToolDefinition
         ITenantCache cache,
         Func<SendCommunicationRequest, HttpContext?, CancellationToken, Task<SendCommunicationResponse>> send,
         IDocumentDataverseService documents,
-        CallerRecordAccessProbe probe,
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        // 3. The same-matter check (task 011 D4), over spaarke_list_documents' source. Above the attachment limit the shared method
-        //    answers first (REST's ATTACHMENT_LIMIT_EXCEEDED, before any query).
-        if (input.AttachmentIds.Length is > 0 and <= CommunicationRecordAuthorizationFilter.MaxAttachmentCount)
-        {
-            var read = await ListDocumentsTool.ReadMatterDocumentsAsCallerAsync(
-                http, documents, probe, input.MatterId, "mcp-email-send", logger, cancellationToken);
-            if (read.Outcome == MatterDocumentsOutcome.Fault)
-            {
-                return DocumentToolSupport.Fault(read.Fault!, ToolName, "the matter document read", http, logger);
-            }
-
-            var inMatter = read.Shown
-                .Select(d => Guid.TryParse(d.Id, out var id) ? id : Guid.Empty)
-                .Where(id => id != Guid.Empty)
-                .ToHashSet();
-            if (read.Outcome != MatterDocumentsOutcome.Listed || input.AttachmentIds.Any(id => !inMatter.Contains(id)))
-            {
-                return DocumentToolSupport.Failure(AttachmentNotInMatter, http);
-            }
-        }
-
-        // 4. THE send authorization of POST /api/communications/send, with the exact request that will be sent.
+        // 3. THE send authorization of POST /api/communications/send, with the exact request that will be sent. It refuses an app token
+        //    and more than MaxAttachmentCount attachments before any query, proves the caller can read every attachment and AppendTo
+        //    the matter, and so runs before anything is read about a document.
         var request = RequestOf(input, http);
         var access = await CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(http, request, cancellationToken);
         if (!access.IsAllowed)
         {
             return DocumentToolSupport.Failure(ErrorOf(access), http);
+        }
+
+        // 4. The same-matter check (task 011 D4; decision D7, #3206): every attachment is a document whose own matter is the regarding
+        //    matter. Only now, so it never tells the caller anything about a document they cannot read.
+        if (input.AttachmentIds.Length > 0)
+        {
+            var check = await AttachmentsBelongToMatterAsync(input.AttachmentIds, input.MatterId, documents, cancellationToken);
+            if (check.Fault is not null)
+            {
+                return DocumentToolSupport.Fault(check.Fault, ToolName, "the attachment matter check", http, logger);
+            }
+
+            if (!check.AllInMatter)
+            {
+                return DocumentToolSupport.Failure(AttachmentNotInMatter, http);
+            }
         }
 
         // 5. The retry key, fail closed (D-040-1), then the one send.
@@ -331,6 +329,45 @@ internal sealed class SendEmailTool : McpToolDefinition
                 }
             },
             logger, cancellationToken, failClosed: true);
+    }
+
+    /// <summary>The most attachment documents read at once by the same-matter check.</summary>
+    private const int MatterCheckParallelism = 8;
+
+    /// <summary>
+    /// Reads each attachment document (<see cref="IDocumentDataverseService.GetDocumentAsync"/>, at most
+    /// <see cref="MatterCheckParallelism"/> at a time) and checks that its own <see cref="DocumentEntity.MatterId"/> is
+    /// <paramref name="matterId"/>. A missing document, a document with no matter or another matter is one mismatch (the first stops the
+    /// rest); a mismatch wins over a fault found at the same time (both send nothing). A read that throws is a fault, not a mismatch;
+    /// only the caller's own cancellation propagates.
+    /// </summary>
+    private static async Task<(bool AllInMatter, Exception? Fault)> AttachmentsBelongToMatterAsync(
+        Guid[] attachmentIds, Guid matterId, IDocumentDataverseService documents, CancellationToken cancellationToken)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var mismatch = 0;
+        Exception? fault = null;
+        try
+        {
+            await Parallel.ForEachAsync(
+                attachmentIds,
+                new ParallelOptions { MaxDegreeOfParallelism = MatterCheckParallelism, CancellationToken = stop.Token },
+                async (id, token) =>
+                {
+                    var document = await documents.GetDocumentAsync(id.ToString("D"), token);
+                    if (document is null || !Guid.TryParse(document.MatterId, out var of) || of != matterId)
+                    {
+                        Interlocked.Exchange(ref mismatch, 1);
+                        await stop.CancelAsync();
+                    }
+                });
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            fault = ex;
+        }
+
+        return Volatile.Read(ref mismatch) == 1 ? (false, null) : (fault is null, fault);
     }
 
     /// <summary>The request the shared method checks and the service sends: the Console send's shape (040 Step 1).</summary>

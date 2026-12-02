@@ -95,6 +95,30 @@ internal sealed class EmailToolsWorld
                 ModifiedOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             }).ToList());
 
+    /// <summary>
+    /// A document the caller may read (the download decision) whose own <c>MatterId</c> is <paramref name="matterId"/>, as
+    /// <see cref="IDocumentDataverseService.GetDocumentAsync"/> returns it. It is NOT added to the matter's list
+    /// (<see cref="MatterHasDocuments"/>): the same-matter check reads the document's own matter (D7, #3206), not list membership.
+    /// </summary>
+    public async Task DocumentOfMatterAsync(Guid documentId, Guid? matterId, string name = "brief.pdf")
+    {
+        var driveId = "b!drive-040";
+        var itemId = "item-" + documentId.ToString("N");
+        await Host.SeedAttachmentAsync(documentId, driveId, itemId);
+        Host.Documents.Setup(d => d.GetDocumentAsync(documentId.ToString("D"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DocumentEntity
+            {
+                Id = documentId.ToString("D"),
+                Name = name,
+                FileName = name,
+                MimeType = "application/pdf",
+                GraphDriveId = driveId,
+                GraphItemId = itemId,
+                MatterId = matterId?.ToString("D"),
+            });
+        Host.Access.GrantDocument(documentId, AccessRights.Read);
+    }
+
     /// <summary>Grants the caller rights on the matter (Read lets the documents be listed; AppendTo lets an email be filed to it).</summary>
     public void CallerMay(Guid matterId, AccessRights rights) => Host.Probe.Grant(MatterSet, matterId, rights);
 
@@ -112,7 +136,6 @@ internal sealed class EmailToolsWorld
                     : await Host.Services.GetRequiredService<CommunicationService>().SendAsync(request, context, token);
             },
             Host.Documents.Object,
-            Host.Probe,
             Logs.CreateLogger(nameof(SendEmailTool)),
             ct);
 

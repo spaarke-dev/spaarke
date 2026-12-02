@@ -37,7 +37,9 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// <see cref="ListDocumentsTool.ReadMatterDocumentsAsCallerAsync"/> (the source of <c>spaarke_list_documents</c>): a matter that does not
 /// exist and one the caller may not read give the one not-found the document tools give (<see cref="DocumentToolSupport.NotFound"/>).
 /// <c>suggestedDocuments</c> keeps only ids that are that matter's documents the caller may see, in the order given; any other id is
-/// dropped without being named. No caller is <c>UserContextRequired</c>; nothing falls back to app-only.</para>
+/// dropped without being named. No caller is <c>UserContextRequired</c>; nothing falls back to app-only. This list-based filter is a read of
+/// what the caller sees (the same source as <c>spaarke_list_documents</c>), so its cut at the service's row limit is #3206; the send
+/// (<see cref="SendEmailTool"/>) does not use it and checks each attachment by the document's own matter.</para>
 /// <para><b>Body.</b> The model's body is always treated as PLAIN TEXT and encoded to HTML (<see cref="ToHtml"/>): every character is
 /// HTML-escaped, a blank line starts a new <c>&lt;p&gt;</c> and a single line break is a <c>&lt;br&gt;</c>. Markup the model sends is
 /// therefore shown as text, never rendered: the safe choice (nothing the model writes can inject markup into the composer or the sent
@@ -50,12 +52,6 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 internal sealed class ComposeEmailTool : McpToolDefinition
 {
     internal const string ToolName = "spaarke_compose_email";
-
-    /// <summary>
-    /// The email compose widget (<c>_meta.ui.resourceUri</c>). TODO(task 040 resource): point at <c>EmailComposeWidgetResource.Uri</c>
-    /// once that resource lands; the value is the same.
-    /// </summary>
-    public const string WidgetUri = "ui://spaarke/email-compose.html";
 
     internal const string MatterIdArgument = "matterId";
     internal const string ToArgument = "to";
@@ -126,10 +122,10 @@ internal sealed class ComposeEmailTool : McpToolDefinition
                 Idempotent = true,
                 Destructive = false,
                 OpenWorld = false,
-                // MCP Apps: the email compose widget renders the draft; the model sees the tool.
+                // MCP Apps: the email compose widget (EmailComposeWidgetResource.Uri) renders the draft; the model sees the tool.
                 Meta = new JsonObject
                 {
-                    ["ui"] = new JsonObject { ["resourceUri"] = WidgetUri, ["visibility"] = new JsonArray("model", "app") },
+                    ["ui"] = new JsonObject { ["resourceUri"] = EmailComposeWidgetResource.Uri, ["visibility"] = new JsonArray("model", "app") },
                 },
             });
 
