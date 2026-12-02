@@ -39,6 +39,7 @@ import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import { useDecisionItem } from '../decisionItemContext';
 import { refusedEditLabel } from '../refusedEditLabels';
+import type { DecisionEvidenceRef } from '../decisionWizardTypes';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalL },
@@ -94,8 +95,8 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
   return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
 }
 
-/** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `when`): internal, never shown as it is. */
-const PREDICATE_PATH = /^(?:(?:all|any|none)\[\d+\]|when)$/i;
+/** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `all[0].path`, `when`): internal, never shown as it is. */
+const PREDICATE_PATH = /^(?:(?:all|any|none)\[\d+\](?:\.[\w[\]]+)*|when)$/i;
 
 /**
  * What an evidence line says it tested, in words. The server cites the clause by its path (`all[N]`); the rule's description
@@ -108,6 +109,26 @@ function clauseInWords(clause: string | undefined, described: ReadonlyMap<string
   const words = described.get(id)?.trim();
   if (words) return words;
   return PREDICATE_PATH.test(id) ? 'a condition of this rule' : id;
+}
+
+/**
+ * A witness line that names a row (`ref` = `{table}:{guid}`) and is not withheld, but whose display text is empty (a communication
+ * with no subject): the row exists, so the line must not read "Missing". Says what is blank, by the kind of record. A line with no
+ * row ref, a Missing tier, or withheld text is not a witness with a blank title and keeps what it was.
+ */
+function blankTitleOf(kind: string): string {
+  const k = kind
+    .trim()
+    .toLowerCase()
+    .replace(/^sprk_/, '');
+  if (k === 'communication') return '(no subject)';
+  if (k === 'budgetrevision') return '(no name)';
+  return '(no title)';
+}
+
+function witnessText(e: DecisionEvidenceRef): string | null {
+  if (e.text?.trim() || e.withheld) return e.text;
+  return e.tier !== 'Missing' && !e.subject && evidenceTarget(e.ref) ? blankTitleOf(e.kind) : e.text;
 }
 
 export const FoundStep: React.FC = () => {
@@ -278,13 +299,13 @@ export const FoundStep: React.FC = () => {
               <EvidenceLine
                 key={`${e.kind}-${e.ref}-${i}`}
                 tier={e.tier}
-                text={e.text}
+                text={witnessText(e)}
                 subject={e.subject}
                 withheld={e.withheld}
                 source={e.source}
                 // A witness line's date is the date of the record it names (the email, the invoice), not when the item was
                 // evaluated: it reads "dated", and a line with no value to date shows no date.
-                asOf={e.text?.trim() || e.withheld ? e.asOf : undefined}
+                asOf={witnessText(e)?.trim() || e.withheld ? e.asOf : undefined}
                 asOfLabel="dated"
                 clause={clauseInWords(e.clause, clauseWords)}
                 actions={

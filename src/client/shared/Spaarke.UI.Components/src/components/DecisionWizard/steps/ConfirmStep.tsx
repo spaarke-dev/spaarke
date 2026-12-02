@@ -319,7 +319,7 @@ export const ConfirmStep: React.FC = () => {
                 <li key={n.code} className={styles.row}>
                   <Body1>{n.label}</Body1>
                   {rows.map(r => (
-                    <Caption1 key={r.code} className={styles.meta}>
+                    <Caption1 key={r.code} className={mergeClasses(styles.meta, styles.preWrap)}>
                       {r.label}: {r.text}
                     </Caption1>
                   ))}

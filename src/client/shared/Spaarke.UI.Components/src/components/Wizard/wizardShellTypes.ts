@@ -159,7 +159,7 @@ export interface IWizardStepConfig {
    * Opt-in, additive. For a step that was already decided as skipped before the wizard opened (a replay of a recorded
    * decision): when the shell opens on, or is reset to, a later step, this step shows the skipped mark (dashed ring) instead of
    * a tick, and keeps it when the user visits the step and leaves. Absent: a step before the opening step is 'completed', as
-   * before. Only meaningful with `showSkippedSteps`.
+   * before. The reducer applies it whether or not `showSkippedSteps` is set (that opt-in only governs what the Skip button marks).
    */
   settledSkipped?: boolean;
   /**

@@ -1,5 +1,5 @@
 /**
- * DI-186 (#3416): three display defects in the Decision wizard.
+ * DI-186 (#3416): display defects in the Decision wizard.
  *
  *  1. What was found, Evidence: a line never shows the predicate path it tested (`all[0]`); the plan's description of that clause is shown
  *     in words. A witness line's date is the date of the record it names, so it reads "dated" (not "as of"), and a line with no value
@@ -19,7 +19,7 @@ import {
   pathBItem,
   pathBPlan,
 } from '../__fixtures__/decisionWizardFixtures';
-import type { DecisionEvidenceRef, DecisionPlan, DecisionWizardItem } from '../decisionWizardTypes';
+import type { DecisionAction, DecisionEvidenceRef, DecisionPlan, DecisionWizardItem } from '../decisionWizardTypes';
 import { makeLoader, makeService, renderWizard } from './decisionTestKit';
 
 const exact = (name: string) => new RegExp('^' + name + '$', 'i');
@@ -94,12 +94,64 @@ describe('What was found: evidence lines', () => {
   });
 
   it('a line with no value shows no date (a date on "No value recorded" says nothing true about this item)', async () => {
-    const [row] = await evidenceLines([line({ text: null, clause: 'all[0]', asOf: '2026-11-11T09:00:00Z' })]);
+    // No row ref: nothing exists to be blank, so this is a genuinely missing fact.
+    const [row] = await evidenceLines([
+      line({ text: null, ref: 'snapshot', clause: 'all[0]', asOf: '2026-11-11T09:00:00Z' }),
+    ]);
     expect(row).toHaveAttribute('data-tier', 'Missing');
     expect(row).toHaveTextContent('No value recorded');
     expect(row.textContent).not.toMatch(/as of|dated/i);
     expect(row.textContent).not.toContain('2026');
     expect(row.textContent).not.toContain('all[0]');
+  });
+
+  it('a nested predicate path with no description never shows raw', async () => {
+    const [row] = await evidenceLines([line({ text: 'Fee increase notice', clause: 'all[2].filter.sprk_class' })]);
+    expect(row).toHaveTextContent('tested: a condition of this rule');
+    expect(row.textContent).not.toContain('all[2]');
+  });
+
+  describe('a witness that exists but has no display text', () => {
+    const dated = '2026-11-11T09:00:00Z';
+
+    it.each([
+      ['sprk_communication', '(no subject)'],
+      ['sprk_budgetrevision', '(no name)'],
+      ['sprk_invoice', '(no title)'],
+    ])('%s with a row ref reads %s, with its date, not Missing', async (kind, placeholder) => {
+      const ref = `${kind}:aaaaaaaa-0000-4000-8000-000000000001`;
+      const [row] = await evidenceLines([line({ kind, ref, text: null, clause: 'all[0]', asOf: dated })]);
+      expect(row).toHaveAttribute('data-tier', 'Fact');
+      expect(row).toHaveTextContent(placeholder);
+      expect(row.textContent).not.toContain('No value recorded');
+      expect(row.textContent).toMatch(/dated .*2026/);
+    });
+
+    it('an empty-string text is blank too', async () => {
+      const [row] = await evidenceLines([line({ text: '   ', asOf: dated })]);
+      expect(row).toHaveTextContent('(no subject)');
+      expect(row).toHaveAttribute('data-tier', 'Fact');
+    });
+
+    it('must-not-fire: tier Missing, no row ref, or a named missing subject still reads Missing', async () => {
+      const [missingTier, noRef, withSubject] = await evidenceLines([
+        line({ tier: 'Missing', text: null, asOf: dated }),
+        line({ ref: 'snapshot', text: null, asOf: dated }),
+        line({ text: null, subject: 'Spend snapshot', asOf: dated }),
+      ]);
+      for (const row of [missingTier, noRef, withSubject]) {
+        expect(row).toHaveAttribute('data-tier', 'Missing');
+        expect(row.textContent).not.toMatch(/\(no (subject|name|title)\)/);
+        expect(row.textContent).not.toContain('2026');
+      }
+      expect(withSubject).toHaveTextContent('Spend snapshot: no value recorded');
+    });
+
+    it('must-not-fire: a withheld line still reads withheld', async () => {
+      const [row] = await evidenceLines([line({ text: null, withheld: true, asOf: dated })]);
+      expect(row).toHaveTextContent('Details withheld (restricted record)');
+      expect(row.textContent).not.toMatch(/\(no (subject|name|title)\)/);
+    });
   });
 
   it('a line with a value dates itself as the record it names (dated), not "as of"', async () => {
@@ -252,6 +304,43 @@ describe('the message keeps its paragraph breaks', () => {
     const step = await screen.findByTestId('step-action-send-budget-inquiry');
     const onStep = messageElement(within(step).getByTestId('sent-values'), BODY);
     expect(getComputedStyle(onStep).whiteSpace).toBe('pre-wrap');
+  });
+
+  it('Confirm keeps the breaks of a message in "Next steps added"', async () => {
+    const notifyEmail: DecisionAction = {
+      code: 'send-notification-email',
+      label: 'Send Notification Email',
+      recordClass: 'Judgement',
+      isRecommended: false,
+      parameters: [
+        { code: 'to', label: 'To', kind: 'Text', required: true },
+        { code: 'body', label: 'Message', kind: 'TextArea', required: true },
+      ],
+      effectLines: ['Sends the message when the decision is recorded'],
+      excludes: [],
+    };
+    open(pathBItem, { ...pathBPlan, nextSteps: [notifyEmail] });
+    await screen.findByTestId('step-found');
+    click(button('Next'));
+    await screen.findByTestId('step-action-send-budget-inquiry');
+    enter(screen.getByRole('textbox', { name: /^To\b/ }), 'budgets@acme.example');
+    click(button('Next'));
+    await screen.findByTestId('step-action-revise-budget');
+    click(button('Skip'));
+    await screen.findByTestId('step-action-approve-variance');
+    click(button('Skip'));
+    await screen.findByTestId('step-next');
+    click(screen.getByRole('checkbox', { name: /send notification email/i }));
+    await waitFor(() => expect(button('Next')).toBeEnabled());
+    click(button('Next'));
+    await screen.findByTestId('step-next-send-notification-email');
+    enter(screen.getByRole('textbox', { name: /^To\b/ }), 'dana@acme.example');
+    enter(screen.getByRole('textbox', { name: /^Message/ }), BODY);
+    click(button('Next'));
+    const confirm = await screen.findByTestId('step-confirm');
+    const text = messageElement(within(confirm).getByTestId('next-steps-added'), BODY);
+    expect(text.textContent).toBe(`Message: ${BODY}`);
+    expect(getComputedStyle(text).whiteSpace).toBe('pre-wrap');
   });
 
   it('must-not-fire: markup in the message is shown as text, never rendered', async () => {
