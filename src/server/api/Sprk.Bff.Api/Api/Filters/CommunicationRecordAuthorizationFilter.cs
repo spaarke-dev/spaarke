@@ -5,6 +5,7 @@ using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -107,6 +108,89 @@ public static class CommunicationRecordAuthorizationFilterExtensions
 }
 
 /// <summary>
+/// What the send authorization answered (spaarkeai-mcp-bff-api-r2 task 040).
+/// <see cref="UserContextRequired"/> is the zero value, so <c>default</c> is never <see cref="Allowed"/>.
+/// </summary>
+public enum CommunicationSendAccessOutcome
+{
+    /// <summary>No request context or no request services. Nothing was read (REST cannot reach it).</summary>
+    UserContextRequired = 0,
+
+    /// <summary>Refused: <see cref="CommunicationSendAccess.Status"/> and <see cref="CommunicationSendAccess.ReasonCode"/> say how REST answers.</summary>
+    Refused = 1,
+
+    /// <summary>The caller may send this request.</summary>
+    Allowed = 2,
+}
+
+/// <summary>
+/// The answer of <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/>: allowed, or refused with the
+/// HTTP status and machine-readable code <c>POST /api/communications/send</c> answers for the same input, so a non-HTTP host
+/// (the MCP tool <c>spaarke_send_email</c>) renders it in its own error shape (ADR-019). The REST filter renders the exact
+/// answer it always did (<see cref="Result"/> or <see cref="Exception"/>).
+/// </summary>
+public sealed record CommunicationSendAccess
+{
+    private CommunicationSendAccess(
+        CommunicationSendAccessOutcome outcome, int status, string? reasonCode, string? detail, IResult? result, SdapProblemException? exception)
+    {
+        Outcome = outcome;
+        Status = status;
+        ReasonCode = reasonCode;
+        Detail = detail;
+        Result = result;
+        Exception = exception;
+    }
+
+    public static readonly CommunicationSendAccess Allowed = new(CommunicationSendAccessOutcome.Allowed, 0, null, null, null, null);
+
+    /// <summary>
+    /// No request context (ADR-028 A10): 401 <see cref="DataverseUserClientErrorCodes.UserContextRequired"/>. A new value per call: its
+    /// <see cref="Result"/> is a ProblemDetails result, which the HTTP pipeline may change while writing it, so it is never shared.
+    /// </summary>
+    public static CommunicationSendAccess UserContextRequired => new(
+        CommunicationSendAccessOutcome.UserContextRequired,
+        StatusCodes.Status401Unauthorized,
+        DataverseUserClientErrorCodes.UserContextRequired,
+        UnauthenticatedDetail,
+        Results.Problem(
+            title: "Unauthorized",
+            detail: UnauthenticatedDetail,
+            statusCode: StatusCodes.Status401Unauthorized),
+        null);
+
+    private const string UnauthenticatedDetail = "Authentication required to send communications.";
+
+    public CommunicationSendAccessOutcome Outcome { get; }
+
+    public bool IsAllowed => Outcome == CommunicationSendAccessOutcome.Allowed;
+
+    /// <summary>0 when allowed; otherwise the HTTP status REST answers (401, 403 or 400).</summary>
+    public int Status { get; }
+
+    /// <summary>
+    /// <c>null</c> when allowed. Otherwise the code REST sends: <see cref="CommunicationRecordAuthorizationFilter.SendDenyReasonCode"/>
+    /// (every record deny, a missing token, an unresolved caller), <c>ATTACHMENT_LIMIT_EXCEEDED</c> (400),
+    /// <see cref="CommunicationAuthorizationFilter.NotAuthorizedReasonCode"/> (no <c>oid</c>), or
+    /// <see cref="DataverseUserClientErrorCodes.UserContextRequired"/> (not authenticated: the REST 401 body carries no code).
+    /// </summary>
+    public string? ReasonCode { get; }
+
+    /// <summary>On a refusal, the <c>detail</c> text REST sends; <c>null</c> otherwise.</summary>
+    public string? Detail { get; }
+
+    /// <summary>The result the REST filter returns for this refusal (<c>null</c> when allowed or when <see cref="Exception"/> is set).</summary>
+    internal IResult? Result { get; }
+
+    /// <summary>The problem exception the REST filter rethrows for this refusal (the global handler renders it).</summary>
+    internal SdapProblemException? Exception { get; }
+
+    internal static CommunicationSendAccess Refused(
+        int status, string reasonCode, string? detail, IResult? result, SdapProblemException? exception) =>
+        new(CommunicationSendAccessOutcome.Refused, status, reasonCode, detail, result, exception);
+}
+
+/// <summary>
 /// The per-record gate for the <c>/api/communications</c> routes (unified-access-control-r2 task 161, route
 /// authorization sweep 2026-10-02, owner round 9). Each route used to check only that the caller was signed in,
 /// then read or write — as the BFF's own identity — a record the caller chose. This filter asks Dataverse, AS THE
@@ -187,7 +271,29 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        var gate = new Gate(context, _route);
+        if (_route == CommunicationRecordRoute.Send)
+        {
+            // The send route's checks are THE shared method (task 040), which spaarke_send_email also calls; this filter renders
+            // its refusal exactly as before (an IResult returned, or the route's problem exception rethrown).
+            var access = await AuthorizeSendAsCallerAsync(
+                context.HttpContext,
+                context.Arguments.OfType<SendCommunicationRequest>().FirstOrDefault(),
+                context.HttpContext.RequestAborted);
+
+            if (access.IsAllowed)
+            {
+                return await next(context);
+            }
+
+            if (access.Exception is not null)
+            {
+                throw access.Exception;
+            }
+
+            return access.Result;
+        }
+
+        var gate = new Gate(context.HttpContext, _route, context.Arguments, context.HttpContext.RequestAborted);
 
         // The request's SHAPE first: a regarding type outside the live-verified catalogue is a 400 that depends on
         // neither the caller nor any record, so it is answered before ANY Dataverse call — including the
@@ -197,7 +303,6 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         // (every impersonated question is asked as it). Either missing denies with the route's own deny answer.
         var denial = gate.CheckRequestShape() ?? await gate.CheckCallerPreconditionsAsync() ?? _route switch
         {
-            CommunicationRecordRoute.Send => await gate.AuthorizeSendAsync(),
             CommunicationRecordRoute.SendBulk => await gate.AuthorizeSendBulkAsync(),
             CommunicationRecordRoute.TemplateRender => await gate.AuthorizeTemplateRenderAsync(),
             CommunicationRecordRoute.SuggestAssociations => await gate.AuthorizeVisibleCommunicationAsync("id"),
@@ -234,14 +339,77 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         return denial.Result;
     }
 
+    /// <summary>
+    /// May the caller of <paramref name="http"/> send <paramref name="request"/>? THE send authorization of
+    /// <c>POST /api/communications/send</c> — the route's filters call it, and so does a host that is not that route (the
+    /// app-only MCP tool <c>spaarke_send_email</c>, spaarkeai-mcp-bff-api-r2 task 040), which adds no check of its own.
+    /// </summary>
+    /// <remarks>
+    /// <para>In today's order: the identity precondition (<see cref="CommunicationAuthorizationFilter.CheckCallerIdentity"/>:
+    /// authenticated, an Entra <c>oid</c>); the request shape (nothing for the send); the caller preconditions (a bearer token and a
+    /// resolvable Dataverse systemuser); then the body checks — more than <see cref="MaxAttachmentCount"/> attachments is the 400
+    /// before any query, every attachment readable as the download route decides, the thread visible, AppendTo on every
+    /// association, on the thread's regarding record when the send names no association, and on every regarding record copied
+    /// from the inherit-from communication.</para>
+    /// <para>Fails closed, as the caller (ADR-028 A10): a null context or one with no request services is
+    /// <see cref="CommunicationSendAccess.UserContextRequired"/> before any Dataverse call; a missing token, an unresolved caller or
+    /// any fault in a check is the route's 403 <see cref="SendDenyReasonCode"/>. There is no app-only path. Pass the request's own
+    /// context (<c>IHttpContextAccessor.HttpContext</c>) only: the principal and the bearer token are read from it, never passed in,
+    /// and never logged.</para>
+    /// <para><paramref name="request"/> <c>null</c> means the route bound no body (REST answers its binding 400 before any filter):
+    /// only the identity and caller preconditions apply. A host builds its own request and always passes one.</para>
+    /// </remarks>
+    internal static async Task<CommunicationSendAccess> AuthorizeSendAsCallerAsync(
+        HttpContext? http, SendCommunicationRequest? request, CancellationToken ct)
+    {
+        if (http?.RequestServices is null)
+        {
+            return CommunicationSendAccess.UserContextRequired;
+        }
+
+        if (CommunicationAuthorizationFilter.CheckCallerIdentity(http.User) is { } identity)
+        {
+            return CommunicationSendAccess.Refused(identity.Status, identity.ReasonCode, Detail(identity.Result), identity.Result, null);
+        }
+
+        var gate = new Gate(
+            http, CommunicationRecordRoute.Send, request is null ? Array.Empty<object?>() : new object?[] { request }, ct);
+        var denial = gate.CheckRequestShape() ?? await gate.CheckCallerPreconditionsAsync() ?? await gate.AuthorizeSendAsync();
+
+        return denial is null ? CommunicationSendAccess.Allowed : ToSendAccess(denial);
+    }
+
+    /// <summary>A send denial as the shared outcome: the status and code REST sends, plus the exact answer the filter renders.</summary>
+    private static CommunicationSendAccess ToSendAccess(Denial denial)
+    {
+        if (denial.Exception is { } exception)
+        {
+            return CommunicationSendAccess.Refused(exception.StatusCode, exception.Code, exception.Detail, null, exception);
+        }
+
+        var result = denial.Result!;
+        return CommunicationSendAccess.Refused(
+            (result as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status403Forbidden,
+            denial.ReasonCode ?? SendDenyReasonCode,
+            Detail(result),
+            result,
+            null);
+    }
+
+    private static string? Detail(IResult result) =>
+        (result as Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult)?.ProblemDetails.Detail;
+
     // =============================================================================================
     // Deny answers
     // =============================================================================================
 
-    /// <summary>A denial: either a result to return, or the route's existing problem exception to rethrow.</summary>
-    private sealed record Denial(IResult? Result, SdapProblemException? Exception)
+    /// <summary>
+    /// A denial: either a result to return, or the route's existing problem exception to rethrow. <see cref="ReasonCode"/> is the
+    /// 403 code of a <see cref="Gate.Forbidden"/> result (read by <see cref="AuthorizeSendAsCallerAsync"/>; never rendered).
+    /// </summary>
+    private sealed record Denial(IResult? Result, SdapProblemException? Exception, string? ReasonCode = null)
     {
-        public static Denial Of(IResult result) => new(result, null);
+        public static Denial Of(IResult result, string? reasonCode = null) => new(result, null, reasonCode);
 
         public static Denial Problem(SdapProblemException exception) => new(null, exception);
     }
@@ -281,22 +449,28 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
     // The per-request evaluation
     // =============================================================================================
 
-    /// <summary>One request's evaluation: resolves the seams lazily and fails closed when one is missing.</summary>
+    /// <summary>
+    /// One request's evaluation: resolves the seams lazily and fails closed when one is missing. Built from the request's
+    /// context and its bound arguments (the filter's invocation arguments, or the request a host passes to
+    /// <see cref="AuthorizeSendAsCallerAsync"/>), so it does not depend on an endpoint filter invocation.
+    /// </summary>
     private sealed class Gate
     {
-        private readonly EndpointFilterInvocationContext _context;
+        private readonly IEnumerable<object?> _arguments;
         private readonly CommunicationRecordRoute _route;
         private readonly HttpContext _http;
         private readonly IServiceProvider _services;
         private readonly ILogger _logger;
         private readonly string? _token;
+        private readonly CancellationToken _ct;
         private Guid? _callerSystemUserId;
 
-        public Gate(EndpointFilterInvocationContext context, CommunicationRecordRoute route)
+        public Gate(HttpContext http, CommunicationRecordRoute route, IEnumerable<object?> arguments, CancellationToken ct)
         {
-            _context = context;
+            _arguments = arguments;
             _route = route;
-            _http = context.HttpContext;
+            _http = http;
+            _ct = ct;
             _services = _http.RequestServices;
             _logger = _services.GetService<ILogger<CommunicationRecordAuthorizationFilter>>()
                       ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
@@ -305,7 +479,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
         private ClaimsPrincipal User => _http.User;
 
-        private CancellationToken Ct => _http.RequestAborted;
+        private CancellationToken Ct => _ct;
 
         // ── Preconditions that do not depend on the record ───────────────────────────────────────
 
@@ -324,7 +498,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         /// <summary>Task 147 r1c: the filing route's body — only the regarding lookups and resolver fields (the shared rule).</summary>
         private Denial? FilingShape() =>
             ChildRecordEndpoints.FilingShapeProblem(
-                    _context.Arguments.OfType<JsonElement>().FirstOrDefault(), "sprk_communication") is { } problem
+                    _arguments.OfType<JsonElement>().FirstOrDefault(), "sprk_communication") is { } problem
                 ? Denial.Of(problem)
                 : null;
 
@@ -754,7 +928,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             _logger.LogWarning(
                 "Communication record authorization DENIED on {Route} for caller {UserId}: {ReasonCode}",
                 _route, CallerResolution.ResolveObjectId(User), reasonCode);
-            return Denial.Of(ProblemDetailsHelper.Forbidden(reasonCode, traceId: _http.TraceIdentifier));
+            return Denial.Of(ProblemDetailsHelper.Forbidden(reasonCode, traceId: _http.TraceIdentifier), reasonCode);
         }
 
         // ── Seams, each fail-closed: a missing seam or any fault answers "no" ────────────────────
@@ -895,7 +1069,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
         private T Required<T>() where T : notnull => _services.GetRequiredService<T>();
 
-        private T? Bound<T>() where T : class => _context.Arguments.OfType<T>().FirstOrDefault();
+        private T? Bound<T>() where T : class => _arguments.OfType<T>().FirstOrDefault();
 
         private Guid RouteGuid(string key) =>
             _http.Request.RouteValues.TryGetValue(key, out var raw) && Guid.TryParse(raw?.ToString(), out var id)
