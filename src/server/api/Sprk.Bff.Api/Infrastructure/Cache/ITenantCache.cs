@@ -241,4 +241,38 @@ public interface ITenantCache
         throw new NotImplementedException(
             "TrySetIfAbsentAsync is not implemented by this ITenantCache adapter. " +
             "Production TenantCache overrides it; override in test doubles when needed.");
+
+    /// <summary>
+    /// Removes the tenant-scoped entry ONLY if it still holds <paramref name="expected"/>, as one atomic step, and says whether
+    /// this call removed it. The release half of <see cref="TrySetIfAbsentAsync{T}"/>: a holder that stored a value of its own
+    /// (a per-acquisition token) frees the key only while that value is still there, so it never deletes a lock another
+    /// holder took after its own expired.
+    /// </summary>
+    /// <remarks>
+    /// <para>For an in-flight lock (#3231): an unconditional <see cref="RemoveAsync"/> lets a call whose lock lapsed (it ran
+    /// longer than the TTL), or a call that never took the lock, delete the lock of the call that holds it now, so a third call
+    /// with the same key runs too.</para>
+    /// <para>Justified per CLAUDE.md §11 (#3231). (1) Existing — <see cref="TrySetIfAbsentAsync{T}"/>, which takes the lock this
+    /// releases. (2) Extension — one method on the same abstraction over the same store and key layout. (3) Cost of doing
+    /// nothing — a request deletes another request's lock, so two sends with one idempotency key can both deliver.</para>
+    /// </remarks>
+    /// <param name="tenantId">Tenant ID. Required; must be non-empty.</param>
+    /// <param name="resource">Resource type. Required; must be non-empty.</param>
+    /// <param name="id">Resource identifier. Required; must be non-empty.</param>
+    /// <param name="version">Schema version of the cached payload.</param>
+    /// <param name="expected">The value the entry must still hold, compared as the JSON bytes <see cref="TrySetIfAbsentAsync{T}"/> writes.</param>
+    /// <param name="cacheInstance">Reserved for multi-instance routing per NFR-12. Only <c>"default"</c> is registered today.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>true</c> when this call removed the entry; <c>false</c> when it was absent or held another value.</returns>
+    Task<bool> RemoveIfValueAsync<T>(
+        string tenantId,
+        string resource,
+        string id,
+        int version,
+        T expected,
+        string cacheInstance = "default",
+        CancellationToken ct = default) =>
+        throw new NotImplementedException(
+            "RemoveIfValueAsync is not implemented by this ITenantCache adapter. " +
+            "Production TenantCache overrides it; override in test doubles when needed.");
 }

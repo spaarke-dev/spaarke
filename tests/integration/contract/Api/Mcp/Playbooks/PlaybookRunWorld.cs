@@ -615,5 +615,8 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
             Writes.Enqueue($"{tenantId}:{resource}:{id} {JsonSerializer.Serialize(value)}");
             return _inner.TrySetIfAbsentAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
         }
+
+        public Task<bool> RemoveIfValueAsync<T>(string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default) =>
+            _inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
     }
 }

@@ -4,6 +4,9 @@
 //   - Redis: the entry is written in Microsoft.Extensions.Caching.StackExchangeRedis's own HASH layout (absexp, sldexp, data) inside a
 //     transaction conditioned on "key does not exist", under the same InstanceName-prefixed key, so the library's own GetAsync reads it
 //     and its RemoveAsync deletes it. A plain SET NX would be a STRING, which the library's read rejects (WRONGTYPE).
+// Review of #3231 (lock ownership): TenantCache.RemoveIfValueAsync, the release half, deletes the entry only while it still holds the
+// caller's token: in-process under the same semaphore as the reservation; on Redis in a transaction conditioned on HashEqual over the
+// same key and the same "data" bytes the reservation wrote.
 //
 // WHAT RUNS: the production TenantCache over a real MemoryDistributedCache, and over the real RedisCache from
 // Microsoft.Extensions.Caching.StackExchangeRedis. The Redis connection is the only stand-in (no Redis server in a test run): a
@@ -110,7 +113,144 @@ public sealed class Issue3231_TenantCacheSetIfAbsentTests
         redis.Hashes.Should().BeEmpty();
     }
 
+    // ---- RemoveIfValueAsync: the release half (#3231 review, lock ownership) ---------------------------------------------------------
+    // A lock released with an unconditional RemoveAsync can be deleted by a call that does not hold it. RemoveIfValueAsync deletes the
+    // entry only while it still holds the caller's token, atomically against TrySetIfAbsentAsync.
+
+    [Fact]
+    public async Task RemoveIfValue_InProcess_HeldUnderAnotherToken_IsNotDeleted_OwnTokenIs()
+    {
+        var cache = new TenantCache(
+            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<TenantCache>.Instance);
+        (await cache.TrySetIfAbsentAsync(TenantId, Resource, Id, 1, "token-a", Ttl)).Should().BeTrue();
+
+        (await cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-b")).Should().BeFalse("token-b does not hold the lock");
+        (await cache.GetAsync<string>(TenantId, Resource, Id, 1)).Should().Be("token-a");
+
+        (await cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-a")).Should().BeTrue();
+        (await cache.GetAsync<string>(TenantId, Resource, Id, 1)).Should().BeNull();
+        (await cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-a")).Should().BeFalse("nothing is left to remove");
+    }
+
+    [Fact]
+    public async Task RemoveIfValue_InProcess_LockExpiresAndIsRetakenBetweenTheReleasesReadAndDelete_TheNewLockStays()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var store = new NextReadGate(new MemoryDistributedCache(
+            Options.Create(new MemoryDistributedCacheOptions { Clock = new FakeClock(time) })));
+        var cache = new TenantCache(store, NullLogger<TenantCache>.Instance);
+        (await cache.TrySetIfAbsentAsync(TenantId, Resource, Id, 1, "token-a", Ttl)).Should().BeTrue();
+
+        store.HoldNextRead();
+        var release = cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-a");
+        await store.Held;
+        time.Advance(Ttl + TimeSpan.FromSeconds(1));
+        var retake = cache.TrySetIfAbsentAsync(TenantId, Resource, Id, 1, "token-b", Ttl);
+        store.Open();
+        await release;
+
+        (await retake).Should().BeTrue("token-a's lock had expired");
+        (await cache.GetAsync<string>(TenantId, Resource, Id, 1))
+            .Should().Be("token-b", "a release that read token-a must not delete the lock token-b took before it deleted");
+    }
+
+    [Fact]
+    public async Task RemoveIfValue_Redis_ConditionIsHashEqualOnTheKeyAndDataBytesTheReservationWrote_ThenDeletes()
+    {
+        var redis = new FakeRedis();
+        using var redisCache = new RedisCache(Options.Create(new RedisCacheOptions
+        {
+            InstanceName = InstanceName,
+            ConnectionMultiplexerFactory = () => Task.FromResult(redis.Multiplexer),
+        }));
+        var cache = new TenantCache(redisCache, NullLogger<TenantCache>.Instance, redis.Multiplexer, InstanceName, new FakeTimeProvider());
+        (await cache.TrySetIfAbsentAsync(TenantId, Resource, Id, 1, "token-a", Ttl)).Should().BeTrue();
+        var writtenData = (string)redis.Hashes[WireKey]["data"]!;
+
+        var removed = await cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-a");
+
+        // Known limit: the condition is evaluated by StackExchange.Redis against a real server (WATCH, HGET, compare at EXEC); this
+        // stand-in shows only which condition is sent: HashEqual on the same on-wire key, the "data" field and the exact bytes written.
+        removed.Should().BeTrue();
+        writtenData.Should().Be("\"token-a\"");
+        redis.Conditions.Should().HaveCount(2);
+        redis.Conditions.Should().ContainSingle(c => c.Contains("data", StringComparison.Ordinal) && c.Contains(writtenData, StringComparison.Ordinal))
+            .Which.Should().Contain((string)WireKey!);
+        redis.Deleted.Should().Contain(WireKey);
+        redis.Hashes.Should().NotContainKey(WireKey);
+    }
+
+    [Fact]
+    public async Task RemoveIfValue_Redis_ConditionFails_DeletesNothing_ReturnsFalse()
+    {
+        var redis = new FakeRedis();
+        using var redisCache = new RedisCache(Options.Create(new RedisCacheOptions
+        {
+            InstanceName = InstanceName,
+            ConnectionMultiplexerFactory = () => Task.FromResult(redis.Multiplexer),
+        }));
+        var cache = new TenantCache(redisCache, NullLogger<TenantCache>.Instance, redis.Multiplexer, InstanceName, new FakeTimeProvider());
+        (await cache.TrySetIfAbsentAsync(TenantId, Resource, Id, 1, "token-b", Ttl)).Should().BeTrue();
+        redis.CommitSucceeds = false;
+
+        var removed = await cache.RemoveIfValueAsync(TenantId, Resource, Id, 1, "token-a");
+
+        removed.Should().BeFalse();
+        redis.Deleted.Should().BeEmpty();
+        (await cache.GetAsync<string>(TenantId, Resource, Id, 1)).Should().Be("token-b");
+    }
+
     // ---- stand-ins -----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>An <see cref="Microsoft.Extensions.Internal.ISystemClock"/> over a <see cref="TimeProvider"/>, for the memory cache's expiry.</summary>
+    private sealed class FakeClock(TimeProvider time) : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow => time.GetUtcNow();
+    }
+
+    /// <summary>
+    /// Holds ONE read once armed: the read takes its answer from the store at once, then waits for <see cref="Open"/>. Every other read
+    /// passes straight through, so a call that is not blocked elsewhere (a reservation with no semaphore) would run to the end meanwhile.
+    /// </summary>
+    private sealed class NextReadGate(IDistributedCache inner) : IDistributedCache
+    {
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armed;
+
+        public Task Held => _held.Task;
+
+        public void HoldNextRead() => Volatile.Write(ref _armed, 1);
+
+        public void Open() => _open.TrySetResult();
+
+        public async Task<byte[]?> GetAsync(string key, CancellationToken token = default)
+        {
+            var answer = await inner.GetAsync(key, token);
+            if (Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                _held.TrySetResult();
+                await _open.Task;
+            }
+
+            return answer;
+        }
+
+        public byte[]? Get(string key) => inner.Get(key);
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => inner.Set(key, value, options);
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            inner.SetAsync(key, value, options, token);
+
+        public void Refresh(string key) => inner.Refresh(key);
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => inner.RefreshAsync(key, token);
+
+        public void Remove(string key) => inner.Remove(key);
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => inner.RemoveAsync(key, token);
+    }
 
     /// <summary>
     /// The in-process race window, made exact: a read takes its answer from the store at once, then waits until the test releases
@@ -178,7 +318,7 @@ public sealed class Issue3231_TenantCacheSetIfAbsentTests
             _database.Setup(d => d.CreateTransaction(It.IsAny<object>())).Returns(() => NewTransaction());
         }
 
-        public bool CommitSucceeds { get; init; } = true;
+        public bool CommitSucceeds { get; set; } = true;
 
         public IConnectionMultiplexer Multiplexer => _multiplexer.Object;
 
@@ -203,6 +343,13 @@ public sealed class Issue3231_TenantCacheSetIfAbsentTests
                 .Returns(Task.CompletedTask);
             transaction.Setup(t => t.KeyExpireAsync(It.IsAny<RedisKey>(), It.IsAny<TimeSpan?>(), It.IsAny<ExpireWhen>(), It.IsAny<CommandFlags>()))
                 .Callback((RedisKey key, TimeSpan? expiry, ExpireWhen _, CommandFlags _) => queued.Add(() => Expiries[key] = expiry))
+                .ReturnsAsync(true);
+            transaction.Setup(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
+                .Callback((RedisKey key, CommandFlags _) => queued.Add(() =>
+                {
+                    Deleted.Add(key);
+                    Hashes.TryRemove(key, out var _);
+                }))
                 .ReturnsAsync(true);
             transaction.Setup(t => t.ExecuteAsync(It.IsAny<CommandFlags>()))
                 .ReturnsAsync(() =>

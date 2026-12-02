@@ -379,6 +379,66 @@ internal sealed class TenantCache : ITenantCache
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para><b>Redis mode (#3231).</b> One MULTI/EXEC transaction guarded by <c>Condition.HashEqual(key, "data", bytes)</c>
+    /// (WATCH plus HGET, compared by StackExchange.Redis), then <c>DEL</c>: it commits only if the entry's <see cref="RedisDataField"/>
+    /// still holds exactly the bytes <see cref="TrySetIfAbsentAsync{T}"/> writes for <paramref name="expected"/>, and was not changed
+    /// before EXEC. Same on-wire key (<see cref="OnWire"/> of <see cref="BuildKey"/>) and same serializer as the reservation. A
+    /// transaction rather than a Lua script, for the reason <see cref="TrySetIfAbsentAsync{T}"/> gives.</para>
+    /// <para><b>In-process mode.</b> A read, compare and remove under the same semaphore <see cref="TrySetIfAbsentAsync{T}"/> takes,
+    /// so no reservation can take the key between this call's read and its remove.</para>
+    /// </remarks>
+    public async Task<bool> RemoveIfValueAsync<T>(
+        string tenantId,
+        string resource,
+        string id,
+        int version,
+        T expected,
+        string cacheInstance = "default",
+        CancellationToken ct = default)
+    {
+        ValidateArguments(tenantId, resource, id, cacheInstance);
+        ct.ThrowIfCancellationRequested();
+
+        var key = BuildKey(tenantId, resource, id, version);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(expected, SerializerOptions);
+
+        if (_redis is not null)
+        {
+            StackExchange.Redis.RedisKey wireKey = OnWire(_instanceName, key);
+
+            var transaction = _redis.GetDatabase().CreateTransaction();
+            transaction.AddCondition(StackExchange.Redis.Condition.HashEqual(wireKey, RedisDataField, bytes));
+            var delete = transaction.KeyDeleteAsync(wireKey);
+
+            if (!await transaction.ExecuteAsync().ConfigureAwait(false))
+            {
+                // The condition failed: the entry is gone, or holds another holder's value.
+                return false;
+            }
+
+            return await delete.ConfigureAwait(false);
+        }
+
+        await _inProcessReservation.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var existing = await _cache.GetAsync(key, ct).ConfigureAwait(false);
+            if (existing is not { Length: > 0 } || !existing.AsSpan().SequenceEqual(bytes))
+            {
+                return false;
+            }
+
+            await _cache.RemoveAsync(key, ct).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _inProcessReservation.Release();
+        }
+    }
+
     /// <summary>
     /// The ONE tenant-scoped key format (before <c>StackExchangeRedisCache</c> prepends the configured
     /// <c>InstanceName</c>). <c>internal</c> so an eviction pattern is built by this same method — with
