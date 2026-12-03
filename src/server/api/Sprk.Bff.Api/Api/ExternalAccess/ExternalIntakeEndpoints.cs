@@ -30,21 +30,14 @@
 //      429 or 5xx is a 503 (EXT_INTAKE_DATAVERSE_UNAVAILABLE, nothing submitted); any other failure is a 500. The route caps the
 //      whole body at 256 KB (413 above it). The request DTO is closed, so a requester,
 //      owner or creator named in the body never binds.
-//   5b. spaarke-intake-pipeline-r1 task 021a: an NDA Assessment, while IntakePipeline:Doors:FrontDoor is on, is created with
-//      sprk_intakestage = Submitted, sprk_intakechannel = Front Door and sprk_sendemailupdates = the channel default
-//      (FrontDoorIntake.IntakeColumnsFor). The DTO, status codes and error codes are unchanged; the run starts on the first
-//      document upload, never here.
 
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
-using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
-using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.ExternalAccess;
 
@@ -110,6 +103,13 @@ public static class ExternalIntakeEndpoints
     public const string ErrorIntakeSettingsUnreadable = "EXT_INTAKE_SETTINGS_UNREADABLE";
 
     /// <summary>
+    /// Error code (400) of the submit route for a selection it refuses (task 021c-5; design §8): no document or more than
+    /// <c>IntakePipeline:MaxSubjectsPerRun</c>, a repeated id, an assertion that names an unticked document or repeats one, or a reason
+    /// over 1000 characters. Nothing is written.
+    /// </summary>
+    public const string ErrorSubjectsInvalid = "EXT_INTAKE_SUBJECTS_INVALID";
+
+    /// <summary>
     /// The whole-request body cap for the route: 256 KB. Minimal API binds the body before any handler gate, and the Kestrel
     /// default is 30 MB, so without this a caller could make the BFF buffer and parse tens of MB only to be told 400.
     /// Answers between 100 KB (<see cref="MaxAnswersBytes"/>) and this cap still get the handler's 400
@@ -168,7 +168,6 @@ public static class ExternalIntakeEndpoints
         ModuleEntitlementResolver entitlements,
         ExternalDataService dataService,
         IRecordOwnershipResolver ownership,
-        IOptionsMonitor<IntakePipelineOptions> intakeOptions,
         ILogger<Program> logger,
         CancellationToken ct)
     {
@@ -309,14 +308,11 @@ public static class ExternalIntakeEndpoints
 
         var answersJson = WithSystemKeys(clientAnswers, department);
 
-        // 5. The create — app-only, the five intake columns and the owner. spaarke-intake-pipeline-r1 task 021a: an NDA Assessment
-        //    while the Front Door door is on also gets the pipeline's stage (Submitted), channel (Front Door) and "send email updates"
-        //    (the channel default); its run starts on the first document upload (FrontDoorIntake), not here.
-        var intake = FrontDoorIntake.IntakeColumnsFor(requestType, intakeOptions.CurrentValue);
+        // 5. The create — app-only, the five intake columns and the owner.
         try
         {
             var id = await dataService
-                .CreateServiceRequestAsync(principal.ContactId, owner.OwningTeamId!.Value, requestType, title, answersJson, ct, intake)
+                .CreateServiceRequestAsync(principal.ContactId, owner.OwningTeamId!.Value, requestType, title, answersJson, ct)
                 .ConfigureAwait(false);
 
             logger.LogInformation(

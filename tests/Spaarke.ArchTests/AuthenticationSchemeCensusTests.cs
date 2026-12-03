@@ -146,6 +146,8 @@ public sealed class AuthenticationSchemeCensusTests
         // spaarke-intake-pipeline-r1 task 021c-4: classify the caller's own upload for the subject picker, behind CallerPrincipalAuthorizationFilter,
         // the upload route's record gate (Create: the requester) and the requester-content document gate; a WorkforceHome contact is a contact.
         "POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification",
+        // spaarke-intake-pipeline-r1 task 021c-5: submit the caller's ticked uploads for review, behind the same filter and gates as the classify route.
+        "POST /api/v1/external/servicerequests/{id:guid}/submit",
         "POST /api/v1/external/workassignments/{id:guid}/documents",
         "POST /api/v1/external/workassignments/{id:guid}/events",   // R4 task 002 (FR-08): the project event create, on a work assignment
         "POST /api/v1/external/workassignments/{id:guid}/invoice-submissions",   // ebilling-r1 044 (see the invoice-submissions note above)

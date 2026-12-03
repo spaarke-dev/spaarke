@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
@@ -9,52 +10,192 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 
 /// <summary>
-/// spaarke-intake-pipeline-r1 task 021a: the Front Door trigger's store interactions that the upload route's contract tests cannot
-/// reach (<c>ExternalRecordDocumentRoutesTests</c> covers the route: one run, a second upload, the kill switch, the request gate and the
-/// held send). Here the REAL <see cref="FrontDoorIntake"/> and <see cref="IntakeRunStore"/> run over <see cref="IntakeRunTestBed"/>'s
-/// in-memory Dataverse, with faults placed between the run create, the send, the marker and the hold.
+/// spaarke-intake-pipeline-r1 tasks 021a and 021c-5: the Front Door submit's store interactions that the submit route's contract tests
+/// cannot reach (<c>ExternalIntakeClassificationEndpointsContractTests</c> covers the route: its gates, 202, the same and a different set).
+/// Here the REAL <see cref="FrontDoorIntake"/> and <see cref="IntakeRunStore"/> run over <see cref="IntakeRunTestBed"/>'s in-memory
+/// Dataverse, with faults placed between the request columns, the run create, the send, the marker and the hold.
 /// </summary>
 /// <remarks>Maintain-class (ADR-038, <c>tests/integration/data-mutation/**</c>): each test pins a write-order rule of the door.</remarks>
 public sealed class FrontDoorIntakeTests
 {
-    private static readonly Guid UploadedDocument = Guid.Parse("02100000-0000-4000-8000-0000000000d1");
+    private static readonly Guid Requester = Guid.Parse("021c5000-0000-4000-8000-00000000c0a1");
+    private static readonly Guid First = Guid.Parse("021c5000-0000-4000-8000-0000000000d1");
+    private static readonly Guid Second = Guid.Parse("021c5000-0000-4000-8000-0000000000d2");
+    private static readonly Guid Other = Guid.Parse("021c5000-0000-4000-8000-0000000000d3");
+    private const string SecretNote = "REQUESTER-NOTE-TEXT this one is the signed copy";
 
     private static FrontDoorIntake Door(IntakeRunTestBed bed) =>
-        new(bed.Store, bed.Jobs.Object, bed.Options, bed.Time, bed.Logs.CreateLogger<FrontDoorIntake>());
+        new(bed.Store, bed.Jobs.Object, bed.CreateClassifier(), bed.Time, bed.Logs.CreateLogger<FrontDoorIntake>());
 
     private static Guid RunId => IntakeRunStore.RunIdFor(IntakeRunTestBed.RequestId, FrontDoorIntake.PassKey);
+
+    private static CallerPrincipal Caller => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Requester,
+        SystemUserId = null,
+        Email = "staff@customer.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+    };
+
+    /// <summary>A request as the create route leaves it (no intake stage, no channel) and three uploads of the requester, oldest first.</summary>
+    private static IntakeRunTestBed Bed()
+    {
+        var bed = new IntakeRunTestBed(intakeStage: null);
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request.Attributes.Remove(IntakeRunStore.RequestChannel);
+        bed.Dataverse.Seed(request);
+        var minute = 0;
+        foreach (var documentId in new[] { First, Second, Other })
+        {
+            bed.Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, documentId)
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["createdon"] = new DateTime(2026, 12, 2, 9, minute++, 0, DateTimeKind.Utc),
+                [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+                [IntakeRunStore.DocumentCreatedByContact] = new EntityReference("contact", Requester),
+            });
+        }
+
+        return bed;
+    }
+
+    private static Task<FrontDoorSubmitResult> Submit(
+        IntakeRunTestBed bed, Guid[] subjects, FrontDoorSubjectAssertion[]? assertions = null, CancellationToken ct = default) =>
+        Door(bed).SubmitAsync(IntakeRunTestBed.RequestId, Caller, subjects, assertions ?? [], "trace-1", ct);
 
     private static void SendFails(IntakeRunTestBed bed, Action? before = null) =>
         bed.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback(() => before?.Invoke())
             .ThrowsAsync(new InvalidOperationException("SYNTHETIC-QUEUE-FAULT-TEXT"));
 
+    private static void SendSucceeds(IntakeRunTestBed bed) =>
+        bed.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, CancellationToken _) => bed.Enqueued.Add(job))
+            .Returns(Task.CompletedTask);
+
     [Fact]
-    public async Task OnDocumentUploaded_ARunWhoseMarkerWasLostAfterTheSend_IsSentOnceMoreAndMarked()
+    public async Task Submit_TwoTickedDocuments_OpensTheRequest_CreatesTheCurrentRun_AndSendsItOnce()
     {
-        // A crash between the send and the marker leaves a Pending run with no marker: the next upload sends it again (one harmless extra
-        // job; the run's claim makes it idempotent) and writes the marker, so a third upload sends nothing.
-        var bed = new IntakeRunTestBed();
-        await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, FrontDoorIntake.PassKey, [UploadedDocument], IntakeRunTestBed.CorrelationId, null, CancellationToken.None);
+        var bed = Bed();
 
-        await Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, Guid.NewGuid(), "trace-1", CancellationToken.None);
-        await Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, Guid.NewGuid(), "trace-2", CancellationToken.None);
+        var result = await Submit(bed, [Second, First]);
 
-        bed.Enqueued.Should().ContainSingle().Which.SubjectId.Should().Be(RunId.ToString("D"));
-        bed.Run(RunId).State.Markers.Should().ContainKey(FrontDoorIntake.EnqueuedMarker);
-        bed.Run(RunId).State.ContentDocumentIds.Should().Equal(UploadedDocument);
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        var run = bed.Run(RunId);
+        run.Status.Should().Be((int)ProcessingJobStatus.Pending, "the orchestrator, not the door, starts the run");
+        run.State.SubjectDocumentIds.Should().Equal([Second, First], "the subjects, in tick order");
+        run.State.ContentDocumentIds.Should().Equal([Second, First, Other], "the ticked documents, then the requester's other upload, listed only");
+        run.State.Markers.Should().Contain(FrontDoorIntake.EnqueuedMarker, FrontDoorIntake.EnqueueKey(IntakeRunTestBed.RequestId));
+
+        var request = (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!;
+        request.IntakeStage.Should().Be(IntakeRequestStages.Submitted, "the intake columns are written at Submit");
+        request.Channel.Should().Be(IntakeChannels.FrontDoor);
+        request.CurrentRunId.Should().Be(RunId, "the run is the request's current run from its create on");
+        bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId).GetAttributeValue<bool?>(IntakeStatusNotifier.RequestSendEmailUpdates)
+            .Should().Be(IntakeChannels.DefaultSendEmailUpdates(IntakeChannels.FrontDoor));
+
+        var job = bed.Enqueued.Should().ContainSingle().Subject;
+        job.JobType.Should().Be(IntakeRunJobHandler.JobTypeName);
+        job.IdempotencyKey.Should().Be(FrontDoorIntake.EnqueueKey(IntakeRunTestBed.RequestId));
     }
 
     [Fact]
-    public async Task OnDocumentUploaded_TheSendFailsAfterADeliveryClaimedTheRun_DoesNotHoldIt()
+    public async Task Submit_TheSameSetAgainInAnotherOrder_ReturnsTheSameRun_AndSendsNothingMore()
+    {
+        var bed = Bed();
+        await Submit(bed, [First, Second]);
+
+        var again = await Submit(bed, [Second, First]);
+
+        again.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        bed.Enqueued.Should().ContainSingle("the run is sent once per request");
+        bed.Run(RunId).State.SubjectDocumentIds.Should().Equal([First, Second], "the first submit's order stands");
+    }
+
+    [Fact]
+    public async Task Submit_ADifferentSetOnceARunExists_IsAlreadySubmitted_AndChangesNothing()
+    {
+        var bed = Bed();
+        await Submit(bed, [First]);
+        var writes = bed.Dataverse.Writes.Count;
+
+        var other = await Submit(bed, [First, Second]);
+
+        other.Outcome.Should().Be(FrontDoorSubmitOutcome.AlreadySubmitted);
+        bed.Dataverse.Writes.Should().HaveCount(writes, "nothing is written for a refused set");
+        bed.Enqueued.Should().ContainSingle();
+        bed.Run(RunId).State.SubjectDocumentIds.Should().Equal(First);
+    }
+
+    [Fact]
+    public async Task Submit_ARequestAlreadyInThePipelineOnAnotherChannel_IsAlreadySubmitted_AndCreatesNoRun()
+    {
+        var bed = Bed();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.Submitted);
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.Console);
+        bed.Dataverse.Seed(request);
+
+        var result = await Submit(bed, [First]);
+
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.AlreadySubmitted);
+        (await bed.Store.ReadRunAsync(RunId, CancellationToken.None)).Should().BeNull();
+        bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_ARunWhoseMarkerWasLostAfterTheSend_IsSentOnceMoreAndMarked()
+    {
+        // A crash between the send and the marker leaves a Pending run with no marker: the same submit again sends it once more (one
+        // harmless extra job; the run's claim makes it idempotent) and writes the marker, so a third submit sends nothing.
+        var bed = Bed();
+        await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, FrontDoorIntake.PassKey, [First], IntakeRunTestBed.CorrelationId, null,
+            CancellationToken.None, new IntakeRunSeed([First]));
+
+        await Submit(bed, [First]);
+        await Submit(bed, [First]);
+
+        bed.Enqueued.Should().ContainSingle().Which.SubjectId.Should().Be(RunId.ToString("D"));
+        bed.Run(RunId).State.Markers.Should().ContainKey(FrontDoorIntake.EnqueuedMarker);
+        (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!.CurrentRunId.Should().Be(RunId);
+    }
+
+    [Fact]
+    public async Task Submit_TheSendFails_HoldsTheRunForTheAdminReDrive_AndIsAccepted()
+    {
+        var bed = Bed();
+        SendFails(bed);
+
+        var result = await Submit(bed, [First]);
+
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId), "the run is accounted for: an administrator re-drives it");
+        var run = bed.Run(RunId);
+        run.Status.Should().Be((int)ProcessingJobStatus.Pending, "held, never Failed");
+        run.State.Held!.Code.Should().Be(IntakeRunCodes.EnqueueFailed);
+        run.State.Claim.Should().BeNull("the hold releases the claim it took");
+        run.State.Markers.Should().NotContainKey(FrontDoorIntake.EnqueuedMarker);
+        bed.Logs.AllText().Should().Contain(IntakeRunCodes.EnqueueFailed).And.NotContain("SYNTHETIC-QUEUE-FAULT-TEXT", "logs carry ids and codes only");
+
+        // A repeated submit does not send it behind the administrator's back; the run re-drive (task 023) accepts it.
+        SendSucceeds(bed);
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
+        bed.Enqueued.Should().BeEmpty();
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true))
+            .Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+    }
+
+    [Fact]
+    public async Task Submit_TheSendFailsAfterADeliveryClaimedTheRun_DoesNotHoldIt()
     {
         // The send threw, but the message had arrived: a delivery already claimed the run. Holding it would stop a live run.
-        var bed = new IntakeRunTestBed();
+        var bed = Bed();
         var delivery = IntakeRunStore.ClaimOwner(Guid.NewGuid());
         SendFails(bed, () => bed.Store.TryClaimAsync(bed.Run(RunId), delivery, CancellationToken.None).GetAwaiter().GetResult());
 
-        await Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, UploadedDocument, "trace-1", CancellationToken.None);
+        var result = await Submit(bed, [First]);
 
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
         var run = bed.Run(RunId);
         run.State.Held.Should().BeNull();
         run.State.Claim!.Owner.Should().Be(delivery, "the delivery's claim is untouched");
@@ -62,54 +203,118 @@ public sealed class FrontDoorIntakeTests
     }
 
     [Fact]
-    public async Task OnDocumentUploaded_TheSendAndTheHoldBothFail_ReturnsNormally_AndTheNextUploadSendsTheRun()
+    public async Task Submit_TheSendAndEveryRunWriteFail_IsUnavailable_AndTheNextSubmitSendsTheRun()
     {
-        var bed = new IntakeRunTestBed();
+        // 021a review: the hold could not even take its claim, so nothing accounts for the run. The submit must not answer 202 for it:
+        // the requester's retry (the same set) is what sends it.
+        var bed = Bed();
         SendFails(bed);
         bed.Dataverse.RunWriteHook = (_, _) => new TimeoutException("synthetic Dataverse timeout");
 
-        var act = () => Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, UploadedDocument, "trace-1", CancellationToken.None);
+        var result = await Submit(bed, [First]);
 
-        await act.Should().NotThrowAsync("the trigger never fails the upload");
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
         bed.RunStatus(RunId).Should().Be((int)ProcessingJobStatus.Pending, "created, never Failed");
         bed.Run(RunId).State.Held.Should().BeNull("the hold write failed");
-        bed.Logs.AllText().Should().Contain(IntakeRunCodes.EnqueueFailed).And.NotContain("SYNTHETIC-QUEUE-FAULT-TEXT", "logs carry ids and codes only");
+        bed.Run(RunId).State.Claim.Should().BeNull("the hold never took a claim");
+        bed.Logs.AllText().Should().Contain(IntakeRunCodes.EnqueueFailed).And.NotContain("SYNTHETIC-QUEUE-FAULT-TEXT");
 
-        // Not held and not marked: the next upload sends it (nothing is lost).
         bed.Dataverse.RunWriteHook = null;
-        bed.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
-            .Callback((JobContract job, CancellationToken _) => bed.Enqueued.Add(job))
-            .Returns(Task.CompletedTask);
-        await Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, Guid.NewGuid(), "trace-2", CancellationToken.None);
-        bed.Enqueued.Should().ContainSingle();
+        SendSucceeds(bed);
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
+        bed.Enqueued.Should().ContainSingle("not held and not marked: the retry sends it, nothing is lost");
     }
 
     [Fact]
-    public async Task OnDocumentUploaded_TheRequestCannotBeRead_ReturnsNormally_AndWritesNothing()
+    public async Task Submit_OnlyTheHoldWriteFails_ReleasesTheHoldsClaim_IsUnavailable_AndTheNextSubmitSendsTheRun()
     {
-        var bed = new IntakeRunTestBed();
+        // 021a review finding 1: the hold took the claim, then its fenced write failed. A claim left behind would make every later
+        // submit treat the run as under way (nothing sent) and the re-drive answer NOT_HELD until the lease ran out.
+        var bed = Bed();
+        SendFails(bed);
+        bed.Dataverse.RunWriteHook = (state, _) => state.Held is not null ? new TimeoutException("synthetic Dataverse timeout") : null;
+
+        var result = await Submit(bed, [First]);
+
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
+        var run = bed.Run(RunId);
+        run.State.Held.Should().BeNull("the hold write failed");
+        run.State.Claim.Should().BeNull("the hold released the claim it took");
+
+        bed.Dataverse.RunWriteHook = null;
+        SendSucceeds(bed);
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
+        bed.Enqueued.Should().ContainSingle("the released run awaits its first send, so the retry sends it");
+    }
+
+    [Fact]
+    public async Task Submit_TheRunCreateLandsButTheCallerTimesOut_HoldsTheRun_MakesItCurrent_AndIsAccepted()
+    {
+        // 021a review finding 2: Dataverse committed the create, then the caller's token ran out. Without the hold the run would sit
+        // Pending, never sent and not re-drivable (the re-drive takes held runs only).
+        var bed = Bed();
+        using var caller = new CancellationTokenSource();
+        bed.Dataverse.Mock
+            .Setup(s => s.CreateAsync(It.Is<Entity>(e => e.LogicalName == IntakeRunStore.RunEntity), It.IsAny<CancellationToken>()))
+            .Returns((Entity entity, CancellationToken _) =>
+            {
+                bed.Dataverse.Seed(entity);
+                caller.Cancel();
+                throw new OperationCanceledException(caller.Token);
+            });
+
+        var result = await Submit(bed, [First], ct: caller.Token);
+
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        bed.Run(RunId).State.Held!.Code.Should().Be(IntakeRunCodes.EnqueueFailed);
+        bed.Run(RunId).State.Claim.Should().BeNull();
+        bed.Enqueued.Should().BeEmpty();
+        (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!.CurrentRunId.Should().Be(RunId);
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true))
+            .Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+    }
+
+    [Fact]
+    public async Task Submit_TheRequestCannotBeRead_IsUnavailable_AndWritesNothing()
+    {
+        var bed = Bed();
         bed.Dataverse.Mock.Setup(s => s.RetrieveAsync(IntakeRunStore.RequestEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("synthetic Dataverse timeout"));
 
-        var act = () => Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, UploadedDocument, "trace-1", CancellationToken.None);
+        var result = await Submit(bed, [First]);
 
-        await act.Should().NotThrowAsync();
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
         bed.Enqueued.Should().BeEmpty();
         bed.Dataverse.Writes.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task OnDocumentUploaded_NoOwnerResolvesForTheRun_CreatesAndSendsNothing()
+    public async Task Submit_NoOwnerResolvesForTheRun_IsOwnerUnresolved_AndCreatesAndSendsNothing()
     {
-        var bed = new IntakeRunTestBed();
+        var bed = Bed();
         bed.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution(
                 Sprk.Bff.Api.Services.Dataverse.RecordOwnerOutcome.Refused, null, "synthetic_refusal", "test"));
 
-        await Door(bed).OnDocumentUploadedAsync(IntakeRunTestBed.RequestId, UploadedDocument, "trace-1", CancellationToken.None);
+        var result = await Submit(bed, [First]);
 
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.OwnerUnresolved);
         bed.Enqueued.Should().BeEmpty();
-        bed.Dataverse.Writes.Should().BeEmpty("the request stays Submitted with no run");
-        bed.RequestStage().Should().Be(IntakeRequestStages.Submitted);
+        bed.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.RunEntity);
+        bed.RequestStage().Should().Be(IntakeRequestStages.Submitted, "the request stays Submitted with no run");
+    }
+
+    [Fact]
+    public async Task Submit_WithARequesterNote_StoresItBoundedOnTheRun_AndNeverLogsIt()
+    {
+        var bed = Bed();
+        var longNote = SecretNote + new string('x', FrontDoorIntake.MaxAssertionReasonLength - SecretNote.Length);
+
+        await Submit(bed, [First, Second], [new(First, longNote), new(Second, "  "), new(Other, SecretNote)]);
+
+        var reasons = bed.Run(RunId).State.AssertionReasons!;
+        reasons.Keys.Should().Equal([First], "a blank note is no note, and a note on an unticked document is not stored");
+        reasons[First].Should().Be(longNote[..IntakeRunState.MaxStoredAssertionReasonLength], "the stored note is bounded");
+        bed.Logs.AllText().Should().NotContain("REQUESTER-NOTE-TEXT", "a requester's note is data, never logged");
     }
 }

@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -188,10 +189,21 @@ public class IntakeRunStore
         IReadOnlyList<Guid> contentDocumentIds,
         string correlationId,
         Guid? initiatedBy,
-        CancellationToken ct)
+        CancellationToken ct,
+        IntakeRunSeed? seed = null)
     {
         var runId = RunIdFor(requestId, passKey);
         var state = new IntakeRunState { ContentDocumentIds = contentDocumentIds.Distinct().ToList() };
+        if (seed is not null)
+        {
+            // Task 021c-5: what the door decided before the run starts (the ticked subjects, the picker's cached classifications, the
+            // asserted subjects and the requester's bounded notes). Classify keeps the subjects and skips the classified documents.
+            state.SubjectDocumentIds = seed.SubjectDocumentIds is { Count: > 0 } subjects ? subjects.ToList() : null;
+            state.Classifications = seed.Classifications is { Count: > 0 } known ? new Dictionary<Guid, IntakeClassification?>(known) : null;
+            state.AssertedSubjectIds = seed.AssertedSubjectIds is { Count: > 0 } asserted ? asserted.ToList() : null;
+            state.AssertionReasons = seed.AssertionReasons is { Count: > 0 } reasons ? new Dictionary<Guid, string>(reasons) : null;
+        }
+
         var entity = new Entity(RunEntity, runId)
         {
             [RunName] = $"Intake run {runId:N}",
@@ -445,27 +457,152 @@ public class IntakeRunStore
 
     /// <summary>
     /// Task 021c-4 (design §1, document gate): true only when the document exists, is active, is filed on the request
-    /// (<c>sprk_relatedservicerequest</c>) AND was created by <paramref name="requesterContactId"/> (<c>sprk_createdbycontact</c>). A run's
-    /// outputs are filed on the request too but are created app-only, so they carry no creator contact and are refused. An empty
-    /// requester is always refused.
+    /// (<c>sprk_relatedservicerequest</c>) AND was created by <paramref name="requester"/>. Task 021c-5 (uac-r2 ruling): "created by" is
+    /// the upload writer's own creator rule (<see cref="ExternalDataService.CreatorOf"/>, the rule <c>StampCreator</c> applies), never
+    /// either column. A run's outputs are filed on the request too but are created app-only with no creator stamp, so they are refused.
+    /// A requester the rule names no column for (neither kind, an empty id) is always refused.
     /// </summary>
-    public virtual async Task<bool> IsRequesterContentAsync(Guid requestId, Guid documentId, Guid requesterContactId, CancellationToken ct)
+    /// <remarks>This gate only narrows: the record gate (Create on the request) runs first and is the grant.</remarks>
+    public virtual async Task<bool> IsRequesterContentAsync(Guid requestId, Guid documentId, CallerPrincipal requester, CancellationToken ct)
     {
-        if (requesterContactId == Guid.Empty)
+        ArgumentNullException.ThrowIfNull(requester);
+        if (ExternalDataService.CreatorOf(requester) is not { } creator)
         {
             return false;
         }
 
         // Fail closed: a row whose state was not returned is not taken as active (an authorization gate, unlike the run's own check).
-        var row = await RetrieveOrNullAsync(DocumentEntity, documentId, ["statecode", DocumentRequest, DocumentCreatedByContact], ct).ConfigureAwait(false);
+        var row = await RetrieveOrNullAsync(DocumentEntity, documentId, ["statecode", DocumentRequest, creator.Column], ct).ConfigureAwait(false);
         return row is not null
             && row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0
             && row.GetAttributeValue<EntityReference>(DocumentRequest)?.Id == requestId
-            && row.GetAttributeValue<EntityReference>(DocumentCreatedByContact)?.Id == requesterContactId;
+            && row.GetAttributeValue<EntityReference>(creator.Column)?.Id == creator.Id;
     }
 
     /// <summary>The document's creator contact (<c>sprk_createdbycontact</c>), stamped by the external upload (task 030).</summary>
-    internal const string DocumentCreatedByContact = "sprk_createdbycontact";
+    internal const string DocumentCreatedByContact = ExternalDataService.CreatedByContactColumn;
+
+    /// <summary>The document's creator person (<c>sprk_createdbyperson</c>), stamped by the external upload for a systemuser caller.</summary>
+    internal const string DocumentCreatedByPerson = RecordCreatorPersonColumn.LogicalName;
+
+    /// <summary>
+    /// Task 021c-5 (design §2): the requester's other active documents filed on the request, by the same creator rule as
+    /// <see cref="IsRequesterContentAsync"/>, oldest first, at most <paramref name="max"/>. The Front Door run lists them as content (never
+    /// reviewed). Empty for a requester the rule names no column for. A read fault propagates.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<Guid>> ListRequesterContentAsync(Guid requestId, CallerPrincipal requester, int max, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(requester);
+        if (max < 1 || ExternalDataService.CreatorOf(requester) is not { } creator)
+        {
+            return [];
+        }
+
+        var query = new QueryExpression(DocumentEntity) { ColumnSet = new ColumnSet(DocumentRequest) };
+        query.Criteria.AddCondition(DocumentRequest, ConditionOperator.Equal, requestId);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition(creator.Column, ConditionOperator.Equal, creator.Id);
+        query.Orders.Add(new OrderExpression("createdon", OrderType.Ascending));
+        query.Orders.Add(new OrderExpression(DocumentEntity + "id", OrderType.Ascending));
+        query.PageInfo = new PagingInfo { Count = max, PageNumber = 1 };
+
+        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return result.Entities.Select(row => row.Id).Take(max).ToList();
+    }
+
+    /// <summary>
+    /// Task 021c-5 (design §2, Q3): makes the request an intake request of <paramref name="channel"/> at Submitted, with that channel's
+    /// "send email updates" default (<see cref="IntakeChannels.DefaultSendEmailUpdates"/>). Idempotent: a request already at Submitted on
+    /// that channel is left as it is (a retried submit). Conditional on the row version; a concurrent change is re-read.
+    /// </summary>
+    /// <returns>
+    /// <see cref="IntakeRequestOpenOutcome.Open"/> when the request is (now) Submitted on <paramref name="channel"/>;
+    /// <see cref="IntakeRequestOpenOutcome.Elsewhere"/> when it already has another stage or channel (nothing written);
+    /// <see cref="IntakeRequestOpenOutcome.Missing"/> when it does not exist.
+    /// </returns>
+    public virtual async Task<IntakeRequestOpenOutcome> OpenRequestAsync(Guid requestId, int channel, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request is null)
+            {
+                return IntakeRequestOpenOutcome.Missing;
+            }
+
+            if (request.IntakeStage is { } stage)
+            {
+                return stage == IntakeRequestStages.Submitted && request.Channel == channel
+                    ? IntakeRequestOpenOutcome.Open
+                    : IntakeRequestOpenOutcome.Elsewhere;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; it is not written unconditionally.");
+            }
+
+            // Task 010 columns: sprk_intakestage is column-secured; this write is app-only as the BFF application user, its writer.
+            var fields = new Dictionary<string, object>
+            {
+                [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.Submitted),
+                [RequestChannel] = new OptionSetValue(channel),
+                [IntakeStatusNotifier.RequestSendEmailUpdates] = IntakeChannels.DefaultSendEmailUpdates(channel),
+            };
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, requestId, request.RowVersion, fields, ct).ConfigureAwait(false);
+                return IntakeRequestOpenOutcome.Open;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                // Changed since the read: decide again on the new row.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Task 021c-5: points the request at <paramref name="runId"/> (<c>sprk_currentrun</c>) as soon as the door created it, before its
+    /// first job runs, so "the request has a run" is true from the create on (the classify route's 409). The same rule as the Receive
+    /// write: only when the request has no current run, or its current run is gone or terminal. No stage change and no status email.
+    /// </summary>
+    /// <returns>True when the run is (now) the request's current run.</returns>
+    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request is null)
+            {
+                return false;
+            }
+
+            if (request.CurrentRunId == runId)
+            {
+                return true;
+            }
+
+            if (!await CanBecomeCurrentAsync(request.CurrentRunId, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; it is not written unconditionally.");
+            }
+
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, requestId, request.RowVersion,
+                    new Dictionary<string, object> { [RequestCurrentRun] = new EntityReference(RunEntity, runId) }, ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+            }
+        }
+    }
 
     /// <summary>
     /// Takes the run's claim for <paramref name="owner"/> (step 0). Returns the stored state with the claim, or null when

@@ -159,6 +159,29 @@ public class IntakeSubjectClassifier
         return Result(classification, subDomain, threshold, registry);
     }
 
+    /// <summary>
+    /// Task 021c-5 (design §2, Submit): the cached classification of a document the picker classified, matched against the request type
+    /// exactly as <see cref="ClassifyAsync"/> matches it; null when there is none (a cache miss, no eTag, a registry that cannot be read, or
+    /// a request type with no classifier). Never reads the text and never calls the classifier: a miss is classified by the run.
+    /// </summary>
+    public virtual async Task<IntakeSubjectResult?> CachedAsync(string? requestType, Guid documentId, CancellationToken ct)
+    {
+        var subDomain = SubDomainOf(requestType);
+        if (subDomain is null)
+        {
+            return null;
+        }
+
+        var registry = await ReadRegistryAsync(documentId, ct).ConfigureAwait(false);
+        if (await CacheKeyAsync(documentId, registry, ct).ConfigureAwait(false) is not { } key
+            || await ReadCacheAsync(key, documentId, ct).ConfigureAwait(false) is not { } cached)
+        {
+            return null;
+        }
+
+        return Result(new IntakeClassification(cached.IsAgreement, cached.SubDomain, cached.Confidence), subDomain, ThresholdOf(subDomain, registry), registry);
+    }
+
     private static IntakeSubjectResult Result(IntakeClassification classification, string subDomain, double threshold, IReadOnlyList<AgreementTypeInfo>? registry)
     {
         var typeKey = classification.IsAgreement ? classification.SubDomain : null;

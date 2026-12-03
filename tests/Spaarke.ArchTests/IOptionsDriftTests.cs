@@ -136,6 +136,7 @@ public class IOptionsDriftTests
             new Guard("Customer:Id", Disposition.Supplied, "CustomerOptionsValidator (D-14, T238): required in Production. Manifest per_env_settings Customer__Id and customer.bicep Customer__Id."),
         },
         ["WorkforceIdentityOptions"] = Array.Empty<Guard>(), // WorkforceIdentityOptionsValidator checks the SHAPE of CustomerTenantIds elements only; an empty list is valid, so no key is demanded.
+        ["IntakePipelineOptions"] = Array.Empty<Guard>(), // IntakePipelineOptionsValidator (spaarke-intake-pipeline-r1 task 021c-5): MaxSubjectsPerRun must be 1..3; the default 3 is valid, so no key is demanded.
         ["ContentUnderstandingOptions"] = Array.Empty<Guard>(), // ContentUnderstandingOptionsValidator (ebilling-r1 task 043): an empty Endpoint is valid (reader not configured -> FeatureDisabledException at call time); the other keys have valid defaults. It checks the SHAPE of values that are set, so no key is demanded.
         // FinanceOptionsValidator: tasks 092 and 124 retired both eBilling SPE container ids (no container key remains). Task 090 adds Finance:FileStore: an empty
         // BlobEndpoint is valid (store not configured), and its other keys have valid defaults; only TenantId is demanded, and only once

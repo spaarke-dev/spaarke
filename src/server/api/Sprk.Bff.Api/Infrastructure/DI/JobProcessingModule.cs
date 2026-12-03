@@ -64,7 +64,12 @@ public static class JobProcessingModule
         // approval, is a persisted status). Unconditional: IAgreementAi resolves to its Null peer when the AI gate is off
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
         // Door returns plug in as IIntakeDoorReturn (Front Door 021b below; Console 022, email 043, Copilot 044 to come).
-        services.Configure<IntakePipelineOptions>(configuration.GetSection(IntakePipelineOptions.SectionName));
+        // Task 021c-5: bound with a validator (MaxSubjectsPerRun 1..3: above 3 the engine dispatch id cannot name the subject) checked at
+        // start; a later invalid reload fails the reads of the options, which the review-path routes answer with their own 503.
+        services.AddOptions<IntakePipelineOptions>()
+            .Bind(configuration.GetSection(IntakePipelineOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IntakePipelineOptions>, IntakePipelineOptionsValidator>();
         // Task 020 (FR-12): the requester status email. Called only by IntakeRunStore (the one owner of the request stage). Off until
         // IntakePipeline:StatusEmails:Enabled is true (ADR-032); it sends through CommunicationService, shared mailbox, app-only.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeStatusNotifier>();
@@ -79,8 +84,8 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
         // Task 024: the run-status read of a request (the internal and external status routes, and the MCP status tool, task 044).
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStatusService>();
-        // Task 021a (FR-13): the Front Door door's trigger, called by the service-request document upload route after the document
-        // exists. Unconditional (the route maps unconditionally; its dependencies are); off by IntakePipeline:Doors:FrontDoor (ADR-032).
+        // Tasks 021a and 021c-5 (FR-13): the Front Door door, called by the submit route (POST /servicerequests/{id}/submit) after its
+        // gates. Unconditional (the route maps unconditionally; its dependencies are); off by IntakePipeline:Doors:FrontDoor (ADR-032).
         services.AddScoped<Sprk.Bff.Api.Services.Intake.FrontDoorIntake>();
         // Task 021b (FR-13 b/c): the Front Door door's Return (channel Front Door): release the approved ReturnRoles outputs through
         // CoreAncestorResolver's Return release (uac-r2 reviews it), then the one return message. Unconditional, like the orchestrator

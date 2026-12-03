@@ -1193,16 +1193,40 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the payload untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in body.Keys.Where(NamesCreatorColumn).ToList())
             body.Remove(key);
 
-        if (systemUserId is { } person)
-            RecordCreatorPersonColumn.BindIfKnown(body, person);
+        if (stamp.IsPerson)
+            RecordCreatorPersonColumn.BindIfKnown(body, stamp.Id);
         else
-            body[CreatedByContactBindKey] = $"/contacts({contactId!.Value:D})";
+            body[CreatedByContactBindKey] = $"/contacts({stamp.Id:D})";
+    }
+
+    /// <summary>
+    /// The one creator column a row created by <paramref name="creator"/> carries, and its value: <c>sprk_createdbyperson</c> = the
+    /// systemuser id for a principal that has one (even when it also carries a linked contact), otherwise <c>sprk_createdbycontact</c> =
+    /// the contact id for a contact principal. Null for a principal that is neither (or carries an empty id).
+    /// </summary>
+    /// <remarks>
+    /// THE selection rule of <see cref="StampCreator(IDictionary{string, object?}, CallerPrincipal)"/> and its SDK overload, extracted
+    /// (spaarke-intake-pipeline-r1 task 021c-5) so a reader that asks "did this caller create the row" (the intake requester-content gate,
+    /// <c>IntakeRunStore.IsRequesterContentAsync</c>) applies the writer's own rule and cannot drift from it. Never "either column".
+    /// </remarks>
+    internal static RecordCreator? CreatorOf(CallerPrincipal creator)
+    {
+        ArgumentNullException.ThrowIfNull(creator);
+        if (creator.SystemUserId is { } person)
+            return person == Guid.Empty ? null : new RecordCreator(true, person);
+        return creator.IsContactPrincipal ? new RecordCreator(false, creator.ContactId) : null;
+    }
+
+    /// <summary>Who created a row: a systemuser (<see cref="IsPerson"/>) or a contact, and the id in that column.</summary>
+    internal readonly record struct RecordCreator(bool IsPerson, Guid Id)
+    {
+        /// <summary>The logical name of the creator column this creator is stamped in.</summary>
+        public string Column => IsPerson ? RecordCreatorPersonColumn.LogicalName : CreatedByContactColumn;
     }
 
     /// <summary>The <c>sprk_createdbycontact</c> (→ contact) lookup's logical name: what an SDK create payload sets.</summary>
@@ -1222,16 +1246,15 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the row untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in row.Attributes.Keys.Where(NamesCreatorColumn).ToList())
             row.Attributes.Remove(key);
 
-        if (systemUserId is { } person)
-            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, person);
+        if (stamp.IsPerson)
+            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, stamp.Id);
         else
-            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", contactId!.Value);
+            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", stamp.Id);
     }
 
     /// <summary>Whether <paramref name="creator"/> is attributable: a systemuser (non-empty id) or a contact principal.
@@ -1483,14 +1506,8 @@ public class ExternalDataService
     /// <exception cref="ArgumentException">An empty requester, a blank name, or blank intake data.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A request type outside <see cref="ServiceRequestTypes"/>.</exception>
     /// <exception cref="InvalidOperationException">An empty owning team (<see cref="RequireOwner"/>).</exception>
-    /// <param name="intake">
-    /// spaarke-intake-pipeline-r1 task 021a: the intake pipeline's three request columns, when the route decided this request enters
-    /// it (an NDA Assessment while the Front Door door is on). Null (every other request, or the door off): the payload is exactly the
-    /// six columns above, as before.
-    /// </param>
     internal static Dictionary<string, object?> BuildServiceRequestCreatePayload(
-        Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson,
-        ServiceRequestIntakeColumns? intake = null)
+        Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson)
     {
         if (requesterContactId == Guid.Empty)
             throw new ArgumentException("A service request needs the requester's contact id.", nameof(requesterContactId));
@@ -1502,7 +1519,7 @@ public class ExternalDataService
             throw new ArgumentException("sprk_intakedata is required.", nameof(intakeDataJson));
         RequireOwner(owningTeamId, "sprk_servicerequest");
 
-        var payload = new Dictionary<string, object?>
+        return new Dictionary<string, object?>
         {
             ["sprk_name"] = name,
             ["sprk_requesttype"] = requestType,
@@ -1511,33 +1528,7 @@ public class ExternalDataService
             [RequestedByBindKey] = $"/contacts({requesterContactId:D})",
             [OwnerBindKey] = $"/teams({owningTeamId})",
         };
-
-        if (intake is not null)
-        {
-            // Task 010 columns (notes/010-servicerequest-intake-columns.md): two local choices and a boolean. sprk_intakestage is
-            // column-secured; this create is app-only as the BFF application user, the profile's writer.
-            payload[ServiceRequestIntakeStageColumn] = intake.Stage;
-            payload[ServiceRequestIntakeChannelColumn] = intake.Channel;
-            payload[ServiceRequestSendEmailUpdatesColumn] = intake.SendEmailUpdates;
-        }
-
-        return payload;
     }
-
-    /// <summary><c>sprk_servicerequest.sprk_intakestage</c> (task 010; local choice, column-secured, BFF writer only).</summary>
-    internal const string ServiceRequestIntakeStageColumn = "sprk_intakestage";
-
-    /// <summary><c>sprk_servicerequest.sprk_intakechannel</c> (task 010; local choice).</summary>
-    internal const string ServiceRequestIntakeChannelColumn = "sprk_intakechannel";
-
-    /// <summary><c>sprk_servicerequest.sprk_sendemailupdates</c> (task 010; boolean, column default No).</summary>
-    internal const string ServiceRequestSendEmailUpdatesColumn = "sprk_sendemailupdates";
-
-    /// <summary>
-    /// The intake pipeline's columns a door writes on the request it creates (spaarke-intake-pipeline-r1 task 021a): the intake stage,
-    /// the channel and "send email updates". The route decides the values (the pipeline's own constants); this layer only writes them.
-    /// </summary>
-    public sealed record ServiceRequestIntakeColumns(int Stage, int Channel, bool SendEmailUpdates);
 
     /// <summary>
     /// Creates one <c>sprk_servicerequest</c> from a Legal Front Door submission, app-only (no OBO), and returns its id.
@@ -1549,9 +1540,9 @@ public class ExternalDataService
     // submission never reached Dataverse.
     public virtual async Task<Guid> CreateServiceRequestAsync(
         Guid requesterContactId, Guid owningTeamId, int requestType, string name, string intakeDataJson,
-        CancellationToken ct = default, ServiceRequestIntakeColumns? intake = null)
+        CancellationToken ct = default)
     {
-        var body = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson, intake);
+        var body = BuildServiceRequestCreatePayload(requesterContactId, owningTeamId, requestType, name, intakeDataJson);
 
         var token = await GetAppOnlyTokenAsync(ct);
 

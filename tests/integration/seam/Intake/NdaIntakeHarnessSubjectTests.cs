@@ -237,6 +237,11 @@ public sealed class NdaIntakeHarnessSubjectTests
             [IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.Returned)] = "intake.status_email.send_failed",
         };
 
+        // Task 021c-5: every subject asserted by the requester with a 1000-character note, stored at its bound.
+        state.AssertedSubjectIds = subjects.ToList();
+        state.AssertionReasons = subjects.ToDictionary(
+            id => id, _ => IntakeRunState.BoundReason(new string('"', FrontDoorIntake.MaxAssertionReasonLength))!);
+
         var length = state.Serialize().Length;
         _output.WriteLine($"Three-subject run state: {length} characters of {IntakeRunStore.MaxStateLength}.");
         length.Should().BeLessThan(IntakeRunStore.MaxStateLength);

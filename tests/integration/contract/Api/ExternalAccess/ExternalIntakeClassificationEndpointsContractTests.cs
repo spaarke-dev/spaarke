@@ -50,7 +50,10 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     private static readonly Guid Requester = Guid.Parse("021c4000-0000-4000-8000-00000000c0a1");
     private static readonly Guid OtherContact = Guid.Parse("021c4000-0000-4000-8000-00000000c0a2");
     private static readonly Guid Upload = Guid.Parse("021c4000-0000-4000-8000-0000000000d1");
+    private static readonly Guid SecondUpload = Guid.Parse("021c4000-0000-4000-8000-0000000000d2");
+    private static readonly Guid SystemUser = Guid.Parse("021c5000-0000-4000-8000-00000000b0a1");
     private const string ETag = "\"{021C4000-0000-4000-8000-0000000000E1},1\"";
+    private const string SecretNote = "REQUESTER-NOTE-TEXT this one is the signed copy";
 
     private readonly IntakeRunTestBed _bed;
     private readonly RunStatusDocumentData _data = new() { Requester = Requester };
@@ -67,6 +70,8 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     private ExternalIntakeClassificationEndpointsContractTests(IntakeRunTestBed bed)
     {
         _bed = bed;
+        // Task 021c-5: the Front Door is off unless it is switched on (021a review finding 3); these routes are tested with it on.
+        _bed.Options.CurrentValue = new IntakePipelineOptions { Doors = { [FrontDoorIntake.DoorName] = true } };
         SeedUpload(Upload, Requester);
         _bed.AgreementAi.Setup(a => a.GetAgreementTypesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(Registry(ndaThreshold: 0.8));
@@ -111,6 +116,25 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         ProjectAccess = Array.Empty<CallerProjectAccess>(),
     };
 
+    /// <summary>Task 021c-5: a workforce caller who resolves to a systemuser as well as the request's requester contact.</summary>
+    private static CallerPrincipal WorkforceSystemUser(Guid contactId, Guid systemUserId) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = contactId,
+        SystemUserId = systemUserId,
+        Email = "staff@customer.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+    };
+
+    /// <summary>Task 021c-5: the request as the create route leaves it (no intake stage, no channel), before its first submit.</summary>
+    private void RequestAsCreated()
+    {
+        var request = _bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request.Attributes.Remove(IntakeRunStore.RequestIntakeStage);
+        request.Attributes.Remove(IntakeRunStore.RequestChannel);
+        _bed.Dataverse.Seed(request);
+    }
+
     private static ExternalModuleRegistry ProductionRegistry()
     {
         var services = new ServiceCollection();
@@ -147,6 +171,11 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         builder.Services.AddSingleton(_bed.Store);
         builder.Services.AddSingleton(_bed.CreateClassifier());
         builder.Services.AddSingleton<TimeProvider>(_bed.Time);
+        // Task 021c-5: the submit route's REAL Front Door intake over the same store and classifier cache; the job queue is the bed's
+        // recorded double. The routes' own logs go to the bed's capture too (a requester's note must never appear there).
+        builder.Services.AddSingleton(sp => new FrontDoorIntake(
+            _bed.Store, _bed.Jobs.Object, sp.GetRequiredService<IntakeSubjectClassifier>(), _bed.Time, _bed.Logs.CreateLogger<FrontDoorIntake>()));
+        builder.Services.AddSingleton<ILogger<Program>>(_bed.Logs.CreateLogger<Program>());
         // The "other route" of the settings test: the run status, which never reads the intake settings.
         builder.Services.AddSingleton(new RecordService(_rows.Object, NullLogger<RecordService>.Instance));
         builder.Services.AddSingleton(new IntakeRunStatusService(_bed.Store, new IntakeApprovalTestBed().Probe.Object, NullLogger<IntakeRunStatusService>.Instance));
@@ -522,6 +551,276 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
             .Single(e => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "ClassifyExternalServiceRequestDocument");
 
         endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("ai-batch");
+        endpoint.Metadata.OfType<WorkforceCeilingMetadata>().Single().Requirements
+            .Should().BeEquivalentTo(WorkforceRoleCeilingGate.UploadServiceRequestDocument);
+    }
+
+    // =====================================================================
+    // Task 021c-5: the requester-content gate applies the upload writer's creator rule (uac-r2 ruling), on both routes.
+    // =====================================================================
+
+    /// <summary>(caller kind, how the document was stamped, whether the caller may use it).</summary>
+    public static TheoryData<string, string, bool> CreatorRuleCases => new()
+    {
+        { "contact", "by-contact-caller", true },
+        { "systemuser", "by-systemuser-caller", true },
+        { "systemuser", "contact-column-only", false },
+        { "contact", "person-column-only", false },
+        { "contact", "no-creator", false },
+    };
+
+    private static CallerPrincipal CallerOfKind(string kind) =>
+        kind == "systemuser" ? WorkforceSystemUser(Requester, SystemUser) : WorkforceContact(Requester);
+
+    /// <summary>The upload stamped as <paramref name="stamp"/> says: through the upload writer itself for its two kinds of caller.</summary>
+    private void SeedStampedUpload(Guid documentId, string stamp)
+    {
+        var row = new Entity(IntakeRunStore.DocumentEntity, documentId)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+        };
+        switch (stamp)
+        {
+            case "by-contact-caller": ExternalDataService.StampCreator(row, WorkforceContact(Requester)); break;
+            case "by-systemuser-caller": ExternalDataService.StampCreator(row, WorkforceSystemUser(Requester, SystemUser)); break;
+            // The column the caller's OTHER identity would match: never "either column".
+            case "contact-column-only": row[IntakeRunStore.DocumentCreatedByContact] = new EntityReference("contact", Requester); break;
+            case "person-column-only": row[IntakeRunStore.DocumentCreatedByPerson] = new EntityReference("systemuser", SystemUser); break;
+        }
+
+        _bed.Dataverse.Seed(row);
+    }
+
+    [Theory]
+    [MemberData(nameof(CreatorRuleCases))]
+    public async Task Classify_TheRequesterContentGate_FollowsTheUploadWritersCreatorRule(string caller, string stamp, bool allowed)
+    {
+        var documentId = Guid.Parse("021c5000-0000-4000-8000-0000000000e1");
+        SeedStampedUpload(documentId, stamp);
+
+        var (status, _, _) = await ClassifyAsync(CallerOfKind(caller), documentId);
+
+        status.Should().Be(allowed ? HttpStatusCode.OK : HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [MemberData(nameof(CreatorRuleCases))]
+    public async Task Submit_TheRequesterContentGate_FollowsTheUploadWritersCreatorRule(string caller, string stamp, bool allowed)
+    {
+        var documentId = Guid.Parse("021c5000-0000-4000-8000-0000000000e1");
+        SeedStampedUpload(documentId, stamp);
+        RequestAsCreated();
+
+        var (status, _, _) = await SubmitAsync(CallerOfKind(caller), Selection(documentId));
+
+        status.Should().Be(allowed ? HttpStatusCode.Accepted : HttpStatusCode.NotFound);
+        (await _bed.Store.ReadRunAsync(RunId, CancellationToken.None) is not null).Should().Be(allowed);
+    }
+
+    // =====================================================================
+    // Task 021c-5: POST /api/v1/external/servicerequests/{id}/submit (design §8)
+    // =====================================================================
+
+    private static Guid RunId => IntakeRunStore.RunIdFor(IntakeRunTestBed.RequestId, FrontDoorIntake.PassKey);
+
+    private static object Selection(params Guid[] subjects) => new { subjectDocumentIds = subjects };
+
+    private async Task<Answer> SubmitAsync(CallerPrincipal? principal, object body)
+    {
+        await using var app = await StartAsync(principal);
+        return await PostSubmitAsync(app, body);
+    }
+
+    private static async Task<Answer> PostSubmitAsync(WebApplication app, object body)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "external-token");
+        var response = await client.PostAsync(
+            $"/api/v1/external/servicerequests/{IntakeRunTestBed.RequestId}/submit", System.Net.Http.Json.JsonContent.Create(body));
+        var text = await response.Content.ReadAsStringAsync();
+        return new Answer(response.StatusCode, string.IsNullOrEmpty(text) ? null : JsonNode.Parse(text)!.AsObject(), text);
+    }
+
+    [Fact]
+    public async Task Submit_TwoOwnUploads_Is202_WithTheRunId_AndStartsTheRunWithThemAsSubjects()
+    {
+        SeedUpload(SecondUpload, Requester);
+        RequestAsCreated();
+
+        var (status, body, _) = await SubmitAsync(WorkforceContact(Requester), Selection(SecondUpload, Upload));
+
+        status.Should().Be(HttpStatusCode.Accepted);
+        body!.Select(p => p.Key).Should().BeEquivalentTo("runId");
+        body!["runId"]!.GetValue<Guid>().Should().Be(RunId);
+        _bed.Run(RunId).State.SubjectDocumentIds.Should().Equal([SecondUpload, Upload], "the ticked documents, in tick order");
+        var request = (await _bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!;
+        request.IntakeStage.Should().Be(IntakeRequestStages.Submitted);
+        request.Channel.Should().Be(IntakeChannels.FrontDoor);
+        request.CurrentRunId.Should().Be(RunId);
+        _bed.Enqueued.Should().ContainSingle().Which.IdempotencyKey.Should().Be(FrontDoorIntake.EnqueueKey(IntakeRunTestBed.RequestId));
+    }
+
+    [Fact]
+    public async Task Submit_TheSameSetAgainInAnotherOrder_Is202_WithTheSameRunId_AndSendsNothingMore()
+    {
+        SeedUpload(SecondUpload, Requester);
+        RequestAsCreated();
+        await using var app = await StartAsync(WorkforceContact(Requester));
+
+        var first = await PostSubmitAsync(app, Selection(Upload, SecondUpload));
+        var again = await PostSubmitAsync(app, Selection(SecondUpload, Upload));
+
+        again.Status.Should().Be(HttpStatusCode.Accepted);
+        again.Body!["runId"]!.GetValue<Guid>().Should().Be(first.Body!["runId"]!.GetValue<Guid>());
+        _bed.Enqueued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Submit_ADifferentSetOnceTheRequestHasARun_Is409_AlreadySubmitted()
+    {
+        SeedUpload(SecondUpload, Requester);
+        RequestAsCreated();
+        await using var app = await StartAsync(WorkforceContact(Requester));
+
+        await PostSubmitAsync(app, Selection(Upload));
+        var (status, body, _) = await PostSubmitAsync(app, Selection(Upload, SecondUpload));
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorAlreadySubmitted);
+        _bed.Run(RunId).State.SubjectDocumentIds.Should().Equal(Upload);
+        _bed.Enqueued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Submit_WhileTheFrontDoorIsOff_Is409_DoorOff_AndWritesNothing()
+    {
+        _bed.Options.CurrentValue = new IntakePipelineOptions { Doors = { [FrontDoorIntake.DoorName] = false } };
+        RequestAsCreated();
+
+        var (status, body, _) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload));
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorDoorOff);
+        _bed.Dataverse.Writes.Should().BeEmpty();
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> InvalidSelections => new()
+    {
+        "no-body-ids",
+        "no-ids",
+        "more-than-the-setting",
+        "a-repeated-id",
+        "a-note-on-an-unticked-document",
+        "two-notes-on-one-document",
+        "a-note-over-1000-characters",
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidSelections))]
+    public async Task Submit_AnInvalidSelection_Is400_SubjectsInvalid_AndWritesNothing(string kind)
+    {
+        RequestAsCreated();
+        var tooMany = Enumerable.Range(0, new IntakePipelineOptions().EffectiveMaxSubjectsPerRun() + 1).Select(_ => Guid.NewGuid()).ToArray();
+        object body = kind switch
+        {
+            "no-body-ids" => new { },
+            "no-ids" => Selection(),
+            "more-than-the-setting" => Selection(tooMany),
+            "a-repeated-id" => Selection(Upload, Upload),
+            "a-note-on-an-unticked-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = SecondUpload, reason = "x" } } },
+            "two-notes-on-one-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = "a" }, new { documentId = Upload, reason = "b" } } },
+            "a-note-over-1000-characters" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 1001) } } },
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        var (status, response, _) = await SubmitAsync(WorkforceContact(Requester), body);
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        response!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorSubjectsInvalid);
+        _bed.Dataverse.Writes.Should().BeEmpty();
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_ANoteOfExactly1000Characters_IsAccepted()
+    {
+        RequestAsCreated();
+
+        var (status, _, _) = await SubmitAsync(WorkforceContact(Requester),
+            new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 1000) } } });
+
+        status.Should().Be(HttpStatusCode.Accepted);
+    }
+
+    [Theory]
+    [MemberData(nameof(DocumentsTheRequesterDidNotUpload))]
+    public async Task Submit_AnyTickedDocumentThatIsNotTheRequestersActiveUpload_Is404_LikeAnUnknownRequest(string kind)
+    {
+        var documentId = Guid.Parse("021c4000-0000-4000-8000-0000000000d9");
+        switch (kind)
+        {
+            case "another-requesters-upload": SeedUpload(documentId, OtherContact); break;
+            case "run-output": SeedUpload(documentId, createdBy: null); break;
+            case "inactive": SeedUpload(documentId, Requester, state: 1); break;
+            case "filed-on-another-request": SeedUpload(documentId, Requester, requestId: Guid.Parse("021c4000-0000-4000-8000-0000000000a9")); break;
+        }
+
+        RequestAsCreated();
+
+        var refused = await SubmitAsync(WorkforceContact(Requester), Selection(Upload, documentId));
+        var unknownRequest = await SubmitAsync(WorkforceContact(OtherContact), Selection(Upload));
+
+        refused.Status.Should().Be(HttpStatusCode.NotFound);
+        WithoutCorrelation(refused.Body!).Should().Be(WithoutCorrelation(unknownRequest.Body!), "nothing tells the document exists");
+        refused.Text.Should().NotContain(documentId.ToString());
+        _bed.Dataverse.Writes.Should().BeEmpty("nothing is written when any ticked document is refused");
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_ACallerWithoutCreateOnTheRequest_Is404_WithTheUniformBody()
+    {
+        var (status, body, _) = await SubmitAsync(WorkforceContact(OtherContact), Selection(Upload));
+
+        status.Should().Be(HttpStatusCode.NotFound);
+        body!["reasonCode"]!.GetValue<string>().Should().Be(Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordUnavailableReasonCode);
+        _bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_WithANoteOnADocumentThePickerRatedAnotherType_StoresTheSignal_AndNeverLogsTheNote()
+    {
+        // The picker classified Upload as an MSA (cached); the requester ticks it anyway with a note. The server re-derives "asserted"
+        // from its own cache; the note is stored as data on the run and appears in no log line.
+        ClassifyAs("msa", 0.95);
+        SeedUpload(SecondUpload, Requester);
+        RequestAsCreated();
+        await using var app = await StartAsync(WorkforceContact(Requester));
+        await PostAsync(app, Upload);
+
+        var (status, _, text) = await PostSubmitAsync(app,
+            new { subjectDocumentIds = new[] { Upload, SecondUpload }, assertions = new[] { new { documentId = Upload, reason = SecretNote } } });
+
+        status.Should().Be(HttpStatusCode.Accepted);
+        var state = _bed.Run(RunId).State;
+        state.Classifications!.Keys.Should().BeEquivalentTo(new[] { Upload }, "only the picker's cached classification is carried; the run classifies the rest");
+        state.AssertedSubjectIds.Should().Equal(Upload);
+        state.AssertionReasons.Should().BeEquivalentTo(new Dictionary<Guid, string> { [Upload] = SecretNote });
+        text.Should().NotContain("REQUESTER-NOTE-TEXT");
+        _bed.Logs.AllText().Should().NotContain("REQUESTER-NOTE-TEXT", "a requester's note is data, never logged");
+    }
+
+    [Fact]
+    public async Task SubmitRoute_DeclaresTheUploadCeiling_AndTheDataverseQueryLimiter()
+    {
+        await using var app = await StartAsync(WorkforceContact(Requester));
+
+        var endpoint = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(e => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "SubmitExternalServiceRequestForReview");
+
+        endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("dataverse-query");
         endpoint.Metadata.OfType<WorkforceCeilingMetadata>().Single().Requirements
             .Should().BeEquivalentTo(WorkforceRoleCeilingGate.UploadServiceRequestDocument);
     }

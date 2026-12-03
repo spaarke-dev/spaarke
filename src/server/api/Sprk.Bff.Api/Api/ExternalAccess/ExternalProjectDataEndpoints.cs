@@ -1962,10 +1962,9 @@ public static class ExternalProjectDataEndpoints
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
         IConfiguration configuration, CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
-        [Microsoft.AspNetCore.Mvc.FromServices] Sprk.Bff.Api.Services.Intake.FrontDoorIntake? frontDoor,
         ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.ServiceRequest, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct, hideInvoices, frontDoor);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct, hideInvoices);
 
     private static Task<IResult> GetDocumentVersions(
         Guid id, Guid documentId, HttpContext httpContext, ExternalDataService dataService,
@@ -2103,8 +2102,7 @@ public static class ExternalProjectDataEndpoints
         CallerRecordAccessProbe probe,
         ILogger<Program> logger,
         CancellationToken ct,
-        ExternalInvoiceHiding? hideInvoices = null,
-        Sprk.Bff.Api.Services.Intake.FrontDoorIntake? frontDoor = null)
+        ExternalInvoiceHiding? hideInvoices = null)
     {
         var callerContext = GetCallerPrincipal(httpContext);
         if (callerContext is null) return MissingContextResult();
@@ -2260,17 +2258,6 @@ public static class ExternalProjectDataEndpoints
         await QueueIndexingAndProfileAsync(
             parentKind, id, created.SprkDocumentid, pointers, file.ContentType,
             indexing, jobs, configuration, httpContext.TraceIdentifier, logger);
-
-        // spaarke-intake-pipeline-r1 task 021a (owner decision 2026-12-02): the first document on a Front Door NDA request starts its
-        // intake run. Service-request parent only; FrontDoorIntake decides whether this upload is that first document, never throws,
-        // and cannot change the 201. Its own budget, not the request's token, for the reason QueueIndexingAndProfileAsync gives.
-        if (parentKind == ExternalDataService.DocumentParentKind.ServiceRequest
-            && frontDoor is not null
-            && Guid.TryParse(created.SprkDocumentid, out var createdDocumentId))
-        {
-            using var frontDoorBudget = new CancellationTokenSource(PostUploadQueueBudget);
-            await frontDoor.OnDocumentUploadedAsync(id, createdDocumentId, httpContext.TraceIdentifier, frontDoorBudget.Token);
-        }
 
         // Response carries the document row only — Graph pointers are never surfaced on this surface.
         return Results.Created(

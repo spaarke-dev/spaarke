@@ -68,3 +68,37 @@ public sealed class ExternalDocumentClassificationDto
     [JsonPropertyName("source")]
     public required string Source { get; init; }
 }
+
+/// <summary>
+/// The body of <c>POST /api/v1/external/servicerequests/{id}/submit</c> (spaarke-intake-pipeline-r1 task 021c-5; notes/021c-design.md §8):
+/// the documents the requester ticked for review, and optionally a note on a ticked document the classifier did not recognise. A CLOSED
+/// DTO: nothing else binds.
+/// </summary>
+public sealed class SubmitForReviewRequest
+{
+    /// <summary>1 to <c>IntakePipeline:MaxSubjectsPerRun</c> distinct ids of documents the caller uploaded to this request, in tick order.</summary>
+    [JsonPropertyName("subjectDocumentIds")]
+    public List<Guid>? SubjectDocumentIds { get; init; }
+
+    /// <summary>At most one per ticked document. Optional.</summary>
+    [JsonPropertyName("assertions")]
+    public List<SubjectAssertionRequest>? Assertions { get; init; }
+}
+
+/// <summary>The requester's note on one ticked document (design §8): why it is the request type's document. Never shown to another user.</summary>
+public sealed class SubjectAssertionRequest
+{
+    [JsonPropertyName("documentId")]
+    public Guid DocumentId { get; init; }
+
+    /// <summary>Optional, at most 1000 characters.</summary>
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+}
+
+/// <summary>The 202 body of the submit route: the request's Front Door run.</summary>
+public sealed class SubmitForReviewAcceptedDto
+{
+    [JsonPropertyName("runId")]
+    public required string RunId { get; init; }
+}

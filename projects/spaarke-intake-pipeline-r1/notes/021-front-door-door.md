@@ -553,3 +553,92 @@ uac-r2's list (021b item 6) at N = 2: (b), (e), (f) and (g) are the new door cas
 
 - The Return message author: owner decision needed (options above). Until then the attorney stays the author.
 - uac-r2 to see this access diff: the release now covers 2N documents per run; the writer and its decision are unchanged.
+
+
+## 021c-5 — start the Front Door run on submit with the chosen documents
+
+Scope: `notes/021c-design.md` §2 and §8 (binding), 021a review findings 1–3, and the uac-r2 ruling on the requester-content gate. Paths are under `src/server/api/Sprk.Bff.Api/` unless noted. An access-gated external route: uac-r2 reviews it.
+
+### Before → after
+
+| Before (021a) | After (021c-5) |
+|---|---|
+| The create route wrote intake stage, channel and "send email updates" on an NDA request while the Front Door switch was on | The create route is the pre-021a create again (six columns). The three intake columns are written at Submit |
+| The first upload to a Front Door NDA request created and sent the run, with that one document as content | Uploads start nothing. `POST /api/v1/external/servicerequests/{id}/submit` starts the run with the ticked documents as its subjects |
+| `IntakePipeline:Doors:FrontDoor` absent = on | Absent = off for the Front Door only (021a finding 3); every other door and harness keeps absent = on |
+| `MaxSubjectsPerRun` had no upper bound | Startup validation refuses a value outside 1..3 |
+
+### What changed
+
+| Change | File:line |
+|---|---|
+| Submit route: gates in the classify route's order (shared `RequestGateAsync`), then the selection, then the document gate on every ticked id, then `FrontDoorIntake.SubmitAsync`; 202 `{ runId }`. Rate limit `dataverse-query` (the create route's); body limit 64 KB | `Api/ExternalAccess/ExternalIntakeClassificationEndpoints.cs:82`, `:200`, `:280`, `:340` |
+| Request/response DTOs | `Api/ExternalAccess/Dtos/ExternalIntakeDtos.cs:77`, `:89`, `:100` |
+| Error code `EXT_INTAKE_SUBJECTS_INVALID` (§8's list) | `Api/ExternalAccess/ExternalIntakeEndpoints.cs:110` |
+| `FrontDoorIntake.SubmitAsync` replaces `OnDocumentUploadedAsync`: open the request → create the run (deterministic id; content = ticked ids then up to 3 of the requester's other uploads, listed only; subjects = ticked ids in tick order; the picker's cached classifications; the asserted ids, re-derived from the server's own cache; the bounded notes) → make it current → send → marker. Same set again (order-insensitive) returns the same run and sends only a run still awaiting its first send; a different set is `AlreadySubmitted` | `Services/Intake/FrontDoorIntake.cs:88`, `:206` |
+| 021a finding 1: a hold whose fenced write fails after it took the claim releases that claim (best effort, `CancellationToken.None`), and the submit answers 503 so the requester's retry sends the run | `FrontDoorIntake.cs:308`, `:357` |
+| 021a finding 2: once the create was attempted, the outer catch holds the run (`intake.enqueue_failed`) and makes it current; the submit is accepted | `FrontDoorIntake.cs:192` |
+| Store: `OpenRequestAsync` (stage Submitted, channel, the channel's email default; conditional, idempotent), `MakeCurrentRunAsync` (current-run lookup only, no stage change, no email), `ListRequesterContentAsync`, `CreateRunAsync(…, IntakeRunSeed? seed)` | `Services/Intake/IntakeRunStore.cs:193`, `:493`, `:523`, `:570` |
+| Requester-content gate: applies the upload writer's creator rule (uac-r2 ruling), through one helper shared with `StampCreator`; fails closed | `IntakeRunStore.cs:466`; `Infrastructure/ExternalAccess/ExternalDataService.cs:1196`, `:1217`, `:1249` |
+| `IntakeSubjectClassifier.CachedAsync`: the cached verdict only (no text read, no AI call) | `Services/Intake/IntakeSubjectClassifier.cs:167` |
+| Run state: `AssertionReasons`, `BoundReason` (150 stored JSON characters per note), `IntakeRunSeed`, `IntakeRequestOpenOutcome` | `Services/Intake/IntakeRunContracts.cs:208`, `:215`, `:303`, `:309`, `:315` |
+| Upload trigger removed; the upload route is its pre-021 self (only 021c-4's `internal` remains) | `Api/ExternalAccess/ExternalProjectDataEndpoints.cs` |
+| Create-time intake columns removed (`IntakeColumnsFor`, `ServiceRequestIntakeColumns`); the create payload is `git show ee736dec89~1`'s | `ExternalIntakeEndpoints.cs`, `ExternalDataService.cs` |
+| Front Door off unless enabled; template sets `"Doors": { "FrontDoor": false }` (there is no `appsettings.json` in the repo; the code default is what a stamp gets) | `Configuration/IntakePipelineOptions.cs:94`, `:99`; `appsettings.template.json:190` |
+| `IntakePipelineOptionsValidator` (1..3) with `ValidateOnStart` | `Configuration/IntakePipelineOptionsValidator.cs:21`; `Infrastructure/DI/JobProcessingModule.cs:69` |
+
+**Current run (the brief's choice):** the run is made the request's current run right after its create (`MakeCurrentRunAsync`), before the send. The classify route's existing `CurrentRunId` check therefore answers 409 `EXT_INTAKE_ALREADY_SUBMITTED` from the moment the run exists; no change to the classify route was needed. The Receive stage's own write finds it already current.
+
+### Assertion-note sink (§11)
+
+Stored on the run's state (`IntakeRunState.AssertionReasons`), at most 150 characters of stored JSON per ticked document; a blank note, or a note on an unticked document, is not stored. No column was added.
+- `IPreferenceMemoryCapture` was rejected: it writes a per-user Preference memory that the "About You" fragment recalls into prompts, and the note must never reach a prompt.
+- `IFeedbackService` was rejected: it is AI-internal (`Services/Ai/Feedback`, not a `PublicContracts` facade, so ADR-013 keeps it out of CRUD code), and it stores thumbs-and-comment rows aggregated per playbook or capability, with no field for a document id.
+- Known limits: the note is cut at 150 characters; it sits in `sprk_stagestatus`, which internal users can read in Dataverse. No route returns it and no log line carries it (tests assert both).
+
+### Component justification (§11)
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| Submit route + 2 DTOs + `EXT_INTAKE_SUBJECTS_INVALID` | The classify route's gates and file; the create route | Calls the same gates (one shared private helper); no new filter or policy | The requester cannot choose what Legal reviews (design §8); the run would review whatever was uploaded first |
+| `FrontDoorIntake.SubmitAsync` | `OnDocumentUploadedAsync` (021a) | Replaced in place; same create → send → marker → hold order | — |
+| `IntakeRunStore.OpenRequestAsync`, `MakeCurrentRunAsync`, `ListRequesterContentAsync`, `IntakeRunSeed` | `WriteRequestStageAsync` (stage + current run, fenced by a run claim), `IsRequesterContentAsync` | `WriteRequestStageAsync` needs a claimed run and writes the stage; these write before any run exists (columns) or right after its create (lookup only) | Columns written at create (Q3 says Submit); "already submitted" false until the job's first stage |
+| `IntakeSubjectClassifier.CachedAsync` | `ClassifyAsync` | Same key, threshold and match; cache read only | The server would trust the client's "asserted" flag, or call the AI at submit |
+| `IntakePipelineOptionsValidator` | `EffectiveMaxSubjectsPerRun` (floor only) | A read-time clamp would review fewer documents than the setting says | `MaxSubjectsPerRun=4` starts the host and fails the run at its fourth subject's engine dispatch |
+| `ExternalDataService.CreatorOf` / `RecordCreator` | `StampCreator`'s own branch | Extracted from it; `StampCreator` now calls it | The gate and the writer could disagree on who created a file (uac-r2 ruling) |
+| `IntakeRunState.AssertionReasons` | The two AI feedback sinks (above) | Neither fits without a schema change or a prompt path | The requester's note is lost (design §8 asks for it as a classifier signal) |
+
+### Tests (KEEP paths, synthetic data only)
+
+- `tests/integration/contract/Api/ExternalAccess/ExternalIntakeClassificationEndpointsContractTests.cs`: 30 new cases (23 → 53). Submit: 202 with the run id and the subjects in tick order; same set in another order → same run id, one job; different set → 409; door off → 409, nothing written; seven invalid selections → 400 `EXT_INTAKE_SUBJECTS_INVALID`, nothing written; a 1000-character note accepted; five not-the-requester's-upload cases → 404 with the record gate's body, nothing written; no Create → 404; a note on a document the picker rated another type → asserted, stored, never logged; route metadata. The creator rule (uac-r2 ruling), on BOTH routes: the two must-pass cases are accepted and the three must-fail cases are 404 (five cases per route). The host now turns the Front Door on (the default is off).
+- `tests/integration/data-mutation/Intake/FrontDoorIntakeTests.cs` (rewritten, 13): the run, request columns, current run and one send; same and different set; a request already on another channel; the lost marker; a failed send held (and not sent again behind the administrator); a delivery's claim not held; send and every run write failing → 503 and the retry sends (the corrected 021a test); only the hold write failing → claim released, 503, the retry sends (finding 1); create landed then the caller's token ran out → held, current, accepted (finding 2); unreadable request; no owner; the bounded note never logged.
+- `tests/integration/contract/Api/ExternalAccess/ExternalIntakeEndpointsTests.cs`: the NDA create with the Front Door ON writes exactly the six columns and sends no job; the 021a create-column tests removed (the behaviour is gone).
+- `tests/integration/contract/Api/ExternalAccess/ExternalRecordDocumentRoutesTests.cs`: an upload to an NDA request with the door on is 201 and starts no run; the 021a trigger tests removed (the behaviour is gone).
+- `tests/unit/domain/Intake/IntakePipelineOptionsValidatorTests.cs` (new, 13): 0, -1, 4 and int.MaxValue refused; 1..3 and the defaults accepted; the Front Door off with no setting while other doors stay on; the setting honoured in any case; `BoundReason`.
+- `tests/integration/seam/Intake/NdaIntakeHarnessSubjectTests.cs`: the three-subject state-size test now adds three asserted subjects with worst-case (all-quote) notes at their bound: 9 792 of 10 000 characters.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before: four mutation batches on the production files, each restored and compared with `cmp` | every new or changed case failed under at least one mutation. Batch A (claim release removed, create-attempted lost, note logged, make-current skipped): 6. Batch B (failed send accepted, same-set check always "already submitted", validator 0..4, door default on, note unbounded, the gate set back to its pre-ruling rule): 17, including the state-size test. Batch C (selection never invalid, door not checked on submit, the gate loosened, upload starts the run, create writes intake columns, a different set accepted): 17. Batch D (route renamed, limiter changed, the 1000-character limit off by one, the gate not failing closed): 26. One test that could not fail before the change was removed |
+| After: `FrontDoorIntakeTests` 13, classify/submit contract 53, `ExternalIntakeEndpointsTests` 43, `ExternalRecordDocumentRoutesTests` 174 | 283 / 283 pass |
+| After: `IntakePipelineOptionsValidatorTests` 13, `NdaIntakeHarnessSubjectTests` | 20 / 20 pass |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1560 passed, 4 skipped (live-model), 0 failed |
+| `--filter "ExternalAccess\|AccessControl\|ChildAccessPermission"` | 14 184 / 14 184 pass |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass |
+| `dotnet format whitespace --verify-no-changes` on the changed files | clean |
+| Client `intake-client.ts` (`submitForReview`, 021c-6) | matches the route, body and 202 `{ runId }`. It does not drop a second note for the same document; the server answers 400 then |
+
+021a findings: 1 and 2 fixed in `SubmitAsync`; 3 fixed (door off unless enabled); 4 and 5 removed at the source (the create no longer writes intake columns; the upload no longer starts a run). Not done: no publish-size measurement (one new options-validator file, no package), no deploy, no live Dataverse.
+
+### Left open
+
+- uac-r2 to review this access diff (the submit route and the requester-content gate).
+- The note is cut at 150 stored characters and sits in `sprk_stagestatus`, which internal users can read in Dataverse.
+- Submit accepts any request type the Front Door handles; the run's harness decides what it reviews.
+- Two existing error codes outside §8's list can still be answered by submit: 500 `EXT_INTAKE_OWNER_UNRESOLVED` and 503 `EXT_INTAKE_DATAVERSE_UNAVAILABLE` (both pre-date 021c; no new code was added).
+- State-size headroom at three subjects with worst-case notes is 208 characters of 10 000.
+- The classify route's settings-unreadable 503 now comes from the shared gate helper; its code is unchanged, its detail text is the shared one.
+- Workforce ceiling: submit uses `UploadServiceRequestDocument`, as the task brief says; `021c-design.md:34` names `SubmitServiceRequest` (`WorkforceRoleCeilingGate.cs:74`). The owner decides which one; the design text or the route changes to match.

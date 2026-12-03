@@ -6,7 +6,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 
 // The intake run's stored shape (spaarke-intake-pipeline-r1 task 013, FR-07). Every value is an id, a key, a token, a
 // number or a time — never document text, classification reasoning or plan content (ADR-015): the state is stored on
-// the run row (sprk_processingjob.sprk_stagestatus, 10 000 characters) and read by operators.
+// the run row (sprk_processingjob.sprk_stagestatus, 10 000 characters) and read by operators. One exception (task 021c-5, no
+// existing feedback sink fits without a schema change): IntakeRunState.AssertionReasons holds the requester's own short note,
+// length-bounded, which no route returns and nothing logs or prompts with.
 
 /// <summary>The ten stages of an intake run (spec FR-07), in order. The name is what <c>sprk_currentstage</c> shows.</summary>
 public enum IntakeRunStage
@@ -198,6 +200,30 @@ public sealed record IntakePersistedOutputs(
 /// <summary>Why a run stopped for an administrator.</summary>
 public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
 
+/// <summary>
+/// Task 021c-5: what a door that lets the requester pick the documents writes into a new run's state at create
+/// (<see cref="IntakeRunStore.CreateRunAsync"/>): the ticked subjects in tick order, the classifications it already has (the picker's
+/// cache hits), the subjects among them not classified as the request type, and the requester's bounded notes.
+/// </summary>
+public sealed record IntakeRunSeed(
+    IReadOnlyList<Guid> SubjectDocumentIds,
+    IReadOnlyDictionary<Guid, IntakeClassification?>? Classifications = null,
+    IReadOnlyList<Guid>? AssertedSubjectIds = null,
+    IReadOnlyDictionary<Guid, string>? AssertionReasons = null);
+
+/// <summary>What <see cref="IntakeRunStore.OpenRequestAsync"/> found or did (task 021c-5).</summary>
+public enum IntakeRequestOpenOutcome
+{
+    /// <summary>The request is (now) Submitted on the door's channel.</summary>
+    Open,
+
+    /// <summary>The request already has another intake stage or channel; nothing was written.</summary>
+    Elsewhere,
+
+    /// <summary>The request does not exist.</summary>
+    Missing,
+}
+
 /// <summary>How an external step's wait ends without a result (<c>IntakeRunStore.StopAwaitedStepAsync</c>, task 014).</summary>
 public enum IntakeExternalStopKind
 {
@@ -267,6 +293,52 @@ public sealed class IntakeRunState
     /// feedback. Null when there is none.
     /// </summary>
     public List<Guid>? AssertedSubjectIds { get; set; }
+
+    /// <summary>
+    /// Task 021c-5 (design §8, owner Q1): the requester's own note on a ticked document ("why this is the request type's document"), by
+    /// document id, stored as a classifier signal. Data only: never shown to another user by any route, never put in a prompt, never
+    /// logged. Each note is cut to <see cref="MaxStoredAssertionReasonLength"/> characters of stored JSON (<see cref="BoundReason"/>), so
+    /// the notes of a run at the subject cap fit the state column. Null when there is none.
+    /// </summary>
+    public Dictionary<Guid, string>? AssertionReasons { get; set; }
+
+    /// <summary>
+    /// The most characters one stored note takes in the state's JSON, escapes included: three at the subject cap add under 700 characters
+    /// to the 10 000-character column (the three-subject state-size test counts them).
+    /// </summary>
+    public const int MaxStoredAssertionReasonLength = 150;
+
+    /// <summary>
+    /// <paramref name="reason"/> trimmed and cut to the longest prefix whose JSON string form (escapes included, quotes excluded) is at most
+    /// <see cref="MaxStoredAssertionReasonLength"/> characters, never splitting a surrogate pair. Null for a blank reason.
+    /// </summary>
+    public static string? BoundReason(string? reason)
+    {
+        var text = reason?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        // An escape is never shorter than its character, so no longer prefix than the limit can fit.
+        var length = Math.Min(text.Length, MaxStoredAssertionReasonLength);
+        if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
+        {
+            length--;
+        }
+
+        while (length > 0 && JsonSerializer.Serialize(text[..length], Json).Length - 2 > MaxStoredAssertionReasonLength)
+        {
+            length--;
+            if (length > 0 && char.IsHighSurrogate(text[length - 1]))
+            {
+                length--;
+            }
+        }
+
+        var bounded = text[..length].TrimEnd();
+        return bounded.Length == 0 ? null : bounded;
+    }
 
     /// <summary>Subject 0's classification (or, with no subject, the first content document's): what tasks 023/024 read.</summary>
     public IntakeClassification? Classification { get; set; }

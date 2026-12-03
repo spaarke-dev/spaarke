@@ -1,30 +1,38 @@
-// spaarke-intake-pipeline-r1 task 021c-4 (notes/021c-design.md §1, §3 "Classify", §8) — classify one uploaded document of the caller's
-// own service request, for the Front Door's subject picker.
+// spaarke-intake-pipeline-r1 tasks 021c-4 and 021c-5 (notes/021c-design.md §1, §2, §3 "Classify", §8) — the Front Door review path's two
+// routes on the caller's own service request: classify one uploaded document for the subject picker, and submit the ticked documents.
 //
-// POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification. Mounted UNDER the shared /api/v1/external group
-// (ExternalAccessEndpoints), so it inherits the ExternalCollaboration policy (401 without a token), the CallerPrincipalAuthorizationFilter
-// and the workforce ceiling filter; nothing about the group changes here.
+// POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification (021c-4) and
+// POST /api/v1/external/servicerequests/{id}/submit (021c-5). Mounted UNDER the shared /api/v1/external group (ExternalAccessEndpoints),
+// so they inherit the ExternalCollaboration policy (401 without a token), the CallerPrincipalAuthorizationFilter and the workforce
+// ceiling filter; nothing about the group changes here.
 //
-// Gates, in order, each before any AI call:
-//   1. The group's principal filter (inherited) and this route's workforce ceiling: UploadServiceRequestDocument, the upload route's
-//      own ceiling (a caller who could not upload the file may not classify it).
+// Gates, in order, the same for both routes (RequestGateAsync), each before any AI call or write:
+//   1. The group's principal filter (inherited) and the route's workforce ceiling: UploadServiceRequestDocument, the upload route's
+//      own ceiling (a caller who could not upload the file may not classify or submit it).
 //   2. The record gate: ExternalProjectDataEndpoints.RightsForDocumentParentAsync, the same gate the upload route asks, must give
 //      Create on the request. A read fault is that gate's own 503. Anything short of Create is the uniform 404 (no data, nothing that
 //      tells whether the request exists).
-//   3. The intake settings, read inside a try: an invalid value is 503 EXT_INTAKE_SETTINGS_UNREADABLE for this route only.
+//   3. The intake settings, read inside a try: an invalid value is 503 EXT_INTAKE_SETTINGS_UNREADABLE for these routes only.
 //   4. The Front Door door: off is 409 EXT_INTAKE_DOOR_OFF.
-//   5. The document gate: IntakeRunStore.IsRequesterContentAsync — an active document filed on THIS request and created by THIS
-//      caller's contact. Anything else (another requester's file, a run output, an inactive file, a file of another request, an
-//      unknown id) is the same uniform 404.
-//   6. The request: a request that already has an intake run is 409 EXT_INTAKE_ALREADY_SUBMITTED.
-// Then IntakeSubjectClassifier (the one classifier the run's Classify stage uses too) with a 60 s budget. Out of budget, AI switched
-// off or any classifier fault is 200 status "unavailable"; no readable text is 200 status "unreadable". The answer is design §8's
-// shape only: never the reasoning, never document text. Logs carry ids and exception type names only (ADR-015).
-// Rate limit "ai-batch" (an AI call per request).
+// Submit only: 5. the selection (400 EXT_INTAKE_SUBJECTS_INVALID: 0 or more than IntakePipeline:MaxSubjectsPerRun ids, a repeated id,
+//   an assertion naming an unticked document or a second one for a document, a reason over 1000 characters).
+// Then, both: the document gate, IntakeRunStore.IsRequesterContentAsync, on the document (classify) or on EVERY ticked id (submit) —
+// an active document filed on THIS request whose creator column, by the upload writer's own creator rule, names THIS caller. Anything
+// else (another requester's file, a run output, an inactive file, a file of another request, an unknown id) is the same uniform 404.
+//
+// Classify: a request that already has an intake run is 409 EXT_INTAKE_ALREADY_SUBMITTED; then IntakeSubjectClassifier (the one
+// classifier the run's Classify stage uses too) with a 60 s budget. Out of budget, AI switched off or any classifier fault is 200 status
+// "unavailable"; no readable text is 200 status "unreadable". The answer is design §8's shape only: never the reasoning, never document
+// text. Rate limit "ai-batch" (an AI call per request).
+// Submit: FrontDoorIntake.SubmitAsync starts the request's one run (or, for the same subject set, returns it): 202 { runId }. A
+// different set after a run exists is 409 EXT_INTAKE_ALREADY_SUBMITTED; a fault before the run is accounted for is 503
+// EXT_INTAKE_DATAVERSE_UNAVAILABLE (retry the same submit). Rate limit "dataverse-query" (the create route's, a write path).
+// Logs carry ids, counts and exception type names only (ADR-015); never a requester's note.
 //
 // Component Justification (CLAUDE.md §11): (1) Existing — the upload route's record gate and ceiling, the run's Classify call
-// (IntakeSubjectClassifier). (2) Extension — the gates are called, not copied, and the classifier is the run's; this file adds the route
-// only. (3) Cost of doing nothing — the requester cannot see which uploaded file is the NDA before submitting (design §8 picker).
+// (IntakeSubjectClassifier), the create route (ExternalIntakeEndpoints). (2) Extension — the gates are called, not copied, and the
+// classifier is the run's; the create runs before any upload so it cannot carry a selection. This file adds the routes only.
+// (3) Cost of doing nothing — the requester cannot see which uploaded file is the NDA, nor choose what Legal reviews (design §8).
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -37,15 +45,18 @@ using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.ExternalAccess;
 
-/// <summary>Classify one uploaded document of the caller's own service request (task 021c-4). See the file header.</summary>
+/// <summary>The Front Door review path's classify and submit routes (tasks 021c-4, 021c-5). See the file header.</summary>
 public static class ExternalIntakeClassificationEndpoints
 {
     /// <summary>The classification budget (design §1): past it the answer is <c>unavailable</c>.</summary>
     public static readonly TimeSpan ClassificationBudget = TimeSpan.FromSeconds(60);
 
+    /// <summary>The submit body cap: a few ids and at most three 1000-character notes. Minimal API binds the body before any gate.</summary>
+    public const int MaxSubmitBodyBytes = 64 * 1024;
+
     /// <summary>
-    /// Registers the classify route on the shared external collaboration group. The group's policy, principal filter and ceiling filter
-    /// are inherited; this adds the route only.
+    /// Registers the classify and submit routes on the shared external collaboration group. The group's policy, principal filter and
+    /// ceiling filter are inherited; this adds the routes only.
     /// </summary>
     public static RouteGroupBuilder MapExternalIntakeClassificationEndpoints(this RouteGroupBuilder externalGroup)
     {
@@ -68,6 +79,32 @@ public static class ExternalIntakeClassificationEndpoints
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        externalGroup.MapPost("/servicerequests/{id:guid}/submit", SubmitForReviewAsync)
+            .WithName("SubmitExternalServiceRequestForReview")
+            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.UploadServiceRequestDocument)
+            .RequireRateLimiting("dataverse-query")
+            .WithMetadata(new RequestSizeLimitAttribute(MaxSubmitBodyBytes))
+            .WithSummary("Submit the documents the caller ticked on their own service request for Legal's review")
+            .WithDescription(
+                "Starts the request's one Front Door intake run with the ticked documents as its subjects (1 to " +
+                "IntakePipeline:MaxSubjectsPerRun distinct ids of documents the caller uploaded to this request), and stores the " +
+                "optional note on a ticked document as a classifier signal. 202 { runId }; the same set again returns the same run. " +
+                "400 EXT_INTAKE_SUBJECTS_INVALID for a bad selection, 404 for a document that is not the caller's own upload to this " +
+                "request (and for anyone but the requester), 409 EXT_INTAKE_DOOR_OFF while the Front Door is off, 409 " +
+                "EXT_INTAKE_ALREADY_SUBMITTED for a different set once the request has a run, 503 when the request or the settings " +
+                "cannot be read or written right now (retry the same submit).")
+            .Accepts<SubmitForReviewRequest>("application/json")
+            .Produces<SubmitForReviewAcceptedDto>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         return externalGroup;
     }
 
@@ -85,60 +122,23 @@ public static class ExternalIntakeClassificationEndpoints
         ILogger<Program> logger,
         CancellationToken ct)
     {
-        if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal principal)
+        // 1–4. The principal, the record gate (Create), the settings, the door.
+        var (principal, _, refusal) = await RequestGateAsync(
+            "Classify", id, httpContext, dataService, modules, hideInvoices, intakeOptions, logger, ct).ConfigureAwait(false);
+        if (refusal is not null)
         {
-            return Results.Problem(
-                statusCode: StatusCodes.Status500InternalServerError,
-                title: "Internal Server Error",
-                detail: "Authentication context not available — ensure AddCallerPrincipalAuthorizationFilter is applied");
-        }
-
-        // 2. The record gate: the upload route's own, and Create (the caller could upload to this request).
-        var (rights, fault, _) = await ExternalProjectDataEndpoints.RightsForDocumentParentAsync(
-                principal, ExternalDataService.DocumentParentKind.ServiceRequest, id, dataService, modules, ct, hideInvoices: hideInvoices)
-            .ConfigureAwait(false);
-        if (fault is not null)
-        {
-            return fault;
-        }
-
-        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Create))
-        {
-            logger.LogWarning("[EXT-INTAKE] Classify refused for contact {ContactId}: no Create on request {RequestId}",
-                principal.ContactId, id);
-            return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
-        }
-
-        // 3. The settings, read here only (a bad value must not fail any other route).
-        IntakePipelineOptions options;
-        try
-        {
-            options = intakeOptions.CurrentValue;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError("[EXT-INTAKE] Classify of document {DocumentId}: the intake settings could not be read ({ExceptionType})",
-                documentId, ex.GetType().Name);
-            return Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
-                "Classification is not available right now. Try again later.", ExternalIntakeEndpoints.ErrorIntakeSettingsUnreadable);
-        }
-
-        // 4. The door.
-        if (!options.IsDoorEnabled(FrontDoorIntake.DoorName))
-        {
-            return Problem(StatusCodes.Status409Conflict, "Conflict",
-                "Document review is not available for requests right now.", ExternalIntakeEndpoints.ErrorDoorOff);
+            return refusal;
         }
 
         // 5 and 6. The document gate, then the request's run. A read fault is a retry-able 503 (nothing was classified).
         IntakeRequestSnapshot? request;
         try
         {
-            if (!await store.IsRequesterContentAsync(id, documentId, principal.ContactId, ct).ConfigureAwait(false))
+            if (!await store.IsRequesterContentAsync(id, documentId, principal!, ct).ConfigureAwait(false))
             {
                 logger.LogWarning(
                     "[EXT-INTAKE] Classify refused for contact {ContactId}: document {DocumentId} is not their active upload to request {RequestId}",
-                    principal.ContactId, documentId, id);
+                    principal!.ContactId, documentId, id);
                 return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
             }
 
@@ -195,6 +195,180 @@ public static class ExternalIntakeClassificationEndpoints
                     : IntakeSubjectClassifier.SourceClassifier,
             }));
         }
+    }
+
+    private static async Task<IResult> SubmitForReviewAsync(
+        Guid id,
+        SubmitForReviewRequest? body,
+        HttpContext httpContext,
+        ExternalDataService dataService,
+        ExternalModuleRegistry modules,
+        [FromServices] ExternalInvoiceHiding? hideInvoices,
+        IOptionsMonitor<IntakePipelineOptions> intakeOptions,
+        IntakeRunStore store,
+        FrontDoorIntake frontDoor,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        // 1–4. The principal, the record gate (Create), the settings, the door: the classify route's gates, in its order.
+        var (principal, options, refusal) = await RequestGateAsync(
+            "Submit", id, httpContext, dataService, modules, hideInvoices, intakeOptions, logger, ct).ConfigureAwait(false);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        // 5. The selection. Nothing is read or written for a refused one.
+        var subjects = body?.SubjectDocumentIds ?? [];
+        var assertions = body?.Assertions ?? [];
+        if (SelectionProblem(subjects, assertions, options!.EffectiveMaxSubjectsPerRun()) is { } invalid)
+        {
+            logger.LogInformation("[EXT-INTAKE] Submit refused for request {RequestId}: invalid selection ({Rule}, {SubjectCount} ids, {AssertionCount} notes)",
+                id, invalid, subjects.Count, assertions.Count);
+            return Problem(StatusCodes.Status400BadRequest, "Bad Request",
+                $"Choose between 1 and {options.EffectiveMaxSubjectsPerRun()} different documents you uploaded to this request, with at most one note " +
+                $"of up to {FrontDoorIntake.MaxAssertionReasonLength} characters for each.", ExternalIntakeEndpoints.ErrorSubjectsInvalid);
+        }
+
+        // 6. The document gate on EVERY ticked id: any refusal is the uniform 404. A read fault is a retry-able 503 (nothing was written).
+        try
+        {
+            foreach (var documentId in subjects)
+            {
+                if (!await store.IsRequesterContentAsync(id, documentId, principal!, ct).ConfigureAwait(false))
+                {
+                    logger.LogWarning(
+                        "[EXT-INTAKE] Submit refused for contact {ContactId}: document {DocumentId} is not their active upload to request {RequestId}",
+                        principal!.ContactId, documentId, id);
+                    return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("[EXT-INTAKE] Submit on request {RequestId}: Dataverse unavailable ({ExceptionType})", id, ex.GetType().Name);
+            return Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                "The request could not be checked right now. Try again shortly.", ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+        }
+
+        // 7. The run.
+        var result = await frontDoor.SubmitAsync(
+            id, principal!, subjects, assertions.Select(a => new FrontDoorSubjectAssertion(a.DocumentId, a.Reason)).ToList(),
+            httpContext.TraceIdentifier, ct).ConfigureAwait(false);
+        logger.LogInformation("[EXT-INTAKE] Submit of request {RequestId}: {Outcome}, run {RunId}", id, result.Outcome, result.RunId);
+        return result.Outcome switch
+        {
+            FrontDoorSubmitOutcome.Accepted => Results.Accepted(value: new SubmitForReviewAcceptedDto { RunId = result.RunId.ToString("D") }),
+            FrontDoorSubmitOutcome.AlreadySubmitted => Problem(StatusCodes.Status409Conflict, "Conflict",
+                "This request has already been submitted for review with other documents.", ExternalIntakeEndpoints.ErrorAlreadySubmitted),
+            FrontDoorSubmitOutcome.OwnerUnresolved => Problem(StatusCodes.Status500InternalServerError, "Internal Server Error",
+                "The request could not be submitted for review. Contact your administrator.", ExternalIntakeEndpoints.ErrorOwnerUnresolved),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                "The request could not be submitted right now. Try again shortly.", ExternalIntakeEndpoints.ErrorDataverseUnavailable),
+        };
+    }
+
+    /// <summary>
+    /// Gates 1–4 of both routes, in order: the resolved principal, the upload route's record gate with Create (else the uniform 404), the
+    /// intake settings read inside a try (503), and the Front Door door (409). Exactly one of the principal (with the settings) and a
+    /// refusal is set.
+    /// </summary>
+    private static async Task<(CallerPrincipal? Principal, IntakePipelineOptions? Options, IResult? Refusal)> RequestGateAsync(
+        string action,
+        Guid id,
+        HttpContext httpContext,
+        ExternalDataService dataService,
+        ExternalModuleRegistry modules,
+        ExternalInvoiceHiding? hideInvoices,
+        IOptionsMonitor<IntakePipelineOptions> intakeOptions,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal principal)
+        {
+            return (null, null, Results.Problem(
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Internal Server Error",
+                detail: "Authentication context not available — ensure AddCallerPrincipalAuthorizationFilter is applied"));
+        }
+
+        // 2. The record gate: the upload route's own, and Create (the caller could upload to this request).
+        var (rights, fault, _) = await ExternalProjectDataEndpoints.RightsForDocumentParentAsync(
+                principal, ExternalDataService.DocumentParentKind.ServiceRequest, id, dataService, modules, ct, hideInvoices: hideInvoices)
+            .ConfigureAwait(false);
+        if (fault is not null)
+        {
+            return (null, null, fault);
+        }
+
+        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Create))
+        {
+            logger.LogWarning("[EXT-INTAKE] {Action} refused for contact {ContactId}: no Create on request {RequestId}",
+                action, principal.ContactId, id);
+            return (null, null, ProblemDetailsHelper.UniformRecordNotFound(httpContext));
+        }
+
+        // 3. The settings, read here only (a bad value must not fail any other route).
+        IntakePipelineOptions options;
+        try
+        {
+            options = intakeOptions.CurrentValue;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("[EXT-INTAKE] {Action} on request {RequestId}: the intake settings could not be read ({ExceptionType})",
+                action, id, ex.GetType().Name);
+            return (null, null, Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                "Document review is not available right now. Try again later.", ExternalIntakeEndpoints.ErrorIntakeSettingsUnreadable));
+        }
+
+        // 4. The door.
+        if (!options.IsDoorEnabled(FrontDoorIntake.DoorName))
+        {
+            return (null, null, Problem(StatusCodes.Status409Conflict, "Conflict",
+                "Document review is not available for requests right now.", ExternalIntakeEndpoints.ErrorDoorOff));
+        }
+
+        return (principal, options, null);
+    }
+
+    /// <summary>The selection rule that refuses the submit body (design §8), or null when it is valid. A rule name, never a value.</summary>
+    internal static string? SelectionProblem(IReadOnlyList<Guid> subjects, IReadOnlyList<SubjectAssertionRequest?> assertions, int maxSubjects)
+    {
+        if (subjects.Count == 0 || subjects.Count > maxSubjects)
+        {
+            return "count";
+        }
+
+        if (subjects.Distinct().Count() != subjects.Count)
+        {
+            return "duplicate";
+        }
+
+        var noted = new HashSet<Guid>();
+        foreach (var assertion in assertions)
+        {
+            if (assertion is null || !subjects.Contains(assertion.DocumentId))
+            {
+                return "assertion-not-ticked";
+            }
+
+            if (!noted.Add(assertion.DocumentId))
+            {
+                return "assertion-repeated";
+            }
+
+            if (assertion.Reason is { Length: > FrontDoorIntake.MaxAssertionReasonLength })
+            {
+                return "reason-too-long";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Design §8's body. <c>suggested</c> follows the match for a classifier answer and is always false from the profile.</summary>
