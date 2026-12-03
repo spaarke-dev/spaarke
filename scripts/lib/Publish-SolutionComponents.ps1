@@ -327,9 +327,12 @@ function Get-FullyOwnedEntityNames {
 # What a solution ZIP carries besides its root components (K3). customizations.xml top-level elements and the ZIP's top-level
 # folders each stand for a component type. Names read from a real SpaarkeMaster export (spaarkedev1, 2026-10-08) and the
 # Dataverse Customizations.xml schema. A NON-EMPTY element or folder that is not listed here is an unknown part and blocks the import.
+# A top-level RibbonDiffXml is the application ribbon (type 50); entity ribbons sit inside Entities (export of the ApplicationRibbon
+# solution, spaarkedev1, 2026-12-03).
 $script:ZipElementTypes = @{
     'Entities' = 1; 'EntityRelationships' = 10; 'EntityMaps' = 46; 'optionsets' = 9; 'Roles' = 20; 'Workflows' = 29
     'FieldSecurityProfiles' = 70; 'CustomControls' = 66; 'WebResources' = 61; 'AppModuleSiteMaps' = 62; 'AppModules' = 80; 'Dashboards' = 60
+    'RibbonDiffXml' = 50
 }
 $script:ZipIgnoredElements = @('Languages')
 $script:ZipFolderTypes = @{
@@ -490,7 +493,13 @@ function Get-SolutionPublishPlan {
                 if ($f.type -eq 0 -or $f.objecttypecode -eq 'none') { $null } else { $f.objecttypecode }
             }
             'appsetting' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/appsettings($id)?`$select=_parentappmoduleid_value").'_parentappmoduleid_value' }
-            'ribbon' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/ribboncustomizations($id)?`$select=entity").entity }
+            'ribbon' {
+                # A GET by key on ribboncustomizations fails (0x80040800, spaarkedev1 2026-12-03); a $filter on the id works.
+                # entity is null for the application ribbon. A row that is not there stops the publish: never read it as "application ribbon".
+                $rows = @(Get-DvPages "$api/ribboncustomizations?`$select=entity&`$filter=ribboncustomizationid eq $((ConvertTo-PublishGuid "$id").Trim('{', '}'))" $h)
+                if ($rows.Count -eq 0) { throw "Ribbon customization $id is in the solution but was not found in $api." }
+                $rows[0].entity
+            }
             'controlhosts' {
                 $cc = Invoke-RestMethod -Method Get -Headers $h -Uri "$api/customcontrols($id)?`$select=name"
                 $forms = @(Get-DvPages "$api/systemforms?`$select=objecttypecode&`$filter=type eq 2 and contains(formxml,'$($cc.name)')" $h)
