@@ -422,3 +422,14 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Where:** `Api/Filters/IdempotencyFilter.cs` (lock take via `ITenantCache.TrySetIfAbsentAsync`, #3231).
 - **Failure:** retries of that REST request answer 409 until the lock expires. No duplicate run.
 - **Fix:** best-effort `RemoveIfValueAsync` with the call's own token on a faulted take, as `McpIdempotency` now does; regression test.
+
+## D-041-1 — Dev playbook "Quick Document Review" fails at its first node: AI node has no Action → #3614
+- **Found:** 2026-12-03, routing-eval run C (task 041), K2/K4/K5/K8.
+- **Where:** dev data. Playbook `e62f30c6-4aea-f011-8406-7ced8d1dc988`, node "AI Analysis" `9af6906e-ad18-f111-8343-7c1e520aa4df` (AIAnalysis, no Action FK). `PlaybookOrchestrationService` builds a synthetic action, and the AI executor's Validate fails.
+- **Failure:** every run fails in 1–2 s with `playbook.run-failed`; the Console's runs would fail the same way.
+- **Fix:** set the node's Action, or retire the playbook in dev; check the other listed playbooks for AI nodes with no Action; optionally refuse it when a playbook is saved.
+
+## D-041-2 — spaarke_get_playbook_run gives no failure category → #3615
+- **Found:** 2026-12-03, routing-eval run C (L2/L4/L5/L8).
+- **Gap:** a failed run says only "failed"; a configuration fault looks retryable.
+- **Fix:** persist and return a non-sensitive per-node failure category (from `NodeErrorCodes`), never raw error text (NFR-07); the description tells the model to offer a retry only for transient failures.

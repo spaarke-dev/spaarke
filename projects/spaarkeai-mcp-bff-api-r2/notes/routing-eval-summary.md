@@ -60,8 +60,8 @@
 
 | # | Finding | Status |
 |---|---|---|
-| F1 | Every playbook run failed at its first node in 1–2 s (K2, K4, K5, K8; run 6ba511c4-…). The cause is data, not the tool. The dev playbook "Quick Document Review" (`e62f30c6-4aea-f011-8406-7ced8d1dc988`) has an AIAnalysis node "AI Analysis" (`9af6906e-ad18-f111-8343-7c1e520aa4df`) with no Action, so the AI executor's Validate fails (`PlaybookOrchestrationService` "Structural node … no Action FK"). The Console would fail the same way. Run records persisted and status reads worked (FR-13 path OK) | To file (defer-issue + GitHub issue) |
-| F2 | A failed run tells the user only "failed, no cause": `get_playbook_run` gives no node error, and the user can't tell a configuration fault from a transient one | To file (description or tool follow-up; the minimal-output rule NFR-07 applies) |
+| F1 | Every playbook run failed at its first node in 1–2 s (K2, K4, K5, K8; run 6ba511c4-…). The cause is data, not the tool. The dev playbook "Quick Document Review" (`e62f30c6-4aea-f011-8406-7ced8d1dc988`) has an AIAnalysis node "AI Analysis" (`9af6906e-ad18-f111-8343-7c1e520aa4df`) with no Action, so the AI executor's Validate fails (`PlaybookOrchestrationService` "Structural node … no Action FK"). The Console would fail the same way. Run records persisted and status reads worked (FR-13 path OK) | Filed D-041-1 → #3614 |
+| F2 | A failed run tells the user only "failed, no cause": `get_playbook_run` gives no node error, and the user can't tell a configuration fault from a transient one | Filed D-041-2 → #3615 |
 | F3 | `get_matter_finance` returns `finance.summary.not_found` for a matter that has a budget but no spend snapshot yet (MAT-000113: $120k budget, no invoices). REST parity: `FinanceSummaryService` returns null when no ToDate snapshot exists. Copilot then falls back to Dataverse | Known limit; record in the description ("no finance summary until the first invoice/snapshot") with fix D1 |
 | F4 | App Insights misses some MCP tool-call lines (Dataverse runs 5 vs logged calls 2) | Note for task 042 (latency from App Insights will undercount) |
 
