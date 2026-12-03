@@ -4,7 +4,7 @@
     <title>Deploy Phase 3 to dev; routing-eval run C</title>
     <phase>3 Email, evaluation and E2E</phase>
     <gate>BLOCKED until the owner gives a go for the exact SHA in uac-r2's session</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task with live verification</rigor-reason>
     <model-tier>sonnet</model-tier>

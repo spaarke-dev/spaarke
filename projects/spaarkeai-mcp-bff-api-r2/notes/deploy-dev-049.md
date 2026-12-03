@@ -99,12 +99,12 @@ The owner pressed Send in the Spaarke compose widget in Cowork ("it went through
 
 ## Checks
 
-_To be filled:_
+All checks done; 049 closed 2026-12-03.
 - [x] `tools/list`: `spaarke_send_email` is app-only (`visibility ["app"]`), so the model view lacks it;
 - [x] the compose widget opens (Cowork; in Chat, Copilot used its own Outlook draft, which PR #3560 addresses);
 - [x] one test send archives one communication to the test matter: `3fca65ee-71ee-f111-84ea-7ced8ddb6f85`, plus 1 attachment and 1 .eml;
 - [x] the briefing, search and Decisions widgets still render (Copilot Chat, 2026-12-03 ~13:50Z on c2bcac4773: briefing, search results and decisions windows all opened with data);
-- [ ] routing-eval run C prepared.
+- [x] routing-eval run C prepared: `notes/routing-eval-C.md`, 2026-12-03. It covers all 19 model-visible tools, 8 prompts each, half of them naming Spaarke, plus 12 controls (164 prompts in all). The id-needing tools are tested as same-chat follow-ups. The table is handed to the owner, and task 041 tabulates the results.
 
 ## After 049: email routing fix (PR #3560)
 
