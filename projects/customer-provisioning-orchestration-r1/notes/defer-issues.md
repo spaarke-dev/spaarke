@@ -1388,6 +1388,8 @@ Account names on dev: ask ontology-r1 by message (never in the public repo).
 receive-enabled account and fails when there is no Shared receive-enabled account. Settle first what defines a "sender"
 (role or group); users added after provisioning also need the account, so the lasting owner may be user onboarding.
 
+Proposed sender definition (ontology-r1, 2026-12-03; NOT yet owner-confirmed — confirm when building the check): an enabled user who holds Create on `sprk_communication` through any of their roles (a user-mode send writes that row as the caller, so this survives role renames and custom roles). Nearest single role: Spaarke Core User (misses custom roles). Agreed with ontology-r1: user onboarding owns the per-user account for users added after provisioning; the H13 check reports gaps either way.
+
 **Estimated effort**: guide item about 1 hour; H13 check about 1 day after the sender definition is settled
 **Blockers**: sender definition; #1562 (Model 1 mail model)
 **Related**: #3617 (DI-195, ontology-r1), #1562, H14m / H13 mailbox checks
