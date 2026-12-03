@@ -3,7 +3,7 @@
   <metadata>
     <title>The add-in site takes effect at once after a deploy: content-hashed script names and fresh pages</title>
     <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes the production build output names and the site's cache headers; a mistake can stop both add-ins loading.</rigor-reason>
     <model-tier>sonnet</model-tier>

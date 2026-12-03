@@ -3,7 +3,7 @@
   <metadata>
     <title>Saved email: no false "Unsaved attachments" right after a save; a real one names the file and the reason</title>
     <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies production .tsx/.ts in the save flow and adds tests (root CLAUDE.md §8: code-review + adr-check).</rigor-reason>
     <model-tier>opus</model-tier>

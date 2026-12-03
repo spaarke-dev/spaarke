@@ -3,7 +3,7 @@
   <metadata>
     <title>Record links from the add-in open the record in the full Spaarke app (no navbar=off)</title>
     <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies a .ts production file and its tests (root CLAUDE.md §8: test-modifying tasks run code-review + adr-check). The change is one URL parameter in one builder; review is scoped to that.</rigor-reason>
     <model-tier>opus</model-tier>
