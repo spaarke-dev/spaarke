@@ -149,6 +149,17 @@ internal sealed class WorkforceCeilingEndpointFilter : IEndpointFilter
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var httpContext = context.HttpContext;
+        if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is CallerPrincipal linked
+            && linked.HoldsLinkedContactOnlyWriteRights)
+        {
+            // #3154 review round 1 (F1): a systemuser whose linked WorkforceHome contact's grants give rights it does not
+            // hold itself. Those rights meet this route's ceiling exactly as the contact's own sign-in would; the handler
+            // then sees the principal without them when the role does not (one place, before every route filter and handler).
+            var bound = await BindLinkedContactTermAsync(context, linked).ConfigureAwait(false);
+            if (!ReferenceEquals(bound, linked))
+                httpContext.Items[CallerPrincipal.HttpContextItemsKey] = bound;
+        }
+
         if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal principal
             || !WorkforceRoleCeilingGate.Applies(principal))
         {
@@ -190,5 +201,34 @@ internal sealed class WorkforceCeilingEndpointFilter : IEndpointFilter
                 httpContext.RequestAborted)
             .ConfigureAwait(false);
         return denied ?? await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// #3154 review round 1 (F1): the linked-contact-only rights of <paramref name="principal"/> against this endpoint's
+    /// declared set (<see cref="WorkforceRoleCeilingGate.BindLinkedContactTermAsync"/>). A fixed or resolved set is checked;
+    /// a request the resolver names nothing for is refused by its handler before any read or write, and the in-handler and
+    /// exempt routes are reads or not record operations, so those keep the principal as it is. An endpoint with NO
+    /// declaration loses the rights (fail closed, as it refuses a workforce contact).
+    /// </summary>
+    private static async Task<CallerPrincipal> BindLinkedContactTermAsync(
+        EndpointFilterInvocationContext context, CallerPrincipal principal)
+    {
+        var httpContext = context.HttpContext;
+        var declaration = httpContext.GetEndpoint()?.Metadata.GetMetadata<WorkforceCeilingMetadata>();
+        IReadOnlyList<WorkforceCeilingRequirement>? required = declaration?.Coverage switch
+        {
+            WorkforceCeilingCoverage.Route => declaration.Requirements,
+            WorkforceCeilingCoverage.RouteResolved => declaration.Resolve!(context),
+            WorkforceCeilingCoverage.InHandler or WorkforceCeilingCoverage.Exempt => null,
+            _ => Array.Empty<WorkforceCeilingRequirement>(),
+        };
+        if (required is null)
+            return principal;
+
+        var services = httpContext.RequestServices;
+        return await WorkforceRoleCeilingGate
+            .BindLinkedContactTermAsync(principal, services.GetRequiredService<IDataversePrivilegeChecker>(), required,
+                services.GetRequiredService<ILogger<WorkforceCeilingEndpointFilter>>(), httpContext.RequestAborted)
+            .ConfigureAwait(false);
     }
 }

@@ -237,9 +237,9 @@ public sealed class GrantAccessNotifier
     /// (<see cref="IContactIdentityStore.ReadHomeTenantAsync"/>; the contact row carries none) and the bound oid.
     /// <list type="bullet">
     ///   <item>No licensed user carries the pair (<see cref="HomeLinkOutcome.NotLinked"/>): <c>null</c>, emailed as today.</item>
-    ///   <item>Exactly one enabled user carries it (<see cref="HomeLinkOutcome.Enabled"/>): that sign-in is the user's, whose
-    ///   own rights apply in the portal, so nobody is told about the contact grant: <see cref="GrantNotificationOutcome.NotApplicable"/>.
-    ///   Never routed to the internal notice either.</item>
+    ///   <item>Exactly one enabled user carries it (<see cref="HomeLinkOutcome.Enabled"/>): that sign-in is the user's, and
+    ///   since #3154 (owner ruling "Yes, union") this contact's grants join the user's rights there, so the grant opens the
+    ///   record for this person: <c>null</c>, emailed as an unlinked contact is. Never routed to the internal notice.</item>
     ///   <item>Only disabled users carry it (<see cref="HomeLinkOutcome.Disabled"/>): the portal admits that sign-in nowhere:
     ///   <see cref="GrantNotificationOutcome.NotApplicable"/>.</item>
     ///   <item>Could not tell — no readable stored tenant, a missing column, an ambiguous or failed link read, a read that
@@ -274,11 +274,14 @@ public sealed class GrantAccessNotifier
                 case HomeLinkOutcome.NotLinked:
                     return null;
                 case HomeLinkOutcome.Enabled:
+                    // #3154 (R4 D-40, owner ruling "Yes, union"): that sign-in resolves as the user, and this contact's grants
+                    // join the user's rights there — so the grant does open the record for this person: emailed as today.
                     _logger.LogInformation(
                         "[GRANT-NOTIFY] WorkforceHome contact {ContactId}'s home sign-in resolves in the portal as user " +
-                        "{SystemUserId}, whose own rights apply there; no email for the grant on {RootType} {RootId}.",
+                        "{SystemUserId}, whose rights include this contact's grants (#3154); emailed for the grant on " +
+                        "{RootType} {RootId}.",
                         contact.ContactId, link.SystemUserId, rootType, rootId);
-                    return GrantNotificationOutcome.NotApplicable;
+                    return null;
                 case HomeLinkOutcome.Disabled:
                     _logger.LogInformation(
                         "[GRANT-NOTIFY] WorkforceHome contact {ContactId}'s home sign-in is linked to a disabled user, so the " +

@@ -348,6 +348,52 @@ internal static class WorkforceRoleCeilingGate
     }
 
     /// <summary>
+    /// #3154 review round 1 (F1): the ceiling binds the A9-linked WorkforceHome contact's term of a systemuser. The rights
+    /// that exist ONLY through that contact's grants (<see cref="CallerPrincipal.LinkedContactOnlyRights"/>) are the contact's
+    /// access, so a route uses them only when the Workforce role holds every privilege <paramref name="required"/> names — as
+    /// the contact signing in itself would be admitted (<see cref="DenyAsync"/>). Returns <paramref name="principal"/>
+    /// unchanged when the ceiling admits the route, or when nothing would change (no such rights beyond Read, so no role read);
+    /// otherwise the principal without those rights (<see cref="CallerPrincipal.WithoutLinkedContactOnlyWriteRights"/>), so the
+    /// handler's own rights check decides on what the user holds itself (its own term, its derived contact's grants, and —
+    /// for a caller Dataverse decides — Dataverse's answer, which <c>WithDataverseRightsAsync</c> still adds). Never a 403 of
+    /// its own: the route refuses as it refuses any caller without the right.
+    /// </summary>
+    /// <remarks>Fail closed: an unavailable or unanswered role, and an empty set, admit nothing (the rights are removed).
+    /// Read is never removed — reads are not what F1 binds, and a read route's own ceiling is met by the user's role, not the
+    /// contact's.</remarks>
+    internal static async Task<CallerPrincipal> BindLinkedContactTermAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(privileges);
+        ArgumentNullException.ThrowIfNull(required);
+
+        if (!principal.HoldsLinkedContactOnlyWriteRights)
+            return principal;
+
+        var ceiling = await privileges.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false)
+                      ?? WorkforceRoleCeiling.Unavailable("no_answer");
+        var missing = ceiling.IsAvailable
+            ? required.Where(r => !ceiling.Holds(r.Table, r.Rights)).ToList()
+            : required.ToList();
+        if (ceiling.IsAvailable && required.Count > 0 && missing.Count == 0)
+            return principal;
+
+        logger.LogInformation(
+            "[WF-CEILING] Systemuser {SystemUserId}: the rights only its linked WorkforceHome contact's grants give are not used " +
+            "on this route — the workforce role {Reason} (#3154).",
+            principal.SystemUserId,
+            ceiling.IsAvailable
+                ? $"lacks [{string.Join(", ", missing.Select(m => $"{m.Rights} {m.Table}"))}]"
+                : $"is unavailable ({ceiling.UnavailableReason})");
+        return principal.WithoutLinkedContactOnlyWriteRights();
+    }
+
+    /// <summary>
     /// Whether the ceiling would let the caller through a route that declares <paramref name="required"/> — the same
     /// decision <see cref="DenyAsync"/> makes, as a boolean and without logging a refusal. For a list that tells the caller
     /// whether the matching create route would admit them (<c>canCreate</c>, spaarke-SPA-external-access-platform-r4 task 002,

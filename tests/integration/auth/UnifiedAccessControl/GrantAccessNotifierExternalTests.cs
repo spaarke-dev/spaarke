@@ -391,18 +391,19 @@ public class GrantAccessNotifierExternalTests
     }
 
     [Fact]
-    public async Task AWorkforceHomeContact_WhoseHomePairAnEnabledLicensedUserCarries_IsNotEmailed_NorToldInApp()
+    public async Task AWorkforceHomeContact_WhoseHomePairAnEnabledLicensedUserCarries_IsEmailed_TheGrantReachesThemThroughTheUnion()
     {
         var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
 
         var outcome = await Notifier().NotifyContactGrantAsync(
             ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
 
-        outcome.Should().Be(GrantNotificationOutcome.NotApplicable,
-            "the home sign-in resolves in the portal as the licensed user, whose own rights apply there");
-        outcome.Should().NotBe(GrantNotificationOutcome.Sent);
-        _emails.Sent.Should().BeEmpty();
-        _bell.Invocations.Should().BeEmpty("the licensed user is not sent the internal notice for a contact grant either");
+        outcome.Should().Be(GrantNotificationOutcome.Sent,
+            "#3154: the home sign-in resolves as the licensed user, whose rights now include this contact's grant");
+        outcome.Should().NotBe(GrantNotificationOutcome.NotApplicable);
+        _emails.Sent.Should().ContainSingle().Which.To.Should().Be(HomeAddress);
+        _emails.Sent[0].LinkUrl.Should().Be(Link(_matter));
+        _bell.Invocations.Should().BeEmpty("the licensed user is not sent the internal notice for a contact grant");
         NoIdentityValueWasLogged();
     }
 

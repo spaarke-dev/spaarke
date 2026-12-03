@@ -192,6 +192,73 @@ public sealed class CallerPrincipal
     public bool LinkedContactGrantsOpenRecords { get; init; }
 
     /// <summary>
+    /// #3154 review round 1 (F1): per root, the rights in <see cref="ProjectAccess"/>, <see cref="MatterAccess"/> and
+    /// <see cref="WorkAssignmentAccess"/> that ONLY the A9-linked WorkforceHome contact's grants give
+    /// (<see cref="AccessibleRecordSet.LinkedContactOnlyRights"/>) — not the systemuser's own term, not its derived contact's
+    /// grants. The workforce ceiling binds exactly these (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c>, run by
+    /// the one <c>WorkforceCeilingEndpointFilter</c>): a route whose ceiling the Workforce role does not meet loses them, as
+    /// the contact signing in itself would be refused. Empty on every other caller.
+    /// </summary>
+    public IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> LinkedContactOnlyRights { get; init; }
+        = EmptyLinkedRights;
+
+    private static readonly IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> EmptyLinkedRights =
+        new Dictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights>();
+
+    /// <summary>
+    /// #3154 review round 1 (F1): whether any right of this caller exists only through the linked WorkforceHome contact's
+    /// grants and is more than Read — the only rights the workforce ceiling can take away from a systemuser.
+    /// </summary>
+    public bool HoldsLinkedContactOnlyWriteRights =>
+        SystemUserId is not null && LinkedContactOnlyRights.Values.Any(rights => (rights & ~AccessRights.Read) != AccessRights.None);
+
+    /// <summary>
+    /// #3154 review round 1 (F1): this principal without the linked-contact-only rights beyond Read
+    /// (<see cref="LinkedContactOnlyRights"/>): what a route whose workforce ceiling the role does not meet may use. Read
+    /// stays (the route's ceiling decides the write, as it refuses the contact's whole request; reads are not narrowed). Every
+    /// other property is copied unchanged — <c>CallerPrincipalCopyTests</c> fails when a property is added and not copied.
+    /// Returns this instance when there is nothing to remove.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyWriteRights()
+    {
+        if (!HoldsLinkedContactOnlyWriteRights)
+            return this;
+
+        AccessRights Narrow(ExternalGrantRootType rootType, Guid recordId, AccessRights rights) =>
+            LinkedContactOnlyRights.TryGetValue((rootType, recordId), out var only)
+                ? rights & ~(only & ~AccessRights.Read)
+                : rights;
+
+        IReadOnlyDictionary<Guid, AccessRights> NarrowMap(ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> map) =>
+            map.ToDictionary(kvp => kvp.Key, kvp => Narrow(rootType, kvp.Key, kvp.Value));
+
+        return new CallerPrincipal
+        {
+            Plane = Plane,
+            ContactId = ContactId,
+            SystemUserId = SystemUserId,
+            ContactUnreadable = ContactUnreadable,
+            Email = Email,
+            Oid = Oid,
+            ProjectAccess = ProjectAccess
+                .Select(p => new CallerProjectAccess
+                {
+                    ProjectId = p.ProjectId,
+                    Rights = Narrow(ExternalGrantRootType.Project, p.ProjectId, p.Rights),
+                })
+                .ToList(),
+            MatterAccess = NarrowMap(ExternalGrantRootType.Matter, MatterAccess),
+            WorkAssignmentAccess = NarrowMap(ExternalGrantRootType.WorkAssignment, WorkAssignmentAccess),
+            UndatedAccessTermEntityTypes = UndatedAccessTermEntityTypes,
+            DataverseConfirmsWrites = DataverseConfirmsWrites,
+            LinkedContactGrantsOpenRecords = LinkedContactGrantsOpenRecords,
+            LinkedContactOnlyRights = LinkedContactOnlyRights
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value & AccessRights.Read),
+            TruncatedRootEntityTypes = TruncatedRootEntityTypes,
+        };
+    }
+
+    /// <summary>
     /// NFR-03 (task 036): the root entity types (logical names) whose accessible set is KNOWN INCOMPLETE — composition hit
     /// a ceiling with more records available (<see cref="AccessibleRecordSet.Capped"/>, the impersonated read's row cap or
     /// the membership walk's). A response listing records through this scope reports it (the module data fetch's
@@ -1040,6 +1107,11 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
             LinkedContactGrantsOpenRecords = accessibleProjects.LinkedContactRecordIds.Count > 0
                 || accessibleMatters.LinkedContactRecordIds.Count > 0
                 || accessibleWorkAssignments.LinkedContactRecordIds.Count > 0,
+            // #3154 review round 1 (F1): which rights exist only through that contact's grants — the ones the workforce ceiling binds.
+            LinkedContactOnlyRights = LinkedOnly(ExternalGrantRootType.Project, accessibleProjects)
+                .Concat(LinkedOnly(ExternalGrantRootType.Matter, accessibleMatters))
+                .Concat(LinkedOnly(ExternalGrantRootType.WorkAssignment, accessibleWorkAssignments))
+                .ToDictionary(e => e.Key, e => e.Rights),
             // NFR-03 (task 036): a set known to be incomplete is carried to the responses that list through it.
             TruncatedRootEntityTypes = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
                 .Where(set => set.Capped)
@@ -1047,6 +1119,11 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
         }, accessibleProjects, accessibleMatters, accessibleWorkAssignments);
     }
+
+    /// <summary>#3154 review round 1: a set's linked-contact-only rights, keyed by root type, for the principal.</summary>
+    private static IEnumerable<((ExternalGrantRootType RootType, Guid RecordId) Key, AccessRights Rights)> LinkedOnly(
+        ExternalGrantRootType rootType, AccessibleRecordSet set) =>
+        set.LinkedContactOnlyRights.Select(kvp => ((rootType, kvp.Key), kvp.Value));
 }
 
 /// <summary>

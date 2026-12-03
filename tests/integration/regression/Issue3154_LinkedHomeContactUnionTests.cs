@@ -11,6 +11,10 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Api.ExternalAccess;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
 using Xunit;
 using static Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.IdentityBindingTestKit;
@@ -123,6 +127,13 @@ public class Issue3154_LinkedHomeContactUnionTests
     [InlineData(true)]
     public async Task RestrictedRecord_DropsTheLinkedContactsGrant_AndTheOwnTermOnlyForAnExternalUser(bool userIsExternal)
     {
+        // Positive control: the same world without Restricted opens both records.
+        var open = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess);
+        open.ExternalUsers = userIsExternal ? new[] { SystemUser } : Array.Empty<Guid>();
+        var control = await open.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: without Restricted the linked grant opens it");
+        control.Contains(OwnMatter).Should().BeTrue("control: without Restricted the own term opens it");
+
         var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess);
         world.Participations.Flags[LinkedMatter] = new RootRecordFlags(IsSecure: false, IsRestricted: true);
         world.Participations.Flags[OwnMatter] = new RootRecordFlags(IsSecure: false, IsRestricted: true);
@@ -150,6 +161,10 @@ public class Issue3154_LinkedHomeContactUnionTests
     [Fact]
     public async Task DenyEntryNamingTheLinkedContact_RemovesTheRecordItsGrantOpened()
     {
+        var control = await new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess).Sut()
+            .ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: with no deny entry the linked grant opens it");
+
         var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess);
         world.DeniedForContact[LinkedContact] = new HashSet<Guid> { LinkedMatter };
 
@@ -163,14 +178,172 @@ public class Issue3154_LinkedHomeContactUnionTests
     [Fact]
     public async Task DenyEntryNamingTheSystemUser_OnASecureRecord_RemovesTheLinkedContactsDirectGrantToo()
     {
-        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess, direct: ExternalAccessLevel.FullAccess);
-        world.Participations.Flags[LinkedMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
+        World Build()
+        {
+            var w = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess, direct: ExternalAccessLevel.FullAccess);
+            w.Participations.Flags[LinkedMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
+            return w;
+        }
+
+        var control = await Build().Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: with no deny entry the direct grant opens the secure record");
+
+        var world = Build();
         world.DeniedForSystemUser.Add(LinkedMatter);
 
         var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
 
         set.Contains(LinkedMatter).Should().BeFalse("the systemuser's wall on a secure record removes it whole, whatever term opened it");
         set.LinkedContactRecordIds.Should().BeEmpty();
+    }
+
+    // ── Review round 1 (Q4): a wall naming the LINKED contact — whole on a secure record, the contact terms elsewhere ───────
+
+    [Fact]
+    public async Task DenyEntryNamingTheLinkedContact_OnASecureRecord_RemovesTheRecordWhole_OwnTermIncluded()
+    {
+        // The record is in the systemuser's own term AND the linked contact's direct grant.
+        World Build()
+        {
+            var w = new World().GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess, direct: ExternalAccessLevel.FullAccess);
+            w.Participations.Flags[OwnMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
+            return w;
+        }
+
+        var control = await Build().Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(OwnMatter).Should().BeTrue("control: with no deny entry the user reads its own secure record");
+
+        var world = Build();
+        world.DeniedForContact[LinkedContact] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().BeFalse(
+            "the contact and the user are one person: a wall naming the linked contact on a secure record removes it whole, " +
+            "as one naming the user does");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DenyEntryNamingTheLinkedContact_OnANonSecureRecord_CutsOnlyTheContactTerms_TheOwnTermStays()
+    {
+        var control = await new World().GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess).Sut()
+            .ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.RightsFor(OwnMatter).Should().Be(ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.FullAccess),
+            "control: with no deny entry the linked FullAccess grant composes above the own term");
+
+        var world = new World().GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess);
+        world.DeniedForContact[LinkedContact] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.RightsFor(OwnMatter).Should().Be(MembershipRights,
+            "on a non-secure record the wall removes the contact-sourced contribution only; the user's own term stays");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+        set.LinkedContactOnlyRights.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DenyEntryNamingTheDerivedContact_OnANonSecureRecord_CutsTheLinkedTermToo()
+    {
+        var control = await new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate).Sut()
+            .ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: with no deny entry the linked grant opens it");
+
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        world.DeniedForContact[DerivedContact] = new HashSet<Guid> { LinkedMatter };
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.Contains(LinkedMatter).Should().BeFalse(
+            "a wall naming the derived contact removes every contact-sourced term on the record, the linked one included");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+        set.Contains(OwnMatter).Should().BeTrue("the own term elsewhere is untouched");
+    }
+
+    // ── Review round 1 (F3): the linked contact's own state, marker and the record's state, each with its control ────────────
+
+    [Theory]
+    [InlineData("inactive contact")]
+    [InlineData("removed marker")]
+    [InlineData("unreadable marker")]
+    [InlineData("inactive root")]
+    public async Task ALinkedTermVeto_AddsNothing_WhileTheSameWorldWithoutItOpensTheRecord(string veto)
+    {
+        var control = await new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate).Sut()
+            .ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: without the veto the linked grant opens it");
+
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        switch (veto)
+        {
+            case "inactive contact": world.Participations.ContactStates[LinkedContact] = ContactRecordState.Inactive; break;
+            case "removed marker": world.RemovedMarkers[LinkedContact] = RemovedMarkerRead.Removed; break;
+            case "unreadable marker": world.RemovedMarkers[LinkedContact] = RemovedMarkerRead.Unreadable; break;
+            default: world.Participations.Flags[LinkedMatter] = new RootRecordFlags(IsSecure: false, IsRestricted: false, IsInactive: true); break;
+        }
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.Contains(LinkedMatter).Should().BeFalse(veto);
+        set.LinkedContactRecordIds.Should().BeEmpty(veto);
+        set.Contains(OwnMatter).Should().BeTrue("the systemuser's own term does not depend on the linked contact");
+    }
+
+    [Fact]
+    public async Task ARecordFiledUnderASecureParent_TheLinkedContactsInheritedGrantOpensNothing_UnderAnOpenParentItDoes()
+    {
+        var secureMatter = Guid.Parse("a3154000-0000-4000-8000-0000000000c1");
+        var openMatter = Guid.Parse("a3154000-0000-4000-8000-0000000000c2");
+        var underSecure = Guid.Parse("a3154000-0000-4000-8000-0000000000d1");
+        var underOpen = Guid.Parse("a3154000-0000-4000-8000-0000000000d2");
+        var filings = Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.Standard()
+            .SecureRoot(Matter, secureMatter)
+            .Add(Matter, openMatter, ("sprk_issecure", false));
+        foreach (var (wa, parent) in new[] { (underSecure, secureMatter), (underOpen, openMatter) })
+        {
+            filings.Add("sprk_workassignment", wa, ("sprk_issecure", false),
+                ("sprk_regardingmatter", new Microsoft.Xrm.Sdk.EntityReference(Matter, parent)));
+        }
+
+        var world = new World()
+            .GrantLinkedWorkAssignment(underSecure, ExternalAccessLevel.Collaborate, direct: null)
+            .GrantLinkedWorkAssignment(underOpen, ExternalAccessLevel.Collaborate, direct: null);
+        world.Entities = Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.EntitiesOver(() => filings).Object;
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), "sprk_workassignment", CancellationToken.None);
+
+        set.Contains(underOpen).Should().BeTrue("control: under an open parent the organization-inherited grant counts");
+        set.Contains(underSecure).Should().BeFalse(
+            "filed under a secure matter the record is secure (the parent permissions control), so only a named direct grant counts");
+    }
+
+    // ── Review round 1 (F1): which rights only the linked contact gives ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheRightsOnlyTheLinkedContactGives_AreKnown_PerRecord()
+    {
+        var world = new World()
+            .GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate)
+            .GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess);
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        var principal = (await WorkforcePrincipalStrategy.ComposeAsync(world.Sut(), LinkedPrincipal(), TokenEmail, CancellationToken.None))
+            .Principal;
+
+        set.LinkedContactOnlyRights[LinkedMatter].Should().Be(ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate),
+            "the record is only in the linked term");
+        set.LinkedContactOnlyRights[OwnMatter].Should().Be(
+            ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.FullAccess) & ~MembershipRights,
+            "what the own term already gives is not the linked contact's alone");
+        principal.LinkedContactOnlyRights[(ExternalGrantRootType.Matter, LinkedMatter)].Should()
+            .Be(set.LinkedContactOnlyRights[LinkedMatter]);
+        principal.HoldsLinkedContactOnlyWriteRights.Should().BeTrue();
+
+        var unlinked = (await WorkforcePrincipalStrategy.ComposeAsync(world.Sut(), UnlinkedPrincipal(), TokenEmail, CancellationToken.None))
+            .Principal;
+        unlinked.LinkedContactOnlyRights.Should().BeEmpty("control: no link, nothing is the linked contact's");
+        unlinked.HoldsLinkedContactOnlyWriteRights.Should().BeFalse();
     }
 
     // ── (d) Secure: only the linked contact's NAMED DIRECT grant counts ──────────────────────────────────────────────────────
@@ -344,6 +517,117 @@ public class Issue3154_LinkedHomeContactUnionTests
             "only the field-secured binding (sprk_externalobjectid) links a contact; a key mirror or an email never does");
     }
 
+    [Fact]
+    public async Task TwoWorkforceHomeContactsOnTheLinkedPair_AreAmbiguous_AndAddNothing_WhileOneIsLinked()
+    {
+        var control = LinkedStore();
+        AddWorkforceHomeContact(control, LinkedContact, oid: HomeOid.ToString("D"));
+        (await Resolver(control).ResolveAsync(HomeUser(), CancellationToken.None)).Principal!.LinkedHomeContactId
+            .Should().Be(LinkedContact, "control: one WorkforceHome contact on the pair is linked");
+
+        var store = LinkedStore();
+        AddWorkforceHomeContact(store, LinkedContact, oid: HomeOid.ToString("D"));
+        AddWorkforceHomeContact(store, Guid.Parse("a3154000-0000-4000-8000-000000000004"), oid: HomeOid.ToString("D"));
+
+        var result = await Resolver(store).ResolveAsync(HomeUser(), CancellationToken.None);
+
+        result.Principal!.SystemUserId.Should().Be(SystemUser, "the systemuser still resolves");
+        result.Principal.LinkedHomeContactId.Should().BeNull("an ambiguous match links nobody (fail closed)");
+    }
+
+    [Fact]
+    public async Task ARemovedWorkforceHomeContact_DecidedDenyRemovedWithItsId_AddsNothing_WhileTheSameContactUnremovedIsLinked()
+    {
+        var control = LinkedStore();
+        AddWorkforceHomeContact(control, LinkedContact, oid: HomeOid.ToString("D"));
+        (await Resolver(control).ResolveAsync(HomeUser(), CancellationToken.None)).Principal!.LinkedHomeContactId
+            .Should().Be(LinkedContact, "control: the same contact, not removed, is linked");
+
+        var store = LinkedStore();
+        AddWorkforceHomeContact(store, LinkedContact, oid: HomeOid.ToString("D"));
+        store.Contacts[LinkedContact].RemovedOn = Now;
+        var decision = ContactBindingDecision.DecideHomeContact(
+            await store.FindHomeContactsAsync(HomeTenant, HomeOid, CancellationToken.None), HomeTenant, HomeOid);
+        decision.Should().NotBeNull("the premise: the one match is decided, and refused");
+        decision!.Action.Should().Be(BindingAction.Deny);
+        decision.DenyCode.Should().Be(ContactBindingDecision.DenyContactRemoved);
+
+        var result = await Resolver(store).ResolveAsync(HomeUser(), CancellationToken.None);
+
+        result.Principal!.SystemUserId.Should().Be(SystemUser);
+        result.Principal.LinkedHomeContactId.Should().BeNull("a refusal that names a contact still links nobody");
+    }
+
+    // ── review round 1 (F4): the assign-task gate decides a home-linked contact as the linked user, through the union ──────
+
+    [Fact]
+    public async Task AssignGate_AHomeLinkedContact_WhoseOwnGrantOpensTheRecord_IsEmailed_AsTheLinkedUsersPortalListsTheTask()
+    {
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        var data = new ExternalRootEventReadTests.FakeDataverse();
+        var task = data.Add("matters", LinkedMatter, "Assigned task");
+
+        var verdict = await AssignGate(world, data.NewService())
+            .DecideAsync(LinkedContact, new DecisionCoreRecord(Matter, LinkedMatter), Guid.Parse(task), null, CancellationToken.None);
+
+        verdict.Should().Be(AssignTaskRecipient.ForExternal(),
+            "the home sign-in resolves as the licensed user, whose rights include this contact's grant (#3154)");
+    }
+
+    [Fact]
+    public async Task AssignGate_AHomeLinkedContact_WithoutAGrantOnTheRecord_IsNotEmailed_MustNotFire()
+    {
+        var world = new World().GrantLinked(LinkedOrgOnlyMatter, ExternalAccessLevel.Collaborate);
+        var data = new ExternalRootEventReadTests.FakeDataverse();
+        var task = data.Add("matters", LinkedMatter, "Assigned task");
+
+        var verdict = await AssignGate(world, data.NewService())
+            .DecideAsync(LinkedContact, new DecisionCoreRecord(Matter, LinkedMatter), Guid.Parse(task), null, CancellationToken.None);
+
+        verdict.Should().Be(AssignTaskRecipient.Refused(AssignTaskRefusal.NoAccess),
+            "neither the user's own term nor either contact's grants open the record");
+    }
+
+    [Fact]
+    public async Task AssignGate_AHomeLinkedContact_WhoseGrantIsWalledOff_IsNotEmailed_MustNotFire()
+    {
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        world.DeniedForContact[LinkedContact] = new HashSet<Guid> { LinkedMatter };
+        var data = new ExternalRootEventReadTests.FakeDataverse();
+        var task = data.Add("matters", LinkedMatter, "Assigned task");
+
+        var verdict = await AssignGate(world, data.NewService())
+            .DecideAsync(LinkedContact, new DecisionCoreRecord(Matter, LinkedMatter), Guid.Parse(task), null, CancellationToken.None);
+
+        verdict.Should().Be(AssignTaskRecipient.Refused(AssignTaskRefusal.NoAccess), "a deny entry naming the contact cuts its grant");
+    }
+
+    /// <summary>The gate as DI builds it (the 9-argument constructor), over the world's REAL evaluator; the contact is the
+    /// linked WorkforceHome contact, whose home pair the enabled licensed user carries.</summary>
+    private static AssignTaskRecipientGate AssignGate(World world, ExternalDataService portalData)
+    {
+        var tenant = HomeTenant.ToString("D");
+        var row = new ContactBindingRow(LinkedContact, 0, HomeOid.ToString("D"), (int)IdentityPlaneMarker.WorkforceHome,
+            Email: TokenEmail, RawExternalTenantId: tenant);
+        var identities = new Mock<IContactIdentityStore>(MockBehavior.Strict);
+        identities.Setup(i => i.GetContactAsync(LinkedContact, It.IsAny<CancellationToken>())).ReturnsAsync(ContactLookup.Of(row));
+        identities.Setup(i => i.ReadHomeTenantAsync(LinkedContact, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HomeTenantLookup.FromStored(tenant));
+        identities.Setup(i => i.FindHomeLinkedSystemUsersAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HomeLinkLookup.Of(new HomeLinkRow(SystemUser, false, tenant, HomeOid.ToString("D"))));
+        identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ContactLookup.Of(row));
+
+        var userIdentity = new Mock<IIdentityNormalizationService>(MockBehavior.Strict);
+        userIdentity.Setup(i => i.ResolveAsync(SystemUser, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PersonIdentity(SystemUser, ContactId: DerivedContact));
+
+        return new AssignTaskRecipientGate(
+            identities.Object, new AssignedAccessTestDoubles.FakeAssignedAccessStore(),
+            new GrantPolicyTestDoubles.FlagStubParticipationService(RootRecordFlags.None), null!, null!, world.Sut(), portalData,
+            NullLogger<AssignTaskRecipientGate>.Instance, userIdentity.Object);
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static WorkforcePrincipal LinkedPrincipal() => WorkforcePrincipalResolution.ForSystemUser(
@@ -397,6 +681,12 @@ public class Issue3154_LinkedHomeContactUnionTests
         public HashSet<Guid> DeniedForSystemUser { get; } = new();
         public Guid[] ExternalUsers { get; set; } = Array.Empty<Guid>();
 
+        /// <summary>The live removed-marker read per contact (none removed by default).</summary>
+        public Dictionary<Guid, RemovedMarkerRead> RemovedMarkers { get; } = new();
+
+        /// <summary>The filing walk's Dataverse (no record filed under anything by default).</summary>
+        public IGenericEntityService? Entities { get; set; }
+
         /// <summary>A grant of the linked contact's own (direct level = <paramref name="level"/>).</summary>
         public World GrantLinked(Guid matter, ExternalAccessLevel level) => Grant(LinkedContact, matter, level, level);
 
@@ -406,11 +696,31 @@ public class Issue3154_LinkedHomeContactUnionTests
 
         public World GrantDerived(Guid matter) => Grant(DerivedContact, matter, ExternalAccessLevel.ViewOnly, ExternalAccessLevel.ViewOnly);
 
+        /// <summary>A linked-contact WORK-ASSIGNMENT grant (<paramref name="direct"/> null: organization-inherited only).</summary>
+        public World GrantLinkedWorkAssignment(Guid workAssignment, ExternalAccessLevel level, ExternalAccessLevel? direct)
+        {
+            Participations.WorkAssignmentGrants.TryAdd(LinkedContact, new List<ExternalRootGrant>());
+            Participations.WorkAssignmentGrants[LinkedContact].Add(
+                new ExternalRootGrant { RecordId = workAssignment, AccessLevel = level, DirectAccessLevel = direct });
+            return this;
+        }
+
         private World Grant(Guid contact, Guid matter, ExternalAccessLevel level, ExternalAccessLevel? direct)
         {
             Participations.MatterGrants.TryAdd(contact, new List<ExternalRootGrant>());
             Participations.MatterGrants[contact].Add(new ExternalRootGrant { RecordId = matter, AccessLevel = level, DirectAccessLevel = direct });
             return this;
+        }
+
+        private IContactIdentityStore Identities()
+        {
+            var store = new Mock<IContactIdentityStore>(MockBehavior.Strict);
+            store.Setup(s => s.GetSystemUserAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid id, CancellationToken _) =>
+                    new SystemUserLookup(LookupStatus.Read, new SystemUserIdentityRow(id, null, null, null, null, null)));
+            store.Setup(s => s.ReadRemovedMarkerAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid contact, CancellationToken _) => RemovedMarkers.GetValueOrDefault(contact, RemovedMarkerRead.NotRemoved));
+            return store.Object;
         }
 
         public AccessibleRecordSetService Sut(IImpersonatedRootSetSource? impersonated = null)
@@ -427,7 +737,7 @@ public class Issue3154_LinkedHomeContactUnionTests
 
             return new AccessibleRecordSetService(
                 membership.Object, Participations, new Mock<ISubjectStandingGrantReader>(MockBehavior.Strict).Object,
-                DenyReader(), UnlinkedIdentityStore(), InternalSystemUsers(ExternalUsers), NoFilingEntities(),
+                DenyReader(), Identities(), InternalSystemUsers(ExternalUsers), Entities ?? NoFilingEntities(),
                 NullLogger<AccessibleRecordSetService>.Instance,
                 impersonatedRootSets: impersonated,
                 externalAccessOptions: Microsoft.Extensions.Options.Options.Create(new ExternalAccessOptions
@@ -482,9 +792,13 @@ public class Issue3154_LinkedHomeContactUnionTests
         }
 
         public Dictionary<Guid, List<ExternalRootGrant>> MatterGrants { get; } = new();
+        public Dictionary<Guid, List<ExternalRootGrant>> WorkAssignmentGrants { get; } = new();
         public Dictionary<Guid, int> GrantReads { get; } = new();
         public HashSet<Guid> ThrowOnGrantsFor { get; } = new();
         public Dictionary<Guid, RootRecordFlags> Flags { get; } = new();
+
+        /// <summary>The live contact state per contact (Active by default).</summary>
+        public Dictionary<Guid, ContactRecordState> ContactStates { get; } = new();
 
         public override Task<ExternalGrantSet> GetGrantSetAsync(Guid contactId, CancellationToken ct = default)
         {
@@ -498,7 +812,9 @@ public class Issue3154_LinkedHomeContactUnionTests
             {
                 Projects = Array.Empty<ExternalParticipation>(),
                 MatterGrants = MatterGrants.TryGetValue(contactId, out var grants) ? grants : new List<ExternalRootGrant>(),
-                WorkAssignmentGrants = Array.Empty<ExternalRootGrant>(),
+                WorkAssignmentGrants = WorkAssignmentGrants.TryGetValue(contactId, out var waGrants)
+                    ? waGrants
+                    : new List<ExternalRootGrant>(),
             });
         }
 
@@ -508,7 +824,7 @@ public class Issue3154_LinkedHomeContactUnionTests
                 id => id, id => Flags.TryGetValue(id, out var f) ? f : RootRecordFlags.None));
 
         internal override Task<ContactRecordState> QueryContactStateAsync(Guid contactId, CancellationToken ct)
-            => Task.FromResult(ContactRecordState.Active);
+            => Task.FromResult(ContactStates.GetValueOrDefault(contactId, ContactRecordState.Active));
 
         internal override Task<ActiveOrgMemberships> ReadOrganizationMembershipsAsync(Guid contactId, CancellationToken ct = default)
             => Task.FromResult(ActiveOrgMemberships.None);
