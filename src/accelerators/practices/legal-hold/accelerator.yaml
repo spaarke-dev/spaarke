@@ -13,8 +13,5 @@ skills:
       - core/shared-references/guardrails.md
       - core/shared-references/spaarke-review-method.md
       - core/schemas/edit-plan.schema.json
-      - {
-          from: 'practices/legal-hold/positions/Spaarke Legal Hold Notice – Employee Custodians v1.0.md',
-          as: legal-hold-playbook.md,
-        }
+      - { from: "practices/legal-hold/positions/Spaarke Legal Hold Notice – Employee Custodians v1.0.md", as: legal-hold-playbook.md }
       - generated/topics.json
