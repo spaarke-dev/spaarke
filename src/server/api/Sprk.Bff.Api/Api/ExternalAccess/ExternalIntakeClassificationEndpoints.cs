@@ -17,9 +17,13 @@
 //   4. The Front Door door: off is 409 EXT_INTAKE_DOOR_OFF.
 // Submit only: 5. the selection (400 EXT_INTAKE_SUBJECTS_INVALID: 0 or more than IntakePipeline:MaxSubjectsPerRun ids, a repeated id,
 //   an assertion naming an unticked document or a second one for a document, a reason whose stored length, IntakeRunState.StoredReasonLength, is over FrontDoorIntake.MaxAssertionReasonLength, 150).
-// Then, both: the document gate, IntakeRunStore.IsRequesterContentAsync, on the document (classify) or on EVERY ticked id (submit) —
+// Then, both: the document gates, on the document (classify) or on EVERY ticked id (submit). First IntakeRunStore.IsRequesterContentAsync —
 // an active document filed on THIS request whose creator column, by the upload writer's own creator rule, names THIS caller. Anything
 // else (another requester's file, a run output, an inactive file, a file of another request, an unknown id) is the same uniform 404.
+// Then the download route's single-document check (ExternalProjectDataEndpoints.IsDocumentReadableUnderAsync: the secure-root rule, the
+// document narrowing, invoice hiding): a file the caller could not download is the same uniform 404, and a check that could not be
+// decided is 503 EXT_INTAKE_DATAVERSE_UNAVAILABLE. Submit applies it to the requester's other uploads that the run lists as content too
+// (FrontDoorIntake.SubmitAsync, mayUseListed): those are left out when refused, and an undecided one makes no run.
 // Task 021 review: the classify answer says whether the request type's harness can review the file (IntakeSubjectClassifier
 // .IsReviewableAsync, the harness's own file rule: NDA = .docx only), and submit refuses a ticked file it cannot review (400
 // EXT_INTAKE_SUBJECTS_INVALID), so one such file never holds the whole run.
@@ -148,6 +152,24 @@ public static class ExternalIntakeClassificationEndpoints
                 return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
             }
 
+            // Then the download route's single-document check, so a file the caller could not download is not classified either.
+            var (readable, faulted) = await MayUseDocumentAsync(id, documentId, principal!, dataService, hideInvoices, logger, ct).ConfigureAwait(false);
+            if (faulted)
+            {
+                logger.LogWarning("[EXT-INTAKE] Classify of document {DocumentId} on request {RequestId}: the document check could not be decided",
+                    documentId, id);
+                return Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                    "The request could not be checked right now. Try again shortly.", ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+            }
+
+            if (!readable)
+            {
+                logger.LogWarning(
+                    "[EXT-INTAKE] Classify refused for contact {ContactId}: document {DocumentId} is not readable to them on request {RequestId}",
+                    principal!.ContactId, documentId, id);
+                return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+            }
+
             request = await store.ReadRequestAsync(id, ct).ConfigureAwait(false);
             if (request is not null && request.CurrentRunId is null)
             {
@@ -256,6 +278,23 @@ public static class ExternalIntakeClassificationEndpoints
                         principal!.ContactId, documentId, id);
                     return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
                 }
+
+                // Then the download route's single-document check on the same id: a ticked file the caller could not download is refused.
+                var (readable, faulted) = await MayUseDocumentAsync(id, documentId, principal!, dataService, hideInvoices, logger, ct).ConfigureAwait(false);
+                if (faulted)
+                {
+                    logger.LogWarning("[EXT-INTAKE] Submit on request {RequestId}: the document check of {DocumentId} could not be decided", id, documentId);
+                    return Problem(StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                        "The request could not be checked right now. Try again shortly.", ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+                }
+
+                if (!readable)
+                {
+                    logger.LogWarning(
+                        "[EXT-INTAKE] Submit refused for contact {ContactId}: document {DocumentId} is not readable to them on request {RequestId}",
+                        principal!.ContactId, documentId, id);
+                    return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                }
             }
 
             var requestType = IntakeSubjectClassifier.RequestTypeToken((await store.ReadRequestAsync(id, ct).ConfigureAwait(false))?.RequestType);
@@ -281,10 +320,18 @@ public static class ExternalIntakeClassificationEndpoints
                 "The request could not be checked right now. Try again shortly.", ExternalIntakeEndpoints.ErrorDataverseUnavailable);
         }
 
-        // 7. The run.
+        // 7. The run. The requester's other uploads it lists as content go through the same single-document check (true: list it, false:
+        // leave it out, null: not decided, so no run is made).
         var result = await frontDoor.SubmitAsync(
             id, principal!, subjects, assertions.Select(a => new FrontDoorSubjectAssertion(a.DocumentId, a.Reason)).ToList(),
-            httpContext.TraceIdentifier, ct).ConfigureAwait(false);
+            httpContext.TraceIdentifier,
+            async (listedId, token) =>
+            {
+                var (listedReadable, listedFaulted) = await MayUseDocumentAsync(
+                    id, listedId, principal!, dataService, hideInvoices, logger, token).ConfigureAwait(false);
+                return listedFaulted ? (bool?)null : listedReadable;
+            },
+            ct).ConfigureAwait(false);
         logger.LogInformation("[EXT-INTAKE] Submit of request {RequestId}: {Outcome}, run {RunId}", id, result.Outcome, result.RunId);
         return result.Outcome switch
         {
@@ -360,6 +407,27 @@ public static class ExternalIntakeClassificationEndpoints
         }
 
         return (principal, options, null);
+    }
+
+    /// <summary>
+    /// The download route's single-document check (<see cref="ExternalProjectDataEndpoints.IsDocumentReadableUnderAsync"/>, called, not
+    /// copied) for <paramref name="documentId"/> under the service request: the secure-root rule, the document narrowing and invoice hiding.
+    /// <c>Faulted</c> is a decision that could not be made (never a refusal); <c>Readable</c> is only ever true when it is not faulted.
+    /// </summary>
+    private static async Task<(bool Readable, bool Faulted)> MayUseDocumentAsync(
+        Guid requestId,
+        Guid documentId,
+        CallerPrincipal caller,
+        ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var document = await dataService.GetDocumentParentAndNameAsync(
+            ExternalDataService.DocumentParentKind.ServiceRequest, documentId, ct).ConfigureAwait(false);
+        var (readable, invoiceFaulted) = await ExternalProjectDataEndpoints.IsDocumentReadableUnderAsync(
+            document, documentId, requestId, caller, dataService, ct, hideInvoices, logger).ConfigureAwait(false);
+        return (readable && !invoiceFaulted, invoiceFaulted);
     }
 
     /// <summary>The selection rule that refuses the submit body (design §8), or null when it is valid. A rule name, never a value.</summary>

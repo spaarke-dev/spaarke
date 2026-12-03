@@ -88,8 +88,10 @@ public class FrontDoorIntake
 
     /// <summary>
     /// Starts (or, for the same subject set, confirms) the request's Front Door run with <paramref name="subjectIds"/> as its subjects.
-    /// The caller has already checked the selection and that every id is <paramref name="caller"/>'s own active upload to the request.
-    /// Never throws: every fault, the caller's cancellation included, is an outcome.
+    /// The caller has already checked the selection and that every id is <paramref name="caller"/>'s own active upload to the request,
+    /// readable to them. <paramref name="mayUseListed"/> asks the same of each of the requester's other uploads the run would list as
+    /// content: true lists it, false leaves it out, null (not decidable) ends the submit as <see cref="FrontDoorSubmitOutcome.Unavailable"/>
+    /// before any run is created. Never throws: every fault, the caller's cancellation included, is an outcome.
     /// </summary>
     public virtual async Task<FrontDoorSubmitResult> SubmitAsync(
         Guid requestId,
@@ -97,11 +99,13 @@ public class FrontDoorIntake
         IReadOnlyList<Guid> subjectIds,
         IReadOnlyList<FrontDoorSubjectAssertion> assertions,
         string? correlationId,
+        Func<Guid, CancellationToken, Task<bool?>> mayUseListed,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(subjectIds);
         ArgumentNullException.ThrowIfNull(assertions);
+        ArgumentNullException.ThrowIfNull(mayUseListed);
 
         var runId = IntakeRunStore.RunIdFor(requestId, PassKey);
         var correlation = string.IsNullOrWhiteSpace(correlationId) ? runId.ToString("D") : correlationId;
@@ -152,10 +156,31 @@ public class FrontDoorIntake
                 }
             }
 
-            var listed = (await _store.ListRequesterContentAsync(requestId, caller, MaxListedDocuments + subjectIds.Count, ct).ConfigureAwait(false))
+            var candidates = (await _store.ListRequesterContentAsync(requestId, caller, MaxListedDocuments + subjectIds.Count, ct).ConfigureAwait(false))
                 .Where(id => !subjectIds.Contains(id))
-                .Take(MaxListedDocuments)
                 .ToList();
+            var usable = new List<Guid>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                switch (await mayUseListed(candidate, ct).ConfigureAwait(false))
+                {
+                    case true:
+                        usable.Add(candidate);
+                        break;
+                    case null:
+                        // Not decidable: no run is made (createAttempted is still false); the same submit can be retried.
+                        _logger.LogWarning("Front Door submit: request {RequestId}: a listed document could not be checked; no run created", requestId);
+                        return FrontDoorSubmitResult.Unavailable(runId);
+                }
+            }
+
+            if (usable.Count != candidates.Count)
+            {
+                _logger.LogInformation("Front Door submit: request {RequestId}: {DroppedCount} listed documents left out as not readable to the requester",
+                    requestId, candidates.Count - usable.Count);
+            }
+
+            var listed = usable.Take(MaxListedDocuments).ToList();
             var reasons = new Dictionary<Guid, string>();
             foreach (var assertion in assertions)
             {

@@ -504,6 +504,7 @@ public sealed class IntakeRunState
     {
         // The state is stored in a Dataverse column and never embedded in HTML, so it is written without the HTML-safe escaping that
         // would turn an apostrophe or an ampersand into a six-character escape. Reading an older row that has those escapes is unchanged.
+        // If the raw column is ever returned to a browser, re-encode it there with the default (HTML-safe) encoder; never serve it as is.
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { OmitEmptyCollections } },

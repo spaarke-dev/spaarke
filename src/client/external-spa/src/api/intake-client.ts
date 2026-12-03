@@ -197,7 +197,8 @@ export const MAX_ASSERTION_REASON_LENGTH = 150;
  */
 export function storedReasonLength(text: string): number {
   const trimmed = text.trim();
-  const astral = trimmed.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0;
+  // A character outside the BMP is two UTF-16 units but one code point, so the difference counts those characters.
+  const astral = trimmed.length - Array.from(trimmed).length;
   return JSON.stringify(trimmed).length - 2 + 10 * astral;
 }
 

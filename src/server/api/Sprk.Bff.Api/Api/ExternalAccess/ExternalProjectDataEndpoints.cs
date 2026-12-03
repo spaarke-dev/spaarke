@@ -1791,7 +1791,7 @@ public static class ExternalProjectDataEndpoints
     /// failed) is not refused: <c>InvoiceFaulted</c> is set and the route answers the invoice-unreadable 503. A linked invoice that is
     /// decided not visible keeps the refusal.</para>
     /// </summary>
-    private static async Task<(bool Readable, bool InvoiceFaulted)> IsDocumentReadableUnderAsync(
+    internal static async Task<(bool Readable, bool InvoiceFaulted)> IsDocumentReadableUnderAsync(
         ExternalDataService.DocumentScopeRead document, Guid documentId, Guid routeParentId, CallerPrincipal caller,
         ExternalDataService dataService, CancellationToken ct, ExternalInvoiceHiding? hideInvoices, ILogger logger)
     {

@@ -60,9 +60,12 @@ public sealed class FrontDoorIntakeTests
         return bed;
     }
 
+    private static Task<bool?> AllListedMayBeUsed(Guid _, CancellationToken __) => Task.FromResult<bool?>(true);
+
     private static Task<FrontDoorSubmitResult> Submit(
-        IntakeRunTestBed bed, Guid[] subjects, FrontDoorSubjectAssertion[]? assertions = null, CancellationToken ct = default) =>
-        Door(bed).SubmitAsync(IntakeRunTestBed.RequestId, Caller, subjects, assertions ?? [], "trace-1", ct);
+        IntakeRunTestBed bed, Guid[] subjects, FrontDoorSubjectAssertion[]? assertions = null, CancellationToken ct = default,
+        Func<Guid, CancellationToken, Task<bool?>>? mayUseListed = null) =>
+        Door(bed).SubmitAsync(IntakeRunTestBed.RequestId, Caller, subjects, assertions ?? [], "trace-1", mayUseListed ?? AllListedMayBeUsed, ct);
 
     private static void SendFails(IntakeRunTestBed bed, Action? before = null) =>
         bed.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
@@ -438,6 +441,52 @@ public sealed class FrontDoorIntakeTests
         await Submit(bed, [Second]);
 
         bed.Run(RunId).State.ContentDocumentIds.Should().Equal([Second, First, Other], "the ticked document, then the requester's own uploads only");
+    }
+
+    [Fact]
+    public async Task Submit_AListedDocumentTheRequesterMayNotUse_IsNeverContentOrSubject_AndTheOthersStillAre()
+    {
+        // The requester's third upload (Other) was later restricted: the readable check refuses it, so it is left out of the run; the other
+        // listed upload (First) is still listed.
+        var bed = Bed();
+        var asked = new List<Guid>();
+
+        var result = await Submit(bed, [Second], mayUseListed: (id, _) =>
+        {
+            asked.Add(id);
+            return Task.FromResult<bool?>(id != Other);
+        });
+
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        var state = bed.Run(RunId).State;
+        state.ContentDocumentIds.Should().Equal([Second, First]);
+        state.ContentDocumentIds.Should().NotContain(Other);
+        state.SubjectDocumentIds.Should().Equal(Second).And.NotContain(Other);
+        asked.Should().BeEquivalentTo([First, Other], "only the requester's other uploads are asked about, never the ticked one");
+        bed.Logs.AllText().Should().Contain("1 listed documents left out");
+    }
+
+    [Fact]
+    public async Task Submit_AListedDocumentThatCannotBeChecked_IsUnavailable_AndCreatesNoRun()
+    {
+        var bed = Bed();
+        var attempts = 0;
+
+        var result = await Submit(bed, [Second], mayUseListed: (id, _) =>
+        {
+            attempts++;
+            return Task.FromResult<bool?>(id == Other ? null : true);
+        });
+
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
+        attempts.Should().BeGreaterThan(0);
+        (await bed.Store.ReadRunAsync(RunId, CancellationToken.None)).Should().BeNull("no run is created for an undecided listing");
+        bed.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.RunEntity);
+        bed.Enqueued.Should().BeEmpty();
+        (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!.CurrentRunId.Should().BeNull();
+
+        // The same submit retried once the check can be decided makes the run.
+        (await Submit(bed, [Second])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
     }
 
     [Fact]

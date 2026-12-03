@@ -5,7 +5,6 @@
  * ProblemDetails parsing). Substituted: the network seam (`bffApiCall`), answering the create, upload, classify and submit routes
  * of notes/021c-design.md section 8, and the record opener.
  */
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

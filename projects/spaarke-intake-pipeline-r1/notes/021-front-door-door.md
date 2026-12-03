@@ -724,3 +724,19 @@ Not done: F1 (above). No publish-size measurement (no package or new file in the
 **ADR check** (merge base → `cb914754f8`, 47 source files): no violations. ADR-008 (both new routes in the authorized external group with its filter, each rate-limited), ADR-010 (no new interfaces), ADR-013 (AI only through `IAgreementAi`), ADR-015 (logs carry ids, codes, counts, exception type only), ADR-032 (door off unless enabled), ADR-049 I-5/I-7 Path C confirmed (no fuzzy or closest-match placement; outputs not authored through Compose), ADR-002/007/009/052 (no plugins, no Graph outside infrastructure, no `IMemoryCache`, no new hosted work).
 
 **Publish size** (fresh master `93d1ebec1d` vs branch after master merge `433e9caa3a`; `C:\wt021m` / `C:\wt021b`, `dotnet publish -c Release`, `Compress-Archive`): 43 879 700 → 43 937 291 bytes, +57 591 (+0.05 MB); 186 files each. **CVE:** no vulnerable packages.
+
+## PR #3610 review round (2026-12-03)
+
+**CI (head `aaea1bbc80`):** two faults, both fixed.
+- The external-SPA grid guard (`ExternalSpaGridViewSelectorGuardTests`) refuses any `\u` escape in `src/client/external-spa`. The note counter's surrogate-pair regex used one. Both copies (`intake-client.ts`, `DocumentSubjectPicker.tsx`) now count characters outside the BMP as `trimmed.length - Array.from(trimmed).length`: the same count, no escape.
+- `NdaReviewPath.test.tsx` imported React without using it (TS6133 in the client typecheck). The import is removed.
+
+**Automated review, P1 (accepted as F-class; uac-r2 ruling 2026-12-03):** the classify and submit routes used only the requester-content gate, so they did not apply the download route's single-document check. The fix, reused rather than copied:
+- `ExternalProjectDataEndpoints.IsDocumentReadableUnderAsync` is now internal and runs after `IsRequesterContentAsync`, with the route parent = the request.
+- Classify, and every ticked submit id: not readable → the same uniform 404; an undecided invoice decision → the retryable 503.
+- Listed content: a document that fails the check is dropped silently (as the SPA list omits it); undecided → 503 with no run.
+- Rulings: (a) the full check, one rule for "may this requester's content be used"; (b) drop listed documents silently, never ticked ones; (c) no re-check at Return time.
+
+**Known limit (K), filed per uac-r2:** a document Restricted between submit and the harness's content read is still read for that run. Suggested follow-up: re-check readability at the content-read step.
+
+**Also:** a comment by the state serializer's relaxed encoder: re-encode with the HTML-safe encoder if the raw column is ever returned to a browser (uac-r2 suggestion).

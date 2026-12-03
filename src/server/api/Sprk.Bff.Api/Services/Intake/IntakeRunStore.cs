@@ -484,7 +484,8 @@ public class IntakeRunStore
     /// either column. A run's outputs are filed on the request too but are created app-only with no creator stamp, so they are refused.
     /// A requester the rule names no column for (neither kind, an empty id) is always refused.
     /// </summary>
-    /// <remarks>This gate only narrows: the record gate (Create on the request) runs first and is the grant.</remarks>
+    /// <remarks>This gate only narrows: the record gate (Create on the request) runs first and is the grant. The classify and submit routes
+    /// follow it with the download route's single-document readable check (secure-root rule, document narrowing, invoice hiding).</remarks>
     public virtual async Task<bool> IsRequesterContentAsync(Guid requestId, Guid documentId, CallerPrincipal requester, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(requester);

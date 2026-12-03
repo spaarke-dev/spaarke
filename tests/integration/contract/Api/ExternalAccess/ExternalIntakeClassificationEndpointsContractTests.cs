@@ -910,6 +910,134 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         requirements.Should().NotBeEquivalentTo(WorkforceRoleCeilingGate.UploadServiceRequestDocument);
     }
 
+    // =====================================================================
+    // The download route's single-document check (secure-root rule, document narrowing, invoice hiding) follows the requester-content
+    // gate on both routes, and on the requester's other uploads the run lists as content.
+    // =====================================================================
+
+    private static readonly Guid Invoice = Guid.Parse("021c5000-0000-4000-8000-0000000000f1");
+
+    [Fact]
+    public async Task Classify_AnOwnActiveUploadTheReadableCheckRefuses_Is404_LikeAnUnknownRequest_AndIsNeverClassified()
+    {
+        _data.RestrictedDocuments.Add(Upload);
+
+        var refused = await ClassifyAsync(WorkforceContact(Requester));
+        var unknownRequest = await ClassifyAsync(WorkforceContact(OtherContact));
+
+        refused.Status.Should().Be(HttpStatusCode.NotFound);
+        WithoutCorrelation(refused.Body!).Should().Be(WithoutCorrelation(unknownRequest.Body!), "nothing tells the document exists");
+        refused.Text.Should().NotContain(Upload.ToString());
+        _data.DocumentScopeReads.Should().Contain(Upload, "the refusal came from the single-document check");
+        _bed.ClassifyCalls.Should().Be(0);
+        _bed.TextReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Classify_AnOwnUploadWhoseInvoiceDecisionCannotBeMade_Is503_DataverseUnavailable_AndIsNeverClassified()
+    {
+        _data.InvoiceLinkedDocuments[Upload] = Invoice;
+
+        var (status, body, _) = await ClassifyAsync(WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+        _bed.ClassifyCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Classify_ADocumentTheRequesterGateRefuses_NeverReachesTheReadableCheck()
+    {
+        // Order: the requester-content gate first, so an unknown id and a denied id are the same 404 and the check reads nothing for them.
+        var (status, _, _) = await ClassifyAsync(WorkforceContact(Requester), Guid.Parse("021c4000-0000-4000-8000-0000000000d9"));
+
+        status.Should().Be(HttpStatusCode.NotFound);
+        _data.DocumentScopeReads.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_ATickedOwnUploadTheReadableCheckRefuses_Is404_LikeAnUnknownRequest_AndWritesNothing()
+    {
+        SeedUpload(SecondUpload, Requester);
+        _data.RestrictedDocuments.Add(SecondUpload);
+        RequestAsCreated();
+
+        var refused = await SubmitAsync(WorkforceContact(Requester), Selection(Upload, SecondUpload));
+        var unknownRequest = await SubmitAsync(WorkforceContact(OtherContact), Selection(Upload));
+
+        refused.Status.Should().Be(HttpStatusCode.NotFound, "never a silent drop of the ticked file");
+        WithoutCorrelation(refused.Body!).Should().Be(WithoutCorrelation(unknownRequest.Body!), "nothing tells the document exists");
+        refused.Text.Should().NotContain(SecondUpload.ToString());
+        _data.DocumentScopeReads.Should().Contain(SecondUpload);
+        _bed.Dataverse.Writes.Should().BeEmpty("nothing is written when any ticked document is refused");
+        _bed.Enqueued.Should().BeEmpty();
+        _bed.ClassifyCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Submit_ATickedOwnUploadWhoseInvoiceDecisionCannotBeMade_Is503_DataverseUnavailable_AndWritesNothing()
+    {
+        SeedUpload(SecondUpload, Requester);
+        _data.InvoiceLinkedDocuments[SecondUpload] = Invoice;
+        RequestAsCreated();
+
+        var (status, body, _) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload, SecondUpload));
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+        _bed.Dataverse.Writes.Should().BeEmpty();
+        _bed.Enqueued.Should().BeEmpty();
+        (await _bed.Store.ReadRunAsync(RunId, CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Submit_ADocumentTheRequesterGateRefuses_NeverReachesTheReadableCheck()
+    {
+        var other = Guid.Parse("021c4000-0000-4000-8000-0000000000d9");
+        SeedUpload(other, OtherContact);
+        RequestAsCreated();
+
+        var (status, _, _) = await SubmitAsync(WorkforceContact(Requester), Selection(other));
+
+        status.Should().Be(HttpStatusCode.NotFound);
+        _data.DocumentScopeReads.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Submit_AnOtherUploadOfTheRequesterTheReadableCheckRefuses_IsLeftOutOfTheRunsContent_AndTheRunIsStillMade()
+    {
+        // SecondUpload is the requester's own upload that is not ticked: the run would list it as content. It was restricted since.
+        SeedUpload(SecondUpload, Requester);
+        var thirdUpload = Guid.Parse("021c4000-0000-4000-8000-0000000000d3");
+        SeedUpload(thirdUpload, Requester);
+        _data.RestrictedDocuments.Add(SecondUpload);
+        RequestAsCreated();
+
+        var (status, _, _) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload));
+
+        status.Should().Be(HttpStatusCode.Accepted);
+        var run = _bed.Run(RunId).State;
+        run.SubjectDocumentIds.Should().Equal(Upload);
+        run.ContentDocumentIds.Should().NotContain(SecondUpload);
+        run.ContentDocumentIds.Should().Contain([Upload, thirdUpload]);
+    }
+
+    [Fact]
+    public async Task Submit_AnOtherUploadOfTheRequesterThatCannotBeChecked_Is503_DataverseUnavailable_AndMakesNoRun()
+    {
+        SeedUpload(SecondUpload, Requester);
+        _data.InvoiceLinkedDocuments[SecondUpload] = Invoice;
+        RequestAsCreated();
+
+        var (status, body, _) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload));
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorDataverseUnavailable);
+        (await _bed.Store.ReadRunAsync(RunId, CancellationToken.None)).Should().BeNull();
+        _bed.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.RunEntity);
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
     /// <summary>The Workforce role as the owner grants it, less Create on the service request (document Create and request AppendTo kept).</summary>
     private void RoleWithoutRequestCreate()
     {
