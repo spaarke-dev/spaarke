@@ -218,13 +218,16 @@ export interface CommandBarProps {
 
 const useStyles = makeStyles({
   // The toolbar plus, when a command fails, its error banner underneath. With no error it holds only the toolbar.
+  // It must not shrink in a narrow header (in the header flex band only the view name gives way, with an ellipsis, so
+  // the toolbar is never drawn over it), and `flex-end` keeps the toolbar at its own width when the error bar is wider.
   wrapper: {
     display: 'flex',
     flexDirection: 'column',
-    alignItems: 'stretch',
+    alignItems: 'flex-end',
     rowGap: tokens.spacingVerticalXS,
-    minWidth: 0,
+    flexShrink: 0,
   },
+  // The error bar is capped; a longer message wraps inside it rather than widening the wrapper (and so the header).
   errorBar: {
     maxWidth: '28rem',
   },
@@ -675,7 +678,7 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
 
       {/* ── Command failure banner (D-16, #2823): under the toolbar, dismissible ─────────────── */}
       {commandError && (
-        <MessageBar intent="error" className={styles.errorBar} data-testid="commandbar-error">
+        <MessageBar intent="error" role="alert" className={styles.errorBar} data-testid="commandbar-error">
           <MessageBarBody>{commandError}</MessageBarBody>
           <MessageBarActions
             containerAction={

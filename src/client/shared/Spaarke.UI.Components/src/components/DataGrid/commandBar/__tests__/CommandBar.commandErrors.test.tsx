@@ -101,6 +101,36 @@ describe('CommandBar — command failures are shown to the user', () => {
     });
   });
 
+  // jsdom has no layout, so these assert the style properties and the role, not how the header actually lays out.
+  describe('layout and announcement (#2823 review)', () => {
+    it("the error is announced as an alert, like the grid's other banners", async () => {
+      registerCommandHandler('run-report', async () => {
+        throw new Error('nope');
+      });
+      renderBar();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(); // control: nothing before a failure
+
+      fireEvent.click(screen.getByRole('button', { name: 'Run report' }));
+
+      expect(await screen.findByRole('alert')).toBe(await screen.findByTestId('commandbar-error'));
+    });
+
+    it('the wrapper does not shrink with the header and keeps the toolbar at its own width', async () => {
+      registerCommandHandler('run-report', async () => {
+        throw new Error('nope');
+      });
+      renderBar();
+      fireEvent.click(screen.getByRole('button', { name: 'Run report' }));
+      await screen.findByTestId('commandbar-error');
+
+      const wrapper = screen.getByRole('toolbar').parentElement as HTMLElement;
+      const style = window.getComputedStyle(wrapper);
+      expect(style.flexShrink).toBe('0');
+      expect(style.alignItems).toBe('flex-end'); // not 'stretch': an error bar wider than the toolbar must not stretch it
+      expect(style.minWidth).not.toBe('0px'); // the old rule that let the wrapper shrink below its content
+    });
+  });
+
   describe('success (control)', () => {
     it('a handler that succeeds shows no message', async () => {
       const handler = jest.fn(async () => undefined);
