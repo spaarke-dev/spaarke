@@ -444,6 +444,30 @@ public class IntakeRunStore
     }
 
     /// <summary>
+    /// Task 021c-4 (design §1, document gate): true only when the document exists, is active, is filed on the request
+    /// (<c>sprk_relatedservicerequest</c>) AND was created by <paramref name="requesterContactId"/> (<c>sprk_createdbycontact</c>). A run's
+    /// outputs are filed on the request too but are created app-only, so they carry no creator contact and are refused. An empty
+    /// requester is always refused.
+    /// </summary>
+    public virtual async Task<bool> IsRequesterContentAsync(Guid requestId, Guid documentId, Guid requesterContactId, CancellationToken ct)
+    {
+        if (requesterContactId == Guid.Empty)
+        {
+            return false;
+        }
+
+        // Fail closed: a row whose state was not returned is not taken as active (an authorization gate, unlike the run's own check).
+        var row = await RetrieveOrNullAsync(DocumentEntity, documentId, ["statecode", DocumentRequest, DocumentCreatedByContact], ct).ConfigureAwait(false);
+        return row is not null
+            && row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0
+            && row.GetAttributeValue<EntityReference>(DocumentRequest)?.Id == requestId
+            && row.GetAttributeValue<EntityReference>(DocumentCreatedByContact)?.Id == requesterContactId;
+    }
+
+    /// <summary>The document's creator contact (<c>sprk_createdbycontact</c>), stamped by the external upload (task 030).</summary>
+    internal const string DocumentCreatedByContact = "sprk_createdbycontact";
+
+    /// <summary>
     /// Takes the run's claim for <paramref name="owner"/> (step 0). Returns the stored state with the claim, or null when
     /// another live delivery holds it or wrote the row since <paramref name="run"/> was read (nothing written).
     /// </summary>

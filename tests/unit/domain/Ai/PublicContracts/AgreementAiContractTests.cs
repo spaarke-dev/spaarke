@@ -19,6 +19,7 @@ public sealed class AgreementAiContractTests
         { "ClassifyAsync", ai => ai.ClassifyAsync(new AgreementClassifyRequest { DocumentText = "x" }) },
         { "BuildEditPlanAsync", ai => ai.BuildEditPlanAsync(new AgreementEditPlanRequest { SegmentationJson = "{}" }) },
         { "ReplanRefusedEditsAsync", ai => ai.ReplanRefusedEditsAsync(new AgreementReplanRequest { SegmentationJson = "{}", KeptPlanJson = "{}", RefusedEdits = [] }) },
+        { "GetAgreementTypesAsync", ai => ai.GetAgreementTypesAsync() }, // task 021c-4
     };
 
     // ADR-032 P3: with the compound AI gate off, every method fails fast with the facade's own error code, so the intake

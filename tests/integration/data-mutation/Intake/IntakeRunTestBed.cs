@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.ServiceModel;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -150,6 +151,18 @@ internal sealed class IntakeRunTestBed
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
         Store.CreateRunAsync(RequestId, passKey, content.Length == 0 ? [DocumentId] : content, CorrelationId, initiatedBy: null, CancellationToken.None);
 
+    /// <summary>Task 021c-4: the classification cache (Redis in production; process-local here).</summary>
+    public Sprk.Bff.Api.Infrastructure.Cache.ITenantCache Cache { get; set; } = new Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache();
+
+    /// <summary>Task 021c-4: the stamp tenant the classification cache is keyed by (a synthetic value).</summary>
+    public Microsoft.Extensions.Configuration.IConfiguration Configuration { get; } = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["TENANT_ID"] = "00000000-0000-4000-8000-00000000c4c4" })
+        .Build();
+
+    /// <summary>Task 021c-4: the real classifier the run's Classify stage and the classify route share, over this bed's doubles.</summary>
+    public IntakeSubjectClassifier CreateClassifier() =>
+        new(AgreementAi.Object, TextReader.Object, Cache, Options, Configuration, Logs.CreateLogger<IntakeSubjectClassifier>());
+
     /// <summary>The handler over this bed; <paramref name="door"/> replaces <see cref="Door"/> (task 021b: a door that writes markers).</summary>
     public IntakeRunJobHandler CreateHandler(IIntakeDoorReturn? door = null)
     {
@@ -163,8 +176,7 @@ internal sealed class IntakeRunTestBed
         return new IntakeRunJobHandler(
             Store,
             registry,
-            AgreementAi.Object,
-            TextReader.Object,
+            CreateClassifier(),
             [door ?? Door],
             Options,
             Signals.Object,

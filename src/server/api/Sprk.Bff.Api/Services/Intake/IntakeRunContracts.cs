@@ -256,7 +256,7 @@ public sealed class IntakeRunState
     public List<Guid>? SubjectDocumentIds { get; set; }
 
     /// <summary>
-    /// Task 021c-1: the classification of each document Classify read, by document id (null value: no readable text). One write per
+    /// Task 021c-1: the classification of each document Classify read, by document id (null value: no readable text, or, task 021c-4, a request type with no classifier). One write per
     /// document; a document with an entry is never classified again. Ids, tokens and numbers only (ADR-015).
     /// </summary>
     public Dictionary<Guid, IntakeClassification?>? Classifications { get; set; }

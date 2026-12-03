@@ -70,6 +70,9 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeStatusNotifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStore>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeContentTextReader>();
+        // Task 021c-4: the one intake document classifier (the run's Classify stage and the external classify route), with its Redis
+        // cache through ITenantCache. Unconditional like its callers: IAgreementAi resolves to its Null peer when the AI gate is off.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeSubjectClassifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();
         // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
         // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.

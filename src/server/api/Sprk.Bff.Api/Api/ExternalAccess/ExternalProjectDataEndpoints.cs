@@ -1513,7 +1513,9 @@ public static class ExternalProjectDataEndpoints
     /// <returns>The rights; a fault to answer instead (a 503); and, with <paramref name="confirmWrites"/>, the rights
     /// Dataverse gave no answer for (<see cref="ConfirmedRights.Unanswered"/>, fix round 4 F1: the upload answers a 503 when
     /// Create is missing only for that reason). Without <paramref name="confirmWrites"/> it is always None.</returns>
-    private static async Task<(Spaarke.Dataverse.AccessRights Rights, IResult? Fault, Spaarke.Dataverse.AccessRights Unanswered)>
+    // Internal since spaarke-intake-pipeline-r1 task 021c-4: the service-request classify route (ExternalIntakeClassificationEndpoints) asks this same
+    // gate. Only the access modifier changed; the behaviour is unchanged.
+    internal static async Task<(Spaarke.Dataverse.AccessRights Rights, IResult? Fault, Spaarke.Dataverse.AccessRights Unanswered)>
         RightsForDocumentParentAsync(
         CallerPrincipal caller,
         ExternalDataService.DocumentParentKind parentKind,

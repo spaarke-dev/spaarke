@@ -31,3 +31,40 @@ public sealed class ExternalServiceRequestCreatedDto
     [JsonPropertyName("sprk_servicerequestid")]
     public required string SprkServicerequestid { get; init; }
 }
+
+/// <summary>
+/// The 200 body of <c>POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification</c> (spaarke-intake-pipeline-r1
+/// task 021c-4; the contract is notes/021c-design.md §8). Every field is always written, nulls included. Never the reasoning or any
+/// document text.
+/// </summary>
+public sealed class ExternalDocumentClassificationDto
+{
+    [JsonPropertyName("documentId")]
+    public required string DocumentId { get; init; }
+
+    /// <summary><c>classified</c>, <c>unreadable</c> or <c>unavailable</c>.</summary>
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("typeKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? TypeKey { get; init; }
+
+    [JsonPropertyName("typeLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? TypeLabel { get; init; }
+
+    [JsonPropertyName("confidence")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public double? Confidence { get; init; }
+
+    [JsonPropertyName("matchesRequestType")]
+    public bool MatchesRequestType { get; init; }
+
+    [JsonPropertyName("suggested")]
+    public bool Suggested { get; init; }
+
+    /// <summary><c>classifier</c> or <c>profile</c>.</summary>
+    [JsonPropertyName("source")]
+    public required string Source { get; init; }
+}

@@ -60,22 +60,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
         [100000003] = "trademark-search",
     };
 
-    /// <summary>
-    /// Task 021c-1: request-type token → the document type (the <c>agreement-classify</c> sub-domain key) its subjects are. A document
-    /// is selected as a subject, and a fixed subject is NOT requester-asserted, only when it is classified as this type at or above the
-    /// threshold. A type with no entry has no classifier yet (owner Q4). 021c-4 moves this into the shared subject classifier's map.
-    /// </summary>
-    internal static readonly IReadOnlyDictionary<string, string> RequestTypeSubDomains = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["nda"] = "nda",
-    };
-
     private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
 
     private readonly IntakeRunStore _store;
     private readonly IntakeHarnessRegistry _registry;
-    private readonly IAgreementAi _agreementAi;
-    private readonly IntakeContentTextReader _text;
+    private readonly IntakeSubjectClassifier _classifier;
     private readonly IEnumerable<IIntakeDoorReturn> _doors;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
     private readonly SignalEvaluationTrigger _signals;
@@ -85,8 +74,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
     public IntakeRunJobHandler(
         IntakeRunStore store,
         IntakeHarnessRegistry registry,
-        IAgreementAi agreementAi,
-        IntakeContentTextReader text,
+        IntakeSubjectClassifier classifier,
         IEnumerable<IIntakeDoorReturn> doors,
         IOptionsMonitor<IntakePipelineOptions> options,
         SignalEvaluationTrigger signals,
@@ -95,8 +83,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-        _agreementAi = agreementAi ?? throw new ArgumentNullException(nameof(agreementAi));
-        _text = text ?? throw new ArgumentNullException(nameof(text));
+        _classifier = classifier ?? throw new ArgumentNullException(nameof(classifier));
         _doors = doors ?? throw new ArgumentNullException(nameof(doors));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _signals = signals ?? throw new ArgumentNullException(nameof(signals));
@@ -284,6 +271,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 await WriteAsync(d, IntakeRunStage.Classify, null, ct).ConfigureAwait(false);
             }
 
+            var requestType = RequestTypeToken(request);
             var pending = toClassify.Where(id => !classifications.ContainsKey(id)).ToList();
             for (var i = 0; i < pending.Count; i++)
             {
@@ -291,7 +279,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 IntakeClassification? classification;
                 try
                 {
-                    classification = await ClassifyDocumentAsync(d, documentId, ct).ConfigureAwait(false);
+                    classification = await ClassifyDocumentAsync(d, requestType, documentId, ct).ConfigureAwait(false);
                 }
                 catch (FeatureDisabledException)
                 {
@@ -306,8 +294,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 }
             }
 
-            var subDomain = SubDomainOf(RequestTypeToken(request));
-            var threshold = _options.CurrentValue.EffectiveTriageConfidenceThreshold();
+            // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used.
+            var subDomain = IntakeSubjectClassifier.SubDomainOf(requestType);
+            var threshold = subDomain is null
+                ? _options.CurrentValue.EffectiveTriageConfidenceThreshold()
+                : await WhileHeartbeatingAsync(d, t => _classifier.ThresholdAsync(requestType, t), ct).ConfigureAwait(false);
             bool IsRequestTypeDocument(Guid id) =>
                 subDomain is not null
                 && classifications.TryGetValue(id, out var c)
@@ -576,13 +567,17 @@ public sealed class IntakeRunJobHandler : IJobHandler
             return await RouteOnClassificationAsync(request, requestType, state, ct).ConfigureAwait(false);
         }
 
+        var documentType = IntakeSubjectClassifier.SubDomainOf(requestType);
         if (subjects.Count == 0)
         {
-            var noSubject = ClassificationTriage(state, _options.CurrentValue.EffectiveTriageConfidenceThreshold()) ?? IntakeRunCodes.TriageNoHarness;
+            // Task 021c-4: a request type with no classifier never had its documents classified, so no classification code applies;
+            // otherwise today's codes, at the request type's own threshold (the one Classify selected at).
+            var noSubject = documentType is null
+                ? IntakeRunCodes.TriageNoHarness
+                : ClassificationTriage(state, await _classifier.ThresholdAsync(requestType, ct).ConfigureAwait(false)) ?? IntakeRunCodes.TriageNoHarness;
             return new IntakeRouteDecision(requestType, state.Classification?.SubDomain, HarnessKey: null, noSubject);
         }
 
-        var documentType = SubDomainOf(requestType);
         if (subjects.Count > _options.CurrentValue.EffectiveMaxSubjectsPerRun())
         {
             _logger.LogInformation("Intake request {RequestId}: {SubjectCount} subjects exceed the cap", request.RequestId, subjects.Count);
@@ -887,26 +882,16 @@ public sealed class IntakeRunJobHandler : IJobHandler
     private static string? RequestTypeToken(IntakeRequestSnapshot request) =>
         request.RequestType is { } option && RequestTypeTokens.TryGetValue(option, out var token) ? token : null;
 
-    /// <summary>The request type's document type (the classifier's sub-domain key), or null for a type with no classifier yet.</summary>
-    internal static string? SubDomainOf(string? requestType) =>
-        requestType is not null && RequestTypeSubDomains.TryGetValue(requestType, out var subDomain) ? subDomain : null;
-
     /// <summary>
-    /// Task 021c-1: the one place the run classifies a document (021c-4 replaces the body with the shared subject classifier and its
-    /// cache). Null when the document has no readable text. <see cref="FeatureDisabledException"/> reaches the caller (the run is held).
+    /// The one place the run classifies a document (task 021c-1), through the shared <see cref="IntakeSubjectClassifier"/> and its cache
+    /// (task 021c-4), so the run and the external picker cannot disagree. Null when the document has no readable text, or when the request
+    /// type has no classifier (its documents are never sent to the agreement classifier). <see cref="FeatureDisabledException"/> reaches
+    /// the caller (the run is held).
     /// </summary>
-    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, Guid documentId, CancellationToken ct)
+    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, string? requestType, Guid documentId, CancellationToken ct)
     {
-        var text = await WhileHeartbeatingAsync(d, t => _text.ReadTextAsync(documentId, t), ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        var result = await WhileHeartbeatingAsync(
-                d, t => _agreementAi.ClassifyAsync(new AgreementClassifyRequest { DocumentText = text, SubjectId = d.RunId }, t), ct)
-            .ConfigureAwait(false);
-        return new IntakeClassification(result.IsAgreement, result.Top?.SubDomainKey, result.Top?.Confidence ?? 0);
+        var result = await WhileHeartbeatingAsync(d, t => _classifier.ClassifyAsync(requestType, documentId, d.RunId, t), ct).ConfigureAwait(false);
+        return result.Classification;
     }
 
     /// <summary>

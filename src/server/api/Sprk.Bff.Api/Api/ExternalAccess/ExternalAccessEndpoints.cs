@@ -144,6 +144,7 @@ public static class ExternalAccessEndpoints
         // caller's contact as sprk_requestedby.
         externalGroup.MapExternalIntakeEndpoints();
         externalGroup.MapExternalIntakeRunStatusEndpoints(); // spaarke-intake-pipeline-r1 task 024 (FR-16: the requester's run status; requester filter)
+        externalGroup.MapExternalIntakeClassificationEndpoints(); // spaarke-intake-pipeline-r1 task 021c-4 (subject picker: classify the caller's own upload)
         externalGroup.MapExternalInvoiceSubmissionEndpoints(); // ebilling-r1 task 044 (FR-17 SPA channel; firm + core-record filter)
         externalGroup.MapFirmOutcomeEndpoints(); // ebilling-r1 task 130b (FR-38: the firm-visible outcome of an invoice or submission; firm + core-record filter)
         externalGroup.MapBillingGuidelinesEndpoints(); // ebilling-r1 task 135 (FR-49: the Billing Guidelines view; CIAM firm filter)

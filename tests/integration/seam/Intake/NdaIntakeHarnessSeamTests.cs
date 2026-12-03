@@ -1894,7 +1894,7 @@ internal sealed class NdaBed
         var registry = new IntakeHarnessRegistry([Harness], routing.Object, NullLogger<IntakeHarnessRegistry>.Instance);
 
         return new IntakeRunJobHandler(
-            Run.Store, registry, Run.AgreementAi.Object, Run.TextReader.Object, [Run.Door], Run.Options, Run.Signals.Object, Run.Time,
+            Run.Store, registry, Run.CreateClassifier(), [Run.Door], Run.Options, Run.Signals.Object, Run.Time,
             Run.Logs.CreateLogger<IntakeRunJobHandler>());
     }
 

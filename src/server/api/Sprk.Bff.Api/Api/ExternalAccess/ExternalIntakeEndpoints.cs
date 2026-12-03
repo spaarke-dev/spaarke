@@ -95,6 +95,21 @@ public static class ExternalIntakeEndpoints
     public const string ErrorDataverseUnavailable = "EXT_INTAKE_DATAVERSE_UNAVAILABLE";
 
     /// <summary>
+    /// Error code (409) of the review path's routes while the Front Door door (<c>IntakePipeline:Doors:FrontDoor</c>) is off
+    /// (spaarke-intake-pipeline-r1 task 021c-4; notes/021c-design.md §8).
+    /// </summary>
+    public const string ErrorDoorOff = "EXT_INTAKE_DOOR_OFF";
+
+    /// <summary>Error code (409) of the review path's routes once the request has an intake run (task 021c-4; design §8).</summary>
+    public const string ErrorAlreadySubmitted = "EXT_INTAKE_ALREADY_SUBMITTED";
+
+    /// <summary>
+    /// Error code (503) of the review path's routes when the intake pipeline settings cannot be read (an invalid value): the route
+    /// refuses; no other route is affected (task 021c-4).
+    /// </summary>
+    public const string ErrorIntakeSettingsUnreadable = "EXT_INTAKE_SETTINGS_UNREADABLE";
+
+    /// <summary>
     /// The whole-request body cap for the route: 256 KB. Minimal API binds the body before any handler gate, and the Kestrel
     /// default is 30 MB, so without this a caller could make the BFF buffer and parse tens of MB only to be told 400.
     /// Answers between 100 KB (<see cref="MaxAnswersBytes"/>) and this cap still get the handler's 400

@@ -403,3 +403,88 @@ Fixes the first "Found, not fixed" item of 021c-2 (the engine read `{runId}/in/s
 | Engine-job suite, `python -m unittest discover -s tests -t .` | 44 run, 34 pass; the same 10 failures as before the change (9 `test_message_flow` failures and the `test_golden_parity` `setUpClass` error), identical names before and after |
 | `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1473 passed, 4 skipped (live-model), 0 failed; 1469 before the 4 new cases |
 | `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass, no guard change |
+
+## 021c-4 — classify one uploaded document for the subject picker
+
+Scope: `notes/021c-design.md` §1, §3 "Classify", §4 and §8 (binding; the `EXT_INTAKE_NO_CLASSIFIER` 409 is dropped). Paths are under `src/server/api/Sprk.Bff.Api/` unless noted. Reviewed by uac-r2 (an external-plane AI route).
+
+### What changed
+
+| Change | File:line |
+|---|---|
+| `IntakeSubjectClassifier` (new, concrete): the ONE classifier of a request's document, used by the classify route and by the run's Classify stage. Request-type map (`nda` → sub-domain `nda`, moved from the run handler); threshold = the registry row's `sprk_confidencethreshold` (within the global bounds), else `EffectiveTriageConfidenceThreshold`; label = the registry row's name. A request type with no classifier answers from the upload profile (`source` = `profile`) and never calls the agreement classifier | `Services/Intake/IntakeSubjectClassifier.cs:36`, `:60`, `:101`, `:112`, `:181` |
+| Classification cache: `ITenantCache` (the central key builder); tenant = the stamp tenant; id = document id + eTag hash + classifier key + registry hash; version 1; TTL 24 h. Only a classified verdict (is-agreement, sub-domain, confidence) is stored; unreadable and failed answers never are. A cache read or write that fails, no eTag, or a registry that cannot be read means no cache (logged with ids and the exception type), never an error | `IntakeSubjectClassifier.cs:51`, `:214` |
+| Registry read through the AI facade (ADR-013): `IAgreementAi.GetAgreementTypesAsync` → `AgreementTypeInfo`. The Null peer throws `FeatureDisabledException` like every other method | `Services/Ai/PublicContracts/IAgreementAi.cs:38`, `AgreementAi.cs:122`, `NullAgreementAi.cs:37`, `AgreementAiContracts.cs:47` |
+| Content reader: `ReadVersionTagAsync` (the file's SPE eTag, the cache key's version) and `ReadProfileTypeLabelAsync` (the `sprk_documenttype` label, the profile answer) | `Services/Intake/IntakeContentTextReader.cs:138`, `:154` |
+| `IntakeRunStore.IsRequesterContentAsync(requestId, documentId, requesterContactId)`: true only for an active document filed on the request and created by that contact (`sprk_createdbycontact`); a missing state fails closed | `Services/Intake/IntakeRunStore.cs:452` |
+| The run's Classify stage calls the classifier: `ClassifyDocumentAsync` → `IntakeSubjectClassifier.ClassifyAsync`; the selection and route thresholds → `ThresholdAsync` (per row). A no-subject run of a type with no classifier → `intake.triage.no_harness` with no AI call. The handler no longer holds `IAgreementAi` or the content reader | `Services/Intake/IntakeRunJobHandler.cs:77`, `:274`, `:298`, `:564-577`, `:891` |
+| The classify route (gates below), in its own file like the run-status route | `Api/ExternalAccess/ExternalIntakeClassificationEndpoints.cs:50`; mapped at `ExternalAccessEndpoints.cs:147` |
+| Response DTO (design §8; every field written, nulls included) | `Api/ExternalAccess/Dtos/ExternalIntakeDtos.cs:40` |
+| Error codes `EXT_INTAKE_DOOR_OFF`, `EXT_INTAKE_ALREADY_SUBMITTED`, `EXT_INTAKE_SETTINGS_UNREADABLE` (kept with the intake codes for 021c-5's submit route) | `Api/ExternalAccess/ExternalIntakeEndpoints.cs:101`, `:104`, `:110` |
+| `RightsForDocumentParentAsync`: `private` → `internal`, nothing else | `Api/ExternalAccess/ExternalProjectDataEndpoints.cs:1518` |
+| DI: `AddScoped<IntakeSubjectClassifier>()`, unconditional (its dependencies are) | `Infrastructure/DI/JobProcessingModule.cs:75` |
+
+### The route's gates, in order
+
+`POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification`, no body.
+
+| # | Gate | Refusal | File:line |
+|---|---|---|---|
+| 1 | Group: `ExternalCollaboration` policy, `CallerPrincipalAuthorizationFilter`, workforce ceiling filter (inherited, unchanged) | 401 / 403 | `ExternalAccessEndpoints.cs:147` |
+| 2 | Workforce ceiling `UploadServiceRequestDocument` (the upload route's own) | 403 | `ExternalIntakeClassificationEndpoints.cs:54` |
+| 3 | Rate limit `ai-batch` | 429 | `ExternalIntakeClassificationEndpoints.cs:55` |
+| 4 | Record gate `RightsForDocumentParentAsync` (service request); Create required. Its read fault is its own 503 | uniform 404 | `ExternalIntakeClassificationEndpoints.cs:97`, `:105` |
+| 5 | Intake settings, read inside a try (this route only) | 503 `EXT_INTAKE_SETTINGS_UNREADABLE` | `ExternalIntakeClassificationEndpoints.cs:116` |
+| 6 | Front Door door (`IntakePipeline:Doors:FrontDoor`) | 409 `EXT_INTAKE_DOOR_OFF` | `ExternalIntakeClassificationEndpoints.cs:127` |
+| 7 | Document gate `IsRequesterContentAsync` (another requester's file, a run output, an inactive file, a file of another request, an unknown id) | uniform 404, the same body as gate 4 | `ExternalIntakeClassificationEndpoints.cs:137` |
+| 8 | The request has a current run | 409 `EXT_INTAKE_ALREADY_SUBMITTED` | `ExternalIntakeClassificationEndpoints.cs:164` |
+| 9 | 60 s budget (`TimeProvider`): out of budget, AI off or any classifier fault → 200 `unavailable`; no text → 200 `unreadable` | — | `ExternalIntakeClassificationEndpoints.cs:172`, `:192` |
+
+A Dataverse fault at gates 7–8 is 503 `EXT_INTAKE_DATAVERSE_UNAVAILABLE`. The error-code field is `errorCode` (ADR-019). The response never carries reasoning or document text; logs carry ids, statuses and exception type names only.
+
+**Deliberate difference from the upload route (per the brief):** a caller without Create gets the uniform 404, not the upload route's 403 `sdap.access.deny.insufficient_rights`, so the route never tells whether a request exists.
+
+### Component justification (§11)
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `IntakeSubjectClassifier` | `IAgreementAi.ClassifyAsync`, `IntakeContentTextReader`, the run's `ClassifyDocumentAsync` | Wraps both; the run's call site now calls it instead of keeping a second copy | The picker and the run would classify through two paths that can disagree |
+| `IAgreementAi.GetAgreementTypesAsync` + `AgreementTypeInfo` | `IAgreementTypeRegistryReader` (AI-internal, gated) | The facade exposes the rows it already reads for classify (ADR-013: CRUD code may not take the AI-internal reader) | No per-row threshold or label, and no registry hash for the cache key |
+| `ReadVersionTagAsync`, `ReadProfileTypeLabelAsync` | `IntakeContentTextReader.LocateSourceAsync`, `ISpeFileOperations.GetFileMetadataUncachedAsync` | Two methods on the existing reader, over the same source lookup | No cache key that changes with the file; no answer for a type with no classifier (owner Q4) |
+| `IntakeRunStore.IsRequesterContentAsync` | `IsRequestContentAsync` (filed on the request, active) | The same read plus the creator column | The route would classify another requester's file or a run output |
+| Classify route, DTO, three error codes | The upload route's gates; `ExternalIntakeRunStatusEndpoints` (file pattern) | Calls the existing gates; no new filter | The requester cannot see which uploaded file is the NDA before submitting (design §8) |
+
+### Tests (KEEP paths, synthetic data only)
+
+- `tests/integration/contract/Api/ExternalAccess/ExternalIntakeClassificationEndpointsContractTests.cs` (new, 23 cases). A minimal in-process host with the REAL group filters over a stub principal resolver (the shared factory's callers share one id, and `ai-batch` is per caller):
+  - §8 shape: an NDA match (suggested), another agreement type, an NDA under its row threshold, unreadable (not cached), past the 60 s budget (`FakeTimeProvider`), AI off, a type with no classifier (profile; the AI mock is never called and no text is read);
+  - cache: the same document and eTag → one AI call; an eTag change → a second call; a throwing cache → still 200;
+  - gates: no token 401; no principal 403; a workforce role without document Create 403; a non-requester 404 (uniform body); five document cases 404 with a body identical to the record gate's; door off 409; current run 409; unreadable settings 503 while the run-status route on the same host still answers 200; route metadata (ceiling set, `ai-batch`).
+- `tests/integration/data-mutation/Intake/IntakeRunSubjectClassifierTests.cs` (new, 4): the per-row threshold above and below the global one; a ticked document of a type with no classifier never reaches the agreement classifier (null classification, `no_harness`); a document the picker classified is not classified again by the run.
+- `tests/integration/seam/Intake/AgreementAiEditPlanSeamTests.cs` (2 new): `GetAgreementTypesAsync` maps every row; a registry fault is `CompletionFailed`. `tests/unit/domain/Ai/PublicContracts/AgreementAiContractTests.cs`: the Null peer case.
+- Updated: `IntakeRunTestBed.CreateClassifier()` (plus `Cache`, `Configuration`); the two seam beds that build the handler; three assertions in `IntakeTriageStepTests.cs` that counted an agreement-classifier call for a Policy Question. That count is now 0 by design; the two redelivery tests moved to an NDA "not an agreement" triage, so their "never called again" count keeps its meaning.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before (route): the route mapped at another path (the route as it was before: absent) | 23 / 23 contract cases fail |
+| Fail before (gates and run): the Create, door, document and current-run checks disabled; the classifier given the old run behaviour (every type classified as NDA, the global threshold only) and no cache; then both files restored and compared with `cmp` | 15 of 27 fail: every gate case, every per-row threshold case (route and run), both no-classifier cases, both cache-hit cases. The 12 that pass are the shape, timeout, AI-off, cache-fault, token, principal and ceiling cases (not touched by these mutations), and the eTag-change case (a must-not-fire control: two calls with or without a cache) |
+| After: `ExternalIntakeClassificationEndpointsContractTests\|IntakeRunSubjectClassifierTests` | 27 / 27 pass |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1502 passed, 4 skipped (live-model), 0 failed; 1473 before (the 29 new cases) |
+| ExternalAccess contract tests | filter `ExternalAccess\|AccessControl` (the new contract file included): 11 991 / 11 991 pass |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass after the ledger updates: `RouteAuthorizationGuardTests.Ledger.cs` (GovernedFiles entry, HandlerDecision over the upload route's record gate, endpoint-file count 160 -> 161) and `AuthenticationSchemeCensusTests.cs` (the pinned ExternalCollaboration route list). No ADR-010 change: the concrete-registration ceiling did not trip |
+| `dotnet format whitespace --verify-no-changes` on the changed files | clean |
+
+Not done: no publish-size measurement (no package added; two source files), no deploy, no live Azure, Dataverse or Redis.
+
+### Left for 021c-5
+
+- **The upload trigger still starts the run on the first upload** (021a). Once that run is current, this route answers 409 `EXT_INTAKE_ALREADY_SUBMITTED` for every later file, so the picker only works once 021c-5 removes the trigger.
+- **"Already submitted" means a current run.** A run that exists but has not started yet (between submit and the job's first stage) is not current, so the route still classifies during that window. 021c-5's submit route should make its run current when it creates it, or this check should also look for any run of the request.
+- The submit route itself, the asserted-reason sink (design §8), and 021a review findings 1, 2, 4 and 5. The create route still reads `IntakePipelineOptions.CurrentValue` outside a try (`ExternalIntakeEndpoints.cs:315`, 021a finding 4), so a bad setting still fails that route; this route reads it inside a try.
+
+### Found, not changed (needs a decision)
+
+- **A requester with a systemuser cannot classify their own uploads.** The external upload stamps exactly one creator column: `sprk_createdbyperson` when the caller principal has a systemuser, `sprk_createdbycontact` only when it does not (`Infrastructure/ExternalAccess/ExternalDataService.cs:1197`, `:1226`). The document gate as specified checks `sprk_createdbycontact` only, so a requester whose principal carries a systemuser gets 404 for a file they uploaded. Not changed here because the gate is specified exactly; the fix would also accept `sprk_createdbyperson` = the caller's systemuser when the principal has one. For uac-r2 to rule on.
