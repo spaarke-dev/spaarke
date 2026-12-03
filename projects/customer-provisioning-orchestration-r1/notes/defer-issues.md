@@ -1321,7 +1321,7 @@ limit = requested; a fresh stamp is unchanged; another account's usage in the su
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress — PR #3598 (open; merge and L2 Worker deploy need the owner's OK) |
+| **Status** | Done — PR #3598 merged to master 2026-12-03 (7836853598); live once the L2 Worker is deployed (owner OK) |
 | **Urgency** | now |
 | **Filed** | 2026-12-03 (accepted from `spaarke-SPA-external-access-platform-r4`, its D-51) |
 | **Source** | ACME read-only check 2026-12-03: `sprk_gridconfigurations(286be8b4-f96f-4d5a-b1d5-82fd83ca9693)` returns 404 |
