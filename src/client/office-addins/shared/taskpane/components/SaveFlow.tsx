@@ -533,6 +533,8 @@ interface AttachmentsRefresh {
   sawChecking: boolean;
   /** Task 151 review: when it was asked for (`Date.now()`), for the backstop that gives up a read that never settles. */
   requestedAt: number;
+  /** Task 151 review: how many times `finished` has been asked for (1 = first); bounded by the backstop. */
+  attempts: number;
   /** F2: a re-read asked for while this one was in flight, started once this one settles. */
   next?: { documentId: string; finished: string[] };
 }
@@ -1027,7 +1029,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // while this one was in flight: it starts once this one settles (a second request mid-flight could be answered by the
   // first, older read).
   const attachmentsRefreshRef = useRef<AttachmentsRefresh | null>(null);
-  const requestAttachmentsRefresh = useCallback((documentId: string, finished: string[]) => {
+  // Task 151 review: bumped whenever a re-read goes out, so the backstop effect arms for it (see below).
+  const [refreshGeneration, setRefreshGeneration] = useState(0);
+  const requestAttachmentsRefresh = useCallback((documentId: string, finished: string[], attempts = 1) => {
     const retryIdentity = retryIdentityRef.current;
     if (!retryIdentity) return false;
     const inFlight = attachmentsRefreshRef.current;
@@ -1036,12 +1040,46 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       inFlight.next = { documentId, finished: mergeSavedAttachmentNames(queued, finished) ?? [] };
       return true;
     }
-    attachmentsRefreshRef.current = { documentId, finished, sawChecking: false, requestedAt: Date.now() };
+    attachmentsRefreshRef.current = { documentId, finished, sawChecking: false, requestedAt: Date.now(), attempts };
+    setRefreshGeneration(generation => generation + 1);
     retryIdentity();
     return true;
   }, []);
   const retryIdentityRef = useRef(onRetryDocumentIdentity);
   retryIdentityRef.current = onRetryDocumentIdentity;
+
+  // An add's finished names whose saved state cannot be learned (no re-read path; task 151 review: or the re-reads for
+  // them never settled within the bound): they leave "Adding…" and what was stored is no longer known — no marks, no
+  // Save-to-add, no warning; never saved, never "not added" (the outcome's title is the plain one).
+  const settleAddNamesUnknown = useCallback(
+    (documentId: string, names: string[]) => {
+      updateSavedState(prev => {
+        if (!prev.savedDocument || prev.savedDocument.documentId !== documentId) return prev;
+        const {
+          savedAttachmentNames: _known,
+          savedAttachmentCounts: _knownCounts,
+          attachmentsAdding,
+          attachmentsAddJobs,
+          ...rest
+        } = prev.savedDocument;
+        const stillAdding = withoutNames(attachmentsAdding ?? [], names);
+        const jobsLeft = withoutSettledNames(attachmentsAddJobs ?? [], names);
+        return {
+          ...prev,
+          savedDocument: {
+            ...rest,
+            ...(stillAdding.length ? { attachmentsAdding: stillAdding } : {}),
+            ...(jobsLeft.length ? { attachmentsAddJobs: jobsLeft } : {}),
+            attachmentsAddOutcome: combineAttachmentsAddOutcomes(rest.attachmentsAddOutcome, {
+              total: names.length,
+              notAdded: null,
+            }),
+          },
+        };
+      });
+    },
+    [updateSavedState]
+  );
 
   // Initialize save flow hook
   const saveFlowOptions: UseSaveFlowOptions = useMemo(
@@ -1160,31 +1198,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       onAttachmentsAddFinished: (docId, names) => {
         const documentId = cleanGuid(docId) || docId;
         if (requestAttachmentsRefresh(documentId, names)) return;
-        updateSavedState(prev => {
-          if (!prev.savedDocument || prev.savedDocument.documentId !== documentId) return prev;
-          const {
-            savedAttachmentNames: _known,
-            savedAttachmentCounts: _knownCounts,
-            attachmentsAdding,
-            attachmentsAddJobs,
-            ...rest
-          } = prev.savedDocument;
-          const stillAdding = withoutNames(attachmentsAdding ?? [], names);
-          const jobsLeft = withoutSettledNames(attachmentsAddJobs ?? [], names);
-          // No re-read path: what was stored is not known, so the outcome is not either (the title is the plain one).
-          return {
-            ...prev,
-            savedDocument: {
-              ...rest,
-              ...(stillAdding.length ? { attachmentsAdding: stillAdding } : {}),
-              ...(jobsLeft.length ? { attachmentsAddJobs: jobsLeft } : {}),
-              attachmentsAddOutcome: combineAttachmentsAddOutcomes(rest.attachmentsAddOutcome, {
-                total: names.length,
-                notAdded: null,
-              }),
-            },
-          };
-        });
+        settleAddNamesUnknown(documentId, names);
       },
       // Round 2: an add's watch stopped waiting WITHOUT seeing a final phase (its cap, or repeated failed reads). Nothing is
       // known about the job, so the names stay "Adding…" under a neutral message — never "could not be added". The identity
@@ -1212,7 +1226,15 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         announce('Duplicate detected: ' + message, 'polite');
       },
     }),
-    [apiBaseUrl, getAccessToken, onComplete, announce, updateSavedState, requestAttachmentsRefresh]
+    [
+      apiBaseUrl,
+      getAccessToken,
+      onComplete,
+      announce,
+      updateSavedState,
+      requestAttachmentsRefresh,
+      settleAddNamesUnknown,
+    ]
   );
 
   const {
@@ -2117,27 +2139,29 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   }, [documentIdentity]);
 
   // Task 151: while a first save's sent attachments are not listed yet, re-read the identity again after a short wait —
-  // through the same re-read path — once the previous re-read has settled (each settled read moves `reads` on, which
-  // re-runs this). The bound is applied where the read settles. A pane that was left and returned to resumes here.
+  // through the same re-read path — once the previous re-read has settled or been given up (each moves `reads` on, which
+  // re-runs this). The bound is applied where the read settles (or is given up). A pane left and returned to resumes here.
   const firstSaveDocumentId = savedDocument?.documentId;
   const firstSavePendingCount = savedDocument?.firstSaveAttachments?.pending.length ?? 0;
   const firstSaveReads = savedDocument?.firstSaveAttachments?.reads ?? 0;
-  const [firstSaveRereadTick, setFirstSaveRereadTick] = useState(0);
   useEffect(() => {
-    if (!firstSaveDocumentId || firstSavePendingCount === 0) return;
+    if (!firstSaveDocumentId || firstSavePendingCount === 0 || attachmentsRefreshRef.current) return;
+    const timer = setTimeout(
+      () => requestAttachmentsRefresh(firstSaveDocumentId, []),
+      SAVED_ATTACHMENTS_REREAD_INTERVAL_MS
+    );
+    return () => clearTimeout(timer);
+  }, [firstSaveDocumentId, firstSavePendingCount, firstSaveReads, requestAttachmentsRefresh]);
+
+  // Task 151 review: the backstop for EVERY re-read the pane asks for. One that never settles — a retry that does
+  // nothing, or one asked for while the identity was already 'checking' (no new transition, so the settle effect never
+  // sees it) — would hold "Adding…" and every later re-read queued behind it forever. After the backstop it is given up:
+  // it said nothing, so nothing becomes saved. It counts as a read of a first save's wait (whose bound still ends it).
+  // An add's finished names it was for are asked for again, up to SAVED_ATTACHMENTS_MAX_REREADS times in all; then they
+  // leave "Adding…" as unknown (settleAddNamesUnknown). A re-read queued behind it goes out. Every timer is bounded.
+  useEffect(() => {
     const outstanding = attachmentsRefreshRef.current;
-    if (!outstanding) {
-      const timer = setTimeout(() => {
-        requestAttachmentsRefresh(firstSaveDocumentId, []);
-        // Re-run this effect, so the read just asked for gets its backstop (a read that never settles changes no state).
-        setFirstSaveRereadTick(tick => tick + 1);
-      }, SAVED_ATTACHMENTS_REREAD_INTERVAL_MS);
-      return () => clearTimeout(timer);
-    }
-    // Review fix 2: a re-read that never settles (a retry that does nothing, or one asked for while the identity was
-    // already 'checking') would hold the wait forever. After the backstop it is given up and counted as a read — it said
-    // nothing, so nothing becomes saved — and the bound still ends the wait. Names an add's finished job is waiting on
-    // (and a re-read queued behind it) are asked for again.
+    if (!outstanding) return;
     const timer = setTimeout(
       () => {
         if (attachmentsRefreshRef.current !== outstanding) return;
@@ -2146,7 +2170,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
           const firstSave = prev.savedDocument?.firstSaveAttachments;
           if (
             !prev.savedDocument ||
-            prev.savedDocument.documentId !== firstSaveDocumentId ||
+            prev.savedDocument.documentId !== outstanding.documentId ||
             !firstSave?.pending.length
           )
             return prev;
@@ -2163,29 +2187,26 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             },
           };
         });
-        const next = outstanding.next;
-        if (next && next.documentId === outstanding.documentId) {
+        const { documentId, finished, attempts, next } = outstanding;
+        const nextHere = next && next.documentId === documentId ? next : undefined;
+        if (finished.length > 0 && attempts >= SAVED_ATTACHMENTS_MAX_REREADS) {
+          settleAddNamesUnknown(documentId, finished);
+          if (next) requestAttachmentsRefresh(next.documentId, next.finished);
+        } else if (finished.length > 0) {
           requestAttachmentsRefresh(
-            next.documentId,
-            mergeSavedAttachmentNames(outstanding.finished, next.finished) ?? []
+            documentId,
+            mergeSavedAttachmentNames(finished, nextHere?.finished ?? []) ?? [],
+            attempts + 1
           );
+          if (next && !nextHere) requestAttachmentsRefresh(next.documentId, next.finished);
         } else if (next) {
           requestAttachmentsRefresh(next.documentId, next.finished);
-        } else if (outstanding.finished.length > 0) {
-          requestAttachmentsRefresh(outstanding.documentId, outstanding.finished);
         }
       },
       Math.max(0, SAVED_ATTACHMENTS_REREAD_BACKSTOP_MS - (Date.now() - outstanding.requestedAt))
     );
     return () => clearTimeout(timer);
-  }, [
-    firstSaveDocumentId,
-    firstSavePendingCount,
-    firstSaveReads,
-    firstSaveRereadTick,
-    requestAttachmentsRefresh,
-    updateSavedState,
-  ]);
+  }, [refreshGeneration, requestAttachmentsRefresh, updateSavedState, settleAddNamesUnknown]);
 
   // A refused VERSION save whose cause is the existing document (task 024): switch to "a new document" so
   // the user can choose where to file it and save. Deliberately does not save on its own.

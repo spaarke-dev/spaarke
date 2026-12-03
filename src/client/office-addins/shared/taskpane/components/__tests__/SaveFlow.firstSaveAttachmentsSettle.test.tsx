@@ -386,3 +386,89 @@ describe('SaveFlow — task 151 review fixes', () => {
     expect(stateOf(A)).toBe('saved');
   });
 });
+
+describe('SaveFlow — task 151 review: an add\'s finished names never stall in "Adding…"', () => {
+  let addJobFinished = false;
+  /** An add of B on an email already saved with A: the add queues B; its job finishes when the test says so. */
+  const mockAddOfB = () => {
+    addJobFinished = false;
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/api/office/save')
+        ? response(202, {
+            jobId: 'job-151-add',
+            statusUrl: '/api/office/jobs/job-151-add',
+            streamUrl: '/api/office/jobs/job-151-add/stream',
+            status: 'Queued',
+            duplicate: false,
+            attachmentsAdded: [B],
+          })
+        : String(url).includes('/api/office/jobs/')
+          ? response(200, {
+              jobId: 'job-151-add',
+              status: 'Completed',
+              currentPhase: addJobFinished ? 'AttachmentsAdded' : 'AttachmentsQueued',
+              completedPhases: [],
+              result: { artifact: { type: 'Document', id: EML_ID } },
+            })
+          : response(200, { data: {} })
+    );
+  };
+  async function addB() {
+    fireEvent.click(screen.getByRole('checkbox', { name: `Select ${B}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(stateOf(B)).toBe('adding'));
+  }
+
+  it('the job finishes while the identity is already checking: a re-read goes out after the backstop and B settles', async () => {
+    jest.useFakeTimers();
+    mockAddOfB();
+    render(<OutlookPane attachments={[pdf(A), pdf(B)]} initial={savedEmail([A])} />);
+
+    await addB();
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    identitySettles(savedEmail([A])); // the re-read right after the add: B not created yet
+
+    // The user's own lookup is in progress when the job finishes: the pane's 'checking' is not a new transition.
+    identitySettles('checking');
+    addJobFinished = true;
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    identitySettles(savedEmail([A, B]));
+    expect(stateOf(B)).toBe('adding');
+
+    // Given up after the backstop and asked for again; this one settles.
+    nextRereadComesDue();
+    nextRereadComesDue();
+    nextRereadComesDue();
+    expect(retry).toHaveBeenCalledTimes(3);
+    identitySettles(savedEmail([A, B]));
+    expect(stateOf(B)).toBe('saved');
+    expect(screen.queryByText('Adding…')).toBeNull();
+  }, 20_000);
+
+  it('with a retry that does nothing, the finished names end unknown after the bound: no mark, no add, no warning', async () => {
+    jest.useFakeTimers();
+    mockAddOfB();
+    addJobFinished = true;
+    render(<OutlookPane attachments={[pdf(A), pdf(B)]} initial={savedEmail([A])} retryIsNoOp />);
+
+    await addB();
+
+    // Async steps, so the add's job watch (fetch promises) can run between them and report the job finished.
+    for (let step = 0; step < SAVED_ATTACHMENTS_MAX_REREADS * 4; step++) {
+      await act(async () => {
+        jest.advanceTimersByTime(SAVED_ATTACHMENTS_REREAD_INTERVAL_MS);
+      });
+    }
+
+    expect(screen.queryByText('Adding…')).toBeNull();
+    expect(stateOf(B)).not.toBe('saved');
+    expect(stateOf(B)).not.toBe('unsaved');
+    expect(warning()).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: `Select ${B}` })).toBeNull();
+    // Bounded: no endless no-op loop.
+    const calls = retry.mock.calls.length;
+    expect(calls).toBeLessThanOrEqual(SAVED_ATTACHMENTS_MAX_REREADS + 2);
+    for (let step = 0; step < 10; step++) nextRereadComesDue();
+    expect(retry).toHaveBeenCalledTimes(calls);
+  }, 20_000);
+});
