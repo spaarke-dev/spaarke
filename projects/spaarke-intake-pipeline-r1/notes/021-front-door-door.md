@@ -702,3 +702,10 @@ Fail before (temporary mutations, each restored and checked with `cmp`):
 | `dotnet format whitespace --verify-no-changes` on the changed .cs files | clean |
 
 Not done: F1 (above). No publish-size measurement (no package or new file in the BFF), no deploy, no live Dataverse.
+
+## uac-r2 access review of task 021 (2026-12-03): PASS
+
+- Range 82f6e0d8ec..b65d9e8946. No F-class findings. Cite this PASS and the two rulings (decisions.md 2026-12-02 requester-content gate, 2026-12-03 submit ceiling) in the PR.
+- **PR must say:** output rows written before 021b do not carry the new Return marker, so a re-run of a pre-021b Front Door or NDA run holds at that output instead of adopting it (fail closed). An environment with such in-flight runs needs a re-drive plan; dev likely has none.
+- Observation: the requester-content gate reads only the current service-request lookup on the document; an upload filed through a legacy lookup would get the uniform 404. Mention in the PR if any client still files that way.
+- The run-state size fix is access-neutral unless it changes which ids reach the Return selection or the release plan.
