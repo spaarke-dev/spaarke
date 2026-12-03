@@ -544,6 +544,8 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Fix.** Log the exception type and the fixed label (as `AssignTaskRecipientGate` does), or scrub the message and keep the stack; first check that no alert depends on the text. Effort: one to two hours plus a log-assertion test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3313 (board Type=Idea).
 
+**Added 2026-12-02 (task 090 review).** `ExternalProjectDataEndpoints.cs` ~`:2859`: the event-type AppendTo probe's failure log (R4 task 008) also writes the whole exception. Fix it with the rest of this entry; noted on the issue. Same review (code-review C3): `ExternalDataService.cs` logs the raw Dataverse error body on six failed writes (~`:1083`, `:1556`, `:3484`, `:3908`, `:4138`, `:4394`; mostly pre-R4). Log the status and Dataverse error code only. Also noted on the issue.
+
 ## D-47 — Contact identity binder logs the caller's object id (https://github.com/spaarke-dev/spaarke/issues/3315)
 
 **What.** `ContactIdentityBinder.cs` log lines on bind, create, collision and resolve include the caller's oid (~:1751, :1820, :2401, :2509, :2547, :2561). Found by task 045's review; same class as D-44 (#3265, the workforce resolver), whose issue now also lists the resolver's successful-sign-in lines (:433, :484, at Information).
@@ -616,3 +618,15 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 - no console errors.
 
 #3469 closed.
+
+**Wrap-up review (task 090, 2026-12-02).** The K above was the wrong check. The grant route reads the same composed rights `/me` reports. The real gaps were the workforce-role ceiling and organization membership. Fixed in the 090 wrap-up PR: Invite user and the issued-grants list are hidden on the workforce plane, and Invite user is hidden when `/me` `firms` is empty. What remains is D-54.
+
+## D-54 — External SPA: Invite user still offered to a partner with no organization when eBilling is off (https://github.com/spaarke-dev/spaarke/issues/3576)
+
+**Found.** 2026-12-02, by the task 090 adversarial review (auth pass), while fixing its F1.
+
+**What.** The grant route refuses a contact with no active organization (403 `no_organization`, `ContactGrantorAuthorizationFilter.cs` ~:199-206). The 090 fix hides Invite user when `/me` `firms` is an empty array. `firms` is built from the same organization memberships, but `/me` fills it only when eBilling is enabled. When eBilling is off, or the read fails, `firms` is absent, so the SPA cannot tell "no organization" from "unknown" and still offers Invite user.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (board Type=Bug).

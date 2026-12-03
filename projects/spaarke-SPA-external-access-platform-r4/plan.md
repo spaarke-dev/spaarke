@@ -1,7 +1,7 @@
 # Project Plan: Spaarke External Access Platform R4
 
-> **Last Updated**: 2026-11-10
-> **Status**: Ready for Tasks (execution waits for owner review of plan and tasks)
+> **Last Updated**: 2026-12-02
+> **Status**: Complete (2026-12-02). Every milestone is done; 023 was split into 023a–c and 036 was cancelled (superseded by 014/015). The E2E rework tasks 008–016 were added during Phase 1.
 > **Spec**: [spec.md](spec.md) · **Design**: [design.md](design.md)
 
 ---
@@ -135,59 +135,59 @@ Closing (080, 090): standards proposals, wrap-up
 **Objectives:** one config-driven template for six types; act-where-you-read; event routes for matters and WAs.
 
 **Deliverables:**
-- [ ] 001 `RecordCommandBar` + icon map in `@spaarke/ui-components` (FR-04, FR-05)
-- [ ] 002 BFF `POST /matters|workassignments/{id}/events` + delete-409 ProblemDetails (FR-08, FR-09)
-- [ ] 003 `RecordTemplateConfig` + template shell: layout, states, deep links (FR-01, FR-02)
-- [ ] 005 Section renderers for six types; R3 stacked modal retired (FR-01)
-- [ ] 004 Child dialogs inside the parent SprkModal (FR-03)
-- [ ] 006 Per-record access, hide-don't-disable, "Your access" (FR-06, FR-07)
-- [ ] 007 Submit invoice record action (FR-10)
-- [ ] 018 P1 deploy (BFF via uac-r2, SPA dev) + E2E + inherited first-E2E checks (FR-33)
+- [x] 001 `RecordCommandBar` + icon map in `@spaarke/ui-components` (FR-04, FR-05)
+- [x] 002 BFF `POST /matters|workassignments/{id}/events` + delete-409 ProblemDetails (FR-08, FR-09)
+- [x] 003 `RecordTemplateConfig` + template shell: layout, states, deep links (FR-01, FR-02)
+- [x] 005 Section renderers for six types; R3 stacked modal retired (FR-01)
+- [x] 004 Child dialogs inside the parent SprkModal (FR-03)
+- [x] 006 Per-record access, hide-don't-disable, "Your access" (FR-06, FR-07)
+- [x] 007 Submit invoice record action (FR-10)
+- [x] 018 P1 deploy (BFF via uac-r2, SPA dev) + E2E + inherited first-E2E checks (FR-33)
 
 **Inputs**: spec FR-01–FR-10, design §3/§6 prototype. **Outputs**: new `RecordTemplate/` folder in the SPA, `RecordCommandBar/` in the shared lib, 2 BFF routes, tests.
 
 ### Phase 2: Invoices and documents
 
 **Deliverables:**
-- [ ] 020 Review detail at four render points + held-Accepted badge (FR-11, FR-12)
-- [ ] 022 Inline preview (FR-14)
-- [ ] 021 Invoice Files section; invoice upload/versions removed (FR-13)
-- [ ] 023 Documents without a file + Documents on the shared DataGrid (FR-15, FR-16)
-- [ ] 024 Shared EmptyState everywhere (FR-17)
-- [ ] 028 P2 deploy + E2E
+- [x] 020 Review detail at four render points + held-Accepted badge (FR-11, FR-12)
+- [x] 022 Inline preview (FR-14)
+- [x] 021 Invoice Files section; invoice upload/versions removed (FR-13)
+- [x] 023 Documents without a file + Documents on the shared DataGrid (FR-15, FR-16) — split into 023a/023b/023c
+- [x] 024 Shared EmptyState everywhere (FR-17)
+- [x] 028 P2 deploy + E2E
 
 **Inputs**: ebilling 082c-2 deploy + files routes (gated FRs). **Outputs**: invoice/document sections, tests.
 
 ### Phase 3: Grids, information, messages
 
 **Deliverables:**
-- [ ] 030 Live-metadata check of §5 candidate columns (owner-approved read) (FR-18)
-- [ ] 031 Allow-list columns (UAC review) + Information section (FR-18)
-- [ ] 032 DataGrid persisted widths/sort + Reset columns (FR-19)
-- [ ] 033 DataGrid Money sort + formatted export (FR-20)
-- [ ] 034 Messages refresh + new-message indicator (FR-21)
-- [ ] 035 Message threads (FR-22)
-- [ ] 036 Matter events: task type + assignee (FR-23; gated on D-199)
-- [ ] 038 P3 deploy + E2E
+- [x] 030 Live-metadata check of §5 candidate columns (owner-approved read) (FR-18)
+- [x] 031 Allow-list columns (UAC review) + Information section (FR-18)
+- [x] 032 DataGrid persisted widths/sort + Reset columns (FR-19)
+- [x] 033 DataGrid Money sort + formatted export (FR-20)
+- [x] 034 Messages refresh + new-message indicator (FR-21)
+- [x] 035 Message threads (FR-22)
+- [~] 036 Matter events: task type + assignee (FR-23) — cancelled, superseded by 014/015 (owner 2026-11-15)
+- [x] 038 P3 deploy + E2E
 
 ### Phase 4: Access, sign-in, carry-overs, Teams
 
 **Deliverables:**
-- [ ] 040 Workforce-contact tabs scoped by grants (FR-24)
-- [ ] 041 Licensed user's first sign-in skips the profile form (FR-25)
-- [ ] 042 Email-missing text + profile/registration email alignment (FR-26, FR-27)
-- [ ] 043 Binder faults → 503 + SPA retry; ProjectPage 404 fold (FR-28)
-- [ ] 044 `no-mock-identity` test warm-up (FR-29)
-- [ ] 045 Contact store log labels + test double + gate fix (FR-30)
-- [ ] 046 acme fault: read-only checks + owner-approved data fix (FR-31 a/b)
-- [ ] 047 acme fault: Warning/cooldown for foreign-environment 403 (FR-31 c)
-- [ ] 048 Teams mobile layout (FR-32)
-- [ ] 058 P4 deploy + E2E
+- [x] 040 Workforce-contact tabs scoped by grants (FR-24)
+- [x] 041 Licensed user's first sign-in skips the profile form (FR-25)
+- [x] 042 Email-missing text + profile/registration email alignment (FR-26, FR-27)
+- [x] 043 Binder faults → 503 + SPA retry; ProjectPage 404 fold (FR-28)
+- [x] 044 `no-mock-identity` test warm-up (FR-29)
+- [x] 045 Contact store log labels + test double + gate fix (FR-30)
+- [x] 046 acme fault: read-only checks + owner-approved data fix (FR-31 a/b)
+- [x] 047 acme fault: Warning/cooldown for foreign-environment 403 (FR-31 c)
+- [x] 048 Teams mobile layout (FR-32)
+- [x] 058 P4 deploy + E2E
 
 ### Closing
 
-- [ ] 080 Standards proposals (FR-34), main session, owner decision recorded
-- [ ] 090 Wrap-up: issue checklist (SC-7), `/test-diet`, lessons learned, README status
+- [x] 080 Standards proposals (FR-34), main session, owner decision recorded
+- [x] 090 Wrap-up: issue checklist (SC-7), `/test-diet`, lessons learned, README status
 
 ---
 
@@ -253,8 +253,8 @@ See spec §Success Criteria (SC-1–SC-9). Per phase:
 
 ---
 
-**Status**: Ready for Tasks
-**Next Action**: Owner review of plan and tasks
+**Status**: Complete (2026-12-02)
+**Next Action**: None. Open follow-ups are the R4-labelled issues listed in `notes/sc7-issue-checklist.md`.
 
 ---
 
