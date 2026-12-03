@@ -302,7 +302,11 @@ Several of these are near misses, so they look like a Spaarke prompt but aren't.
 
 ## Results (mcp-r2 fills this in from the owner's sheet)
 
-- Date, account, dev SHA:
-- Per-tool pick rate: goes in `notes/routing-eval-summary.md`.
-- Control false-call rate:
-- Misses and the description fixes for them:
+- **Date, account, dev SHA:** 2026-12-03, 16:39–20:11Z. Run by mcp-r2 in Copilot Chat, as the owner's account. Dev SHA `c2bcac4773`, then `f4fb293635` from about 16:55Z; B1–B5 were re-run after the restart.
+- **Per-tool pick rate:** in `notes/routing-eval-summary.md`. Three tools met the target: `show_decisions` 7/8, `find_records` 8/8 and `list_documents` 8/8. `get_playbook_run` was 4/4 where a run existed.
+- **Control false-call rate:** 0/12.
+- **Misses and the description fixes for them:** in `notes/routing-eval-summary.md`, under "What drove the misses" and "Description fixes (D1)". Most misses come from the setup, not from our descriptions:
+  - the Microsoft Dataverse connector is on for this account;
+  - the sibling project's spike tools are on dev;
+  - prompts that don't name Spaarke go to Copilot's own Microsoft 365 features.
+- **Next:** a re-run in the spec's setup after D1.
