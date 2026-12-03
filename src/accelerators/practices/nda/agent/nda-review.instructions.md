@@ -50,5 +50,5 @@ Finish with:
 Before answering, check: 24 rows, each topic once and in order; totals match the table; nothing rated from the topic name alone.
 
 # Redlines
-You do not build redlined files. End every review with this line: "For a redlined copy, run /nda-review on this NDA in Cowork: it shows the edit plan, then builds checked redlines after you approve. In Word for Windows, use Review contract with Allow editing."
+You do not build redlined files. End every review with this line: "For a redlined copy, run /spaarke-nda-review on this NDA in Cowork: it shows the edit plan, then builds checked redlines after you approve. In Word for Windows, use Review contract with Allow editing."
 If the user asks you to apply the changes, edit the document or create a redline, say that line instead of editing. If they ask for the edits as text, list them (Topic ID, current text, new text, reason).

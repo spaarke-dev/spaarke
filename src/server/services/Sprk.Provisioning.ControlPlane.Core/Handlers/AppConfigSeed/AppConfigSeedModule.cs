@@ -11,7 +11,7 @@
 //     disk-path options (PwshExecutable, ScriptsDirectory, ManifestPath,
 //     SeederTimeout, *ScriptFileName): nothing read them but H12b's manifest
 //     hash, which now comes from H12a's ISeedManifestReader (embedded).
-//   - Register the nine IAppConfigSeeder instances (T186 L54 added the
+//   - Register the ten IAppConfigSeeder instances (T186 L54 added the
 //     record-type seeder, registered first). Task 151 (Wave G-5)
 //     ported two of the four from PowerShellAppConfigSeeder shell-outs to
 //     direct Dataverse Web API calls: DataverseWebApiDataGridSeeder +
@@ -65,7 +65,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
 /// <summary>
-/// DI registration for the H12b app-config seed handler + its nine
+/// DI registration for the H12b app-config seed handler + its ten
 /// per-scope <see cref="IAppConfigSeeder"/> dependencies. Composed behind a
 /// single <see cref="AddH12bAppConfigSeedHandler"/> extension method to
 /// minimize Program.cs edit surface (one new line) + avoid merge-conflict
@@ -78,7 +78,7 @@ public static class AppConfigSeedModule
     public const string ConfigSection = "AppConfigSeed";
 
     /// <summary>
-    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its nine
+    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its ten
     /// <see cref="IAppConfigSeeder"/> dependencies with the DI container.
     /// </summary>
     /// <param name="services">Service collection.</param>
@@ -104,7 +104,7 @@ public static class AppConfigSeedModule
             }, "AppConfigSeed options failed validation — see inner exception (Validate throws).")
             .ValidateOnStart();
 
-        // Nine seeder registrations — kept explicit (rather than reflection
+        // Ten seeder registrations — kept explicit (rather than reflection
         // / attribute-scanning) so the compile-time diff is visible: a new
         // scope is a new line here + a new AppConfigSeedScopes const.
         //
@@ -147,11 +147,14 @@ public static class AppConfigSeedModule
         // (1b) Ontology worklist row — ISS-050 (#3379). The row the BFF Signal read route needs for the Console
         // Worklist; without it GET /api/v1/signals/worklist answers 503 until the first release. H12b runs after H9
         // (the script's ordering note (b) for a fresh environment). Independent of the other scopes.
-        services.AddHttpClient(DataverseWebApiWorklistConfigSeeder.HttpClientName);
-        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiWorklistConfigSeeder(
-            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiWorklistConfigSeeder.HttpClientName),
+        // One generic seeder, registered once per fixed-id row (#3426): the scope name and the definition are its only differences.
+        services.AddHttpClient(DataverseWebApiFixedGridConfigSeeder.HttpClientName);
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiFixedGridConfigSeeder(
+            scopeName: AppConfigSeedScopes.Worklist,
+            definition: () => WorklistGridConfiguration.Embedded,
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiFixedGridConfigSeeder.HttpClientName),
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
-            logger: sp.GetRequiredService<ILogger<DataverseWebApiWorklistConfigSeeder>>()));
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiFixedGridConfigSeeder>>()));
 
         // (1c) Ontology policies — #2300. The policies (and their versions) the stamp's nightly signal evaluator runs; created
         // enabled (owner decision 2026-11-30: on by default, DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate) and owned by the restricted-content owner team H7c recorded (H12b runs after H7c through H9 <- H7c). Independent of
@@ -161,6 +164,18 @@ public static class AppConfigSeedModule
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiPolicySeeder.HttpClientName),
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
             logger: sp.GetRequiredService<ILogger<DataverseWebApiPolicySeeder>>()));
+
+        // (1d) External record Documents row — #3426 / D-51. The sprk_gridconfiguration row (286be8b4-...) the external SPA's
+        // record template loads for every record's Documents section; only scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1
+        // (Deploy-Release.ps1 Phase 2b) wrote it, so a stamp provisioned through L2 alone showed a load error and no Upload
+        // (ACME, 2026-12-03). The same generic seeder as (1b) with this row's definition. Independent of the other scopes (the row
+        // references no other seeded data; the BFF read side admits its id in ExternalAccessModule).
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiFixedGridConfigSeeder(
+            scopeName: AppConfigSeedScopes.ExternalRecordDocuments,
+            definition: () => ExternalRecordDocumentsGridConfiguration.Embedded,
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiFixedGridConfigSeeder.HttpClientName),
+            options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiFixedGridConfigSeeder>>()));
 
         // (2) System workspace layouts — task 151 (Wave G-5) ported from
         // PowerShellAppConfigSeeder (shell-out to

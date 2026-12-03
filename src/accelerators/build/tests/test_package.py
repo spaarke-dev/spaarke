@@ -101,6 +101,15 @@ class CustomInstructionTests(unittest.TestCase):
 
 
 class ReadMeTests(unittest.TestCase):
+    def test_update_step_names_every_renamed_old_skill_folder(self):
+        """0.1 installed the skills under their old names; an updating user must move them out (R3 rename)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.2")))
+        self.assertIn("Updating from version 0.1", text)
+        for old in ("nda-review", "nda-library-review", "legal-hold-review", "accelerator-setup"):
+            self.assertIn(old, pd.RENAMED_IN_0_2)
+            self.assertRegex(text, rf"(?<![a-z-]){old}(?![a-z])", old)
+
     def test_word_steps_cover_the_four_use_cases_and_name_real_package_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             paras = doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.1"))
@@ -161,7 +170,7 @@ class AgentRecipeTests(unittest.TestCase):
                'a new Word file named "<original name> - Spaarke redline.docx".')
         problems = pd.recipe_problems("nda", v02)
         self.assertTrue(any("build a redline itself" in p for p in problems), problems)
-        self.assertTrue(any("/nda-review" in p for p in problems), problems)
+        self.assertTrue(any("/spaarke-nda-review" in p for p in problems), problems)
 
     def test_a_mismatched_knowledge_name_would_be_caught(self):
         a = pd.AGENTS["nda"]

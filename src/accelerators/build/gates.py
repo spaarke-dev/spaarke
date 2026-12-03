@@ -12,6 +12,7 @@ import yaml
 
 SPEC_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+SPAARKE_NAME_RE = re.compile(r"^spaarke(-[a-z0-9]+)+$")  # R3; same pattern as scripts/quality/check-copilot-packages.py
 MAX_COMPANIONS, MAX_FILE, MAX_TOTAL = 20, 5 * 1024 * 1024, 10 * 1024 * 1024
 MAX_PLUGIN_SKILLS = 20
 # Legal for Cowork / Word legal plugin skill names we must not collide with (design §5.7-1)
@@ -71,6 +72,9 @@ def lint_skill(folder, topic_ids):
     name = str(fm.get("name", ""))
     if not name or not NAME_RE.match(name) or len(name) > 64:
         add("name-format", f"name {name!r} must be lowercase letters, digits and hyphens, <= 64 chars")
+    if name and not SPAARKE_NAME_RE.match(name):
+        add("name-prefix", f"name {name!r} must start with 'spaarke-' (Copilot registration rule R3, "
+                           ".claude/constraints/copilot-tenant.md)")
     if name != os.path.basename(os.path.normpath(folder)):
         add("name-folder", f"name {name!r} differs from folder {os.path.basename(folder)!r}")
     if name in RESERVED_NAMES:

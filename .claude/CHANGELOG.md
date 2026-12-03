@@ -7,6 +7,16 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-03 — SPA deploys only from a deploy tag; PR file lists are paginated (FAILURE-MODES G-28, G-29)
+
+`spaarke-SPA-external-access-platform-r4` lessons L-6 and L-8, promoted on the owner's direction (2026-12-03).
+
+- **`.claude/FAILURE-MODES.md`**: G-28 (a dispatched deploy builds its ref at run time, not the approved commit) and G-29 (`gh pr view|list --json files` stops at 100 files per PR, silently).
+- **`.github/workflows/deploy-external-spa.yml`**: new step "Check the deploy ref" runs `scripts/quality/Assert-SpaDeployRef.ps1`, which fails a run not dispatched from `external-spa-<env>-[rollback-]<sha>` on the commit it builds. Controls: `tests/scripts/Assert-SpaDeployRef.Tests.ps1`, added to CI `agent-guard-tests` (`ci-standalone-checks.yml`).
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-gh-pr-files.py` on Bash and PowerShell. It denies `gh pr view|list` with `files` in `--json` and names `gh api --paginate repos/{owner}/{repo}/pulls/<n>/files`. It fails open. Controls: `scripts/quality/tests/test_guard_gh_pr_files.py`.
+- **Skills** `conflict-check`, `project-pipeline`, `worktree-setup`, `code-review` and `SKILL-INTERACTION-GUIDE.md`: the per-PR file lists now use the paginated call.
+- **Docs**: `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md` (deploy step 3) and `docs/procedures/ci-cd-workflow.md` (`deploy-external-spa.yml`).
+
 ###### 2026-11-30 — Copilot registration rules R1–R8 become binding (dev tenant)
 
 `copilot-platform-coordination` (Issue #3006). The owner approved the rules on 2026-11-30 for the dev tenant only, not customer tenants.
