@@ -31,6 +31,8 @@
 
 import { acquireActiveBffToken } from '../auth/msal-auth';
 import { getActiveBackend, type ActiveBackend } from '../auth/backend-selection';
+import { isDevMockEnabled } from '../dev-mock';
+import { getMockDataverseGridResponse } from '../mocks/mock-service';
 import { BffDataverseClient, type AuthenticatedFetchFn } from '@spaarke/ui-components/services/BffDataverseClient';
 import type { IDataverseClient } from '@spaarke/ui-components/services/IDataverseClient';
 
@@ -77,7 +79,24 @@ function executeWithToken(url: string, init: RequestInit | undefined, token: str
 /** One `BffDataverseClient` per active backend (`{bffBaseUrl}/api/v1/external`, the task-015 module read seam). */
 let cached: { key: string; client: BffDataverseClient } | null = null;
 
+/**
+ * Local mock mode (`VITE_DEV_MOCK=true`, dev-mock.ts; #3331): no BFF, no signed-in account. Every read is answered from
+ * the mock responder and never acquires a token (a token request here would start the CIAM sign-in redirect that mock
+ * mode exists to avoid), touches the network or needs an active backend. It is reached only through an
+ * `isDevMockEnabled()` branch, so a built bundle (where that is constant-false) carries none of it (`npm run check:dist`).
+ */
+let mockClient: BffDataverseClient | null = null;
+
+function mockModeClient(): BffDataverseClient {
+  mockClient ??= new BffDataverseClient({
+    authenticatedFetch: async (url, init) => getMockDataverseGridResponse(url, init),
+    bffBaseUrl: 'http://localhost/api/v1/external',
+  });
+  return mockClient;
+}
+
 function clientForActiveBackend(): BffDataverseClient {
+  if (isDevMockEnabled()) return mockModeClient();
   const backend = getActiveBackend();
   const key = `${backend.plane}|${backend.customerKey}|${backend.bffBaseUrl}|${backend.bffScope}`;
   if (!cached || cached.key !== key) {

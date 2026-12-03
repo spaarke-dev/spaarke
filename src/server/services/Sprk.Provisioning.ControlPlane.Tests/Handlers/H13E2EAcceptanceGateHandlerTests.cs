@@ -68,6 +68,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Registry;
@@ -1094,23 +1095,25 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     [Fact]
     public async Task AC40_WorklistPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
     {
-        var worklist = new FakeWorklistVerifier();
+        var gridRows = new FakeGridRowVerifier();
         var repo = new FakeRepository(BuildRun(), etag: "etag-40");
-        var handler = BuildHandler(repo, out _, configureSeams: s => s.Worklist = worklist);
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
 
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
         result.Should().BeOfType<HandlerResult.Success>();
-        worklist.Requests.Should().ContainSingle().Which.Should().Be(new WorklistConfigurationRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        gridRows.RequestsFor(WorklistGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
         repo.LastWrittenRun!.GateStates[H13Gates.WorklistConfigurationVerified].Status.Should().Be(GateState.Verified);
     }
 
     [Fact]
     public async Task AC41_WorklistFailed_Quarantines_AndNeverReachesReady()
     {
-        var worklist = new FakeWorklistVerifier { Outcome = new WorklistConfigurationOutcome.Failed("the worklist row is ABSENT") };
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("the worklist row is ABSENT");
         var repo = new FakeRepository(BuildRun(), etag: "etag-41");
-        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = worklist);
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
 
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
@@ -1125,9 +1128,10 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     [Fact]
     public async Task AC42_WorklistInconclusive_IsResumable_AndNeverReachesReady()
     {
-        var worklist = new FakeWorklistVerifier { Outcome = new WorklistConfigurationOutcome.Inconclusive("GET returned 503") };
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
         var repo = new FakeRepository(BuildRun(), etag: "etag-42");
-        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = worklist);
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
 
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
@@ -1141,7 +1145,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     public async Task AC43_WorklistCheckThrows_IsResumable_NotAnEscape()
     {
         var repo = new FakeRepository(BuildRun(), etag: "etag-43");
-        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Worklist = new ThrowingWorklistVerifier());
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(WorklistGridConfiguration.FixedRowId));
 
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
@@ -1151,22 +1155,32 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         seams.Registry.CallCount.Should().Be(0);
     }
 
-    private sealed class FakeWorklistVerifier : IWorklistConfigurationVerifier
+    // One fake for both fixed grid-configuration rows (7d worklist, 7g external record Documents): the outcome is chosen by the
+    // row id of the definition the handler passes, so a test can fail one row while the other passes.
+    private sealed class FakeGridRowVerifier : IGridConfigurationRowVerifier
     {
-        public WorklistConfigurationOutcome Outcome { get; set; } = new WorklistConfigurationOutcome.Passed("ok");
-        public List<WorklistConfigurationRequest> Requests { get; } = new();
+        public Dictionary<Guid, GridConfigurationRowOutcome> Outcomes { get; } = new();
+        public List<(Guid RowId, GridConfigurationRowRequest Request)> Calls { get; } = new();
 
-        public Task<WorklistConfigurationOutcome> VerifyAsync(WorklistConfigurationRequest request, CancellationToken cancellationToken)
+        public IEnumerable<GridConfigurationRowRequest> RequestsFor(Guid rowId) => Calls.Where(c => c.RowId == rowId).Select(c => c.Request);
+
+        public Task<GridConfigurationRowOutcome> VerifyAsync(
+            GridConfigurationRowRequest request, Func<FixedGridConfigurationDefinition> definition, CancellationToken cancellationToken)
         {
-            Requests.Add(request);
-            return Task.FromResult(Outcome);
+            var rowId = definition().RowId;
+            Calls.Add((rowId, request));
+            return Task.FromResult(Outcomes.TryGetValue(rowId, out var outcome) ? outcome : new GridConfigurationRowOutcome.Passed("ok"));
         }
     }
 
-    private sealed class ThrowingWorklistVerifier : IWorklistConfigurationVerifier
+    // Throws for one row only (the other passes), so each row's catch is proven separately.
+    private sealed class ThrowingGridRowVerifier(Guid throwsForRow) : IGridConfigurationRowVerifier
     {
-        public Task<WorklistConfigurationOutcome> VerifyAsync(WorklistConfigurationRequest request, CancellationToken cancellationToken)
-            => throw new InvalidOperationException("boom");
+        public Task<GridConfigurationRowOutcome> VerifyAsync(
+            GridConfigurationRowRequest request, Func<FixedGridConfigurationDefinition> definition, CancellationToken cancellationToken)
+            => definition().RowId == throwsForRow
+                ? throw new InvalidOperationException("boom")
+                : Task.FromResult<GridConfigurationRowOutcome>(new GridConfigurationRowOutcome.Passed("ok"));
     }
 
     // ---------- AC-44..47 (#2429): the customer owner teams (H7c) gate Ready ----------
@@ -1363,6 +1377,107 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         seams.Registry.CallCount.Should().Be(0);
     }
 
+    // ---------- AC-52..57 (#3426, D-51): the external record Documents row (step 7g) gates Ready ----------
+
+    [Fact]
+    public async Task AC52_ExternalDocumentsPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-52");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(ExternalRecordDocumentsGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        gridRows.Calls.Select(c => c.RowId).Should().BeEquivalentTo(
+            new[] { WorklistGridConfiguration.FixedRowId, ExternalRecordDocumentsGridConfiguration.FixedRowId }, "7d and 7g each run once");
+        var gates = repo.LastWrittenRun!.GateStates;
+        gates[H13Gates.ExternalRecordDocumentsConfigurationVerified].Status.Should().Be(GateState.Verified);
+        H13Gates.ExternalRecordDocumentsConfigurationVerified.Should().Be("h13-external-record-documents-configuration");
+    }
+
+    [Fact]
+    public async Task AC53_ExternalDocumentsFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] =
+            new GridConfigurationRowOutcome.Failed("the external record documents row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-53");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+        failure.RejectionCode.Should().Be("h13-external-record-documents-configuration-failed");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-ExternalRecordDocumentsGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Apply-WorklistGridConfiguration.ps1", "the remedy names this row's script");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC54_ExternalDocumentsInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-54");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationInconclusive);
+        failure.RejectionCode.Should().Be("h13-external-record-documents-configuration-inconclusive");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC55_ExternalDocumentsCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-55");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(ExternalRecordDocumentsGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC56_WorklistPassesButDocumentsFail_StillQuarantines_WithTheDocumentsCode()
+    {
+        // The two rows are independent: a healthy worklist does not mask a missing Documents row, and the worklist's own code is not used.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("INACTIVE");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-56");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC57_WorklistFailsAndDocumentsFail_ReportsTheWorklistFirst()
+    {
+        // Precedence (a4) before (a7): the worklist's quarantine code wins when both rows fail; fixing it surfaces the Documents row on the resume.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-57");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
+    }
+
     private sealed class FakePolicyVerifier : IPolicyConfigurationVerifier
     {
         public PolicyConfigurationOutcome Outcome { get; set; } = new PolicyConfigurationOutcome.Passed("ok");
@@ -1412,7 +1527,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public ICostEnvelopeChecker Cost { get; set; } = FakeCostChecker.WithinBudget();
         public IRegistrySetupStatusUpdater Registry { get; set; } = FakeRegistryUpdater.Success();
         public ICustomerMailboxVerifier Mailbox { get; set; } = new FakeMailboxVerifier();   // task 263 — Passed by default
-        public IWorklistConfigurationVerifier Worklist { get; set; } = new FakeWorklistVerifier();   // ISS-050 — Passed by default
+        public IGridConfigurationRowVerifier GridRows { get; set; } = new FakeGridRowVerifier();   // ISS-050 worklist + #3426 external record Documents — Passed by default
         public ICustomerOwnerTeamsVerifier OwnerTeams { get; set; } = new FakeOwnerTeamsVerifier();   // #2429 — Passed by default
         public IPolicyConfigurationVerifier Policies { get; set; } = new FakePolicyVerifier();   // #2300 — Passed by default
 
@@ -1470,7 +1585,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, seams.Worklist, seams.OwnerTeams, seams.Policies, Options.Create(options),
+            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 

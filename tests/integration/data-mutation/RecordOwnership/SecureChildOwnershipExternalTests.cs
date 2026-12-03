@@ -185,7 +185,7 @@ public sealed class SecureChildOwnershipExternalTests : IClassFixture<ExternalCh
             new CreateExternalTodoRequest { SprkName = "Respond" },
             ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Project)!, projectId, "Project", null, team);
         var @event = ExternalDataService.BuildEventCreatePayload(
-            ExternalDataService.TodoRootKind.Project, projectId, new CreateExternalEventRequest { SprkName = "Hearing" }, team);
+            ExternalDataService.TodoRootKind.Project, projectId, new CreateExternalEventRequest { SprkName = "Hearing" }, team, "Project", null);
         var document = ExternalDataService.BuildDocumentCreatePayload(
             ExternalDataService.DocumentParentKind.Project, projectId, new ExternalUploadedFilePointers("b!drive", "item-1", "brief.pdf", 3, null), team);
 
@@ -371,7 +371,7 @@ public sealed class ExternalChildOwnershipTestFixture : ExternalCollaborationTes
             CancellationToken ct = default)
         {
             EventCreators.Add(creator);
-            EventOwners.Add(BoundOwner(BuildEventCreatePayload(rootKind, rootId, request, owningTeamId)));
+            EventOwners.Add(BoundOwner(BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, "", null)));
             return Task.FromResult(new ExternalEventDto { SprkEventid = Guid.NewGuid().ToString(), SprkName = request.SprkName });
         }
 
