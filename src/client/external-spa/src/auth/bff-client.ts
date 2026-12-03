@@ -167,26 +167,48 @@ export interface ExternalUserContextResponse {
    */
   writeAccessPerRecord?: boolean;
   /** List of projects the user can access, with their current access level */
-  projects: Array<{
-    /** Secure Project record ID */
-    projectId: string;
-    /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
-    accessLevel: string;
-  }>;
+  projects: Array<
+    MeActionFlags & {
+      /** Secure Project record ID */
+      projectId: string;
+      /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
+      accessLevel: string;
+    }
+  >;
   /**
    * The caller's access level on each MATTER and WORK ASSIGNMENT they can read (R4 task 008, uac-r2 condition A). Same
    * display strings as `projects`. For the header's "Your access" only: for a `writeAccessPerRecord` caller it is the
    * composed READ view and never decides a write action. A record absent here has no level to show. Absent (a BFF that
    * predates it) is "not said", never a level.
    */
-  records?: Array<{
-    /** `"matter"` or `"workassignment"`. */
-    recordType: string;
-    /** The record's Dataverse id. */
-    recordId: string;
-    /** "ViewOnly", "Collaborate" or "FullAccess". */
-    accessLevel: string;
-  }>;
+  records?: Array<
+    MeActionFlags & {
+      /** `"matter"` or `"workassignment"`. */
+      recordType: string;
+      /** The record's Dataverse id. */
+      recordId: string;
+      /** "ViewOnly", "Collaborate" or "FullAccess". */
+      accessLevel: string;
+    }
+  >;
+}
+
+/**
+ * What the routes behind three actions would answer for the caller on ONE `/me` entry (R4, #3576 / #3159), computed by the
+ * BFF with the same decision each route enforces (its Workforce-role ceiling, then its own filter). They authorize nothing:
+ * they decide only what the SPA OFFERS, and every route re-checks. Only an explicit `true` offers the action; `false`, `null`
+ * and absent (a read the BFF could not complete, eBilling off, or a BFF that predates them) all hide it, silently.
+ */
+export interface MeActionFlags {
+  /** `POST /contact-grants` for this record would be admitted ("Invite user"). */
+  canInvite?: boolean | null;
+  /** `GET /contact-grants` for this record would be admitted ("Access you granted"). */
+  canListIssuedGrants?: boolean | null;
+  /**
+   * The caller-and-record part of `POST /{core}/{id}/invoice-submissions` would be admitted ("Submit invoice"; eBilling only).
+   * The firm's link to the record is still per firm: the firm-records read decides it.
+   */
+  canSubmitInvoice?: boolean | null;
 }
 
 // Token acquisition is delegated to msal-auth.ts (acquireActiveBffToken — host-selected strategy)

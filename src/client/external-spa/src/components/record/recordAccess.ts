@@ -9,8 +9,10 @@
  *       template (`levelVerdictOf`, `listCreateRightOf`; D-9: the project page follows it too). Add event is also shown
  *       only when the list names at least one event type the caller may pick (`addEventRightOf`, `creatableEventTypes`,
  *       task 015);
- *   (a2) whether "Submit invoice" is offered (task 007, FR-10): `submitInvoiceRightOf`, from `/me` `firms` and the
- *       firm-records answers (read by `actions/SubmitInvoiceAction.tsx`);
+ *   (a2) whether "Submit invoice" is offered (task 007, FR-10): `submitInvoiceRightOf`, from the record's `/me`
+ *       `canSubmitInvoice` flag (#3576 / #3159) and the firm-records answers (read by `actions/SubmitInvoiceAction.tsx`);
+ *       and whether "Invite user" and "Access you granted" are (`inviteActionLevelOf`, `inviteLevelOf`: the project's `/me`
+ *       `canInvite` / `canListIssuedGrants`);
  *   (b) the header's "Your access" value: `yourAccessOf`, from `recordAccessFactsOf` (the caller's `/me` level for the
  *       record, nothing else);
  *   (c) the one short "why" line a read-only section shows: `readOnlyNoteOf`;
@@ -37,8 +39,7 @@
  */
 import type { InvoiceCoreRecordKind } from '@spaarke/ui-components/components/InvoiceSubmission';
 import type { InvoiceFirmRecordsResponse } from '../../api/web-api-client';
-import type { BackendPlane } from '../../auth/backend-selection';
-import type { ExternalUserContextResponse } from '../../auth/bff-client';
+import type { ExternalUserContextResponse, MeActionFlags } from '../../auth/bff-client';
 import { canCreate as levelCanCreate, canInvite, mapAccessLevelString } from '../../hooks/useAccessLevel';
 import { AccessLevel } from '../../types';
 import type { RecordHostAction, RecordSectionId, RecordToolbarActionId } from './recordTemplate.types';
@@ -224,17 +225,32 @@ export function recordLevelOf(
   recordId: string,
   callerContext: ExternalUserContextResponse | null
 ): AccessLevel | undefined {
+  return levelOf(meEntryOf(root, recordId, callerContext)?.accessLevel);
+}
+
+/** One `/me` entry: its display level and the BFF's action flags (`MeActionFlags`). */
+type MeEntry = MeActionFlags & { accessLevel: string };
+
+/**
+ * The caller's `/me` entry for this record: its `projects` entry for a project, its `records` entry for a matter or a work
+ * assignment (matched case-insensitively by id). `undefined` while `/me` is unknown, for every other root, and when the
+ * record has no entry.
+ */
+function meEntryOf(
+  root: string | undefined,
+  recordId: string,
+  callerContext: ExternalUserContextResponse | null
+): MeEntry | undefined {
   if (!root || !callerContext) return undefined;
   const wanted = recordId.toLowerCase();
   if (root === 'projects') {
-    return levelOf(callerContext.projects.find(p => p.projectId.toLowerCase() === wanted)?.accessLevel);
+    return callerContext.projects.find(p => p.projectId.toLowerCase() === wanted);
   }
   const recordType = Object.prototype.hasOwnProperty.call(RECORD_TYPE_OF_ROOT, root)
     ? RECORD_TYPE_OF_ROOT[root]
     : undefined;
   if (!recordType || !Array.isArray(callerContext.records)) return undefined;
-  const entry = callerContext.records.find(r => r.recordType === recordType && r.recordId.toLowerCase() === wanted);
-  return levelOf(entry?.accessLevel);
+  return callerContext.records.find(r => r.recordType === recordType && r.recordId.toLowerCase() === wanted);
 }
 
 /** What the template knows about the caller on this record, for "Your access" and the read-only lines. */
@@ -263,63 +279,47 @@ export function recordAccessFactsOf(
 }
 
 /**
- * The caller's `/me` level on this PROJECT when it lets them invite colleagues (Collaborate or Full Access; owner C4), else
- * `undefined` (R4 D-53, #3469: the Contacts section's "Invite user" and the caller's issued grants).
+ * The caller's `/me` level on this PROJECT when "Access you granted" (the caller's issued grants, `GET /contact-grants`) is
+ * shown, else `undefined` (R4 D-53, #3469; #3576).
  *
- * Fails closed and shows nothing it does not know: a level is returned only when `/me` has answered AND names a recognised
- * level for THIS project (`recordLevelOf`: no entry, an unrecognised label and an unknown or failed `/me` are all
- * `undefined`, never View Only by guess). Only a project (`root` `projects`) qualifies: the grant route is the project's.
- * It is the retired Project page's rule (`canInvite(useAccessLevel(id))`) with one addition: a caller `/me` identifies as a
- * workforce systemuser (`systemUserId` set, whether or not it also has a linked contact and a `writeAccessPerRecord`
- * level) is never offered it. The grant, list and revoke routes (`ContactGrantorAuthorizationFilter`) are for contact
- * principals only and answer a workforce caller 403 `use_manage_access`. A contact caller with `writeAccessPerRecord` and
- * a level for the project still qualifies. The server re-checks the caller's effective level on every grant.
+ * The SERVER decides (#3576, FR-06/07: no offered action may answer 403): the project's `/me` entry must say
+ * `canListIssuedGrants: true`, which the BFF computes with the list route's own decision — the Workforce-role ceiling
+ * the route declares, then `ContactGrantorAuthorizationFilter` (a contact principal with Collaborate or Full Access). So a
+ * workforce systemuser (403 `use_manage_access`) and a workforce contact whose role lacks the list's privileges get
+ * `false`, and a workforce contact whose role holds them gets `true`, with no plane guess here. `false`, `null` and absent
+ * (unknown, or a BFF that predates the flag) all hide it, silently.
  *
- * The workforce PLANE is hidden too (`plane` is the active backend's, `activePlaneOrNull`; the `callerMaySubmitInvoices`
- * rule, D-41): a workforce contact (no `systemUserId`, a contact principal with a Collaborate grant on a project since
- * FR-24) passes the checks above, but all three contact-grant routes also apply the Workforce-role ceiling
- * (`ContactGrantEndpoints`, `WorkforceRoleCeilingGate`) and refuse it 403, and `/me` carries nothing that says so. Until
- * that is answered the grant and the issued-grants list are hidden on that plane (FR-06/07: no offered action may answer
- * 403). `null` (no backend active) leaves the rules above alone. A display rule only: the server re-checks every call.
+ * The level is returned as well (the dialog's ceiling), so it must also be a recognised Collaborate or Full Access for THIS
+ * project (`recordLevelOf`; nothing by guess). Only a project (`root` `projects`) qualifies for now: `/me` flags matters
+ * and work assignments too, but the Contacts section is the project's. A display rule only: the server re-checks every call.
  */
 export function inviteLevelOf(
   root: string | undefined,
   recordId: string,
-  callerContext: ExternalUserContextResponse | null,
-  plane: BackendPlane | null
+  callerContext: ExternalUserContextResponse | null
 ): AccessLevel | undefined {
   if (root !== 'projects') return undefined;
-  if (plane === 'workforce') return undefined;
-  if (typeof callerContext?.systemUserId === 'string' && callerContext.systemUserId !== '') return undefined;
+  if (meEntryOf(root, recordId, callerContext)?.canListIssuedGrants !== true) return undefined;
   const level = recordLevelOf(root, recordId, callerContext);
   return level !== undefined && canInvite(level) ? level : undefined;
 }
 
 /**
- * Whether `/me` SAYS the caller belongs to no active organization: `firms` is an array and empty. `firms` is the caller
- * contact's CONFERRING organization memberships, read by the same call (`ReadCallerFirmsAsync`, over
- * `ExternalParticipationService.ReadOrganizationMembershipsAsync`) as the one `ContactGrantorAuthorizationFilter` refuses a
- * grant on (403 `no_organization`). But the BFF fills it only with eBilling on: `null` or absent is "unknown" (eBilling
- * off, or a read that failed), never "none", so only an explicit empty array counts here and unknown shows what it showed.
- */
-export function callerHasNoOrganization(callerContext: ExternalUserContextResponse | null): boolean {
-  const firms = callerContext?.firms;
-  return Array.isArray(firms) && firms.length === 0;
-}
-
-/**
- * The level behind the "Invite user" ACTION: `inviteLevelOf`, and not when `/me` says the caller belongs to no active
- * organization (`callerHasNoOrganization`): the grant route needs one (403 `no_organization`). The issued-grants LIST does
- * not (its route asks no organization), so it follows `inviteLevelOf` alone.
+ * The level behind the "Invite user" ACTION (`POST /contact-grants`) on this PROJECT, else `undefined` (#3576). As
+ * `inviteLevelOf`, but the entry must say `canInvite: true`: the BFF's answer of the grant route's own decision (its
+ * Workforce-role ceiling, a contact principal, Collaborate or Full Access, AND an active organization — the route's 403
+ * `no_organization`), so neither the caller's plane nor `/me` `firms` is consulted. A workforce contact whose role holds the
+ * grant privileges is offered it; a CIAM partner the BFF did not flag is not. `false`, `null` and absent all hide it.
  */
 export function inviteActionLevelOf(
   root: string | undefined,
   recordId: string,
-  callerContext: ExternalUserContextResponse | null,
-  plane: BackendPlane | null
+  callerContext: ExternalUserContextResponse | null
 ): AccessLevel | undefined {
-  if (callerHasNoOrganization(callerContext)) return undefined;
-  return inviteLevelOf(root, recordId, callerContext, plane);
+  if (root !== 'projects') return undefined;
+  if (meEntryOf(root, recordId, callerContext)?.canInvite !== true) return undefined;
+  const level = recordLevelOf(root, recordId, callerContext);
+  return level !== undefined && canInvite(level) ? level : undefined;
 }
 
 /** The rights a project caller's `/me` level gates (the message thread is not one: it follows the thread alone). */
@@ -392,20 +392,37 @@ export function callerFirmIdsOf(callerContext: ExternalUserContextResponse | nul
 }
 
 /**
- * Whether "Submit invoice" may be offered at all (the Invoices grid command and the record view's action): `/me` `firms` is a
- * non-empty array AND the caller did not sign in on the workforce plane (SPA-r4 task 040, owner 2026-11-25). A workforce
- * contact with record grants sees the Invoices tab, and `/me` can list firms for it, but the submit routes also apply the
- * Workforce-role ceiling, which `firms` does not reflect; whether a workforce contact may submit at all is ebilling's
- * question. Until it is answered the command is hidden on that plane, so the UI never offers a submit the server may
- * refuse. `plane` is the active backend's (`activePlaneOrNull`); `null` (no backend active, so no `/me` was read in the
- * app) leaves the firms rule alone. A display rule only: the server re-checks every submission.
+ * Whether "Submit invoice" may be offered at all (the Invoices grid command): at least one `/me` entry, a project or a
+ * `records` matter / work assignment, says `canSubmitInvoice: true` (#3576 / #3159). The BFF computes that flag with the
+ * submit route's own decision: the Workforce-role ceiling the route declares, then the caller-and-record part of
+ * `ExternalInvoiceSubmissionAuthorizationFilter` (not a systemuser, Read and Create on the record, at least one firm). It is
+ * sent only with eBilling on. So a workforce contact whose role may submit IS offered it (owner, #3159), one whose role may
+ * not is not, and no plane is guessed here. `false`, `null` and absent all hide it, silently. A display rule only: the server
+ * re-checks every submission.
  */
-export function callerMaySubmitInvoices(
+export function callerMaySubmitInvoices(callerContext: ExternalUserContextResponse | null): boolean {
+  if (!callerContext) return false;
+  return (
+    callerContext.projects.some(p => p.canSubmitInvoice === true) ||
+    (Array.isArray(callerContext.records) && callerContext.records.some(r => r.canSubmitInvoice === true))
+  );
+}
+
+/** The route root of each invoice-submission kind, for its `/me` entry (`meEntryOf`). */
+const ROOT_OF_INVOICE_KIND: Readonly<Record<InvoiceCoreRecordKind, string>> = {
+  matter: 'matters',
+  project: 'projects',
+  workassignment: 'workassignments',
+};
+
+/** Whether THIS record's `/me` entry says `canSubmitInvoice: true` (see `callerMaySubmitInvoices`); unknown is no. */
+export function recordMaySubmitInvoice(
   callerContext: ExternalUserContextResponse | null,
-  plane: BackendPlane | null
+  kind: InvoiceCoreRecordKind | undefined,
+  recordId: string
 ): boolean {
-  if (plane === 'workforce') return false;
-  return callerFirmIdsOf(callerContext).length > 0;
+  if (!kind) return false;
+  return meEntryOf(ROOT_OF_INVOICE_KIND[kind], recordId, callerContext)?.canSubmitInvoice === true;
 }
 
 const FIRM_RECORD_LIST_OF_KIND: Readonly<Record<InvoiceCoreRecordKind, 'matters' | 'projects' | 'workAssignments'>> = {
@@ -415,20 +432,20 @@ const FIRM_RECORD_LIST_OF_KIND: Readonly<Record<InvoiceCoreRecordKind, 'matters'
 };
 
 /**
- * Whether the record view offers "Submit invoice" on this record. `callerMaySubmitInvoices` must hold (firms, and not the
- * workforce plane) AND the firm-records answer of at least one of those firms must list this record's id under its kind. A failed, unanswered or
- * non-listing answer is a no (hidden), for every firm. The server re-checks Read, Create and the firm link on submit; this
- * is the display rule only.
+ * Whether the record view offers "Submit invoice" on this record. The record's own `/me` entry must say
+ * `canSubmitInvoice: true` (`recordMaySubmitInvoice`: the route's ceiling and caller-and-record checks) AND the
+ * firm-records answer of at least one of the caller's firms (`/me` `firms`) must list this record's id under its kind (the
+ * firm's link to the record, D-106, which `/me` does not decide). A failed, unanswered or non-listing answer is a no
+ * (hidden), for every firm. The server re-checks Read, Create and the firm link on submit; this is the display rule only.
  */
 export function submitInvoiceRightOf(input: {
   callerContext: ExternalUserContextResponse | null;
-  plane: BackendPlane | null;
   kind: InvoiceCoreRecordKind | undefined;
   recordId: string;
   reads: Readonly<Record<string, FirmRecordsRead>>;
 }): boolean {
-  const { callerContext, plane, kind, recordId, reads } = input;
-  if (!kind || !callerMaySubmitInvoices(callerContext, plane)) return false;
+  const { callerContext, kind, recordId, reads } = input;
+  if (!kind || !recordMaySubmitInvoice(callerContext, kind, recordId)) return false;
   const wanted = recordId.toLowerCase();
   return callerFirmIdsOf(callerContext).some(firmId => {
     const read = reads[firmId];

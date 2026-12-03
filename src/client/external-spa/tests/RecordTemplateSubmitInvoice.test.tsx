@@ -1,7 +1,8 @@
 /**
  * R4 task 007 (FR-10), moved by task 010 — "Submit invoice" in the record template: shown on a Matter, Project or Work
- * assignment only when `/me` `firms` is a non-empty array AND the firm-records answer of at least one of those firms lists
- * the record; never on an Invoice, a Service request or a Document. A Matter and a Project show it in the Invoices
+ * assignment only when the record's own `/me` entry says `canSubmitInvoice: true` (#3576 / #3159: the BFF's answer of the
+ * submit route's own checks; the signed-in plane is not consulted), `/me` `firms` is a non-empty array AND the firm-records
+ * answer of at least one of those firms lists the record; never on an Invoice, a Service request or a Document. A Matter and a Project show it in the Invoices
  * section's header, a Work assignment (no Invoices section) in the record header. The click opens the shared submission
  * wizard in a child `SprkModal` over the record with that record fixed (`lockedRecord`); nothing navigates; Done, or any
  * other close once the server accepted the submission, re-reads the Invoices section.
@@ -88,7 +89,13 @@ const OFFERING = [
 const MATTER = OFFERING[0];
 
 type FirmAnswer =
-  | { matters?: readonly string[]; projects?: readonly string[]; workAssignments?: readonly string[]; partial?: boolean; truncated?: boolean }
+  | {
+      matters?: readonly string[];
+      projects?: readonly string[];
+      workAssignments?: readonly string[];
+      partial?: boolean;
+      truncated?: boolean;
+    }
   | 'fail'
   | 'pending';
 
@@ -99,12 +106,39 @@ interface Net {
   firmRecords: Record<string, FirmAnswer>;
 }
 
-const meOf = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  contactId: guid(7),
-  email: 'me@example.test',
-  projects: [],
-  ...extra,
-});
+type Kind = (typeof OFFERING)[number]['kind'];
+type SubmitFlag = boolean | null | 'absent';
+
+/** The records the default `/me` lists (with `canSubmitInvoice`): the three offering ones and the matter's browse neighbours. */
+const LISTED: ReadonlyArray<readonly [Kind, string]> = [
+  ...OFFERING.map(o => [o.kind, o.id] as const),
+  ['matter', guid(202)],
+  ['matter', guid(203)],
+];
+
+/**
+ * `/me`: by default an entry for every `LISTED` record saying `canSubmitInvoice: true` (#3576 / #3159: the BFF's answer of
+ * the submit route's ceiling and caller-and-record checks), a project in `projects`, a matter or work assignment in
+ * `records`. `flag` sets that flag on every entry (`'absent'` leaves it out).
+ */
+const meOf = (
+  extra: Record<string, unknown> = {},
+  flag: SubmitFlag = true,
+  listed: ReadonlyArray<readonly [Kind, string]> = LISTED
+): Record<string, unknown> => {
+  const flags = flag === 'absent' ? {} : { canSubmitInvoice: flag };
+  return {
+    contactId: guid(7),
+    email: 'me@example.test',
+    projects: listed
+      .filter(([kind]) => kind === 'project')
+      .map(([, id]) => ({ projectId: id, accessLevel: 'Collaborate', ...flags })),
+    records: listed
+      .filter(([kind]) => kind !== 'project')
+      .map(([kind, id]) => ({ recordType: kind, recordId: id, accessLevel: 'Collaborate', ...flags })),
+    ...extra,
+  };
+};
 
 /** A firm-records body listing `id` under `list` (and nothing under the others). */
 const listing = (list: (typeof OFFERING)[number]['list'], id: string): FirmAnswer => ({ [list]: [id] });
@@ -359,10 +393,55 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
     SLOW
   );
 
+  it.each(
+    OFFERING.flatMap(o =>
+      (
+        [
+          ['false (the submit route would refuse: e.g. a workforce role without SubmitInvoiceTo)', false],
+          ['null (a read the BFF could not complete)', null],
+          ['absent', 'absent'],
+        ] as const
+      ).map(([label, flag]) => ({ ...o, flagLabel: label, flag }))
+    )
+  )(
+    'must-fire (#3576): $label whose /me entry says canSubmitInvoice $flagLabel hides it even when the firm lists the record, and reads no firm records',
+    async ({ entity, id, list, flag }) => {
+      // One-variable twin of the "offered" case: only the server's flag on this record's /me entry differs.
+      install({ me: meOf({ firms: [FIRM_A] }, flag), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
+      const dialog = await openRecord({ entity, ids: [id] });
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
+      await settle();
+
+      expect(submitButton(dialog)).toBeNull();
+      expect(toolbarOf(dialog)).not.toContain('submitInvoice');
+      expect(invoicesHeaderOf(dialog)).toEqual([]);
+      expect(firmRecordReads()).toEqual([]);
+    },
+    SLOW
+  );
+
+  it(
+    "must-fire: the flag is per record: another record's canSubmitInvoice true does not offer it on this one",
+    async () => {
+      const others = LISTED.filter(([kind, id]) => !(kind === 'matter' && id === MATTER.id));
+      install({
+        me: meOf({ firms: [FIRM_A] }, true, others),
+        firmRecords: { [FIRM_A.firmId]: listing('matters', MATTER.id) },
+      });
+      const dialog = await openRecord();
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
+      await settle();
+
+      expect(submitButton(dialog)).toBeNull();
+      expect(firmRecordReads()).toEqual([]);
+    },
+    SLOW
+  );
+
   it.each(OFFERING)(
-    '$label: the workforce plane hides it even when the firm lists the record, and reads no firm records (SPA-r4 task 040)',
+    'must-not-fire (#3159, capability restored): $label for a workforce-plane contact whose /me entry says canSubmitInvoice true',
     async ({ entity, id, list }) => {
-      // One-variable twin of the "offered" case: only the signed-in plane differs.
+      // One-variable twin of the "offered" case: only the signed-in plane differs, and it is not consulted.
       activateBackend('workforce', {
         customerKey: 'contoso',
         displayName: 'Contoso',
@@ -372,13 +451,8 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       try {
         install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
         const dialog = await openRecord({ entity, ids: [id] });
-        await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
-        await settle();
-
-        expect(submitButton(dialog)).toBeNull();
-        expect(toolbarOf(dialog)).not.toContain('submitInvoice');
-        expect(invoicesHeaderOf(dialog)).toEqual([]);
-        expect(firmRecordReads()).toEqual([]);
+        await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
+        expect(firmRecordReads()).toEqual([FIRM_A.firmId]);
       } finally {
         clearActiveBackend();
       }

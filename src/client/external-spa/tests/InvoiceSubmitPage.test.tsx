@@ -91,8 +91,27 @@ interface Script {
 
 const FIRM_ALPHA = { firmId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Alpha LLP' };
 const FIRM_BETA = { firmId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Beta & Co' };
-const meWith = (firms: unknown) => () =>
-  json(200, { contactId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', email: 'ann@firm.example', projects: [], firms });
+const FLAGGED_PROJECT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+/**
+ * `/me` with these `firms`, and one project entry carrying the BFF's `canSubmitInvoice` (#3576 / #3159): by default `true`
+ * when `firms` is non-empty, `false` when it is empty, and absent when `firms` is not an array (eBilling off: the BFF sends
+ * neither). `'absent'` leaves the flag out.
+ */
+const meWith =
+  (firms: unknown, canSubmitInvoice: boolean | null | 'absent' = Array.isArray(firms) ? firms.length > 0 : 'absent') =>
+  () =>
+    json(200, {
+      contactId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      email: 'ann@firm.example',
+      projects: [
+        {
+          projectId: FLAGGED_PROJECT,
+          accessLevel: 'Collaborate',
+          ...(canSubmitInvoice === 'absent' ? {} : { canSubmitInvoice }),
+        },
+      ],
+      firms,
+    });
 
 let calls: Call[];
 let script: Script;
@@ -1266,16 +1285,33 @@ describe('Invoices widget — Submit invoice entry (FR-18, FR-45)', () => {
     SLOW
   );
 
-  it(
-    'hands the grid no command on the workforce plane, even when /me lists firms (SPA-r4 task 040)',
-    async () => {
-      // The default /me lists a firm, which on the CIAM plane offers the command (first test above).
-      const { InvoicesWidgetBody } = await load('workforce');
+  it.each([
+    ['false (the submit route would refuse: e.g. a workforce role without SubmitInvoiceTo)', false],
+    ['null (a read the BFF could not complete)', null],
+    ['absent', 'absent'],
+  ] as const)(
+    'must-fire (#3576): hands the grid no command when every /me entry says canSubmitInvoice %s, even with firms listed',
+    async (_name, flag) => {
+      // One-variable twin of the first test: /me still lists a firm; only the server's flag differs.
+      script.me = meWith([FIRM_ALPHA], flag);
+      const { InvoicesWidgetBody } = await load();
       renderWidget(InvoicesWidgetBody);
       await waitFor(() => expect(calls.length).toBeGreaterThan(0));
       await new Promise(r => setTimeout(r, 100));
       expect(screen.queryByRole('button', { name: /submit invoice/i })).toBeNull();
       expect(screen.getByTestId('invoices-grid')).toBeTruthy();
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire (#3159, capability restored): a workforce-plane contact whose /me entry says canSubmitInvoice true gets the command',
+    async () => {
+      // The default /me lists a firm and flags its project entry; the plane is not consulted.
+      const { InvoicesWidgetBody } = await load('workforce');
+      renderWidget(InvoicesWidgetBody);
+      const action = await screen.findByRole('button', { name: /submit invoice/i }, SLOW);
+      expect(screen.getByTestId('invoices-grid').contains(action)).toBe(true);
     },
     SLOW
   );
