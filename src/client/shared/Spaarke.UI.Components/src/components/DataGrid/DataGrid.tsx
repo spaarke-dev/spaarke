@@ -948,7 +948,8 @@ function columnMinWidth(label: string, configuredWidth: number): number {
  *   $100. A row with no amount (null, undefined, '', or text with no number) sorts LOWEST: first ascending and last
  *   descending, the same place an empty cell already took when the grid compared display strings. Two empty rows tie.
  * - A column whose cell shows a server label (either row has one, not a date or percentage column) compares those
- *   labels, so an option set sorts as it reads, not by its integer (#3050).
+ *   labels, so an option set sorts as it reads, not by its integer (#3050). Two numbers whose labels have no letters
+ *   (a labelled Whole Number or Decimal) stay numeric.
  * - Two numbers compare numerically (any renderer).
  * - Date renderers compare the raw ISO text (the display string is locale order, not time order).
  * - Everything else compares what the cell shows (an option set or lookup is an object, which would otherwise compare as
@@ -971,14 +972,18 @@ export function compareColumnValues(
   }
   // A cell that shows a server label (an option set or badge read through Xrm.WebApi is an integer with a label beside
   // it) sorts on that label, before the numbers shortcut below: Draft (1) comes after Active (2) under "A to Z" (#3050).
-  // The client-formatted renderers (dates, percentages) never show the label, so they skip this.
+  // The client-formatted renderers (dates, percentages) never show the label, so they skip this. Dataverse also labels
+  // plain numbers ("1,200" beside 1200): two numbers whose labels hold no letters stay numeric, so 900 sorts before 1,200.
+  const aLabel = formattedLabelOf(a, column.name);
+  const bLabel = formattedLabelOf(b, column.name);
+  const bothNumbers = typeof aVal === 'number' && typeof bVal === 'number';
+  const wordy = (label: string | undefined): boolean => label !== undefined && /\p{L}/u.test(label);
   if (
     !CLIENT_FORMATTED_RENDERERS.has(column.renderer) &&
-    (formattedLabelOf(a, column.name) !== undefined || formattedLabelOf(b, column.name) !== undefined)
+    (aLabel !== undefined || bLabel !== undefined) &&
+    (!bothNumbers || wordy(aLabel) || wordy(bLabel))
   ) {
-    return renderCellValue(aVal, column.renderer, formattedLabelOf(a, column.name)).localeCompare(
-      renderCellValue(bVal, column.renderer, formattedLabelOf(b, column.name))
-    );
+    return renderCellValue(aVal, column.renderer, aLabel).localeCompare(renderCellValue(bVal, column.renderer, bLabel));
   }
   if (typeof aVal === 'number' && typeof bVal === 'number') {
     return aVal - bVal;

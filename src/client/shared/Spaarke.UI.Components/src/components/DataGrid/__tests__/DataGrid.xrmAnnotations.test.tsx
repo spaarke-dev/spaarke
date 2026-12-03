@@ -169,6 +169,17 @@ describe('Xrm annotation rows - export and sort follow the cell text', () => {
     expect(compareColumnValues({ statuscode: 9 }, { statuscode: 10 }, statusCol)).toBeLessThan(0);
     expect(compareColumnValues({ qty: 9 }, { qty: 10 }, { name: 'qty', renderer: 'default' })).toBeLessThan(0);
   });
+
+  it('a labelled number column (Dataverse labels Whole Number and Decimal too) still sorts numerically: 900 before 1,200', () => {
+    const qtyCol = { name: 'sprk_qty', renderer: 'default' };
+    const small = { sprk_qty: 900, [`sprk_qty${SUFFIX}`]: '900' };
+    const big = { sprk_qty: 1200, [`sprk_qty${SUFFIX}`]: '1,200' };
+    expect(compareColumnValues(small, big, qtyCol)).toBeLessThan(0);
+    expect(compareColumnValues(big, small, qtyCol)).toBeGreaterThan(0);
+    const mapSmall = { sprk_qty: 900, '@formattedValues': { sprk_qty: '900.00' } };
+    const mapBig = { sprk_qty: 1200, '@formattedValues': { sprk_qty: '1,200.00' } };
+    expect(compareColumnValues(mapSmall, mapBig, qtyCol)).toBeLessThan(0);
+  });
 });
 
 describe('DataGrid - an Xrm option-set column sorts and exports in label order (#3050)', () => {
