@@ -10,6 +10,9 @@
  */
 import {
   candidateDisplayName,
+  candidateMatchReason,
+  contributorPhrase,
+  rationaleSentence,
   deriveConnections,
   derivePrimaryReview,
   flattenPrimaryCandidates,
@@ -181,13 +184,81 @@ describe('derivePrimaryReview — the filed record names its card (task 149, the
     expect(model.primary?.targetName).not.toBe(FILE_NAME);
   });
 
-  it("the candidate's own targetName wins over the filed lookup's name", () => {
+  it("the filed lookup's live name wins over a name recorded in the provenance (a record renamed after filing)", () => {
     const json = JSON.stringify(
-      doc([matterCandidate([attachmentDocument], { written: true, targetName: 'Engine Supplied Name' })], true)
+      doc([matterCandidate([attachmentDocument], { written: true, targetName: 'Old Recorded Name' })], true)
     );
     const model = derivePrimaryReview(json, SUGGESTED, FILED_MATTER);
 
-    expect(model.primary?.targetName).toBe('Engine Supplied Name');
-    expect(model.candidates[0].targetName).toBe('Engine Supplied Name');
+    expect(model.primary?.targetName).toBe(MATTER_NAME);
+    expect(model.candidates[0].targetName).toBe(MATTER_NAME);
+  });
+
+  it('a filed name that is only the GUID fallback never replaces a real name', () => {
+    const recordNameMatch: ProvenanceContributor = {
+      rung: 'RecordNameMatch',
+      confidence: 0.65,
+      provenance: `record-name-match:sprk_matter:where=subject:matched=name:name="${MATTER_NAME}":reason="name in subject"`,
+    };
+    const json = JSON.stringify(doc([matterCandidate([recordNameMatch], { written: true })], true));
+    const filedGuidOnly: FiledAssociation[] = [
+      { entityType: 'sprk_matter', recordId: MATTER_ID, recordName: MATTER_ID },
+    ];
+    const model = derivePrimaryReview(json, SUGGESTED, filedGuidOnly);
+
+    expect(model.candidates[0].targetName).toBe(MATTER_NAME);
+    expect(model.primary?.targetName).toBe(MATTER_NAME);
+  });
+
+  it("a filed lookup for a DIFFERENT record leaves a candidate's name alone", () => {
+    const OTHER_ID = 'bbbbbbbb-0000-4000-8000-000000000009';
+    const recordNameMatch: ProvenanceContributor = {
+      rung: 'RecordNameMatch',
+      confidence: 0.65,
+      provenance: `record-name-match:sprk_matter:where=subject:matched=name:name="Other Synthetic Matter":reason="name in subject"`,
+    };
+    const json = JSON.stringify(doc([matterCandidate([recordNameMatch], { targetId: OTHER_ID })]));
+    const model = derivePrimaryReview(json, SUGGESTED, FILED_MATTER);
+
+    const other = model.allCandidates.find(c => c.targetId === OTHER_ID);
+    expect(other?.targetName).toBe('Other Synthetic Matter');
+  });
+});
+
+describe('a card with no record name shows a match reason, never raw provenance (task 149)', () => {
+  it('an attachment-document-only candidate reads "Matched a filed document" (the card title on its GUID path)', () => {
+    const [card] = flattenPrimaryCandidates(doc([matterCandidate([attachmentDocument])]));
+
+    expect(looksLikeGuid(card.targetName)).toBe(true);
+    expect(card.matchReason).toBe('Matched a filed document');
+  });
+
+  it('the reason comes from the first contributor whose rung has one', () => {
+    const unknown: ProvenanceContributor = { rung: 'SomeFutureRung', confidence: 0.5, provenance: 'future:x' };
+    expect(candidateMatchReason(matterCandidate([unknown, threadContinuity]))).toBe('Matched from email thread');
+  });
+
+  it('every rung the engine emits has a reason and a rationale phrase', () => {
+    for (const rung of [
+      'ExplicitReference',
+      'ThreadContinuity',
+      'ParticipantCorrelation',
+      'StructuralDetector',
+      'SemanticMatch',
+      'AiClassification',
+      'RecordNameMatch',
+      'ContactNameMatch',
+      'DocumentAssociation',
+      'RecipientAlias',
+      'Affinity',
+    ]) {
+      const c: ProvenanceContributor = { rung, confidence: 0.9, provenance: `raw:name="${FILE_NAME}"` };
+      expect(candidateMatchReason(matterCandidate([c]))).not.toBe('No match reason recorded');
+      expect(contributorPhrase(c)).not.toContain(FILE_NAME);
+    }
+  });
+
+  it('the rationale sentence for an attachment-document match never shows the file name', () => {
+    expect(rationaleSentence(matterCandidate([attachmentDocument]))).not.toContain(FILE_NAME);
   });
 });

@@ -97,6 +97,12 @@ const RUNG_PHRASES: Record<string, string> = {
   SemanticMatch: 'AI found a strong content match',
   AiClassification: 'AI classified the content',
   RecordNameMatch: 'its name or number appears in the email',
+  // word-add-in-r1 task 149: every rung the engine emits has a phrase. Without one, `contributorPhrase` fell back to the raw
+  // provenance string, which for the document-association rung carries a document's file name.
+  ContactNameMatch: 'their name appears in the email',
+  DocumentAssociation: 'an attachment matches a document already filed here',
+  RecipientAlias: "the email was sent to this record's email alias",
+  Affinity: 'these participants are often filed here',
 };
 
 /**
@@ -149,6 +155,10 @@ const RUNG_REASON_SHORT: Record<string, string> = {
   SemanticMatch: 'Matched content',
   AiClassification: 'AI classified content',
   RecordNameMatch: 'Matched name or number',
+  ContactNameMatch: 'Matched contact name',
+  DocumentAssociation: 'Matched a filed document',
+  RecipientAlias: 'Matched record email alias',
+  Affinity: 'Matched past filings',
 };
 
 /** Human, one-line match reason for a candidate (e.g. "Matched reference in subject line"). */
@@ -159,9 +169,11 @@ export function candidateMatchReason(candidate: ProvenanceCandidate): string {
     const where = WHERE_LABEL[nm.where ?? ''] ?? 'the email';
     return `Matched ${kind} in ${where}`;
   }
-  // Fall back to a short rung reason for non-name-match candidates (thread/participant/AI).
-  const firstRung = candidate.contributors?.[0]?.rung;
-  if (firstRung && RUNG_REASON_SHORT[firstRung]) return RUNG_REASON_SHORT[firstRung];
+  // Fall back to a short rung reason for non-name-match candidates: the first contributor whose rung has one.
+  for (const c of candidate.contributors ?? []) {
+    const reason = RUNG_REASON_SHORT[c.rung];
+    if (reason) return reason;
+  }
   return 'No match reason recorded';
 }
 
@@ -803,16 +815,18 @@ export function flattenPrimaryCandidates(doc: ProvenanceDoc): PrimaryCandidate[]
 /**
  * A ranked candidate whose record is a FILED lookup is titled with that lookup's record name (word-add-in-r1 task 149,
  * ISS-045): the card of an auto-filed matter shows the matter's name even when no contributor's provenance names it. The
- * engine's own `targetName` on the candidate still wins.
+ * filed lookup's name is read live, so it also wins over a name recorded in the provenance (a record renamed after filing
+ * shows its current name, as the confirmed chip does). A filed name that is only the GUID fallback (a lookup read without its
+ * formatted value) never replaces a real name.
  */
-function withFiledNames(ranked: PrimaryCandidate[], doc: ProvenanceDoc, filed: FiledAssociation[]): PrimaryCandidate[] {
+function withFiledNames(ranked: PrimaryCandidate[], filed: FiledAssociation[]): PrimaryCandidate[] {
   if (filed.length === 0) return ranked;
   return ranked.map(c => {
     const key = primaryKey(c.entity, c.targetId);
-    const f = filed.find(a => !!a.recordName && primaryKey(a.entityType, a.recordId) === key);
-    if (!f) return c;
-    const engineNamed = doc.candidates.some(d => !!d.targetName && primaryKey(d.targetEntity, d.targetId) === key);
-    return engineNamed ? c : { ...c, targetName: f.recordName };
+    const f = filed.find(
+      a => !!a.recordName && !looksLikeGuid(a.recordName) && primaryKey(a.entityType, a.recordId) === key
+    );
+    return f ? { ...c, targetName: f.recordName } : c;
   });
 }
 
@@ -868,7 +882,7 @@ export function derivePrimaryReview(
 ): PrimaryReviewModel {
   const doc = parseProvenance(provenanceJson) ?? emptyProvenanceDoc();
   const filedList = filed ?? [];
-  const ranked = withFiledNames(flattenPrimaryCandidates(doc), doc, filedList);
+  const ranked = withFiledNames(flattenPrimaryCandidates(doc), filedList);
   // The full above-floor list feeds the "See all" modal; `candidates` is its top-3 slice.
   const allCandidates = ranked.filter(c => c.confidence >= PRIMARY_MATCH_MIN_CONFIDENCE);
   const candidates = allCandidates.slice(0, PRIMARY_CANDIDATE_SLOTS);
