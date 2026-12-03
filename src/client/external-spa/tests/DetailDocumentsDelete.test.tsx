@@ -169,7 +169,7 @@ interface DocRow {
   canDelete?: unknown;
 }
 
-const doc =(n: number, name: string, stamps: Partial<DocRow> = {}): DocRow => ({
+const doc = (n: number, name: string, stamps: Partial<DocRow> = {}): DocRow => ({
   sprk_documentid: guid(900 + n),
   sprk_name: name,
   createdon: '2026-03-01T10:00:00Z',
@@ -654,7 +654,11 @@ describe('delete own document', () => {
   it(
     "a row's own canDelete true does not stand in for the list's: no list canDelete, no Delete",
     async () => {
-      installList([doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true })], undefined, null);
+      installList(
+        [doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true })],
+        undefined,
+        null
+      );
       renderLibrary(asSystemUser);
       await documentRow('Granted.pdf');
       await new Promise(resolve => setTimeout(resolve, 100));

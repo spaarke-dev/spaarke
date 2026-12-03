@@ -1637,8 +1637,10 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     }
 
     [Fact]
-    public async Task RowCanDelete_AboveTheRowLimit_IsFalseOnEveryRow_WithoutAskingAnyRow()
+    public async Task RowCanDelete_AboveTheRowLimit_IsAbsentOnTheCallersRows_WithoutAskingAnyRow()
     {
+        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
+        // the route decides), so a caller with many events of their own keeps Delete. A row they did not create stays false.
         var count = Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1;
         _fixture.Principal = SystemUser(AccessRights.Read);
         _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write)
@@ -1648,13 +1650,17 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             _fixture.Data.Events.Add(Row(n, SystemUserId));
             _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, RowId(n), AccessRights.Read | AccessRights.Write | AccessRights.Delete);
         }
+        var notMine = count + 1;
+        _fixture.Data.Events.Add(Row(notMine));
 
         using var client = _fixture.CreateAuthenticatedClient();
         var (envelope, rows) = await EventListCanDeleteAsync(client);
 
         envelope.Should().BeTrue();
-        rows.Should().HaveCount(count);
-        rows.Values.Should().OnlyContain(v => v == false, "above the limit no row is offered Delete; the route still decides");
+        rows.Should().HaveCount(count + 1);
+        rows.Where(r => r.Key != RowId(notMine)).Select(r => r.Value).Should().OnlyContain(v => v == null,
+            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows[RowId(notMine)].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet, "no row is asked above the limit");
     }
 
@@ -1680,6 +1686,50 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
         (await Json(get)).GetProperty("canDelete").GetBoolean().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Get_ForADataverseDecidedCaller_AnEventItDidNotCreate_IsFalse_WithoutAskingTheRow()
+    {
+        // Must fire: the delete route refuses an event the caller did not create (its step 1), so the GET answers false without
+        // asking Dataverse about the row, as the lists do. Everything else would say yes: the privilege is held and Dataverse
+        // would grant Delete on the row. The matter grants Read only, so the edit decision does not ask the row either.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Data.EventTargets[Event] = new ExternalDataService.DeleteTarget(
+            null, Stranger,
+            new[] { new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Matter, Matter) },
+            InvoiceLinks: Array.Empty<Guid>());
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege)
+            .AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().BeFalse("the caller did not create this event");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet && c.RecordId == Event,
+            "no row-rights question is asked about an event the caller did not create");
+    }
+
+    [Fact]
+    public async Task Get_ForADataverseDecidedCaller_AnEventItCreated_AsksTheRow()
+    {
+        // Must not fire (control for the test above): the same set-up, stamped by the caller's linked contact, asks the row once
+        // and answers true.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege)
+            .AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().BeTrue();
+        _fixture.Probe.AppOnlyCalls.Count(c => c.EntitySet == EventSet && c.RecordId == Event).Should().Be(1);
     }
 
     // =====================================================================

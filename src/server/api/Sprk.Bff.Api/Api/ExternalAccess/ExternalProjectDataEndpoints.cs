@@ -3447,10 +3447,12 @@ public static class ExternalProjectDataEndpoints
                 httpContext: httpContext) == EventEditDecision.Allowed;
         var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct);
         var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
-        // R4 review F1: the delete route's answer apart from the creator stamp (the lists' canDelete; Read on every parent was just proved above).
+        // R4 review F1: the delete route's answer (the lists' canDelete; Read on every parent was just proved above).
         // #3433: and, for a Dataverse-decided caller, the route's own row check (RowDeleteDecisionAsync) on this event, through the
-        // edit decision's remembered row question; unanswered is false. Every other caller is asked nothing more.
-        affordances.CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+        // edit decision's remembered row question; unanswered is false. Every other caller is asked nothing more. An event the
+        // caller did not create (the route's step 1, the stamps this GET already read) is false without asking, as on the lists.
+        affordances.CanDelete = ExternalDataService.IsCreatedByCaller(target!, callerContext)
+                                && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
                                 && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct)
                                 && await RowDeleteDecisionAsync(callerContext, ExternalDataService.DeletableKind.Event, id,
                                     EventRowRightsReader(callerContext, probe, httpContext, logger), logger, ct) == RowDeleteDecision.Allowed;
@@ -4133,10 +4135,12 @@ public static class ExternalProjectDataEndpoints
     /// <remarks>
     /// Cost (as <see cref="WithEventEditAffordancesAsync"/>): the row questions fan out at most <see cref="EventRowProbeConcurrency"/> at a
     /// time, through a reader that remembers each answer for the request (<paramref name="readRowRights"/>). Above
-    /// <see cref="RowDeleteAffordanceRowLimit"/> rows to ask, every row says <c>false</c> WITHOUT asking: hiding the affordance is
-    /// safe, because the delete route re-checks on every request.
+    /// <see cref="RowDeleteAffordanceRowLimit"/> rows to ask, no row is asked and the rows the caller created are left
+    /// <see langword="null"/> (the field is omitted, as before #3433): the client falls back to the list-level answer and the creator
+    /// stamp, and the delete route decides. Hiding them instead would take Delete away from a caller with many rows of their own.
+    /// Rows the caller did not create stay <c>false</c>.
     /// </remarks>
-    private static async Task<bool[]?> RowDeleteAffordancesAsync(
+    private static async Task<bool?[]?> RowDeleteAffordancesAsync(
         ExternalDataService.DeletableKind kind,
         IReadOnlyList<(string? Id, string? CreatedByPerson, string? CreatedByContact)> rows,
         bool listCanDelete,
@@ -4148,9 +4152,12 @@ public static class ExternalProjectDataEndpoints
         if (!caller.DataverseConfirmsWrites)
             return null;
 
-        var answers = new bool[rows.Count];
+        var answers = new bool?[rows.Count];
         if (!listCanDelete)
+        {
+            Array.Fill(answers, false);
             return answers;
+        }
 
         var asked = new List<(int Index, Guid Id)>();
         for (var i = 0; i < rows.Count; i++)
@@ -4164,13 +4171,17 @@ public static class ExternalProjectDataEndpoints
             {
                 asked.Add((i, rowId));
             }
+            else
+            {
+                answers[i] = false;
+            }
         }
 
         if (asked.Count > RowDeleteAffordanceRowLimit)
         {
             logger.LogInformation(
-                "[EXT-DELETE] {Rows} {Kind} rows the caller created exceed the {Limit}-row delete-affordance limit: canDelete is " +
-                "false without asking Dataverse.",
+                "[EXT-DELETE] {Rows} {Kind} rows the caller created exceed the {Limit}-row delete-affordance limit: their canDelete " +
+                "is omitted without asking Dataverse (the delete route decides).",
                 asked.Count, kind, RowDeleteAffordanceRowLimit);
             return answers;
         }
@@ -4186,9 +4197,9 @@ public static class ExternalProjectDataEndpoints
     }
 
     /// <summary>
-    /// Above this many rows the caller created, a Dataverse-decided caller's list rows say <c>canDelete</c> false without asking
-    /// Dataverse (#3433): the same bound as <see cref="EventEditAffordanceRowLimit"/>, below the lists' own row cap. The delete
-    /// route still re-checks.
+    /// Above this many rows the caller created, a Dataverse-decided caller's list rows carry no <c>canDelete</c> of their own
+    /// (omitted, not asked of Dataverse; rows the caller did not create stay <c>false</c>) (#3433): the same bound as
+    /// <see cref="EventEditAffordanceRowLimit"/>, below the lists' own row cap. The delete route decides.
     /// </summary>
     internal const int RowDeleteAffordanceRowLimit = EventEditAffordanceRowLimit;
 

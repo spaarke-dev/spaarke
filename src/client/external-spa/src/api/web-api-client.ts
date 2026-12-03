@@ -107,7 +107,7 @@ export interface ODataDocument extends CreatorStamps {
   /**
    * #3433: the BFF's per-row answer for the delete route, written for a caller whose access Dataverse decides only (the list-level
    * `canDelete`, the creator stamp, and Dataverse's Delete on THIS row). Absent for every other caller (their per-row rule is
-   * the creator stamp). It only narrows: Delete needs the list's `canDelete === true` AND the stamp AND this not being
+   * the creator stamp), and on the caller's own rows of a list above the BFF's row limit (the route decides). It only narrows: Delete needs the list's `canDelete === true` AND the stamp AND this not being
    * anything but absent / null / `true` (`rowDeleteAllowed`).
    */
   canDelete?: boolean | null;

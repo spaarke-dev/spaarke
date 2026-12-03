@@ -579,23 +579,49 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     [Theory]
     [MemberData(nameof(RootParents))]
-    public async Task Fr20_List_AboveTheRowLimit_EveryRowCanDeleteIsFalse_WithoutAskingAnyRow(string segment)
+    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsCarryNoCanDelete_WithoutAskingAnyRow(string segment)
     {
+        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
+        // the route decides), so a caller with many documents of their own keeps Delete. A row they did not create stays false.
         var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
         var ids = Enumerable.Range(1, Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1)
             .Select(n => _fixture.Data.Seed(KindOf(segment), RecordA, $"mine-{n}.pdf", "d", $"i{n}", caller))
             .ToList();
         foreach (var id in ids)
             _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, id, AccessRights.Read | AccessRights.Delete);
+        var notMine = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i-staff");
 
         using var client = _fixture.CreateAuthenticatedClient();
         using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
         var (envelope, rows) = await CanDeleteOfListAsync(response);
 
         envelope.Should().BeTrue();
-        rows.Should().HaveCount(ids.Count);
-        rows.Values.Should().OnlyContain(v => v == false, "above the limit no row is offered Delete; the route still decides");
+        rows.Should().HaveCount(ids.Count + 1);
+        ids.Select(id => rows[id]).Should().OnlyContain(v => v == null,
+            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "no row is asked above the limit");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ARowStampedByTheSystemUsersLinkedContact_IsTheCallersOwn_AndIsAsked(string segment)
+    {
+        // Owner decision 2026-10-11 (b): a systemuser created a row it created as its linked contact before a licence was added
+        // (sprk_createdbycontact = its linked contact). That row is the caller's own, so its row Delete is asked and answered.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var asContact = _fixture.Data.Seed(KindOf(segment), RecordA, "as-contact.pdf", "d", "i1", WorkforceContact());
+        caller.ContactId.Should().Be(WorkforceContact().ContactId, "the row is stamped with the caller's linked contact");
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, asContact, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[asContact].Should().BeTrue("the linked contact's stamp is the caller's own, and Dataverse grants Delete on the row");
+        _fixture.Probe.AppOnlyCalls.Where(c => c.EntitySet == DocumentSet).Select(c => c.RecordId)
+            .Should().Equal(new[] { asContact }, "the caller's own row is asked once");
     }
 
     [Theory]
