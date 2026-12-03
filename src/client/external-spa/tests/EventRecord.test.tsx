@@ -84,6 +84,8 @@ const COLLABORATE: Row = {
   canReassign: true,
 };
 const MINE: Row = { _sprk_createdbycontact_value: ME };
+/** The caller created it AND the BFF said the delete route would admit them (R4 review F1: canDelete, apart from the creator stamp). */
+const MINE_CAN_DELETE: Row = { ...MINE, canDelete: true };
 
 const PEOPLE = {
   value: [
@@ -99,6 +101,7 @@ let patches: Row[];
 let patchAnswer: ((body: Row) => unknown) | null;
 let deleteAnswer: (() => unknown) | null;
 let singleReads: number; // GET /events/{id} calls
+let listCanDelete: boolean | undefined; // the matter's events list envelope canDelete (undefined: not said)
 
 const eventReads = (): number => singleReads;
 const listReads = (): number =>
@@ -109,6 +112,7 @@ const listReads = (): number =>
 function installNet(): void {
   h.bffApiCall.mockReset();
   singleReads = 0;
+  listCanDelete = true;
   patches = [];
   patchAnswer = null;
   deleteAnswer = null;
@@ -153,7 +157,12 @@ function installNet(): void {
     }
     if (/\/assignable-people$/.test(path)) return PEOPLE;
     if (new RegExp(`/matters/${MATTER}/events$`).test(path)) {
-      return { value: rows, canCreate: true, creatableEventTypes: EVENT_TYPES };
+      return {
+        value: rows,
+        canCreate: true,
+        creatableEventTypes: EVENT_TYPES,
+        ...(listCanDelete === undefined ? {} : { canDelete: listCanDelete }),
+      };
     }
     return { value: [], canCreate: false };
   });
@@ -419,6 +428,41 @@ describe('an event row opens the event record over the record', () => {
     SLOW
   );
 
+  it.each([
+    // must-not-fire: the list said the delete route admits the caller, and the caller created it
+    [true, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
+    // must-fire (R4 review F1): the list said no, or said nothing: the creator is not offered a Delete the route may refuse
+    [false, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+    [undefined, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+  ] as Array<[boolean | undefined, string[]]>)(
+    'an event opened from a row takes the list canDelete (%s) with it: Delete only on a known true',
+    async (answer, expected) => {
+      listCanDelete = answer;
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(toolbarNames(child)).toEqual(expected);
+      // Never GET /events/{id}: the list's answer is the only one this record has.
+      expect(eventReads()).toBe(0);
+    },
+    SLOW
+  );
+
+  it(
+    'Refresh of an event opened from a row re-reads the list and takes its CURRENT canDelete (true, then false)',
+    async () => {
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).not.toBeNull();
+
+      listCanDelete = false;
+      const before = listReads();
+      fireEvent.click(within(child).getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => expect(listReads()).toBeGreaterThan(before), WAIT);
+      await waitFor(() => expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).toBeNull(), WAIT);
+    },
+    SLOW
+  );
+
   it(
     'after Edit saves in the child and the child is closed, the parent Events row shows the NEW title and priority',
     async () => {
@@ -592,7 +636,24 @@ describe("the event toolbar follows the BFF rights (hide, don't disable)", () =>
     ],
     ['canChangeStatus with no allowedStatuses', { canChangeStatus: true }, ['Refresh', 'Copy link']],
     ['canEdit as a string', { canEdit: 'true' }, ['Refresh', 'Copy link']],
-    ['the creator (Delete event), no other right', MINE, ['Refresh', 'Copy link', 'Delete']],
+    [
+      'the creator with canDelete: true (Delete event), no other right',
+      MINE_CAN_DELETE,
+      ['Refresh', 'Copy link', 'Delete'],
+    ],
+    // must-fire (R4 review F1): the creator, but the BFF did not say the delete route admits them
+    [
+      'the creator, canDelete: false (e.g. a role ceiling without event Delete)',
+      { ...MINE, canDelete: false },
+      ['Refresh', 'Copy link'],
+    ],
+    ['the creator, canDelete absent (a deep link read by an older BFF: fail closed)', MINE, ['Refresh', 'Copy link']],
+    ['the creator, canDelete as a string', { ...MINE, canDelete: 'true' }, ['Refresh', 'Copy link']],
+    [
+      'canDelete: true but another person created it',
+      { _sprk_createdbycontact_value: SOMEONE, canDelete: true },
+      ['Refresh', 'Copy link'],
+    ],
     ['another person created it', { _sprk_createdbycontact_value: SOMEONE }, ['Refresh', 'Copy link']],
   ] as Array<[string, Row, string[]]>)(
     '%s',
@@ -1079,7 +1140,7 @@ describe('Delete event', () => {
   it(
     'is offered only to the creator; it asks first, deletes through DELETE /events/{id}, shows the record as deleted and tells its opener',
     async () => {
-      current = eventDto(MINE);
+      current = eventDto(MINE_CAN_DELETE);
       const onRecordDeleted = vi.fn();
       const record = await openEvent({ onRecordDeleted });
 
@@ -1105,7 +1166,7 @@ describe('Delete event', () => {
   it(
     'the bar buttons are named Edit and Delete; their longer wording (Edit event, Delete event) is the accessible description',
     async () => {
-      current = eventDto({ ...MINE, canEdit: true });
+      current = eventDto({ ...MINE_CAN_DELETE, canEdit: true });
       const record = await openEvent();
       // The longer wording is the button's accessible description (aria-describedby), not its name.
       const descriptionOf = (button: HTMLElement): string | undefined =>
@@ -1123,7 +1184,7 @@ describe('Delete event', () => {
   it(
     'a refused delete (403) shows the existing refusal and the record stays',
     async () => {
-      current = eventDto(MINE);
+      current = eventDto(MINE_CAN_DELETE);
       deleteAnswer = () => {
         throw new ApiError(
           403,

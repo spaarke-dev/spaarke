@@ -688,7 +688,7 @@ public static class ExternalProjectDataEndpoints
             // #3433) stay with the client and the route; the route decides every delete.
             CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
-                        && await DataverseAdmitsDocumentDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), logger, ct),
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteDocumentPrivilege, logger, ct),
         });
     }
 
@@ -750,17 +750,22 @@ public static class ExternalProjectDataEndpoints
     /// <summary>The <c>sprk_document</c> Delete privilege, as the privilege reader names it.</summary>
     internal const string DeleteDocumentPrivilege = "prvDeletesprk_Document";
 
+    /// <summary>The <c>sprk_event</c> Delete privilege, as the privilege reader names it (the events lists' and GET's <c>canDelete</c>).</summary>
+    internal const string DeleteEventPrivilege = "prvDeletesprk_Event";
+
     /// <summary>
     /// R4 D-27 review F4: for a caller whose access Dataverse decides (<see cref="CallerPrincipal.DataverseConfirmsWrites"/>), the
     /// delete route also needs Dataverse's Delete on the row (<see cref="AuthorizeDeleteOwnAsync"/> step 2b), so the list offers
-    /// Delete only when the caller holds the <c>sprk_document</c> Delete privilege, asked through the same reader the list's
+    /// Delete only when the caller holds the row kind's Delete privilege (<c>sprk_document</c>: <see cref="DeleteDocumentPrivilege"/>;
+    /// <c>sprk_event</c>: <see cref="DeleteEventPrivilege"/>), asked through the same reader the list's
     /// <c>canCreate</c> uses. Every other caller is asked nothing (<see langword="true"/>). An unanswered question (no
     /// answer, or a throw) is <see langword="false"/>; only the caller's own cancellation is rethrown. Whether that privilege's
     /// depth reaches a given row's owner is per row and stays with the route (#3433).
     /// </summary>
-    private static async Task<bool> DataverseAdmitsDocumentDeleteAsync(
+    private static async Task<bool> DataverseAdmitsDeleteAsync(
         CallerPrincipal caller,
         Func<string, CancellationToken, Task<bool?>> readCallerPrivilege,
+        string privilege,
         ILogger logger,
         CancellationToken ct)
     {
@@ -770,12 +775,12 @@ public static class ExternalProjectDataEndpoints
         bool? holds;
         try
         {
-            holds = await readCallerPrivilege(DeleteDocumentPrivilege, ct).ConfigureAwait(false);
+            holds = await readCallerPrivilege(privilege, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             logger.LogWarning(ex,
-                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", DeleteDocumentPrivilege);
+                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", privilege);
             return false;
         }
 
@@ -783,7 +788,7 @@ public static class ExternalProjectDataEndpoints
         {
             logger.LogWarning(
                 "[WF-AUTHZ] Dataverse gave no answer whether the caller holds {Privilege}: the list offers no Delete.",
-                DeleteDocumentPrivilege);
+                privilege);
             return false;
         }
 
@@ -1997,8 +2002,8 @@ public static class ExternalProjectDataEndpoints
             dataService, modules, storageResolver, fileStore, entityService, logger, ct, hideInvoices);
 
     private static IResult DenyRoot(ExternalDataService.TodoRootKind rootKind) =>
-        Results.Problem(statusCode: 403, title: "Forbidden",
-            detail: $"You do not have access to this {RootNoun(rootKind)}");
+        Results.Problem(statusCode: 403, title: "Forbidden", detail: $"You do not have access to this {RootNoun(rootKind)}",
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = "sdap.access.deny.insufficient_rights" }); // ADR-019: the siblings' stable code
 
     /// <summary>The user-facing noun of a root kind in a problem detail ("project", "matter", "work assignment").</summary>
     private static string RootNoun(ExternalDataService.TodoRootKind rootKind) => rootKind switch
@@ -2570,6 +2575,11 @@ public static class ExternalProjectDataEndpoints
             Value = rows,
             Truncated = events.Truncated,
             CanCreate = canCreate,
+            // R4 review F1 (FR-06/07): the event delete route's list-level answer (the documents list's D-27 rule): Read on the
+            // root was confirmed above; the route's own ceiling (DeleteEvent) and, for a Dataverse-decided caller, the sprk_event
+            // Delete privilege. The creator stamp stays per row on the client; the route decides every delete.
+            CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct),
             CanCreateTask = canCreateTask,
             CreatableEventTypes = creatable.Select(ToTypeOptionDto).ToList(),
         });
@@ -3401,7 +3411,11 @@ public static class ExternalProjectDataEndpoints
             && await EventEditDecisionAsync(callerContext, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
                 httpContext: httpContext) == EventEditDecision.Allowed;
         var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct);
-        return Results.Ok(WithAffordances(served, canEdit, mayAssign, withRegarding: true));
+        var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
+        // R4 review F1: the delete route's answer apart from the creator stamp (the lists' canDelete; Read on every parent was just proved above).
+        affordances.CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                                && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct);
+        return Results.Ok(affordances);
     }
 
     /// <summary>
