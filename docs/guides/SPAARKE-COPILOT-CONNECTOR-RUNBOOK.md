@@ -128,13 +128,11 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
    ```
 
    `npm run build` runs `scripts/validate-plugin.mjs` first and refuses to build an invalid package, then writes `dist/spaarke-plugin.zip` (manifest and icons at the zip root, `skills/spaarke-decisions/` beside them). `npm test` runs the gate's own tests. `dist/` is git-ignored.
-2. Run the Copilot package guard on the built zip, from the repository root. It must pass (it did on 2026-12-01):
+2. The build then runs the Copilot package guard on that zip as a product package (`py -3` on Windows, `python3` elsewhere). The last line must say the zip `passes`. If the guard fails, or Python cannot be found, the build deletes the zip and exits 1, so there is nothing to upload. The guard checks R1–R4: no package connector for a Spaarke MCP URL, the `spaarke-…` names, product naming, and that the app id is in the register. To run it on its own, from the repository root:
 
    ```bash
    python scripts/quality/check-copilot-packages.py --package src/solutions/CopilotPlugins/spaarke/dist/spaarke-plugin.zip --product
    ```
-
-   On Windows use `py -3` for `python`. It checks R1–R4: no package connector for a Spaarke MCP URL, the `spaarke-…` names, product naming, and that the app id is in the register.
 3. Upload (Global Admin): Microsoft 365 admin center › Agents › Tools › **Registry** › upload `spaarke-plugin.zip`. Approve it there.
    - **Install scope.** Dev records the owner and the test user (register row C3). A wider scope is the owner's choice and goes in that row. After upload, check the **Users** tab.
    - **Never upload this package through Cowork › Customize › Plugins.** After a Cowork upload, the admin center refuses that app id for good, even once the Cowork upload is removed. Its only message is "We couldn't validate this manifest file" (accelerator-r1, 2026-11-27). Test through the admin center, or give a Cowork test build a different app id.
@@ -144,7 +142,7 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
 
 **Check:** in Cowork, `/` lists `/spaarke-decisions` with the badge "Spaarke", and the task's Plugins panel shows "Spaarke (decisions)" beside "Spaarke MCP".
 
-**Updating the package.** Keep the app id and raise `version` in `appPackage/manifest.json`. Then build, run the guard and upload in the same Registry; the admin center shows it as a new version of the existing plugin. An update can take about 40 minutes to reach users, so test about 45 minutes after the upload, not minutes after (registration rules, R1 packaging note). Uploading again within that time most likely restarts the delay.
+**Updating the package.** Keep the app id and raise `version` in `appPackage/manifest.json`. Then build (the build runs the guard) and upload in the same Registry; the admin center shows it as a new version of the existing plugin. An update can take about 40 minutes to reach users, so test about 45 minutes after the upload, not minutes after (registration rules, R1 packaging note). Uploading again within that time most likely restarts the delay.
 
 ## Users
 
