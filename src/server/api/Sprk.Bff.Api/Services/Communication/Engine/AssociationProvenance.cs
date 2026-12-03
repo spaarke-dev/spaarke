@@ -60,6 +60,15 @@ public sealed record CandidateTrace
     public required string TargetEntity { get; init; }
     public required string TargetId { get; init; }
 
+    /// <summary>
+    /// The target record's own name when a contributing rung's target carried one (word-add-in-r1 task 149, ISS-045), so the
+    /// review card is titled with the record, not with an evidence token from a contributor's provenance. Omitted from the
+    /// JSON when null, so a candidate with no known name and every document written before this field existed serialize
+    /// exactly as before.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetName { get; init; }
+
     /// <summary>Reinforced full confidence (noisy-OR across distinct contributing rung kinds).</summary>
     public required double ReinforcedConfidence { get; init; }
 

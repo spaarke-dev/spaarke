@@ -369,6 +369,7 @@ public sealed class AssociationStatusMapper
                     Field = fw.Field,
                     TargetEntity = t.Target.LogicalName,
                     TargetId = t.Target.Id.ToString("D"),
+                    TargetName = TargetNameOf(t),
                     ReinforcedConfidence = Math.Round(t.FullConfidence, 4),
                     DeterministicConfidence = Math.Round(t.DeterministicConfidence, 4),
                     Written = written,
@@ -389,6 +390,20 @@ public sealed class AssociationStatusMapper
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The aggregated target's record name (task 149, ISS-045): the target reference's <see cref="EntityReference.Name"/>, else
+    /// the first non-empty name a contributing rung's target carried (the target of the first match can be a rung that sets
+    /// none, e.g. thread continuity); null when no rung named it.
+    /// </summary>
+    private static string? TargetNameOf(TargetAgg target)
+    {
+        if (!string.IsNullOrWhiteSpace(target.Target.Name))
+            return target.Target.Name;
+        return target.Contributors
+            .Select(c => c.Target?.Name)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+    }
 
     private static string BuildSuggestedReason(double topDet, double topFull, bool aiInvolved, AutoFileSettings settings)
     {
