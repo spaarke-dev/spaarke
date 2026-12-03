@@ -163,7 +163,7 @@ if (updateBaseline) {
   const sorted = Object.fromEntries(Object.keys(current).sort().map((k) => [k, current[k]]));
   const doc = {
     _comment:
-      'tsc-surface-gate ratchet baseline. Errors OUTSIDE this package\'s src/** that its own `tsc --noEmit` reports today, keyed file|code|message with a count. A new one fails the gate; regenerate with `node <repo>/scripts/tsc-surface-gate.mjs --baseline <this file> --update-baseline` only after fixing, never to admit a new error.',
+      'tsc-surface-gate ratchet baseline. Errors OUTSIDE this package\'s src/** that its own `tsc --noEmit` reports today, keyed file|code|message with a count. A new one fails the gate; regenerate with `node <repo>/scripts/tsc-surface-gate.mjs --baseline <this file> --update-baseline` (plus the same `--project <tsconfig>` the gate runs with, if any; the package\'s npm script passes it) only after fixing, never to admit a new error.',
     errors: sorted,
   };
   fs.writeFileSync(resolvedBaseline, JSON.stringify(doc, null, 2) + '\n');

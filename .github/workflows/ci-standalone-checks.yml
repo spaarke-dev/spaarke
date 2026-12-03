@@ -25,12 +25,6 @@ name: CI Standalone Checks
 #                                                                 ratchet, Tier 2 lint is Prettier + ESLint),
 #                                                                 and of LegalWorkspace + SemanticSearch,
 #                                                                 whose bundlers do not type-check (#2808).
-#   external-spa-tests      (new, #2699 + #2964)                  The only CI run of the external SPA's vitest suite
-#                                                                 (deploy-external-spa.yml only builds) and the only
-#                                                                 type-check of its tests/** (tsconfig.json covers
-#                                                                 src/ alone; vitest transpiles without checking).
-#                                                                 Tests are type-checked under a ratchet baseline
-#                                                                 (src/client/external-spa/tsc-tests-baseline.json).
 #   pcf-eslint              Client Quality > PCF ESLint           Tier 2 `lint` runs PCF ESLint only when
 #                                                                 SpaarkeAi/BFF paths change and client-lint.yml
 #                                                                 does not cover src/client/pcf, so a PCF-only PR
@@ -369,6 +363,20 @@ jobs:
         working-directory: src/client/code-pages/SemanticSearch
         run: npm run typecheck
 
+      # #2699: the external SPA's tests/** were never type-checked (tsconfig.json covers src/ only and vitest
+      # transpiles without checking). typecheck:tests runs the same ratchet over tsconfig.test.json (src + tests):
+      # src/** must be clean, a tests/** error fails unless tsc-tests-baseline.json lists it, and a listed error that
+      # no longer occurs fails (--fail-on-stale). Like the two above, it resolves the shared lib from SOURCE through
+      # its own node_modules, so it runs before any shared-lib install. The SPA's vitest suite runs nightly in
+      # client-tests.yml (deliberately not per PR).
+      - name: Install external-spa deps
+        working-directory: src/client/external-spa
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: external-spa — tests tsc ratchet
+        working-directory: src/client/external-spa
+        run: npm run typecheck:tests
+
       - name: Install Spaarke.Auth deps
         working-directory: src/client/shared/Spaarke.Auth
         run: npm install --legacy-peer-deps --no-audit --no-fund
@@ -411,62 +419,6 @@ jobs:
           else
             echo "### ❌ Client typecheck failed — the failing step names the library; its log has the tsc errors" >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  # --------------------------------------------------------------------------
-  # external-spa-tests (#2699, #2964): the external SPA's own checks, which no other workflow ran.
-  #   1. typecheck:tests: tsc over tests/** AND src/** (tsconfig.test.json). vitest transpiles without type-checking and
-  #      tsconfig.json includes src/ only, so a wrong prop or a stale mock shape in a test passed every check.
-  #      scripts/tsc-surface-gate.mjs is the same ratchet client-typecheck uses for LegalWorkspace: an error in src/**
-  #      fails, an error in tests/** fails unless tsc-tests-baseline.json lists it, and a listed error that no longer
-  #      occurs fails too (--fail-on-stale), so the baseline is pruned in the PR that fixes the error.
-  #   2. vitest: the whole suite (`npm test`). Each file's slow dynamic imports are bounded per file
-  #      (vitest.config.ts), not by a global timeout bump (#2964).
-  # Both run even when the first fails, so one red run shows both results.
-  # --------------------------------------------------------------------------
-  external-spa-tests:
-    name: External SPA tests (typecheck:tests + vitest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install external-spa deps
-        working-directory: src/client/external-spa
-        run: npm install --legacy-peer-deps --no-audit --no-fund
-
-      - name: Type-check tests (ratchet)
-        id: typecheck
-        working-directory: src/client/external-spa
-        run: npm run typecheck:tests
-
-      - name: Vitest
-        id: vitest
-        if: always() && steps.typecheck.conclusion != 'cancelled'
-        working-directory: src/client/external-spa
-        run: npm test
-
-      - name: Report result
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "### External SPA tests"
-            echo
-            echo "| Step | Result |"
-            echo "|---|---|"
-            echo "| \`npm run typecheck:tests\` | ${{ steps.typecheck.outcome }} |"
-            echo "| \`npm test\` (vitest) | ${{ steps.vitest.outcome }} |"
-            echo
-            if [ "${{ job.status }}" != "success" ]; then
-              echo "A failing type-check lists each new error; a failing vitest run names each test. A stale baseline entry means an error was fixed: prune it from \`src/client/external-spa/tsc-tests-baseline.json\` (\`npm run typecheck:tests -- --update-baseline\`)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
   # --------------------------------------------------------------------------
   # pcf-eslint: the PCF ESLint step of sdap-ci's Client Quality job, same command.
@@ -700,7 +652,7 @@ jobs:
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, external-spa-tests, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -716,7 +668,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck external-spa-tests pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -734,7 +686,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, external-spa-tests, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -759,8 +711,6 @@ jobs:
             job: compose-client-gate
           - check: ci-standalone/client-typecheck
             job: client-typecheck
-          - check: ci-standalone/external-spa-tests
-            job: external-spa-tests
           - check: ci-standalone/pcf-eslint
             job: pcf-eslint
           - check: ci-standalone/verdict-script-tests

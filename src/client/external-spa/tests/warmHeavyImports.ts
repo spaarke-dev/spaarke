@@ -10,8 +10,10 @@
 // blocked event loop took to report it). The same files passed alone, because nothing else competed for the disk and CPU.
 //
 // What. Import those packages once, in a `beforeAll`, under an explicit 180 s hook budget: the cost is the same but it no
-// longer sits inside a 30/60 s test. `vi.resetModules()` clears vite-node's module registry, not Node's own ESM cache,
-// which is where an externalised package lives, so the tests' later imports of these packages are cheap. Only packages
+// longer sits inside a 30/60 s test. `vi.resetModules()` clears vite-node's module registry, not Node's own module cache.
+// The externalised packages (@fluentui/react-components, react-dom/client, react-router-dom) live in Node's cache, so the
+// tests' later imports of them are cheap. @fluentui/react-icons is NOT externalised: vite-node executes it, a reset
+// re-executes it, and warming it saves only vite's transform cache. The Fluent barrel is the large cost. Only packages
 // are warmed: nothing from `../src` is evaluated here, so no test's mocks, hoisted state or module-level side effects see
 // an extra import (tests/no-mock-identity.test.tsx warms the app graph itself, with its mocks in place).
 //
