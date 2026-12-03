@@ -1,0 +1,35 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.25",
+  "version": "1.0.0",
+  "id": "fd88143b-659f-4f57-b09e-70b036af2e41",
+  "developer": {
+    "name": "Spaarke",
+    "websiteUrl": "https://www.example.com",
+    "privacyUrl": "https://www.example.com/privacy",
+    "termsOfUseUrl": "https://www.example.com/termsofuse"
+  },
+  "name": {
+    "short": "spaarke-legal-g1c2-nda-test",
+    "full": "Spaarke legal G1 NDA test, variant C2, call again on repeats (Phase 0)"
+  },
+  "description": {
+    "short": "Phase 0 NDA profile test. Not for real work.",
+    "full": "Phase 0 test G1-NDA, variant C2 (variant C plus a call-again-on-repeats instruction): the server applies the profile; the agent only routes and renders. Synthetic test documents only. Read-only. Throwaway; installed for the owner and the test user only and removed at the Phase 0 clean-up (task 031)."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0F6CBD",
+  "copilotAgents": {
+    "declarativeAgents": [
+      {
+        "id": "spaarkeMcpG1c2Agent",
+        "file": "declarativeAgent.json"
+      }
+    ]
+  },
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": ["spaarke-bff-dev.azurewebsites.net"]
+}

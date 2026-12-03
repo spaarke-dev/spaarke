@@ -353,34 +353,47 @@ To be sent to COPILOT-PLATFORM-COORDINATION (Issue #3006) by the main session be
 
 R4 rows sent: **2026-11-26** to COPILOT-PLATFORM-COORDINATION (session message, G1 x6 + G2 Q1 in one message). The G5 row is held.
 
-### Variant (c) v1.1.0: "call again on repeats" instruction (built 2026-12-03, not uploaded)
+### Variant (c2): variant (c) plus a "call again on repeats" instruction, on fresh app ids (built 2026-12-03, not uploaded)
 
-**Why.** In the demo@ (c) block on v1.0.0 (2026-12-02, history kept), 5 of 15 sends skipped the tool, almost all on an NDA the agent had reviewed in an earlier chat (P1: 4 of 6). The v1.0.0 text says to call `spike_review_nda` but never says to call it again for a document seen before. The owner asked on 2026-12-03 to test whether saying so lowers the skip rate. Instructions are guidance to Copilot's model, not enforcement, so this measures a reduction, not a guarantee.
+**Why.** In the demo@ (c) block on v1.0.0 (2026-12-02, history kept), 5 of 15 sends skipped the tool, almost all on an NDA the agent had reviewed in an earlier chat (P1: 4 of 6). The (c) text says to call `spike_review_nda` but never says to call it again for a document seen before. The owner asked on 2026-12-03 to test whether saying so lowers the skip rate. Instructions are guidance to Copilot's model, not enforcement ("Evaluate representative tasks instead of treating instructions as a deterministic workflow engine", Learn, declarative agent architecture), so this measures a reduction, not a guarantee.
 
-**What changed (instructions only; the action, the app ids and everything else are unchanged).** The Chat agent and the Cowork skill get the same two edits:
+**Fresh app ids, not an update in place (owner decision, 2026-12-03).** The owner chose fresh ids because earlier new versions on an existing id were not picked up (BR-2, BR-3). So (c2) is a separate agent and plugin, and the (c) packages stay as uploaded (v1.0.0; `package-g1c/` and `package-g1c-cowork/` hold that text again). A first v1.1.0 build on the old ids (commit `7b4bee65cd`) was never uploaded and is withdrawn.
+
+**What changed against (c) (instructions only; same action, MCP URL and A1 `reference_id`).** The Chat agent and the Cowork skill get the same two edits:
 1. After "Do not add findings of your own, change a risk level, or review the document yourself." it adds: "Every review request is a new review: call spike_review_nda for each one, even if you reviewed the same or a similar NDA earlier in this conversation or in another one. Never reuse, repeat or rebuild an earlier result, and never say a result came from Spaarke unless spike_review_nda returned it in this turn. If you did not call the tool in this turn, do not present a review."
 2. "and report what it returns. Never answer from memory." becomes "and report what it returns. Call it again for every such question, even if you answered it earlier. Never answer from memory or from an earlier answer."
 
-| Package | App id (unchanged) | Version | Zip (gitignored, under `packages/`) | Instruction characters |
-|---|---|---|---|---|
-| Chat agent `spaarke-legal-g1c-nda-test` | `080ac94c-c863-4802-acf0-ec2f71dea925` | 1.0.0 → **1.1.0** | `spaarke-legal-g1c-nda-1.1.0.zip` | 1,874 → 2,350 |
-| Cowork skill `spaarke-test-g1-nda-review-c` in `spaarke-legal-g1c-cowork-test` | `391d8de8-e48b-4a66-84ba-ef9c764222fc` | 1.0.0 → **1.1.0** | `spaarke-legal-g1c-cowork-test-1.1.0.zip` | same text as the Chat agent |
+The names change so the two agents and skills cannot be confused: `g1c` becomes `g1c2` (agent, plugin, action namespace `spaarkeg1c2`, sign-in name "Spaarke MCP G1c2"), and the skill is `spaarke-test-g1-nda-review-c2`.
 
-**Checks (2026-12-03).** FORBIDDEN_IN_PACKAGE plus the extra terms: 18 files and zip entries, **0 hits**. `scripts/quality/check-copilot-packages.py --package` (from master, against master's tenant register): **both pass**.
+| Package | Source folder (under `packages/`) | App id (new) | Version | Zip (gitignored, under `packages/`) | Instruction characters |
+|---|---|---|---|---|---|
+| Chat agent `spaarke-legal-g1c2-nda-test` | `package-g1c2/` | `fd88143b-659f-4f57-b09e-70b036af2e41` | 1.0.0 | `spaarke-legal-g1c2-nda-1.0.0.zip` | 2,350 (c: 1,874) |
+| Cowork skill `spaarke-test-g1-nda-review-c2` in plugin `spaarke-legal-g1c2-cowork-test` | `package-g1c2-cowork/` | `24804155-9c84-4d21-a0ae-1353023c50b5` | 1.0.0 | `spaarke-legal-g1c2-cowork-test-1.0.0.zip` | same text as the Chat agent |
 
-**Same app id, not a fresh one.** Keeping the id keeps the agent's existing chats, so the test runs with the same history "noise" that caused the skips (owner directive 2026-12-02: no clean room). A fresh id would start with no chats for this agent. `packages/UPLOAD.md` says "never upload a changed zip over an existing package"; that rule exists because an *action* change on an existing id can take the action offline (BR-2, BR-3). This change touches no action. **The owner chooses: update in place (recommended) or a fresh id.**
+**Checks (2026-12-03).** FORBIDDEN_IN_PACKAGE plus the extra terms: 18 files and zip entries, **0 hits**. `scripts/quality/check-copilot-packages.py --package` (from master, against master's tenant register): both fail on one rule only, "app id … is not in the tenant register", which the R4 rows below clear. Against a copy of the register with the two ids added, **both pass**. Re-run against the real register once coordination has added the rows, before the upload.
 
-**Owner steps (update in place).**
-1. Upload `spaarke-legal-g1c-nda-1.1.0.zip` as a new version of the existing `spaarke-legal-g1c-nda-test` app, the same way v1.0.0 was uploaded (`packages/UPLOAD.md`). Keep the scope at owner + `demo@`.
-2. Do the same with `spaarke-legal-g1c-cowork-test-1.1.0.zip` for the Cowork plugin (needed only before the Cowork arm).
-3. Check that the admin center shows version 1.1.0, then wait an hour before any run (BR-3).
-4. Tell the session; it confirms the server log shows a tool call on the first test send before scoring.
+**What the comparison can and cannot say.** The (c2) agent has no chats of its own, but the test accounts keep their Copilot history and memory, including the (c) reviews. A skip rate on (c2) below (c)'s 5 of 15 therefore reflects the new instruction **and** the fresh agent together. If (c2) still skips on repeats, the instruction did not prevent it. If it skips less, a second (c2) block, after (c2) has its own history, shows whether the drop holds.
 
-**Runs on v1.1.0 (task 022).**
-1. Repeat the demo@ (c) block exactly (profile B, g1c, P1–P5 x 2, history kept, new chat per run, re-send skips until logged) and compare its skip rate with v1.0.0 (5 of 15).
-2. Then the owner-account (c) block (profile A) on v1.1.0.
+**R4 rows (to send before the upload).** Scope: owner and `demo@` only, never All users (R7). Removal: at task 031.
 
-Results are recorded as `c1.1-CH-…` rows, separate from the v1.0.0 `c-CH-…` rows.
+| Artifact | Kind | Owner project | Scope | Removal plan | Removal date |
+|---|---|---|---|---|---|
+| `spaarke-legal-g1c2-nda-test` (app id `fd88143b-659f-4f57-b09e-70b036af2e41`, v1.0.0) | App package: one declarative agent (v1.6), one MCP action on `/mcp/legal-operations`, A1 `reference_id`, dynamic discovery (as G1c-chat) | specialist-legal-agents-r1 | Owner + `demo@`, org catalog | Owner removes it in the admin center at the Phase 0 clean-up; coordination row closed after | at task 031 |
+| `spaarke-legal-g1c2-cowork-test` (app id `24804155-9c84-4d21-a0ae-1353023c50b5`, v1.0.0; skill `spaarke-test-g1-nda-review-c2`) | Plugin package, manifest 1.30, one skill, no action and no connector (uses the tenant connector "Spaarke MCP") (as G1c-cw) | specialist-legal-agents-r1 | Owner + `demo@`, plugin registry, switched on in Cowork by those two only | Owner removes it from the registry at the Phase 0 clean-up; coordination row closed after | at task 031 |
+
+**Owner steps (first upload, as in `packages/UPLOAD.md`).**
+1. Wait until the session says the R4 rows were sent.
+2. Upload `spaarke-legal-g1c2-nda-1.0.0.zip` as a **new** agent (Microsoft 365 admin center, Agents). Publish to specific users: the owner and `demo@` only.
+3. Upload `spaarke-legal-g1c2-cowork-test-1.0.0.zip` in Agents, Tools, Registry, for the same two users (needed only before the Cowork arm).
+4. Do the load check from `packages/UPLOAD.md` for each: "List every tool and source you can use in this conversation" must name `spike_review_nda` and `spike_get_profile`. Each user signs in once on the card "Sign in to Spaarke MCP G1c2"; the owner clicks that card, never the session.
+5. Tell the session the upload times. The old (c) agent and plugin stay installed until task 031; the runs pick (c2) by name.
+
+**Runs on (c2) (task 022).**
+1. Repeat the demo@ (c) block exactly on the (c2) agent (profile B, P1–P5 x 2, history kept, new chat per run, re-send skips until logged) and compare its skip rate with (c) (5 of 15).
+2. Then the owner-account block (profile A) on (c2).
+3. Cowork prompt prefix for (c2): `Use the spaarke-test-g1-nda-review-c2 skill.`
+
+Results are recorded as `c2-CH-…` and `c2-CW-…` rows, separate from the (c) `c-CH-…` rows.
 
 ## Run isolation (Cowork and Chat), added 2026-11-26 after coordination review
 

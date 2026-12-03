@@ -1,0 +1,30 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.30",
+  "version": "1.0.0",
+  "id": "24804155-9c84-4d21-a0ae-1353023c50b5",
+  "developer": {
+    "name": "Spaarke",
+    "websiteUrl": "https://www.example.com",
+    "privacyUrl": "https://www.example.com/privacy",
+    "termsOfUseUrl": "https://www.example.com/termsofuse"
+  },
+  "name": {
+    "short": "spaarke-legal-g1c2-cowork-test",
+    "full": "Spaarke legal G1 NDA test skill, variant C2, call again on repeats (Cowork, Phase 0)"
+  },
+  "description": {
+    "short": "Phase 0 NDA profile test skill. Not for real work.",
+    "full": "Phase 0 test G1-NDA, Cowork arm, variant C2 (variant C plus a call-again-on-repeats instruction). One skill, no action: the Spaarke tools come from the tenant connector \"Spaarke MCP\". Synthetic test documents only. Throwaway; removed at the Phase 0 clean-up (task 031)."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0F6CBD",
+  "agentSkills": [
+    {
+      "folder": "skills/spaarke-test-g1-nda-review-c2"
+    }
+  ]
+}
