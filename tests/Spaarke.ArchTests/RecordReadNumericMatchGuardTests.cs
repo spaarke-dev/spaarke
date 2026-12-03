@@ -19,13 +19,15 @@ namespace Spaarke.ArchTests;
 /// <c>case int</c>, a switch arm <c>double d =&gt;</c> / <c>long l when</c> / <c>int =&gt;</c> — is grouped into blocks (matches no more
 /// than <see cref="BlockGap"/> lines apart: one switch, or a run of <c>if (x is …)</c> tests); every block must match both
 /// <see cref="long"/> and <see cref="double"/>. A bare unbox of a row value (<c>(double)row["x"]</c>, <c>(long)row.GetValueOrDefault(…)</c>)
-/// always fires: it throws on the other shape. Reading through text (<c>long.TryParse(raw.ToString(), …)</c>) or
-/// <see cref="Convert"/> is not a type match and passes. Controls: planted one-type matches and unboxes fire; a two-shape switch, a
-/// text parse and a comment do not.</para>
+/// always fires: it throws on the other shape. So does an <c>as</c> cast to one numeric type (<c>row.GetValueOrDefault("x") as double?</c>):
+/// it matches a single shape and reads "no value" (null) on the other, silently. Reading through text (<c>long.TryParse(raw.ToString(), …)</c>) or
+/// <see cref="Convert"/> is not a type match and passes. Controls: planted one-type matches, unboxes and <c>as</c> casts fire; a two-shape switch, a
+/// text parse, an <c>as string</c> / <c>as JsonElement?</c> cast and a comment do not.</para>
 /// <para><b>Known limits.</b> Per block, not per value: a block that reads two columns could match long for one and double for the
-/// other. Not covered: a value handed to another file before it is matched (the scan reads the calling file only), and a numeric
-/// match in a calling file that is about something else (none today; such a file would need an allowlist entry with a reason and an
-/// ADR citation, ADR-038 Amendment A1).</para>
+/// other. Not covered: a value handed to another file before it is matched (the scan reads the calling file only), and a value
+/// unboxed through a local (<c>row.TryGetValue("x", out var raw); (long)raw</c>), which the unbox pattern does not follow. There is no
+/// allowlist: a calling file with a numeric match that is about something else (none today) is a false positive, and the fix is to
+/// narrow the guard's patterns (with a must-not-fire control), never to exempt the file.</para>
 /// </remarks>
 public sealed class RecordReadNumericMatchGuardTests
 {
@@ -45,6 +47,11 @@ public sealed class RecordReadNumericMatchGuardTests
         @"\(\s*(?:long|int|short|double|float|decimal)\??\s*\)\s*[A-Za-z_][\w.]*\s*(?:\[|\.GetValueOrDefault\s*\()",
         RegexOptions.CultureInvariant);
 
+    /// <summary>An <c>as</c> cast to one numeric type: <c>row.GetValueOrDefault("x") as double?</c>. Null on the other shape.</summary>
+    private static readonly Regex NumericAs = new(
+        @"\bas\s+(?:long|int|short|double|float|decimal)\b\??",
+        RegexOptions.CultureInvariant);
+
     /// <summary>Every one-shape numeric read in <paramref name="lines"/>, as "line N: reason".</summary>
     internal static IReadOnlyList<string> Violations(IReadOnlyList<string> lines)
     {
@@ -55,6 +62,12 @@ public sealed class RecordReadNumericMatchGuardTests
         {
             problems.Add($"line {SourceScan.LineOf(code, unbox.Index)}: '{unbox.Value.Trim()}' unboxes one numeric type; the reader "
                 + "returns a long for a whole number and a double otherwise, so this throws on the other");
+        }
+
+        foreach (Match cast in NumericAs.Matches(code))
+        {
+            problems.Add($"line {SourceScan.LineOf(code, cast.Index)}: '{cast.Value.Trim()}' casts to one numeric type; the reader "
+                + "returns a long for a whole number and a double otherwise, so this reads null (\"no value\") on the other");
         }
 
         var matches = TypeMatch.Matches(code)
@@ -121,6 +134,9 @@ public sealed class RecordReadNumericMatchGuardTests
     [InlineData("var version = (long)row[\"versionnumber\"]!;")]
     [InlineData("var amount = (double)row.GetValueOrDefault(\"sprk_totalamount\");")]
     [InlineData("if (value is not long) return null;")]
+    [InlineData("var b = row[\"x\"] as double?;")]
+    [InlineData("var c = row.GetValueOrDefault(\"sprk_totalamount\") as long?;")]
+    [InlineData("var d = value as decimal?;")]
     [InlineData("var standard = value switch { int i => i == 1, long l => l == 1, _ => false };")]
     public void TheGuard_FiresOnAOneShapeRead(string planted)
     {
@@ -139,6 +155,10 @@ public sealed class RecordReadNumericMatchGuardTests
     [InlineData("Func<long, bool> f = (long l) => l > 0;")]
     [InlineData("var inRange = whole is >= int.MinValue and <= int.MaxValue;")]
     [InlineData("internal static long Version => 1;")]
+    [InlineData("var s = row[\"x\"] as string;")]
+    [InlineData("var e = row[\"x\"] as JsonElement?;")]
+    [InlineData("var g = row.GetValueOrDefault(\"x\") as Guid?;")]
+    [InlineData("var i = row[\"x\"] as IntentRecord;")]
     public void TheGuard_StaysQuiet_OnATwoShapeRead(string planted)
     {
         Assert.Empty(Violations(Fixture(planted)));

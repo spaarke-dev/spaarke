@@ -30,9 +30,11 @@ public class PushSourceValueShapeTests
         ["sprk_empty"] = "Integer",
     };
 
-    private static Dictionary<string, object?> SourceValues() =>
+    private static Dictionary<string, object?> SourceValues() => SourceValuesOf(Row);
+
+    private static Dictionary<string, object?> SourceValuesOf(string row) =>
         FieldMappingPushLookups.MapSourceRow(
-            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(Row)!,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row)!,
             Attributes.Keys,
             Attributes,
             new Dictionary<string, string>(),
@@ -62,6 +64,26 @@ public class PushSourceValueShapeTests
 
         result.Status.Should().Be(FieldMappingStatus.Mapped, result.ErrorMessage);
         payload["sprk_statustext"].Should().Be("Active");
+    }
+
+    [Fact]
+    public void A_choice_with_no_formatted_label_carries_its_number_and_no_label()
+    {
+        var values = SourceValuesOf("{\"sprk_status\":100000002}");
+
+        values["sprk_status"].Should().Be(new SourceChoiceValue(100000002, null));
+    }
+
+    [Fact]
+    public void A_choice_with_no_formatted_label_copied_into_a_text_column_writes_the_number_as_text()
+    {
+        var payload = new Dictionary<string, object?>();
+
+        var result = FieldMappingEndpoints.ApplyMappingRule(
+            Rule("sprk_status", "OptionSet", "sprk_statustext", "Text"), SourceValuesOf("{\"sprk_status\":100000002}"), payload);
+
+        result.Status.Should().Be(FieldMappingStatus.Mapped, result.ErrorMessage);
+        payload["sprk_statustext"].Should().Be("100000002");
     }
 
     [Fact]

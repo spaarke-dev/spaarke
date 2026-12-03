@@ -747,12 +747,13 @@ public class InvoiceFamilyLockedWriteTests
     }
 
     /// <summary>
-    /// The record read boxes every JSON number as a <see cref="double"/> (<c>DataverseWebApiService.ConvertJsonElementToObject</c>),
-    /// so a real <c>systemuser</c> row answers <c>accessmode = 0.0</c>. Before the fix only <see cref="long"/> matched, and every
-    /// person was denied the locked columns.
+    /// The record read once boxed every JSON number as a <see cref="double"/> (<c>DataverseWebApiService.ConvertJsonElementToObject</c>),
+    /// so a real <c>systemuser</c> row answered <c>accessmode = 0.0</c>; it now boxes a whole number as a <see cref="long"/> and a
+    /// fraction as a <see cref="double"/> (#3432). Both arms of <c>AccessModeOf</c> stay, so the double shape is still pinned here.
+    /// Before the first fix only <see cref="long"/> matched, and every person was denied the locked columns.
     /// </summary>
     [Theory]
-    [InlineData(0.0)] // Read-Write, as the real read returns it
+    [InlineData(0.0)] // Read-Write, as a whole double (the pre-#3432 read shape)
     [InlineData(4.0)] // Non-interactive
     public async Task PersonState_AWritingAccessModeReadAsADouble_IsAllowed(double accessMode)
     {
