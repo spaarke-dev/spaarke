@@ -112,6 +112,7 @@
 | 067 | [Copy the filing parent's mapped values whatever the caller can read on its columns; Repair copies field-secured values (owner 2026-11-27)](067-lift-caller-mask-for-filing-parent.poml) | FR-08 amendment (owner 2026-11-27) | opus / high | FULL | W6 | UAC-r2 diff review (C1–C7) | ✅ 2026-11-28 on the work branch (9331c486da): notes/task-067-notes.md; PR to master pending |
 | 068 | [The push refuses typed-writer target columns (DI-053, #3326)](068-push-refuses-typed-writer-targets.poml) | FR-08 (owner 2026-11-28) | opus / high | FULL | W6 | 067; UAC-r2 approved | ✅ 2026-11-28 on `task/fm-068` (50c8c68c52); own PR after 067 |
 | 069 | [Report regarding pairs that name a deleted record (report-only job; #3396)](069-dangling-regarding-pair-report-job.poml) | #3396 (owner 2026-11-30) | opus / high | FULL | W6 | UAC-r2 access review before merge | ✅ |
+| 077 | [External event create writes the ADR-024 regarding fields (#2686)](077-external-event-create-writes-resolver-fields.poml) | #2686 (owner 2026-12-03, from spa-r4) | opus / high | FULL | W6 | UAC-r2 access review before merge | 🔲 |
 
 ## Phase 7 — W7 Record family service and Family tool (spec amendment 2026-10-27; design.md §12)
 

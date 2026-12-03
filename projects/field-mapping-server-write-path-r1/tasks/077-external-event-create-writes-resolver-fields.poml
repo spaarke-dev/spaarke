@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="077" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>External event create writes the ADR-024 regarding fields (#2686)</title>
+    <phase>6 W6 Standard, guards, docs, retirement</phase>
+    <gate>UAC-r2 access review of the PR before merge (ExternalDataService is external-access code); owner go in UAC-r2's session for any dev deploy</gate>
+    <status>pending</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes a BFF create payload on the external-access surface (.cs, bff-api, security-adjacent).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>External-access write path; the payload must stay one-parent and atomic, and must not change who can create or read.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, dataverse, external-access, security</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Owner 2026-12-03: "Take 2686" (handed over by spa-r4; R4 is archived). POST /api/v1/external/{projects|matters|workassignments}/{id}/events creates sprk_event with only the root's regarding lookup. It does not write the four ADR-024 resolver fields (sprk_regardingrecordid, sprk_regardingrecordname, sprk_regardingrecordurl, sprk_RegardingRecordType@odata.bind), which the internal event create and the external to-do create both write. So an externally created event is missed by every read keyed on those fields, such as GET /api/v1/events?regardingRecordId={matterId}. Make the external event create write them in the same POST, the same way the external to-do create does.</prompt>
+  <role>SPAARKE BFF developer; Dataverse Web API; ADR-024 regarding pair.</role>
+  <goal>Every external event create sends, in its single POST, the one root bind and the four resolver fields, naming the root's own table, id, display name, record URL and record-type ref. They come from one shared helper that the to-do create also uses. Nothing else in the payload, the route's checks or who may create changes.</goal>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDataService.cs (CreateEventAsync ~3446, BuildEventCreatePayload ~3613, CreateTodoAsync ~3846, BuildTodoCreatePayload ~3940 with its resolver-field block ~3975-3990, AssertSingleRegardingLookup, GetRootDisplayNameAsync, ResolveRecordTypeRefAsync, BuildRecordUrl)</file>
+      <file>src/server/api/Sprk.Bff.Api/Api/Events/EventEndpoints.cs (the internal create's resolver-field write; reference only)</file>
+      <file>tests/integration/contract/Api/ExternalAccess/ExternalRootEventCreateContractTests.cs (reads the REAL BuildEventCreatePayload)</file>
+      <file>tests/integration/data-mutation/TodoDates/ExternalTodoWritePathTests.cs (data-mutation shape to copy)</file>
+      <file>tests/unit/Sprk.Bff.Api.Tests/Infrastructure/ExternalAccess/ExternalDataServiceTests.cs</file>
+      <file>tests/integration/regression/Issue2892_ExternalEventTypeBindKeyTests.cs, ExternalEventTypeCreateContractTests.cs (existing payload assertions that must keep passing)</file>
+      <file>.claude/adr/ADR-024 (regarding pair), ADR-038 (testing), .claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint>The four resolver fields go in the SAME POST body as the root bind, never in a follow-up PATCH.</constraint>
+    <constraint>One shared builder for the resolver fields, used by both BuildTodoCreatePayload and BuildEventCreatePayload (no copied block). The to-do payload's bytes do not change.</constraint>
+    <constraint>BuildEventCreatePayload stays pure and synchronous: the root display name and the record-type ref id are resolved in CreateEventAsync and passed in, as CreateTodoAsync does.</constraint>
+    <constraint>A missing record-type ref is non-fatal, as on the to-do path: the three text fields are still written, the type bind is left out, and one warning is logged. A FAILED ref read keeps the to-do path's existing behaviour (ResolveRecordTypeRefAsync fails the request).</constraint>
+    <constraint>AssertSingleRegardingLookup runs over the finished event body. Its message must name the table generically (not "to-do") or name the right one.</constraint>
+    <constraint>No change to the route's filters, the owner team, the creator stamp, the event type, priority, assignee or status logic, or any read path.</constraint>
+    <constraint>Do not edit the project's do-not-edit or call-only files (project CLAUDE.md).</constraint>
+    <constraint>New tests go under tests/integration/** or tests/unit/domain/** (KEEP paths), not new files under tests/unit/Sprk.Bff.Api.Tests/.</constraint>
+    <constraint>No backfill of existing events. That is a live data write and needs its own owner go.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Extract the to-do resolver-field block into one internal static helper (root binding, root id, display name, record-type ref id → the four entries) and call it from BuildTodoCreatePayload.</step>
+    <step>Give BuildEventCreatePayload the display name and record-type ref id; write the four fields through the helper; run AssertSingleRegardingLookup on the body.</step>
+    <step>In CreateEventAsync, resolve GetRootDisplayNameAsync and ResolveRecordTypeRefAsync before building the payload, logging the same warning as the to-do path when the ref is absent.</step>
+    <step>Tests, build, filtered verify-suites, ArchTests without --no-build, publish delta, CVE check; notes/task-077-notes.md.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Must fire: for each root (project, matter, work assignment), the event payload has sprk_regardingrecordid = the root id (lower-case D format), sprk_regardingrecordname = the root's display name, sprk_regardingrecordurl = BuildRecordUrl(the root's own table, id), and sprk_RegardingRecordType@odata.bind = /sprk_recordtype_refs({ref id}).</criterion>
+    <criterion>Must fire: the resolver fields name the root's OWN table. A matter event's URL says etn=sprk_matter, not sprk_project.</criterion>
+    <criterion>The record-type ref is absent (null): the three text fields are present, there is no type bind, and the create proceeds.</criterion>
+    <criterion>Must not fire: the event body still has exactly one sprk_Regarding* parent bind, and a body with two parent binds throws.</criterion>
+    <criterion>The to-do create payload is unchanged, key for key and value for value (existing to-do tests pass unedited).</criterion>
+    <criterion>The existing external event tests (contract, Issue2892 regression, event-type create) pass with only the additions this task needs.</criterion>
+    <criterion>Data-mutation test: CreateEventAsync sends one POST whose body carries the bind and all four fields together, and no PATCH follows.</criterion>
+    <criterion>Build clean; filtered suites green; ArchTests green; publish delta recorded; no new HIGH CVE.</criterion>
+  </acceptance-criteria>
+
+  <outputs>
+    <output>ExternalDataService.cs; tests; notes/task-077-notes.md (placement: modification of existing surface plus one internal helper with its §11 answers, evidence, publish delta, CVE).</output>
+  </outputs>
+</task>
