@@ -102,7 +102,8 @@ export function parseRecordLink(search: string): RecordTarget | null {
  * lowercase GUID, so `parseRecordLink` of the link's query string gives back the same target. Null for an entity with no
  * token or an id that is not a GUID (never a link that the parser would ignore).
  *
- * Only the origin and the path of `base` are used: every other query parameter and the hash are dropped, so the link
+ * Only the origin and the path of `base` are used: every other query parameter and the hash are dropped (the `customer`
+ * key is added from the active backend, not copied from `base`), so the link
  * carries nothing but the record and the customer key (a link can only ask to open a record; it grants nothing).
  */
 export function recordLinkFor(

@@ -124,6 +124,21 @@ describe('Copy link carries the active customer key (#2693)', () => {
     expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?record=matter:${ID}`);
   });
 
+  it('must-fire: with the directory service on, the key is carried even for one customer (the directory, not the config, lists the customers)', () => {
+    vi.stubEnv('VITE_USE_DIRECTORY_SERVICE', 'true');
+    activateBackend('ciam', ACME);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=acme&record=matter:${ID}`);
+    // a directory customer whose key happens to be "default" is a real customer there, not the config fallback
+    activateBackend('ciam', backend('default'));
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=default&record=matter:${ID}`);
+  });
+
+  it('must-not-fire: a single configured customer on the workforce plane keeps today\'s link', () => {
+    vi.stubEnv('VITE_BACKENDS', JSON.stringify([ACME]));
+    activateBackend('workforce', ACME);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?record=matter:${ID}`);
+  });
+
   it('an explicit null asks for no customer key, whatever is active; an explicit key is used as given', () => {
     configureTwoCustomers();
     activateBackend('ciam', BETA);

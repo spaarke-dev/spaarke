@@ -646,13 +646,13 @@ export function activePlaneOrNull(): BackendPlane | null {
 /**
  * The active customer's key, for a link that must reopen under the same customer (`?customer={key}`, as the grant
  * email's link carries it; #2693). Never throws. `null` when there is nothing to carry: no backend is active, the active
- * one is the one-entry `VITE_BFF_API_URL` fallback ({@link DEFAULT_CUSTOMER_KEY}), or the plane has a single configured
+ * one is the one-entry `VITE_BFF_API_URL` fallback ({@link DEFAULT_CUSTOMER_KEY}; dev configuration only), or the plane has a single configured
  * backend (a link opened there cannot land on another customer). A key only chooses among the backends the directory or
  * config returns when the link is opened ({@link resolveBackendSelection}); it is never a host, URL or scope.
  */
 export function activeCustomerKeyForLinkOrNull(): string | null {
   if (!activeBackend) return null;
-  if (activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
+  if (!isDirectoryServiceEnabled() && activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
   if (hasSingleConfiguredBackend(activeBackend.plane)) return null;
   return isCustomerKey(activeBackend.customerKey) ? activeBackend.customerKey : null;
 }
