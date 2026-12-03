@@ -1,6 +1,6 @@
 # Legal profile
 
-Written by accelerator-setup v{{setup_version}} on {{date}}. Read by Spaarke accelerator skills.
+Written by spaarke-accelerator-setup v{{setup_version}} on {{date}}. Read by Spaarke accelerator skills.
 Markers: [DEFAULT] = chosen by setup, not by you; [PENDING] = not set yet. Edit freely in prose.
 
 ## Who

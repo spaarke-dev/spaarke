@@ -5,10 +5,10 @@
 //
 //   - WorklistGridConfiguration: the embedded file lints clean (must-not-fire) and every lint rule fires on a definition
 //     that breaks it (must-fire); the compare ignores formatting and escaping but not content; Classify.
-//   - DataverseWebApiWorklistConfigSeeder (H12b scope "worklist"): absent -> POST with the fixed id + read-back; equal ->
+//   - DataverseWebApiFixedGridConfigSeeder (H12b scope "worklist"): absent -> POST with the fixed id + read-back; equal ->
 //     no write; drift -> PATCH; lint failure -> no Dataverse call at all; inactive -> Failed, no write; read-back
 //     mismatch, GET or PATCH error, token failure -> Failed.
-//   - WorklistConfigurationVerifier (H13 step 7d): in sync -> Passed; absent / inactive / drift -> Failed; read, token
+//   - GridConfigurationRowVerifier (H13 step 7d, worklist definition): in sync -> Passed; absent / inactive / drift -> Failed; read, token
 //     or input failure -> Inconclusive. Never writes.
 //   - DI: the worklist seeder is registered in H12b right after data-grid (the policies seeder, #2300, follows it).
 //
@@ -35,7 +35,7 @@ public sealed class WorklistGridConfigurationTests
 {
     private const string TenantId = "00000000-1111-2222-3333-444444444444";
     private const string EnvUrl = "https://acme.crm.dynamics.com/";
-    private static readonly string RowIdText = WorklistGridConfiguration.RowId.ToString("D");
+    private static readonly string RowIdText = WorklistGridConfiguration.FixedRowId.ToString("D");
 
     // ======================= definition: lint =======================
 
@@ -45,7 +45,7 @@ public sealed class WorklistGridConfigurationTests
         var definition = WorklistGridConfiguration.Embedded;
 
         definition.Problems.Should().BeEmpty("config/worklist.gridconfiguration.json is what H12b writes to every stamp");
-        definition.CompactJson.Length.Should().BeInRange(1, WorklistGridConfiguration.MaxConfigJson);
+        definition.CompactJson.Length.Should().BeInRange(1, FixedGridConfigurationDefinition.MaxConfigJson);
         definition.CompactJson.Should().NotContain("\n");
     }
 
@@ -84,7 +84,7 @@ public sealed class WorklistGridConfigurationTests
             case "version": root["_version"] = "2.0"; break;
             case "kind": root["kind"] = "grid"; break;
             case "entity": root["entity"] = "sprk_event"; break;
-            case "size": root["description"] = new string('x', WorklistGridConfiguration.MaxConfigJson + 1); break;
+            case "size": root["description"] = new string('x', FixedGridConfigurationDefinition.MaxConfigJson + 1); break;
             case "missingQuery": root["secondary"]!.AsObject().Remove("suppressed"); break;
             case "malformedXml": root["secondary"]!["closedToday"]!["fetchXml"] = "<fetch><entity name='sprk_signal'>"; break;
             case "wrongQueryEntity": SetFetch(root, "do", f => f.Replace("<entity name='sprk_signal'>", "<entity name='sprk_event'>", StringComparison.Ordinal)); break;
@@ -130,7 +130,7 @@ public sealed class WorklistGridConfigurationTests
 
         definition.Matches(Row(configJson: pretty)).Should().BeTrue();
         definition.Matches(Row(configJson: escaped)).Should().BeTrue("Windows PowerShell's ConvertTo-Json writes these escapes");
-        definition.Classify(Row()).Should().Be(WorklistRowState.InSync);
+        definition.Classify(Row()).Should().Be(GridConfigurationRowState.InSync);
     }
 
     [Fact]
@@ -145,12 +145,12 @@ public sealed class WorklistGridConfigurationTests
         definition.Matches(Row(configJson: changed.ToJsonString())).Should().BeFalse();
         definition.Matches(Row(configJson: "{not json")).Should().BeFalse();
         definition.Matches(Row(configJson: null)).Should().BeFalse();
-        definition.Classify(Row(name: "x")).Should().Be(WorklistRowState.Drift);
+        definition.Classify(Row(name: "x")).Should().Be(GridConfigurationRowState.Drift);
     }
 
     [Fact]
     public void Classify_ReportsInactiveEvenWhenTheContentMatches()
-        => WorklistGridConfiguration.Embedded.Classify(Row(stateCode: 1)).Should().Be(WorklistRowState.Inactive);
+        => WorklistGridConfiguration.Embedded.Classify(Row(stateCode: 1)).Should().Be(GridConfigurationRowState.Inactive);
 
     // ======================= H12b seeder =======================
 
@@ -171,7 +171,7 @@ public sealed class WorklistGridConfigurationTests
         post.Uri.AbsolutePath.Should().Be("/api/data/v9.2/sprk_gridconfigurations");
         using var body = JsonDocument.Parse(post.Body!);
         body.RootElement.GetProperty("sprk_gridconfigurationid").GetString().Should().Be(RowIdText);
-        body.RootElement.GetProperty("sprk_name").GetString().Should().Be(WorklistGridConfiguration.RowName);
+        body.RootElement.GetProperty("sprk_name").GetString().Should().Be(WorklistGridConfiguration.FixedRowName);
         body.RootElement.GetProperty("sprk_entitylogicalname").GetString().Should().Be("sprk_signal");
         body.RootElement.GetProperty("sprk_configjson").GetString().Should().Be(WorklistGridConfiguration.Embedded.CompactJson);
         fake.Requests[0].Uri.Query.Should().Contain(RowIdText);
@@ -310,7 +310,63 @@ public sealed class WorklistGridConfigurationTests
         order.IndexOf(AppConfigSeedScopes.Worklist).Should().Be(order.IndexOf(AppConfigSeedScopes.DataGrid) + 1);
         // #2300: the policies seeder (1c) follows the worklist (1b); the workspace layouts follow the policies.
         order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
-        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.Policies) + 1);
+        // #3426: the external record Documents row (1d) follows the policies; the workspace layouts follow it.
+        order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalRecordDocuments);
+        order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments).Should().Be(order.IndexOf(AppConfigSeedScopes.Policies) + 1);
+        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments) + 1);
+
+        // Each registration seeds its own row: a scope wired to the other row's definition would write one row twice.
+        var rowByScope = scope.ServiceProvider.GetServices<IAppConfigSeeder>()
+            .OfType<DataverseWebApiFixedGridConfigSeeder>()
+            .ToDictionary(s => s.ScopeName, s => s.Definition.RowId);
+        rowByScope.Should().BeEquivalentTo(new Dictionary<string, Guid>
+        {
+            [AppConfigSeedScopes.Worklist] = WorklistGridConfiguration.FixedRowId,
+            [AppConfigSeedScopes.ExternalRecordDocuments] = ExternalRecordDocumentsGridConfiguration.FixedRowId,
+        });
+    }
+
+    // #3426 moved these messages behind FixedGridConfigurationDefinition (Label, SourceFile, InactiveImpact, AbsentImpact):
+    // the worklist's own text must not change by a byte (operators grep it, and the resume/remedy text quotes it).
+    [Fact]
+    public async Task WorklistDiagnostics_AreUnchangedByTheGenericSeederAndVerifier()
+    {
+        var inactive = new FakeDataverse();
+        inactive.Gets.Enqueue(Ok(RowJson(stateCode: 1)));
+        (await BuildSeeder(inactive, out _).SeedAsync(Input(), CancellationToken.None)).Diagnostic.Should().Be(
+            $"worklist seed FAILED: row {RowIdText} exists but is INACTIVE (statecode 1); the Signal read route reads active rows only. " +
+            "Nothing was written: activate the row (or delete it so H12b creates it), then resume.");
+
+        var lint = new FakeDataverse();
+        (await BuildSeeder(lint, out _, definition: () => WorklistGridConfiguration.FromJson("[]")).SeedAsync(Input(), CancellationToken.None))
+            .Diagnostic.Should().Be(
+                "worklist seed FAILED: config/worklist.gridconfiguration.json failed its lint (1 problem(s)): the definition must be a JSON object. " +
+                "Nothing was read or written.");
+
+        var unchanged = new FakeDataverse();
+        unchanged.Gets.Enqueue(Ok(RowJson()));
+        (await BuildSeeder(unchanged, out _).SeedAsync(Input(), CancellationToken.None)).Diagnostic.Should().Be(
+            $"worklist seed OK: row {RowIdText} unchanged (already equals the definition).");
+
+        var absent = new FakeDataverse();
+        absent.Gets.Enqueue(Ok(Empty));
+        ((GridConfigurationRowOutcome.Failed)await BuildVerifier(absent).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None)).Problem
+            .Should().Be($"the worklist row {RowIdText} is ABSENT, so GET /api/v1/signals/worklist answers 503 for every user");
+
+        var off = new FakeDataverse();
+        off.Gets.Enqueue(Ok(RowJson(stateCode: 1)));
+        ((GridConfigurationRowOutcome.Failed)await BuildVerifier(off).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None)).Problem
+            .Should().Be($"the worklist row {RowIdText} is INACTIVE (statecode 1); the Signal read route reads active rows only");
+
+        var drift = new FakeDataverse();
+        drift.Gets.Enqueue(Ok(RowJson(configJson: "{}")));
+        ((GridConfigurationRowOutcome.Failed)await BuildVerifier(drift).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None)).Problem
+            .Should().Be($"the worklist row {RowIdText} DRIFTS from config/worklist.gridconfiguration.json (name, entity or configjson differ)");
+
+        var passed = new FakeDataverse();
+        passed.Gets.Enqueue(Ok(RowJson()));
+        ((GridConfigurationRowOutcome.Passed)await BuildVerifier(passed).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None)).Summary
+            .Should().Be($"worklist row {RowIdText} IN SYNC");
     }
 
     // ======================= H13 verifier =======================
@@ -321,9 +377,9 @@ public sealed class WorklistGridConfigurationTests
         var fake = new FakeDataverse();
         fake.Gets.Enqueue(Ok(RowJson()));
 
-        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Passed>();
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Passed>();
         fake.Requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Get);
     }
 
@@ -342,9 +398,9 @@ public sealed class WorklistGridConfigurationTests
         var fake = new FakeDataverse();
         fake.Gets.Enqueue(Ok(response));
 
-        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Failed>().Which.Problem.Should().Contain(expected);
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Failed>().Which.Problem.Should().Contain(expected);
         fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
     }
 
@@ -354,9 +410,9 @@ public sealed class WorklistGridConfigurationTests
         var fake = new FakeDataverse();
         fake.Gets.Enqueue(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("busy") });
 
-        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>().Which.Diagnostic.Should().Contain("503");
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Inconclusive>().Which.Diagnostic.Should().Contain("503");
     }
 
     [Fact]
@@ -367,9 +423,9 @@ public sealed class WorklistGridConfigurationTests
         noState["value"]![0]!.AsObject().Remove("statecode");
         fake.Gets.Enqueue(Ok(noState.ToJsonString()));
 
-        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>().Which.Diagnostic.Should().Contain("statecode");
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Inconclusive>().Which.Diagnostic.Should().Contain("statecode");
     }
 
     [Fact]
@@ -377,9 +433,9 @@ public sealed class WorklistGridConfigurationTests
     {
         var fake = new FakeDataverse();
 
-        var outcome = await BuildVerifier(fake, throwingCredential: true).VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake, throwingCredential: true).VerifyAsync(Request(), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>();
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Inconclusive>();
         fake.Requests.Should().BeEmpty();
     }
 
@@ -392,9 +448,9 @@ public sealed class WorklistGridConfigurationTests
         var fake = new FakeDataverse();
 
         var outcome = await BuildVerifier(fake).VerifyAsync(
-            new WorklistConfigurationRequest("acme", "run-1", tenantId, dataverseUrl), CancellationToken.None);
+            new GridConfigurationRowRequest("acme", "run-1", tenantId, dataverseUrl), WorklistDefinition, CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>();
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Inconclusive>();
         fake.Requests.Should().BeEmpty();
     }
 
@@ -404,10 +460,10 @@ public sealed class WorklistGridConfigurationTests
         var fake = new FakeDataverse();
         fake.Gets.Enqueue(Ok(RowJson()));
 
-        var outcome = await BuildVerifier(fake, definition: () => WorklistGridConfiguration.FromJson("[]"))
-            .VerifyAsync(Request(), CancellationToken.None);
+        var outcome = await BuildVerifier(fake)
+            .VerifyAsync(Request(), () => WorklistGridConfiguration.FromJson("[]"), CancellationToken.None);
 
-        outcome.Should().BeOfType<WorklistConfigurationOutcome.Inconclusive>();
+        outcome.Should().BeOfType<GridConfigurationRowOutcome.Inconclusive>();
         fake.Requests.Should().BeEmpty();
     }
 
@@ -426,19 +482,19 @@ public sealed class WorklistGridConfigurationTests
     private static string AddOrder(string fetchXml, string attribute)
         => fetchXml.Replace("<entity name='sprk_signal'>", $"<entity name='sprk_signal'><order attribute='{attribute}' descending='true' />", StringComparison.Ordinal);
 
-    private static WorklistRow Row(
-        string? name = WorklistGridConfiguration.RowName, string? entity = WorklistGridConfiguration.RowEntity, string? configJson = "", int stateCode = 0)
+    private static GridConfigurationRow Row(
+        string? name = WorklistGridConfiguration.FixedRowName, string? entity = WorklistGridConfiguration.FixedRowEntity, string? configJson = "", int stateCode = 0)
         => new(name, entity, configJson == string.Empty ? WorklistGridConfiguration.Embedded.CompactJson : configJson, stateCode);
 
     private static string RowJson(
-        string name = WorklistGridConfiguration.RowName, string entity = WorklistGridConfiguration.RowEntity, string? configJson = null, int stateCode = 0)
+        string name = WorklistGridConfiguration.FixedRowName, string entity = WorklistGridConfiguration.FixedRowEntity, string? configJson = null, int stateCode = 0)
         => JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["value"] = new object[]
             {
                 new Dictionary<string, object>
                 {
-                    ["sprk_gridconfigurationid"] = WorklistGridConfiguration.RowId.ToString("D"),
+                    ["sprk_gridconfigurationid"] = WorklistGridConfiguration.FixedRowId.ToString("D"),
                     ["sprk_name"] = name,
                     ["sprk_entitylogicalname"] = entity,
                     ["sprk_configjson"] = configJson ?? WorklistGridConfiguration.Embedded.CompactJson,
@@ -451,22 +507,23 @@ public sealed class WorklistGridConfigurationTests
 
     private static AppConfigSeedInput Input() => new("acme", TenantId, EnvUrl);
 
-    private static WorklistConfigurationRequest Request() => new("acme", "run-1", TenantId, EnvUrl);
+    private static GridConfigurationRowRequest Request() => new("acme", "run-1", TenantId, EnvUrl);
 
-    private static DataverseWebApiWorklistConfigSeeder BuildSeeder(
-        FakeDataverse fake, out FakeCredential credential, bool throwingCredential = false, Func<WorklistGridConfiguration>? definition = null)
+    private static FixedGridConfigurationDefinition WorklistDefinition() => WorklistGridConfiguration.Embedded;
+
+    private static DataverseWebApiFixedGridConfigSeeder BuildSeeder(
+        FakeDataverse fake, out FakeCredential credential, bool throwingCredential = false, Func<FixedGridConfigurationDefinition>? definition = null)
     {
         var created = new FakeCredential(throwingCredential);
         credential = created;
-        return new DataverseWebApiWorklistConfigSeeder(
-            new HttpClient(fake), Options.Create(new AppConfigSeedOptions()), NullLogger<DataverseWebApiWorklistConfigSeeder>.Instance,
-            _ => created, definition ?? (() => WorklistGridConfiguration.Embedded));
+        return new DataverseWebApiFixedGridConfigSeeder(
+            AppConfigSeedScopes.Worklist, definition ?? WorklistDefinition,
+            new HttpClient(fake), Options.Create(new AppConfigSeedOptions()), NullLogger<DataverseWebApiFixedGridConfigSeeder>.Instance,
+            _ => created);
     }
 
-    private static WorklistConfigurationVerifier BuildVerifier(
-        FakeDataverse fake, bool throwingCredential = false, Func<WorklistGridConfiguration>? definition = null)
-        => new(new HttpClient(fake), Options.Create(new AppConfigSeedOptions()),
-            _ => new FakeCredential(throwingCredential), definition ?? (() => WorklistGridConfiguration.Embedded));
+    private static GridConfigurationRowVerifier BuildVerifier(FakeDataverse fake, bool throwingCredential = false)
+        => new(new HttpClient(fake), Options.Create(new AppConfigSeedOptions()), _ => new FakeCredential(throwingCredential));
 
     private static string RepoRoot()
     {
@@ -479,7 +536,7 @@ public sealed class WorklistGridConfigurationTests
         return directory?.FullName ?? throw new InvalidOperationException("repo root not found above " + AppContext.BaseDirectory);
     }
 
-    private sealed class FakeCredential(bool throws) : TokenCredential
+    internal sealed class FakeCredential(bool throws) : TokenCredential
     {
         public int Calls { get; private set; }
 
@@ -493,7 +550,7 @@ public sealed class WorklistGridConfigurationTests
             => ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
-    private sealed class FakeDataverse : HttpMessageHandler
+    internal sealed class FakeDataverse : HttpMessageHandler
     {
         public Queue<HttpResponseMessage> Gets { get; } = new();
         public HttpStatusCode WriteStatus { get; set; } = HttpStatusCode.NoContent;

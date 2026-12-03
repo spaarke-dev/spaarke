@@ -2,7 +2,7 @@
 
 Usage: C:\\Python313\\python.exe run_local_e2e.py ENGINES_DIR OUT_DIR
 
-Runs the same scripts and flags as nda-review's SKILL.md steps 3, 5, 6 and 7 (copied by hand; the
+Runs the same scripts and flags as spaarke-nda-review's SKILL.md steps 3, 5, 6 and 7 (copied by hand; the
 build's cli-drift gate checks that every flag SKILL.md uses exists in the script), on:
   nda-01 (clean source), nda-02 (counterparty tracked changes + comment), nda-03 (injection line,
   plus a comment-only edit flagging it). Exit 0 only if every step and every check passes.
@@ -58,7 +58,7 @@ def main(argv):
             ("dry-run", "ooxml_redline.py", [plan_path, src, red, "--dry-run"]),
             ("redline", "ooxml_redline.py", [plan_path, src, red, "--external", external, "--clean", clean]),
             ("summary", "summary_table.py", [plan_path, red, "--out", internal,
-                                             "--intro", os.path.join(HERE, "..", "skills", "nda-review", "assets", "summary-intro.md")]),
+                                             "--intro", os.path.join(HERE, "..", "skills", "spaarke-nda-review", "assets", "summary-intro.md")]),
             ("check", "check_outputs.py", [plan_path, internal, clean, "--original", src, "--external", external]),
         ]
         for label, script, args in steps:

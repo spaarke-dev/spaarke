@@ -644,6 +644,22 @@ export function activePlaneOrNull(): BackendPlane | null {
 }
 
 /**
+ * The active customer's key, for a link that must reopen under the same customer (`?customer={key}`, as the grant
+ * email's link carries it; #2693). Never throws. `null` when there is nothing to carry: no backend is active, the active
+ * one is the one-entry `VITE_BFF_API_URL` fallback ({@link DEFAULT_CUSTOMER_KEY}; dev configuration only), or the plane has a single configured
+ * backend (a link opened there cannot land on another customer). A key only chooses among the backends the directory or
+ * config returns when the link is opened ({@link resolveBackendSelection}); it is never a host, URL or scope.
+ */
+export function activeCustomerKeyForLinkOrNull(): string | null {
+  if (!activeBackend) return null;
+  // Only the `VITE_BFF_API_URL` fallback is a non-customer "default"; a configured or directory customer may use the key.
+  const isFallback = !isDirectoryServiceEnabled() && !readOptionalEnv('VITE_BACKENDS');
+  if (isFallback && activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
+  if (hasSingleConfiguredBackend(activeBackend.plane)) return null;
+  return isCustomerKey(activeBackend.customerKey) ? activeBackend.customerKey : null;
+}
+
+/**
  * The BFF scope a plane's token acquirer requests. The active backend's scope when it belongs to this plane (a backend
  * resolved for the other plane throws). Before any selection — direct calls outside the bootstrap — the dev
  * configuration's single backend for the plane; otherwise throws (fail closed).

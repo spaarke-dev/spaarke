@@ -223,10 +223,11 @@ public static class E2EAcceptanceModule
         // registered by AddH14IntegrationWiringHandler). Scoped: the account store is scoped.
         services.AddScoped<ICustomerMailboxVerifier, CustomerMailboxVerifier>();
 
-        // ISS-050 (#3379): H13's worklist-row check. Read-only; shares H12b's definition class, options and credential idiom.
-        services.AddHttpClient(WorklistConfigurationVerifier.HttpClientName);
-        services.AddScoped<IWorklistConfigurationVerifier>(sp => new WorklistConfigurationVerifier(
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient(WorklistConfigurationVerifier.HttpClientName),
+        // ISS-050 (#3379) / #3426: H13's fixed grid-configuration row check (steps 7d worklist, 7g external record Documents), one
+        // verifier called once per row. Read-only; shares H12b's definition classes, options and credential idiom.
+        services.AddHttpClient(GridConfigurationRowVerifier.HttpClientName);
+        services.AddScoped<IGridConfigurationRowVerifier>(sp => new GridConfigurationRowVerifier(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(GridConfigurationRowVerifier.HttpClientName),
             sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
         // #2429: H13's customer owner teams check — H7c's procedure over H7b's seam (ISecureRecordSetupDataverse, registered
         // by AddH7bSecureRecordSetupHandler). Scoped: the seam is scoped.

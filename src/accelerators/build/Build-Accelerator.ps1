@@ -6,12 +6,16 @@
   Finds a real Python 3 (never the Windows Store stub), checks the build-time packages, and runs
   build_accelerator.py: topic catalogue -> generated references; playbooks validated and rendered
   for Word; skills assembled; lint gates; engine + gate tests; local end-to-end run; Cowork plugin
-  zip, Claude-format plugin zip, per-skill zips; manifest.json with hashes.
-  Exit code 0 only when every gate passes.
+  zip, Claude-format plugin zip, per-skill zips; manifest.json with hashes; the Copilot registration
+  guard on the plugin zip (.claude/constraints/copilot-tenant.md).
+  Exit code 0 when every build gate passes. A failed registration guard does not fail a normal build
+  (the result ends "BUILD OK (NOT UPLOADABLE ...)"); with -ForUpload it does. Build with -ForUpload
+  for any package that goes to the tenant.
 
 .EXAMPLE
   ./Build-Accelerator.ps1 -Practice nda
   ./Build-Accelerator.ps1 -Practice nda -SkipTests -Python C:\Python313\python.exe
+  ./Build-Accelerator.ps1 -Practice nda -ForUpload
 #>
 [CmdletBinding()]
 param(
@@ -19,7 +23,8 @@ param(
   [string] $Python = $env:SPRK_PYTHON,
   [string] $Out,
   [switch] $SkipTests,
-  [switch] $RegenCorpus
+  [switch] $RegenCorpus,
+  [switch] $ForUpload
 )
 $ErrorActionPreference = 'Stop'
 
@@ -47,5 +52,6 @@ $argsList = @((Join-Path $PSScriptRoot 'build_accelerator.py'), '--practice', $P
 if ($Out) { $argsList += @('--out', $Out) }
 if ($SkipTests) { $argsList += '--skip-tests' }
 if ($RegenCorpus) { $argsList += '--regen-corpus' }
+if ($ForUpload) { $argsList += '--for-upload' }
 & $Python @argsList
 exit $LASTEXITCODE

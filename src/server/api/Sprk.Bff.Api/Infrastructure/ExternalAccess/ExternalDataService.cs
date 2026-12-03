@@ -3446,11 +3446,15 @@ public class ExternalDataService
     /// <c>sprk_regardingworkassignment</c>).
     /// </summary>
     /// <remarks>
-    /// <para>Unlike <see cref="CreateTodoAsync"/> this does NOT yet write the ADR-024 resolver fields
-    /// (<c>sprk_regardingrecordid</c>/<c>…name</c>/<c>…url</c>/<c>sprk_RegardingRecordType</c>), although
-    /// <c>sprk_event</c> has them and the internal <c>EventEndpoints</c> create writes them: an event created here
-    /// carries the direct root lookup only, so a read keyed on the resolver fields misses it. Known gap, recorded in
-    /// R4 <c>notes/defer-issues.md</c> (task 002 review, F1); out of task 002's scope.</para>
+    /// <para><b>The ADR-024 resolver fields (task 077, #2686).</b> As <see cref="CreateTodoAsync"/> does, the one POST carries
+    /// the root bind AND the four resolver fields (<c>sprk_regardingrecordid</c>/<c>…name</c>/<c>…url</c>/
+    /// <c>sprk_RegardingRecordType</c>), naming the route root's own table, so a read keyed on them (for example
+    /// <c>GET /api/v1/events?regardingRecordId=</c>) finds the event. The root's display name and its
+    /// <c>sprk_recordtype_ref</c> are read here and handed to the pure <see cref="BuildEventCreatePayload"/>; a missing type
+    /// row leaves the type bind out with a warning, and a type read that fails refuses the create (nothing is written).</para>
+    /// <para><b>An invalid request costs no Dataverse call.</b> The builder's refusals (root kind, root id, owner, status,
+    /// event type, priority, description, type id, due date) and the creator-stamp decision run before the token and the two
+    /// reads: the pure builder is run once with no resolver input to decide them, then again with the resolved values.</para>
     /// <para><b>spaarke-SPA-external-access-platform-r4 task 002 (FR-08) widened this from project-only</b>, as task 029
     /// widened the to-do create: the root kind comes from the ROUTE, and the bind from
     /// <see cref="TryGetRootBinding"/>, never from the request.</para>
@@ -3461,10 +3465,27 @@ public class ExternalDataService
         TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId, CallerPrincipal creator,
         CancellationToken ct = default)
     {
-        var body = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId);
-        StampCreator(body, creator); // FR-25 (task 030)
+        // Task 077: every refusal the pure builder makes is decided BEFORE any token, read or request — the resolver inputs
+        // below need Dataverse, so they are read only for a request the builder accepts. Its result is discarded.
+        _ = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, rootDisplayName: string.Empty, recordTypeRefId: null);
+        EnsureCanStampCreator(creator); // FR-25: decided before any token / lookup / request, as StampCreator below would
+        var binding = TryGetRootBinding(rootKind)!; // the builder refused a deny state above
 
         var token = await GetAppOnlyTokenAsync(ct);
+
+        // ADR-024 (task 077, #2686): the root's display name and its sprk_recordtype_ref, as CreateTodoAsync reads them.
+        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
+        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, EventRecordTypeRefusal, ct);
+        if (recordTypeRef is null)
+        {
+            _logger.LogWarning(
+                "[EXT-DATA] sprk_recordtype_ref not found for entity '{Entity}'. Resolver type field left unset.",
+                binding.EntityLogicalName);
+        }
+
+        // The root bind and the four resolver fields are written ATOMICALLY in this one request — never a follow-up PATCH.
+        var body = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, rootDisplayName, recordTypeRef?.Id);
+        StampCreator(body, creator); // FR-25 (task 030)
 
         var url = $"{GetApiUrl()}/sprk_events";
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
@@ -3607,11 +3628,16 @@ public class ExternalDataService
     /// R4 task 002 (FR-08): the bind comes from <see cref="TryGetRootBinding"/> for the route's root kind — the same row
     /// the to-do create and the events list use; <c>sprk_event</c>'s three regarding lookups carry the same schema names
     /// as <c>sprk_todo</c>'s (<c>docs/data-model/sprk_event-related-tables.md</c>).
+    /// Task 077 (#2686): the four ADR-024 resolver fields go in the same body as the root bind, through
+    /// <see cref="WriteRegardingResolverFields"/> (the to-do create's writer), and the finished body passes
+    /// <see cref="AssertSingleRegardingLookup"/>. <paramref name="rootDisplayName"/> and <paramref name="recordTypeRefId"/> are
+    /// the two async inputs; <see cref="CreateEventAsync"/> resolves them and passes them in, so the builder stays pure.
     /// <exception cref="ArgumentOutOfRangeException">sprk_status is not in <see cref="ExternalCreatableStatuses"/>, or
     /// <paramref name="rootKind"/> is a deny state (None/Ambiguous).</exception>
     /// </summary>
     internal static Dictionary<string, object?> BuildEventCreatePayload(
-        TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId)
+        TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId,
+        string rootDisplayName, Guid? recordTypeRefId)
     {
         var binding = TryGetRootBinding(rootKind)
             ?? throw new ArgumentOutOfRangeException(nameof(rootKind), rootKind,
@@ -3655,6 +3681,10 @@ public class ExternalDataService
         // R5 002: PascalCase nav prop (metadata-verified) — same binding the to-do create uses. ONE root, ONE bind: the key
         // and the entity set come from the same binding row (R4 task 002).
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
+
+        // Task 077 (#2686): the four ADR-024 resolver fields, naming the route root's own table, in this same request.
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId);
+
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
         // R4 task 008 / 014b: the type the route validated — eventTypeId, or "task" mapped to the Task row (one release).
@@ -3663,14 +3693,17 @@ public class ExternalDataService
 
         // R4 task 014b (owner Q-4, S-2): priority (Normal when not sent), description, and the first assignee — a plain bind of
         // the contact the route found in the record's assignable set (setting the first assignee is not a reassign).
-        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes exactly the
-        // pre-014b payload, so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
+        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes the
+        // pre-014b fields (no type, priority, description or assignee; it does get the ADR-024 resolver fields, task 077),
+        // so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
         if (!request.IsLegacyUntypedCreate)
             body[EventPriorityColumn] = priority;
         if (!string.IsNullOrEmpty(request.SprkDescription))
             body[EventDescriptionColumn] = request.SprkDescription;
         if (request.AssignedToContactId is { } assignee && assignee != Guid.Empty)
             body[EventAssignedToBindKey] = $"/contacts({assignee})";
+
+        AssertSingleRegardingLookup(body);
         return body;
     }
 
@@ -3869,7 +3902,7 @@ public class ExternalDataService
         // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
         // that DECIDES anything about the payload is synchronous and directly testable.
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, ct);
+        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, TodoRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -3973,22 +4006,8 @@ public class ExternalDataService
         // navigation property can never be paired with another root's entity set.
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
 
-        // The four ADR-024 resolver fields, carrying the PARENT's own entity — not sprk_project.
-        // A matter-parented to-do whose resolver said "sprk_project" would render a broken
-        // cross-entity link and mis-report the parent type to every consumer of the resolver.
-        var cleanId = rootId.ToString("D").ToLowerInvariant();
-        body["sprk_regardingrecordid"] = cleanId;
-        body["sprk_regardingrecordname"] = rootDisplayName ?? string.Empty;
-        body["sprk_regardingrecordurl"] = BuildRecordUrl(binding.EntityLogicalName, cleanId);
-
-        if (recordTypeRefId.HasValue)
-        {
-            // R5 002: PascalCase nav prop (metadata-verified; re-confirmed live 2026-09-09).
-            body["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({recordTypeRefId.Value})";
-        }
-
-        // Non-fatal when absent, mirroring the SDK path: correctness is intact, only the
-        // cross-entity-view icon is lost. The caller logs the warning (it owns the lookup).
+        // The four ADR-024 resolver fields, in the same request as the bind (task 077: one writer for to-do and event).
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId);
 
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
@@ -4002,6 +4021,38 @@ public class ExternalDataService
         AssertSingleRegardingLookup(body);
 
         return body;
+    }
+
+    /// <summary>
+    /// THE four ADR-024 resolver fields of an external child create (<see cref="BuildTodoCreatePayload"/> and
+    /// <see cref="BuildEventCreatePayload"/>), written into <paramref name="body"/> alongside the root's own regarding
+    /// bind, so both go to Dataverse in ONE request — never a follow-up PATCH.
+    /// </summary>
+    /// <remarks>
+    /// <para>The fields carry the PARENT's own entity (<paramref name="binding"/>), never a fixed <c>sprk_project</c>: a
+    /// matter-parented row whose resolver said "sprk_project" would render a broken cross-entity link and mis-report the
+    /// parent type to every consumer of the resolver.</para>
+    /// <para><paramref name="recordTypeRefId"/> <see langword="null"/> (no active <c>sprk_recordtype_ref</c> row) leaves the
+    /// type bind out and writes the three text fields: non-fatal, mirroring the SDK path — correctness is intact, only the
+    /// cross-entity-view icon is lost. The caller logs the warning (it owns the lookup).</para>
+    /// </remarks>
+    internal static void WriteRegardingResolverFields(
+        IDictionary<string, object?> body,
+        TodoRootBinding binding,
+        Guid rootId,
+        string? rootDisplayName,
+        Guid? recordTypeRefId)
+    {
+        var cleanId = rootId.ToString("D").ToLowerInvariant();
+        body["sprk_regardingrecordid"] = cleanId;
+        body["sprk_regardingrecordname"] = rootDisplayName ?? string.Empty;
+        body["sprk_regardingrecordurl"] = BuildRecordUrl(binding.EntityLogicalName, cleanId);
+
+        if (recordTypeRefId.HasValue)
+        {
+            // R5 002: PascalCase nav prop (metadata-verified; re-confirmed live 2026-09-09).
+            body["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({recordTypeRefId.Value})";
+        }
     }
 
     /// <summary>
@@ -4035,9 +4086,9 @@ public class ExternalDataService
 
         if (parentBinds.Length != 1)
             throw new InvalidOperationException(
-                $"ADR-024 violation: a to-do create must set EXACTLY ONE regarding parent lookup, "
+                $"ADR-024 violation: a create must set EXACTLY ONE regarding parent lookup, "
                 + $"found {parentBinds.Length} ({string.Join(", ", parentBinds)}). A multi-parent row "
-                + "would be classified Ambiguous by GetTodoRootAsync and denied to every caller forever.");
+                + "would be classified Ambiguous by the root reads and denied to every caller forever.");
     }
 
     /// <summary>
@@ -4636,6 +4687,12 @@ public class ExternalDataService
         return $"/main.aspx?pagetype=entityrecord&etn={entityLogicalName}&id={recordId}";
     }
 
+    /// <summary>The 503 a to-do create's failed record-type read returns (code unchanged since task 105).</summary>
+    private static readonly (string Code, string Noun) TodoRecordTypeRefusal = ("todo_record_type_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed record-type read returns (task 077).</summary>
+    private static readonly (string Code, string Noun) EventRecordTypeRefusal = ("event_record_type_unreadable", "event");
+
     /// <summary>
     /// Resolve the <c>sprk_recordtype_ref</c> GUID + display name for an entity logical name.
     /// Cached per service instance.
@@ -4646,11 +4703,14 @@ public class ExternalDataService
     /// pre-existing, non-fatal design). A read that FAILED proves nothing, so it is never cached and never treated as
     /// absent: the create is refused with a 503 problem, because writing it would silently drop the fourth ADR-024
     /// resolver field. Before task 105 a failure (and any exception) was cached as "absent" for the instance's life.</para>
+    /// <para><paramref name="refusal"/> names the row being created in that 503 (task 077): the to-do create keeps
+    /// <c>todo_record_type_unreadable</c> unchanged, and the event create says <c>event_record_type_unreadable</c>, so an
+    /// event refusal never tells the user that a to-do failed.</para>
     /// </remarks>
-    /// <exception cref="SdapProblemException">503 <c>todo_record_type_unreadable</c> — the lookup failed; nothing was
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the lookup failed; nothing was
     /// created.</exception>
     private async Task<(Guid Id, string DisplayName)?> ResolveRecordTypeRefAsync(
-        string entityLogicalName, CancellationToken ct)
+        string entityLogicalName, (string Code, string Noun) refusal, CancellationToken ct)
     {
         if (_recordTypeRefCache.TryGetValue(entityLogicalName, out var cached))
             return cached;
@@ -4677,12 +4737,12 @@ public class ExternalDataService
             if (read.Outcome != CollectionReadOutcome.Complete)
             {
                 _logger.LogError(
-                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the to-do create is "
+                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the {Noun} create is "
                     + "refused rather than written without its record-type bind. Not cached.",
-                    entityLogicalName, read.Outcome);
+                    entityLogicalName, read.Outcome, refusal.Noun);
                 throw new SdapProblemException(
-                    "todo_record_type_unreadable",
-                    "The to-do could not be created",
+                    refusal.Code,
+                    $"The {refusal.Noun} could not be created",
                     "Its record type could not be read just now, so nothing was created. Please try again.",
                     StatusCodes.Status503ServiceUnavailable);
             }

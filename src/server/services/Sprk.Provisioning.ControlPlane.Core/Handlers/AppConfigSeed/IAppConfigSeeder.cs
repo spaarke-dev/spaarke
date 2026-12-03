@@ -153,10 +153,19 @@ public static class AppConfigSeedScopes
 
     /// <summary>
     /// The ontology worklist row (<c>sprk_gridconfiguration</c> <c>...5010</c>, ISS-050) the BFF Signal read route needs.
-    /// Seeded by <see cref="DataverseWebApiWorklistConfigSeeder"/> from <c>config/worklist.gridconfiguration.json</c>:
+    /// Seeded by <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/worklist.gridconfiguration.json</c>:
     /// create, update on drift, read back (the port of <c>scripts/Apply-WorklistGridConfiguration.ps1</c>).
     /// </summary>
     public const string Worklist = "worklist";
+
+    /// <summary>
+    /// The external record Documents row (<c>sprk_gridconfiguration</c> <c>286be8b4-f96f-4d5a-b1d5-82fd83ca9693</c>, #3426 / D-51) the
+    /// external SPA's record template loads for every record's Documents section. Seeded by
+    /// <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-record-documents.gridconfiguration.json</c>
+    /// (only its <c>configJson</c> member is written): create, update on drift, read back (the port of
+    /// <c>scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string ExternalRecordDocuments = "external-record-documents";
 
     /// <summary>
     /// The ontology policies (<c>sprk_policy</c> + <c>sprk_policyversion</c>, #2300) the stamp's nightly signal evaluator runs: the three
