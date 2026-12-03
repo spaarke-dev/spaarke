@@ -3475,7 +3475,7 @@ public class ExternalDataService
 
         // ADR-024 (task 077, #2686): the root's display name and its sprk_recordtype_ref, as CreateTodoAsync reads them.
         var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, ct);
+        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, EventRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -3901,7 +3901,7 @@ public class ExternalDataService
         // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
         // that DECIDES anything about the payload is synchronous and directly testable.
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, ct);
+        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, TodoRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -4686,6 +4686,12 @@ public class ExternalDataService
         return $"/main.aspx?pagetype=entityrecord&etn={entityLogicalName}&id={recordId}";
     }
 
+    /// <summary>The 503 a to-do create's failed record-type read returns (code unchanged since task 105).</summary>
+    private static readonly (string Code, string Noun) TodoRecordTypeRefusal = ("todo_record_type_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed record-type read returns (task 077).</summary>
+    private static readonly (string Code, string Noun) EventRecordTypeRefusal = ("event_record_type_unreadable", "event");
+
     /// <summary>
     /// Resolve the <c>sprk_recordtype_ref</c> GUID + display name for an entity logical name.
     /// Cached per service instance.
@@ -4696,11 +4702,14 @@ public class ExternalDataService
     /// pre-existing, non-fatal design). A read that FAILED proves nothing, so it is never cached and never treated as
     /// absent: the create is refused with a 503 problem, because writing it would silently drop the fourth ADR-024
     /// resolver field. Before task 105 a failure (and any exception) was cached as "absent" for the instance's life.</para>
+    /// <para><paramref name="refusal"/> names the row being created in that 503 (task 077): the to-do create keeps
+    /// <c>todo_record_type_unreadable</c> unchanged, and the event create says <c>event_record_type_unreadable</c>, so an
+    /// event refusal never tells the user that a to-do failed.</para>
     /// </remarks>
-    /// <exception cref="SdapProblemException">503 <c>todo_record_type_unreadable</c> — the lookup failed; nothing was
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the lookup failed; nothing was
     /// created.</exception>
     private async Task<(Guid Id, string DisplayName)?> ResolveRecordTypeRefAsync(
-        string entityLogicalName, CancellationToken ct)
+        string entityLogicalName, (string Code, string Noun) refusal, CancellationToken ct)
     {
         if (_recordTypeRefCache.TryGetValue(entityLogicalName, out var cached))
             return cached;
@@ -4727,12 +4736,12 @@ public class ExternalDataService
             if (read.Outcome != CollectionReadOutcome.Complete)
             {
                 _logger.LogError(
-                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the to-do create is "
+                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the {Noun} create is "
                     + "refused rather than written without its record-type bind. Not cached.",
-                    entityLogicalName, read.Outcome);
+                    entityLogicalName, read.Outcome, refusal.Noun);
                 throw new SdapProblemException(
-                    "todo_record_type_unreadable",
-                    "The to-do could not be created",
+                    refusal.Code,
+                    $"The {refusal.Noun} could not be created",
                     "Its record type could not be read just now, so nothing was created. Please try again.",
                     StatusCodes.Status503ServiceUnavailable);
             }

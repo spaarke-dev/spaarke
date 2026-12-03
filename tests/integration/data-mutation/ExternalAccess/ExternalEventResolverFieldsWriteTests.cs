@@ -110,7 +110,10 @@ public sealed class ExternalEventResolverFieldsWriteTests
 
         var act = () => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
 
-        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(503);
+        var refused = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refused.StatusCode.Should().Be(503);
+        refused.Code.Should().Be("event_record_type_unreadable", "an event refusal must not report a to-do failure");
+        refused.Title.Should().NotContainEquivalentOf("to-do");
         wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post,
             "an unreadable record type is not an absent one: the create is never written without its type bind");
     }
