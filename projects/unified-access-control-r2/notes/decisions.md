@@ -394,3 +394,11 @@ uac-r2 read the amendment text on 2026-12-01 and has no other access objection. 
   - must-fail: a role without Create gets a 403 before any record read;
   - must-pass: a CIAM partner and a licensed systemuser skip the ceiling;
   - a route-map assertion of the declared set.
+
+## External-access hand-off: uac-r2 takes ten issues from spa-r4 (owner ruling in uac-r2, 2026-12-03)
+
+**Ruling (owner, this session):** "Take all ten". spa-r4 (R4 archived) handed off ten external-access BFF issues, relaying the owner's "these need to be explicitly handed off and prioritized to be reviewed and fixed, not deferred." The owner confirmed it here, so these ten are exceptions to the round-90 wrap-up rule: they are fixed in uac-r2, not filed onward.
+
+**Order:** #3433 D-52 (per-row document canDelete), #3313 D-46 (contact-store log text), #2687 D-2 (event create Location -> the existing `GET /api/v1/external/events/{id}`), #2688 D-3 (canCreate ceiling test gap), #2854 D-19 (assignee picker plane), #3153 D-39 (per-tab entitlement codes), #2270 (foreign-environment contact owner, owner's option (a): customer-BU column on `sprk_dataverseenvironment`), #3154 D-40 (principal precedence; design goes to the owner before code, ADR-028 A9), #2800 D-13 (delete the external to-do routes only after R4's fixes are live and the owner has retested), #2278 (contact owner backfill; live data change, owner go per environment).
+
+**Still needs the owner:** #3154's precedence rule; #2800's retest; #2278's per-environment go; any deploy (exact-SHA go here). The rest of round 90 is unchanged.
