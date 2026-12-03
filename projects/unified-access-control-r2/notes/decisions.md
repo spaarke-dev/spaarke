@@ -378,3 +378,19 @@ uac-r2 read the amendment text on 2026-12-01 and has no other access objection. 
 - **Tests:** one must-pass case per principal kind. Must-fail cases: a systemuser principal against a contact-stamped document, a contact principal against a person-stamped document, and a blank creator column.
 
 **Why this is clear-cut:** it matches the Model 1 sign-in decision (ADR-028 A9, recorded in project CLAUDE.md §3), under which a licensed user resolves to their systemuser. It also keeps D1/C9's rule that "Created By" says who a record is FOR: here it narrows, never opens.
+
+## Front Door submit route uses the create route's workforce ceiling (uac-r2 main-session ruling, round 75 authority, 2026-12-03)
+
+**Asked by intake-pipeline-r1:** which `WorkforceRoleCeilingGate` set `POST /api/v1/external/servicerequests/{id}/submit` (021c-5) requires. The draft used `UploadServiceRequestDocument`. The design note named `SubmitServiceRequest`. A third option was a new Write-on-request set.
+
+- **Ruling:** use `SubmitServiceRequest`, which is Create on `sprk_servicerequest`.
+- **First answer, withdrawn the same hour:** I first ruled a new Write-on-request set. A read of the role on dev showed that "Spaarke Internal Contact User (Workforce)" holds Create, Read, AppendTo and Delete on `sprk_servicerequest`, and not Write. So the Write set would refuse every workforce requester. Fixing that would mean widening the owner's baseline role (round 101), which a single route does not justify.
+- **Why Create fits:**
+  - Everything the route writes is app-written intake state: the stage, the channel and the current-run pointer on the request, plus the processing-job row.
+  - The caller's act is completing the creation of their own request.
+- **Why not the upload set:** submit creates no document.
+- **What does the narrowing:** the parent record gate (`RightsForDocumentParentAsync`, Create) and the requester-content rule (the ruling above).
+- **Tests asked for:**
+  - must-fail: a role without Create gets a 403 before any record read;
+  - must-pass: a CIAM partner and a licensed systemuser skip the ceiling;
+  - a route-map assertion of the declared set.
