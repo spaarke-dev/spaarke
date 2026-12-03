@@ -171,6 +171,10 @@ This round carries the six owner-decided fixes of 2026-12-02 and task 160's open
 | 7 | Archive follows the sender (DI-173 #3119, #3574) | Send as yourself, with the archive-outgoing switch (`sprk_archiveoutgoingoptin`) on your own Communication Account set off, then on (a Dataverse change: owner's go) | Off: no .eml archived. On: archived. Naming another mailbox as From no longer changes this |
 | 8 | Threaded reply as yourself (#3542; Mail.ReadWrite granted 2026-12-02) | Reply in thread to a received email from the Console, sending as yourself | The reply sends and lands in the same Outlook thread. The shared-mailbox mode is reported by intake-pipeline-r1 after its NDA run |
 
+**2026-12-03 attempt at items 5 and 6 (main session, browser pane, read-only): neither could run on dev's current data.** Nothing was written.
+- **5:** no fee-or-scope Signal is open (every POL-COMMIT-BUDGET Signal is Resolved), so no Work Item offers Send budget inquiry. Also, only one organization on dev has a primary contact (an internal one, assigned to no matter), so no matter could show the positive pre-fill even with an open Signal. Running it needs: a new fee-or-scope Signal on a matter whose assigned firm has a primary contact with an email address. That is zz- data, on the owner's go.
+- **6:** the outcome To Do of an inquiry is created only when a reply to the inquiry arrives. The open inquiry for MAT-34929-0040 (sent 2026-11-30) has no reply, and none of the four open inquiries has its outcome To Do (checked by the derived To Do id). Running it needs item 4 first (a reply to that inquiry, a send on the owner's go); item 6 is then read-only.
+
 ## Owner completion statement
 
 (not yet given)
