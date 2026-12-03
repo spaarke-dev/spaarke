@@ -1200,11 +1200,14 @@ public static class FieldMappingEndpoints
             : FieldMappingPushLookups.MapSourceRow(rows[0], lifted, callerRead.Attributes, callerRead.Referents, ToClrValue);
     }
 
-    /// <summary>The JSON → CLR conversion the app-only field read applied (kept identical for the rule engine).</summary>
-    private static object? ToClrValue(System.Text.Json.JsonElement element) => element.ValueKind switch
+    /// <summary>The JSON → CLR conversion the app-only field read applies (kept identical for the rule engine): a whole JSON
+    /// number is a <see cref="long"/>, any other a <see cref="double"/>. DI-189 (#3432): the cast is what keeps it a long — an
+    /// unannotated <c>? l : GetDouble()</c> conditional is typed double, so every number arrived as a double and a choice never
+    /// became a <see cref="SourceChoiceValue"/> (<see cref="FieldMappingPushLookups.MapSourceRow"/> matches a long).</summary>
+    internal static object? ToClrValue(System.Text.Json.JsonElement element) => element.ValueKind switch
     {
         System.Text.Json.JsonValueKind.String => element.GetString(),
-        System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+        System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
         System.Text.Json.JsonValueKind.True => true,
         System.Text.Json.JsonValueKind.False => false,
         System.Text.Json.JsonValueKind.Null => null,
