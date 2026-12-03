@@ -477,7 +477,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
       const mine = await documentRow('Mine.pdf');
       expect(screen.queryByRole('button', { name: /Upload Document/ })).toBeNull();
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(rowAction(mine, 'Download')).toBeTruthy();
       expect(rowAction(mine, 'Version history')).toBeTruthy();
     },
@@ -525,7 +525,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
 
       const mine = await documentRow('Mine.pdf');
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );

@@ -121,6 +121,15 @@ function documentOfRow(row: Record<string, unknown>): ODataDocument {
   return row as unknown as ODataDocument;
 }
 
+/**
+ * The accessible name of a row action, made specific to its row: "Download Contract.pdf". A row with no usable name (missing,
+ * empty or blank) gets the plain action name instead ("Download"), never "Download undefined".
+ */
+function actionName(verb: string, row: Record<string, unknown>, plain: string = verb): string {
+  const name = documentOfRow(row).sprk_name;
+  return typeof name === 'string' && name.trim() ? `${verb} ${name}` : plain;
+}
+
 /** What the grid's error banner says when the list could not be read (a message fit for users: no status, no detail). */
 const LIST_LOAD_FAILED = 'Failed to load documents. Please try refreshing the page.';
 
@@ -874,14 +883,15 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
             {
               id: ACTION_DOWNLOAD,
               label: 'Download',
-              ariaLabel: (row: Record<string, unknown>) => `Download ${documentOfRow(row).sprk_name}`,
+              ariaLabel: (row: Record<string, unknown>) => actionName('Download', row),
               icon: <ArrowDownloadRegular />,
               isVisible: hasFile,
             },
             {
               id: ACTION_VERSIONS,
               label: 'Version history',
-              ariaLabel: (row: Record<string, unknown>) => `View version history for ${documentOfRow(row).sprk_name}`,
+              ariaLabel: (row: Record<string, unknown>) =>
+                actionName('View version history for', row, 'View version history'),
               icon: <HistoryRegular />,
               isVisible: hasFile,
             },
@@ -892,7 +902,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
             {
               id: ACTION_DELETE,
               label: 'Delete',
-              ariaLabel: (row: Record<string, unknown>) => `Delete ${documentOfRow(row).sprk_name}`,
+              ariaLabel: (row: Record<string, unknown>) => actionName('Delete', row),
               icon: <DeleteRegular />,
               isVisible: (row: Record<string, unknown>) => isCreatedByCaller(documentOfRow(row), caller),
             },

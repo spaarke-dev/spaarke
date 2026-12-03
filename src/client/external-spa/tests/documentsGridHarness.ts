@@ -109,9 +109,9 @@ export async function documentRow(name: string): Promise<HTMLElement> {
  * have identical buttons. The tooltip is still the short label.
  */
 const ROW_ACTION_NAME: Record<string, RegExp> = {
-  Download: /^Download \S/,
-  'Version history': /^View version history for \S/,
-  Delete: /^Delete \S/,
+  Download: /^Download(\s|$)/,
+  'Version history': /^View version history(\s|$)/,
+  Delete: /^Delete(\s|$)/,
 };
 
 /** A row action by its short label: `Download`, `Version history`, `Delete` (matched by its per-row accessible name). */
