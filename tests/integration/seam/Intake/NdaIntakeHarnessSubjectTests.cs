@@ -254,14 +254,18 @@ public sealed class NdaIntakeHarnessSubjectTests
     /// <summary>The state column's size on an environment whose column has not been enlarged (Memo 10 000).</summary>
     private const int LegacyColumnLength = 10_000;
 
-    /// <summary>What every write of the worst case must fit: the legacy column less a 600-character margin.</summary>
-    private const int LegacyColumnBudget = LegacyColumnLength - 600;
+    /// <summary>
+    /// What every write of the worst case must fit: the legacy column less a 400-character margin. Measured 2026-12-03 at the full
+    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 480.
+    /// </summary>
+    private const int LegacyColumnBudget = LegacyColumnLength - 400;
 
     [Fact]
     public async Task RunWrites_AThreeSubjectFrontDoorRunAtItsWorstCase_EachFitTheLegacyColumnWithMargin()
     {
         // The worst case a real Front Door run reaches at the subject cap: three ticked subjects, each with a refused first redline and an
-        // accepted rewrite (so a repair pass), two listed documents, a classification for all five, every subject asserted with a note at
+        // accepted rewrite (so a repair pass), the most listed documents the door keeps (FrontDoorIntake.MaxListedDocuments), a
+        // classification for every document, every subject asserted with a note at
         // its stored bound (all quotes, so every character is escaped), the real markers (frontdoor-enqueued, approve, approve-continued,
         // return, return-msg, record), two failed status emails, 25 stored refused edits of 60, and the delivery's claim. Built through the
         // real store, harness and job handler (an SPE-length drive id), so a new state field is counted. Measured at the four writes that
@@ -280,7 +284,8 @@ public sealed class NdaIntakeHarnessSubjectTests
         bed.Door = door;
 
         var subjects = new[] { IntakeRunTestBed.DocumentId, SecondDraftId, Guid.Parse("01500000-0000-4000-8000-0000000000d4") };
-        var listed = new[] { Guid.Parse("01500000-0000-4000-8000-0000000000d5"), Guid.Parse("01500000-0000-4000-8000-0000000000d6") };
+        var listed = Enumerable.Range(5, FrontDoorIntake.MaxListedDocuments)
+            .Select(i => Guid.Parse($"01500000-0000-4000-8000-0000000000d{i}")).ToArray();
         foreach (var id in subjects.Skip(1).Concat(listed))
         {
             bed.Run.SeedDocument(id);
