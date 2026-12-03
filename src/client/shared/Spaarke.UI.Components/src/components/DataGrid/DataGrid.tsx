@@ -1596,8 +1596,8 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   // Export to Excel writes each cell as the grid draws it (cellExportText). A column the host draws with its own
   // `overrides.columnRenderers` entry is exported as that entry's text: it is called with the arguments the cell
   // render uses, and a string it returns IS the cell text. When it returns something else (a React node has no text to
-  // read), an object value (an option set, a lookup), a Money column and a date column still export the text the grid
-  // would draw, never JSON; any other value keeps the raw-value export (task 033 K2).
+  // read), an object value (an option set, a lookup), a cell with a server label, a Money column and a date column still
+  // export the text the grid would draw, never JSON; any other value keeps the raw-value export (task 033 K2).
   const hostColumnRenderers = resolved?.overrides.columnRenderers;
   const exportCellText = React.useCallback<ExportCellText>(
     (record, column) => {
@@ -1612,7 +1612,10 @@ export const DataGrid: React.FC<DataGridProps> = props => {
       if (typeof drawn === 'string') return drawn;
       const value = record[column.name];
       const isObject = typeof value === 'object' && value !== null && !(value instanceof Date);
-      return isObject || column.renderer === 'currency' || DATE_RENDERERS.has(column.renderer)
+      // A column whose cell has a server label (an Xrm option set is an integer beside its label, an Xrm lookup has no
+      // `{column}` key at all) exports that label, as the grid shows it (#3050).
+      const hasLabel = formattedLabelOf(record, column.name) !== undefined;
+      return isObject || hasLabel || column.renderer === 'currency' || DATE_RENDERERS.has(column.renderer)
         ? cellExportText(record, column)
         : undefined;
     },
