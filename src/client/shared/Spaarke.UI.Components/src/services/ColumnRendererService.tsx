@@ -160,16 +160,18 @@ export class ColumnRendererService {
     const num = Number(value);
     if (isNaN(num)) return String(value);
 
-    // Check for currency code in record (e.g., transactioncurrencyid_formatted)
-    const currencyField = `${column.name}_currency`;
-    const currencyCode = (record[currencyField] as string) || 'USD';
+    // The record's ISO currency code for this column (e.g. `{column}_currency`), when it has a well-formed one.
+    // With no code the amount is the plain number: never a guessed currency (#3046).
+    const code = record[`${column.name}_currency`];
+    if (typeof code === 'string' && /^[A-Za-z]{3}$/.test(code)) {
+      try {
+        return <Text>{num.toLocaleString(undefined, { style: 'currency', currency: code.toUpperCase() })}</Text>;
+      } catch {
+        /* a code the runtime rejects: fall through to the plain number */
+      }
+    }
 
-    const formatted = num.toLocaleString(undefined, {
-      style: 'currency',
-      currency: currencyCode,
-    });
-
-    return <Text>{formatted}</Text>;
+    return <Text>{num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Text>;
   }
 
   /**

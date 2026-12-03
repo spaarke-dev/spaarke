@@ -24,6 +24,28 @@ const CONFIG_ID = '1c4e0c33-0000-4000-8000-000000000046';
 const MONEY_COLUMN = { name: 'sprk_totalamount', renderer: 'currency' };
 const money = (n: number) => ({ value: n, extensionData: null });
 
+describe('ColumnRendererService Money renderer - no guessed currency (#3046)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { ColumnRendererService } = require('../../../services/ColumnRendererService');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { DataverseAttributeType } = require('../../../types');
+  const column = { name: 'sprk_amount', displayName: 'Amount', dataType: DataverseAttributeType.Money };
+  const text = (record: Record<string, unknown>): string =>
+    ColumnRendererService.getRenderer(column)(1234.5, record, column).props.children;
+
+  it('with no code, shows the plain number and no currency symbol', () => {
+    const shown = text({});
+    expect(shown).toContain('1,234.50');
+    expect(shown).not.toMatch(/\$|USD/);
+  });
+
+  it('with the record code, formats in that currency; a malformed code falls back to the plain number', () => {
+    expect(text({ sprk_amount_currency: 'EUR' })).toMatch(/€|EUR/);
+    expect(text({ sprk_amount_currency: 'usd' })).toContain('$');
+    expect(text({ sprk_amount_currency: 'dollars' })).not.toMatch(/\$/);
+  });
+});
+
 describe('renderCellValue - Money with no server label', () => {
   it('with the row ISO code, formats in that currency', () => {
     const eur = renderCellValue(money(1234.5), 'currency', undefined, 'EUR');
