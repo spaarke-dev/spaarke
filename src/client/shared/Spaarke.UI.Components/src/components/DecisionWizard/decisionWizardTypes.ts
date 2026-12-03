@@ -137,11 +137,16 @@ export interface DecisionRefusedEdits {
   edits: DecisionRefusedEdit[];
 }
 
-/** One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). */
+/**
+ * One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). `subject` is
+ * the 0-based subject document the edit is in, present only when the run reviewed several (task 021c-3); the wizard then names the
+ * document ("Document 1", "Document 2", ...).
+ */
 export interface DecisionRefusedEdit {
   index: number;
   code: string;
   topicId?: string | null;
+  subject?: number | null;
 }
 
 /**

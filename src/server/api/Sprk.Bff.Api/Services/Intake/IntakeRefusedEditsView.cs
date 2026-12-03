@@ -38,14 +38,19 @@ internal static class IntakeRefusedEditsView
             return null;
         }
 
-        // The harness numbers every refused edit in one index space (task 015b: the final plan's edits, then the edits outside it as
-        // Nf + i), so the index alone names an edit: the list is shown by index, and a repeated index (never written) is shown once.
+        // The harness numbers every refused edit of ONE subject in one index space (task 015b: the final plan's edits, then the edits
+        // outside it as Nf + i), so the subject and the index together name an edit (task 021c-3: each subject has its own index space,
+        // and the same index in two subjects is two edits). The list is shown by subject, then index; a repeated pair (never written) is
+        // shown once. The subject is carried only when the run stored one (a run with several subjects), so one subject's list is
+        // unchanged.
         var stored = outputs.RefusedEdits ?? [];
         var edits = stored
             .Take(IntakePersistedOutputs.MaxStoredRefusedEdits)
-            .OrderBy(e => e.Edit)
-            .DistinctBy(e => e.Edit)
-            .Select(e => new DecisionPlanRefusedEdit(e.Edit, ShapeCode(e.Code), ShapeTopic(e.TopicId)))
+            .Select(e => (Edit: e, Subject: ShapeSubject(e.Subject)))
+            .OrderBy(e => e.Subject ?? 0)
+            .ThenBy(e => e.Edit.Edit)
+            .DistinctBy(e => (e.Subject ?? 0, e.Edit.Edit))
+            .Select(e => new DecisionPlanRefusedEdit(e.Edit.Edit, ShapeCode(e.Edit.Code), ShapeTopic(e.Edit.TopicId), e.Subject))
             .ToList();
 
         // The count is exact on the run; it is never smaller than what is listed.
@@ -56,4 +61,7 @@ internal static class IntakeRefusedEditsView
     private static string ShapeCode(string? code) => code is not null && CodeShape.IsMatch(code) ? code : UnknownCode;
 
     private static string? ShapeTopic(string? topicId) => topicId is not null && TopicShape.IsMatch(topicId) ? topicId : null;
+
+    /// <summary>A stored subject number (0-based); a negative one (never written) is dropped.</summary>
+    private static int? ShapeSubject(int? subject) => subject is >= 0 ? subject : null;
 }

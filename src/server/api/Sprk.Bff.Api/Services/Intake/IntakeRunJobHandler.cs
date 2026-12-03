@@ -897,8 +897,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// <summary>
     /// Task 021c-1: one <see cref="IntakePersistedOutputs"/> from each subject's persist, in subject order. Roles and kinds are keyed
     /// <see cref="IntakeSubjectKeys.Scope"/>(name, k); the output document, standard and return roles are subject 0's first; approval is
-    /// required when any subject requires it; refused edits are counted exactly and stored up to the cap, in subject order, each naming
-    /// its subject when there is more than one (task 021c-2). One subject: today's value.
+    /// required when any subject requires it; refused edits are counted exactly and stored up to the cap, each naming its subject when
+    /// there is more than one (task 021c-2), the cap shared fairly between the subjects that have any (<see cref="FairShare{T}"/>, task
+    /// 021c-3). One subject: today's value.
     /// </summary>
     private static IntakePersistedOutputs MergeOutputs(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
     {
@@ -924,8 +925,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // Task 021c-2: with more than one subject every stored edit names its subject (0 included), so the approval view can say which
         // document it is in; with one subject the edits stay as the harness gave them (no subject: the stored state is unchanged).
         var refused = bySubject.Count == 1
-            ? bySubject[0].RefusedEdits.ToList()
-            : bySubject.SelectMany((x, subject) => x.RefusedEdits.Select(edit => edit with { Subject = subject })).ToList();
+            ? [bySubject[0].RefusedEdits.ToList()]
+            : bySubject.Select((x, subject) => x.RefusedEdits.Select(edit => edit with { Subject = subject }).ToList()).ToList();
         return new IntakePersistedOutputs(
             documents,
             results,
@@ -933,8 +934,31 @@ public sealed class IntakeRunJobHandler : IJobHandler
             bySubject.Any(x => x.ApprovalRequired),
             returnRoles,
             bySubject.Select(x => x.SourceStandard).FirstOrDefault(x => x is not null),
-            refused.Count,
-            refused.Take(IntakePersistedOutputs.MaxStoredRefusedEdits).ToList());
+            refused.Sum(x => x.Count),
+            FairShare(refused, IntakePersistedOutputs.MaxStoredRefusedEdits));
+    }
+
+    /// <summary>
+    /// Task 021c-3: at most <paramref name="cap"/> entries of <paramref name="bySubject"/>, the slots dealt one at a time to each subject
+    /// that still has an entry left (round robin), so no subject takes every slot; each subject keeps its own order and the result is in
+    /// subject order. One list: its first <paramref name="cap"/> entries.
+    /// </summary>
+    private static List<T> FairShare<T>(IReadOnlyList<IReadOnlyList<T>> bySubject, int cap)
+    {
+        var quota = new int[bySubject.Count];
+        for (var left = Math.Min(cap, bySubject.Sum(x => x.Count)); left > 0;)
+        {
+            for (var subject = 0; subject < bySubject.Count && left > 0; subject++)
+            {
+                if (quota[subject] < bySubject[subject].Count)
+                {
+                    quota[subject]++;
+                    left--;
+                }
+            }
+        }
+
+        return bySubject.SelectMany((x, subject) => x.Take(quota[subject])).ToList();
     }
 
     private static bool HasValidSteps(IIntakeHarness harness)

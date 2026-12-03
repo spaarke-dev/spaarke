@@ -55,6 +55,17 @@ public class FrontDoorReturnTests
     private readonly List<(Guid RequestId, string Body, CallerPrincipal Author)> _posts = new();
     private Exception? _transactionFault;
 
+    /// <summary>Task 021c-3: every transaction sent, as the document ids it updates, in order.</summary>
+    private readonly List<IReadOnlyList<Guid>> _transactions = new();
+
+    /// <summary>Task 021c-3: an update Dataverse refuses inside the transaction (the ones before it are rolled back).</summary>
+    private Guid? _failWriteOf;
+
+    // Task 021c-3: subject 1's outputs (a run with two subject documents).
+    private static readonly Guid External1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole, 1);
+    private static readonly Guid Clean1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole, 1);
+    private static readonly Guid Redline1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.RedlineRole, 1);
+
     public FrontDoorReturnTests()
     {
         _world.Add(IntakeRunStore.RequestEntity, RequestId, ("sprk_servicerequestnumber", RequestNumber));
@@ -284,6 +295,127 @@ public class FrontDoorReturnTests
         after.Should().BeEquivalentTo([SourceDocument, External, Clean], "the internal redline stays hidden");
     }
 
+    // ── Task 021c-3: a run with two subject documents (design 021c §3, "Return"; uac-r2 (b), (e), (f), (g) at N = 2) ──────
+
+    [Fact]
+    public async Task ReturnAsync_TwoSubjects_ReleasesBothSubjectsExternalAndClean_InOneTransaction_NeverEitherRedline_ThenPostsOneMessage()
+    {
+        var door = TwoSubjectDoor();
+
+        var outcome = await door.ReturnAsync(TwoSubjectContext(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _transactions.Should().ContainSingle("all four outputs are released in ONE all-or-nothing transaction")
+            .Which.Should().BeEquivalentTo([External, Clean, External1, Clean1]);
+        foreach (var output in new[] { External, Clean, External1, Clean1 })
+            StoredLevel(output).Should().Be(Standard);
+        foreach (var redline in new[] { Redline, Redline1 })
+        {
+            StoredLevel(redline).Should().Be(Restricted, "owner 2026-12-02: no subject's internal redline is ever returned");
+            RecordOf(redline).OwnUntilReturn.Should().BeTrue("the redline's row is not touched at all");
+        }
+
+        _posts.Should().ContainSingle("one message per run, whatever the number of subjects");
+        _events.Should().Equal("transaction", $"marker:{FrontDoorReturn.MessageMarker}={FrontDoorReturn.MessageKey(RunId)}", "post");
+    }
+
+    [Theory]
+    [InlineData("missing", "output_id_mismatch")]
+    [InlineData("at subject 0's id", "output_id_mismatch")]
+    [InlineData("at another document", "output_id_mismatch")]
+    [InlineData("not approved", "output_not_approved")]
+    [InlineData("a version changed since approval", "output_version_changed")]
+    public async Task ReturnAsync_TwoSubjects_ASubjectOneOutputThatFailsItsChecks_HoldsAndWritesNothingForEitherSubject(string shape, string detail)
+    {
+        var door = TwoSubjectDoor();
+        var context = TwoSubjectContext();
+        var cleanOne = IntakeSubjectKeys.Scope(NdaIntakeHarness.CleanRole, 1);
+        var byRole = new Dictionary<string, Guid>(context.DocumentIdsByRole);
+        switch (shape)
+        {
+            case "missing":
+                byRole.Remove(cleanOne);
+                context = context with { DocumentIdsByRole = byRole };
+                break;
+            case "at subject 0's id":
+                byRole[cleanOne] = Clean;
+                context = context with { DocumentIdsByRole = byRole };
+                break;
+            case "at another document":
+                byRole[cleanOne] = SourceDocument;
+                context = context with { DocumentIdsByRole = byRole };
+                break;
+            case "not approved":
+                context = context with { ApprovedVersions = context.ApprovedVersions.Where(v => v.Key != Clean1).ToDictionary(v => v.Key, v => v.Value) };
+                break;
+            case "a version changed since approval":
+                door.Versions[Clean1] = "v2";
+                break;
+        }
+
+        var outcome = await door.ReturnAsync(context, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(detail);
+        _transactions.Should().BeEmpty();
+        NothingReleasedForTwoSubjects();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_TwoSubjects_ASubjectOneOutputThatCannotBeDecided_HoldsThePlan_AndWritesNothing()
+    {
+        // uac-r2 (e) at N = 2: subject 1's output cannot be decided, so the whole plan holds (subject 0's outputs included).
+        var door = TwoSubjectDoor();
+        _world.Set(Document, Clean1, AccessInheritance.Column, "{not json");
+
+        var outcome = await door.ReturnAsync(TwoSubjectContext(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.RecordUnreadable);
+        _transactions.Should().BeEmpty();
+        NothingReleasedForTwoSubjects(recordUnreadable: Clean1);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_TwoSubjects_AWriteFailingPartway_WritesNothing_AndTheReDriveReleasesAllFour_ThenCountsThemAsDone()
+    {
+        // uac-r2 (f) at N = 2: Dataverse refuses the last update of the transaction; the three before it are rolled back with it.
+        var door = TwoSubjectDoor();
+        _failWriteOf = Clean1;
+
+        var held = await door.ReturnAsync(TwoSubjectContext(), default);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        held.Detail.Should().Be("release_write_failed");
+        _transactions.Should().ContainSingle().Which.Should().HaveCount(4, "both subjects' outputs were in the one transaction");
+        NothingReleasedForTwoSubjects();
+
+        _failWriteOf = null;
+        (await door.ReturnAsync(TwoSubjectContext(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        foreach (var output in new[] { External, Clean, External1, Clean1 })
+            StoredLevel(output).Should().Be(Standard);
+
+        // A re-run (the message marker taken back) counts every released row as done: no transaction is sent again.
+        _markers.Remove(FrontDoorReturn.MessageMarker);
+        _transactions.Clear();
+        (await door.ReturnAsync(TwoSubjectContext(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExternalListing_TwoSubjects_BeforeTheReturn_HidesEveryOutput_AfterIt_ShowsExactlyEachSubjectsExternalAndClean()
+    {
+        Guid[] all = [SourceDocument, External, Clean, Redline, External1, Clean1, Redline1];
+        var door = TwoSubjectDoor();
+
+        (await ExternalListingAsync(all)).Should().BeEquivalentTo([SourceDocument], "no output is visible before the Return");
+
+        (await door.ReturnAsync(TwoSubjectContext(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        (await ExternalListingAsync(all)).Should().BeEquivalentTo([SourceDocument, External, Clean, External1, Clean1],
+            "neither subject's internal redline is ever visible to the requester");
+    }
+
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
 
     [Fact]
@@ -408,6 +540,51 @@ public class FrontDoorReturnTests
         },
     };
 
+    /// <summary>Task 021c-3: the door of a run with two subject documents, subject 1's three outputs filed and approved too (call once
+    /// per test: it files them).</summary>
+    private TestDoor TwoSubjectDoor()
+    {
+        var door = Door();
+        foreach (var output in new[] { External1, Clean1, Redline1 })
+        {
+            PlantOutput(output);
+            door.Versions[output] = ApprovedVersion;
+            door.CreatedByTheBff.Add(output);
+        }
+
+        return door;
+    }
+
+    /// <summary>Task 021c-3: the Return context of a run with two subjects: every output at its scoped key, all six approved.</summary>
+    private IntakeReturnContext TwoSubjectContext()
+    {
+        var context = Context();
+        var byRole = new Dictionary<string, Guid>(context.DocumentIdsByRole, StringComparer.OrdinalIgnoreCase)
+        {
+            [IntakeSubjectKeys.Scope(NdaIntakeHarness.RedlineRole, 1)] = Redline1,
+            [IntakeSubjectKeys.Scope(NdaIntakeHarness.ExternalRole, 1)] = External1,
+            [IntakeSubjectKeys.Scope(NdaIntakeHarness.CleanRole, 1)] = Clean1,
+        };
+        var approved = new Dictionary<Guid, string>(context.ApprovedVersions)
+        {
+            [Redline1] = ApprovedVersion,
+            [External1] = ApprovedVersion,
+            [Clean1] = ApprovedVersion,
+        };
+        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved };
+    }
+
+    private void NothingReleasedForTwoSubjects(Guid? recordUnreadable = null)
+    {
+        NothingReleasedAndNothingPosted(recordUnreadable);
+        foreach (var output in new[] { External1, Clean1, Redline1 })
+        {
+            StoredLevel(output).Should().Be(Restricted);
+            if (output != recordUnreadable)
+                RecordOf(output).OwnUntilReturn.Should().BeTrue();
+        }
+    }
+
     /// <summary>An output as the NDA harness creates it (task 015a): Restricted, with the until-return hold, filed on the request.</summary>
     private void PlantOutput(Guid id)
     {
@@ -424,9 +601,10 @@ public class FrontDoorReturnTests
     /// The request's documents the external requester's listing shows: every document filed on the request, decided by the
     /// production narrowing (<see cref="ExternalDocumentNarrowing"/>) over its rows as the module reads them.
     /// </summary>
-    private async Task<IReadOnlyList<Guid>> ExternalListingAsync()
+    private Task<IReadOnlyList<Guid>> ExternalListingAsync() => ExternalListingAsync([SourceDocument, External, Clean, Redline]);
+
+    private async Task<IReadOnlyList<Guid>> ExternalListingAsync(Guid[] ids)
     {
-        var ids = new[] { SourceDocument, External, Clean, Redline };
         var rows = ids
             .Select(id => ExternalDocumentNarrowing.FromEntity(_world.Retrieve(Document, id, ExternalDocumentNarrowing.FetchAttributes.ToArray())))
             .ToList();
@@ -446,14 +624,40 @@ public class FrontDoorReturnTests
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {
                 _events.Add("transaction");
+                var updates = requests.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>().ToList();
+                _transactions.Add(updates.Select(u => u.Target.Id).ToList());
                 if (_transactionFault is { } fault)
                     throw fault; // the transaction failed: nothing landed
-                foreach (var request in requests.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>())
-                    _world.UpdateIfVersion(request.Target.LogicalName, request.Target.Id, request.Target.RowVersion,
-                        request.Target.Attributes.ToDictionary(a => a.Key, a => a.Value));
+                ApplyAllOrNothing(updates);
                 return Task.CompletedTask;
             });
         return entities.Object;
+    }
+
+    /// <summary>Dataverse's ExecuteTransaction over this world: each conditional update in order; a failure rolls back the ones before it.</summary>
+    private void ApplyAllOrNothing(IReadOnlyList<Microsoft.Xrm.Sdk.Messages.UpdateRequest> updates)
+    {
+        string[] columns = [InheritedAccessPermission.Column, AccessInheritance.Column, "versionnumber"];
+        var before = updates
+            .Select(u => (u.Target.LogicalName, u.Target.Id, Values: columns.Select(c => _world.ValueOf<object>(u.Target.LogicalName, u.Target.Id, c)).ToArray()))
+            .ToList();
+        try
+        {
+            foreach (var update in updates)
+            {
+                if (update.Target.Id == _failWriteOf)
+                    throw new InvalidOperationException("Test: Dataverse refused an update of the transaction.");
+                _world.UpdateIfVersion(update.Target.LogicalName, update.Target.Id, update.Target.RowVersion,
+                    update.Target.Attributes.ToDictionary(a => a.Key, a => a.Value));
+            }
+        }
+        catch
+        {
+            foreach (var (table, id, values) in before)
+                for (var i = 0; i < columns.Length; i++)
+                    _world.Set(table, id, columns[i], values[i]);
+            throw;
+        }
     }
 
     private void NothingReleasedAndNothingPosted(Guid? recordUnreadable = null)

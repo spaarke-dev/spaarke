@@ -488,3 +488,68 @@ Not done: no publish-size measurement (no package added; two source files), no d
 ### Found, not changed (needs a decision)
 
 - **A requester with a systemuser cannot classify their own uploads.** The external upload stamps exactly one creator column: `sprk_createdbyperson` when the caller principal has a systemuser, `sprk_createdbycontact` only when it does not (`Infrastructure/ExternalAccess/ExternalDataService.cs:1197`, `:1226`). The document gate as specified checks `sprk_createdbycontact` only, so a requester whose principal carries a systemuser gets 404 for a file they uploaded. Not changed here because the gate is specified exactly; the fix would also accept `sprk_createdbyperson` = the caller's systemuser when the principal has one. For uac-r2 to rule on.
+
+## 021c-3 — return every subject's outputs, refused edits per document
+
+Design 021c §3 ("Approval", "Return") and the release shape in `021b-release-shape-uac-r2.md`, which stays binding for N subjects. With one subject every key, id, stored value and wire shape is what it was.
+
+### What changed
+
+- **Return over N subjects** (`Services/Intake/FrontDoorReturn.cs:217` `SelectOutputsAsync`, new `ReturnSlots` at `:281`; remarks `:27`). The slots are (subject, role) for subject 0 plus every subject a stored output key names (`IntakeSubjectKeys.Split`), times the run's return roles. Each slot is checked as before: the role is in `NdaIntakeHarness.ReturnRoles` (never the internal redline), the stored key `Scope(role, k)` holds exactly `OutputDocumentIdFor(runId, role, k)`, the output is approved at its current version and has the harness's provenance. All 2N ids go to the existing release plan and its one all-or-nothing write, then the one message. Any failed check, a held plan or a failed write holds the run and writes nothing, as for one subject; a re-run counts released rows as done.
+  - Stricter than "iterate the keys and keep the return roles": a subject that has any stored output but is missing a returned role's key (or has it at another id) holds the run (`output_id_mismatch`) instead of being skipped, so a partial set is never returned. The mismatch is logged with the subject number and role (codes only).
+- **Refused-edit identity across subjects** (`Services/Intake/IntakeRefusedEditsView.cs:49`, `ShapeSubject` `:66`). Each subject numbers its edits from 0, so the view now orders and de-duplicates by (subject or 0, index); before, the same index in two subjects collapsed into one row. The subject is carried into `DecisionPlanRefusedEdit` (`Services/Signals/IWorkItemClaimHandler.cs:93-99`, new optional `int? Subject`, omitted from JSON when null like `TopicId`), only when the run stored one. A negative stored subject (never written) is dropped.
+- **Fair cap** (`Services/Intake/IntakeRunJobHandler.cs:904` `MergeOutputs`, new private `FairShare` `:946`). The 25 stored slots are dealt round robin to the subjects that still have an edit, each subject keeping its own order, stored in subject order; the count stays exact. One subject: its first 25, as before. Before, subject 0 could take all 25.
+- **Client** (`DecisionWizard/decisionWizardTypes.ts:149` `subject?: number | null`; `steps/FoundStep.tsx:222-223`): a refused edit with a subject reads "Document {subject+1}: topic - reason"; without one the row renders exactly as before.
+
+### Component justification (§11)
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `FrontDoorReturn.ReturnSlots` (private) | The per-role loop in `SelectOutputsAsync` | Extends that loop to (subject, role); no new type or seam | Subjects 1..N-1 are never returned: the requester gets one document's outputs and a message claiming the review is on the request |
+| `DecisionPlanRefusedEdit.Subject` (optional, omitted when null) | `DecisionPlanRefusedEdit` | One optional member on the existing record | Two subjects' edits with the same index collapse into one row, and the attorney cannot tell which document an edit is in |
+| `IntakeRunJobHandler.FairShare` (private) | The `Take(25)` in `MergeOutputs` | Replaces that one expression | Subject 0 can fill every stored slot, so the approval list shows nothing for the other documents |
+| `DecisionRefusedEdit.subject` (client, optional) | `DecisionRefusedEdit` | One optional field on the existing type | The wizard cannot label the document of an edit |
+
+### Return message author (owner decision: the shared legal mailbox) — escalated, not built
+
+Investigated read-only. The record-thread post (`CommunicationService.PostToRecordThreadAsync`) is authored only by a person record: a systemuser (creator, sender lookup, Outgoing / Send) or a contact (Incoming / Delivered); a principal with neither is refused before any write. The communication account model (`sprk_communicationaccount`, `CommunicationAccount.cs`) holds an address, type and send flags, with no link to a systemuser, queue or contact. The shared-mailbox send mode exists only for Graph email sends, where the sender is just the mailbox address; no thread post is authored by a mailbox. The status notifier picks "the" mailbox as the default approved sender; there is no per-request legal mailbox. So posting as the shared mailbox needs a new author model, a new column or a guess, which is this task's escalation trigger. The author is unchanged (the approving attorney). Options for the owner:
+
+1. **App author, mailbox as the From address:** the post authored by the BFF application user with `From` set to the default approved sender's address. Needs a reviewed change to the thread post's author rule (today: a person only) and a check that the requester's notification feed shows it.
+2. **A systemuser for the mailbox:** add a systemuser link to the communication account and author the post as that user. Needs a new Dataverse column and a licensed or application user per mailbox.
+3. **Keep the attorney as author** and send the mailbox's email separately (the status email already goes from the shared mailbox on Returned when the requester opted in).
+
+### Tests (KEEP paths, synthetic data only)
+
+- `tests/integration/data-mutation/Intake/FrontDoorReturnTests.cs` (9 new cases; the existing 20 unchanged, the transaction double now rolls back a failed update like Dataverse and records each transaction's rows):
+  - N = 2 releases exactly the four external and clean outputs in ONE transaction, never either redline, then one message;
+  - a subject-1 output missing, at subject 0's id, at another document, not approved, or at a changed version: held with the code, no transaction, nothing released for either subject;
+  - uac-r2 (e) at N = 2: a subject-1 output that cannot be decided holds the plan;
+  - uac-r2 (f) at N = 2: the last update refused inside the transaction rolls back the three before it; the re-drive releases all four; a re-run sends no transaction;
+  - uac-r2 (g) at N = 2: before the Return the listing shows only the upload; after it, exactly both subjects' external and clean.
+- `tests/integration/data-mutation/Intake/IntakeRunJobHandlerTests.cs`: the 021c-2 test that pinned subject-order filling (20 + 5) now pins the fair split (13 + 12, each subject's first edits); new: 3 subjects with 20 each store 25 split 9/8/8 with count 60.
+- `tests/unit/domain/Intake/IntakeRefusedEditsViewTests.cs` (1 new): the same index in two subjects shows twice, by subject then index, each naming its subject; the JSON member `subject` appears only then. Placed in the view's existing domain test file (pure logic, KEEP path `unit/domain`).
+- `DecisionWizard/__tests__/DecisionWizard.refusedEdits.test.tsx` (3 new): "Document 1/2" labels with the same index in two documents; no subject member and a null subject render exactly as one document (must-not-fire controls).
+
+### Results
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Fail before (server): `FrontDoorReturn.cs` and `IntakeRunJobHandler.cs` set back to the committed file, the view's ordering and de-duplication set back to the index alone; then all three restored and compared with `cmp` | 12 of 12 new or changed server cases fail (9 Return, 2 cap, 1 view) |
+| Fail before (client): `FoundStep.tsx` set back to the committed file | the "Document 1/2" case fails; the 2 no-subject cases pass (must-not-fire controls). A mutation that always labels (`Document {(subject ?? 0) + 1}`) fails both of them. Restored, `cmp` identical |
+| After: the touched classes plus `NdaIntakeHarnessSubjectTests`, `ReturnReleaseTests`, `SignalRoutesContractBaselineTests`, `IntakeWorkItemRefusedEditsTests` | 181 / 181 pass (the three-subject state-size test still fits the 10 000-character column) |
+| `Sprk.Bff.Api.Tests --filter Intake` | 1095 passed, 4 skipped (live-model), 0 failed |
+| `--filter Engine` | 560 / 560 pass |
+| `--filter "ExternalAccess\|AccessControl\|ChildAccessPermission"` | 14 165 / 14 165 pass |
+| `--filter "Signal\|DecisionPlan"` | 6273 passed, 7 skipped, 0 failed |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass |
+| DecisionWizard jest suites | 25 suites, 339 / 339 pass (the 3 new cases included) |
+| `npx tsc --noEmit` (Spaarke.UI.Components) | no error in DecisionWizard; 9 errors in other files, all `@spaarke/auth` not resolved in this worktree's install and their follow-on `unknown` catch types (untouched files) |
+| `dotnet format whitespace --verify-no-changes` on the changed files | clean |
+
+uac-r2's list (021b item 6) at N = 2: (b), (e), (f) and (g) are the new door cases above; (a), (c) and (d) are per-row decisions of the release (`ReturnReleaseTests`), which does not depend on the number of subjects. Not done: no publish-size measurement (no package, no new file), no deploy, no live Dataverse.
+
+### Left open
+
+- The Return message author: owner decision needed (options above). Until then the attorney stays the author.
+- uac-r2 to see this access diff: the release now covers 2N documents per run; the writer and its decision are unchanged.

@@ -865,8 +865,9 @@ public sealed class IntakeRunJobHandlerTests
     }
 
     [Fact]
-    public async Task ProcessAsync_TwoSubjects_MoreThanTheCapOfRefusedEdits_StoresTheFirst25InSubjectOrder_AndKeepsTheExactCount()
+    public async Task ProcessAsync_TwoSubjects_MoreThanTheCapOfRefusedEdits_SharesThe25SlotsFairly_AndKeepsTheExactCount()
     {
+        // Task 021c-3: the cap is dealt round robin, so subject 0 cannot take every slot (it took 20 of 25 before).
         var (bed, runId) = await TwoFixedSubjectsAsync();
         bed.Harness.RefusedEditsOf = subject => RefusedFor(20, subject == 0 ? "nda.term" : "nda.assignment");
 
@@ -875,7 +876,32 @@ public sealed class IntakeRunJobHandlerTests
         var outputs = bed.Run(runId).State.Outputs!;
         outputs.RefusedEditCount.Should().Be(40, "the count stays exact beyond the stored list");
         outputs.RefusedEdits.Should().HaveCount(IntakePersistedOutputs.MaxStoredRefusedEdits);
-        outputs.RefusedEdits!.Select(e => e.Subject).Should().Equal(Enumerable.Repeat<int?>(0, 20).Concat(Enumerable.Repeat<int?>(1, 5)));
+        outputs.RefusedEdits!.Select(e => (e.Subject, e.Edit)).Should().Equal(
+            Enumerable.Range(0, 13).Select(i => ((int?)0, i)).Concat(Enumerable.Range(0, 12).Select(i => ((int?)1, i))),
+            "each subject keeps its own first edits, in its own order");
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ThreeSubjectsWith20RefusedEditsEach_Stores25Split9_8_8_AndCounts60()
+    {
+        var bed = new IntakeRunTestBed { Harness = new RecordingHarness("nda") };
+        bed.SeedDocument(SecondDocumentId);
+        bed.SeedDocument(ThirdDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "nda", 0.93);
+        bed.ClassifyAs(SecondDocumentId, "nda", 0.91);
+        bed.ClassifyAs(ThirdDocumentId, "nda", 0.92);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId]);
+        bed.FixSubjects(runId, IntakeRunTestBed.DocumentId, SecondDocumentId, ThirdDocumentId);
+        bed.Harness.RefusedEditsOf = subject => RefusedFor(20, $"nda.topic-{subject}");
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var outputs = bed.Run(runId).State.Outputs!;
+        outputs.RefusedEditCount.Should().Be(60);
+        outputs.RefusedEdits.Should().HaveCount(IntakePersistedOutputs.MaxStoredRefusedEdits);
+        outputs.RefusedEdits!.GroupBy(e => e.Subject).Select(g => (g.Key, g.Count())).Should().Equal(((int?)0, 9), ((int?)1, 8), ((int?)2, 8));
+        outputs.RefusedEdits!.Where(e => e.Subject == 2).Select(e => (e.Edit, e.TopicId)).Should().Equal(
+            Enumerable.Range(0, 8).Select(i => (i, "nda.topic-2")));
     }
 
     [Fact]

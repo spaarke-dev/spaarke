@@ -219,6 +219,8 @@ export const FoundStep: React.FC = () => {
               <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
                 {/* The edit's plan index is deliberately not shown: it is not the clause table's row number (1..N). */}
                 <Body1>
+                  {/* Task 021c-3: a run with several subject documents names the document; one subject shows exactly as before. */}
+                  {typeof edit.subject === 'number' ? `Document ${edit.subject + 1}: ` : null}
                   {edit.topicId ? edit.topicId : 'Topic not named'}
                   {' - '}
                   {refusedEditLabel(edit.code)}

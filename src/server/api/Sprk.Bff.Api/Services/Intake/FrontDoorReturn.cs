@@ -24,7 +24,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// the harness's deterministic id for the run (<see cref="NdaIntakeHarness.OutputDocumentIdFor"/>), filed on this request, created
 /// by the BFF identity (the harness's provenance), approved (an <see cref="IntakeReturnContext.ApprovedVersions"/> entry) and still
 /// at its approved SPE version. Anything else holds the run (<see cref="IntakeRunCodes.ReturnReleaseFailed"/>) and releases
-/// nothing.</item>
+/// nothing. Task 021c-3: a run with several subject documents returns those roles for EVERY subject, each at its subject's key
+/// (<see cref="IntakeSubjectKeys.Scope"/>) and id (<see cref="NdaIntakeHarness.OutputDocumentIdFor"/> with the subject), in the one
+/// release below and under the one message; one subject that fails a check holds them all.</item>
 /// <item><b>The release</b> is uac-r2's shape (notes/021b-release-shape-uac-r2.md): the decision is
 /// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor), and the
 /// write is <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a
@@ -220,7 +222,7 @@ public class FrontDoorReturn : IIntakeDoorReturn
         }
 
         var ids = new List<Guid>();
-        foreach (var role in context.ReturnDocumentRoles.Distinct(StringComparer.Ordinal))
+        foreach (var (subject, role) in ReturnSlots(context))
         {
             // Owner 2026-12-02: external + clean only. A role outside the harness's ReturnRoles (the internal redline) is never released.
             if (!NdaIntakeHarness.ReturnRoles.Contains(role, StringComparer.Ordinal))
@@ -228,9 +230,11 @@ public class FrontDoorReturn : IIntakeDoorReturn
                 return new Selection([], "role_not_returnable");
             }
 
-            if (!context.DocumentIdsByRole.TryGetValue(role, out var documentId)
-                || documentId != NdaIntakeHarness.OutputDocumentIdFor(context.RunId, role))
+            if (!context.DocumentIdsByRole.TryGetValue(IntakeSubjectKeys.Scope(role, subject), out var documentId)
+                || documentId != NdaIntakeHarness.OutputDocumentIdFor(context.RunId, role, subject))
             {
+                _logger.LogWarning("Front Door return of run {RunId}: subject {Subject}'s {Role} output is not at the harness's id",
+                    context.RunId, subject, role);
                 return new Selection([], "output_id_mismatch");
             }
 
@@ -266,6 +270,24 @@ public class FrontDoorReturn : IIntakeDoorReturn
         }
 
         return new Selection(ids, null);
+    }
+
+    /// <summary>
+    /// Task 021c-3: every (subject, role) the release must cover, subject by subject. The subjects are subject 0 plus every subject a
+    /// stored output key names (<see cref="IntakeSubjectKeys.Split"/>), so a subject whose returned output is missing or moved holds the
+    /// whole run instead of being skipped; each subject's roles are the run's <see cref="IntakeReturnContext.ReturnDocumentRoles"/>. One
+    /// subject: exactly the roles, in order, at today's keys and ids.
+    /// </summary>
+    private static IEnumerable<(int Subject, string Role)> ReturnSlots(IntakeReturnContext context)
+    {
+        var subjects = context.DocumentIdsByRole.Keys
+            .Select(key => IntakeSubjectKeys.Split(key).Subject)
+            .Append(0)
+            .Distinct()
+            .Order()
+            .ToList();
+        var roles = context.ReturnDocumentRoles.Distinct(StringComparer.Ordinal).ToList();
+        return subjects.SelectMany(subject => roles.Select(role => (subject, role)));
     }
 
     private IntakeDoorReturnOutcome HoldRelease(IntakeReturnContext context, string reason)
