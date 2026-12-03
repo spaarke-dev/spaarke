@@ -381,6 +381,8 @@ The names change so the two agents and skills cannot be confused: `g1c` becomes 
 | `spaarke-legal-g1c2-nda-test` (app id `fd88143b-659f-4f57-b09e-70b036af2e41`, v1.0.0) | App package: one declarative agent (v1.6), one MCP action on `/mcp/legal-operations`, A1 `reference_id`, dynamic discovery (as G1c-chat) | specialist-legal-agents-r1 | Owner + `demo@`, org catalog | Owner removes it in the admin center at the Phase 0 clean-up; coordination row closed after | at task 031 |
 | `spaarke-legal-g1c2-cowork-test` (app id `24804155-9c84-4d21-a0ae-1353023c50b5`, v1.0.0; skill `spaarke-test-g1-nda-review-c2`) | Plugin package, manifest 1.30, one skill, no action and no connector (uses the tenant connector "Spaarke MCP") (as G1c-cw) | specialist-legal-agents-r1 | Owner + `demo@`, plugin registry, switched on in Cowork by those two only | Owner removes it from the registry at the Phase 0 clean-up; coordination row closed after | at task 031 |
 
+R4 rows sent: **2026-12-03** to COPILOT-PLATFORM-COORDINATION (session message, delivered). Waiting for the register rows; then re-run the package check against the real register.
+
 **Owner steps (first upload, as in `packages/UPLOAD.md`).**
 1. Wait until the session says the R4 rows were sent.
 2. Upload `spaarke-legal-g1c2-nda-1.0.0.zip` as a **new** agent (Microsoft 365 admin center, Agents). Publish to specific users: the owner and `demo@` only.
