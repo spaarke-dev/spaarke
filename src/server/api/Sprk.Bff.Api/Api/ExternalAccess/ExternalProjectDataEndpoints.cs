@@ -670,6 +670,21 @@ public static class ExternalProjectDataEndpoints
             return DenyDocumentParent(parentKind);
 
         var documents = await VisibleDocumentsAsync(parentKind, parentId, callerContext, dataService, hideInvoices, logger, ct);
+
+        // #3154 review round 2 (#3619): each affordance is decided on the principal its write route would hand its handler, so a
+        // right only the linked WorkforceHome contact's grants give is not offered where the role does not let that contact use
+        // it (the same principal unless that term is bound; otherwise the parent's rights are read again on it).
+        async Task<Spaarke.Dataverse.AccessRights> RightsForRouteAsync(IReadOnlyList<WorkforceCeilingRequirement> routeCeiling)
+        {
+            var bound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, routeCeiling, ct);
+            if (ReferenceEquals(bound, callerContext))
+                return rights;
+            var (boundRights, boundFault, _) = await RightsForDocumentParentAsync(
+                bound, parentKind, parentId, dataService, modules, ct, CallerRightsReader(probe, httpContext), logger,
+                CallerPrivilegeReader(probe, httpContext), hideInvoices);
+            return boundFault is null ? boundRights : Spaarke.Dataverse.AccessRights.None;
+        }
+
         return Results.Ok(new ExternalDocumentListResponse
         {
             Value = documents.Value,
@@ -679,7 +694,8 @@ public static class ExternalProjectDataEndpoints
             // route declares, so a workforce contact whose role cannot create a document is not offered an upload that the
             // route's ceiling filter refuses (FR-06).
             CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
-                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct)
+                        && (await RightsForRouteAsync(UploadCeiling(parentKind))).HasFlag(Spaarke.Dataverse.AccessRights.Create),
             // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
             // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
             // (this parent's Read was just confirmed above) and declares DeleteCeiling; for a Dataverse-decided caller it also
@@ -688,6 +704,7 @@ public static class ExternalProjectDataEndpoints
             // #3433) stay with the client and the route; the route decides every delete.
             CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
+                        && (await RightsForRouteAsync(DeleteCeiling(parentKind))).HasFlag(Spaarke.Dataverse.AccessRights.Read)
                         && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteDocumentPrivilege, logger, ct),
         });
     }
@@ -989,6 +1006,9 @@ public static class ExternalProjectDataEndpoints
         if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, createCeiling, ct))
             return false;
 
+        // #3154 review round 2 (#3619): decided on the principal the create route would hand its handler — a right only the
+        // linked WorkforceHome contact gives is not offered where the role does not let that contact create.
+        caller = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(caller, privileges, createCeiling, ct);
         var createRights = await RightsForRootWriteAsync(
             caller, rootKind, rootId, CallerRightsReader(probe, httpContext), logger, ct,
             childCreatePrivilege, CallerPrivilegeReader(probe, httpContext));
@@ -2579,6 +2599,12 @@ public static class ExternalProjectDataEndpoints
             // root was confirmed above; the route's own ceiling (DeleteEvent) and, for a Dataverse-decided caller, the sprk_event
             // Delete privilege. The creator stamp stays per row on the client; the route decides every delete.
             CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                        // #3154 review round 2 (#3619): that Read again on the principal the delete route would hand its handler.
+                        && RightsForRoot(
+                                await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+                                    callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct),
+                                rootKind, rootId)
+                            .HasFlag(Spaarke.Dataverse.AccessRights.Read)
                         && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct),
             CanCreateTask = canCreateTask,
             CreatableEventTypes = creatable.Select(ToTypeOptionDto).ToList(),
@@ -2779,6 +2805,13 @@ public static class ExternalProjectDataEndpoints
             // uac-r2 gate F3: naming an assignee asks the assignable set, which is contact data; the caller's role must read contacts,
             // as assignable-people requires — checked BEFORE the set is asked, so 400-vs-201 cannot reveal who has access.
             if (!await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.AssignEventContact, ct))
+                return DenyEventAssign(rootKind);
+
+            // #3154 review round 2 (owner decision B): when the create right on the root is only the linked WorkforceHome contact's,
+            // the role must also let that contact read contacts, as the contact signing in itself would be asked (a systemuser too).
+            if (!await WorkforceRoleCeilingGate.AdmitsLinkedTermAsync(
+                    callerContext, privileges, WorkforceRoleCeilingGate.AssignEventContact,
+                    GrantRootsOf(new[] { (rootKind, id) }), Spaarke.Dataverse.AccessRights.Create, ct))
                 return DenyEventAssign(rootKind);
 
             // A create is filed under the route root only, so checking the root's assignable set is sufficient (coordinator, 2026-11-16).
@@ -3183,6 +3216,8 @@ public static class ExternalProjectDataEndpoints
             return rows;
 
         var ceiling = await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
+        // #3154 review round 2 (#3619): canEdit is decided on the principal the PATCH would hand its handler.
+        caller = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(caller, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         if (!ceiling || (caller.DataverseConfirmsWrites && rows.Count > EventEditAffordanceRowLimit))
         {
             if (ceiling)
@@ -3213,7 +3248,13 @@ public static class ExternalProjectDataEndpoints
                     && await EventEditDecisionAsync(caller, eventId, parentsOf[i], readCallerRights, logger, inner, rootCache, httpContext)
                         .ConfigureAwait(false) == EventEditDecision.Allowed).ConfigureAwait(false);
 
-        return rows.Select((row, i) => WithAffordances(row, canEdit[i], mayAssign)).ToList();
+        // #3154 review round 2 (owner decision B): a reassign whose edit right on the row's roots is only the linked contact's also
+        // needs the Contact Read ceiling, as that contact would (asked only for an editable row).
+        var mayAssignRow = new bool[rows.Count];
+        for (var i = 0; i < rows.Count; i++)
+            mayAssignRow[i] = mayAssign && canEdit[i] && await AdmitsEventReassignAsync(caller, privileges, parentsOf[i], ct);
+
+        return rows.Select((row, i) => WithAffordances(row, canEdit[i], mayAssignRow[i])).ToList();
     }
 
     /// <summary>The bound on concurrent event-row questions for the list's <c>canEdit</c> (as <see cref="EventTypeProbeConcurrency"/>).</summary>
@@ -3239,6 +3280,27 @@ public static class ExternalProjectDataEndpoints
     /// </summary>
     private static Task<bool> AdmitsEventAssignAsync(CallerPrincipal caller, IDataversePrivilegeChecker privileges, CancellationToken ct) =>
         WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, WorkforceRoleCeilingGate.AssignEventContact, ct);
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision B): the Contact Read ceiling a reassign needs when the edit right it uses on the
+    /// event's roots is only the linked WorkforceHome contact's (<see cref="WorkforceRoleCeilingGate.AdmitsLinkedTermAsync"/>
+    /// with Write): asked of a systemuser too, as the contact signing in itself would be asked. The PATCH reassign and
+    /// <c>canReassign</c> both ask it, after <see cref="AdmitsEventAssignAsync"/>.
+    /// </summary>
+    private static Task<bool> AdmitsEventReassignAsync(
+        CallerPrincipal caller, IDataversePrivilegeChecker privileges,
+        IEnumerable<(ExternalDataService.TodoRootKind Kind, Guid Id)> roots, CancellationToken ct) =>
+        WorkforceRoleCeilingGate.AdmitsLinkedTermAsync(
+            caller, privileges, WorkforceRoleCeilingGate.AssignEventContact, GrantRootsOf(roots),
+            Spaarke.Dataverse.AccessRights.Write, ct);
+
+    /// <summary>The grant roots of event parents (the ones a grant can name; others are skipped).</summary>
+    private static IEnumerable<(ExternalGrantRootType RootType, Guid RootId)> GrantRootsOf(
+        IEnumerable<(ExternalDataService.TodoRootKind Kind, Guid Id)> roots) =>
+        roots.Select(r => (Type: GrantRootTypeOf(r.Kind), r.Id))
+            .Where(r => r.Type is not null)
+            .Select(r => (r.Type!.Value, r.Id))
+            .ToList();
 
     /// <summary>
     /// The DTO with its edit affordances set (and, for the single GET, its regarding record). <c>canReassign</c> (R4 task 014c) is
@@ -3407,13 +3469,23 @@ public static class ExternalProjectDataEndpoints
             return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
         }
 
+        // #3154 review round 2 (#3619): each affordance is decided on the principal its write route would hand its handler, so a
+        // right only the linked WorkforceHome contact's grants give is not offered where the role does not let that contact use it.
+        var editPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         var canEdit = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct)
-            && await EventEditDecisionAsync(callerContext, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
+            && await EventEditDecisionAsync(editPrincipal, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
                 httpContext: httpContext) == EventEditDecision.Allowed;
-        var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct);
+        var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct)
+                        && await AdmitsEventReassignAsync(editPrincipal, privileges, roots, ct);
         var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
-        // R4 review F1: the delete route's answer apart from the creator stamp (the lists' canDelete; Read on every parent was just proved above).
+        // R4 review F1: the delete route's answer apart from the creator stamp (the lists' canDelete; Read on every parent was just
+        // proved above — and, #3154 review round 2, is proved again on the principal the delete route would hand its handler).
+        var deletePrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct);
         affordances.CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                                && roots.All(root => RightsForRoot(deletePrincipal, root.Kind, root.Id)
+                                    .HasFlag(Spaarke.Dataverse.AccessRights.Read))
                                 && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct);
         return Results.Ok(affordances);
     }
@@ -3510,7 +3582,9 @@ public static class ExternalProjectDataEndpoints
 
         // R4 task 014c (a): naming an assignee asks the assignable set, which is contact data: the role must read contacts, checked
         // BEFORE any set is asked (uac-r2 gate F3, as the create does). The edit right above already ran (G5).
-        if (reassignTo is not null && !await AdmitsEventAssignAsync(callerContext, privileges, ct))
+        if (reassignTo is not null
+            && (!await AdmitsEventAssignAsync(callerContext, privileges, ct)
+                || !await AdmitsEventReassignAsync(callerContext, privileges, RootsOf(target!), ct)))
             return DenyEventAssign(RootsOf(target!)[0].Kind);
 
         // (4) The app-only read of the event's own fields, once, only when a rule needs it — after the right check (G5).
@@ -3635,16 +3709,25 @@ public static class ExternalProjectDataEndpoints
             || !RightsForRoot(callerContext, rootKind, id).HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return DenyRoot(rootKind);
 
-        var rights = await RightsForRootWriteAsync(
-            callerContext, rootKind, id, CallerRightsReader(probe, httpContext), logger, ct,
-            Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege, CallerPrivilegeReader(probe, httpContext));
-        var mayCreate = rights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
+        // #3154 review round 2 (#3619): the create right and the edit right are each decided on the principal the create route and
+        // the PATCH would hand their handlers, so a right only the linked WorkforceHome contact's grants give opens this set only
+        // where the role lets that contact create or edit an event (the same principal, and one read, unless that term is bound).
+        Task<ConfirmedRights> RightsOnAsync(CallerPrincipal principal) =>
+            RightsForRootWriteAsync(
+                principal, rootKind, id, CallerRightsReader(probe, httpContext), logger, ct,
+                Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege, CallerPrivilegeReader(probe, httpContext));
+
+        var createPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, CreateEventCeiling(rootKind), ct);
+        var editPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
+        var createRights = await RightsOnAsync(createPrincipal);
+        var editRights = ReferenceEquals(editPrincipal, createPrincipal) ? createRights : await RightsOnAsync(editPrincipal);
+        var mayCreate = createRights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
             && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, CreateEventCeiling(rootKind), ct);
-        var mayEdit = rights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Write)
+        var mayEdit = editRights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Write)
             && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         if (!mayCreate && !mayEdit)
         {
-            if (rights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Create) || rights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Write))
+            if (createRights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Create) || editRights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Write))
                 return DataverseRightsUnavailable();
             return DenyEventAssign(rootKind);
         }

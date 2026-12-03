@@ -392,6 +392,51 @@ internal static class WorkforceRoleCeilingGate
         return principal.WithoutLinkedContactOnlyRights();
     }
 
+    /// <summary>
+    /// #3154 review round 2 (#3619): the principal a WRITE route with <paramref name="required"/> would hand its handler —
+    /// <see cref="BindLinkedContactTermAsync"/> without its log line. A list or a read works an affordance out on THIS
+    /// principal (<c>canCreate</c>, <c>canDelete</c>, <c>canEdit</c>, the message post box), so it offers only what the
+    /// matching write route admits: a linked-only right the role does not let the contact use is not offered.
+    /// </summary>
+    internal static Task<CallerPrincipal> PrincipalForRouteAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        CancellationToken ct) =>
+        BindLinkedContactTermAsync(
+            principal, privileges, required, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct);
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision B): <see cref="AdmitsAsync"/>, and — when the right a route uses on one of
+    /// <paramref name="roots"/> (<paramref name="used"/>) exists only through the systemuser's linked WorkforceHome contact's
+    /// grants — the role must also hold <paramref name="required"/>, as the contact signing in itself would need (the
+    /// in-handler checks <see cref="AssignEventContact"/> asks of a workforce contact). An unavailable role admits nothing.
+    /// </summary>
+    internal static async Task<bool> AdmitsLinkedTermAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        IEnumerable<(ExternalGrantRootType RootType, Guid RootId)> roots,
+        AccessRights used,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(roots);
+
+        if (!await AdmitsAsync(principal, privileges, required, ct).ConfigureAwait(false))
+            return false;
+
+        var linkedOnly = principal.SystemUserId is not null
+                         && roots.Any(root => principal.LinkedContactOnlyRights.TryGetValue(root, out var only)
+                                              && (only & used) != AccessRights.None);
+        if (!linkedOnly)
+            return true;
+
+        var ceiling = await privileges.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false)
+                      ?? WorkforceRoleCeiling.Unavailable("no_answer");
+        return ceiling.IsAvailable && required.Count > 0 && required.All(r => ceiling.Holds(r.Table, r.Rights));
+    }
+
     /// <summary>The table each grant root type's records live in (the per-table binding below).</summary>
     private static readonly IReadOnlyDictionary<ExternalGrantRootType, string> RootTables =
         new Dictionary<ExternalGrantRootType, string>
