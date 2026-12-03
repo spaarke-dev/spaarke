@@ -199,7 +199,7 @@ describe('each lookup-bearing action type is completed with its lookup resolved 
         enter(screen.getByRole('textbox', { name: /^To\b/ }), 'budgets@acme.example');
         enter(screen.getByRole('textbox', { name: /^Subject/ }), 'Budget question');
         enter(screen.getByRole('textbox', { name: /^Message/ }), 'Please confirm the budget.');
-        await pick(/search outside firm/i, 'acme', FIRM.name);
+        await pick(/search addressee firm/i, 'acme', FIRM.name);
         next();
       },
       values: r => r.actions[0].values,

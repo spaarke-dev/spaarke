@@ -4,6 +4,36 @@ Each entry here has a matching GitHub issue (project rule, `CLAUDE.md` §2 Proce
 **Issue: PENDING** was recorded by a sub-agent that may not file issues; the main session files it and replaces the
 marker with the issue number.
 
+## Owner triage after the archive (2026-12-03)
+
+The owner ruled that every open issue is handed off **to be fixed, not deferred**. Each row has a named owner and a board
+Priority. "Asked" means the receiving session has the hand-off and is waiting for the owner's go in that session; the
+project label moves only when that session confirms. This table overrides the Status lines in the entries below.
+
+| Issue | Entry | Priority | Owner | State (2026-12-03) |
+|---|---|---|---|---|
+| #3159 | D-41 | P1 | spa-r4 (this project) | To fix here. Owner decided: a workforce contact may submit invoices. ebilling-r1: no route change; uac-r2 reviews the ceiling and `/me` change |
+| #3576 | D-54 | P1 | spa-r4 | To fix here, with #3159 (same `/me` organization signal); uac-r2 reviews |
+| #2693 | D-4 | P2 | spa-r4 | To fix here |
+| #2699 | D-5 | P2 | spa-r4 | To fix here |
+| #3201 | D-42 | P2 | spa-r4 | To fix here |
+| #2964 | D-29 | P3 | spa-r4 | To fix here |
+| #2975 | D-30 | P3 | spa-r4 | To fix here |
+| #3149 | D-38 | P3 | spa-r4 | To fix here |
+| #3331 | D-48 | P3 | spa-r4 | To fix here |
+| #2534 | R3 ISS-031 | P2 | spa-r4 | Moved here: auth-system-of-record-r1 has been inactive since 2026-10-10, and the issue names R4 as its fallback |
+| #1840 | R3 ISS-008 | P3 | spa-r4 | Moved here (no active owner); the removal is a live solution change and needs the owner's go |
+| #1737 | R3 DEF-002 | P2 | spa-r4 | Blocked on #1562 (provisioning-r1), which waits on the owner's Model 1 mailbox decision |
+| #2960 | D-25 | — | **owner to decide** | Not assigned in the owner's triage |
+| #2707 | D-7 | P2 | spa-r4 | Owner direction 2026-12-03: fix here. The theme session handed over its findings (no code). Gaps vs `createAction.tsx`: opener gone at close, opener removed right after refocus, popup-menu opener |
+| #2704 | D-8 | P2 | spa-r4 | Handed over with #2707 (same SprkModal file and tests). Probably fixed by SprkModal's open-edge Tabster layer; prove with a no-wait test, then remove the ~350 ms `settleModalizer` waits |
+| #2809 | D-14 | P3 | spaarke-ontology-platform-r1 | Accepted, scheduled 2026-12-03; label moved |
+| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Accepted; label moved |
+| #2823, #3050, #3046, #2961 | D-16, D-36, D-35, D-26 | P2 | code-reuse-r1 (`reuse-governance-tightening-r1`) | Accepted (owner confirmed there), started 2026-12-03; one DataGrid PR in this order |
+| #3129, #3008 | D-37, D-31 | P3 | code-reuse-r1 (`reuse-governance-tightening-r1`) | As above |
+| #2686 | D-1 | P1 | field-mapping-r1 | Accepted (owner's go there), scheduled as field-mapping task 070; uac-r2 reviews before merge |
+| #3433, #3313, #2687, #2688, #2854, #3153, #2270, #3154, #2800, #2278 | D-52, D-46, D-2, D-3, D-19, D-39, R3, D-40, D-13, R3 | P1 (D-52), P2/P3 | unified-access-control-r2 | All accepted (owner: "Take all ten"), labels moved; worked in this order. D-52 started 2026-12-03. D-40 design goes to the owner first (ADR-028 A9). D-13 waits until BFF `bacb39b0a7` is live and retested. #2278 is a dry run, then the owner's go per environment. D-39 will change the SPA's tab gating; uac-r2 sends the shape |
+
 | # | Found | Item | Severity | Issue |
 |---|-------|------|----------|-------|
 | D-1 | 2026-11-11, task 002 review pass 2 (F1, pre-existing) | External event create does not write the ADR-024 resolver fields | Defect (user-visible) | #2686 |
@@ -544,6 +574,8 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Fix.** Log the exception type and the fixed label (as `AssignTaskRecipientGate` does), or scrub the message and keep the stack; first check that no alert depends on the text. Effort: one to two hours plus a log-assertion test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3313 (board Type=Idea).
 
+**Added 2026-12-02 (task 090 review).** `ExternalProjectDataEndpoints.cs` ~`:2859`: the event-type AppendTo probe's failure log (R4 task 008) also writes the whole exception. Fix it with the rest of this entry; noted on the issue. Same review (code-review C3): `ExternalDataService.cs` logs the raw Dataverse error body on six failed writes (~`:1083`, `:1556`, `:3484`, `:3908`, `:4138`, `:4394`; mostly pre-R4). Log the status and Dataverse error code only. Also noted on the issue.
+
 ## D-47 — Contact identity binder logs the caller's object id (https://github.com/spaarke-dev/spaarke/issues/3315)
 
 **What.** `ContactIdentityBinder.cs` log lines on bind, create, collision and resolve include the caller's oid (~:1751, :1820, :2401, :2509, :2547, :2561). Found by task 045's review; same class as D-44 (#3265, the workforce resolver), whose issue now also lists the resolver's successful-sign-in lines (:433, :484, at Information).
@@ -616,3 +648,15 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 - no console errors.
 
 #3469 closed.
+
+**Wrap-up review (task 090, 2026-12-02).** The K above was the wrong check. The grant route reads the same composed rights `/me` reports. The real gaps were the workforce-role ceiling and organization membership. Fixed in the 090 wrap-up PR: Invite user and the issued-grants list are hidden on the workforce plane, and Invite user is hidden when `/me` `firms` is empty. What remains is D-54.
+
+## D-54 — External SPA: Invite user still offered to a partner with no organization when eBilling is off (https://github.com/spaarke-dev/spaarke/issues/3576)
+
+**Found.** 2026-12-02, by the task 090 adversarial review (auth pass), while fixing its F1.
+
+**What.** The grant route refuses a contact with no active organization (403 `no_organization`, `ContactGrantorAuthorizationFilter.cs` ~:199-206). The 090 fix hides Invite user when `/me` `firms` is an empty array. `firms` is built from the same organization memberships, but `/me` fills it only when eBilling is enabled. When eBilling is off, or the read fails, `firms` is absent, so the SPA cannot tell "no organization" from "unknown" and still offers Invite user.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (board Type=Bug).

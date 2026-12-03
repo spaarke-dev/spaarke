@@ -12,7 +12,8 @@ public class FinanceOptions
     public const string SectionName = "Finance";
 
     /// <summary>
-    /// Below this confidence, classify as Unknown instead of InvoiceCandidate.
+    /// Below this confidence an attachment classification is written as Unknown (and so goes to review), whatever the model
+    /// answered, InvoiceCandidate or NotInvoice. Read by <c>AttachmentClassificationJobHandler</c> (ebilling-r1 DEF-018, #1988).
     /// </summary>
     public decimal ClassificationConfidenceThreshold { get; set; } = 0.5m;
 

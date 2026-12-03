@@ -1421,6 +1421,143 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     }
 
     // =====================================================================
+    // R4 review F1 (FR-06/07): event Delete is offered only where DELETE /events/{id} could admit the caller. The lists carry
+    // `canDelete` (the documents list's D-27 rule: the route's ceiling, and the sprk_event Delete privilege for a Dataverse-decided
+    // caller) and GET /events/{id} carries it on the row; the creator stamp stays per row on the client.
+    // =====================================================================
+
+    private const string EventDeletePrivilege = "prvDeletesprk_Event";
+
+    /// <summary>A workforce contact (no systemuser, Dataverse does not decide) holding Collaborate on the matter.</summary>
+    private static CallerPrincipal WorkforceContact() => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = ContactId,
+        Email = "caller@outside.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        MatterAccess = new Dictionary<Guid, AccessRights> { [Matter] = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate) },
+        WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+    };
+
+    private async Task<(bool? List, bool? Get)> CanDeleteAnswersAsync(HttpClient client)
+    {
+        using var list = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+        list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling needs Read only");
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+        get.StatusCode.Should().Be(HttpStatusCode.OK, "the single read's ceiling needs Read only");
+        static bool? Of(JsonElement json) => json.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+        return (Of(await Json(list)), Of(await Json(get)));
+    }
+
+    [Theory]
+    [InlineData(false)] // must fire: the role keeps everything but Delete on sprk_event -> not offered
+    [InlineData(true)]  // must not fire: the role holds it -> offered
+    public async Task CanDelete_ForAWorkforceContact_FollowsTheDeleteRoutesCeiling_AndTheRouteAgrees(bool roleHoldsEventDelete)
+    {
+        _fixture.Principal = WorkforceContact();
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        if (!roleHoldsEventDelete)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.EventTable, AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().Be(roleHoldsEventDelete);
+        get.Should().Be(roleHoldsEventDelete);
+        if (!roleHoldsEventDelete)
+        {
+            // The route refuses the same caller on its own, in its ceiling filter, before the handler: the list's "no" is its answer.
+            using var delete = await client.DeleteAsync($"/api/v1/external/events/{Event}");
+            await CeilingRouteTestData.ShouldBeCeilingDenial(delete, WorkforceRoleCeilingGate.DenyBaselinePrivilegeMissing);
+        }
+    }
+
+    [Fact]
+    public async Task CanDelete_ReadsTheEventDeleteCeiling_NotAnotherTablesDelete()
+    {
+        // Must not fire: losing Delete on documents, to-dos or the matter leaves event Delete offered (the route's own ceiling is asked).
+        _fixture.Principal = WorkforceContact();
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeTrue();
+        get.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(ExternalAccessLevel.ViewOnly)]
+    [InlineData(ExternalAccessLevel.Collaborate)]
+    public async Task CanDelete_ForACiamContact_IsTrue_TheCreatorStampBeingTheClientsPerRowHalf(ExternalAccessLevel level)
+    {
+        // Must not fire: nothing here refuses a partner (the ceiling does not apply, Dataverse does not decide).
+        _fixture.Principal = Contact((Matter, level));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeTrue();
+        get.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true, true)]   // must not fire: Dataverse says the systemuser holds sprk_event Delete
+    [InlineData(false, false)] // must fire: it does not
+    public async Task CanDelete_ForADataverseDecidedCaller_AsksTheEventDeletePrivilege(bool holds, bool expected)
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write);
+        if (holds)
+            _fixture.Probe.HoldsAppOnly(SystemUserId, EventDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().Be(expected);
+        get.Should().Be(expected);
+        _fixture.Probe.AppOnlyPrivilegeCalls.Should().Contain((SystemUserId, EventDeletePrivilege));
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Fact]
+    public async Task CanDelete_ForADataverseDecidedCaller_WhenThePrivilegeQuestionIsUnanswered_IsFalse_AndStillLists()
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.PrivilegeUnansweredAppOnly(SystemUserId, EventDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeFalse("an unanswered question offers no Delete");
+        get.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CanDelete_IsAbsentFromEveryOtherList_AndFromAnEventRowOfAList()
+    {
+        // Must not fire: the field belongs to the event lists' envelope and GET /events/{id}'s row, nowhere else.
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        _fixture.Data.Events.Add(Dto(EventTypeRef.Task, EventStatusCode.Open, Matter));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var todos = await client.GetAsync($"/api/v1/external/matters/{Matter}/todos");
+        using var events = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+
+        (await Json(todos)).TryGetProperty("canDelete", out _).Should().BeFalse();
+        var envelope = await Json(events);
+        envelope.GetProperty("canDelete").GetBoolean().Should().BeTrue();
+        envelope.GetProperty("value")[0].TryGetProperty("canDelete", out _).Should().BeFalse("the creator stamp is per row on the client");
+    }
+
+    // =====================================================================
     // FR-36: the list's per-row affordances agree with the PATCH
     // =====================================================================
 

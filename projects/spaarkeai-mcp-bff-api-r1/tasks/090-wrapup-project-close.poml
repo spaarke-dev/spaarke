@@ -4,7 +4,7 @@
     <title>Project wrap-up</title>
     <phase>Wrap-up</phase>
     <gate>after every other task is done or cancelled</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Runs project-close quality gates and /test-diet (task-create Step 3.7)</rigor-reason>
     <model-tier>sonnet</model-tier>

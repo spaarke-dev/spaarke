@@ -497,4 +497,19 @@ internal sealed class HookedTenantCache(ITenantCache inner) : ITenantCache
         string tenantId, string resource, string id, int version, Func<CancellationToken, Task<T>> factory, TimeSpan? ttl = null,
         string cacheInstance = "default", CancellationToken ct = default) =>
         inner.GetOrCreateAsync(tenantId, resource, id, version, factory, ttl, cacheInstance, ct);
+
+    public async Task<bool> TrySetIfAbsentAsync<T>(
+        string tenantId, string resource, string id, int version, T value, TimeSpan ttl, string cacheInstance = "default", CancellationToken ct = default)
+    {
+        if (BeforeSet is { } before)
+        {
+            await before(resource, ct);
+        }
+
+        return await inner.TrySetIfAbsentAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
+    }
+
+    public Task<bool> RemoveIfValueAsync<T>(
+        string tenantId, string resource, string id, int version, T expected, string cacheInstance = "default", CancellationToken ct = default) =>
+        inner.RemoveIfValueAsync(tenantId, resource, id, version, expected, cacheInstance, ct);
 }

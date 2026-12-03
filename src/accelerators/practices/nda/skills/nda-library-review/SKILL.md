@@ -75,9 +75,22 @@ next, and do not carry its text forward.
 | dashboard.html | `NDA Library Review - Dashboard.html` |
 | work/*.review.json | folder `NDA Library Review - data/` (kept so the run can be audited and re-scored) |
 
-Save them in the user's Cowork output folder (or beside the documents if the user asks). In chat:
-the provenance line; documents reviewed (and any skipped); the topics most often RED; the
-documents needing attention, most RED first; quotes not found; PDFs whose quotes are unchecked.
+Save them in this task's Cowork output folder, where Cowork creates files by default. There each
+file gets a card in your reply and a row under Output in the side panel, and one click opens the
+dashboard on the right as a page. A file saved anywhere else shows only as a name. If the user
+asks for another folder (such as beside the documents), save the set in the output folder too,
+then copy it there.
+
+In chat, in this order:
+1. the provenance line; documents reviewed (and any skipped);
+2. the grid as a table: one row per document, most RED first; one column per topic that is not
+   GREEN in at least one document; each cell 🔴, 🟡 or 🟢; then "The other N topics are 🟢 in
+   every document" and a one-line legend;
+3. the documents needing attention, most RED first, one line each naming the RED topics and their
+   sections; the topics most often RED; quotes not found; PDFs whose quotes are unchecked;
+4. the files, each named by its file card or link (never a bare path), dashboard first, and this
+   line: "Click the dashboard to see the heatmap on the right; the workbook holds the clause and
+   quote behind every cell."
 
 Then offer, without starting it: "Redline the RED ones with nda-review?" If the user agrees, run
 nda-review on one document at a time, in the order shown, and finish each before the next.

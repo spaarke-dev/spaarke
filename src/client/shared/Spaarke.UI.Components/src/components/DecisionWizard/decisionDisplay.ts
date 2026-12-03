@@ -6,6 +6,7 @@
  */
 
 import { canRecordWithoutSending } from './decisionRecording';
+import { splitEmailParameters } from './emailActionParameters';
 import type {
   DecisionAction,
   DecisionCommitFailure,
@@ -48,7 +49,8 @@ function formatValue(
 }
 
 /**
- * The values of one step as rows, in the catalog's parameter order, then any value the record holds that the plan no longer
+ * The values of one step as rows, in the catalog's parameter order (an email-composer action lists its own fields, such as the
+ * Addressee firm, before To, Subject and Message, as the step shows them), then any value the record holds that the plan no longer
  * describes (shown under its code, so a replay never hides what was sent).
  */
 export function describeValues(
@@ -59,7 +61,8 @@ export function describeValues(
   if (!values) return [];
   const rows: ValueRow[] = [];
   const seen = new Set<string>();
-  for (const p of action?.parameters ?? []) {
+  const { own, composer } = action ? splitEmailParameters(action) : { own: [], composer: [] };
+  for (const p of [...own, ...composer]) {
     if (!(p.code in values)) continue;
     const text = formatValue(p, values[p.code], nameOf);
     if (text.trim() !== '') rows.push({ code: p.code, label: p.label, text });

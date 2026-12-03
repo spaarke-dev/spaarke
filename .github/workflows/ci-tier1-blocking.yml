@@ -222,6 +222,7 @@ jobs:
               - 'src/client/widgets/spaarke-briefing/**'
               - 'src/client/widgets/spaarke-search-results/**'
               - 'src/client/widgets/spaarke-playbook-run/**'
+              - 'src/client/widgets/spaarke-email-compose/**'
               - 'src/client/widgets/shared/**'
               - 'src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/**'
               # The briefing widget's build shims re-export deep paths of the shared library, so a change there changes the built page.
@@ -1264,6 +1265,17 @@ jobs:
 
       - name: Test the playbook run widget
         working-directory: src/client/widgets/spaarke-playbook-run
+        run: npx jest --ci
+
+      # spaarkeai-mcp-bff-api-r2 task 040: the email compose widget is embedded the same way (ui://spaarke/email-compose.html).
+      - name: Build the email compose widget
+        working-directory: src/client/widgets/spaarke-email-compose
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      - name: Test the email compose widget
+        working-directory: src/client/widgets/spaarke-email-compose
         run: npx jest --ci
 
       - name: Conformance suite against the real BFF MCP route

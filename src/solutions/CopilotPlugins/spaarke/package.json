@@ -1,6 +1,6 @@
 {
   "name": "@spaarke/copilot-plugin-spaarke",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Spaarke plugin package for Microsoft 365 Copilot and Cowork: skills only (task 040, spaarkeai-mcp-bff-api-r1)",
   "type": "module",

@@ -204,8 +204,8 @@ public static class DecisionActionCatalog
                 new("bcc", "Bcc", DecisionParameterKind.Text, Required: false,
                     Hint: "Blind-copied recipients; hidden from the others"),
                 // Task 043 / 070: which of the matter's outside firms the inquiry is to (sprk_regardingorganization).
-                new("outsideFirm", "Outside firm", DecisionParameterKind.Lookup, Required: false,
-                    Hint: "The outside firm the inquiry is to; recorded on the inquiry so replies are tracked per firm",
+                new("outsideFirm", "Addressee firm", DecisionParameterKind.Lookup, Required: false,
+                    Hint: "The outside firm this inquiry is addressed to; replies are tracked per firm",
                     LookupEntity: "sprk_organization"),
             ],
             [

@@ -274,16 +274,52 @@ export function recordAccessFactsOf(
  * level) is never offered it. The grant, list and revoke routes (`ContactGrantorAuthorizationFilter`) are for contact
  * principals only and answer a workforce caller 403 `use_manage_access`. A contact caller with `writeAccessPerRecord` and
  * a level for the project still qualifies. The server re-checks the caller's effective level on every grant.
+ *
+ * The workforce PLANE is hidden too (`plane` is the active backend's, `activePlaneOrNull`; the `callerMaySubmitInvoices`
+ * rule, D-41): a workforce contact (no `systemUserId`, a contact principal with a Collaborate grant on a project since
+ * FR-24) passes the checks above, but all three contact-grant routes also apply the Workforce-role ceiling
+ * (`ContactGrantEndpoints`, `WorkforceRoleCeilingGate`) and refuse it 403, and `/me` carries nothing that says so. Until
+ * that is answered the grant and the issued-grants list are hidden on that plane (FR-06/07: no offered action may answer
+ * 403). `null` (no backend active) leaves the rules above alone. A display rule only: the server re-checks every call.
  */
 export function inviteLevelOf(
   root: string | undefined,
   recordId: string,
-  callerContext: ExternalUserContextResponse | null
+  callerContext: ExternalUserContextResponse | null,
+  plane: BackendPlane | null
 ): AccessLevel | undefined {
   if (root !== 'projects') return undefined;
+  if (plane === 'workforce') return undefined;
   if (typeof callerContext?.systemUserId === 'string' && callerContext.systemUserId !== '') return undefined;
   const level = recordLevelOf(root, recordId, callerContext);
   return level !== undefined && canInvite(level) ? level : undefined;
+}
+
+/**
+ * Whether `/me` SAYS the caller belongs to no active organization: `firms` is an array and empty. `firms` is the caller
+ * contact's CONFERRING organization memberships, read by the same call (`ReadCallerFirmsAsync`, over
+ * `ExternalParticipationService.ReadOrganizationMembershipsAsync`) as the one `ContactGrantorAuthorizationFilter` refuses a
+ * grant on (403 `no_organization`). But the BFF fills it only with eBilling on: `null` or absent is "unknown" (eBilling
+ * off, or a read that failed), never "none", so only an explicit empty array counts here and unknown shows what it showed.
+ */
+export function callerHasNoOrganization(callerContext: ExternalUserContextResponse | null): boolean {
+  const firms = callerContext?.firms;
+  return Array.isArray(firms) && firms.length === 0;
+}
+
+/**
+ * The level behind the "Invite user" ACTION: `inviteLevelOf`, and not when `/me` says the caller belongs to no active
+ * organization (`callerHasNoOrganization`): the grant route needs one (403 `no_organization`). The issued-grants LIST does
+ * not (its route asks no organization), so it follows `inviteLevelOf` alone.
+ */
+export function inviteActionLevelOf(
+  root: string | undefined,
+  recordId: string,
+  callerContext: ExternalUserContextResponse | null,
+  plane: BackendPlane | null
+): AccessLevel | undefined {
+  if (callerHasNoOrganization(callerContext)) return undefined;
+  return inviteLevelOf(root, recordId, callerContext, plane);
 }
 
 /** The rights a project caller's `/me` level gates (the message thread is not one: it follows the thread alone). */

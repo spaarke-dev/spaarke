@@ -73,7 +73,7 @@ public sealed class InquiryRecordFactsRealShapeTests
     public async Task The_real_reader_hands_a_choice_back_in_a_shape_the_label_test_reads()
     {
         // The cause of DI-185, pinned from the reader's side: whatever number type the Web API reader boxes a choice as, the label test
-        // must accept it. (Today it is a double; a future fix of the reader to a long keeps this passing.)
+        // must accept it. (It was a double until DI-189; it is a long now. RecordReadValueTypeTests pins the exact type.)
         var rig = new Rig();
 
         var row = await rig.ReadMatterAsync();

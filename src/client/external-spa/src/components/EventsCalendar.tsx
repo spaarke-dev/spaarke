@@ -310,7 +310,7 @@ const EventDateColumn: React.FC<EventDateColumnProps> = ({ duedate }) => {
 interface EventRowProps {
   event: ODataEvent;
   isLast: boolean;
-  /** Show Delete (the caller created this event). */
+  /** Show Delete (the caller created this event AND the list's `canDelete` is a known `true`). */
   canDelete?: boolean;
   onDelete?: (event: ODataEvent) => void;
   /** Task 015: inside a record template, the title opens the event record; absent = plain text. */
@@ -749,6 +749,10 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
   // The event types the caller may pick (`creatableEventTypes`); null = the BFF said nothing (an older BFF: no Add event).
   const [eventTypes, setEventTypes] = React.useState<CreatableEventType[] | null>(null);
+  // The BFF's `canDelete` on this record's event list (R4 review F1, FR-06/07): the delete route's list-level answer (its workforce
+  // ceiling, and the sprk_event Delete privilege for a Dataverse-decided caller). Delete is offered only when it is a known `true`
+  // AND the caller created the event; null (not said, not loaded yet, an older BFF) and false hide it.
+  const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   const inRecordTemplate = onCreateActionChange !== undefined;
   const loaded = !loading && !accessFailure && !loadError;
   const levelAllows = levelVerdictOf(accessLevel, writeAccessPerRecord);
@@ -797,6 +801,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           setTruncated(data.truncated);
           setListCanCreate(data.canCreate ?? null);
           setEventTypes(data.creatableEventTypes ?? null);
+          setListCanDelete(data.canDelete ?? null);
         }
       } catch (err) {
         if (!cancelled) {
@@ -851,7 +856,8 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       const data = await getRootEvents(root, projectId, { $orderby: 'sprk_duedate asc' });
       const row = data.items.find(e => e.sprk_eventid.toLowerCase() === id.toLowerCase());
       if (!row) throw new RecordNotFoundError('event not in the list');
-      return toEventDetailRecord(row, regarding);
+      // The opened event takes the list's delete answer with it (a list row carries none of its own).
+      return toEventDetailRecord({ ...row, canDelete: data.canDelete === true }, regarding);
     },
     [root, projectId, regarding]
   );
@@ -860,11 +866,11 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       openChild && eventsRootOfRegarding(regarding)
         ? (event: ODataEvent, trigger: HTMLElement): void =>
             openChild('sprk_event', event.sprk_eventid, trigger, 'tasksEvents', {
-              seed: toEventDetailRecord(event, regarding),
+              seed: toEventDetailRecord({ ...event, canDelete: listCanDelete === true }, regarding),
               read: readFromList,
             })
         : undefined,
-    [openChild, regarding, readFromList]
+    [openChild, regarding, readFromList, listCanDelete]
   );
 
   // -------------------------------------------------------------------------
@@ -973,7 +979,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
                   key={event.sprk_eventid}
                   event={event}
                   isLast={index === events.length - 1}
-                  canDelete={isCreatedByCaller(event, caller)}
+                  canDelete={listCanDelete === true && isCreatedByCaller(event, caller)}
                   onDelete={e => delEvent.ask(e, e.sprk_name)}
                   onOpen={handleOpen}
                 />

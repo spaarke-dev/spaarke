@@ -43,7 +43,7 @@ Owner decides: (a) `closedToday` per category on `spaarke_show_decisions` (Servi
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Handed off → customer-provisioning-orchestration-r1 (owner, 2026-12-02; label swapped on #3509). Decided 2026-12-02 (owner): the next real tenant setup that follows the runbook is the test. The runbook's Status line says so, and tells whoever runs it to fix the guide and close #3509 |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-01 |
 | **Source** | Task 042 close (`live-e2e-results.md` "Close"); success criterion 11; owner 2026-12-01: "we do need to test it - but I can't do it now" |
@@ -402,7 +402,7 @@ Reproduce it with a test first. If it is real, never mutate the shared holder in
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed in PR #3523 (f68eec1e5a, 2026-12-01; owner: fix here, do not defer). Merge pending; not deployed. Also fixed: `IncludeScopes` was off, so no ILogger scope reached App Insights |
+| **Status** | Done — PR #3523 merged 2026-12-02 as `3e619c5ed0` (owner: fix here, do not defer); #3240 closed. Not yet on dev (needs a dev BFF deploy, owner go via uac-r2). Also fixed: `IncludeScopes` was off, so no ILogger scope reached App Insights |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-26 |
 | **Source** | Independent Opus review of PR #2622 (ISS-002), "pre-existing, outside this diff" |
@@ -425,7 +425,7 @@ The Compose save path never opens an `AiMeteringContext` scope, so the detached 
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed in PR #3523 (f68eec1e5a, 2026-12-01): the bell resolves the payload's sender oid again. Merge pending (uac-r2 checks the recipient logic); not deployed |
+| **Status** | Done — PR #3523 merged 2026-12-02 as `3e619c5ed0`: the bell resolves the payload's sender oid again (uac-r2 access review passed); #3261 closed. Not yet on dev |
 | **Urgency** | someday |
 | **Filed** | 2026-11-26 |
 | **Source** | ISS-010 Part E (PR #3260) known limit; ontology-r1 asked for it to be filed |

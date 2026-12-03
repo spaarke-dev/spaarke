@@ -324,6 +324,16 @@
                       Condition="Exists('../../../client/widgets/spaarke-playbook-run/dist/index.html')" />
   </ItemGroup>
 
+  <!-- spaarkeai-mcp-bff-api-r2 task 040 (FR-12, FR-16, NFR-03): the Spaarke email compose MCP App widget, ONE self-contained html file built
+       by src/client/widgets/spaarke-email-compose (npm run build), served by EmailComposeWidgetResource as
+       ui://spaarke/email-compose.html. Same Condition=Exists contract as the widgets above. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../../client/widgets/spaarke-email-compose/dist/index.html"
+                      LogicalName="Sprk.Bff.Api.Widgets.email-compose.html"
+                      Link="Api/Mcp/LegalOperations/Email/email-compose-widget.html"
+                      Condition="Exists('../../../client/widgets/spaarke-email-compose/dist/index.html')" />
+  </ItemGroup>
+
   <!-- unified-access-control-r2 task 145 (#1046): the Secure Record Owner role's codified table set — the ONE list at
        config/secure-record-owner-role.json — LINKED (not copied) so the NFR-05 census (scheduled job + manual gate)
        reads the same bytes as scripts/Set-SecureRecordOwnerRolePrivileges.ps1 and the setup guide. -->

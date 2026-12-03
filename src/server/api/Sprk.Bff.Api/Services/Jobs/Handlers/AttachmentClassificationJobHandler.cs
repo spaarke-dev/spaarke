@@ -36,6 +36,7 @@ public class AttachmentClassificationJobHandler : IJobHandler
     private readonly FinanceTelemetry _telemetry;
     private readonly ILogger<AttachmentClassificationJobHandler> _logger;
     private readonly RecordContainerResolver _containerResolver;
+    private readonly decimal _confidenceThreshold;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing classification jobs.
@@ -54,8 +55,11 @@ public class AttachmentClassificationJobHandler : IJobHandler
         IRecordMatchService recordMatchService,
         FinanceTelemetry telemetry,
         ILogger<AttachmentClassificationJobHandler> logger,
-        RecordContainerResolver containerResolver)
+        RecordContainerResolver containerResolver,
+        Microsoft.Extensions.Options.IOptions<FinanceOptions> financeOptions)
     {
+        ArgumentNullException.ThrowIfNull(financeOptions);
+        _confidenceThreshold = financeOptions.Value.ClassificationConfidenceThreshold;
         _invoiceAi = invoiceAi ?? throw new ArgumentNullException(nameof(invoiceAi));
         _speFileOperations = speFileOperations ?? throw new ArgumentNullException(nameof(speFileOperations));
         _textExtractorService = textExtractorService ?? throw new ArgumentNullException(nameof(textExtractorService));
@@ -226,14 +230,15 @@ public class AttachmentClassificationJobHandler : IJobHandler
                     new InvoiceClassifyRequest { DocumentText = extractedText },
                     ct);
 
+                var modelClassification = MapClassification(aiResult.Classification);
                 var classificationResult = (
-                    Classification: MapClassification(aiResult.Classification),
+                    Classification: ApplyConfidenceThreshold(modelClassification, aiResult.Confidence, _confidenceThreshold),
                     Confidence: aiResult.Confidence,
                     Hints: MapHints(aiResult.Hints));
 
                 _logger.LogInformation(
-                    "Classification result for document {DocumentId}: {Classification} (confidence: {Confidence})",
-                    documentId, classificationResult.Classification, classificationResult.Confidence);
+                    "Classification result for document {DocumentId}: {Classification} (confidence: {Confidence}; model said {ModelClassification}, threshold {Threshold})",
+                    documentId, classificationResult.Classification, classificationResult.Confidence, modelClassification, _confidenceThreshold);
 
                 // Step 6a: Entity matching - run AFTER AI classification
                 // Aggregate signals from hints, parent context, and keyword matching
@@ -570,6 +575,16 @@ public class AttachmentClassificationJobHandler : IJobHandler
             "Classification written to Dataverse for document {DocumentId}: {Classification} (confidence: {Confidence})",
             documentId, classification, confidence);
     }
+
+    /// <summary>
+    /// ebilling-r1 DEF-018 (#1988), Finance Intelligence MVP design: an answer below
+    /// <see cref="FinanceOptions.ClassificationConfidenceThreshold"/> is Unknown, so it goes to review whatever the model said.
+    /// Without it a NotInvoice answer skipped review at ANY confidence, so an invoice the model was unsure about was never seen.
+    /// The model's own confidence is still written unchanged.
+    /// </summary>
+    internal static DocumentClassification ApplyConfidenceThreshold(
+        DocumentClassification classification, decimal confidence, decimal threshold) =>
+        confidence < threshold ? DocumentClassification.Unknown : classification;
 
     // The facade's enum names are the Finance enum names verbatim (output JSON values), so the map is by name and
     // an unknown value fails loudly instead of silently becoming a different verdict.

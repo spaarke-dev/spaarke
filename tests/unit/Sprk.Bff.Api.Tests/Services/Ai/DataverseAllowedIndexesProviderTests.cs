@@ -19,6 +19,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai;
 ///
 /// Coverage:
 ///   • Lookup-from-Dataverse populates the cache; subsequent calls do NOT re-query.
+///   • #3515: rows present → appsettings ∪ rows (a row never narrows the settings list).
 ///   • Empty Dataverse result → appsettings fallback + single WARNING log per TTL.
 ///   • Dataverse exception → appsettings fallback + single WARNING log per TTL.
 ///   • Case-insensitive Contains.
@@ -113,6 +114,55 @@ public sealed class DataverseAllowedIndexesProviderTests
 
         // Assert
         result.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task IsAllowedAsync_RowsPresentAndNameOnlyInAppsettings_ReturnsTrue()
+    {
+        // Arrange — #3515: the catalog rows are the picker's choice list; they ADD to the settings list and never narrow it.
+        _entityServiceMock
+            .Setup(x => x.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Rows(CatalogRow("spaarke-files-index"), CatalogRow("spaarke-records-index")));
+
+        var provider = CreateProvider(appsettingsAllowed: new[] { "spaarke-files-index", "spaarke-rag-references" });
+
+        // Act
+        var settingsOnly = await provider.IsAllowedAsync("spaarke-rag-references", CancellationToken.None);
+        var settingsOnlyOtherCase = await provider.IsAllowedAsync("SPAARKE-RAG-REFERENCES", CancellationToken.None);
+        var rowOnly = await provider.IsAllowedAsync("spaarke-records-index", CancellationToken.None);
+        var both = await provider.IsAllowedAsync("spaarke-files-index", CancellationToken.None);
+        var neither = await provider.IsAllowedAsync("spaarke-discovery-index", CancellationToken.None);
+
+        // Assert
+        settingsOnly.Should().BeTrue("a catalog row never removes an index the settings allow");
+        settingsOnlyOtherCase.Should().BeTrue();
+        rowOnly.Should().BeTrue("an active catalog row adds its index");
+        both.Should().BeTrue();
+        neither.Should().BeFalse("an index in neither the settings nor an active row is refused");
+    }
+
+    [Fact]
+    public async Task IsAllowedAsync_RowsPresent_LogsNoWarning()
+    {
+        // Arrange — rows present is the normal path: the union is built without the fallback warning.
+        _entityServiceMock
+            .Setup(x => x.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Rows(CatalogRow("spaarke-files-index")));
+
+        var provider = CreateProvider(appsettingsAllowed: new[] { "spaarke-rag-references" });
+
+        // Act
+        await provider.IsAllowedAsync("spaarke-rag-references", CancellationToken.None);
+
+        // Assert
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
     }
 
     [Fact]

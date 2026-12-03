@@ -30,7 +30,9 @@
  *    past the first window. After it lands a framed surface is checked once more (FRAMED_FOCUS_CONFIRM_MS) and retried
  *    if the frame lost focus in between; the "do not fight a host that chose another element" rule is unchanged, and
  *    it extends to the top page: a frame that lacks the top-level focus takes it back only while the top document's
- *    activeElement is null, <body> or an <iframe> (what is left after the platform pane closes), or a real element
+ *    activeElement is null, <body>, this frame's own <iframe> (what is left after the platform pane closes) or an
+ *    ancestor frame whose document has nobody focused (ISS-059: another frame or a real element in an ancestor
+ *    document is the user's choice and is left alone), or a real element
  *    in no dialog at all while the frame sits in a modal dialog of that same top document (left there by the platform;
  *    the host card's button under the dialog). A real element elsewhere (the closing pane's own input, a button in the
  *    hosting dialog or any other dialog, anything when the frame is nested in another frame) skips that attempt without
@@ -63,7 +65,8 @@ type TopPageFocus = 'free' | 'busy' | 'unreadable';
 
 /**
  * Framed surface whose frame lacks the top-level focus: may we take it back? 'free' when the top page's focused
- * element is "nobody" (null or <body>) or an iframe (what the page shows once the platform pane has closed), or when
+ * element is "nobody" (null or <body>) or this frame's own iframe (what the page shows once the platform pane has
+ * closed), or an ancestor frame followed down to a document where one of those holds (ISS-059), or when
  * it is a real element left BEHIND the modal dialog that hosts this frame, in no dialog itself (the platform hands focus
  * back to whatever opened the dialog, such as a card button under it, and that element stays put; a keyboard user
  * cannot see it, so it is not a choice to respect). 'busy' when a real element holds it that is not behind the hosting
@@ -75,11 +78,35 @@ function topPageFocus(win: Window): TopPageFocus {
   try {
     const topDoc = win.top?.document;
     if (!topDoc) return 'unreadable';
-    const topActive = topDoc.activeElement;
-    if (!topActive || topActive === topDoc.body || topActive.tagName === 'IFRAME') return 'free';
-    return isBehindHostingDialog(win, topActive) ? 'free' : 'busy';
+    // ISS-059: a focused iframe is followed down to whoever holds the focus. Only this frame, or an ancestor frame whose
+    // own document has nobody focused, is "free"; another frame (a sibling page, a side pane) or a real element in an
+    // ancestor document (the Console's own modal header around an embedded page) is a choice that stands.
+    let level: Document = topDoc;
+    for (;;) {
+      const active = level.activeElement;
+      if (!active || active === level.body || active === level.documentElement) return 'free';
+      if (active.tagName !== 'IFRAME' && active.tagName !== 'FRAME') {
+        return level === topDoc && isBehindHostingDialog(win, active) ? 'free' : 'busy';
+      }
+      const inner = (active as HTMLIFrameElement).contentWindow;
+      if (inner === win) return 'free';
+      if (!inner || !isAncestorWindow(inner, win)) return 'busy';
+      level = inner.document; // throws for a cross-origin ancestor: 'unreadable' below
+    }
   } catch {
     return 'unreadable';
+  }
+}
+
+/** True when `candidate` is a strict ancestor window of `win` (its parent, its parent's parent, ...). */
+function isAncestorWindow(candidate: Window, win: Window): boolean {
+  let current: Window = win;
+  for (;;) {
+    const parent: Window | null = current.parent;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- typed Window, but a detached frame's window reports null at runtime
+    if (!parent || parent === current) return false;
+    current = parent;
+    if (current === candidate) return true;
   }
 }
 

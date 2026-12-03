@@ -2411,12 +2411,20 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         };
     }
 
+    /// <summary>
+    /// One Web API value as the CLR value <see cref="RetrieveRecordFieldsAsync"/> returns: a string, a bool, null, a whole JSON
+    /// number as a <see cref="long"/> (a choice, a whole number, a BigInt, or a money/decimal value written without a fraction),
+    /// any other number as a <see cref="double"/>, anything else as its raw JSON text. DI-189 (#3432): the <c>(object)</c> cast is
+    /// load-bearing — without it the conditional is typed <see cref="double"/> and every number is boxed as a double, so a
+    /// consumer matching <see cref="long"/> reads nothing. Consumers match both numeric shapes (ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     private static object? ConvertJsonElementToObject(JsonElement element)
     {
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

@@ -401,11 +401,17 @@ internal static class SecureChildLineage
     /// that still declare an external marker, so the registry stays the ONE map of what an external caller may never read.
     /// <c>sprk_affinity</c> holds sender addresses, subject keywords and participant sets learned from filed email
     /// (<c>AffinityStore</c>): communication content with no record to inherit from.
+    /// <para>ebilling-r1 ISS-054 (#3143): the Procedure and its versions (internal billing guidance, never shown to firms, D-66)
+    /// are <see cref="ExternalMarker.HardDeny"/>, like the policy, rule set and Procedure assignment tables: never externally
+    /// visible, and kept out of <see cref="NeverExternalTables"/>, which is the communication-content set the assistant's guard
+    /// refuses with its own message. Before, they were simply unknown to the registry (Undecided, also never visible).</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, ExternalMarker> OutsideLineage =
         new Dictionary<string, ExternalMarker>(StringComparer.OrdinalIgnoreCase)
         {
             ["sprk_affinity"] = ExternalMarker.Never,
+            ["sprk_procedure"] = ExternalMarker.HardDeny,
+            ["sprk_procedureversion"] = ExternalMarker.HardDeny,
         };
 
     /// <summary>Task 191b: the marker a table declares (<see cref="Children"/>, then <see cref="OutsideLineage"/>);

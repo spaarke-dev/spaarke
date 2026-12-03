@@ -363,6 +363,60 @@ public class OutgoingFiledEmailArchiveTests
         response.ArchivalWarning.Should().BeNull();
     }
 
+    // ── #3119 (DI-173): a send as user reads the switch from the account that sends, never from a client-supplied FromMailbox ──
+
+    [Fact]
+    public async Task UserMode_SenderOptedOut_NamingAnOptedInFromMailbox_IsNotArchived()
+    {
+        // The email goes out as the signed-in user; the opted-in shared mailbox the request names must not override their choice.
+        var h = Build(optedOutMailbox: UserMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().BeEmpty();
+        h.UploadPaths.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
+    [Fact]
+    public async Task UserMode_SenderOptedOut_NamingAnUnknownFromMailbox_IsNotArchived()
+    {
+        // A FromMailbox with no account row defaulted to archive before the fix.
+        var h = Build(optedOutMailbox: UserMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = "nobody@contoso.com" };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
+    [Fact]
+    public async Task UserMode_SenderOptedIn_NamingAnOptedOutFromMailbox_IsArchived()
+    {
+        var h = Build(optedOutMailbox: SharedMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().ContainSingle();
+        response.ArchivalWarning.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SharedMailboxPath_StillReadsTheFromMailboxSwitch_NotTheCallersOwn()
+    {
+        // Must-not-fire: the app-only path is unchanged. The shared mailbox is opted out; the (unused) user account is not.
+        var h = Build(optedOutMailbox: SharedMailbox);
+        var request = Request(SendMode.SharedMailbox) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, null);
+
+        h.ArchivedEmls.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]

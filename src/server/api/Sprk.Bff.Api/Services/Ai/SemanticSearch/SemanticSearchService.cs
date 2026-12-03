@@ -797,6 +797,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
         var enriched = new List<SearchResult>(results.Count);
         var elapsed = Stopwatch.StartNew();
         var rowsLeftUnread = 0;
+        var budgetSpent = false;
 
         foreach (var result in results)
         {
@@ -812,14 +813,18 @@ public sealed class SemanticSearchService : ISemanticSearchService
             // GitHub #3488: once the budget for this search is spent, the remaining rows are not read. They keep their
             // search result without the Dataverse details (one summary warning below).
             var remaining = _enrichmentBudget - elapsed.Elapsed;
-            if (remaining <= TimeSpan.Zero)
+            if (budgetSpent || remaining <= TimeSpan.Zero)
             {
                 rowsLeftUnread++;
                 enriched.Add(result);
                 continue;
             }
 
-            var readLimit = remaining < _enrichmentReadTimeout ? remaining : _enrichmentReadTimeout;
+            // A read capped by what is left of the budget that then times out has spent the budget, whatever the stopwatch
+            // says: a timer can fire a few milliseconds before the stopwatch reaches the limit, which otherwise started more
+            // reads of a few milliseconds each at the end of the budget.
+            var cappedByBudget = remaining < _enrichmentReadTimeout;
+            var readLimit = cappedByBudget ? remaining : _enrichmentReadTimeout;
 
             try
             {
@@ -859,6 +864,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
             }
             catch (EnrichmentReadTimedOutException)
             {
+                budgetSpent = cappedByBudget;
                 // The row keeps its search result without the Dataverse details, as for any failed read. Any later per-row
                 // authorization still applies to it. Only the document id is logged.
                 _logger.LogWarning(

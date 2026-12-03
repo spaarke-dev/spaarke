@@ -21,11 +21,17 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
+import { makeStyles, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { usePcfAuthBootstrap, createHostContext } from '@spaarke/communication-components/logic/pcf-host';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  timelineShellStyles,
+  type IHostFormPage,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { resolveRegardingContext } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
@@ -43,36 +49,14 @@ const CommunicationTimelineR16 = CommunicationTimeline as unknown as React.Compo
 
 const POLL_INTERVAL_MS = 5000;
 
-const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
-  content: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
-  footer: {
-    flexShrink: 0,
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-    paddingInline: tokens.spacingHorizontalM,
-    display: 'flex',
-    justifyContent: 'flex-end',
-  },
-  versionText: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground4,
-    whiteSpace: 'nowrap',
-  },
-});
+// The timeline frame is shared with the other timeline PCF (#2866).
+const useStyles = makeStyles(timelineShellStyles);
 
-// The typed Xrm page declares no data.entity, so each reader casts to the one member it calls.
-interface HostEntity {
-  getId?: () => unknown;
-  getEntityName?: () => unknown;
-}
-interface HostPage {
-  data?: { entity?: HostEntity };
-}
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
 const { getHostRecordId, getHostEntityName } = createHostContext({
-  readEntityId: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getId?.(),
-  readEntityName: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getEntityName?.(),
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
   cleanGuid,
 });
 
@@ -87,10 +71,7 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -100,9 +81,7 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'The communication timeline is',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });

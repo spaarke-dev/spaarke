@@ -34,7 +34,10 @@ Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.j
 
 Every deliverable states, on page 1 and in chat, exactly one of:
 
-- `Standards: <playbook title> v<version> (customer playbook)`
+- `Standards: <standards_line>`, copying `standards_line` from the `playbook_parse.py` output word
+  for word (it already names the version once, for example `Spaarke NDA – Mutual v1.2 (customer
+  playbook)`; never add the version again). For a `.docx` playbook: `<playbook title> (customer
+  playbook)`, adding ` v<version>` only if the title does not already end with it
 - `Standards: Spaarke baseline positions (not tailored) v<version>`
 - `Standards: Spaarke baseline positions (not tailored) v<version>, applied to a <side> review` when
   the baseline's side differs from the review side

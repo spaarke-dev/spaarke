@@ -40,6 +40,18 @@ public sealed class ExternalCollectionResponse<T>
     public bool? CanCreate { get; init; }
 
     /// <summary>
+    /// The event lists of a project, matter or work assignment only (R4 review F1, FR-06/07): whether the event delete route
+    /// (<c>DELETE /events/{id}</c>) would admit this caller at the list level: the workforce ceiling that route declares and,
+    /// for a caller whose access Dataverse decides, the <c>sprk_event</c> Delete privilege (the document list's
+    /// <c>canDelete</c> rule). The per-row halves (the creator stamp, Read on the row's other parents, the privilege's depth
+    /// against the row's owner) stay with the client and the route, which decides every delete. An unanswered Dataverse
+    /// question is <c>false</c>. Omitted (<c>null</c>) on every other list: a client reads it strictly (absent = hidden).
+    /// </summary>
+    [JsonPropertyName("canDelete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanDelete { get; init; }
+
+    /// <summary>
     /// The event lists of a project, matter or work assignment only (spaarke-SPA-external-access-platform-r4 task 008 review
     /// round 1, FR-07): whether the create route would admit an event with <c>eventType: "task"</c> here. It is
     /// <see cref="CanCreate"/> AND, for a caller whose access Dataverse decides, AppendTo on the Task row of
@@ -577,6 +589,14 @@ public sealed class ExternalEventDto
     [JsonPropertyName("canReassign")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanReassign { get; set; }
+
+    /// <summary>R4 review F1: whether <c>DELETE /events/{id}</c> would admit this caller apart from the creator stamp, which the
+    /// client reads from the stamps below (the lists' <c>canDelete</c> rule: the delete ceiling and, for a Dataverse-decided caller,
+    /// the <c>sprk_event</c> Delete privilege; Read on every parent is what <c>GET /events/{id}</c> just proved). Set by
+    /// <c>GET /events/{id}</c> only; omitted elsewhere. An unanswered Dataverse question is <c>false</c>.</summary>
+    [JsonPropertyName("canDelete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanDelete { get; set; }
 
     /// <summary>The record the event is regarding (kind, id, name). Set by <c>GET /events/{id}</c> only.</summary>
     [JsonPropertyName("regarding")]

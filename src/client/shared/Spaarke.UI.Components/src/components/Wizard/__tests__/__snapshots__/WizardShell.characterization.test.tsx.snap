@@ -3,7 +3,7 @@
 exports[`WizardShell characterization — embedded markup embedded markup under platform chrome (hideTitle) is unchanged 1`] = `
 <div
   aria-label="Aria"
-  class="___1js5fpg_0000000 f22iagw f1vx9l62 fly5x3f f1l02sjl f1a3p1vp fxugw4r f1s0cs27 fspvn38 f1lz99mw fzjcr3h fgf01oa fy2lhmq fjnjkkr f13ll5g4"
+  class="___bxjnbu0_0000000 f22iagw f1vx9l62 fly5x3f f1l02sjl f1a3p1vp fxugw4r f1s0cs27 fn1gd5c f1lz99mw fzjcr3h fgf01oa f1x248f3 fjnjkkr foir88y f84p6lf f16hi955 f1jhdaav f4jzhha"
 >
   <div
     class="___13ig8vy_0000000 f22iagw f1g2tzg5 f1a3p1vp"
@@ -95,7 +95,7 @@ exports[`WizardShell characterization — embedded markup embedded markup under 
       </ol>
     </nav>
     <div
-      class="___1fblvgv_0000000 f1g2tzg5 f22iagw f1vx9l62 fnknrz3 f5zp4f f8ivn9s fdxej3c ftciz5z fq3vbzb fdclmfp f1tgq25y faxpca8 fnyvpe5 f1pc0a42 fkdqfwv fkoof0z fuhcs04"
+      class="___1foiaua_0000000 f1g2tzg5 f22iagw f1vx9l62 fnknrz3 f5zp4f f8ivn9s fdxej3c ftciz5z fq3vbzb fdclmfp f8guljb faxpca8 fnyvpe5 f1pc0a42 fecw7jd fkoof0z f1i74gfh f1dpq5vg f1rl3zbt fuvvf44 f13bi4ac"
     >
       <div>
         content-
@@ -133,7 +133,7 @@ exports[`WizardShell characterization — embedded markup embedded markup under 
 exports[`WizardShell characterization — embedded markup embedded markup with the title bar is unchanged 1`] = `
 <div
   aria-label="Test Wizard"
-  class="___1js5fpg_0000000 f22iagw f1vx9l62 fly5x3f f1l02sjl f1a3p1vp fxugw4r f1s0cs27 fspvn38 f1lz99mw fzjcr3h fgf01oa fy2lhmq fjnjkkr f13ll5g4"
+  class="___bxjnbu0_0000000 f22iagw f1vx9l62 fly5x3f f1l02sjl f1a3p1vp fxugw4r f1s0cs27 fn1gd5c f1lz99mw fzjcr3h fgf01oa f1x248f3 fjnjkkr foir88y f84p6lf f16hi955 f1jhdaav f4jzhha"
 >
   <div
     class="___i68gpf0_0000000 f22iagw f122n59 f1869bpl fu9asb0 f9b8bpc fjshy37 f1facbz3 fi64zpg"
@@ -279,7 +279,7 @@ exports[`WizardShell characterization — embedded markup embedded markup with t
       </ol>
     </nav>
     <div
-      class="___1fblvgv_0000000 f1g2tzg5 f22iagw f1vx9l62 fnknrz3 f5zp4f f8ivn9s fdxej3c ftciz5z fq3vbzb fdclmfp f1tgq25y faxpca8 fnyvpe5 f1pc0a42 fkdqfwv fkoof0z fuhcs04"
+      class="___1foiaua_0000000 f1g2tzg5 f22iagw f1vx9l62 fnknrz3 f5zp4f f8ivn9s fdxej3c ftciz5z fq3vbzb fdclmfp f8guljb faxpca8 fnyvpe5 f1pc0a42 fecw7jd fkoof0z f1i74gfh f1dpq5vg f1rl3zbt fuvvf44 f13bi4ac"
     >
       <div>
         content-

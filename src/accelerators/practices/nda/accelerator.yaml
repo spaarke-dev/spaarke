@@ -61,7 +61,7 @@ skills:
   - name: nda-library-review # POC: personal skill folder, not in the plugin (runbook Act 6)
     source: practices/nda/skills/nda-library-review
     in_plugin: false
-    engines: [probe, safe_docx, segment_clauses, playbook_parse, xlsx_lite, review_visuals, library_grid]
+    engines: [probe, safe_docx, segment_clauses, playbook_parse, ooxml_redline, xlsx_lite, review_visuals, library_grid] # segment_clauses --anchor-text imports ooxml_redline
     references:
       - core/shared-references/guardrails.md
       - core/shared-references/standards-protocol.md

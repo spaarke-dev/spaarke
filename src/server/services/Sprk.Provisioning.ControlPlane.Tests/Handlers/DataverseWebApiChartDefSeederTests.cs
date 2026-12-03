@@ -24,6 +24,11 @@
 //       fetchxmlquery/drillthroughtarget.
 //   T7  Source grep defense-in-depth — the production file contains no
 //       "ProcessStartInfo".
+//   T8  ISS-057: the six fixed-id rows are upserted by key (PATCH
+//       sprk_chartdefinitions({id}), no name lookup, no POST) with the
+//       file's full record as the body; a failing upsert fails fast.
+//   T9  ISS-057: each fixed-id file resolves to the id the main forms
+//       reference, and is well-formed.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -53,6 +58,7 @@ public sealed class DataverseWebApiChartDefSeederTests
         {
             OnGet = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
             OnPost = _ => JsonResponse(HttpStatusCode.Created, "{\"sprk_chartdefinitionid\":\"11111111-1111-1111-1111-111111111111\"}"),
+            OnPatch = _ => new HttpResponseMessage(HttpStatusCode.NoContent),
         };
         var seeder = BuildSeeder(fake);
         var expectedCount = DataverseWebApiChartDefSeeder.EmbeddedResourceLogicalNames.Count;
@@ -61,8 +67,10 @@ public sealed class DataverseWebApiChartDefSeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
         var posts = fake.Requests.Where(r => r.Method == HttpMethod.Post).ToList();
-        posts.Should().HaveCount(expectedCount).And.HaveCount(4);
-        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Patch);
+        posts.Should().HaveCount(NameKeyedRowCount);
+        expectedCount.Should().Be(NameKeyedRowCount + FixedIdRows.Length);
+        fake.Requests.Where(r => r.Method == HttpMethod.Patch).Select(r => KeyFromUri(r.Uri))
+            .Should().BeEquivalentTo(FixedIdRows.Select(r => r.Id), "fixed-id rows are upserted by key");
 
         using var firstBody = JsonDocument.Parse(posts[0].Body!);
         firstBody.RootElement.GetProperty("sprk_name").GetString().Should().NotBeNullOrEmpty();
@@ -90,7 +98,8 @@ public sealed class DataverseWebApiChartDefSeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok);
         var patches = fake.Requests.Where(r => r.Method == HttpMethod.Patch).ToList();
-        patches.Should().HaveCount(4);
+        patches.Should().HaveCount(NameKeyedRowCount + FixedIdRows.Length);
+        patches.Count(p => KeyFromUri(p.Uri) == "22222222-2222-2222-2222-222222222222").Should().Be(NameKeyedRowCount);
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
 
         foreach (var patch in patches)
@@ -116,6 +125,7 @@ public sealed class DataverseWebApiChartDefSeederTests
         {
             OnGet = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
             OnPost = _ => JsonResponse(HttpStatusCode.Created, "{}"),
+            OnPatch = _ => new HttpResponseMessage(HttpStatusCode.NoContent),
         };
         var seeder = BuildSeeder(fake);
 
@@ -189,7 +199,116 @@ public sealed class DataverseWebApiChartDefSeederTests
         content.Should().NotContain("ProcessStartInfo");
     }
 
+    // ---------- T8 ISS-057 fixed-id rows: upsert by key, full record body ----------
+
+    [Fact]
+    public async Task SeedAsync_FixedIdRows_UpsertByKey_WithFullRecord_NoNameLookup()
+    {
+        var fake = new FakeDataverseHandler
+        {
+            OnGet = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
+            OnPost = _ => JsonResponse(HttpStatusCode.Created, "{}"),
+            OnPatch = _ => new HttpResponseMessage(HttpStatusCode.NoContent),
+        };
+        var seeder = BuildSeeder(fake);
+
+        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok);
+        fake.Requests.Count(r => r.Method == HttpMethod.Get).Should().Be(NameKeyedRowCount, "fixed-id rows need no name lookup");
+        var filesById = DataverseWebApiChartDefSeeder.EmbeddedResourceLogicalNames
+            .Select(DataverseWebApiChartDefSeeder.ReadEmbeddedChartDef)
+            .Where(i => i.RecordId is not null)
+            .ToDictionary(i => i.RecordId!.Value.ToString("D"));
+        foreach (var (id, name) in FixedIdRows)
+        {
+            var index = fake.Requests.FindIndex(r => r.Method == HttpMethod.Patch && KeyFromUri(r.Uri) == id);
+            index.Should().BeGreaterThanOrEqualTo(0, $"'{name}' must be upserted by key");
+            var patch = fake.Requests[index];
+            patch.Uri.AbsolutePath.Should().Be($"/api/data/v9.2/sprk_chartdefinitions({id})");
+
+            // An If-Match header would make the PATCH update-only (404 on a new stamp, row never
+            // created); If-None-Match would make it create-only (412 on re-runs). Neither may be sent.
+            fake.RequestHeaderNames[index].Should().NotContain("If-Match").And.NotContain("If-None-Match");
+
+            using var body = JsonDocument.Parse(patch.Body!);
+            using var fileRecord = JsonDocument.Parse(filesById[id].RecordJson);
+            JsonElement.DeepEquals(body.RootElement, fileRecord.RootElement)
+                .Should().BeTrue($"'{name}' body must be the file's record exactly");
+            body.RootElement.GetProperty("sprk_name").GetString().Should().Be(name);
+            body.RootElement.TryGetProperty("recordId", out _).Should().BeFalse("only the record object is sent");
+            body.RootElement.TryGetProperty("metadata", out _).Should().BeFalse("only the record object is sent");
+            body.RootElement.EnumerateObject().Should().OnlyContain(p => p.Name.StartsWith("sprk_"));
+        }
+        result.Diagnostic.Should().Contain("upserted a8b8df8b-f359-f111-a825-3833c5d9bcab");
+    }
+
+    [Fact]
+    public async Task SeedAsync_FixedIdUpsertFails_ReturnsFailed_StopsAtThatRow()
+    {
+        var fake = new FakeDataverseHandler
+        {
+            OnGet = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
+            OnPost = _ => JsonResponse(HttpStatusCode.Created, "{}"),
+            OnPatch = _ => JsonResponse(HttpStatusCode.Forbidden, "{\"error\":{\"message\":\"denied\"}}"),
+        };
+        var seeder = BuildSeeder(fake);
+
+        var result = await seeder.SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("upsert PATCH sprk_chartdefinitions(").And.Contain("403");
+        fake.Requests.Count(r => r.Method == HttpMethod.Patch).Should().Be(1, "fail-fast on the first failing row");
+    }
+
+    // ---------- T9 ISS-057 fixed-id files resolve to the ids the forms reference ----------
+
+    [Fact]
+    public void ReadEmbeddedChartDef_FixedIdFiles_CarryTheFormReferencedIds()
+    {
+        var items = DataverseWebApiChartDefSeeder.EmbeddedResourceLogicalNames
+            .Select(DataverseWebApiChartDefSeeder.ReadEmbeddedChartDef)
+            .ToList();
+
+        items.Where(i => i.RecordId is null).Should().HaveCount(NameKeyedRowCount);
+        items.Where(i => i.RecordId is not null)
+            .Select(i => (i.RecordId!.Value.ToString("D"), i.Name))
+            .Should().BeEquivalentTo(FixedIdRows);
+        foreach (var item in items)
+        {
+            using var record = JsonDocument.Parse(item.RecordJson);
+            record.RootElement.GetProperty("sprk_name").GetString().Should().Be(item.Name);
+            record.RootElement.EnumerateObject().Should().NotContain(p => p.Name.StartsWith("_") || p.Name.Contains('@'),
+                "lookups and annotations are not seeded");
+            if (item.FetchXmlQuery is not null)
+            {
+                var act = () => System.Xml.Linq.XDocument.Parse(item.FetchXmlQuery);
+                act.Should().NotThrow($"'{item.Name}' FetchXML must be well-formed");
+            }
+        }
+    }
+
     // ---------- helpers ----------
+
+    private const int NameKeyedRowCount = 4;
+
+    /// <summary>The six rows the Matter/Project/Work Assignment main forms bind by static chartDefinitionId (ISS-057).</summary>
+    private static readonly (string Id, string Name)[] FixedIdRows =
+    {
+        ("a8b8df8b-f359-f111-a825-3833c5d9bcab", "MATTER HEALTH"),
+        ("7bf5b79e-f359-f111-a825-3833c5d9bcab", "MATTER BUDGET"),
+        ("154bd4a4-f359-f111-a825-3833c5d9bcab", "TASKS & EVENTS"),
+        ("0e26da24-f094-f111-b8dc-7ced8ddc4a05", "PROJECT HEALTH"),
+        ("09a588b8-9f1c-f111-88b3-7ced8d1dc988", "PROJECT BUDGET"),
+        ("54ccfb01-3805-f111-8406-7c1e525abd8b", "Due Date Card List"),
+    };
+
+    private static string KeyFromUri(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        var open = path.LastIndexOf('(');
+        return open < 0 ? string.Empty : path[(open + 1)..path.LastIndexOf(')')];
+    }
 
     private static AppConfigSeedInput BuildInput() => new(CustomerId, TenantId, EnvUrl);
 
@@ -259,6 +378,9 @@ public sealed class DataverseWebApiChartDefSeederTests
     private sealed class FakeDataverseHandler : HttpMessageHandler
     {
         public List<(HttpMethod Method, Uri Uri, string? Body)> Requests { get; } = new();
+
+        /// <summary>Header names sent on each request, in the same order as <see cref="Requests"/>.</summary>
+        public List<HashSet<string>> RequestHeaderNames { get; } = new();
         public Func<HttpRequestMessage, HttpResponseMessage>? OnGet { get; set; }
         public Func<HttpRequestMessage, HttpResponseMessage>? OnPatch { get; set; }
         public Func<HttpRequestMessage, HttpResponseMessage>? OnPost { get; set; }
@@ -269,6 +391,9 @@ public sealed class DataverseWebApiChartDefSeederTests
                 ? null
                 : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             Requests.Add((request.Method, request.RequestUri!, body));
+            RequestHeaderNames.Add(new HashSet<string>(
+                request.Headers.Select(h => h.Key).Concat(request.Content?.Headers.Select(h => h.Key) ?? []),
+                StringComparer.OrdinalIgnoreCase));
 
             if (request.Method == HttpMethod.Get)
             {

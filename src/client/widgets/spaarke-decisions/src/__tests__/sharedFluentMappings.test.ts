@@ -8,7 +8,9 @@
  *
  * It walks the import graph from this package's `src` into the shared source (relative imports, `@/*` and `@spaarke/ui-components/*`),
  * collects every bare `@fluentui/*` package reached, and requires each one in all three places the build reads: `tsconfig.json` `paths`
- * (tsc), `vite.config.ts` `resolve.alias` (vite) and `package.json` `dependencies` (one copy, pinned, instead of a transitive hoist).
+ * (tsc), the vite alias (vite: `shared/widgetViteConfig.ts` maps `@fluentui/react-components` for every widget; any other package needs
+ * a `nodeModuleAliases` entry, or an alias key, in `vite.config.ts`) and `package.json` `dependencies` (one copy, pinned, instead of a
+ * transitive hoist).
  *
  * Must-fire control: a fixture graph that reaches an unmapped `@fluentui/react-foo` fails all three checks. Must-not-fire controls: a
  * mapped package passes; an import named only in a comment, or in a shared file the widget never reaches, is ignored.
@@ -25,6 +27,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { BUILT_IN_NODE_MODULE_ALIASES } from '../../../shared/widgetViteConfig';
 
 const PKG_ROOT = resolve(__dirname, '../..');
 const WIDGET_SRC = join(PKG_ROOT, 'src');
@@ -103,7 +106,7 @@ export function unmapped(packages: Iterable<string>, configs: Configs): string[]
   const missing: string[] = [];
   for (const pkg of packages) {
     if (!paths.includes(pkg) && !paths.includes(`${pkg}/*`)) missing.push(`${pkg}: no tsconfig.json paths entry`);
-    if (!new RegExp(`['"]${pkg}['"]\\s*:`).test(aliasText))
+    if (!BUILT_IN_NODE_MODULE_ALIASES.includes(pkg) && !new RegExp(`['"]${pkg}['"]\\s*[:,\\]]`).test(aliasText))
       missing.push(`${pkg}: no vite.config.ts resolve.alias entry`);
     if (!deps.includes(pkg)) missing.push(`${pkg}: not in package.json dependencies`);
   }
@@ -192,6 +195,18 @@ describe('shared-library @fluentui imports are mapped (#3463)', () => {
       write('shared/src/components/Modal.tsx', 'export const Modal = () => null;\n');
       write('shared/src/components/Orphan.tsx', "import { z } from '@fluentui/react-foo';\n");
       expect([...reachedFluentPackages(roots)]).toEqual(['@fluentui/react-components']);
+    });
+
+    it('must not fire: a package listed in nodeModuleAliases counts as mapped, one only in a sibling option does not', () => {
+      const cfg = configs([]);
+      cfg.vite = "export default widgetViteConfig(url, { nodeModuleAliases: ['@fluentui/react-foo'] });";
+      expect(unmapped(['@fluentui/react-foo'], cfg)).not.toContain(
+        '@fluentui/react-foo: no vite.config.ts resolve.alias entry'
+      );
+      cfg.vite = "export default widgetViteConfig(url, { other: ['@fluentui/react-foo/x'] });";
+      expect(unmapped(['@fluentui/react-foo'], cfg)).toContain(
+        '@fluentui/react-foo: no vite.config.ts resolve.alias entry'
+      );
     });
 
     it('MUST FIRE: a package named only in a vite comment is not counted as mapped', () => {

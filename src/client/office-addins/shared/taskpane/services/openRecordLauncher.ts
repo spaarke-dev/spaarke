@@ -35,8 +35,8 @@
  * payload and a `window.open` popup lifecycle; this one owns an EXISTING-record deep link and the
  * `OpenBrowserWindowApi` lifecycle Spike-2 selected. They share no state.
  *
- * **Task 086 (FR-10 amended 2026-10-02)**: the opened record is a FOCUSED page (`navbar=off`, command
- * bar kept) — see {@link buildOpenRecordUrl}'s doc comment. (Task 086 also added a generic
+ * **Task 150 (FR-10 amended 2026-12-03)**: the opened record is the full Spaarke app page (task 086's focused
+ * `navbar=off` page is withdrawn) — see {@link buildOpenRecordUrl}'s doc comment. (Task 086 also added a generic
  * `openUrlInBrowserWindow` for its Word Send Email choice; task 096 replaced that choice with the Email tab and
  * removed the then-unused helper.)
  *
@@ -102,12 +102,12 @@ export interface OpenRecordResult {
  * normally use {@link openRecord}, which also handles the unset-`orgUrl` / missing-id no-op cases
  * and performs the `cleanGuid` canonicalization.
  *
- * `navbar=off` (spaarkeai-word-add-in-r1 task 086, FR-10 amended 2026-10-02): the record opens as a
- * **focused record page** — the Spaarke app's own navigation is hidden, but the command bar is kept
- * (no `cmdbar=false`) so Save and the record's actions stay available. This differs deliberately from
- * the Quick Create URL in `App.tsx` (`onQuickCreate`), which sets BOTH `navbar=off` AND `cmdbar=false`
- * for its small popup create form — that URL is a separate, pre-existing builder and is out of this
- * task's scope.
+ * No `navbar` parameter (task 150, owner 2026-12-03: "it would be better if the link just opened the record in
+ * the full app. this should be for all -- so view Document, view Record, copy Link"): the record opens in the
+ * full Spaarke app, with its navigation and command bar. This withdraws task 086's focused page (`navbar=off`).
+ * Every open-record link in the add-in comes from this builder. The Quick Create URL in `App.tsx`
+ * (`onQuickCreate`, `cmdbar=false&navbar=off`) opens a blank create popup, not an existing record, and is a
+ * separate builder.
  *
  * `appname=` (task 088): names the model-driven app the record opens in, by its unique name, URL-encoded.
  * A blank `appName` builds the link WITHOUT `appname` — the record then opens in the user's default app,
@@ -122,7 +122,7 @@ export function buildOpenRecordUrl(
 ): string {
   const app = appName.trim();
   const appParam = app ? `appname=${encodeURIComponent(app)}&` : '';
-  return `${orgUrl}/main.aspx?${appParam}etn=${entityType}&id=${canonicalRecordId}&pagetype=entityrecord&navbar=off`;
+  return `${orgUrl}/main.aspx?${appParam}etn=${entityType}&id=${canonicalRecordId}&pagetype=entityrecord`;
 }
 
 /** The Console's web resource — Matter Management's "Work → Workspace" page (`notes/042-uat-round3-2026-10-03.md` §3a). */

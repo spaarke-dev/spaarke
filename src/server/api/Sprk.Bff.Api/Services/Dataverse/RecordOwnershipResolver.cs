@@ -2083,6 +2083,18 @@ public sealed class RecordOwnerUnresolvedException : InvalidOperationException
         Reason = message;
     }
 
+    /// <summary>
+    /// An update to an existing row refused before anything was read or written, in the update's own words
+    /// ("The update was NOT written: {reason} ({code})."): the owner constructor's message speaks of a create's owner, which
+    /// misleads on an update (ebilling-r1 DEF-057, #2631). The code is the refusal's own; only the message differs.
+    /// </summary>
+    public static RecordOwnerUnresolvedException UpdateNotWritten(string entityLogicalName, RecordOwnerResolution refusal)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+        var code = refusal.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
+        return new RecordOwnerUnresolvedException(entityLogicalName, code, $"The update was NOT written: {refusal.Reason} ({code}).");
+    }
+
     /// <summary>The resolution's reason — what is wrong, for the caller's ProblemDetails detail.</summary>
     public string? Reason { get; }
 

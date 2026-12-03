@@ -19,7 +19,12 @@ import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody } from '@fluent
 import { authenticatedFetch } from '@spaarke/auth';
 import { readByRegarding, cleanGuid, type IRegardingReadResultDto, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { usePcfAuthBootstrap, createHostContext } from '@spaarke/communication-components/logic/pcf-host';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  type IHostFormPage,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { resolveRegardingContext } from './hostContext';
 import { buildPreviewModel } from './previewModel';
 import { ConversationPreview } from './ConversationPreview';
@@ -39,17 +44,11 @@ const useStyles = makeStyles({
   notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
 });
 
-// The typed Xrm page declares no data.entity, so each reader casts to the one member it calls.
-interface HostEntity {
-  getId?: () => unknown;
-  getEntityName?: () => unknown;
-}
-interface HostPage {
-  data?: { entity?: HostEntity };
-}
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
 const { getHostRecordId, getHostEntityName } = createHostContext({
-  readEntityId: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getId?.(),
-  readEntityName: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getEntityName?.(),
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
   cleanGuid,
 });
 
@@ -105,10 +104,7 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
   const title = (context.parameters.title?.raw ?? '').trim() || 'MESSAGES';
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
@@ -123,9 +119,7 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'The conversation panel is',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });

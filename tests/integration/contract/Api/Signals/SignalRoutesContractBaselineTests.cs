@@ -230,6 +230,30 @@ public sealed partial class DecisionCommitServiceTests
         public async Task Plan_200_PathB() =>
             Verify("plan.200.path-b", await GetAsync(new Rig(), PlanRoute), 200);
 
+        /// <summary>Issue #3549 (DI-194): when the matter's outside firm supplies the budget inquiry's To pre-fill, the same action carries the
+        /// firm as <c>prefillFirm</c> (id and name). The member is omitted when there is none, so every baseline above is unchanged.</summary>
+        [Fact]
+        public async Task Plan_200_BudgetInquiryCarriesTheOutsideFirmAsPrefillFirm_WhenItsContactSuppliesTo()
+        {
+            var firm = Guid.Parse("c0430000-0000-4000-8000-0000000000f1");
+            var contact = Guid.Parse("c0430000-0000-4000-8000-0000000000f2");
+            var rig = new Rig();
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith("sprk_matters(", StringComparison.Ordinal) && p.Contains("_sprk_assignedlawfirm1_value")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { _sprk_assignedlawfirm1_value = firm.ToString("D") })));
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_organizations({firm:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = contact.ToString("D") })));
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith($"contacts({contact:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" })));
+
+            var observed = await GetAsync(rig, PlanRoute);
+
+            observed.Status.Should().Be(200, observed.Body);
+            observed.Body.Should().Contain($"\"prefillFirm\":{{\"id\":\"{firm:D}\",\"name\":\"Acme Law LLP\"}}");
+            var actions = JsonDocument.Parse(observed.Body).RootElement.GetProperty("actions").EnumerateArray().ToList();
+            actions.Where(a => a.TryGetProperty("prefillFirm", out _)).Select(a => a.GetProperty("code").GetString())
+                .Should().Equal("send-budget-inquiry");
+        }
+
         [Fact]
         public async Task Plan_200_CreateBudgetTakesReviseBudgetsPlace_WhenTheMatterHasNoBudget()
         {

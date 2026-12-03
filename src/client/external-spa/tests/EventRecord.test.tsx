@@ -84,6 +84,8 @@ const COLLABORATE: Row = {
   canReassign: true,
 };
 const MINE: Row = { _sprk_createdbycontact_value: ME };
+/** The caller created it AND the BFF said the delete route would admit them (R4 review F1: canDelete, apart from the creator stamp). */
+const MINE_CAN_DELETE: Row = { ...MINE, canDelete: true };
 
 const PEOPLE = {
   value: [
@@ -99,6 +101,7 @@ let patches: Row[];
 let patchAnswer: ((body: Row) => unknown) | null;
 let deleteAnswer: (() => unknown) | null;
 let singleReads: number; // GET /events/{id} calls
+let listCanDelete: boolean | undefined; // the matter's events list envelope canDelete (undefined: not said)
 
 const eventReads = (): number => singleReads;
 const listReads = (): number =>
@@ -109,6 +112,7 @@ const listReads = (): number =>
 function installNet(): void {
   h.bffApiCall.mockReset();
   singleReads = 0;
+  listCanDelete = true;
   patches = [];
   patchAnswer = null;
   deleteAnswer = null;
@@ -153,7 +157,12 @@ function installNet(): void {
     }
     if (/\/assignable-people$/.test(path)) return PEOPLE;
     if (new RegExp(`/matters/${MATTER}/events$`).test(path)) {
-      return { value: rows, canCreate: true, creatableEventTypes: EVENT_TYPES };
+      return {
+        value: rows,
+        canCreate: true,
+        creatableEventTypes: EVENT_TYPES,
+        ...(listCanDelete === undefined ? {} : { canDelete: listCanDelete }),
+      };
     }
     return { value: [], canCreate: false };
   });
@@ -246,11 +255,17 @@ const fieldOf = (scope: HTMLElement, attribute: string): string =>
 const rowTitleOf = (id: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[data-child-record="sprk_event:${id}"]`);
 
-/** The record header's button names, in order. */
+/** The record header's bar (the labelled `RecordCommandBar`). */
+const recordBar = (dialog: HTMLElement): HTMLElement => within(dialog).getByTestId('record-command-bar');
+
+/**
+ * The record header's button names, in order. The bar is the labelled variant, so a button's accessible name is its visible
+ * text (Refresh, Edit, Change status, Copy link, Delete); the longer wording (Edit event, Delete event) is its tooltip.
+ */
 const toolbarNames = (dialog: HTMLElement): string[] =>
-  within(within(dialog).getByTestId('record-command-bar'))
+  within(recordBar(dialog))
     .getAllByRole('button')
-    .map(b => b.getAttribute('aria-label') ?? '');
+    .map(b => b.textContent ?? '');
 
 async function openChildFromRow(parent: HTMLElement, name: string): Promise<HTMLElement> {
   const title = await within(parent).findByRole('button', { name: `Open event ${name}` }, WAIT);
@@ -395,7 +410,7 @@ describe('an event row opens the event record over the record', () => {
     async () => {
       const parent = await openMatter();
       const child = await openChildFromRow(parent, 'Hearing');
-      expect(toolbarNames(child)).toEqual(['Refresh', 'Edit event', 'Change status', 'Copy link', 'Delete event']);
+      expect(toolbarNames(child)).toEqual(['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']);
 
       const dialog = await openToolbarDialog(child, /^Edit/, 'Edit event');
       fireEvent.change(within(dialog).getByRole('textbox', { name: /Title/ }), {
@@ -409,6 +424,41 @@ describe('an event row opens the event record over the record', () => {
       await waitFor(() => expect(fieldOf(child, 'sprk_name')).toBe('Hearing (moved)'), WAIT);
       expect(listReads()).toBeGreaterThan(before);
       expect(eventReads()).toBe(0);
+    },
+    SLOW
+  );
+
+  it.each([
+    // must-not-fire: the list said the delete route admits the caller, and the caller created it
+    [true, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
+    // must-fire (R4 review F1): the list said no, or said nothing: the creator is not offered a Delete the route may refuse
+    [false, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+    [undefined, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+  ] as Array<[boolean | undefined, string[]]>)(
+    'an event opened from a row takes the list canDelete (%s) with it: Delete only on a known true',
+    async (answer, expected) => {
+      listCanDelete = answer;
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(toolbarNames(child)).toEqual(expected);
+      // Never GET /events/{id}: the list's answer is the only one this record has.
+      expect(eventReads()).toBe(0);
+    },
+    SLOW
+  );
+
+  it(
+    'Refresh of an event opened from a row re-reads the list and takes its CURRENT canDelete (true, then false)',
+    async () => {
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).not.toBeNull();
+
+      listCanDelete = false;
+      const before = listReads();
+      fireEvent.click(within(child).getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => expect(listReads()).toBeGreaterThan(before), WAIT);
+      await waitFor(() => expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).toBeNull(), WAIT);
     },
     SLOW
   );
@@ -472,7 +522,7 @@ describe('an event row opens the event record over the record', () => {
       const child = await openChildFromRow(parent, 'Filing');
       expect(toolbarNames(child)).toEqual(['Refresh', 'Copy link']);
       expect(within(child).queryByRole('button', { name: /^Edit/ })).toBeNull();
-      expect(within(child).queryByRole('button', { name: /^Delete event/ })).toBeNull();
+      expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).toBeNull();
     },
     SLOW
   );
@@ -562,7 +612,7 @@ describe('an event shown top-level (?record=event:{id})', () => {
 describe("the event toolbar follows the BFF rights (hide, don't disable)", () => {
   it.each([
     ['no rights (View Only on a parent, or an older BFF)', {}, ['Refresh', 'Copy link']],
-    ['canEdit only', { canEdit: true }, ['Refresh', 'Edit event', 'Copy link']],
+    ['canEdit only', { canEdit: true }, ['Refresh', 'Edit', 'Copy link']],
     [
       'canChangeStatus only',
       { canChangeStatus: true, allowedStatuses: [659490002] },
@@ -571,7 +621,7 @@ describe("the event toolbar follows the BFF rights (hide, don't disable)", () =>
     [
       'canEdit and canChangeStatus',
       { canEdit: true, canChangeStatus: true, allowedStatuses: [659490002] },
-      ['Refresh', 'Edit event', 'Change status', 'Copy link'],
+      ['Refresh', 'Edit', 'Change status', 'Copy link'],
     ],
     // must-not-fire: a flag that is not exactly true, or a change with nothing to change to
     [
@@ -586,7 +636,24 @@ describe("the event toolbar follows the BFF rights (hide, don't disable)", () =>
     ],
     ['canChangeStatus with no allowedStatuses', { canChangeStatus: true }, ['Refresh', 'Copy link']],
     ['canEdit as a string', { canEdit: 'true' }, ['Refresh', 'Copy link']],
-    ['the creator (Delete event), no other right', MINE, ['Refresh', 'Copy link', 'Delete event']],
+    [
+      'the creator with canDelete: true (Delete event), no other right',
+      MINE_CAN_DELETE,
+      ['Refresh', 'Copy link', 'Delete'],
+    ],
+    // must-fire (R4 review F1): the creator, but the BFF did not say the delete route admits them
+    [
+      'the creator, canDelete: false (e.g. a role ceiling without event Delete)',
+      { ...MINE, canDelete: false },
+      ['Refresh', 'Copy link'],
+    ],
+    ['the creator, canDelete absent (a deep link read by an older BFF: fail closed)', MINE, ['Refresh', 'Copy link']],
+    ['the creator, canDelete as a string', { ...MINE, canDelete: 'true' }, ['Refresh', 'Copy link']],
+    [
+      'canDelete: true but another person created it',
+      { _sprk_createdbycontact_value: SOMEONE, canDelete: true },
+      ['Refresh', 'Copy link'],
+    ],
     ['another person created it', { _sprk_createdbycontact_value: SOMEONE }, ['Refresh', 'Copy link']],
   ] as Array<[string, Row, string[]]>)(
     '%s',
@@ -1073,11 +1140,11 @@ describe('Delete event', () => {
   it(
     'is offered only to the creator; it asks first, deletes through DELETE /events/{id}, shows the record as deleted and tells its opener',
     async () => {
-      current = eventDto(MINE);
+      current = eventDto(MINE_CAN_DELETE);
       const onRecordDeleted = vi.fn();
       const record = await openEvent({ onRecordDeleted });
 
-      fireEvent.click(within(record).getByRole('button', { name: 'Delete event' }));
+      fireEvent.click(within(recordBar(record)).getByRole('button', { name: 'Delete' }));
       const heading = await screen.findByText('Delete event', { selector: '[id^="sprk-modal-title-"]' }, WAIT);
       const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
       await settle(350);
@@ -1097,9 +1164,27 @@ describe('Delete event', () => {
   );
 
   it(
+    'the bar buttons are named Edit and Delete; their longer wording (Edit event, Delete event) is the accessible description',
+    async () => {
+      current = eventDto({ ...MINE_CAN_DELETE, canEdit: true });
+      const record = await openEvent();
+      // The longer wording is the button's accessible description (aria-describedby), not its name.
+      const descriptionOf = (button: HTMLElement): string | undefined =>
+        document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent ?? undefined;
+      const del = within(recordBar(record)).getByRole('button', { name: 'Delete' });
+      expect(del.getAttribute('data-testid')).toBe('record-action-delete');
+      expect(descriptionOf(del)).toBe('Delete event');
+      const edit = within(recordBar(record)).getByRole('button', { name: 'Edit' });
+      expect(edit.getAttribute('data-testid')).toBe('record-action-edit');
+      expect(descriptionOf(edit)).toBe('Edit event');
+    },
+    SLOW
+  );
+
+  it(
     'a refused delete (403) shows the existing refusal and the record stays',
     async () => {
-      current = eventDto(MINE);
+      current = eventDto(MINE_CAN_DELETE);
       deleteAnswer = () => {
         throw new ApiError(
           403,
@@ -1109,7 +1194,7 @@ describe('Delete event', () => {
       const onRecordDeleted = vi.fn();
       const record = await openEvent({ onRecordDeleted });
 
-      fireEvent.click(within(record).getByRole('button', { name: 'Delete event' }));
+      fireEvent.click(within(recordBar(record)).getByRole('button', { name: 'Delete' }));
       const heading = await screen.findByText('Delete event', { selector: '[id^="sprk-modal-title-"]' }, WAIT);
       const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
       await settle(350);
@@ -1128,8 +1213,8 @@ describe('Delete event', () => {
     async () => {
       current = eventDto({ ...COLLABORATE, _sprk_createdbycontact_value: SOMEONE });
       const record = await openEvent();
-      expect(within(record).queryByRole('button', { name: 'Delete event' })).toBeNull();
-      expect(toolbarNames(record)).toEqual(['Refresh', 'Edit event', 'Change status', 'Copy link']);
+      expect(within(recordBar(record)).queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(toolbarNames(record)).toEqual(['Refresh', 'Edit', 'Change status', 'Copy link']);
     },
     SLOW
   );

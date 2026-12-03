@@ -253,6 +253,34 @@ public class SignalEvaluationServiceTests : IDisposable
             times: Times.Never());
     }
 
+    /// <summary>
+    /// DI-189 (#3432): the snapshot as the PRODUCTION record read returns it from Dataverse's JSON — the period type a choice (a
+    /// whole JSON number), the money columns whole (<see cref="long"/>) or fractional (<see cref="double"/>). Exceeded fires at or
+    /// over the budget whichever shape the amounts arrive in, and Warning, not Exceeded, just under it.
+    /// </summary>
+    [Theory]
+    [InlineData("10000", "10000", true)]
+    [InlineData("10000.5", "10000", true)]
+    [InlineData("10000", "10000.0000", true)]
+    [InlineData("9999.99", "10000", false)]
+    public async Task EvaluateAsync_ASnapshotAsTheRealRecordReadReturnsIt_IsEvaluated(string invoicedJson, string budgetJson, bool exceeded)
+    {
+        var fields = await Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.ReadAsync(
+            "sprk_spendsnapshot",
+            $"{{\"sprk_periodtype\":{PeriodTypeToDate},\"sprk_periodtype@OData.Community.Display.V1.FormattedValue\":\"To Date\","
+            + $"\"sprk_periodkey\":\"2025-todate\",\"sprk_bucketkey\":\"total\",\"sprk_invoicedamount\":{invoicedJson},"
+            + $"\"sprk_budgetamount\":{budgetJson},\"sprk_velocitypct\":null}}",
+            "sprk_periodtype", "sprk_periodkey", "sprk_bucketkey", "sprk_invoicedamount", "sprk_budgetamount", "sprk_velocitypct");
+        SetupSingleSnapshot(fields);
+
+        await CreateService().EvaluateAsync(_matterId);
+
+        VerifySignalUpserted(
+            SignalEvaluationService.SignalTypeBudgetExceeded, SignalEvaluationService.SeverityCritical, exceeded ? Times.Once() : Times.Never());
+        VerifySignalUpserted(
+            SignalEvaluationService.SignalTypeBudgetWarning, SignalEvaluationService.SeverityWarning, exceeded ? Times.Never() : Times.Once());
+    }
+
     #endregion
 
     #region BudgetWarning Tests

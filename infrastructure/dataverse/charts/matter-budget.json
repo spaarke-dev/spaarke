@@ -1,0 +1,22 @@
+{
+  "metadata": {
+    "purpose": "sprk_chartdefinition record for VisualHost 'MATTER BUDGET'. Main forms reference this row by the static chartDefinitionId parameter, so it is seeded with the fixed recordId.",
+    "source": "Exported from spaarkedev1 on 2026-12-02 (customer-provisioning-orchestration-r1). Reporting lookups (sprk_reportingentity / sprk_reportingview) are omitted: VisualHost does not read them and their target rows are not provisioned.",
+    "version": "1.0"
+  },
+  "recordId": "7bf5b79e-f359-f111-a825-3833c5d9bcab",
+  "record": {
+    "sprk_name": "MATTER BUDGET",
+    "sprk_chartid": "7bf5b79e-f359-f111-a825-3833c5d9bcab",
+    "sprk_colorsource": 100000002,
+    "sprk_contextfieldname": "_sprk_matter_value",
+    "sprk_createwizardenabled": true,
+    "sprk_createwizardkey": "invoice",
+    "sprk_drillthroughtarget": "sprk_invoicespage.html",
+    "sprk_entitylogicalname": "sprk_matter",
+    "sprk_onclickaction": 100000004,
+    "sprk_optionsjson": "{\"fieldPivot\":{\"fields\":[{\"field\":\"sprk_totalspendtodate\",\"label\":\"spent\"},{\"field\":\"sprk_totalbudget\",\"label\":\"budget\"}]},\"valueFormat\":\"currency\",\"layoutMode\":\"headlineAboveBar\",\"headlineFromField\":\"sprk_totalspendtodate\",\"subLineTemplate\":\"{percent}% of {total}\",\"colorThresholds\":[{\"range\":[0.0,0.6],\"tokenSet\":\"success\"},{\"range\":[0.6,0.85],\"tokenSet\":\"warning\"},{\"range\":[0.85,1.0],\"tokenSet\":\"danger\"}],\"aiSummaryField\":\"sprk_financialsummary\"}",
+    "sprk_valueformat": 1000005,
+    "sprk_visualtype": 100000012
+  }
+}

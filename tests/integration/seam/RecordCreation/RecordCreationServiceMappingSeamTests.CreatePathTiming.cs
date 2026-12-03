@@ -218,11 +218,25 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         var request = EventUnder(OrdinaryMatter, extra: ("sprk_eventnumber", "EVT-1"), mappingSource: ("sprk_matter", OrdinaryMatter));
         var expected = await Service().CreateAsync(request with { Mapping = null }, AsCaller(), CancellationToken.None);
         EveryReadDelayed();
-        // Step 2 outlasts the early reads, so their fault has happened before step 2 refuses.
-        _user.DelayOf = path => path.Contains("ManyToOneRelationships", StringComparison.Ordinal) ? RoundTrip * 6 : RoundTrip;
-        _user.ThrowOn = path => path.Contains("AttributeType", StringComparison.Ordinal)
-            ? new TimeoutException("metadata read timed out at 10.0.0.9")
-            : null;
+        // Ordering, not time (K4): step 2's read of the table's relationships is held until the early target-columns read has
+        // been asked and has faulted, so the fault has happened before step 2 refuses. (A head start of a few round trips was
+        // not enough on a loaded runner: the early read had not been asked when step 2 answered.) The hold waits at most
+        // HoldLimit; if the early read is never asked, the hold runs out and the assertion on the paths below fails.
+        var earlyReadFaulted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _user.BeforeAnswer = async (path, token) =>
+        {
+            if (path.Contains("ManyToOneRelationships", StringComparison.Ordinal))
+                await Task.WhenAny(earlyReadFaulted.Task, Task.Delay(HoldLimit, token)).ConfigureAwait(false);
+            else
+                await Task.Delay(RoundTrip, token).ConfigureAwait(false);
+        };
+        _user.ThrowOn = path =>
+        {
+            if (!path.Contains("AttributeType", StringComparison.Ordinal))
+                return null;
+            earlyReadFaulted.TrySetResult();
+            return new TimeoutException("metadata read timed out at 10.0.0.9");
+        };
         _journal.Clear();
         _user.Paths.Clear();
 

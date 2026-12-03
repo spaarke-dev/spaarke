@@ -60,6 +60,7 @@ import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   resolveDataverseUrl as resolveDataverseUrlFrom,
+  readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
 import { archiveFailureMessage } from './archiveFailure';
 import { readSourceIsInternalOnly } from './sourceInternalOnly';
@@ -284,10 +285,7 @@ export interface ICommunicationActionsAppProps {
 export const CommunicationActionsApp: React.FC<ICommunicationActionsAppProps> = ({ context, readOnly, version }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
   const channelValue = context.parameters.communicationType?.raw;
   const isEmail = channelValue == null || channelValue === COMMUNICATION_TYPE_EMAIL;
 
@@ -326,9 +324,7 @@ export const CommunicationActionsApp: React.FC<ICommunicationActionsAppProps> = 
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'Communication actions are',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });

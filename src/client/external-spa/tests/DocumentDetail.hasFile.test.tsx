@@ -76,6 +76,17 @@ import DocumentsWidgetBody from '../src/widgets/DocumentsWidget';
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 10000 };
+
+/**
+ * The record bar's Download button. The bar is the labelled variant, so the button is named by its text ("Download"); the
+ * longer "Download Contract.pdf" is its accessible description.
+ */
+const downloadButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Download' },
+    SLOW
+  );
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const DOCUMENTS_GRID = '3af4102c-1092-f111-b8dc-7ced8ddc4a05';
@@ -154,7 +165,7 @@ describe('document detail Download by hasFile', () => {
 
       const dialog = await openDocumentDetail();
 
-      expect(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW)).toBeTruthy();
+      expect(await downloadButton(dialog)).toBeTruthy();
     },
     SLOW.timeout
   );
@@ -166,7 +177,7 @@ describe('document detail Download by hasFile', () => {
 
       const dialog = await openDocumentDetail();
 
-      expect(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW)).toBeTruthy();
+      expect(await downloadButton(dialog)).toBeTruthy();
     },
     SLOW.timeout
   );

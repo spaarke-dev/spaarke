@@ -91,7 +91,7 @@ type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
 type ListAnswer =
-  | { value: Array<Record<string, unknown>>; canCreate?: boolean; creatableEventTypes?: unknown }
+  | { value: Array<Record<string, unknown>>; canCreate?: boolean; canDelete?: boolean; creatableEventTypes?: unknown }
   | { throws: ApiError }
   | 'pending';
 
@@ -255,7 +255,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /**
  * Task 009: each section's header actions, by section id (sections without one are left out). Task 034: the Messages thread's
@@ -806,10 +809,14 @@ describe('delete-own', () => {
     async () => {
       installNet('matter', {
         ...all(mayNot()),
-        events: mayNot([
-          event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-          event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        // The list's own `canDelete` (the delete route would admit the caller) is a separate answer from `canCreate`.
+        events: {
+          ...mayNot([
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: meOf({ writeAccessPerRecord: true }),
       });
       const dialog = await openRecord('matter');
@@ -819,6 +826,26 @@ describe('delete-own', () => {
       expect(within(section).getByRole('button', { name: 'Delete event My hearing' })).toBeTruthy();
       expect(within(section).queryByRole('button', { name: /^Delete event Their/ })).toBeNull();
       expect(actionsOf(dialog)).toEqual(READ_ONLY_TOOLBAR);
+    },
+    SLOW
+  );
+
+  it(
+    "must not fire: the caller's own row is offered no Delete when the list says canDelete is false or says nothing",
+    async () => {
+      for (const canDelete of [false, undefined]) {
+        const own = event(1, 'My hearing', { _sprk_createdbycontact_value: ME });
+        installNet('matter', {
+          ...all(mayNot()),
+          events: { ...mayNot([own]), ...(canDelete === undefined ? {} : { canDelete }) },
+          me: meOf({ writeAccessPerRecord: true }),
+        });
+        const dialog = await openRecord('matter');
+        const section = within(dialog).getByTestId('record-detail-events');
+        await within(section).findByText('My hearing');
+        expect(within(section).queryByRole('button', { name: /^Delete event / }), `canDelete ${canDelete}`).toBeNull();
+        cleanup();
+      }
     },
     SLOW
   );
@@ -1660,11 +1687,14 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
     async () => {
       installNet(key, {
         ...all(mayNot()),
-        events: mayNot([
-          typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
-          typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
-          typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        events: {
+          ...mayNot([
+            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
+            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
+            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: me(),
       });
       const dialog = await openRecord(key);

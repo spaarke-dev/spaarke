@@ -1409,8 +1409,8 @@ public static class EventStatusCode
 /// <para>ONE definition for Signals' <c>assign-task</c> (ontology task 159, D-178) and the external event create and lists
 /// (spaarke-SPA-external-access-platform-r4 task 008; uac-r2 review 2026-11-13, condition B), so the two cannot name
 /// different rows. Verified on spaarkedev1 2026-10-22.</para>
-/// <para>Other private copies of the same id remain in the AI task node, the Daily Briefing collector and the workspace
-/// portfolio service; they are not part of this definition yet.</para>
+/// <para>The AI task node, the Daily Briefing collector and the workspace portfolio service read it from here too (#2809);
+/// none keeps its own copy of the id.</para>
 /// </remarks>
 public static class EventTypeRef
 {

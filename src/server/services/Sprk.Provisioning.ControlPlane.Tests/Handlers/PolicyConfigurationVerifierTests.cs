@@ -43,7 +43,7 @@ public sealed partial class PolicyConfigurationVerifierTests
     // The one policy with three versions (v1 and v2 superseded, v3 current) and a work type.
     private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single();
 
-    // The intake policies have no work type (a null label).
+    // An intake policy: Decide lane, work type "Review intake requests" (intake-pipeline task 019).
     private static PolicyEntry Intake => PolicyDefinition.Embedded[2].Policies[0];
 
     // ======================= Passed =======================
@@ -118,7 +118,8 @@ public sealed partial class PolicyConfigurationVerifierTests
             f => f.Version(Know, 2)["sprk_inforceto"] = "2031-01-01T00:00:00Z", "v2", "sprk_inforceto");
         yield return Case("the current version has an end",
             f => f.Version(Know, 3)["sprk_inforceto"] = "2031-01-01T00:00:00Z", "v3", "sprk_inforceto");
-        yield return Case("an intake policy (no work type) names one", f => f.Policy(Intake)["sprk_worktype"] = 100000000, "sprk_worktype");
+        yield return Case("an intake policy names another work type",
+            f => f.Policy(Intake)["sprk_worktype"] = f.Options["sprk_policy.sprk_worktype"][Know.WorkType!], "sprk_worktype");
         yield return Case("an option label of a definition is not on the live column",
             f => f.Options["sprk_policy.sprk_lane"].Remove(Know.Lane), "option label", Know.Lane);
     }

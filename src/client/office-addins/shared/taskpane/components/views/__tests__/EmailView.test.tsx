@@ -193,7 +193,7 @@ describe('Send', () => {
           entityType: 'sprk_matter',
           entityId: REC,
           entityName: 'Smith v. Jones',
-          entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord&navbar=off`,
+          entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord`,
         },
       ],
     });
