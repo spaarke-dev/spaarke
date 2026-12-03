@@ -856,8 +856,10 @@ public sealed class ContactIdentityBinder
         }
         else if (write.Status != StoreWriteStatus.Written)
         {
-            _logger.LogWarning("[ID-BIND] Pending-invite marker on contact {ContactId} not written ({Status}): {Error}",
-                contactId, write.Status, write.Error);
+            // #3313: the status and the Dataverse error code only; write.Error is "{status}: {body}" and the body can echo
+            // column values (NFR-04).
+            _logger.LogWarning("[ID-BIND] Pending-invite marker on contact {ContactId} not written ({Status}) {ErrorCode}",
+                contactId, write.Status, DataverseContactIdentityStore.ErrorCodeOfError(write.Error) ?? "(no error code)");
         }
 
         return new InviteMarkResult(write)
@@ -2423,7 +2425,7 @@ public sealed class ContactIdentityBinder
                 // Fix rounds 2 and 3: the choice option is added by the schema script. Until it is applied the platform
                 // refuses the reason value ("outside the valid range"); the registration is still refused (the deny stands)
                 // and this line is the operator's marker. Any other failure (a throttle, a 5xx, a 412) is not a schema fault,
-                // so it gets no schema hint - the error log below carries its status and text.
+                // so it gets no schema hint - the error log below carries its status and error code.
                 _logger.LogWarning(
                     "[ID-BIND] The InactiveContactEmailMatch flag on contact {ContactId} was not written ({Status}); the "
                     + "'Inactive contact email match' option may not be provisioned in this environment. Apply "
@@ -2431,10 +2433,12 @@ public sealed class ContactIdentityBinder
                     current.ContactId, write.Status);
             }
 
-            // The deny stands regardless; only the operator-visible marker is missing, and the log carries it.
+            // The deny stands regardless; only the operator-visible marker is missing, and the log carries it. #3313: the
+            // status and the Dataverse error code only, never write.Error's "{status}: {body}" text (NFR-04).
             _logger.LogError(
-                "[ID-BIND] Collision on contact {ContactId} ({Reason}) could NOT be flagged ({Status}): {Error}",
-                current.ContactId, party.Reason, write.Status, write.Error);
+                "[ID-BIND] Collision on contact {ContactId} ({Reason}) could NOT be flagged ({Status}) {ErrorCode}",
+                current.ContactId, party.Reason, write.Status,
+                DataverseContactIdentityStore.ErrorCodeOfError(write.Error) ?? "(no error code)");
             return false;
         }
 

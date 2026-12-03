@@ -190,6 +190,10 @@ public sealed class CallerRecordAccessProbeDouble : CallerRecordAccessProbe
     /// <summary>When set, the app-only privilege question throws (the real probe answers null).</summary>
     public Exception? AppOnlyPrivilegeFault { get; set; }
 
+    /// <summary>#3313: when set, the app-only rights question about one (entity set, record) throws the exception this
+    /// returns (null = answer as usual), so a test can fault one question while the others are answered.</summary>
+    public Func<string, Guid, Exception?>? AppOnlyFaultFor { get; set; }
+
     /// <summary>Every app-only rights question asked, in order.</summary>
     public ConcurrentQueue<(Guid SystemUserId, string EntitySet, Guid RecordId)> AppOnlyCalls { get; } = new();
 
@@ -231,6 +235,7 @@ public sealed class CallerRecordAccessProbeDouble : CallerRecordAccessProbe
         AppOnlyHeldPrivileges.Clear();
         AppOnlyFault = null;
         AppOnlyPrivilegeFault = null;
+        AppOnlyFaultFor = null;
         AppOnlyCalls.Clear();
         AppOnlyPrivilegeCalls.Clear();
         AppOnlyWire = null;
@@ -255,12 +260,17 @@ public sealed class CallerRecordAccessProbeDouble : CallerRecordAccessProbe
     public override Task<AccessRights?> GetPrincipalRightsAppOnlyOrUnknownAsync(
         Guid principalSystemUserId, string entitySet, Guid recordId, CancellationToken ct = default)
     {
-        if (AppOnlyAnswerDelay is { } delay && AppOnlyWire is null && AppOnlyFault is null)
+        if (AppOnlyAnswerDelay is { } delay && AppOnlyWire is null && AppOnlyFault is null && AppOnlyFaultFor is null)
         {
             return DelayedAppOnlyAnswerAsync(principalSystemUserId, entitySet, recordId, delay, ct);
         }
 
         AppOnlyCalls.Enqueue((principalSystemUserId, entitySet, recordId));
+        if (AppOnlyFaultFor?.Invoke(entitySet, recordId) is { } oneFault)
+        {
+            throw oneFault;
+        }
+
         if (AppOnlyWire is not null)
         {
             return base.GetPrincipalRightsAppOnlyOrUnknownAsync(principalSystemUserId, entitySet, recordId, ct);

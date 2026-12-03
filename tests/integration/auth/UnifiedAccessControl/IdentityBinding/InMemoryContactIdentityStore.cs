@@ -165,6 +165,9 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
     /// <summary>Task 184: the marker write fails with this status (null = it behaves like the platform).</summary>
     public StoreWriteStatus? MarkerWriteFailure { get; set; }
 
+    /// <summary>#3313: the error text of an injected marker-write failure (default <c>injected</c>).</summary>
+    public string? MarkerWriteError { get; set; }
+
     /// <summary>(operation, rowId, detail) for every write that LANDED.</summary>
     public List<(string Op, Guid? RowId, string Detail)> Writes { get; } = new();
 
@@ -357,6 +360,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             BindPreconditionFailures = 0;
             ThrowOnIntentRead = false;
             MarkerWriteFailure = null;
+            MarkerWriteError = null;
             InviteStampColumnsProof = ColumnReadProofOutcome.Proven;
             MaskInviteStampColumns = false;
             InviteStampWrites.Clear();
@@ -947,7 +951,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
         {
             // The real payload builder's argument checks (a blank hash or an empty tenant never reaches the platform).
             _ = DataverseContactIdentityStore.InviteMarkerPayload(invitedOn, inviteCodeHash, stamp);
-            if (MarkerWriteFailure is { } failure) return Task.FromResult(new StoreWriteResult(failure, Error: "injected"));
+            if (MarkerWriteFailure is { } failure) return Task.FromResult(new StoreWriteResult(failure, Error: MarkerWriteError ?? "injected"));
             if (InviteMarkerStatus == LookupStatus.ColumnMissing)
             {
                 return Task.FromResult(new StoreWriteResult(StoreWriteStatus.ColumnMissing, Error: "The property 'sprk_externalinvitedon' does not exist on type 'Microsoft.Dynamics.CRM.contact'."));
