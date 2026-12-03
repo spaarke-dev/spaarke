@@ -586,9 +586,9 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** On a newly provisioned customer, every external record's Documents section shows a load error and no Upload.
 
-**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiWorklistConfigSeeder.cs`, `AppConfigSeedModule.cs` ~:149-153) and `Handlers/E2EAcceptance/WorklistConfigurationVerifier.cs`. Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
+**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiFixedGridConfigSeeder.cs`, `ExternalRecordDocumentsGridConfiguration.cs`, `AppConfigSeedModule.cs` registration (1d)) and `Handlers/E2EAcceptance/GridConfigurationRowVerifier.cs` (H13 step 7g). Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
 
-**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Proposed owner: `customer-provisioning-orchestration-r1`; it stays on R4's label until that project accepts. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
+**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Owner: `customer-provisioning-orchestration-r1` (accepted 2026-12-03). Status: Fixed by the #3426 PR (H12b scope `external-record-documents` + H13 step 7g); live on a stamp once the L2 Worker is deployed. Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
 
 ## D-52 — External documents: Delete can still be offered to a Dataverse-decided caller whose row Delete is denied (https://github.com/spaarke-dev/spaarke/issues/3433)
 
