@@ -1616,6 +1616,17 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     [effectiveSort]
   );
 
+  // The rows in the order the user sees them, for Export to Excel (D-37, #3129). Fluent sorts its own copy of the items
+  // for display, so the command bar was handed the LOAD order and the file did not match the screen. This applies the
+  // same comparator and direction Fluent applies (`compare(a, b) * direction`, a stable sort). No sort: load order.
+  const sortedRecords = React.useMemo(() => {
+    if (!effectiveSort) return records;
+    const column = visibleColumns.find(c => c.name === effectiveSort.columnId);
+    if (!column) return records;
+    const direction = effectiveSort.direction === 'descending' ? -1 : 1;
+    return [...records].sort((a, b) => compareColumnValues(a, b, column) * direction);
+  }, [records, effectiveSort, visibleColumns]);
+
   const tableColumns: TableColumnDefinition<GridItem>[] = React.useMemo(() => {
     if (!resolved) return [];
     const columns = visibleColumns.map(col =>
@@ -2083,7 +2094,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
               config={resolved.commandBar}
               entityName={resolved.entityName}
               selectedIds={Array.from(selectedRowIds).map(String)}
-              records={records}
+              records={sortedRecords}
               columns={visibleColumns}
               exportCellText={exportCellText}
               currentView={contextValue.currentView}
