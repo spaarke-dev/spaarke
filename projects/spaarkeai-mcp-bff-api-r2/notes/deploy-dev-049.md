@@ -103,7 +103,7 @@ _To be filled:_
 - [x] `tools/list`: `spaarke_send_email` is app-only (`visibility ["app"]`), so the model view lacks it;
 - [x] the compose widget opens (Cowork; in Chat, Copilot used its own Outlook draft, which PR #3560 addresses);
 - [x] one test send archives one communication to the test matter: `3fca65ee-71ee-f111-84ea-7ced8ddb6f85`, plus 1 attachment and 1 .eml;
-- [ ] the briefing, search and Decisions widgets still render;
+- [x] the briefing, search and Decisions widgets still render (Copilot Chat, 2026-12-03 ~13:50Z on c2bcac4773: briefing, search results and decisions windows all opened with data);
 - [ ] routing-eval run C prepared.
 
 ## After 049: email routing fix (PR #3560)
@@ -114,3 +114,19 @@ _To be filled:_
 | Copilot package 1.1.0 | Built from bb431a94a2 (`spaarke-plugin.zip`, 5 entries: manifest, two icons, skills spaarke-decisions and spaarke-email). **Uploaded by the owner ~20:30Z** as a new version of app `68427ffa-ce23-4bed-9cdf-f1d6ed16eec4` (register row C3). Re-test from ~21:15Z, after propagation. |
 | BFF part | **Live on dev since ~22:16Z as `37c0881fae`** (= `e0d810b019` + master `a27d25104e`, which carries #3560), deployed by uac-r2 on the owner's go in its session. uac-r2 checks: 30 tools; the `spaarke_compose_email` description starts "Use for: any email the user wants to draft or send about a Spaarke matter"; email-compose resource byte-identical to the build (sha256 8B7A9290…); decisions widget matches (44898B98…). **Gate PASS** (uac-r2, 22:10–22:50Z): 170 requests, the only 5xx its own `/healthz/catalog` probe (known 503), 0 exceptions, jobs clean apart from known #3391 and the accepted census; description and both widgets still match the build at the end. The previous build `e0d810b019` passed its gate (20:33–21:14Z). |
 | Re-test | Copilot Chat and Cowork, the same matter-email prompt. Pass = both open the Spaarke compose widget; the suggested attachment shows its real size (after the BFF deploy). If Chat still opens Outlook's draft card: decision on a Spaarke-only declarative agent (reverses the no-agent decision). Chat skills need Copilot Premium. |
+
+### Hand checks, 2026-12-03 ~13:50Z (dev BFF c2bcac4773, package 1.1.0), run in the browser pane as the owner
+
+| # | Surface | Prompt | Result |
+|---|---|---|---|
+| 1 | Copilot **Chat** | "Draft an email to me about matter MCP-R2-049-TEST and attach the Brightwater Mutual NDA WP3 document." (no "Spaarke") | **PASS.** Spaarke email window (not Outlook's card); matter chip; To filled; attachment Brightwater Mutual NDA WP3.docx **29.6 KB** (#3556 fixed); Copilot: "Not sent". Not sent. The routing miss from 049 attempt 1 is fixed by the spaarke-email skill + description. |
+| 2 | **Cowork** | same | **PASS.** Same window, same attachment. Not sent. Cowork noted the matter now holds two copies of the NDA (see below). |
+| 3 | Chat | "Show my Spaarke daily briefing" | **PASS.** Briefing window with counts and AI summary. |
+| 4 | Chat | "Search Spaarke for Brightwater" | **PASS.** Search results window (MAT-000113 Brightwater and Acme Mutual NDA). |
+| 5 | Chat | "What decisions are waiting for me in Spaarke?" | **PASS.** Decisions window, 32 items by category. |
+
+### Finding: a second copy of the sent email on the test matter (not from the send)
+
+The matter has 5 documents, not 3. Documents `70ac155b-…` (`2026-12-02_MCP-R2-049-TEST – Brightwater Mutual NDA WP3.eml`, 42,559 B, `sprk_emailmessageid` set, related to communication `3fca65ee-…`) and its child `85ac155b-…` (`Brightwater Mutual NDA WP3.docx`) were created at 2026-12-02 20:38:42Z by the **Outlook add-in save path**: App Insights shows `GET /api/office/communications/by-message-id/{id}/suggestions` from the owner at 20:37:39Z, then `UploadFinalizationWorker` job `5eac155b-…` ("User selected 1 attachments … Created child document 85ac155b"). So the sent email was saved again from Outlook ~3.5 h after the Spaarke send; the send itself filed exactly one communication and one `.eml`.
+
+Open question for the owner: was that save intentional, and did the add-in say the email was already filed? Context: the Spaarke-send archive `.eml` (`49ca65ee-…`) stores no `sprk_emailmessageid` (known: `DocumentUrlIdentityResolution.cs:76`), so key-based duplicate checks on the `.eml` miss it; the add-in linked the new row to the same communication but still filed a second `.eml` and attachment. Outlook add-in is not an r2 surface; file to its owner if it is a defect.
