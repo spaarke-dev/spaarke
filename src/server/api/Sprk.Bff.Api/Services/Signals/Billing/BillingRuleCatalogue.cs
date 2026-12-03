@@ -671,9 +671,9 @@ public static class BillingRuleCatalogue
         RuleType.AiObservation => (
             $"No line has the AI observation '{root.GetProperty("observation").GetString()}' at a confidence of {Num(root, "minConfidence")} or more.",
             $"AiObservation(observation={root.GetProperty("observation").GetString()}, minConfidence={Num(root, "minConfidence")})"),
-        RuleType.SubmissionIntegrity => (
-            "System rule: the submission's invoice number and the line coding are compared, and a difference is flagged for review.",
-            "SubmissionIntegrity()"),
+        // DEF-025 (#2108): the system type is never described. Describe takes only a body ValidateForSave accepted, and ValidateForSave refuses
+        // the system type (D-125), so this arm was unreachable; it throws rather than hold a sentence no caller could reach.
+        RuleType.SubmissionIntegrity => throw new ArgumentOutOfRangeException(nameof(ruleType), ruleType, SystemRuleRefusal),
         RuleType.AddedFee => DescribeAddedFee(root),
         RuleType.Discount => DescribeDiscount(root),
         _ => throw new ArgumentOutOfRangeException(nameof(ruleType), ruleType, "Not a billing rule type."),

@@ -121,6 +121,17 @@ public class BillingSystemPolicyTests
         definition.Should().BeNull();
     }
 
+    [Fact(DisplayName = "DEF-025: the system type is never described; Describe refuses it with the system rule sentence, and an authorable type is still described")]
+    public void Describe_RefusesTheSystemType_AndStillDescribesAnAuthorableType()
+    {
+        using var empty = global::System.Text.Json.JsonDocument.Parse("{}");
+
+        var describe = () => BillingRuleCatalogue.Describe(RuleType.SubmissionIntegrity, empty.RootElement);
+
+        describe.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*" + BillingRuleCatalogue.SystemRuleRefusal + "*");
+        BillingRuleCatalogue.Describe(RuleType.ApprovedTimekeeper, empty.RootElement).Formal.Should().Be("ApprovedTimekeeper()", "must-not-fire control");
+    }
+
     // Must-not-fire controls: the refusal is for the system type only.
     [Fact]
     public void ExistingBillingTypes_AreStillAcceptedAtSave_AndTheirAuthoringRefusalIsStillWrongDomain()
