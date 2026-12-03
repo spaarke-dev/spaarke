@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="151" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Saved email: no false "Unsaved attachments" right after a save; a real one names the file and the reason</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies production .tsx/.ts in the save flow and adds tests (root CLAUDE.md §8: code-review + adr-check).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Save-flow state with several existing paths (first save, add, reopen); a wrong state hides a real unsaved attachment.</model-tier-reason>
+    <effort>high</effort>
+    <deps>none</deps>
+    <tags>office-addins, frontend, testing</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-12-03 (Outlook, screenshot of the saved card): "you see in the attached screenshot that there is 'unsaved attachment' warning--BUT it doesn't say why ... the message needs to provide reason (e.g., 'File is already in system.)". Owner go: "Yes, go ahead".</prompt>
+
+  <goal>Right after an email save, the attachments sent with it are never reported unsaved while the server is still creating them; and whenever an attachment really is unsaved, the card says which one and why, with the next step.</goal>
+
+  <constraints>
+    <constraint source="diagnosis 2026-12-03">Root cause: `SaveFlow.tsx` `onComplete` re-reads the email identity (`requestAttachmentsRefresh`) as soon as the save job reads Completed. For an email save the job's effective view (`OfficeJobStatusService.ToEffectiveView`, from `sprk_result`) is Completed before `UploadFinalizationWorker` creates the attachment child documents (dev evidence: child created 4 s after the `.eml`). The re-read returns no names, `classifySavedAttachments` marks the attachment `unsaved`, the bar shows the bare warning and the row stays tickable. The first save's job view never exposes the worker's attachment progress (only the attachments-only add job does, via `AttachmentsAdded` / `AttachmentsIncomplete`).</constraint>
+    <constraint source="design (client only)">After a FIRST email save that sent attachments, the saveable attachments it sent show "Adding…" (the existing `adding` state) until the identity re-read lists them, re-reading a bounded number of times (for example every few seconds for about half a minute). When the bound is reached, any sent attachment still not listed becomes `unsaved` with the reason that it was not added and the next step (tick it and Save to add it). No server change. Never claim saved without the server's list (task 141 review rule stands). Reuse the existing re-read path (`requestAttachmentsRefresh` / `onRetryDocumentIdentity`), the `attachmentsAdding` state and its "Adding…" rendering; no second polling mechanism beside the existing add watch unless the existing one cannot serve.</constraint>
+    <constraint source="owner 2026-12-03">The warning names the unsaved attachment(s) and the reason, with the next step. Reasons the pane can know: not selected when the email was saved (this session's save sent other names), could not be stored (`attachmentsNotStored`), not added after the save (the bound above), and, when the pane only knows it from a later open, "not saved with this email". Do not claim "already in Spaarke" for the email save path: it does no content dedup on children (task 143's check runs only on the attachments-only save).</constraint>
+    <constraint source="project">Keep every existing behaviour of the add path (task 141 F2 / round 2 watch), the attachments-only save (task 143), same-name counts (task 145) and Word (no attachments section). New tests in new files (must fail before the fix); main session adds them to `ci-gated-suites.txt`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/office-addins/shared/taskpane/components/SaveFlow.tsx</file>
+      <file>src/client/office-addins/shared/taskpane/hooks/useSaveFlow.ts</file>
+      <file>src/client/office-addins/shared/taskpane/services/savedEmailAttachments.ts</file>
+      <file>src/client/office-addins/shared/taskpane/components/AttachmentSelector.tsx</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before tests (new files): a first email save whose identity re-read first returns no names, then the sent name, shows "Adding…" and no warning, then saved; one that never lists it ends unsaved with a warning naming the file and the reason; an attachment left unticked at save is named with "not selected when the email was saved"; a reopened email with an unsaved attachment names it.</step>
+    <step>Implement in SaveFlow (and the smallest helpers in savedEmailAttachments.ts).</step>
+    <step>Gates: full office-addins jest, eslint/prettier on touched files, typecheck count in changed files, production build.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Save an email with an attachment: the card never shows "Unsaved attachments" while the attachment is being created; it ends with the attachment shown saved.</criterion>
+    <criterion>An attachment that really is unsaved is named in the warning with its reason and the next step.</criterion>
+    <criterion>Negative: the add path, the attachments-only save and same-name counts behave as before; nothing is shown saved that the server does not list.</criterion>
+  </acceptance-criteria>
+</task>

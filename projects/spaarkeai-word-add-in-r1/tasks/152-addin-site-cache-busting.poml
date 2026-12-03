@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="152" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>The add-in site takes effect at once after a deploy: content-hashed script names and fresh pages</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes the production build output names and the site's cache headers; a mistake can stop both add-ins loading.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Build configuration with a clear target and a verifiable output.</model-tier-reason>
+    <effort>high</effort>
+    <deps>none</deps>
+    <tags>office-addins, frontend, deploy</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-12-03, after task 150 was deployed: "i created a new record and the link still has '&amp;navbar=off' in the url". No add-in code builds that link any more; the site serves fixed script names (`[name].bundle.js`, numbered chunks) with `Cache-Control: public, max-age=3600` for everything, so a client can run old code after a deploy, or a new page with old cached chunks. Owner go: "Yes, go ahead".</prompt>
+
+  <goal>After every deploy the next pane or ribbon-command load runs the new code: script and style files carry a content hash in their names, and the HTML pages (and anything that must keep a fixed name) are served so the browser revalidates them every time.</goal>
+
+  <constraints>
+    <constraint source="build">`src/client/office-addins/webpack.config.js`: JS output (entry bundles and split chunks) and extracted CSS use `[contenthash]` in their file names; HtmlWebpackPlugin keeps injecting the right names. Files that something outside the build references by a FIXED name keep it: the HTML pages, the manifests (`manifest.xml` / `manifest.json` and the unified package), `auth-callback.html`, icons/assets referenced by the manifests, and any page that loads a script by hand (check `taskpane-test.html`, `auth-callback.html`, `commands.html`, `notify.html`). Find every such reference before changing names.</constraint>
+    <constraint source="hosting">`src/client/office-addins/staticwebapp.config.json`: HTML (and any other fixed-name file that pulls in code) is served `Cache-Control: no-cache` (revalidate every time); content-hashed JS/CSS may be cached long (`public, max-age=31536000, immutable`). Use only route syntax Azure Static Web Apps documents (verify on Microsoft Learn; do not guess wildcard forms). Keep the existing global CORS headers.</constraint>
+    <constraint source="project">No manifest version change and no package upload (the manifests point at the same HTML URLs). `deploy-office-addins.yml` unchanged unless it copies files by fixed bundle name (check). Tests and jest config unaffected by output names (check `ci-gated-suites` suites that read `dist` or bundle names, e.g. packaging tests).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/office-addins/webpack.config.js</file>
+      <file>src/client/office-addins/staticwebapp.config.json</file>
+      <file>.github/workflows/deploy-office-addins.yml</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Inventory every fixed-name reference to built files (HTML, manifests, packaging script, workflow, tests).</step>
+    <step>Change the output names and the cache headers.</step>
+    <step>Verify: production build with the CI env values; every HTML page's script/link tags point at files that exist in dist; manifests and the unified package still reference existing files; two builds with one source change produce a new name only for the changed chunk; full office-addins jest; packaging tests.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Built JS/CSS names carry a content hash; HTML pages reference them correctly; manifests unchanged.</criterion>
+    <criterion>The site config serves HTML with no-cache and hashed assets with a long immutable cache, using documented route syntax.</criterion>
+    <criterion>Negative: both add-ins still load (pane, ribbon commands, Quick Save dialog page, auth callback); no manifest version change.</criterion>
+  </acceptance-criteria>
+</task>
