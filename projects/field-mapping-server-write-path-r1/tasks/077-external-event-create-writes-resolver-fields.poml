@@ -4,7 +4,7 @@
     <title>External event create writes the ADR-024 regarding fields (#2686)</title>
     <phase>6 W6 Standard, guards, docs, retirement</phase>
     <gate>UAC-r2 access review of the PR before merge (ExternalDataService is external-access code); owner go in UAC-r2's session for any dev deploy</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes a BFF create payload on the external-access surface (.cs, bff-api, security-adjacent).</rigor-reason>
     <model-tier>opus</model-tier>
