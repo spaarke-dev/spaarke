@@ -1282,7 +1282,7 @@ SpaarkeMaster release; the seed row needs no change.
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress — PR #3582 (open, CI green; merge and L2 Worker deploy need the owner's OK) |
+| **Status** | Done — PR #3582 merged to master 2026-12-03 (8aaef71dd0); live once the L2 Worker is deployed (owner OK) |
 | **Urgency** | now |
 | **Filed** | 2026-12-02 |
 | **Source** | ACME upgrade run `4cd0a5f8-fb92-41ce-aa1e-217f7a903f01` (BFF 2026.12.02-126) failed at H0 |
