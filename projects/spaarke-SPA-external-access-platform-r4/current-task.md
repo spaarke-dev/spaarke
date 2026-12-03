@@ -9,8 +9,8 @@
 |-------|-------|
 | **Task** | none: all 46 tasks are done or cancelled. 090 (wrap-up) completed 2026-12-03. |
 | **Branch** | `work/spaarke-SPA-external-access-platform-r4-wrapup`, cut from `origin/master` `1f8d474460`. It carries the 090 review fixes (`57a777a09f`) and the closing docs. |
-| **Status** | Project COMPLETE. The wrap-up PR is open for the owner's merge go. |
-| **Next action** | After the owner's go: merge the wrap-up PR. Then: dev BFF deploy of the merged SHA via uac-r2 (owner go per SHA), SPA deploy from tag `external-spa-dev-<sha>` (owner go), `/devops-project-archive` (closes #2680, writes `.archived`, keeps the folder). |
+| **Status** | Project COMPLETE and archived 2026-12-03: wrap-up PR #3579 merged (`b9d4bf1020`); Issue #2680 closed with board Status Completed and Closed Date 2026-12-03; `.archived` written. |
+| **Next action** | With the owner's go: dev BFF deploy of a master SHA that carries `b9d4bf1020`, via uac-r2 (owner go per SHA); SPA deploy from tag `external-spa-dev-<sha>` (owner go). Final AI spend not yet on the board (`/project-spend-update`). |
 
 ## Record of the wrap-up
 - `notes/task-090-notes.md`: gates, fixes, re-check, SC-7, test diet, BFF hygiene (+273 B, no CVE), cleanup, drift, final suites.
