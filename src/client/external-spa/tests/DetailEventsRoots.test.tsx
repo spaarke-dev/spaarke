@@ -14,7 +14,6 @@
  * filtering it itself, shows the empty / denied / error states inside the section only, and keeps Project, Invoice and
  * Service Request exactly as they were.
  */
-import * as React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

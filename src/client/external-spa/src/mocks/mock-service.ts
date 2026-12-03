@@ -208,3 +208,36 @@ export function getMockResponse<T>(path: string, options: RequestInit = {}): Pro
   console.warn(`[MockService] Unhandled mock path: ${method} ${path}`);
   throw new ApiError(404, `Mock: no handler for ${method} ${path}`);
 }
+
+/**
+ * Local-dev answer for the shared grids' Dataverse reads (`BffDataverseClient` over `gridDataverseClient.ts`, #3331),
+ * the raw-`Response` counterpart of {@link getMockResponse}. Mock mode has no BFF and no signed-in account, so a grid read
+ * must never acquire a token (that starts the CIAM sign-in redirect) or reach the network: it is answered here.
+ *
+ * Mock mode carries no grid configuration or rows: the row query answers an empty page, the saved-query list answers
+ * none, and a single saved query / metadata / record answers 404 (ProblemDetails), which the grid shows as its own
+ * empty or load-error state. `url` is the `BffDataverseClient` request URL; only its path is read (its `/dataverse/...` tail: the source scan in out-of-plane-routes.test.ts allows no other plane prefix literal).
+ */
+export function getMockDataverseGridResponse(url: string, init: RequestInit = {}): Response {
+  const method = (init.method ?? 'GET').toUpperCase();
+  let pathname = '';
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    // an unparseable URL falls through to the 404 below
+  }
+  const json = (status: number, body: unknown, contentType = 'application/json'): Response =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': contentType } });
+
+  if (method === 'POST' && pathname.endsWith('/dataverse/fetch')) {
+    return json(200, { entities: [], moreRecords: false });
+  }
+  if (method === 'GET' && pathname.includes('/dataverse/savedqueries/')) {
+    return json(200, []);
+  }
+  return json(
+    404,
+    { title: 'Not found', status: 404, detail: 'Mock mode has no grid data for this read.', errorCode: 'DEV_MOCK_NO_DATA' },
+    'application/problem+json'
+  );
+}

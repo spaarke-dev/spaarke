@@ -54,7 +54,7 @@ const row = (n: number, name: string, extra: Partial<Row> = {}): Row => ({
 const NAME_COL = 'A very long engagement letter name that cannot fit in its column at the modal width.pdf';
 
 /** The list answers `body` for the documents route; any other path fails the test loudly. */
-function listReturns(body: { value: Row[]; canCreate?: boolean; truncated?: boolean }): void {
+function listReturns(body: { value: Row[]; canCreate?: boolean; canDelete?: boolean; truncated?: boolean }): void {
   bffApiCall.mockImplementation(async (path: string) => {
     if (path.endsWith('/documents')) return body;
     throw new Error(`unexpected path ${path}`);

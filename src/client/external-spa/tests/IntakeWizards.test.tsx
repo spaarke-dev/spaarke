@@ -7,7 +7,6 @@
  * registry. What is substituted: the network seam (`bffApiCall`, answering the submit route and throwing `ApiError`
  * exactly as bff-client builds it - the raw ProblemDetails body is the message) and the record opener (`useOpenRecord`).
  */
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

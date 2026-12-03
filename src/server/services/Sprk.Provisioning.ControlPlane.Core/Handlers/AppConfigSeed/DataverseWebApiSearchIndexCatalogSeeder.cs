@@ -406,7 +406,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
             {
                 throw new SeedFailure(
                     $"POST {Api}{EntitySet} ({row.Seed.Label}) returned {(int)postResponse.StatusCode} {postResponse.StatusCode}. " +
-                    $"Body: {WorklistGridConfiguration.Truncate(createdText)}");
+                    $"Body: {FixedGridConfigurationDefinition.Truncate(createdText)}");
             }
 
             if (CreatedId(createdText) is not { } createdId)
@@ -486,7 +486,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
             var (id, label) = run.Created[i];
             try
             {
-                using var deleteRequest = WorklistGridConfiguration.BuildRequest(HttpMethod.Delete, new Uri(envUri, $"{Api}{EntitySet}({id:D})"), bearerToken);
+                using var deleteRequest = FixedGridConfigurationDefinition.BuildRequest(HttpMethod.Delete, new Uri(envUri, $"{Api}{EntitySet}({id:D})"), bearerToken);
                 using var deleteResponse = await _httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
                 if (deleteResponse.IsSuccessStatusCode || deleteResponse.StatusCode == HttpStatusCode.NotFound)
                 {
@@ -563,7 +563,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
             {
                 var body = await patchResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 throw new SeedFailure(
-                    $"{what} failed: PATCH returned {(int)patchResponse.StatusCode} {patchResponse.StatusCode}. Body: {WorklistGridConfiguration.Truncate(body)}. " +
+                    $"{what} failed: PATCH returned {(int)patchResponse.StatusCode} {patchResponse.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(body)}. " +
                     "No other column of the row was written. Check that the team holds the Customer Configuration Owner role (H7c)." + done);
             }
         }
@@ -659,12 +659,12 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
 
     private async Task<JsonDocument> GetJsonAsync(Uri uri, string bearerToken, CancellationToken cancellationToken)
     {
-        using var request = WorklistGridConfiguration.BuildRequest(HttpMethod.Get, uri, bearerToken);
+        using var request = FixedGridConfigurationDefinition.BuildRequest(HttpMethod.Get, uri, bearerToken);
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new SeedFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {WorklistGridConfiguration.Truncate(text)}");
+            throw new SeedFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(text)}");
         }
 
         return JsonDocument.Parse(text);
@@ -672,7 +672,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
 
     /// <summary>A request to an entity set of the environment (the create shape: method, then the literal entity set).</summary>
     private static HttpRequestMessage BuildRequest(HttpMethod method, string entitySet, Uri envUri, string bearerToken)
-        => WorklistGridConfiguration.BuildRequest(method, new Uri(envUri, Api + entitySet), bearerToken);
+        => FixedGridConfigurationDefinition.BuildRequest(method, new Uri(envUri, Api + entitySet), bearerToken);
 
     /// <summary>The id of a created row from its return=representation body; null when absent or not a GUID.</summary>
     private static Guid? CreatedId(string createdText)

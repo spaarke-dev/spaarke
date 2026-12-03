@@ -139,6 +139,16 @@ public static class H13Rejections
     public const string WorklistConfigurationInconclusive = "h13-worklist-configuration-inconclusive";
 
     /// <summary>
+    /// #3426 (D-51): the external record Documents row (sprk_gridconfiguration 286be8b4-...) is absent, inactive or differs from
+    /// config/external-record-documents.gridconfiguration.json, so every external record's Documents section shows a load error.
+    /// QuarantineRequired.
+    /// </summary>
+    public const string ExternalRecordDocumentsConfigurationFailed = "h13-external-record-documents-configuration-failed";
+
+    /// <summary>#3426: the external record Documents row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string ExternalRecordDocumentsConfigurationInconclusive = "h13-external-record-documents-configuration-inconclusive";
+
+    /// <summary>
     /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
     /// another role, its role assigned elsewhere, a privilege missing, at another depth or outside its file — or the customer
     /// unit is refused. QuarantineRequired.
@@ -265,6 +275,9 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when the ontology worklist row is present, active and in sync (ISS-050).</summary>
     public const string WorklistConfigurationVerified = "h13-worklist-configuration";
+
+    /// <summary>Flips to Verified when the external record Documents row is present, active and in sync (#3426).</summary>
+    public const string ExternalRecordDocumentsConfigurationVerified = "h13-external-record-documents-configuration";
 
     /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";

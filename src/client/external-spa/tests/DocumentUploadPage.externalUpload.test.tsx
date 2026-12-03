@@ -4,6 +4,7 @@
 // loginRedirect is recorded. Every assertion is about what goes over the wire and what the page shows.
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
@@ -144,6 +145,9 @@ const ROOTS: Array<[string, string]> = [
   ['sprk_workassignment', 'workassignments'],
   ['sprk_servicerequest', 'servicerequests'],
 ];
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('DocumentUploadPage — external document routes (task 031) via bffApiCall', () => {
   it.each(['workforce', 'ciam'] as const)(

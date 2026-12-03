@@ -1,5 +1,5 @@
 ---
-name: nda-review
+name: spaarke-nda-review
 description: Review a nondisclosure or confidentiality agreement (NDA, CDA, mutual NDA) against the user's NDA playbook, or the Spaarke baseline positions when none exists, and deliver a packaged Word redline set — an internal redline with a linked page-1 summary and one comment per change, an external redline without comments, and a clean copy, all checked by script, plus a review dashboard and an Excel audit pack. Use for "review this NDA", "redline this confidentiality agreement", "mark up the NDA from <counterparty>", "run our NDA playbook on this", "Spaarke NDA review". Do NOT use for MSAs, SOWs, employment or other non-NDA contracts (use review-contract), for summarizing someone else's redline (use summarize-redlines), for drafting a new NDA (use draft-new-contract), or for a quick in-place edit of a document open in Word (use the Word legal plugin).
 license: Proprietary
 metadata:

@@ -363,6 +363,20 @@ jobs:
         working-directory: src/client/code-pages/SemanticSearch
         run: npm run typecheck
 
+      # #2699: the external SPA's tests/** were never type-checked (tsconfig.json covers src/ only and vitest
+      # transpiles without checking). typecheck:tests runs the same ratchet over tsconfig.test.json (src + tests):
+      # src/** must be clean, a tests/** error fails unless tsc-tests-baseline.json lists it, and a listed error that
+      # no longer occurs fails (--fail-on-stale). Like the two above, it resolves the shared lib from SOURCE through
+      # its own node_modules, so it runs before any shared-lib install. The SPA's vitest suite runs nightly in
+      # client-tests.yml (deliberately not per PR).
+      - name: Install external-spa deps
+        working-directory: src/client/external-spa
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: external-spa — tests tsc ratchet
+        working-directory: src/client/external-spa
+        run: npm run typecheck:tests
+
       - name: Install Spaarke.Auth deps
         working-directory: src/client/shared/Spaarke.Auth
         run: npm install --legacy-peer-deps --no-audit --no-fund

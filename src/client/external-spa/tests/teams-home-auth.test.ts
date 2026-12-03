@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -318,6 +319,9 @@ afterEach(() => {
 // ---------------------------------------------------------------------------------------------------------------
 // AC1: the BFF token - multitenant client, NAA, authority /{tid} on every request, then the popup
 // ---------------------------------------------------------------------------------------------------------------
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('Teams BFF token: multitenant client through NAA on authority /{tid} (AC1)', () => {
   const cfg = { clientId: HOME_CLIENT_ID, tenantId: TID, bffScope: CONTOSO_SCOPE };
@@ -1329,7 +1333,7 @@ describe('Registration in Teams (AC3): the 058 gate runs on the Teams home plane
 
   it('the silent step is the only attempt before the form: the popup decision is the single named switch point', async () => {
     const gateMod = await import('../src/components/auth/WorkforceHomeGate');
-    const prefill = { givenName: 'Jane', familyName: 'Doe', email: 'jane@contoso.test' };
+    const prefill = { givenName: 'Jane', familyName: 'Doe', email: 'jane@contoso.test', licensedUser: false };
     expect(gateMod.afterSilentLinkFailure(prefill)).toEqual({ kind: 'register', prefill });
     const src = fs.readFileSync(path.resolve(__dirname, '../src/components/auth/WorkforceHomeGate.tsx'), 'utf8');
     expect(src).not.toMatch(/acquireSpaarkeGuestToken\(\s*'popup'/); // the gate never opens the popup itself
