@@ -10,6 +10,12 @@
 
 ## Now — read first
 
+- **IN PROGRESS 2026-12-03 (checkpoint): DEF-030 (#2145) + DEF-025 (#2108) on work/ebilling-r1.**
+  - DEF-030 fix committed 4b44623d1d: `SubmissionOverrideService.RecordWithoutMissingSignalsAsync` + extracted `StoreHumanDecisionSetAsync`; `InvoiceSubmissionAfterSteps.MissingSignalIdsAsync` now internal static. Regression `tests/integration/regression/Issue2145_OverrideSignalDeletedBeforeRecordTests.cs` (seed-proven). Opus adversarial review: no F-class; K-items being fixed UNCOMMITTED: preflight before store → 400 decision_invalid; log exception type only; ADD tests: all Signals deleted (empty set, Decided), store conflict during shrink (409), second refusal after shrink (record_refused, Recorded 2, SetStores 2).
+  - DEF-025 UNCOMMITTED: `BillingRuleCatalogue.Describe` SubmissionIntegrity arm now throws (SystemRuleRefusal); `SubmissionRejectionRuleTests` loops use `AllBillingTypes` (every billing type) + new system-type test; `BillingSystemPolicyTests` Describe test. 2278/0 passed. Consequence-gate save tests stay authorable-only (system type covered by BillingSystemPolicyTests). Services/Signals is ontology-r1's area → their review on the master PR.
+  - Notes done: DEF-030 status (fixed, closes with master PR); DEF-037 #2254 and DEF-031 #2146 closed (resolved by 165a / 122, on master); labels added to #2254 #2145 #2146 #2108.
+  - Next: add the 3 tests, run filtered tests (Issue2145|SubmissionOverride|InvoiceSubmission|Signals.Billing) + ArchTests filtered, commit, update DEF-025 entry, then master PR (publish-size delta vs fresh master; owner merge go; ontology-r1 + uac-r2 review). Dev BFF c2bcac4773 GATE PASS (uac-r2, 2026-12-03 03:32Z).
+
 - **DEF-018 DONE 2026-12-02:** #3558 merged as 27fdbf5270, #1988 closed. Threshold live in code; nothing to deploy until intake-pipeline-r1 042 enqueues the job.
 - **ISS-049 test flake (reported by word-add-in-r1, CI run 46931529416):** abandoned-upload test checked logs before the route wrote its 499 line. Fix on work 8456c0cf0c: `LogCapture.WaitForAsync` (waits on the log, no polling); regression + SPE admin tests wait before asserting. 5 runs x 668 tests green; Adr038 ArchTests 8/0. DONE: PR #3561 merged 2026-12-02 as 115c7e3bae (owner go). Test-only; nothing to deploy.
 - **Dev BFF 2026-12-02 ~20:41Z:** uac-r2 deployed e0d810b019 (carries #3551 ISS-054); /healthz 200; GATE PASS (window 20:33-21:14Z, 0 5xx). #3558 rides the next candidate.

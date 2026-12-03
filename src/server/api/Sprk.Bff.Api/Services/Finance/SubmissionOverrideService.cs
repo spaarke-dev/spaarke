@@ -2275,7 +2275,9 @@ public sealed class SubmissionOverrideService
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
-            _logger.LogWarning(ex, "Submission {SubmissionId}: after its Decision Record was refused, the Signals it lists could not be read", submissionId);
+            // The type only: a message can name rows.
+            _logger.LogWarning("Submission {SubmissionId}: after its Decision Record was refused, the Signals it lists could not be read ({ExceptionType})",
+                submissionId, ex.GetType().Name);
             return ShrinkRecorded.Stopped(set, Unavailable(submissionId, invoiceId));
         }
 
@@ -2294,6 +2296,19 @@ public sealed class SubmissionOverrideService
         _logger.LogWarning("Submission {SubmissionId}: {Missing} of {Count} Signals listed for its {Verb} no longer exist; the set shrinks to {Left} and the record is tried once more",
             submissionId, missing.Count, set.Signals.Count, verb, shrunk.Signals.Count);
 
+        // The rebuilt decision's I/O-free refusals run BEFORE the smaller set is stored, and answer as the main path's do (400).
+        var decision = BuildDecision(verb, stored, submissionId, invoiceId, decider, reason, shrunk, ChannelNameOf(row), note);
+        try
+        {
+            _preflight(decision);
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            _logger.LogWarning("Submission {SubmissionId}: the decision would be refused before any write ({Reason})", submissionId, ex.Reason);
+            return ShrinkRecorded.Stopped(set, BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status400BadRequest, BlockedSubmissionErrors.DecisionInvalid,
+                "The decision is not valid.", invoiceId));
+        }
+
         var setStored = await StoreHumanDecisionSetAsync(
             verb, submissionId, invoiceId, row, disposition, WithHumanDecisionSet(findingsJson, decisionId, shrunk, check.Subjects), ct).ConfigureAwait(false);
         if (setStored.Stop is { } storeStopped)
@@ -2301,10 +2316,8 @@ public sealed class SubmissionOverrideService
             return ShrinkRecorded.Stopped(set, storeStopped);
         }
 
-        var decision = BuildDecision(verb, stored, submissionId, invoiceId, decider, reason, shrunk, ChannelNameOf(setStored.Row), note);
         try
         {
-            _preflight(decision);
             var recorded = await _record(decision, ct).ConfigureAwait(false);
             return new ShrinkRecorded(recorded, shrunk, setStored.Row, setStored.FindingsJson, null);
         }

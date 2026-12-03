@@ -85,6 +85,70 @@ public sealed class Issue2145_OverrideSignalDeletedBeforeRecordTests
         StoredSetIds(w).Should().BeEquivalentTo([onInvoice, acknowledged]);
     }
 
+    [Fact(DisplayName = "#2145: when every listed Signal is deleted, the set shrinks to empty and the decision is recorded with no Signal to close")]
+    public async Task Override_WhenEveryStoredSignalIsDeleted_DecidesWithAnEmptySet()
+    {
+        var (w, onInvoice, onLine, acknowledged) = await WorldWithSignalsAsync();
+        w.OnStore = () =>
+        {
+            w.OnStore = null;
+            DeleteSignal(w, onInvoice);
+            DeleteSignal(w, onLine);
+            DeleteSignal(w, acknowledged);
+        };
+
+        var result = await w.OverrideAsync(Reason);
+
+        result.Kind.Should().Be(BlockedDecisionKind.Decided);
+        (w.Recorded.Last().ResolvedSignalIds ?? []).Should().BeEmpty();
+        w.RecordCreates.Should().Be(1);
+        w.Closes.Should().BeEmpty();
+        StoredSetIds(w).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#2145: a concurrent change while the smaller set is stored stops the decision with nothing recorded")]
+    public async Task Override_WhenTheSubmissionChangesWhileTheSmallerSetIsStored_RecordsNothing()
+    {
+        var (w, _, onLine, _) = await WorldWithSignalsAsync();
+        w.OnStore = () =>
+        {
+            DeleteSignal(w, onLine);
+            w.OnStore = () =>
+            {
+                w.OnStore = null;
+                w.Submission["versionnumber"] = w.Submission.GetAttributeValue<long>("versionnumber") + 1;
+            };
+        };
+
+        var result = await w.OverrideAsync(Reason);
+
+        result.StatusCode.Should().Be(409);
+        w.RecordCreates.Should().Be(0);
+        w.Closes.Should().BeEmpty();
+        w.Updates.Should().BeEmpty("the state is never changed");
+    }
+
+    [Fact(DisplayName = "#2145: a refusal of the second attempt is answered as any refusal (409 record_refused); the record is tried only once more")]
+    public async Task Override_WhenTheSecondAttemptIsRefusedToo_IsRecordRefused()
+    {
+        var (w, _, onLine, _) = await WorldWithSignalsAsync();
+        w.RecordFault = new DecisionRecordRefusedException(DecisionRecordRefusalReason.OwnerRefused, "refused");
+        w.OnStore = () =>
+        {
+            w.OnStore = null;
+            DeleteSignal(w, onLine);
+        };
+
+        var result = await w.OverrideAsync(Reason);
+
+        result.StatusCode.Should().Be(409);
+        result.ErrorCode.Should().Be(BlockedSubmissionErrors.RecordRefused);
+        w.Recorded.Should().HaveCount(2, "the first attempt, then exactly one more with the smaller set");
+        w.SetStores.Should().HaveCount(2);
+        w.RecordCreates.Should().Be(0);
+        w.Closes.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "#2145 must-not-fire: owner_refused while every listed Signal still exists stands as 409 record_refused, with no second attempt and no second store")]
     public async Task Override_OwnerRefusedWithNoSignalMissing_StaysRefused()
     {

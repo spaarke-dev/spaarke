@@ -1514,7 +1514,7 @@ Each restamps afterwards, but none refuses any of these:
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed on work/ebilling-r1 (2026-12-03): `Describe` refuses the system type (throws with `SystemRuleRefusal`); `SubmissionRejectionRuleTests` loops over every billing type, plus a system-type test (Flag only, never reject-eligible, no reject-capable reason). The save-path consequence tests stay authorable-only: `BillingSystemPolicyTests` covers the system type's refusal there. Closes with the master PR (ontology-r1 reviews: Services/Signals) |
 | **Urgency** | low (cleanup) |
 | **Filed** | 2026-10-19 |
 | **Source** | ebilling-r1 task 049, ontology-r1 review of the D-125 system policy (`039c3fda9..212bdc935`) |
@@ -1602,7 +1602,7 @@ Moot once task 193's columns are gone on every environment; close then.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed on work/ebilling-r1 at 4b44623d1d (2026-12-03): the override and return copy 049's shrink path (`RecordWithoutMissingSignalsAsync`: drop only the missing Signals, store the smaller set, record once more). Regression `tests/integration/regression/Issue2145_OverrideSignalDeletedBeforeRecordTests.cs` (seed-proven: 3 must-fire fail without the fix). Closes with the master PR |
 | **Urgency** | medium (a decision can stay blocked) |
 | **Filed** | 2026-10-20 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2145 |
@@ -1615,7 +1615,7 @@ Moot once task 193's columns are gone on every environment; close then.
 
 | Field | Value |
 |---|---|
-| **Status** | Open (owner and uac-r2 decide) |
+| **Status** | Done (closed 2026-12-03): resolved by task 122 (#2235, owner OK EB-D-149), the fix this entry proposed. `sprk_findingsjson` is field-secured to the BFF writer profile (live on dev, -Verify 0), so an ordinary user can no longer plant a set. Same grounds as DEF-029 |
 | **Urgency** | medium |
 | **Filed** | 2026-10-20 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2146 |
@@ -1698,7 +1698,7 @@ The BFF routes (`/review`, `/blocked`) are covered by 119.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (closed 2026-12-03): resolved by task 165a (1864e1ed69, on master). `InvoiceReviewReadService.ReadSubmissionAsync` reads only the invoice's OWN submission through `InvoiceBlockedHold.ReadOwnSubmissionAsync` (the id derived by `InvoiceIdFor`), so a planted link is never shown; the ArchTest `OwnSubmissionRuleSingleSourceTests` keeps every reader on that one rule |
 | **Urgency** | medium |
 | **Filed** | 2026-10-22 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2254 |
