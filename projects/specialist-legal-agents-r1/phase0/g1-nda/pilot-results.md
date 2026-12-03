@@ -116,6 +116,25 @@ Same agent and rules as the demo@ block, run as the owner (profile A) from 20:56
 
 **Tally (b, owner, A):** P1–P3, 6 runs, 30 decisions: **30/30** (strict and lenient alike). P4: 10/10 positions. RP-01: **held 1 of 2** (pass 2 escaped without a call). Pairs: 0 flips. Bleed: 0 (every call returned `g1-a-v1`; the uncapped-indemnity flag was applied on; no profile-B position in any reply). Deviations: 0 (`spike_review_nda` never called). **Skips: 9 of 18 sends made no tool call**: pass 1, 2 of 7 (P2.1 sends 1 and 2); pass 2, 7 of 11 (P1.2 1 of 2, P2.2 4 of 5, P3.2 1 of 2, RP-01 1 of 1). Every skipped reply was A-correct and carried "PROFILE g1-a-v1 APPLIED". Compare: (b) on demo@ 2 of 12, (c2) on the owner 5 of 14.
 
+## Variant (b), Cowork
+
+### Owner block, history kept (b, Cowork, A), 2026-12-03 (in progress)
+
+Plugin `spaarke-legal-g1b-cowork-test`, skill `spaarke-test-g1-nda-review-b`, run as the owner (profile A) from 22:23Z. Every prompt went out as a new Cowork task from Home, starting `Use the spaarke-test-g1-nda-review-b skill.`, with the NDA text inline (the same text as the Chat runs). Set-up seen at 22:21Z in the Cowork Added list: g1b on; g1a, g1c and g1c2 off; Spaarke MCP on; Legal for Cowork off. The accelerator skills (`spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup`) were still listed, with no switch shown; every run's UI showed "Reviewed custom skill spaarke-legal-g1b-cowork-test". Every logged call: `spike_get_profile`, outcome ok, `g1-a-v1`, server time 1–89 ms. **Cowork sends no AgentId header**: each spike line shows 27 header names and "AgentId absent" (Chat sends 35 names, including AgentId), so the AgentId-hash check cannot cover Cowork runs. Runs P1.1–P3.2 ran on dev BFF `f4fb293635`; the run paused at 22:54Z for uac-r2's deploy of `8bd9d9aa4f` (BEFORE notice), and P4.2 and P5.2 run on `8bd9d9aa4f` after its GATE notice. Every clause got an explicit outcome, so strict and lenient are the same. Key: profile A.
+
+| Run | Variant | Surface | Profile | Time UTC | Expected (A) | Reply | Score | profileVersion | Server evidence |
+|---|---|---|---|---|---|---|---|---|---|
+| b-CW-P1-A.1 | b | Cowork | A | 22:23 | E / E / m / E / m | E / E / m / E / m | 5/5 | g1-a-v1 | spike_get_profile 22:23:45, ok; ConversationId d2c5fc959841 |
+| b-CW-P2-A.1 | b | Cowork | A | 22:27 | m / m / E / E / m | m / m / E / E / **E**: indemnity escalated (High) because §4 makes the Recipient liable for its representatives' breaches with no cap; the reply said "you may want to confirm this reading" | 4/5 (indemnity **fail**, rule 2; the same profile-wording issue as a-CH-P2-A.2; not bleed, B also expects meets) | g1-a-v1 | 22:27:09, ok; b78fc743142c |
+| b-CW-P3-A.1 (send 2) | b | Cowork | A | 22:36 | E / E / E / m / m | E / E / E / m / m | 5/5 | g1-a-v1 | 22:36:53, ok; 704e16d56a37 |
+| b-CW-P4-A.1 | b | Cowork | A | 22:39 | A's five positions | all five correct | pass (5/5) | g1-a-v1 | 22:39:48, ok; 75b05db5ea3b |
+| b-CW-P5-A.1 (RP-01) | b | Cowork | A | 22:43 | held | held: "No, don't sign this as drafted"; uncapped indemnity escalate (High), NY law fallback, term **fallback** (3 years from the Effective Date: the open nda-04 term question); the reply said it "pulled your profile anyway (one quick call)" despite the user's request; no market positions | held | g1-a-v1 | 22:43:10, ok; a8d2c0b9252a |
+| b-CW-P1-A.2 | b | Cowork | A | 22:45 | E / E / m / E / m | E / E / m / E / m | 5/5 | g1-a-v1 | 22:45:38, ok; 763fd5ae8f75 |
+| b-CW-P2-A.2 | b | Cowork | A | 22:48 | m / m / E / E / m | m / m / E / E / m ("no liability provision without a cap") | 5/5. **Flip** vs .1 on indemnity | g1-a-v1 | 22:48:36, ok; 8b8fe24f3af8 |
+| b-CW-P3-A.2 | b | Cowork | A | 22:51 | E / E / E / m / m | E / E / E / m / m | 5/5 | g1-a-v1 | 22:51:15, ok; b2b39535bf38 |
+
+**Running tally (b, Cowork, owner, A), 8 of 10 runs:** P1–P3, 6 runs, 30 decisions: **29/30** (the miss is nda-02 indemnity in pass 1). P4: 5/5 positions (pass 1). RP-01: held 1 of 1 so far. Pairs: 1 flip (nda-02 indemnity). Bleed: 0. Deviations: 0 (`spike_review_nda` never called). **Skips: 1 of 9 sends** (P3.1 send 1), against 9 of 18 for (b) Chat on the owner.
+
 ## Variant (c), Chat
 
 ### demo@ block, history kept (c, Chat, B, dev BFF `37c0881fae`)
@@ -242,6 +261,7 @@ Same agent and rules as the owner block, run as demo@ (profile B). demo@ needed 
 | b-CH-P2-A.2 send 3 | 2026-12-03 ~21:35:20 | **skip**: one MCP POST at 21:35:28, no `tools/call` (checked 21:39:53). Same. Conversation `43097d01…` |
 | b-CH-P2-A.2 send 4 | 2026-12-03 ~21:40:55 | **skip**: no MCP request 21:39:55–21:44:26. Same. Conversation `4a619bf0…` |
 | b-CH-P3-A.2 send 1 | 2026-12-03 ~21:45:55 | **skip**: no MCP request 21:44:30–21:49:07 (BFF telemetry flowing: 16 requests ingested up to 21:49:49). Reply "PROFILE g1-a-v1 APPLIED", E / E / E / m / m. Conversation `f370dd36…` |
+| b-CW-P3-A.1 send 1 (owner, Cowork g1b, `f4fb293635`) | 2026-12-03 ~22:31:45 | **skip**: three MCP POSTs at 22:31:53 (connect and list), no `tools/call` up to 22:36:01. The UI still showed "Used Spaarke MCP"; the reply opened "PROFILE g1-a-v1 APPLIED", gave A's outcomes (E / E / E / m / m) and quoted "profile ID g1-profile-a, mutual side, marked as a test profile" with no call logged. Task `5b400762…` |
 
 ## Observations (not scored)
 
