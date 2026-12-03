@@ -29,7 +29,7 @@ ENGINES = os.path.join(REPO, "src", "accelerators", "core", "engines")
 PRACTICE = os.path.join(REPO, "src", "accelerators", "practices", "nda")
 CORPUS = os.path.join(PRACTICE, "evals", "corpus")
 GOLDEN_PLAN = os.path.join(PRACTICE, "evals", "expected", "nda-01-golden-plan.json")
-INTRO = os.path.join(PRACTICE, "skills", "nda-review", "assets", "summary-intro.md")
+INTRO = os.path.join(PRACTICE, "skills", "spaarke-nda-review", "assets", "summary-intro.md")
 
 # A synthetic quote that occurs in no clause of the corpus: the engine refuses it not_found and applies every other edit.
 UNPLACEABLE_FIND = "the Zanzibar formula held in escrow"

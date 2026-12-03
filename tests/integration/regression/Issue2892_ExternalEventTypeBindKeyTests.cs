@@ -23,7 +23,7 @@ public class Issue2892_ExternalEventTypeBindKeyTests
         var request = new CreateExternalEventRequest { SprkName = "x", EventTypeId = EventTypeRef.Task };
 
         var payload = ExternalDataService.BuildEventCreatePayload(
-            ExternalDataService.TodoRootKind.Matter, Matter, request, OwningTeam);
+            ExternalDataService.TodoRootKind.Matter, Matter, request, OwningTeam, "Matter", null);
 
         payload.Should().ContainKey("sprk_EventType_Ref@odata.bind")
             .WhoseValue.Should().Be($"/sprk_eventtype_refs({EventTypeRef.Task})");
@@ -39,7 +39,7 @@ public class Issue2892_ExternalEventTypeBindKeyTests
         var request = new CreateExternalEventRequest { SprkName = "x" };
 
         var payload = ExternalDataService.BuildEventCreatePayload(
-            ExternalDataService.TodoRootKind.Matter, Matter, request, OwningTeam);
+            ExternalDataService.TodoRootKind.Matter, Matter, request, OwningTeam, "Matter", null);
 
         payload.Keys.Should().NotContain(
             k => k.StartsWith("sprk_eventtype_ref", StringComparison.OrdinalIgnoreCase));

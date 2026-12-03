@@ -12,7 +12,6 @@
  * These tests prove the SPA offers Download only where it can name a parent, asks the parents in the BFF's order, saves the
  * bytes under the document's name, and never hides a refusal.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

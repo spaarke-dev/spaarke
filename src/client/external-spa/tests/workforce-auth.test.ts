@@ -18,6 +18,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 
 const SPAARKE_TENANT = 'a221a95e-6abc-4434-aecc-e48338a1b2f2';
 const CLIENT_ID = '11111111-2222-3333-4444-555555555555';
@@ -210,6 +211,9 @@ function expectOnlyUserImpersonationRequests(): void {
 // The workforce authority and scope (both hosts)
 // ---------------------------------------------------------------------------------------------------------------
 
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
+
 describe('Workforce authority is pinned to the Spaarke tenant (A8)', () => {
   it('builds https://login.microsoftonline.com/{tenant id} with the configured client id', async () => {
     const { msalConfig } = await loadAuth();
@@ -348,7 +352,7 @@ describe('Teams workforce sign-in', () => {
     expect(h.requests.map(r => `${r.instance}:${r.call}`)).toEqual(['naa:ssoSilent']);
     expectOnlyUserImpersonationRequests();
     expect(h.getAuthToken).not.toHaveBeenCalled();
-    expect(msalAuth.getTeamsWorkforceSignedInInstance()?.name).toBe('naa');
+    expect((msalAuth.getTeamsWorkforceSignedInInstance() as { name?: string } | undefined)?.name).toBe('naa');
   });
 
   it('falls back to acquireTokenPopup (via /auth-callback.html) when NAA fails — never to Teams SSO', async () => {
@@ -1164,7 +1168,7 @@ describe('Teams error screen: a "Sign in" button runs the popup path on click (u
       expect(msalAuth.isWorkforceHomePlaneActive()).toBe(true);
       const own = { homeAccountId: 'own', tenantId: TEAMS_TID };
       const spaarkeGuest = { homeAccountId: 'spaarke', tenantId: SPAARKE_TENANT };
-      const noTenant = { homeAccountId: 'none' };
+      const noTenant: { homeAccountId: string; tenantId?: string } = { homeAccountId: 'none' };
       expect(msalAuth.accountsForActivePlane([own, spaarkeGuest, noTenant])).toEqual([own]);
       // The guest-link host is 'teams': the silent guest token goes through a NAA (nestable) instance of the A8 client; the
       // browser host would build none.

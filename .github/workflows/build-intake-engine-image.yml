@@ -78,7 +78,7 @@ on:
     paths:
       - 'src/server/services/Sprk.Intake.EngineJob/**'
       - 'src/accelerators/core/engines/**'
-      - 'src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md'
+      - 'src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md'
       - 'src/accelerators/practices/nda/evals/**'
       - '.github/workflows/build-intake-engine-image.yml'
   pull_request:
@@ -87,7 +87,7 @@ on:
       - 'src/accelerators/core/engines/**'
       # The summary intro is COPYed into the image; the synthetic corpus, golden plan and run_local_e2e.py
       # CASES are the in-image parity test's fixtures.
-      - 'src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md'
+      - 'src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md'
       - 'src/accelerators/practices/nda/evals/**'
       - '.github/workflows/build-intake-engine-image.yml'
   workflow_dispatch:
@@ -233,7 +233,7 @@ jobs:
           mounts=(
             -v "$PWD/$JOB_DIR/tests:/app/tests:ro"
             -v "$PWD/$NDA_DIR/evals:/parity/nda/evals:ro"
-            -v "$PWD/$NDA_DIR/skills/nda-review/assets:/parity/nda/skills/nda-review/assets:ro"
+            -v "$PWD/$NDA_DIR/skills/spaarke-nda-review/assets:/parity/nda/skills/spaarke-nda-review/assets:ro"
             -e INTAKE_ENGINES_DIR=/app/engines
             -e INTAKE_NDA_PRACTICE_DIR=/parity/nda
             -e INTAKE_SUMMARY_INTRO=/app/assets/summary-intro.md

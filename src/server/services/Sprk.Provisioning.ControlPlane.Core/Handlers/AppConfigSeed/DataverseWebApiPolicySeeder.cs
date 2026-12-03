@@ -58,7 +58,7 @@
 //     resolution of the owner team from a business unit (H7c already did it and recorded the id).
 //
 // WHY A NEW SEEDER (CLAUDE.md section 11):
-//   - Existing: DataverseWebApiWorklistConfigSeeder / DataverseWebApiReferenceDataSeeder / ...FieldMappingSeeder each own one
+//   - Existing: DataverseWebApiFixedGridConfigSeeder / DataverseWebApiReferenceDataSeeder / ...FieldMappingSeeder each own one
 //     table family with its own compare/write rules; none writes sprk_policy, sprk_policyversion, picklist-label columns or an
 //     owner team.
 //   - Extension: the rules here (live labels, owner re-check, immutable versions, end-then-pointer order, read-back) would
@@ -762,12 +762,12 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             var uri = new Uri(envUri, Api + relative);
             try
             {
-                using var request = WorklistGridConfiguration.BuildRequest(HttpMethod.Get, uri, bearerToken);
+                using var request = FixedGridConfigurationDefinition.BuildRequest(HttpMethod.Get, uri, bearerToken);
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    throw new SeedFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {WorklistGridConfiguration.Truncate(text)}");
+                    throw new SeedFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(text)}");
                 }
 
                 using var document = JsonDocument.Parse(text);
@@ -804,7 +804,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             var uri = new Uri(envUri, Api + relative);
             try
             {
-                using var request = WorklistGridConfiguration.BuildRequest(method, uri, bearerToken);
+                using var request = FixedGridConfigurationDefinition.BuildRequest(method, uri, bearerToken);
                 if (method == HttpMethod.Patch)
                 {
                     request.Headers.TryAddWithoutValidation("If-Match", "*");
@@ -815,7 +815,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 if (!response.IsSuccessStatusCode)
                 {
                     var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    throw new SeedFailure($"{method} {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {WorklistGridConfiguration.Truncate(text)}");
+                    throw new SeedFailure($"{method} {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(text)}");
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -267,6 +268,9 @@ function expectNoTokenRequestAndNoFetch(): void {
 // ---------------------------------------------------------------------------------------------------------------
 // AC6: the multitenant assert
 // ---------------------------------------------------------------------------------------------------------------
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('The multitenant authority assert accepts organizations / a tenant GUID ONLY for the multitenant client', () => {
   it('accepts organizations and a tenant-GUID authority for the multitenant client id', async () => {
@@ -665,7 +669,7 @@ describe("Workforce home plane: discovery on organizations, BFF token on /{tid} 
     const { MemoryRouter } = await import('react-router-dom');
     const { AuthGuard } = await import('../src/components/AuthGuard');
     render(
-      React.createElement(MemoryRouter, null, React.createElement(AuthGuard, { teamsHost: false }, 'signed-in content'))
+      React.createElement(MemoryRouter, null, React.createElement(AuthGuard, { teamsHost: false, children: 'signed-in content' }))
     );
     const { waitFor } = await import('@testing-library/react');
     await waitFor(() => expect(h.requests.filter(r => r.call === 'loginRedirect')).toHaveLength(1));

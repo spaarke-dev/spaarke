@@ -787,11 +787,15 @@ describe('delete own event', () => {
     ...stamps,
   });
 
-  function install(onDelete?: () => unknown): void {
+  // R4 D-27 / task 090 fix 4: the events list answers a list-level `canDelete` (the delete route's workforce ceiling and, for a
+  // Dataverse-decided caller, the sprk_event Delete privilege); the SPA offers Delete only on a known `true` AND the creator stamp.
+  // `undefined` omits the member (an older BFF that does not say).
+  function install(onDelete?: () => unknown, answer: { canDelete?: boolean } = { canDelete: true }): void {
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
       if (options?.method === 'DELETE') return onDelete ? onDelete() : undefined;
       if (path === `/api/v1/external/projects/${PROJECT}/events`) {
         return {
+          ...answer,
           value: [
             event(1, 'My call', { _sprk_createdbycontact_value: ME }),
             event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }),
@@ -814,6 +818,22 @@ describe('delete own event', () => {
       await screen.findByText('My call');
       expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(1);
       expect(deleteButton('Delete event My call')).not.toBeNull();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['canDelete: false (a role ceiling without event Delete)', false],
+    ['no canDelete (an older BFF: not said)', undefined],
+  ])(
+    "hides Delete on the caller's own event when the list says %s",
+    async (_label, canDelete) => {
+      install(undefined, canDelete === undefined ? {} : { canDelete });
+      renderEvents();
+      await screen.findByText('My call');
+      // The list has answered: give a late Delete the chance to show (hide, never disable).
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(screen.queryAllByRole('button', { name: /^Delete event / })).toHaveLength(0);
     },
     SLOW
   );
@@ -975,6 +995,8 @@ interface DetailNet {
   documentsCanCreate?: boolean;
   /** The BFF's `canDelete` on the document list (R4 D-27); `undefined` omits the member. */
   documentsCanDelete?: boolean;
+  /** The BFF's `canDelete` on the event list (R4 task 090 fix 4, the D-27 rule); `undefined` omits the member. */
+  eventsCanDelete?: boolean;
   events: Array<Record<string, unknown>>;
   messages: Array<Record<string, unknown>>;
   onDelete?: (path: string) => unknown;
@@ -1013,7 +1035,8 @@ function installDetailNet(key: GridKey, net: DetailNet): void {
         ...(net.documentsCanDelete === undefined ? {} : { canDelete: net.documentsCanDelete }),
       };
     }
-    if (/\/events$/.test(path)) return { value: net.events };
+    if (/\/events$/.test(path))
+      return { value: net.events, ...(net.eventsCanDelete === undefined ? {} : { canDelete: net.eventsCanDelete }) };
     if (/\/messages$/.test(path)) {
       if (options?.method === 'POST') {
         if (!net.onPostMessage) throw new Error(`unexpected message POST ${path}`);
@@ -1031,6 +1054,7 @@ function emptyNet(over: Partial<DetailNet> = {}): DetailNet {
     documents: [],
     documentsCanCreate: true,
     documentsCanDelete: true,
+    eventsCanDelete: true,
     events: [],
     messages: [],
     ...over,

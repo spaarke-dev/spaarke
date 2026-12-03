@@ -220,7 +220,12 @@ module.exports = async (env, options) => {
     },
     output: {
       path: path.resolve(__dirname, 'dist'),
-      filename: '[name].bundle.js',
+      // Task 152: a production build names every script by its content, so a deploy changes a file's URL exactly when
+      // its bytes change and a client can never pair a new page with an old chunk. Everything built goes under `js/`
+      // (and `css/` below) so staticwebapp.config.json can mark just that folder as cacheable forever (`/js/*`); files
+      // outside it keep fixed names (pages, manifests, icons) and are served `no-cache`. `[name]` is the entry name,
+      // the split-chunk name (`vendors`) or the numeric chunk id. Dev builds keep stable names for HMR.
+      filename: mode === 'production' ? 'js/[name].[contenthash:12].js' : 'js/[name].js',
       clean: true,
     },
     resolve: {
@@ -457,7 +462,9 @@ module.exports = async (env, options) => {
       ...(mode === 'production'
         ? [
             new MiniCssExtractPlugin({
-              filename: '[name].css',
+              // Task 152: content-hashed, under `css/` (see output.filename).
+              filename: 'css/[name].[contenthash:12].css',
+              chunkFilename: 'css/[id].[contenthash:12].css',
             }),
           ]
         : []),

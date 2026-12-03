@@ -6,6 +6,7 @@ import * as React from 'react';
 import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
@@ -282,6 +283,9 @@ async function toDetails() {
 }
 
 const submitCalls = () => calls.filter(c => c.method === 'POST' && c.url.includes('/invoice-submissions'));
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('InvoiceSubmitPage — submit', () => {
   it(
@@ -1190,7 +1194,7 @@ describe('InvoiceSubmitPage — eBilling off (FR-45)', () => {
 describe('Invoices widget — Submit invoice entry (FR-18, FR-45)', () => {
   type BodyProps = { title: string; onNavigate?: (path: string) => void };
   /** The router-owning host (App.tsx -> WorkspaceHomePage) hands the body `navigate`; `withNavigate: false` is a host without one. */
-  function renderWidget(Body: React.FC<BodyProps>, withNavigate = true) {
+  function renderWidget(Body: React.ComponentType<BodyProps>, withNavigate = true) {
     const Host: React.FC = () => {
       const navigate = useNavigate();
       return React.createElement(Body, { title: 'Invoices', onNavigate: withNavigate ? navigate : undefined });

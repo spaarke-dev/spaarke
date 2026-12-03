@@ -454,7 +454,12 @@ describe('word/commands/index.ts', () => {
       mockApiPost.mockRejectedValue(serverRefusal({ status: 403, title: 'Forbidden', detail: 'No.' }));
       await runQuickSave(createMockEvent());
       // Task 148 (owner 2026-12-02): compact, was 30 × 35.
-      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20, displayInIframe: true, promptBeforeOpen: false });
+      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({
+        height: 20,
+        width: 20,
+        displayInIframe: true,
+        promptBeforeOpen: false,
+      });
     });
 
     it('never opens the task pane on any path', async () => {
@@ -503,7 +508,7 @@ describe('word/commands/index.ts', () => {
       expect(paramsOf(final).get('status')).toBe('success');
       expect(paramsOf(final).get('message')).toBe("Saved to Spaarke as 'My Document.docx'.");
       expect(paramsOf(final).get('linkUrl')).toBe(
-        `https://spaarkedev1.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${CREATED_ID}&pagetype=entityrecord&navbar=off`
+        `https://spaarkedev1.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${CREATED_ID}&pagetype=entityrecord`
       );
     });
 

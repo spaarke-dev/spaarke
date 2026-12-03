@@ -415,6 +415,21 @@ Method: each code page opened as `main.aspx?appid=<Matter Management>&pagetype=w
 
 Defects found in passing (not caused by this branch), filed: #3486 (DataGrid shows logical names and raw ISO dates: metadata requested without an attribute list), #3487 (Email page archive lookup queries `_sprk_communication_value` on `sprk_document`), #3489 (dev Matter form RecordHeader `layoutJson` names table names).
 
+### Smoke pass part 2 (ui-test "Dark Mode Compliance"), dev, 2026-12-03
+
+Owner go: "yes continue with remaining items" (2026-12-03), given in answer to the note that this step writes the theme preference. Dark was set through the live command-bar menu (Matters view, "Dark Mode" flyout > Dark), so `sprk_ThemeMenu.js` wrote `spaarke-theme=dark`, its change stamp and the user-preference record, and reloaded the shell with `flags=themeOption=darkmode`. Window 1440 × 900. Afterwards the theme was set back to Light through the same menu (`spaarke-theme=light`), which is what the account showed before the test (no stored value reads as light).
+
+| Surface | Result |
+|---|---|
+| Matters view | Dark. |
+| Matter main form (RecordHeader, TrackingFieldTrio 1.0.71, CommunicationConversationPanel 1.18.11, SemanticSearch, calendar) | All dark. A scan of every visible element larger than 40 × 20 px found no light background and no dark text; the one light element is the platform `shell-container` behind the page, fully covered. |
+| Console code page (`sprk_spaarkeai`) | Dark. Frame `color-scheme: dark`, so native scrollbars are dark; no light background, no dark text; 27 visible icons, none with a dark hard-coded fill (all inherit the text colour). The outer scroller is `scrollbarWidth: none`, as intended (WorkspaceShell). |
+| Console errors | None from our bundles. Seen: UCI `[storage] ... Does Not Exist` (deleted records), cross-origin 404s, and a 400 for `sprk_mattertype_ref` on `sprk_matter` (a form or view asks for a column the table does not have). |
+
+Result: PASS. Observations: the dev command bar still offers "Auto (follows system)" and shows no tick on the selected choice; both are the old per-entity menu that task 040/041 replaces. In passing: the SemanticSearch filter row clips its dropdown labels in a narrow section, in light and dark alike: filed #3585.
+
+Daily Briefing (`sprk_dailyupdate`): the #3506 fix (#3491) is on dev (web resource modified 2026-12-02 06:11Z; the served file carries the fix's bootstrap gate). On 2026-12-03 the page loaded the briefing (counts, AI summary, task list) with no "Sign-in required". **Closed.**
+
 ## 10. Escalations and observations
 
 No hard escalation trigger fired: no PCF is over 5 MB, no bundled React, no `build:prod` failure, and no affected component was missing from the code tasks' notes. The items below need the owner or the main session.

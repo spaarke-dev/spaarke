@@ -95,8 +95,8 @@ public class PortfolioService
     /// </summary>
     internal const int MaxIdsPerImpersonatedRequest = 50;
 
-    /// <summary>sprk_event type id for Task — same constant the Daily Briefing collector and TaskActionCore use.</summary>
-    private const string EventTypeTask = "124f5fc9-98ff-f011-8406-7c1e525abd8b";
+    /// <summary>sprk_event type id for Task: the shared <see cref="Spaarke.Dataverse.EventTypeRef"/> definition (#2809).</summary>
+    private const string EventTypeTask = Spaarke.Dataverse.EventTypeRef.TaskId;
 
     /// <summary>The Dataverse logical name of the portfolio's entity (ADR-034 canonical name).</summary>
     private const string MatterEntityLogicalName = "sprk_matter";
