@@ -447,6 +447,41 @@ describe('an event row opens the event record over the record', () => {
     SLOW
   );
 
+  it.each([
+    // must-not-fire: the row's own answer agrees, or the BFF wrote none (every caller but a Dataverse-decided one)
+    [true, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
+    [undefined, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
+    // must-fire (#3433): the list says yes, but Dataverse's Delete on THIS row says no (the route would answer 403)
+    [false, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+  ] as Array<[boolean | undefined, string[]]>)(
+    "an event opened from a row takes the row's own canDelete (%s) with the list's: false hides Delete",
+    async (rowAnswer, expected) => {
+      rows = [eventDto({ ...COLLABORATE, ...MINE, ...(rowAnswer === undefined ? {} : { canDelete: rowAnswer }) }), rows[1]];
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(toolbarNames(child)).toEqual(expected);
+      expect(eventReads()).toBe(0);
+    },
+    SLOW
+  );
+
+  it(
+    'Refresh of an event opened from a row re-reads the list and takes its CURRENT row canDelete (true, then false)',
+    async () => {
+      rows = [eventDto({ ...COLLABORATE, ...MINE, canDelete: true }), rows[1]];
+      const parent = await openMatter();
+      const child = await openChildFromRow(parent, 'Hearing');
+      expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).not.toBeNull();
+
+      rows = [eventDto({ ...COLLABORATE, ...MINE, canDelete: false }), rows[1]];
+      const before = listReads();
+      fireEvent.click(within(child).getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => expect(listReads()).toBeGreaterThan(before), WAIT);
+      await waitFor(() => expect(within(recordBar(child)).queryByRole('button', { name: 'Delete' })).toBeNull(), WAIT);
+    },
+    SLOW
+  );
+
   it(
     'Refresh of an event opened from a row re-reads the list and takes its CURRENT canDelete (true, then false)',
     async () => {

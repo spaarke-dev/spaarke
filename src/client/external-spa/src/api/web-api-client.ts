@@ -104,6 +104,13 @@ export interface ODataDocument extends CreatorStamps {
    * with no file: those actions are hidden. Absent (an older BFF) is treated as `true`.
    */
   hasFile?: boolean;
+  /**
+   * #3433: the BFF's per-row answer for the delete route, written for a caller whose access Dataverse decides only (the list-level
+   * `canDelete`, the creator stamp, and Dataverse's Delete on THIS row). Absent for every other caller (their per-row rule is
+   * the creator stamp). It only narrows: Delete needs the list's `canDelete === true` AND the stamp AND this not being
+   * anything but absent / null / `true` (`rowDeleteAllowed`).
+   */
+  canDelete?: boolean | null;
 }
 
 /**
@@ -164,9 +171,12 @@ export interface ODataEvent extends CreatorStamps {
   canReassign?: boolean;
   /**
    * `DELETE /events/{id}` would admit this caller apart from the creator stamp (R4 review F1: the delete route's workforce
-   * ceiling and, for a Dataverse-decided caller, the `sprk_event` Delete privilege). Written by `GET /events/{id}`; a list row
-   * never carries it (the list's envelope `canDelete` does, and the Events list stamps it on the row it opens). Delete is
-   * offered only on an explicit `true`: absent (a deep link read by an older BFF, any other source) is "not said" = hidden.
+   * ceiling and, for a Dataverse-decided caller, the `sprk_event` Delete privilege and, since #3433, Dataverse's Delete on THIS
+   * row). Written by `GET /events/{id}`. A list row carries it only for a Dataverse-decided caller (#3433: the list-level
+   * answer, the stamp and the row's Delete; `rowDeleteAllowed` reads it there, and it can only hide Delete); for every other
+   * caller the list's envelope `canDelete` is the answer, and the Events list stamps the combined answer on the row it opens.
+   * The record's Delete is offered only on an explicit `true`: absent (a deep link read by an older BFF, any other source) is
+   * "not said" = hidden.
    */
   canDelete?: boolean;
 }
@@ -269,8 +279,8 @@ interface ODataCollectionResponse<T> {
   /**
    * Document lists (R4 D-27, #2962) and event lists (R4 review F1): whether the delete route would admit the caller at the
    * list level (Read on the record, the workforce role's Delete on the row kind, and for a Dataverse-decided caller its
-   * Delete privilege). Per-row ownership is still the client's check. A BFF that predates it omits it: absent is "not
-   * said", never "can".
+   * Delete privilege). Per-row ownership is still the client's check; for a Dataverse-decided caller each row also carries its
+   * own `canDelete` (#3433, `rowDeleteAllowed`). A BFF that predates it omits it: absent is "not said", never "can".
    */
   canDelete?: boolean;
   /**

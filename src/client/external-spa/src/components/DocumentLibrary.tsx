@@ -17,7 +17,8 @@
  *
  * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload AND the list's
  * `canDelete` (R4 D-27: the delete route's list-level answer, absent = no), a row the caller
- * created (creator stamp = the signed-in principal) shows Delete, which asks first (shared ConfirmModal). 204 removes the
+ * created (creator stamp = the signed-in principal) and whose own `canDelete` (#3433: answered for a Dataverse-decided caller
+ * only) is absent or `true` shows Delete, which asks first (shared ConfirmModal). 204 removes the
  * row; a 403 / 409 / 503 / 500 shows a message and the row stays. Without `caller`, or for a View-only caller, there is no
  * Delete.
  *
@@ -71,7 +72,7 @@ import {
   type DocumentRoot,
   type ODataDocument,
 } from '../api/web-api-client';
-import { isCreatedByCaller, type CallerIdentity } from '../api/delete-own';
+import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
 import {
   currentFocusTarget,
@@ -742,6 +743,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
   // The BFF's `canDelete` on this record's document list (R4 D-27, #2962): the delete route's list-level answer, which
   // carries the workforce role's Delete. Only `true` offers Delete; null (not said, or not loaded yet) and false hide it.
+  // The per-row half (#3433) travels on each row, not here.
   const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   // True once a list read has answered, so a re-read after an upload does not withdraw the section's Upload (and with it
   // the control focus returns to).
@@ -864,7 +866,9 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // the server would refuse), and `isVisible` shows it only on a row the caller created (the server re-checks; a refusal
   // is shown as an error). R4 D-27 (#2962): the list's `canDelete` must also be a known `true` (the delete route's own
   // list-level answer, which carries the workforce role's Delete), so a role that may create but not delete a document is
-  // offered no Delete the route would refuse with 403. A failed read hides it too.
+  // offered no Delete the route would refuse with 403. A failed read hides it too. #3433: for a Dataverse-decided caller the
+  // per-row half is now answered too — the row's own `canDelete` (the route's check of Dataverse's Delete on that row), which
+  // `rowDeleteAllowed` reads; it can only hide Delete, and is absent for every other caller.
   const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;
@@ -881,7 +885,8 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
               id: ACTION_DELETE,
               label: 'Delete',
               icon: <DeleteRegular />,
-              isVisible: (row: Record<string, unknown>) => isCreatedByCaller(documentOfRow(row), caller),
+              isVisible: (row: Record<string, unknown>) =>
+                isCreatedByCaller(documentOfRow(row), caller) && rowDeleteAllowed(documentOfRow(row)),
             },
           ]
         : []),
