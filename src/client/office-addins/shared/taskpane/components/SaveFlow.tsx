@@ -97,6 +97,7 @@ import {
   mergeSavedAttachmentNames,
   partialSavedNotes,
   SAVED_ATTACHMENTS_MAX_REREADS,
+  SAVED_ATTACHMENTS_REREAD_BACKSTOP_MS,
   SAVED_ATTACHMENTS_REREAD_INTERVAL_MS,
   sentAttachmentsNotYetListed,
   storedNameCandidates,
@@ -475,8 +476,9 @@ export interface AttachmentsAddJob {
  * Completed before the worker creates the attachment documents, so the identity re-read right after the save may list
  * none of them. `pending` = the ids the save sent that the server does not list yet: shown "Adding…" (never ticked, never
  * counted as unsaved, never saved) while the pane re-reads the identity, at most `SAVED_ATTACHMENTS_MAX_REREADS` times;
- * then any still pending are unsaved ("Not added after the email was saved"). `reads` = the re-reads settled so far.
- * `ticked` = the ids ticked at the save, for the reason "Not selected when the email was saved". Kept across adds.
+ * then any still pending are unsaved ("Not added after the email was saved"). `reads` = the re-reads settled (or given
+ * up) so far. `ticked` = the ids ticked at the save, plus (review fix 1) those a later add sent: one of them still unsaved
+ * is "Not added after the email was saved", any other "Not selected when the email was saved". Kept across adds.
  */
 export interface FirstSaveAttachments {
   ticked: string[];
@@ -519,6 +521,8 @@ interface PendingSaveSnapshot {
   tickedAttachmentIds?: string[];
   /** Task 151: the first save's attachments (see {@link FirstSaveAttachments}) — kept across adds. */
   priorFirstSaveAttachments?: FirstSaveAttachments;
+  /** Task 151 review: the attachment ids an add sent — they join `FirstSaveAttachments.ticked` when it completes. */
+  addAttachmentIds?: string[];
 }
 
 /** Task 141 review: an identity re-read the pane asked for to learn a saved email's attachment names (see SaveFlow). */
@@ -527,6 +531,8 @@ interface AttachmentsRefresh {
   /** F2: the names of adds whose jobs finished; they leave `attachmentsAdding` when the re-read settles. */
   finished: string[];
   sawChecking: boolean;
+  /** Task 151 review: when it was asked for (`Date.now()`), for the backstop that gives up a read that never settles. */
+  requestedAt: number;
   /** F2: a re-read asked for while this one was in flight, started once this one settles. */
   next?: { documentId: string; finished: string[] };
 }
@@ -1030,7 +1036,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       inFlight.next = { documentId, finished: mergeSavedAttachmentNames(queued, finished) ?? [] };
       return true;
     }
-    attachmentsRefreshRef.current = { documentId, finished, sawChecking: false };
+    attachmentsRefreshRef.current = { documentId, finished, sawChecking: false, requestedAt: Date.now() };
     retryIdentity();
     return true;
   }, []);
@@ -1105,10 +1111,17 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         updateSavedState(prev => {
           // An add keeps the first save's state: the latest one when it is still this document's (a re-read may have
           // settled some while the add ran), else the one the add was started with.
-          const keptFirstSave = isAdd
+          // Review fix 1: the ids this add sent join `ticked`, so one it did not create is "not added", never "not selected".
+          const firstSaveBeforeAdd = isAdd
             ? prev.savedDocument?.documentId === savedId
               ? prev.savedDocument.firstSaveAttachments
               : pending?.priorFirstSaveAttachments
+            : undefined;
+          const keptFirstSave = isAdd
+            ? firstSaveBeforeAdd && {
+                ...firstSaveBeforeAdd,
+                ticked: mergeSavedAttachmentNames(firstSaveBeforeAdd.ticked, pending?.addAttachmentIds ?? []) ?? [],
+              }
             : firstSaveAttachments;
           return {
             savedDocument: {
@@ -1811,6 +1824,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         ...(view.addingNames ? { priorAttachmentsAdding: view.addingNames } : {}),
         ...(view.addJobs ? { priorAttachmentsAddJobs: view.addJobs } : {}),
         ...(view.firstSave ? { priorFirstSaveAttachments: view.firstSave } : {}),
+        addAttachmentIds: ids,
       };
       void startSave({ ...buildSaveContext(), saveTarget: target });
       announce(names.length === 1 ? 'Saving 1 attachment.' : `Saving ${names.length} attachments.`, 'polite');
@@ -2108,14 +2122,70 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const firstSaveDocumentId = savedDocument?.documentId;
   const firstSavePendingCount = savedDocument?.firstSaveAttachments?.pending.length ?? 0;
   const firstSaveReads = savedDocument?.firstSaveAttachments?.reads ?? 0;
+  const [firstSaveRereadTick, setFirstSaveRereadTick] = useState(0);
   useEffect(() => {
-    if (!firstSaveDocumentId || firstSavePendingCount === 0 || attachmentsRefreshRef.current) return;
+    if (!firstSaveDocumentId || firstSavePendingCount === 0) return;
+    const outstanding = attachmentsRefreshRef.current;
+    if (!outstanding) {
+      const timer = setTimeout(() => {
+        requestAttachmentsRefresh(firstSaveDocumentId, []);
+        // Re-run this effect, so the read just asked for gets its backstop (a read that never settles changes no state).
+        setFirstSaveRereadTick(tick => tick + 1);
+      }, SAVED_ATTACHMENTS_REREAD_INTERVAL_MS);
+      return () => clearTimeout(timer);
+    }
+    // Review fix 2: a re-read that never settles (a retry that does nothing, or one asked for while the identity was
+    // already 'checking') would hold the wait forever. After the backstop it is given up and counted as a read — it said
+    // nothing, so nothing becomes saved — and the bound still ends the wait. Names an add's finished job is waiting on
+    // (and a re-read queued behind it) are asked for again.
     const timer = setTimeout(
-      () => requestAttachmentsRefresh(firstSaveDocumentId, []),
-      SAVED_ATTACHMENTS_REREAD_INTERVAL_MS
+      () => {
+        if (attachmentsRefreshRef.current !== outstanding) return;
+        attachmentsRefreshRef.current = null;
+        updateSavedState(prev => {
+          const firstSave = prev.savedDocument?.firstSaveAttachments;
+          if (
+            !prev.savedDocument ||
+            prev.savedDocument.documentId !== firstSaveDocumentId ||
+            !firstSave?.pending.length
+          )
+            return prev;
+          const reads = firstSave.reads + 1;
+          return {
+            ...prev,
+            savedDocument: {
+              ...prev.savedDocument,
+              firstSaveAttachments: {
+                ...firstSave,
+                reads,
+                pending: reads >= SAVED_ATTACHMENTS_MAX_REREADS ? [] : firstSave.pending,
+              },
+            },
+          };
+        });
+        const next = outstanding.next;
+        if (next && next.documentId === outstanding.documentId) {
+          requestAttachmentsRefresh(
+            next.documentId,
+            mergeSavedAttachmentNames(outstanding.finished, next.finished) ?? []
+          );
+        } else if (next) {
+          requestAttachmentsRefresh(next.documentId, next.finished);
+        } else if (outstanding.finished.length > 0) {
+          requestAttachmentsRefresh(outstanding.documentId, outstanding.finished);
+        }
+      },
+      Math.max(0, SAVED_ATTACHMENTS_REREAD_BACKSTOP_MS - (Date.now() - outstanding.requestedAt))
     );
     return () => clearTimeout(timer);
-  }, [firstSaveDocumentId, firstSavePendingCount, firstSaveReads, requestAttachmentsRefresh]);
+  }, [
+    firstSaveDocumentId,
+    firstSavePendingCount,
+    firstSaveReads,
+    firstSaveRereadTick,
+    requestAttachmentsRefresh,
+    updateSavedState,
+  ]);
 
   // A refused VERSION save whose cause is the existing document (task 024): switch to "a new document" so
   // the user can choose where to file it and save. Deliberately does not save on its own.

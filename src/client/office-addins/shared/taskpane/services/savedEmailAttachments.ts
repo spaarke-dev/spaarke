@@ -340,6 +340,12 @@ export function fullySavedNames(
 export const SAVED_ATTACHMENTS_REREAD_INTERVAL_MS = 3_000;
 /** Task 151: how many identity re-reads (the one right after the save included) wait for a first save's attachments. */
 export const SAVED_ATTACHMENTS_MAX_REREADS = 10;
+/**
+ * Task 151 review: how long one such re-read may stay unsettled before the pane gives it up and counts it as a read (a
+ * retry that does nothing, or one asked for while the identity was already being checked, never settles). The bound
+ * then still ends the wait; a read given up says nothing, so nothing becomes saved by it.
+ */
+export const SAVED_ATTACHMENTS_REREAD_BACKSTOP_MS = 2 * SAVED_ATTACHMENTS_REREAD_INTERVAL_MS;
 
 /**
  * Task 151: of the attachments an email save sent (`sentIds`), the ids the server does not list yet. Saved names not known

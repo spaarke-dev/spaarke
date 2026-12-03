@@ -129,9 +129,12 @@ const retry = jest.fn();
 function OutlookPane({
   attachments,
   initial,
+  retryIsNoOp = false,
 }: {
   attachments: AttachmentInfo[];
   initial: DocumentIdentityState | undefined;
+  /** Review fix 2a: a host whose identity retry does nothing (no document URL, no email identity route). */
+  retryIsNoOp?: boolean;
 }) {
   const [identity, setIdentity] = useState<DocumentIdentityState | undefined>(initial);
   setIdentityFromTest = setIdentity;
@@ -153,7 +156,7 @@ function OutlookPane({
           onRetryDocumentIdentity={() => {
             retry();
             // The pane's real retry (App.resolveOpenEmailIdentity) shows 'checking' first; the test settles it.
-            setIdentity('checking');
+            if (!retryIsNoOp) setIdentity('checking');
           }}
         />
       </EmailContentCaptureContext.Provider>
@@ -291,5 +294,95 @@ describe('SaveFlow — no false "Unsaved attachments" right after an email save 
     expect(warningText()).toContain('Unsaved attachments');
     expect(warningText()).toContain(`Not saved with this email: ${B}. Tick it below and select Save to add it.`);
     expect(warningText()).not.toMatch(/already in spaarke/i);
+  });
+});
+
+describe('SaveFlow — task 151 review fixes', () => {
+  it('fix 1: an attachment a later add sent that was not created is "not added", never "not selected"', async () => {
+    let saves = 0;
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/api/office/save')) {
+        saves += 1;
+        return saves === 1
+          ? accepted()
+          : response(202, {
+              jobId: 'job-151-add',
+              statusUrl: '/api/office/jobs/job-151-add',
+              streamUrl: '/api/office/jobs/job-151-add/stream',
+              status: 'Queued',
+              duplicate: false,
+              attachmentsAdded: [B],
+            });
+      }
+      return String(url).includes('/api/office/jobs/')
+        ? response(200, {
+            jobId: saves === 1 ? 'job-151' : 'job-151-add',
+            status: 'Completed',
+            currentPhase: 'AttachmentsIncomplete',
+            completedPhases: [],
+            result: { artifact: { type: 'Document', id: EML_ID } },
+          })
+        : response(200, { data: {} });
+    });
+    render(<OutlookPane attachments={[pdf(A), pdf(B)]} initial={undefined} />);
+
+    await firstSaveOfTheEmail([A]);
+    identitySettles(savedEmail([A]));
+    expect(warningText()).toContain(`Not selected when the email was saved: ${B}.`);
+
+    // The user ticks B and saves to add it; the add's job finishes without creating B.
+    fireEvent.click(screen.getByRole('checkbox', { name: `Select ${B}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+    identitySettles(savedEmail([A]));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(3), { timeout: 10_000 });
+    identitySettles(savedEmail([A]));
+
+    await waitFor(() => expect(stateOf(B)).toBe('unsaved'));
+    expect(warningText()).toContain(`Not added after the email was saved: ${B}.`);
+    expect(warningText()).not.toContain('Not selected');
+  }, 20_000);
+
+  it('fix 2a: a retry that never settles cannot keep "Adding…" forever; the bound still ends the wait, never saved', async () => {
+    // Fake timers from the start: the read asked for right after the save is never settled, so its backstop is armed then.
+    jest.useFakeTimers();
+    render(<OutlookPane attachments={[pdf(A)]} initial={undefined} retryIsNoOp />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pick matter' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: `Select ${A}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText('Saved to Spaarke')).toBeInTheDocument());
+    expect(stateOf(A)).toBe('adding');
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    for (let step = 0; step < SAVED_ATTACHMENTS_MAX_REREADS * 3; step++) nextRereadComesDue();
+
+    expect(stateOf(A)).not.toBe('adding');
+    expect(stateOf(A)).not.toBe('saved');
+    expect(screen.queryAllByRole('img', { name: 'Saved' })).toHaveLength(0);
+    expect(retry).toHaveBeenCalledTimes(SAVED_ATTACHMENTS_MAX_REREADS);
+  });
+
+  it('fix 2b: a re-read asked for while the identity was already checking does not stall the wait', async () => {
+    render(<OutlookPane attachments={[pdf(A)]} initial={undefined} />);
+
+    await firstSaveOfTheEmail([A]);
+    identitySettles(savedEmail([]));
+    expect(stateOf(A)).toBe('adding');
+
+    // Another lookup is in progress when the next re-read comes due: the pane's 'checking' is not a new transition.
+    identitySettles('checking');
+    nextRereadComesDue();
+    expect(retry).toHaveBeenCalledTimes(2);
+    identitySettles(savedEmail([]));
+    expect(stateOf(A)).toBe('adding');
+
+    // The stalled read is given up after about two intervals and counted; the next one goes out and settles.
+    nextRereadComesDue();
+    nextRereadComesDue();
+    nextRereadComesDue();
+    expect(retry).toHaveBeenCalledTimes(3);
+    identitySettles(savedEmail([A]));
+    expect(stateOf(A)).toBe('saved');
   });
 });
