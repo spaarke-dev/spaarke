@@ -10,7 +10,7 @@
  *
  * Know items are never Work Items (row-contract requirement 4), so nothing here reads or counts them.
  *
- * Pure: no React, no fetching. `worklistService.narrate` sends the request; `WorklistWidget` shows the text while no filter is on.
+ * Pure: no React, no fetching. `worklistService.narrate` sends the request; `WorklistWidget` shows the text whatever filter is on (ISS-013).
  */
 
 import { daysBetweenLocalMidnight, parseDueDate } from '../../utils/dateLocal';

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Spike A: form-level wizard host on Matter</title>
+    <phase>0 Evidence and spikes</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include pcf and auth; writes .ts/.tsx spike code; dev writes; 6+ steps</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Novel architecture flagged high-risk in the plan's Risk Register (platform React/Fluent under a PCF host, bundle size, ribbon-to-host hand-off, auth); the verdict gates phase 6</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Main-session only: every dev write needs the owner's go in the session, each time</parallel-reason>
+    <deps>none</deps>
+    <tags>pcf, react, fluent-ui, frontend, auth, deploy</tags>
+    <estimated-effort>1-2 days</estimated-effort>
+  </metadata>
+
+  <prompt>Prove or disprove, on dev and behind the owner's go for each write, that a host on the Matter main form can open the shared Create Event wizard in SprkModal from the command bar. Answer the six FR-03 questions with evidence in notes/spikes/spike-a-form-host.md and end with PASS or FAIL; a FAIL stops phase 6 and returns D1 to the owner.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in PCF (platform React 16/17 and Fluent v9), ribbon scripts, @spaarke/auth and the shared wizard launch seam.</role>
+  <goal>notes/spikes/spike-a-form-host.md answers FR-03 questions 1-6 with evidence, recommends the host for task 060 (dedicated PCF or RecordHeader/MatterHeader), logs every dev write with its owner go, and ends with "Verdict: PASS" or "Verdict: FAIL".</goal>
+
+  <context>
+    <background>D1: the navigateTo frame cannot be themed, so record launches must open in SprkModal, which needs a host on the form. The opener that registerInAppWizardHost stores is a module variable inside a bundle, so whether a plain ribbon script can reach it is open. Spec FR-03; evidence notes/evidence/review-C-wizard-launch.md.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx (:152)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts (registerInAppWizardHost :160, canOpenInApp :178, launchCreateEventWizard :322)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/pcf-safe.ts (SprkModal :33)</file>
+      <file role="canonical-reference">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ConversationModal.tsx (SprkModal in a PCF)</file>
+      <file role="canonical-reference">src/client/pcf/MatterHeader/ (candidate host; project skeleton to copy: control/ControlManifest.Input.xml, control/MatterHeaderHost.tsx)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_wizard_commands.js (openWizardWithBff :188, openCreateEventWizard :287)</file>
+      <file role="new">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a/ (spike host PCF, sprk_wizard_commands.spike.js, revert/; not shipped)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every dev write in this task (solution import, form change, web resource upload, revert, delete) happens only after the owner says go in this session for that write. One go covers one write.</constraint>
+    <constraint source="project">All spike code lives under projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a/. Nothing under src/ or infrastructure/ changes unless the owner approves it in the session; the note records any approval.</constraint>
+    <constraint source="project">The spike imports no entity ribbon (uac-r2 gate). It reuses the existing Matter Create Event button and swaps only the script it calls: a spike sprk_wizard_commands.js whose Create Event path tries the host and otherwise runs today's navigateTo path unchanged.</constraint>
+    <constraint source="ADR-022">The spike host declares platform-library React 16.14.0 and Fluent 9.46.2, bundles no React and builds with npm run build:prod. Needing bundled React, or 5 MB or more, is a FAIL answer, not something to work around.</constraint>
+    <constraint source="ADR-012">The spike imports the shared library only through dist/ deep paths or dist/pcf-safe (src/client/pcf/CLAUDE.md) and copies no shared component.</constraint>
+    <constraint source="ADR-050">The wizard opens in the existing InAppWizardHost/SprkModal (dismiss="explicit", uiScale); the spike injects no CSS into, and manipulates no DOM of, platform chrome.</constraint>
+    <constraint source="ADR-028">BFF calls from the host authenticate through @spaarke/auth; the spike adds no other token path.</constraint>
+    <constraint source="ADR-006">The spike script adds only the hand-off (pending amendment, spec ADR Tensions row 1) and no other logic.</constraint>
+    <constraint source="project">Public repo: the note names no people and holds no tokens, cookies or dev record ids.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/guides/RECORD-HEADER-PCF-AUTHORING-GUIDE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (G-11, G-15)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="Record modal selection" location=".claude/patterns/ui/record-modal-selection.md">ADR-050 in-app launch rule.</pattern>
+      <pattern name="Wizard side-pane lookup and email compose" location=".claude/patterns/ui/wizard-side-pane-lookup-and-email-compose.md">What question 5 exercises.</pattern>
+      <pattern name="Fluent v9 React version boundaries" location=".claude/patterns/ui/fluent-v9-react-version-boundaries.md">React 16/17 limits for question 2.</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Spike host lifecycle.</pattern>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">Theme inside the host.</pattern>
+      <pattern name="Spaarke SSO binding" location=".claude/patterns/auth/spaarke-sso-binding.md">@spaarke/auth in a PCF (question 4); obo-flow.md and oauth-scopes.md are tag-mapped references.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Q2 desk review: list each React API used by InAppWizardHost, SprkModal, WizardShell and the Create Event wizard that React 16.14 lacks (for example useId, useSyncExternalStore, createRoot), with file:line.</step>
+    <step order="2">Q1 desk review: list candidate hand-off paths from a ribbon command script to an opener registered inside a PCF bundle on the same form; ask the researcher subagent (model and effort per .claude/constraints/agent-cost.md) which are supported per Microsoft Learn; record citations.</step>
+    <step order="3">Build the spike host in notes/spikes/spike-a/ from the MatterHeader skeleton, mounting InAppWizardHost (supported names: sprk_createeventwizard) and the step-2 hand-off. npm install --legacy-peer-deps --no-audit --no-fund; npm run build:prod; record bundle size, plus MatterHeader's current size and the host increment (Q3).</step>
+    <step order="4">Write notes/spikes/spike-a/sprk_wizard_commands.spike.js (host first, else unchanged navigateTo). Save the live web resource content to notes/spikes/spike-a/revert/ with a read-only GET.</step>
+    <step order="5">OWNER GO 1: import the spike solution (spike PCF only).</step>
+    <step order="6">OWNER GO 2: place the host on a copy of the Matter main form (preferred) or the existing form, as the owner chooses; publish that form only.</step>
+    <step order="7">OWNER GO 3: upload the spike script as sprk_wizard_commands and publish it.</step>
+    <step order="8">Run the ui-tests in Light and Dark. Capture Q1 (click reaches the host), Q2 (runtime React and Fluent versions, console errors), Q4 (BFF requests carry an Authorization header from @spaarke/auth, presence only, no sign-in prompt), Q5 (side-pane lookup and email compose) and the fallback on a form without the host.</step>
+    <step order="9">Q6: answer whether a home-grid host is possible, with Microsoft Learn citations; FR-21 input, not part of the verdict.</step>
+    <step order="10">OWNER GO 4: revert (re-upload the saved script, remove the host or form copy, keep or delete the spike solution as the owner says); record what stays on dev.</step>
+    <step order="11">Write the note: Q1-Q6 with evidence, host recommendation, dev-write log, verdict. PASS only when Q1, Q2 and Q4 are yes, the recommended host is under 5 MB, and Q5 is yes or has a fix scoped for task 060; otherwise FAIL, stating that phase 6 stops and D1 returns to the owner.</step>
+    <step order="12">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="13">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before each dev write (steps 5, 6, 7, 10), STOP and ask the owner for go in the session, naming the write and its target. Without an explicit go, do not perform it; record "not performed".</trigger>
+    <trigger>If sign-in to dev or a required access fails, STOP and report it. Do not work around access.</trigger>
+    <trigger>If the only working hand-off is unsupported, needs injection into platform chrome, needs bundled React or exceeds 5 MB, record it as a FAIL answer; do not adapt around the ADR (root CLAUDE.md §6.5).</trigger>
+    <trigger>If answering a question needs a change under src/ (for example MatterHeader or the shared library), STOP and ask the owner where to make it.</trigger>
+    <trigger>On a FAIL verdict, STOP after writing the note: do not start or edit tasks 060-065.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md capability 5 (verdict: extend InAppWizardHost and wizardLaunchers): InAppWizardHost.tsx:152, wizardLaunchers.ts:160 with the navigateTo fallback; SprkModal in a PCF via pcf-safe.ts:33 (ConversationModal.tsx). Nothing publishes an opener for ribbon scripts today.</existing>
+    <extension>Yes: a throwaway PCF mounts the existing InAppWizardHost and adds only the hand-off; task 060 builds the real host.</extension>
+    <cost-of-doing-nothing>FR-20 is gated on FR-03: without these answers phase 6 cannot start and record launches keep the light platform frame (D1).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Create Event in SprkModal from the Matter form">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>On the form carrying the host, click Create Event</step>
+        <step>Verify SprkModal with one header and one close control and no platform frame</step>
+        <step>Use a side-pane lookup and the email compose step; watch BFF requests in the network panel</step>
+        <step>Check the console for JavaScript errors and React warnings</step>
+      </steps>
+      <expected>Wizard opens in-app; results recorded for Q1, Q2, Q4, Q5</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and reopen the wizard from the host</step>
+        <step>Verify backgrounds adapt (no white), text adapts (no black), icons use currentColor</step>
+      </steps>
+      <expected>Wizard fully dark with no platform frame</expected>
+    </test>
+    <test name="Fallback without host">
+      <steps>
+        <step>On a form without the host, click Create Event</step>
+      </steps>
+      <expected>The wizard opens through navigateTo as before</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm run build:prod (never npm run build)</tool>
+    <tool name="pac">Pack the spike solution</tool>
+    <tool name="browser">ui-test skill for the live checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md</output>
+    <output type="code">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Q1 (ribbon script reaches the host through a supported, same-origin path) is answered with a live result and a Microsoft Learn citation.</criterion>
+    <criterion testable="true">Q2 (runs under platform React 16/17 and platform Fluent) is answered with observed runtime versions and the step-1 API list.</criterion>
+    <criterion testable="true">Q3 is answered with the measured build:prod size of the spike host and the MatterHeader-variant estimate, each against 5 MB.</criterion>
+    <criterion testable="true">Q4 (BFF calls authenticate through @spaarke/auth) is answered with network evidence recording header presence only.</criterion>
+    <criterion testable="true">Q5 (side-pane lookup and email compose inside the wizard) is answered with observed behaviour.</criterion>
+    <criterion testable="true">Q6 (home-grid host possible) is answered with cited evidence and marked as FR-21 input.</criterion>
+    <criterion testable="true">The note ends with "Verdict: PASS" or "Verdict: FAIL" by the step-11 rule; a FAIL states that phase 6 stops and D1 returns to the owner.</criterion>
+    <criterion testable="true">Every dev write is logged with its owner go and revert state; none appears without a go.</criterion>
+    <criterion testable="true">Negative: without the host, Create Event still opens through navigateTo (recorded).</criterion>
+    <criterion testable="true">Negative: git status shows no change under src/ or infrastructure/ unless the note records the owner's approval.</criterion>
+  </acceptance-criteria>
+
+  <notes>Task 062 drafts the ADR-006 amendment only after a PASS. If RecordHeader/MatterHeader is recommended, record its main-form coverage for task 060. List anything the owner keeps on dev so task 065 can remove it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -397,6 +397,15 @@ export function deriveRecordClass(
   };
 }
 
+/**
+ * Whether the plan lets the item be dismissed at all. A plan that offers NO dismissal reasons (the intake approval and triage plans,
+ * whose server refuses a dismissal) has no dismissal path: skipping every action records nothing, and Confirm asks for an action
+ * instead of a reason. A plan with reasons is unchanged.
+ */
+export function hasDismissalPath(plan: DecisionPlan): boolean {
+  return plan.dismissalReasons.length > 0;
+}
+
 /** The dismissal's reason is valid when it is on the lane's list and, for Other, has detail. */
 export function dismissalValid(plan: DecisionPlan, draft: ItemDraft): boolean {
   const reason = plan.dismissalReasons.find(r => r.code === draft.dismissalCode);
@@ -482,7 +491,7 @@ export function draftFromReview(plan: DecisionPlan, review: DecisionReview): Ite
 
 /**
  * Whether the draft holds UNRECORDED CHOICES (the discard check). A choice is a decision, a ticked card, a reason, an
- * "Also resolve" tick or a value the user typed. Starting values (templated drafts, the only budget) are not choices:
+ * "Also resolve" tick or a value the user typed or cleared. Starting values (templated drafts, the only budget) are not choices:
  * "Opening and browsing without choosing anything closes without asking".
  */
 export function hasUnrecordedChoices(draft: ItemDraft): boolean {
@@ -493,7 +502,14 @@ export function hasUnrecordedChoices(draft: ItemDraft): boolean {
     draft.dismissalDetail.trim() !== '' ||
     draft.alsoResolve.length > 0 ||
     (draft.because ?? '').trim() !== '' ||
-    Object.values(draft.values).some(group => group && Object.values(group).some(v => !isBlank(v)))
+    Object.entries(draft.values).some(
+      ([scope, group]) =>
+        group &&
+        // A typed value is a choice, and so is a starting value the user cleared (issue #3549: the Addressee firm offered and removed).
+        Object.entries(group).some(
+          ([code, v]) => !isBlank(v) || !isBlank(draft.defaults[scope as StepScope]?.[code] ?? '')
+        )
+    )
   );
 }
 

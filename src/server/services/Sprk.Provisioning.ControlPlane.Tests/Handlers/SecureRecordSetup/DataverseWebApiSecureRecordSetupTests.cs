@@ -446,6 +446,208 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         (await act.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Kind.Should().Be(kind);
     }
 
+    // ------------------------------------------------------------ #2429 (H7c) — the customer owner teams' reads and writes
+
+    [Fact]
+    public async Task W30_FindTeamsByName_FiltersOnTheEscapedName_AndAMissingTeamTypeIsNeverAnOwnerTeam()
+    {
+        var owner = Guid.NewGuid();
+        var untyped = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[]
+            {
+                new { teamid = owner, name = "O'Brien Owners", teamtype = 0, isdefault = false, _businessunitid_value = Unit },
+                new { teamid = untyped, name = "O'Brien Owners", isdefault = false, _businessunitid_value = Unit },
+            },
+        }));
+
+        var teams = await Api(http).FindTeamsByNameAsync("O'Brien Owners", CancellationToken.None);
+
+        var uri = Uri.UnescapeDataString(http.Requests.Single().Uri);
+        uri.Should().Contain("/teams?$filter=name eq 'O''Brien Owners'").And.Contain("teamtype").And.Contain("_businessunitid_value");
+        teams.Should().Equal(
+            new SecureSetupTypedTeam(owner, "O'Brien Owners", Unit, false, 0),
+            new SecureSetupTypedTeam(untyped, "O'Brien Owners", Unit, false, -1));
+    }
+
+    [Fact]
+    public async Task W30b_EveryUnit_AndRoleCopies_FilterOnTheirParent()
+    {
+        var units = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[]
+            {
+                new { businessunitid = Unit, name = "Acme", _parentbusinessunitid_value = (Guid?)Role },
+                new { businessunitid = Role, name = "root", _parentbusinessunitid_value = (Guid?)null },
+            },
+        }));
+        (await Api(units).ListBusinessUnitsAsync(CancellationToken.None))
+            .Should().Equal(new SecureSetupBusinessUnit(Unit, "Acme", Role), new SecureSetupBusinessUnit(Role, "root", null));
+        Uri.UnescapeDataString(units.Requests.Single().Uri)
+            .Should().Contain("/businessunits?$select=businessunitid,name,_parentbusinessunitid_value").And.NotContain("$filter");
+
+        var copy = Guid.NewGuid();
+        var roles = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[] { new { roleid = copy, name = "Restricted Content Owner", _businessunitid_value = Unit, _parentrootroleid_value = Role } },
+        }));
+        (await Api(roles).ListRoleCopiesAsync(Role, CancellationToken.None)).Single().Id.Should().Be(copy);
+        Uri.UnescapeDataString(roles.Requests.Single().Uri).Should().Contain($"/roles?$filter=_parentrootroleid_value eq {Role}");
+    }
+
+    [Fact]
+    public async Task W30c_RemoveMembersTeam_SendsSystemUserReferences()
+    {
+        var team = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+
+        await Api(http).RemoveTeamMembersAsync(team, [user], CancellationToken.None);
+
+        var request = http.Requests.Single();
+        request.Method.Should().Be(HttpMethod.Post);
+        request.Uri.Should().EndWith($"/teams({team})/Microsoft.Dynamics.CRM.RemoveMembersTeam");
+        var member = JsonDocument.Parse(request.Body!).RootElement.GetProperty("Members").EnumerateArray().Single();
+        member.GetProperty("@odata.type").GetString().Should().Be("Microsoft.Dynamics.CRM.systemuser");
+        member.GetProperty("systemuserid").GetGuid().Should().Be(user);
+    }
+
+    [Fact]
+    public async Task W31_FindAllBusinessUnitsByName_FiltersOnTheEscapedName_AndReturnsEveryMatch()
+    {
+        var other = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[]
+            {
+                new { businessunitid = Unit, name = "O'Brien", _parentbusinessunitid_value = Role },
+                new { businessunitid = other, name = "O'BRIEN", _parentbusinessunitid_value = Role },
+            },
+        }));
+
+        var units = await Api(http).FindAllBusinessUnitsByNameAsync("O'Brien", CancellationToken.None);
+
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("/businessunits?$filter=name eq 'O''Brien'");
+        units.Select(u => u.Id).Should().Equal(Unit, other);
+    }
+
+    [Fact]
+    public async Task W32_RoleTeamsInheritanceAndUserHomes_ReadTheRolesAssociations()
+    {
+        var team = Guid.NewGuid();
+        var teams = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[] { new { teamid = team, name = "Billing Admins", _businessunitid_value = Unit, isdefault = false } },
+        }));
+        (await Api(teams).ListRoleTeamsAsync(Role, CancellationToken.None)).Should().Equal(new SecureSetupTeam(team, "Billing Admins", Unit, false));
+        Uri.UnescapeDataString(teams.Requests.Single().Uri).Should().Contain($"/roles({Role})/teamroles_association?$select=teamid,name,_businessunitid_value,isdefault");
+
+        var copy = Guid.NewGuid();
+        var inheritance = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[]
+            {
+                new Dictionary<string, object?> { ["roleid"] = Role, ["isinherited"] = 0, ["_businessunitid_value"] = Unit },
+                new Dictionary<string, object?> { ["roleid"] = copy, ["_businessunitid_value"] = Unit },
+            },
+        }));
+        (await Api(inheritance).ListRoleInheritanceAsync(Role, CancellationToken.None)).Should().Equal(
+            new SecureSetupRoleInheritance(Role, Unit, 0), new SecureSetupRoleInheritance(copy, Unit, null));
+        Uri.UnescapeDataString(inheritance.Requests.Single().Uri)
+            .Should().Contain($"/roles?$filter=roleid eq {Role} or _parentrootroleid_value eq {Role}&$select=roleid,isinherited,_businessunitid_value");
+
+        var user = Guid.NewGuid();
+        var homes = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[] { new { systemuserid = user, _businessunitid_value = Unit } },
+        }));
+        (await Api(homes).ListRoleUserHomesAsync(Role, CancellationToken.None)).Should().Equal(new SecureSetupRoleHolder(user, Unit));
+        Uri.UnescapeDataString(homes.Requests.Single().Uri).Should().Contain($"/roles({Role})/systemuserroles_association?$select=systemuserid,_businessunitid_value");
+    }
+
+    [Fact]
+    public async Task W33_RetrieveUserPrivileges_ReturnsThePrivilegeNames_AndAResponseWithoutTheArrayIsAFault()
+    {
+        var user = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            RolePrivileges = new object[]
+            {
+                new { PrivilegeName = "prvWritesprk_ruleset", Depth = "Deep" },
+                new { PrivilegeName = "prvReadsprk_Policy", Depth = "Basic" },
+            },
+        }));
+
+        (await Api(http).GetUserPrivilegeNamesAsync(user, CancellationToken.None)).Should().Equal("prvWritesprk_ruleset", "prvReadsprk_Policy");
+        http.Requests.Single().Uri.Should().EndWith($"/systemusers({user})/Microsoft.Dynamics.CRM.RetrieveUserPrivileges()");
+
+        var empty = new Recorder().Respond(_ => Json(new { other = 1 }));
+        var act = () => Api(empty).GetUserPrivilegeNamesAsync(user, CancellationToken.None);
+        await act.Should().ThrowAsync<SecureRecordSetupDataverseException>("no privileges read is never 'holds nothing'");
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    public async Task W34_ReadOrganizationSettings_RequiresExactlyOneRow(int rows, bool ok)
+    {
+        var org = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = Enumerable.Range(0, rows).Select(_ => new { organizationid = org, name = "acme", orgdborgsettings = "<OrgSettings />" }).ToArray(),
+        }));
+
+        var act = () => Api(http).ReadOrganizationSettingsAsync(CancellationToken.None);
+
+        if (ok)
+        {
+            (await act()).Should().Be(new SecureSetupOrganizationSettings(org, "acme", "<OrgSettings />"));
+            Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("/organizations?$select=organizationid,name,orgdborgsettings");
+        }
+        else
+        {
+            await act.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        }
+    }
+
+    [Fact]
+    public async Task W35_TheRoleAndOrgWrites_CreateWithIsInherited_PatchWithIfMatchAny_AndAddPrivilegesAtTheGivenDepth()
+    {
+        var created = Guid.NewGuid();
+        var http = new Recorder().Respond(request =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.NoContent);
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/roles", StringComparison.Ordinal))
+            {
+                response.Headers.Add("OData-EntityId", $"{EnvUri}api/data/v9.2/roles({created})");
+            }
+            return response;
+        });
+        var org = Guid.NewGuid();
+        var api = Api(http);
+
+        (await api.CreateRoleWithIsInheritedAsync(Unit, "Billing Rule Reader", "d", 0, CancellationToken.None)).Should().Be(created);
+        await api.SetRoleIsInheritedAsync(Role, 0, CancellationToken.None);
+        await api.WriteOrgDbOrgSettingsAsync(org, "<OrgSettings><EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits></OrgSettings>", CancellationToken.None);
+        await api.AddPrivilegesAsync(Role, Unit, [new SecureSetupPrivilege(Privilege, "prvReadsprk_Policy")], "Deep", CancellationToken.None);
+
+        var create = JsonDocument.Parse(http.Requests[0].Body!).RootElement;
+        create.GetProperty("isinherited").GetInt32().Should().Be(0);
+        create.GetProperty("businessunitid@odata.bind").GetString().Should().Be($"/businessunits({Unit})");
+        http.Requests[1].Method.Should().Be(HttpMethod.Patch);
+        http.Requests[1].Uri.Should().EndWith($"/roles({Role})");
+        http.Requests[1].IfMatch.Should().Be("*", "never an upsert");
+        JsonDocument.Parse(http.Requests[1].Body!).RootElement.GetProperty("isinherited").GetInt32().Should().Be(0);
+        http.Requests[2].Method.Should().Be(HttpMethod.Patch);
+        http.Requests[2].Uri.Should().EndWith($"/organizations({org})");
+        http.Requests[2].IfMatch.Should().Be("*", "never an upsert");
+        var orgBody = JsonDocument.Parse(http.Requests[2].Body!).RootElement;
+        orgBody.EnumerateObject().Select(p => p.Name).Should().Equal("orgdborgsettings");
+        JsonDocument.Parse(http.Requests[3].Body!).RootElement.GetProperty("Privileges")[0].GetProperty("Depth").GetString().Should().Be("Deep");
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static SecureRecordSetupWebApi Api(Recorder http)

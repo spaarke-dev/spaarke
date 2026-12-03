@@ -360,6 +360,79 @@ public sealed class H12bAppConfigSeedHandlerTests
         seeder.LastInput!.TargetDataverseUrl.Should().Be(DataverseUrl);
     }
 
+    [Fact]
+    public async Task SeederInput_CarriesInterStepStateRestrictedContentOwnerTeamId()
+    {
+        // #2300: H7c's restricted-content owner team reaches the policies seeder through the seeder input.
+        var run = BuildRun();
+        run.InterStepState.RestrictedContentOwnerTeamId = "11111111-aaaa-4aaa-8aaa-111111111111";
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().Be("11111111-aaaa-4aaa-8aaa-111111111111");
+    }
+
+    [Fact]
+    public async Task SeederInput_CarriesEachInterStepStateInputToItsOwnField_NeverSwapped()
+    {
+        // #2429 (FR-39): H7c's customer configuration owner team reaches the field-mapping seeder through the seeder input. The two team
+        // ids are distinct here, so a swap of the adjacent string inputs fails.
+        var run = BuildRun();
+        run.InterStepState.RestrictedContentOwnerTeamId = "11111111-aaaa-4aaa-8aaa-111111111111";
+        run.InterStepState.CustomerConfigurationOwnerTeamId = "22222222-bbbb-4bbb-8bbb-222222222222";
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.FieldMapping);
+        var handler = NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.CustomerConfigurationOwnerTeamId.Should().Be("22222222-bbbb-4bbb-8bbb-222222222222");
+        seeder.LastInput.RestrictedContentOwnerTeamId.Should().Be("11111111-aaaa-4aaa-8aaa-111111111111");
+        seeder.LastInput.TargetDataverseUrl.Should().Be(DataverseUrl);
+    }
+
+    [Fact]
+    public async Task SeederInput_CarriesH2aEndpointAndH2bIndexNames_ToTheSearchIndexCatalogSeeder()
+    {
+        // #3515: the catalog rows name H2a's search endpoint, for indexes H2b verified; a stamp without them carries null (fail closed).
+        var run = BuildRun();
+        run.InterStepState.AiSearchEndpoint = "https://srch-acme.search.windows.net";
+        run.InterStepState.AiSearchIndexNames = new List<string> { "spaarke-files-index", "spaarke-records-index" };
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+        var bare = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+
+        await NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+        await NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { bare }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.AiSearchEndpoint.Should().Be("https://srch-acme.search.windows.net");
+        seeder.LastInput.AiSearchIndexNames.Should().Equal("spaarke-files-index", "spaarke-records-index");
+        bare.LastInput!.AiSearchEndpoint.Should().BeNull();
+        bare.LastInput.AiSearchIndexNames.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeederInput_WithoutAnH7cConfigurationTeam_CarriesNull_SoTheFieldMappingSeederFailsClosed()
+    {
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.FieldMapping);
+        var handler = NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.CustomerConfigurationOwnerTeamId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeederInput_WithoutAnH7cTeam_CarriesNull_SoTheSeederFailsClosed()
+    {
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().BeNull();
+    }
+
     // ---------- Defensive: Run not found ----------
 
     [Fact]

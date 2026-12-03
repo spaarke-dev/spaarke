@@ -98,7 +98,9 @@ const event = (n: number, name: string, stamps: Record<string, string> = {}) => 
 });
 
 /** What the network answers for the events list: rows, or a refusal / failure to throw. */
-type ListAnswer = { value: Array<Record<string, unknown>>; truncated?: boolean } | { throws: ApiError };
+type ListAnswer =
+  | { value: Array<Record<string, unknown>>; truncated?: boolean; canDelete?: boolean }
+  | { throws: ApiError };
 
 interface Net {
   events: ListAnswer;
@@ -422,6 +424,7 @@ describe.each([
             event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
             event(3, 'Unstamped hearing'),
           ],
+          canDelete: true, // the list says the delete route would admit this caller (R4 review F1)
         },
       });
       const dialog = await openDetail(key);
@@ -448,11 +451,32 @@ describe.each([
     SLOW
   );
 
+  // R4 review F1 (FR-06/07): the creator is offered Delete only when the list's canDelete is a known true.
+  it.each([
+    ['canDelete: false (a role ceiling without event Delete)', { canDelete: false }],
+    ['no canDelete (an older BFF: not said)', {}],
+  ])(
+    'must-fire: the own row of the creator offers no Delete when the list says %s',
+    async (_label, extra) => {
+      installNet(key, {
+        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], ...extra },
+      });
+      const dialog = await openDetail(key);
+      const section = within(dialog).getByTestId('record-detail-events');
+      await within(section).findByText('My hearing');
+      await waitFor(() => expect(bffApiCall.mock.calls.some(c => c[0] === '/api/v1/external/me')).toBe(true));
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      expect(within(section).queryByRole('button', { name: /^Delete event / })).toBeNull();
+    },
+    SLOW
+  );
+
   it(
     'a refused delete (403) shows an error and the row stays',
     async () => {
       installNet(key, {
-        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })] },
+        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], canDelete: true },
         onDelete: () => {
           throw new ApiError(403, problem(403, { reasonCode: 'sdap.access.deny.delete_own' }));
         },

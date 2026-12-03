@@ -148,7 +148,7 @@
     <criterion testable="true">Dark mode renders with tokens only.</criterion>
     <criterion testable="true">BFF and SpaarkeAi build; all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
-  <notes>Spec FR-14. `IntakeRequestSubmitService` is reused by 041 (Job B accept) and 044 (MCP submit): keep it channel-parameterised and caller-attributed. Deploy is task 029.</notes>
+  <notes>Spec FR-14. `IntakeRequestSubmitService` is reused by 041 (Job B accept) and 044 (MCP submit): keep it channel-parameterised and caller-attributed. Deploy is task 029. Task 024 review (2026-12-01): stage Submitted must be written in the same create as the run (the status routes answer 404 for a request with no intake stage); take the send-email-updates default from task 020's channel-default rule (no longer on IntakeStatusNotifier). From task 015a review (2026-12-01): the NDA harness holds a run (closed code, e.g. output_container_refused) when the submitted draft is secure or lives in a different container than the request; the Console submit should pre-check this and refuse up front with a clear message rather than create a run that will hold.</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

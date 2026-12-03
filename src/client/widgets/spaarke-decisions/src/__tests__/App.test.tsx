@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { App } from '../App';
 import { DISCONNECTED, McpHostContext, type McpHostConnection } from '../mcp/mcpHostContext';
@@ -84,7 +84,7 @@ describe('App shell states', () => {
     expect(host.calls.map(c => c.name)).toEqual(['spaarke_list_decision_page']);
   });
 
-  it('builds a billing link from the base the host delivered with spaarke_show_decisions, and the host opens it', async () => {
+  it('Start review builds the Invoice Review link from the base the host delivered with spaarke_show_decisions, and the host opens it', async () => {
     const host = pagingHost([
       row(1, { core: MATTERS.a.id, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
     ]);
@@ -96,13 +96,15 @@ describe('App shell states', () => {
       openLink,
       toolResult: { consoleBaseUrl: CONSOLE_BASE },
     });
-    const finding = await screen.findByTestId('billing-finding');
-    const link = within(finding).getByTestId('billing-finding-link');
-    expect(link.getAttribute('href')).toBe(
-      `${CONSOLE_BASE}/main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId%3D${INVOICE}`
+    // The lane shows cards only (ISS-013): Start review over a view of billing items walks the invoices through the host.
+    await screen.findByTestId('decide-lane');
+    expect(screen.queryByTestId('billing-finding')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('lane-start-Decide'));
+    await waitFor(() =>
+      expect(openLink).toHaveBeenCalledWith(
+        `${CONSOLE_BASE}/main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId%3D${INVOICE}`
+      )
     );
-    fireEvent.click(link);
-    await waitFor(() => expect(openLink).toHaveBeenCalledWith(link.getAttribute('href')));
   });
 
   it('tells the user when the connection failed', () => {

@@ -618,6 +618,7 @@ if ($BatchIntakeFile) {
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
   $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
+  $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
   $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
   $notes          = $intake.notes               # optional
   # T245c — operator intake H11 / H14 / H4 need (schema-required; POST /api/runs re-validates with the handlers' rules)
@@ -1722,6 +1723,18 @@ if ($script:IsUpgradeRun) {
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
 }
+# #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent as 'true' or 'false' when the intake sets it; absent = not sent.
+# Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file
+# store and the Content Understanding account, and H4b set up the CU defaults and invoice analyzers and then write the six
+# eBilling BFF settings (no setting is written if that setup fails). Send it on EVERY later upgrade run of an eBilling stamp:
+# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because the
+# redeploy would strip the eBilling settings. An explicit 'false' on such a stamp is a deliberate turn-off: the settings go,
+# the Azure resources stay.
+if ($ebillingEnabled -eq $true) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'true'
+} elseif ($ebillingEnabled -eq $false) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'false'
+}
 # ISS-036 — the BFF build pin: sent only when the intake sets it; absent = H9 deploys latest.json's build. H9 is the
 # guard: it refuses the run (before any swap) when the value is not latest.json's own buildId.
 if (-not [string]::IsNullOrWhiteSpace("$buildId")) {
@@ -2463,7 +2476,7 @@ If manual recovery fails repeatedly, file a GitHub Issue with:
     [ ] Verify first user can sign in and load workspace
     [ ] Confirm cost drift alerts configured in Azure
     [ ] Update project #2 (portfolio board) with the new customer entry
-    [ ] Copilot agent gate (6f): auth config recorded, package rendered and sent to customer IT
+    [ ] Copilot agent gate (6f): Retired 2026-11-25 — skip; record "6f retired" (#3173)
 ```
 
 **Bucket B HIGH#10 SESSION 18**: When `$script:RegistryStale = $true`, replace the final summary above with the WARNING variant:
@@ -2510,7 +2523,9 @@ record each item's result in `runs/{runId}.md`. Any item not passing → report 
 creates each secure record's container when the record is made secure, and H7 has already linked the root business unit
 to H8's container.
 
-#### 6f. Per-customer Copilot agent (MANUAL GATE after Ready — T257; one delegated step per customer)
+#### 6f. Per-customer Copilot agent — Retired 2026-11-25 (do not run)
+
+> **Retired 2026-11-25.** The per-customer "Spaarke AI" Copilot agent was removed by spaarkeai-mcp-bff-api-r2 (tasks 001–002): the template workflow, the scripts/copilot-agent folder and the package are deleted, so step 5 cannot run. Skip this gate and record "6f retired" in the run. Copilot access is now the "Spaarke MCP" connector (`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`). Removing the T257 control-plane plumbing (client pre-authorization, `sprk_copilotauthconfigid`) is tracked in #3173. The steps below are kept as history until #3173 closes.
 
 Each customer gets its own Microsoft Copilot agent. The customer's IT installs it in THEIR tenant; never install it in
 Spaarke's catalog. The full procedure, with the one-time platform setup, is

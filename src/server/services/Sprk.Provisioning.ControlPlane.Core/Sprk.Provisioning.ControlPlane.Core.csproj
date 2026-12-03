@@ -310,6 +310,29 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.SecureRecordOwnerRole.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- #2429 (H7c): the declared customer owner roles, config/restricted-content-owner-role.json and
+         config/customer-configuration-owner-role.json — the files scripts/Set-CustomerOwnerTeams.ps1 reads. Linked from the
+         repository root (never copied), so H7c and the script grant exactly the same Read-at-Basic sets
+         (CustomerOwnerRoleSetTests.EachEmbeddedDefinition_IsTheRepositoryFile and EmbeddedFiles_AreExactlyTheFilesTheScriptReads_InItsOrder). -->
+    <EmbeddedResource Include="..\..\..\..\config\restricted-content-owner-role.json"
+                       Link="Handlers\CustomerOwnerTeams\restricted-content-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.RestrictedContentOwnerRole.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\config\customer-configuration-owner-role.json"
+                       Link="Handlers\CustomerOwnerTeams\customer-configuration-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.CustomerConfigurationOwnerRole.json</LogicalName>
+    </EmbeddedResource>
+    <!-- #2429 (H7c): the third declared file (the directly assigned Billing Rule Reader, assignment 'users') and the
+         Direct-message owner role, whose role name H7c uses to tell the Direct unit by what it holds (R6). -->
+    <EmbeddedResource Include="..\..\..\..\config\billing-rule-readers-role.json"
+                       Link="Handlers\CustomerOwnerTeams\billing-rule-readers-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.BillingRuleReadersRole.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\config\direct-message-owner-role.json"
+                       Link="Handlers\CustomerOwnerTeams\direct-message-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.DirectMessageOwnerRole.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- Task 150 (Wave G-5 Batch G-5A) — H12a YamlDotNet manifest engine +
          DV-REST seed writes. task-069's manifest.yaml (single source of
          truth per its own header) + the 4 flat-JSON content files
@@ -363,6 +386,18 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.AiContent.associations.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
 
+    <!-- eBilling (#1915 / ebilling-r1 DEF-001): the invoice analyzers H4b creates on an eBilling stamp's Content
+         Understanding account (RestApiContentUnderstandingAnalyzerDeployer). Linked from infrastructure/, never copied.
+         The set Deploy-Analyzers.ps1 deploys by default: v2 (GA) and v2p (preview, the BFF's primary); not legacy v1. -->
+    <EmbeddedResource Include="..\..\..\..\infrastructure\content-understanding\sprk-invoice-v2.json"
+                       Link="Handlers\AiSeedChain\ContentUnderstanding\sprk-invoice-v2.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstanding.sprk-invoice-v2.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\infrastructure\content-understanding\sprk-invoice-v2p.json"
+                       Link="Handlers\AiSeedChain\ContentUnderstanding\sprk-invoice-v2p.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstanding.sprk-invoice-v2p.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- Task 151 (Wave G-5 Batch G-5A, parallel with task 150) — H12b
          DataGrid + workspace-layout DV-REST ports. Same single-source-of-
          truth embedding pattern as the task 124/126/150 entries above: the
@@ -385,6 +420,22 @@
     <EmbeddedResource Include="..\..\..\..\config\worklist.gridconfiguration.json"
                        Link="Handlers\AppConfigSeed\Worklist\worklist.gridconfiguration.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Worklist.worklist.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #2300: the ontology policy definitions, the same files scripts/Apply-DoLanePolicies.ps1 applies by hand
+         (the intake file through scripts/intake/Apply-IntakeApprovalPolicy.ps1). Seeded by DataverseWebApiPolicySeeder (H12b,
+         scope "policies"); PolicyDefinition reads them. -->
+    <EmbeddedResource Include="..\..\..\..\config\do-lane.policies.json"
+                       Link="Handlers\AppConfigSeed\Policies\do-lane.policies.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Policies.do-lane.policies.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\config\know-promotion.policies.json"
+                       Link="Handlers\AppConfigSeed\Policies\know-promotion.policies.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Policies.know-promotion.policies.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\config\intake-approval.policies.json"
+                       Link="Handlers\AppConfigSeed\Policies\intake-approval.policies.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Policies.intake-approval.policies.json</LogicalName>
     </EmbeddedResource>
 
     <!-- ISS-039: the Tier 1 product-configuration reference tables (event types,
@@ -449,7 +500,10 @@
          have NO JSON mirror in the repo at all — intentionally NOT seeded by
          this task (see DataverseWebApiChartDefSeeder.cs file header SCOPE
          DECISION). -->
-    <EmbeddedResource Include="..\..\..\..\infrastructure\dataverse\charts\upcoming-todos-*.json"
+    <!-- ISS-057 (2026-12-02): plus the six rows the main forms bind by fixed id
+         (files carry "recordId"; exported from spaarkedev1). Listed by name so the
+         unrelated planning-doc JSON in the same folder is never embedded. -->
+    <EmbeddedResource Include="..\..\..\..\infrastructure\dataverse\charts\upcoming-todos-*.json;..\..\..\..\infrastructure\dataverse\charts\matter-health.json;..\..\..\..\infrastructure\dataverse\charts\matter-budget.json;..\..\..\..\infrastructure\dataverse\charts\tasks-and-events.json;..\..\..\..\infrastructure\dataverse\charts\project-health.json;..\..\..\..\infrastructure\dataverse\charts\project-budget.json;..\..\..\..\infrastructure\dataverse\charts\due-date-card-list.json"
                        Link="Handlers\AppConfigSeed\ChartDefs\%(Filename)%(Extension)">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

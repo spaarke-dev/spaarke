@@ -1,0 +1,147 @@
+{
+  "$comment": "Mirror of sprk_analysisaction.sprk_inputschema for agreement-edit-replan (spaarke-intake-pipeline-r1 task 015b, FR-09f). The Action is reached only through IAgreementAi.ReplanRefusedEditsAsync (the Binding carries no tool description, so it is never loop-projected); the schema documents the operand the facade sends as the '## Input' section ({ sections, has_tracked_changes, has_comments, has_hidden_text, standard, topics, kept_edits, refused_edits }): sections is the accelerator's segment_clauses.py result (the same one agreement-edit-plan got), so the model anchors only on a para_key it was given; topics holds ONLY the topics of the refused edits; kept_edits is the words the applied edits changed; refused_edits is the edits to rewrite with their reason code. Validated by CatalogInputSchemaContractTests like every other mirror. Property-level \"required\": true is FORBIDDEN (use the object-level required array). actionCode carries NO version suffix. The tenant id travels in the LinearRunContext, never in the operand. Deployed to the row by scripts/ebilling/Ensure-ActionRow.ps1 -ActionCode agreement-edit-replan.",
+  "actionCode": "agreement-edit-replan",
+  "environment": "spaarkedev1",
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "sections",
+      "has_tracked_changes",
+      "has_comments",
+      "has_hidden_text",
+      "standard",
+      "topics",
+      "kept_edits",
+      "refused_edits"
+    ],
+    "properties": {
+      "sections": {
+        "type": "array",
+        "description": "The draft's clauses from the deterministic segmentation. para_key is the only value an edit's para may take; null means the section cannot be edited.",
+        "items": {
+          "type": "object",
+          "required": ["index", "number", "heading", "para_key", "text"],
+          "properties": {
+            "index": {
+              "type": "integer",
+              "description": "The paragraph's position in the document body."
+            },
+            "number": {
+              "type": ["string", "null"],
+              "description": "The clause number, when there is one."
+            },
+            "heading": {
+              "type": ["string", "null"],
+              "description": "The clause heading, when there is one."
+            },
+            "para_key": {
+              "type": ["string", "null"],
+              "description": "The shortest leading text that occurs in exactly one paragraph; null when none could be made."
+            },
+            "text": {
+              "type": "string",
+              "description": "The paragraph's visible text."
+            }
+          }
+        }
+      },
+      "has_tracked_changes": {
+        "type": "boolean",
+        "description": "True when the draft already carries tracked changes."
+      },
+      "has_comments": {
+        "type": "boolean",
+        "description": "True when the draft already carries comments."
+      },
+      "has_hidden_text": {
+        "type": "boolean",
+        "description": "True when the draft carries hidden text (the text itself is never sent)."
+      },
+      "standard": {
+        "type": "object",
+        "description": "The standard the review is measured against.",
+        "required": ["name", "version", "scope"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The standard's name, for example 'Spaarke NDA - Mutual'."
+          },
+          "version": {
+            "type": "string",
+            "description": "The standard's version, for example '1.2'."
+          },
+          "scope": {
+            "type": "string",
+            "description": "What the standard covers: side represented, jurisdiction default, what it is not for."
+          }
+        }
+      },
+      "topics": {
+        "type": "array",
+        "description": "The standard's topics for the refused edits only.",
+        "items": {
+          "type": "object",
+          "required": ["id", "position"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "The topic id, for example nda.term."
+            },
+            "position": {
+              "type": "string",
+              "description": "The topic's Preferred, Fallback, Prohibited / escalate, Model language, Rationale and Priority lines."
+            }
+          }
+        }
+      },
+      "kept_edits": {
+        "type": "array",
+        "description": "The edits that were applied, as the words each one changed.",
+        "items": {
+          "type": "object",
+          "required": ["para", "find", "old", "replace", "after", "insert"],
+          "properties": {
+            "para": {
+              "type": "string",
+              "description": "The para_key of the edited section."
+            },
+            "find": {
+              "type": ["string", "null"],
+              "description": "The quoted text of a replacement, deletion or comment-only edit."
+            },
+            "old": { "type": ["string", "null"], "description": "The replaced part of find." },
+            "replace": { "type": ["string", "null"], "description": "The replacement text." },
+            "after": { "type": ["string", "null"], "description": "The anchor of a pure insertion." },
+            "insert": { "type": ["string", "null"], "description": "The inserted words." }
+          }
+        }
+      },
+      "refused_edits": {
+        "type": "array",
+        "description": "The edits that could not be applied, each to be rewritten once.",
+        "items": {
+          "type": "object",
+          "required": ["refused_index", "topic", "reason", "original"],
+          "properties": {
+            "refused_index": {
+              "type": "integer",
+              "description": "The edit's index; the replacement names it."
+            },
+            "topic": {
+              "type": "string",
+              "description": "The edit's topic id; the replacement keeps it."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why it was refused: para_not_found, not_found, not_unique, in_existing_markup, word_boundary, old_not_in_find, crosses_markup, nothing_after_heading or edit_invalid."
+            },
+            "original": {
+              "type": "object",
+              "description": "The edit as it was written: { topic, para, find, old, replace, after, insert, comment, summaryRow } (null where unused)."
+            }
+          }
+        }
+      }
+    }
+  }
+}

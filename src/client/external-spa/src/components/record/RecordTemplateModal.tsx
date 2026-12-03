@@ -352,7 +352,8 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   // Who the caller is (delete-own, the requester check) and their project levels (Upload): read once per opening, as R3
   // did. Identity does not change from record to record, so paging does not read it again; `caller` is memoised so the
   // sections that take it see a new object only when the identity changes.
-  const callerContext = useCallerContext(open);
+  // A failed read is read again on Try again / Refresh (`attempt`), so Upload, Add event and Invite user can come back.
+  const callerContext = useCallerContext(open, attempt);
   const caller = React.useMemo(() => callerIdentityOf(callerContext), [callerContext]);
 
   const busyCallbackFor = React.useCallback(
@@ -499,10 +500,12 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
     };
   };
   // At phone width the secondary actions go to the bar's own "More actions" menu (task 048); its API is unchanged.
-  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => ({
-    ...actionOf(actionId),
-    overflow: isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId),
-  }));
+  // The bar is the labelled variant (owner 2026-12-02): icon and text, left-aligned, like the model-driven form's command
+  // bar. Each inline button carries `record-action-{id}`; an overflowed one keeps the bar's `record-command-bar-item-{id}`.
+  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => {
+    const overflow = isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId);
+    return { ...actionOf(actionId), overflow, testId: overflow ? undefined : `record-action-${actionId}` };
+  });
   // A section's header actions (task 009): its offered ones only, as `HeaderToolbar` icon slots (hide, don't disable).
   const headerActionsOf = (section: RecordSectionId): IHeaderToolbarSlot[] =>
     (config.sectionActions?.[section] ?? [])
@@ -681,6 +684,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
             {ready && record && (
               <div className={styles.chrome} data-testid="record-template-chrome">
                 <RecordCommandBar
+                  variant="labelled"
                   className={styles.commandBar}
                   actions={actions}
                   ariaLabel={`${config.label} actions`}

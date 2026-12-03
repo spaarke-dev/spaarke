@@ -112,6 +112,24 @@ public class IntakeEngineStaging
         return blob?.Content;
     }
 
+    /// <summary>
+    /// A blob the BFF itself staged for a run (task 015: the NDA harness's edit plan under <c>{runId}/in/</c>): null when there is
+    /// none. The name is built by the caller from a run id, never taken from a message; it must sit under <c>{runId}/in/</c>.
+    /// </summary>
+    public virtual async Task<BinaryData?> ReadInputAsync(Guid runId, string blobName, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(blobName);
+        if (runId == Guid.Empty || !blobName.StartsWith($"{runId:D}/in/", StringComparison.Ordinal)
+            || blobName.Contains('\\') || blobName.Contains(".."))
+        {
+            throw new ArgumentException("An input is a blob under the run's own in/ prefix.", nameof(blobName));
+        }
+
+        var gateway = Gateway(out var container);
+        var blob = await gateway.DownloadContentAsync(container, blobName, ct).ConfigureAwait(false);
+        return blob?.Content;
+    }
+
     private BlobGateway Gateway(out string container)
     {
         if (_gateway is { } existing)

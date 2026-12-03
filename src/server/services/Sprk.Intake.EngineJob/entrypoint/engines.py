@@ -9,19 +9,27 @@ CLI contract used (accelerator engines on master after #3163 and #3237; projects
   segment_clauses.py DOCX --anchor-text                     0 ok (JSON on stdout) | 2 bad input
                                     (--anchor-text: each section also carries the raw visible and editable
                                     text ooxml_redline locates anchors in, for the BFF's anchor pre-check)
-  ooxml_redline.py PLAN DOCX REDLINE [--external E] [--clean C] [--dry-run] [--skip-unplaceable REPORT]
+  ooxml_redline.py PLAN DOCX REDLINE [--external E] [--clean C] [--dry-run] [--skip-unplaceable REPORT
+                                      [--comment-refused]]
                                     skip mode:              0 outputs written (read REPORT) | 2 bad input
                                                             | 3 the plan breaks the contract
                                     default mode:           0 ok | 2 bad input | 3 an edit does not fit, or the
                                                             plan breaks the contract
   summary_table.py PLAN REDLINE --out INTERNAL --intro MD [--refused REPORT]
                                                             0 ok | 2 bad input | 3 plan inconsistent with document
-  check_outputs.py PLAN INTERNAL CLEAN --original DOCX --external E [--refused REPORT]
+  check_outputs.py PLAN INTERNAL CLEAN --original DOCX --external E [--refused REPORT [--comment-refused]]
                                                             0 all checks pass | 1 a check failed | 2 bad input
 
 Skip-and-report mode (`skip_and_report`, ON by default; owner 2026-11-26 "A, with B as backup"): every edit that fits
 is applied, each refused edit is listed in REPORT by index and closed code, and summary_table / check_outputs get the
 report with --refused. Default mode (the switch off) keeps master's all-or-nothing exit 3.
+
+Skip mode always adds --comment-refused (task 015b; ooxml_redline.py and check_outputs.py): the INTERNAL redline gets a
+"Change to make by hand:" margin comment on the paragraph of each refused edit that resolved one, and on the paragraph of
+each plan `notes` entry that resolved one (the plan file is passed through untouched; `notes` is comment-only and never
+changes text). The external and clean copies carry none. REPORT then also holds notes_total and notes_refused
+([{"note": i, "code": c}], codes para_not_found / para_not_unique: no paragraph, no comment). Both keys are required here,
+validated, and not forwarded: the completion message and the operations set are unchanged.
 
 Exit 3 writes ONE JSON line on stderr: {"error": <text>, "code": <closed code>, "edit": <index>} ("bookmark" instead
 of "edit" for a bookmark failure); no "code" when the plan breaks the contract. ADR-015: "error" quotes clause text,
@@ -51,6 +59,7 @@ REFUSAL_CODES = frozenset({
 })
 EDIT_REFUSAL_CODES = REFUSAL_CODES - {"bookmark_exists"}
 BOOKMARK_REFUSAL_CODES = frozenset({"para_not_found", "para_not_unique", "bookmark_exists"})
+NOTE_REFUSAL_CODES = frozenset({"para_not_found", "para_not_unique"})
 _BOOKMARK_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 
 # Output file names (also the blob names under the run's out/ prefix: envelope.StagingPaths.output).
@@ -144,12 +153,14 @@ def exit3_result(stderr, skip_and_report):
 # --- skip-mode report validation ----------------------------------------------------------------------------------
 
 def parse_refused_report(data):
-    """Validate the engine's skip-mode REPORT.json. Returns (edits, bookmarks) or None if it breaks the contract."""
+    """Validate the engine's skip-mode REPORT.json (written with --comment-refused, so it carries the note counts too).
+    Returns (edits, bookmarks) or None if it breaks the contract."""
     try:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return None
-    keys = {"engine", "report_version", "edits_total", "edits_applied", "refused", "bookmarks_refused"}
+    keys = {"engine", "report_version", "edits_total", "edits_applied", "refused", "bookmarks_refused",
+            "notes_total", "notes_refused"}
     if not isinstance(doc, dict) or set(doc) != keys:
         return None
     if doc["engine"] != "ooxml_redline" or doc["report_version"] != 1:
@@ -159,6 +170,15 @@ def parse_refused_report(data):
         return None
     if not isinstance(doc["refused"], list) or not isinstance(doc["bookmarks_refused"], list):
         return None
+    notes_total = doc["notes_total"]
+    if not _is_index(notes_total) or not isinstance(doc["notes_refused"], list):
+        return None
+    noted = set()
+    for n in doc["notes_refused"]:
+        if not isinstance(n, dict) or set(n) != {"note", "code"} or not _is_index(n["note"]) or n["note"] >= notes_total \
+                or n["note"] in noted or n["code"] not in NOTE_REFUSAL_CODES:
+            return None
+        noted.add(n["note"])
     edits, bookmarks, seen = [], [], set()
     for r in doc["refused"]:
         if not isinstance(r, dict) or set(r) != {"edit", "code"}:
@@ -223,7 +243,7 @@ def run_redline(settings, plan, source, workdir, deadline):
     """dry-run, redline, summary, check (the nda-review sequence). Outputs are local files under `workdir`."""
     p = {name: os.path.join(workdir, name) for name in (INTERNAL, EXTERNAL, CLEAN, CHECK_REPORT, REFUSED_REPORT)}
     working = os.path.join(workdir, "redline-working.docx")
-    skip = ["--skip-unplaceable", p[REFUSED_REPORT]] if settings.skip_and_report else []
+    skip = ["--skip-unplaceable", p[REFUSED_REPORT], "--comment-refused"] if settings.skip_and_report else []
 
     def redline_step(args):
         rc, _, err = _run(settings, "ooxml_redline.py", [plan, source, working, *args, *skip], deadline)
@@ -242,7 +262,7 @@ def run_redline(settings, plan, source, workdir, deadline):
         if stop is not None:
             return stop
 
-    refused_edits, refused_bookmarks, refused_args = [], [], []
+    refused_edits, refused_bookmarks, refused_args, check_args = [], [], [], []
     if settings.skip_and_report:
         try:
             with open(p[REFUSED_REPORT], "rb") as f:
@@ -252,7 +272,8 @@ def run_redline(settings, plan, source, workdir, deadline):
         if parsed is None:
             return EngineResult(OUTCOME_CONTRACT_ERROR)
         refused_edits, refused_bookmarks = parsed
-        refused_args = ["--refused", p[REFUSED_REPORT]]
+        refused_args = ["--refused", p[REFUSED_REPORT]]  # summary_table takes the report only
+        check_args = [*refused_args, "--comment-refused"]
 
     rc, _, _ = _run(settings, "summary_table.py",
                     [plan, working, "--out", p[INTERNAL], "--intro", settings.summary_intro, *refused_args], deadline)
@@ -264,7 +285,7 @@ def run_redline(settings, plan, source, workdir, deadline):
         raise EngineRetryable("engine_failed")
 
     rc, out, _ = _run(settings, "check_outputs.py",
-                      [plan, p[INTERNAL], p[CLEAN], "--original", source, "--external", p[EXTERNAL], *refused_args],
+                      [plan, p[INTERNAL], p[CLEAN], "--original", source, "--external", p[EXTERNAL], *check_args],
                       deadline)
     if rc not in (0, 1):
         return EngineResult(OUTCOME_CONTRACT_ERROR)  # 2 = check_outputs could not read our own outputs

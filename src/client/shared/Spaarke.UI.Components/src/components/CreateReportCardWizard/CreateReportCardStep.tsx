@@ -27,6 +27,7 @@
  */
 import * as React from 'react';
 import { Text, Input, Textarea, Field, makeStyles, tokens } from '@fluentui/react-components';
+import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { DataverseLookupField } from '../LookupField/DataverseLookupField';
 import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
 import type { ILookupItem } from '../../types/LookupTypes';
@@ -60,14 +61,6 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalL,
-  },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
   },
   row: {
     display: 'grid',
@@ -222,12 +215,10 @@ export const CreateReportCardStep: React.FC<ICreateReportCardStepProps> = ({
   return (
     <div className={styles.form}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          Report Card Details
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter the details for the new report card. All fields except Name are optional.
-        </Text>
+        <WizardStepHeader
+          title="Report Card Details"
+          subtitle="Enter the details for the new report card. All fields except Name are optional."
+        />
       </div>
 
       {/* Details section */}

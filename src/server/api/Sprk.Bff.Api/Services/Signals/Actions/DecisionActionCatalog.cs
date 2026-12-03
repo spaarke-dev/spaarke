@@ -204,8 +204,8 @@ public static class DecisionActionCatalog
                 new("bcc", "Bcc", DecisionParameterKind.Text, Required: false,
                     Hint: "Blind-copied recipients; hidden from the others"),
                 // Task 043 / 070: which of the matter's outside firms the inquiry is to (sprk_regardingorganization).
-                new("outsideFirm", "Outside firm", DecisionParameterKind.Lookup, Required: false,
-                    Hint: "The outside firm the inquiry is to; recorded on the inquiry so replies are tracked per firm",
+                new("outsideFirm", "Addressee firm", DecisionParameterKind.Lookup, Required: false,
+                    Hint: "The outside firm this inquiry is addressed to; replies are tracked per firm",
                     LookupEntity: "sprk_organization"),
             ],
             [
@@ -277,8 +277,7 @@ public static class DecisionActionCatalog
         // spaarke-intake-pipeline-r1 task 017 (owner decision 2026-11-28, ontology-r1 condition (a)4): the intake approval Work Item's two
         // actions, about the request (sprk_servicerequest). Exactly one is taken (mutual Excludes). Approve releases the AI output to the
         // requester through the door's return, which cannot be called back (Tier4, external). WorkType is null on purpose: the Console's
-        // Decide lane has no card for an approval yet (task 019 adds the work type, its labels and the parity corpus); until then the
-        // item shows under "Other".
+        // card comes from the intake POLICY's work type (reviewIntake, task 019), not from this action's.
         new(ApproveIntakeCode, "Approve", DecisionLane.Decide, IsNextStep: false, WorkType: null,
             [new("note", "Approval note", DecisionParameterKind.TextArea, Required: false)],
             [

@@ -10,6 +10,10 @@
  * `invoiceReview`), which are decided in the Invoice Review page, not by work type. The work-type cards and Other EXCLUDE them,
  * so the non-All cards still partition the lane. Like Other it is shown only while it holds an item. The Do lane is unchanged.
  *
+ * Task 019: the Decide lane also has a "Review intake requests" card (work type `reviewIntake`: intake approval and triage items),
+ * right after Invoice decisions and, like it, shown only while it holds an item, so a lane with no intake item has exactly the cards it
+ * had. Its items leave Other; the non-All cards still partition the lane. In the Do lane the work type is not one of its types (Other).
+ *
  * The cards are LENSES ON MEMBERSHIP, not queues (FR-34): choosing one narrows the list the host already shows
  * (`filterLaneItems`); it never opens another list. Choosing the selected card again returns to All. A type whose count
  * falls to 0 is disabled by the card, and a selection that points at it resolves back to All (`resolveLaneFilterKey`),
@@ -46,6 +50,15 @@ export const LANE_WORK_TYPES: Readonly<Record<WorklistLane, ReadonlyArray<{ key:
   ],
 };
 
+/**
+ * The Decide lane's intake card (task 019): a card of its own, shown only while it holds an item (like Invoice decisions), so that a
+ * lane with no intake item is unchanged. Mirrored by `DecideLaneCategories.IntakeRequests` on the server (the shared parity corpus).
+ */
+export const INTAKE_WORK_TYPE: { key: WorkType; label: string } = {
+  key: 'reviewIntake',
+  label: 'Review intake requests',
+};
+
 /** One filter and the items it holds. */
 export interface LaneCountBucket {
   key: LaneFilterKey;
@@ -70,10 +83,15 @@ export function bucketLaneItems(items: readonly WorklistItem[], lane: WorklistLa
   const billing = lane === 'Decide' ? inLane.filter(hasInvoiceReview) : [];
   const rest = lane === 'Decide' ? inLane.filter(i => !hasInvoiceReview(i)) : inLane;
   if (billing.length > 0) buckets.push({ key: 'invoiceDecisions', label: 'Invoice decisions', items: billing });
+  // Intake items (Decide only) have their own card, while it holds an item; they leave Other.
+  const intake = lane === 'Decide' ? rest.filter(i => i.workType === INTAKE_WORK_TYPE.key) : [];
+  if (intake.length > 0) buckets.push({ key: INTAKE_WORK_TYPE.key, label: INTAKE_WORK_TYPE.label, items: intake });
   for (const t of types) {
     buckets.push({ key: t.key, label: t.label, items: rest.filter(i => i.workType === t.key) });
   }
-  const other = rest.filter(i => !i.workType || !typeKeys.has(i.workType));
+  const other = rest.filter(
+    i => !i.workType || (!typeKeys.has(i.workType) && !(lane === 'Decide' && i.workType === INTAKE_WORK_TYPE.key))
+  );
   if (other.length > 0) buckets.push({ key: 'other', label: 'Other', items: other });
   return buckets;
 }

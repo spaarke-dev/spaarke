@@ -3,7 +3,7 @@
  * Displays a list of accepted files with type-appropriate icons and remove buttons.
  *
  * Each row shows:
- *   - Type-appropriate icon (PDF / DOCX / XLSX)
+ *   - Type-appropriate icon (PDF / DOCX / XLSX / PPTX / TXT / MSG / EML)
  *   - File name (truncated with tooltip)
  *   - Formatted file size (KB / MB)
  *   - Remove button (DismissRegular)
@@ -12,7 +12,15 @@
  */
 import * as React from 'react';
 import { makeStyles, mergeClasses, tokens, Text, Button, Tooltip } from '@fluentui/react-components';
-import { DocumentPdfRegular, DocumentRegular, TableRegular, DismissRegular } from '@fluentui/react-icons';
+import {
+  DocumentPdfRegular,
+  DocumentRegular,
+  DocumentTextRegular,
+  MailRegular,
+  SlideTextRegular,
+  TableRegular,
+  DismissRegular,
+} from '@fluentui/react-icons';
 import { IUploadedFileListProps, IUploadedFile, UploadedFileType } from './fileUploadTypes';
 
 // ---------------------------------------------------------------------------
@@ -69,6 +77,9 @@ const useStyles = makeStyles({
   fileIconXlsx: {
     color: tokens.colorPaletteGreenForeground1,
   },
+  fileIconPptx: {
+    color: tokens.colorPaletteDarkOrangeForeground1,
+  },
   fileInfo: {
     display: 'flex',
     flexDirection: 'column',
@@ -119,6 +130,18 @@ const FileTypeIcon: React.FC<IFileIconProps> = ({ fileType }) => {
 
   if (fileType === 'xlsx') {
     return <TableRegular className={mergeClasses(styles.fileIcon, styles.fileIconXlsx)} aria-hidden="true" />;
+  }
+
+  if (fileType === 'pptx') {
+    return <SlideTextRegular className={mergeClasses(styles.fileIcon, styles.fileIconPptx)} aria-hidden="true" />;
+  }
+
+  if (fileType === 'txt') {
+    return <DocumentTextRegular className={styles.fileIcon} aria-hidden="true" />;
+  }
+
+  if (fileType === 'msg' || fileType === 'eml') {
+    return <MailRegular className={styles.fileIcon} aria-hidden="true" />;
   }
 
   // docx (default)

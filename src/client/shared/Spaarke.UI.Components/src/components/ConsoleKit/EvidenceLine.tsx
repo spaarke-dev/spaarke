@@ -33,6 +33,8 @@ export interface EvidenceLineProps {
   source?: string;
   /** When the value was true (ISO 8601); formatted for display. */
   asOf?: string | null;
+  /** The word before the date (default "as of"). A caller whose date is the witness record's own date says "dated". */
+  asOfLabel?: string;
   /** The clause this evidence tested. Absent or empty reads "context, not tested". */
   clause?: string | null;
   /** Optional seam: something to do with the line (for example an "Open in Spaarke" link), shown under its detail. Absent: nothing, as before. */
@@ -91,6 +93,7 @@ export const EvidenceLine: React.FC<EvidenceLineProps> = ({
   withheld,
   source,
   asOf,
+  asOfLabel = 'as of',
   clause,
   actions,
   className,
@@ -111,7 +114,7 @@ export const EvidenceLine: React.FC<EvidenceLineProps> = ({
   const asOfText = formatAsOf(asOf);
   const detail = [
     source,
-    asOfText ? `as of ${asOfText}` : null,
+    asOfText ? `${asOfLabel} ${asOfText}` : null,
     clause?.trim() ? `tested: ${clause.trim()}` : 'context, not tested',
   ]
     .filter((p): p is string => !!p)

@@ -23,6 +23,7 @@ The tool takes one optional argument, `category`. Leave it out to show everythin
 |---|---|
 | `all` | All (the default) |
 | `invoiceDecisions` | Invoice decisions |
+| `reviewIntake` | Review intake requests |
 | `askOutsideCounsel` | Ask outside counsel |
 | `approveOrRebudget` | Approve or rebudget |
 | `chaseReply` | Chase a reply |

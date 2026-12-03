@@ -293,7 +293,7 @@ Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice 
 - The indicator column shows one mark per line with a count, and its hover text names every mark.
 - The column menus are there.
 
-**Found and fixed on the work branch (faacce4231, not yet on dev):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). The fix gives each column its own width. Until it reaches dev you will still see equal columns. The sign-in problem from earlier is gone.
+**Found and fixed, now LIVE (PR #3413, 9bf61cb93d; page deployed by uac-r2 at 17:17Z):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). Each column now has its own width: checked by Claude on dev at 17:2xZ (tick 32 px, Indicators 52, Status 96, Date 88, Timekeeper 100, Narrative 120, Hours 64, Amount 88, Findings 72, Approved 88). At 1440 wide the lines panel is narrower than the ideal widths, so Timekeeper and Amount headers still shorten and Approved needs a sideways scroll; drag the splitter to widen the lines panel. **Caching:** a normal reload kept showing the old equal columns, because the app cached the old page. If you still see equal columns, clear the browser cache for the site (or use a private window). The sign-in problem from earlier is gone.
 
 Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
 
@@ -308,12 +308,32 @@ Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal a
 - [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
 - [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
 
-## AE. Close the invoice wizard while it processes (ISS-062, #3366): NOT READY. On the work branch, not merged; needs the master PR, then the Console updates itself and uac-r2 redeploys `sprk_createinvoicewizard`
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): ALL LIVE. Merged 2026-11-30 (PR #3408, 65c8f8c2bd); the Console deployed from it; the form launch (`sprk_createinvoicewizard`) deployed by uac-r2 from 9bf61cb93d at 17:17Z.
 
 Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
 
-- [ ] **Close while processing:** submit an invoice. While it says Processing, the caption reads "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes." and the button reads **Close**. Press Close: the wizard closes at once.
-- [ ] **The notification:** within about a minute or two, the bell at the top of the app shows "Invoice <number> accepted" (or refused, held for review, or could not be processed). Its link opens the invoice (or the submission, when there is no invoice).
-- [ ] **From the Console too:** start Create Invoice from the Spaarke Console, submit, press Close while it processes. Is the bell visible there, and does the notification arrive? (If the Console has no bell, say so: the wording then promises something the Console cannot show.)
+**Tested by Claude 2026-11-30 in the Console (your Chrome, dark mode), with your OK:** synthetic invoice B-0033 on LITG-153116, firm invoice number INV-2025-79967. Submitted at 17:16:29Z. The result screen showed Processing, the new note and **Close**, and Close shut the wizard at once. The invoice (INV-2025-79967.1, Morrison Foerster LLP) was accepted and In Review at 17:17:01Z, 32 s after submit. The bell pane then listed "Invoice INV-2025-79967 accepted" (Open invoice) and "Invoice ready for your review" (Open). The bell's badge still said "1 new" until the pane was opened. The test invoice stays on dev; reject or return it in Invoice Review if you want it out of the worklist.
+
+- [x] **Close while processing:** Processing, the caption "You can close this now…" and **Close**; Close shuts the wizard at once (Claude, Console).
+- [x] **The notification:** "Invoice INV-2025-79967 accepted" in the bell 32 s after submit (Claude). Not checked: where its "Open invoice" link goes.
+- [x] **From the Console too:** the Console has the bell and the notification arrived (Claude).
+- [ ] **From the record form:** the same from a matter's Create Invoice (the form launch page, live since 17:17Z). Owner 2026-11-30: submit works from the form; the Close-while-processing caption and button not yet confirmed there.
 - [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
 - [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
+
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ALL LIVE, ready to check. Merged #3454 (master fa7ece12a7). Console deployed from 2aa4d01cc4 (later 9340a84008). Page `sprk_invoicereviewpage` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash). A cached old page: reopen the tab or add a cache-busting reload.
+
+> **2026-12-01:** the theme session's deploys (04:10Z and 05:07Z) overwrote both pages with builds that did not include this work. uac-r2 redeployed both at 10:33Z from 9689a36915 (the theme tree plus master 569cfe88f8; contains #3454, #3460 and #3461; served review page sha d52608ad…f035, wizard sha 1d08b9b0…be30). **Claude checked AF and AG in the browser pane at about 10:45Z (items ticked below). Nothing was saved.** Note: the app kept serving the old cached page until the web resource was loaded fresh, so if you still see no hide icon, sign out and back in or wait for the cache to refresh.
+
+
+- [x] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice. *(Claude 2026-12-01: pass. Hidden on INV-0112-1 stayed hidden on INV-2025-79967; Show moves focus to Hide.)*
+- [x] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there. *(Claude 2026-12-01: pass. Disallow and the typed reason were both still there; not saved.)*
+- [x] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered. *(Claude 2026-12-01: pass. Drag 50→73%; Up 73→68, Down +5; End stops with the PDF at 160 px, Home with the row details at 120 px; Enter and double-click reset to 50; the position is stored.)*
+- [x] **Scrollbars (light mode only; dark not checked):** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Owner 2026-11-30: keep the ADR-051 rule and the thin scrollbar (path C); "hidden until hover" is liked as a possible later rule change, not built. *(Since then the owner made hide-until-hover solution-wide: #3461, merged at 569cfe88f8 and in this build. Claude 2026-12-01: the row details and the PDF are both thin; the thumb is hidden until the pointer is over the pane.)*
+
+## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): ALL LIVE, ready to check. Merged #3460 (master fa7ece12a7). Console deployed from 2aa4d01cc4; form launch `sprk_createinvoicewizard` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash).
+
+
+- [x] **Wording:** on a matter with two or more law firms, Create Invoice's Firm step says "This record has more than one law firm. Pick the one that issued this invoice." It no longer says "Your account belongs to more than one firm". *(Claude 2026-12-01: pass on MAT-000113 → Billing → Invoices → New Invoice; cancelled, nothing submitted.)*
+- [x] **Firm list:** a list of two firms shows no scrollbar. *(Claude 2026-12-01: pass for two firms; a long list not tried, as there is no such record.)* A long list scrolls down only, with the thin grey scrollbar.
+- [ ] **Portal unchanged in words:** the firm portal's submit page still says "Your account belongs to more than one firm…" (its firm list gets the same thin scrollbar).

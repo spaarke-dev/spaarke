@@ -32,42 +32,8 @@ import {
 import { initializeAuth, resolveViewerAuth } from './authInit';
 import { DocumentViewerApp } from './SpeDocumentViewer';
 import { getApiBaseUrl } from '../../shared/utils/environmentVariables';
-
-const THEME_STORAGE_KEY = 'spaarke-theme';
-const THEME_CHANGE_EVENT = 'spaarke-theme-change';
-
-type ThemePreference = 'light' | 'dark' | 'auto';
-
-function getUserThemePreference(): ThemePreference {
-  try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === 'light' || stored === 'dark' || stored === 'auto') return stored;
-  } catch {
-    /* ignore */
-  }
-  return 'auto';
-}
-
-function getEffectiveDarkMode(context: ComponentFramework.Context<unknown>): boolean {
-  const preference = getUserThemePreference();
-  if (preference === 'dark') return true;
-  if (preference === 'light') return false;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  if ((context as any)?.fluentDesignLanguage?.isDarkTheme !== undefined) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (context as any).fluentDesignLanguage.isDarkTheme;
-  }
-
-  const navbar = document.querySelector("[data-id='navbar-container']");
-  if (navbar) {
-    const bg = getComputedStyle(navbar).backgroundColor;
-    if (bg === 'rgb(10, 10, 10)') return true;
-    if (bg === 'rgb(240, 240, 240)') return false;
-  }
-
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-}
+// Deep dist/ path only (ADR-022, src/client/pcf/CLAUDE.md): never the bare barrel or a src/ path.
+import { getEffectiveDarkMode, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
 
 /**
  * Heuristics borrowed from the old PCF class. When the control is hosted inside
@@ -238,25 +204,8 @@ export const SpeDocumentViewerHost: React.FC<ISpeDocumentViewerHostProps> = ({ c
     };
   }, [designMode, ctxAny.webAPI]);
 
-  // Theme listener
-  useEffect(() => {
-    const handle = () => setIsDarkTheme(getEffectiveDarkMode(context));
-    const onStorage = (ev: StorageEvent) => {
-      if (ev.key === THEME_STORAGE_KEY) handle();
-    };
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const onMq = (ev: MediaQueryListEvent) => {
-      if (getUserThemePreference() === 'auto') setIsDarkTheme(ev.matches);
-    };
-    window.addEventListener('storage', onStorage);
-    window.addEventListener(THEME_CHANGE_EVENT, handle);
-    mq?.addEventListener('change', onMq);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener(THEME_CHANGE_EVENT, handle);
-      mq?.removeEventListener('change', onMq);
-    };
-  }, [context]);
+  // Theme listener (shared: spaarke-theme-change event + cross-tab storage change)
+  useEffect(() => setupThemeListener(setIsDarkTheme, context), [context]);
 
   const theme = isDarkTheme ? webDarkTheme : webLightTheme;
 

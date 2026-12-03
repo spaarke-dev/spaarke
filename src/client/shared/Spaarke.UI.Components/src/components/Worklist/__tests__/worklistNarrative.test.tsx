@@ -4,8 +4,8 @@
  *    never listed, and Know is not counted at all (row-contract requirement 4)
  *  - an answer whose entity-name scrub removed a term is dropped whole; so is one with no summary; a legacy `topAction`, `itemRefs`
  *    and channel narratives are ignored (no model-chosen top action)
- *  - the widget shows the Assistant's narrative, tagged as written by it, while no filter is on and hides it under ANY filter
- *    (a filter does not call the model)
+ *  - the widget shows the Assistant's narrative, tagged as written by it, whatever count filter is on (W-10 as amended, ISS-013): it
+ *    describes the whole list, and switching filters makes no new narrate call
  *  - negative: the narrative changes neither the membership nor the order of either lane
  *  - a failed or absent narrate is no narrative, never an error
  *
@@ -285,25 +285,33 @@ describe('WorklistWidget narrative', () => {
     expect(sent.categories.map(c => c.name)).toEqual([DECIDE_CATEGORY, DO_CATEGORY]);
   });
 
-  it('hides it under ANY filter and does not call the model for a filter; clearing the filter brings it back', async () => {
+  it('stays shown whatever card is selected, and switching cards makes no new narrate call', async () => {
     const service = serviceWithNarrate();
     renderWidget(service);
-    await screen.findByTestId('worklist-narrative');
+    const first = await screen.findByTestId('worklist-narrative');
+    const summary = within(first).getByTestId('worklist-narrative-summary').textContent;
     expect(service.narrate).toHaveBeenCalledTimes(1);
 
+    const stillShown = async () => {
+      const narrative = screen.getByTestId('worklist-narrative');
+      expect(within(narrative).getByTestId('worklist-narrative-summary')).toHaveTextContent(summary!);
+      expect(narrative).toHaveTextContent('4 of the items to do are past due.');
+    };
+
+    // A Do card, then another Do card, then a Decide card (both lanes filtered), then back to All: the summary describes the whole list.
     await userEvent.click(within(lane('Do')).getByRole('button', { name: /^Coming due,/ }));
-    expect(screen.queryByTestId('worklist-narrative')).not.toBeInTheDocument();
-
-    await userEvent.click(within(lane('Do')).getByRole('button', { name: 'Show all' }));
-    expect(await screen.findByTestId('worklist-narrative')).toBeInTheDocument();
-    expect(service.narrate).toHaveBeenCalledTimes(1);
-  });
-
-  it('hides it under a Decide filter too', async () => {
-    renderWidget(serviceWithNarrate());
-    await screen.findByTestId('worklist-narrative');
+    expect(within(lane('Do')).getByTestId('lane-showing-Do')).toBeInTheDocument();
+    await stillShown();
+    await userEvent.click(within(lane('Do')).getByRole('button', { name: /^Finish or reschedule,/ }));
+    await stillShown();
     await userEvent.click(within(lane('Decide')).getByRole('button', { name: /^Chase a reply/ }));
-    expect(screen.queryByTestId('worklist-narrative')).not.toBeInTheDocument();
+    expect(within(lane('Decide')).getByTestId('lane-showing-Decide')).toBeInTheDocument();
+    await stillShown();
+    await userEvent.click(within(lane('Do')).getByRole('button', { name: /^All/ }));
+    await userEvent.click(within(lane('Decide')).getByRole('button', { name: /^All/ }));
+    await stillShown();
+
+    expect(service.narrate).toHaveBeenCalledTimes(1);
   });
 
   it('does not change the membership or the order of either lane (no model output influences order)', async () => {

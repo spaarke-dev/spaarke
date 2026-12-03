@@ -114,6 +114,11 @@ public static class DecisionPlanEndpoints
 }
 
 /// <summary>The plan as the wizard consumes it.</summary>
+/// <param name="Prerequisites">spaarke-intake-pipeline-r1 task 025: what the caller must do before the plan's actions can be taken
+/// (today only a claim, <see cref="DecisionPlanPrerequisite.ClaimKind"/>), from the same server fact as the worklist row's <c>claim</c>.
+/// Null, and not serialized, when there is none, so every other plan serializes exactly as before.</param>
+/// <param name="RefusedEdits">spaarke-intake-pipeline-r1 task 015b (FR-09f): the edits left for the attorney to make by hand on an intake
+/// approval item (count, how many are listed, then index, reason code and topic id of each). Null, and not serialized, when there are none.</param>
 public sealed record DecisionPlanResponse(
     Guid SignalId,
     string Lane,
@@ -122,14 +127,20 @@ public sealed record DecisionPlanResponse(
     IReadOnlyList<DecisionActionDto> NextSteps,
     IReadOnlyList<DismissalReasonDto> DismissalReasons,
     RuleDescription? RuleDescription,
-    UnfinishedDecision? Unfinished = null)
+    UnfinishedDecision? Unfinished = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<DecisionPlanPrerequisite>? Prerequisites = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DecisionPlanRefusedEdits? RefusedEdits = null)
 {
     /// <param name="inquiryRecipient">Task 160 (D-179): the To pre-fill of <c>send-budget-inquiry</c> only; null leaves To empty.</param>
     /// <param name="parameterFacts">Task 167 (D-193): the resolved option lists and starting values of the parameters that name a source; null adds none.</param>
     /// <param name="unfinished">Task 191 fix round 1: the caller's unfinished review of this Signal, which the wizard resumes; null when none.</param>
+    /// <param name="prerequisites">Task 025: the plan's prerequisites; null when none.</param>
     internal static DecisionPlanResponse From(
         Guid signalId, DecisionLane lane, Guid policyVersionId, ResolvedDecisionPlan plan, RuleDescription? ruleDescription = null,
-        OutsideFirmContact? inquiryRecipient = null, DecisionParameterFacts? parameterFacts = null, UnfinishedDecision? unfinished = null) =>
+        OutsideFirmContact? inquiryRecipient = null, DecisionParameterFacts? parameterFacts = null, UnfinishedDecision? unfinished = null,
+        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null, DecisionPlanRefusedEdits? refusedEdits = null) =>
         new(signalId,
             lane.ToString(),
             policyVersionId,
@@ -137,11 +148,16 @@ public sealed record DecisionPlanResponse(
                 prefillTo: a.Code == BudgetInquiryExecutor.ActionCode && inquiryRecipient is { } r
                     ? [new DecisionRecipientDto(r.ContactId, r.Name, r.Email)]
                     : null,
-                parameterFacts)).ToList(),
+                parameterFacts,
+                prefillFirm: a.Code == BudgetInquiryExecutor.ActionCode && inquiryRecipient is { FirmId: { } firmId, FirmName: { Length: > 0 } firmName }
+                    ? new DecisionLookupPrefillDto(firmId, firmName)
+                    : null)).ToList(),
             plan.NextSteps.Select(a => DecisionActionDto.From(a, isRecommended: false, parameterFacts: parameterFacts)).ToList(),
             plan.DismissalReasons.Select(r => new DismissalReasonDto(r.Code, r.Label, r.CountsTowardSuppression, r.RequiresDetail)).ToList(),
             ruleDescription,
-            unfinished);
+            unfinished,
+            prerequisites,
+            refusedEdits);
 }
 
 public sealed record DecisionActionDto(
@@ -154,12 +170,15 @@ public sealed record DecisionActionDto(
     IReadOnlyList<string> EffectLines,
     IReadOnlyList<string> Excludes,
     string? Composer = null,
-    IReadOnlyList<DecisionRecipientDto>? PrefillTo = null)
+    IReadOnlyList<DecisionRecipientDto>? PrefillTo = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DecisionLookupPrefillDto? PrefillFirm = null)
 {
     /// <param name="prefillTo">Task 160 (D-179): the To starting value (the outside firm's contact), or null.</param>
+    /// <param name="prefillFirm">Issue #3549 (DI-194): the Addressee firm starting value, the firm whose contact supplied <paramref name="prefillTo"/>; null when there is none.</param>
     internal static DecisionActionDto From(
         DecisionActionDefinition a, bool isRecommended, IReadOnlyList<DecisionRecipientDto>? prefillTo = null,
-        DecisionParameterFacts? parameterFacts = null) =>
+        DecisionParameterFacts? parameterFacts = null, DecisionLookupPrefillDto? prefillFirm = null) =>
         new(a.Code, a.Label, a.WorkType, a.RecordClass.ToString(), isRecommended,
             a.Parameters.Select(p => new DecisionParameterDto(p.Code, p.Label, p.Kind.ToString(), p.Required, p.Hint, p.LookupEntity,
                 OptionsOf(p, parameterFacts), p.OptionsSource,
@@ -168,7 +187,8 @@ public sealed record DecisionActionDto(
             a.EffectLines,
             a.Excludes,
             a.Composer,
-            prefillTo);
+            prefillTo,
+            prefillFirm);
 
     /// <summary>A fixed list as declared; a named source's list as resolved (task 167); null when the parameter has neither or the plan
     /// route resolved none (a plan read without the resolver).</summary>
@@ -182,6 +202,9 @@ public sealed record DecisionActionDto(
 
 /// <summary>A recipient the wizard starts To with (task 160, D-179): a contact the caller can read, with an email address.</summary>
 public sealed record DecisionRecipientDto(Guid ContactId, string? Name, string Email);
+
+/// <summary>A lookup the wizard starts with a value (issue #3549, DI-194): the record's id and its display name.</summary>
+public sealed record DecisionLookupPrefillDto(Guid Id, string Name);
 
 public sealed record DecisionParameterDto(
     string Code,

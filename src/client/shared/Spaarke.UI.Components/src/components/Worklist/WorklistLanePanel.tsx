@@ -2,9 +2,11 @@
  * WorklistLanePanel - one lane of the worklist: heading with its count and its start button, the lane's count filters, the
  * "Showing n of m" line, and one MatterCard per core record in the route's order.
  *
- * Task 169 (D-195): each lane shows a subtitle under its title; the "Showing n of m" line, the aggregate row and the card list sit behind
- * a Show items / Hide items toggle that starts collapsed and is remembered per device (`useLaneOpen`). The title, count, start button
- * and count cards are always visible; choosing a count card opens the list.
+ * Task 169 (D-195, as amended by the owner 2026-11-30, ISS-013): each lane shows a subtitle under its title; the "Showing n of m" line,
+ * the aggregate row and the card list sit behind a Show items / Hide items toggle. The list starts COLLAPSED on every load and the open
+ * state is not remembered (component state only, nothing stored). The title, count, start button and count cards are always visible;
+ * choosing a count card only filters (it no longer opens the list): only "Show items" opens it. A host that has no room for a list
+ * (the Copilot widget, whose frame is sized from its content) passes `hideItemList`: no toggle and no list at all, cards only.
  *
  * Not exported from the barrel: it is part of `WorklistWidget`, like `IssueLine` is part of `MatterCard`.
  *
@@ -23,8 +25,7 @@ import { MetricCardRow } from '../WorkspaceShell/MetricCardRow';
 import { MatterCard } from './MatterCard';
 import { bucketLaneItems, buildLaneCountCards } from './laneCountFilters';
 import type { LaneFilterKey } from './laneCountFilters';
-import type { OpenItemEvent, WorklistItem, WorklistLane } from './types';
-import { useLaneOpen } from './useLaneOpen';
+import type { OpenItemEvent, WorklistCore, WorklistItem, WorklistLane } from './types';
 import { hiddenItemsNote } from './worklistView';
 import type { LaneView } from './worklistView';
 
@@ -41,8 +42,15 @@ export interface WorklistLanePanelProps {
   aggregateRow?: React.ReactNode;
   /** Optional per-item seam, passed to each `MatterCard` (see `MatterCardProps.renderItem`); absent keeps every item a standard line. */
   renderItem?: (item: WorklistItem) => React.ReactNode;
+  /** Optional per-item action seam, passed to each `MatterCard` (see `MatterCardProps.renderItemAction`); absent adds nothing to any row. */
+  renderItemAction?: (item: WorklistItem, core: WorklistCore | null) => React.ReactNode;
   /** Optional content rendered directly under the lane header, before the cards and the list; absent renders nothing. */
   belowHeader?: React.ReactNode;
+  /**
+   * Cards only (ISS-013): renders no Show / Hide items toggle and no list region, so the lane is its header, the count cards and the
+   * empty text. The start button still walks the visible (filtered) list. Default false: the Console shows the toggle and the list.
+   */
+  hideItemList?: boolean;
 }
 
 const LANE_COPY: Record<WorklistLane, { heading: string; subtitle: string; start: string; empty: string }> = {
@@ -82,10 +90,13 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
   onStart,
   aggregateRow,
   renderItem,
+  renderItemAction,
   belowHeader,
+  hideItemList = false,
 }) => {
   const styles = useStyles();
-  const [open, setOpen] = useLaneOpen(lane);
+  // Collapsed on every mount and never stored (ISS-013): a reload, or the lane coming back, starts closed.
+  const [open, setOpen] = React.useState(false);
   const subtitleId = React.useId();
   const regionId = React.useId();
   const copy = LANE_COPY[lane];
@@ -100,11 +111,8 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
     lane,
     items: view.allItems,
     selectedKey: view.filterKey,
-    // A metric card narrows the list, so choosing one opens the list it narrows (D-195).
-    onSelectKey: key => {
-      setOpen(true);
-      onSelectKey(key);
-    },
+    // A metric card only filters; it does not open the list (ISS-013). Only "Show items" opens it.
+    onSelectKey,
     doneToday,
     today,
   });
@@ -149,7 +157,7 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
 
       {total > 0 && <MetricCardRow layout="wide" ariaLabel={`${copy.heading} filters`} cards={cards} />}
 
-      {(total > 0 || aggregateRow) && (
+      {!hideItemList && (total > 0 || aggregateRow) && (
         <Button
           appearance="subtle"
           size="small"
@@ -166,40 +174,43 @@ export const WorklistLanePanel: React.FC<WorklistLanePanelProps> = ({
 
       {/* Kept mounted while collapsed (`hidden`): the view model and the start button's list never depend on the DOM.
           The flex class applies only while open: author `display: flex` would override the hidden attribute. */}
-      <div
-        id={regionId}
-        className={open ? styles.region : undefined}
-        hidden={!open}
-        data-testid={`lane-region-${lane}`}
-      >
-        {filtered && (
-          <div className={styles.showing} role="status" data-testid={`lane-showing-${lane}`}>
-            <Text size={200} className={styles.muted}>
-              Showing {shown} of {total} - {filterLabel}.
-            </Text>
-            <Link as="button" onClick={() => onSelectKey('all')}>
-              Show all
-            </Link>
+      {!hideItemList && (
+        <div
+          id={regionId}
+          className={open ? styles.region : undefined}
+          hidden={!open}
+          data-testid={`lane-region-${lane}`}
+        >
+          {filtered && (
+            <div className={styles.showing} role="status" data-testid={`lane-showing-${lane}`}>
+              <Text size={200} className={styles.muted}>
+                Showing {shown} of {total} - {filterLabel}.
+              </Text>
+              <Link as="button" onClick={() => onSelectKey('all')}>
+                Show all
+              </Link>
+            </div>
+          )}
+
+          {aggregateRow && !filtered && <div data-testid="worklist-aggregate-row">{aggregateRow}</div>}
+
+          <div className={styles.list}>
+            {view.groups.map(g => (
+              <MatterCard
+                key={g.key}
+                core={g.group.core}
+                items={g.items}
+                visibleList={view.visibleIds}
+                onOpenItem={onOpenItem}
+                note={hiddenItemsNote(g.hiddenCount, g.group.core?.typeLabel, g.group.core === null)}
+                today={today}
+                renderItem={renderItem}
+                renderItemAction={renderItemAction}
+              />
+            ))}
           </div>
-        )}
-
-        {aggregateRow && !filtered && <div data-testid="worklist-aggregate-row">{aggregateRow}</div>}
-
-        <div className={styles.list}>
-          {view.groups.map(g => (
-            <MatterCard
-              key={g.key}
-              core={g.group.core}
-              items={g.items}
-              visibleList={view.visibleIds}
-              onOpenItem={onOpenItem}
-              note={hiddenItemsNote(g.hiddenCount, g.group.core?.typeLabel, g.group.core === null)}
-              today={today}
-              renderItem={renderItem}
-            />
-          ))}
         </div>
-      </div>
+      )}
 
       {total === 0 && (
         <Text className={styles.muted} data-testid={`lane-empty-${lane}`}>

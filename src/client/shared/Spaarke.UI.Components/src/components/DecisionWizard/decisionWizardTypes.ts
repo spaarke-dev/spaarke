@@ -16,6 +16,7 @@
  */
 
 import type { ILookupItem } from '../../types/LookupTypes';
+import type { SignalClaimResult } from '../../utils/claimSignal';
 import type { DecisionOutcome, EvidenceTier, RecordClass, ResolutionType } from '../ConsoleKit';
 import type { WorklistCore, WorklistItem } from '../Worklist/types';
 
@@ -75,6 +76,17 @@ export interface DecisionAction {
   composer?: 'email' | null;
   /** Task 160 (D-179): the recipients To starts with (the outside firm's contact, read as the caller). Absent or null: To starts empty. */
   prefillTo?: DecisionRecipient[] | null;
+  /**
+   * Issue #3549 (DI-194): the Addressee firm (`outsideFirm`) starts with this firm: the one whose contact supplied `prefillTo`. A starting
+   * value, not a choice (the user can clear or change it, and it does not make the draft dirty). Absent or null: the field starts empty.
+   */
+  prefillFirm?: DecisionLookupPrefill | null;
+}
+
+/** A lookup value the plan pre-fills (issue #3549): the record's id and its display name. */
+export interface DecisionLookupPrefill {
+  id: string;
+  name: string;
 }
 
 /** A recipient the plan pre-fills To with (task 160): a contact the caller can read, with an email address. */
@@ -113,6 +125,51 @@ export interface DecisionPlan {
    * landed). The wizard resumes it: the review is posted again unchanged with `retry`, never as a new review id.
    */
   unfinished?: DecisionUnfinishedReview | null;
+  /**
+   * Task 025: what must be true before this item's actions can be taken, as the server describes it. A CLOSED set of kinds (only
+   * `claim` today): the wizard reads `claim` and ignores any other kind as if it were absent. Absent: nothing is required, as before.
+   */
+  prerequisites?: DecisionPrerequisite[];
+  /**
+   * Intake pipeline task 015b (FR-09f): the edits the run left for the attorney to make by hand, shown on the first step before any
+   * action. Read-only information the server attaches to an intake approval item; absent for every other plan and when nothing was left
+   * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
+   */
+  refusedEdits?: DecisionRefusedEdits | null;
+}
+
+/**
+ * The edits an intake run left for the attorney to make by hand (task 015b). `count` is exact; `shown` is how many `edits` lists (the run
+ * caps its list), so `shown` can be smaller than `count`.
+ */
+export interface DecisionRefusedEdits {
+  count: number;
+  shown: number;
+  edits: DecisionRefusedEdit[];
+}
+
+/** One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). */
+export interface DecisionRefusedEdit {
+  index: number;
+  code: string;
+  topicId?: string | null;
+}
+
+/**
+ * One prerequisite of a decision plan (task 025). `claim`: the item must be claimed by the caller before it is decided; `satisfied` is
+ * true when the caller holds the claim. `claimedByOther` is true when someone else holds it; `claimedByName` is then their display name
+ * only (never an id or an address), absent or null when masked.
+ */
+export interface DecisionPrerequisite {
+  kind: string;
+  satisfied: boolean;
+  claimedByName?: string | null;
+  claimedByOther?: boolean;
+  /**
+   * True when the item is unclaimed and the server found that the caller could claim it now (the checks the claim itself runs). The
+   * wizard offers Claim only then; absent or false (an older server, or a caller who cannot claim) offers none.
+   */
+  canClaim?: boolean;
 }
 
 /** Task 191 fix round 1: an unfinished review as the plan read returns it. */
@@ -269,6 +326,11 @@ export interface DecisionWizardService {
   getSuppression(signalId: string): Promise<SuppressionStatus>;
   /** Resolves with the 200 body; rejects with `DecisionCommitError` for anything else. */
   commit(signalId: string, review: DecisionReview): Promise<DecisionCommitResult>;
+  /**
+   * Claims the item for the caller (`POST /api/v1/signals/{signalId}/claim`, task 025). Never throws: `{ ok: false, message }` carries a
+   * fixed sentence to show. Optional so a host without one shows the claim prompt with no Claim button (the item stays blocked).
+   */
+  claim?(signalId: string): Promise<SignalClaimResult>;
 }
 
 // ---------------------------------------------------------------------------

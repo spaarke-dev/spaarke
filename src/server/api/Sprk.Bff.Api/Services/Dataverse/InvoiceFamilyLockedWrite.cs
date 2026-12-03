@@ -154,6 +154,22 @@ internal static class InvoiceFamilyLockedWrite
     internal static readonly string[] PersonStateColumns = ["isdisabled", "accessmode"];
 
     /// <summary>
+    /// The <c>accessmode</c> value as the record read returns it. <c>RetrieveRecordFieldsAsync</c> boxes a whole JSON number as a
+    /// <see cref="long"/> and any other number (a fraction) as a <see cref="double"/> (#3432; it once boxed every number as a double,
+    /// and a real read answered <c>0.0</c>, so matching only <see cref="long"/> denied every person). BOTH arms must stay: a whole
+    /// mode is the <see cref="long"/> (or an <see cref="int"/> from a test double), a whole <see cref="double"/> is still accepted,
+    /// and a fractional one, or any other shape, is unreadable (<see langword="null"/>, denied). The same shape
+    /// <c>ProjectMatterFiling.VersionOf</c> accepts.
+    /// </summary>
+    internal static long? AccessModeOf(object? value) => value switch
+    {
+        long l => l,
+        int i => i,
+        double d when d == Math.Floor(d) && d >= long.MinValue && d <= long.MaxValue => (long)d,
+        _ => null,
+    };
+
+    /// <summary>
     /// <see cref="PersonStateQuestion"/> for <paramref name="systemUserId"/>, read APP-ONLY through the existing record read
     /// (<see cref="IFieldMappingDataverseService.RetrieveRecordFieldsAsync"/>: <c>systemusers({id})?$select=isdisabled,accessmode</c>;
     /// no impersonation, so a disabled user cannot fault it). Allowed only when <c>isdisabled</c> is <c>false</c> and
@@ -189,7 +205,7 @@ internal static class InvoiceFamilyLockedWrite
 
             var enabled = row is not null && row.TryGetValue("isdisabled", out var disabled) && disabled is false;
             var mode = row is not null && row.TryGetValue("accessmode", out var value)
-                ? value switch { long l => l, int i => i, _ => (long?)null }
+                ? AccessModeOf(value)
                 : null;
             if (enabled && mode is { } m && WritingAccessModes.Contains(m))
                 return LockedWriteCheck.Allowed;

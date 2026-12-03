@@ -219,7 +219,8 @@ const FeedSyncBridgeHost: React.FC<IFeedSyncBridgeHostProps> = ({ ctx }) => {
       }
 
       // No selection → open the full Smart To Do Code Page at its default view.
-      ctx.onOpenWizard(SMART_TODO_CODE_PAGE_NAME, undefined, {
+      // `mode=dialog` (spaarke-mda-darkmode-theme-r3 FR-19): the page opens in a dialog, so it hides its theme toggle.
+      ctx.onOpenWizard(SMART_TODO_CODE_PAGE_NAME, "mode=dialog", {
         width: { value: 85, unit: "%" },
         height: { value: 85, unit: "%" },
       });

@@ -10,7 +10,7 @@
  *
  * Layout (matches mock-up):
  * ┌──────────────────────────────────────────────────────────────┐
- * │ My Workspace                         [Tasks ✓] [Bell 🔔]    │
+ * │ My Workspace                                   [Bell 🔔]    │
  * │ Welcome back, {email}                                         │
  * ├──────────────────┬───────────────────────────────────────────┤
  * │ Recent Activity  │  Upcoming Events & Tasks                  │
@@ -71,6 +71,7 @@ import { PageContainer } from '../components/PageContainer';
 import { SectionCard } from '../components/SectionCard';
 import { TruncatedListNotice } from '../components/TruncatedListNotice';
 import { ACCESS_LEVEL_LABELS } from '../components/record/recordAccess';
+import { recordPathFor } from '../components/detail/record-targets';
 import { AccessLevel } from '../types';
 
 // ---------------------------------------------------------------------------
@@ -907,7 +908,8 @@ export const OutsideCounselDashboard: React.FC = () => {
     };
   }, [context]);
 
-  const handleProjectClick = (projectId: string) => navigate(`/project/${projectId}`);
+  // D-53: the standalone project page is retired; a project opens in the record view on the workspace.
+  const handleProjectClick = (projectId: string) => navigate(recordPathFor('sprk_project', projectId) ?? '/');
 
   if (contextError) {
     return (
@@ -942,9 +944,6 @@ export const OutsideCounselDashboard: React.FC = () => {
         </div>
 
         <div className={styles.pageHeaderIcons}>
-          <Tooltip content="Tasks" relationship="label">
-            <Button appearance="subtle" size="small" icon={<CheckmarkCircleRegular />} aria-label="Tasks" />
-          </Tooltip>
           <NotificationsPopover items={notifications} />
         </div>
       </div>

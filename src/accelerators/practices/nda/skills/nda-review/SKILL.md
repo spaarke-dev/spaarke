@@ -28,8 +28,12 @@ which item is missing.
    posture, playbook folder, author name and initials, email behaviour.
 3. Ask ONE question card with only what has no saved default:
    - Our role: Disclosing / Receiving / Mutual
-   - Approach: Balanced / Aggressive / Light touch
+   - Approach: Balanced / Aggressive / Light touch (only Aggressive pushes clauses that already meet
+     the playbook's fallback towards its preferred position; see step 4)
    - Standards: <playbooks found> / Spaarke baseline / Upload one
+   - Next step: Review first, then redline / Straight to the redline (skip this question when the
+     request already says which: "just redline it" means straight; "review" or "check" means
+     review first)
 4. Running under an automation (no user present): ask nothing; use profile defaults, or mutual +
    balanced + baseline, and state them on page 1.
 
@@ -56,6 +60,14 @@ classify: compliant / fallback / deviation / missing / not-applicable / undeterm
 clause, a short quote, the playbook basis and the action (none / edit / comment / escalate).
 Prohibited-or-escalate hits are flagged to the user, never silently "fixed".
 
+**A clause at the playbook's fallback passes.** The playbook accepts its fallback as an end state, so
+status `fallback` means rating YELLOW, action `none` (or `comment` for a business confirmation) and
+no change to the text. If the user might still want the preferred position, add it to
+`open_questions` ("§7 meets the fallback; push for the preferred position?"). Apply this to every
+fallback topic the same way. Only with Approach = Aggressive may the plan move a fallback clause to
+the preferred position, and its comment then says it is a request, not a requirement.
+`review_visuals.py` refuses a plan that changes a fallback clause under any other approach.
+
 Write the result to `review.json` (`references/review-result.schema.json`): one entry for **every**
 checklist topic, each with `rating` (GREEN = preferred position; YELLOW = fallback or minor
 deviation; RED = prohibited / escalate, or a required protection missing; N/A), `status`,
@@ -80,14 +92,17 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
   with no change), `author`, `initials`, `date`.
 
 Check first: `python scripts/ooxml_redline.py edit-plan.json <original.docx> out.docx --dry-run`.
-Exit 3 names the edit that does not fit; fix the plan and repeat.
+Exit 3 names the edit that does not fit; fix the plan and repeat. Then check the review and the
+plan agree: `python scripts/review_visuals.py review.json edit-plan.json --topics references/topics.json`
+(no outputs). Exit 3 lists each disagreement (step 7a); fix and repeat.
 
 **Show the plan before building any file.** In chat: the provenance line, a table of the changes
 (number, section, topic, priority, one-line revision) High first, the escalations, and the open
 questions, as text in your chat reply before the card (the card shows only its question, and the
 user does not see text in a file or a tool step). Then ONE question card: Approve and build / Change something. Build only after
-approval; on a change, update `review.json` and the plan and show it again. Under an automation
-(no user present), skip the card and say so on page 1.
+approval; on a change, update `review.json` and the plan and show it again. With "Straight to the
+redline", show the same table, say "Building the redline now", and build without the card. Under
+an automation (no user present), skip the card and say so on page 1.
 
 ## 6. Build
 
@@ -108,7 +123,8 @@ output by hand. If a renderer is available (probe `tools`), render page 1 and lo
 `python scripts/review_visuals.py review.json edit-plan.json --topics references/topics.json --html dashboard.html --xlsx audit.xlsx --doc-link <agreement link, if known>`
 
 Exit 3 means the review and the plan disagree (a topic with edits marked action "none", an
-"edit" topic with no edit, a planned topic missing from the review). Fix `review.json` or the
+"edit" topic with no edit, a planned topic missing from the review, a fallback clause changed
+without Approach = Aggressive). Fix `review.json` or the
 plan, rebuild from step 6 if the plan changed, and run it again. Exit 2 lists invalid entries in
 `review.json`. Never write or edit the dashboard or the workbook by hand: every number in them
 must come from these two files.
@@ -123,8 +139,23 @@ must come from these two files.
 | dashboard.html | `<original name> - Review Dashboard.html` | the attorney: risk by topic, changes by priority, escalations |
 | audit.xlsx | `<original name> - Audit Pack.xlsx` | the file: topics, change log, escalations, with charts |
 
-Save beside the original (or the user's Cowork output folder). In chat: the provenance line, the
-top changes (High first), escalations, open questions, and anything flagged under guardrails.
+Save all five in this task's Cowork output folder, where Cowork creates files by default. There
+each file gets a card in your reply and a row under Output in the side panel, and one click opens
+it on the right: the redline in Word (with its tracked changes and comments), the dashboard as a
+page. A file saved anywhere else shows only as a name. If the user asks for another folder (such
+as beside the original), save the set in the output folder too, then copy it there.
+
+In chat, in this order:
+1. the provenance line;
+2. a table of every topic that is not GREEN (topic, section, rating, action), rating shown as
+   🔴 RED or 🟡 YELLOW, with the GREEN count below it and a one-line legend;
+3. the top changes (High first), escalations, open questions, and anything flagged under
+   guardrails;
+4. the files, each named by its file card or link (never a bare path), internal redline first,
+   then the dashboard, external redline, clean copy and audit pack, and this line: "Click the
+   redline to open it in Word on the right (Open in Word takes it to the desktop app); click the
+   dashboard to see it as a page."
+
 If the source already had tracked changes, say plainly: "The Clean Revised copy also accepts the
 other side's tracked changes; review them in the redline before using the clean copy."
 

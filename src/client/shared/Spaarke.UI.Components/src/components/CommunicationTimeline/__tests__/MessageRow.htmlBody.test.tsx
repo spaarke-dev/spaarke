@@ -6,7 +6,7 @@
  */
 import * as React from 'react';
 import { render } from '@testing-library/react';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { MessageRow } from '../subcomponents/MessageRow';
 import type { TimelineMessage } from '../CommunicationTimeline.types';
 
@@ -95,5 +95,34 @@ describe('MessageRow — class/id and paint-overflow CSS are dropped, and the bo
     expect(css).toMatch(/overflow-x:\s*auto/);
     // A height-constrained flex parent must not shrink the body and clip the end of a long email.
     expect(css).toMatch(/flex-shrink:\s*0/);
+  });
+});
+
+// Dark-mode email colours (spaarke-mda-darkmode-theme-r3 task 014). Dark is the stored Spaarke choice (`spaarke-theme`).
+describe('MessageRow — email colours follow the theme (task 014)', () => {
+  const OUTLOOK =
+    '<p title="o" style="color:rgb(36,36,36);margin:0">Outlook text</p><script>window.__row = 1;</script>';
+  const renderRow = (theme: typeof webLightTheme) =>
+    render(
+      <FluentProvider theme={theme}>
+        <MessageRow message={message(OUTLOOK)} depth={0} />
+      </FluentProvider>
+    );
+
+  afterEach(() => {
+    window.localStorage.removeItem('spaarke-theme');
+  });
+
+  it('dark: renders the adapted body (the near-black colour is gone, the sanitizer still ran)', () => {
+    window.localStorage.setItem('spaarke-theme', 'dark');
+    const { container } = renderRow(webDarkTheme);
+    expect(container.querySelector('[title="o"]')?.getAttribute('style')).toBe('margin:0');
+    expect(container.querySelector('script')).toBeNull();
+    expect((window as unknown as Record<string, unknown>).__row).toBeUndefined();
+  });
+
+  it('light: renders the body unchanged', () => {
+    const { container } = renderRow(webLightTheme);
+    expect(container.querySelector('[title="o"]')?.getAttribute('style')).toBe('color:rgb(36,36,36);margin:0');
   });
 });

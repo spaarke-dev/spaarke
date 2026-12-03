@@ -62,6 +62,7 @@ internal static class WorkforceRoleCeilingGate
     internal const string BillingEventTable = "sprk_billingevent";
     internal const string DecisionRecordTable = "sprk_decisionrecord";
     internal const string SignalTable = "sprk_signal";
+    internal const string ProcessingJobTable = "sprk_processingjob";
 
     // ── The route map (design note §0, owner round 101; review round 1 F1: every workforce-reachable route) ──────────
     // Each set is derived from what the route reads or writes: a read needs Read on every table whose rows it returns (the
@@ -76,6 +77,14 @@ internal static class WorkforceRoleCeilingGate
     /// <summary>Reading own service requests through the module-data seam (<c>/api/dataverse/fetch</c>, <c>/record</c>).</summary>
     internal static readonly IReadOnlyList<WorkforceCeilingRequirement> ReadServiceRequests = Set(
         (ServiceRequestTable, AccessRights.Read));
+
+    /// <summary>
+    /// <c>GET /servicerequests/{id}/runs</c> (spaarke-intake-pipeline-r1 task 024; uac-r2 ruling (a)): Read on the service request and on
+    /// <c>sprk_processingjob</c>, whose intake-run rows the route returns. Used by that route only. The role's processing-job Read is
+    /// part of the role's solution source (#2393); until then a role without it refuses the route (403, fail closed).
+    /// </summary>
+    internal static readonly IReadOnlyList<WorkforceCeilingRequirement> ReadServiceRequestRuns = Set(
+        (ServiceRequestTable, AccessRights.Read), (ProcessingJobTable, AccessRights.Read));
 
     /// <summary><c>GET /servicerequests/{id}/documents</c>, its <c>/content</c> and <c>/versions</c>.</summary>
     internal static readonly IReadOnlyList<WorkforceCeilingRequirement> ReadServiceRequestDocuments =

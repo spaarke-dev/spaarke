@@ -1,4 +1,4 @@
-$version = "1.6.6"
+$version = "1.6.9"
 $solutionName = "RegardingResolverSolution"
 $outputPath = "bin"
 

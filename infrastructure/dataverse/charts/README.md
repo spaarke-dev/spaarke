@@ -1,3 +1,27 @@
+# VisualHost Chart Definitions
+
+## Provisioning seed files (every new stamp)
+
+Provisioning (H12b, `DataverseWebApiChartDefSeeder`) embeds these files and writes each file's `record` object to
+`sprk_chartdefinition` on every new stamp. The list of embedded files is in
+`src/server/services/Sprk.Provisioning.ControlPlane.Core/Sprk.Provisioning.ControlPlane.Core.csproj`.
+
+| File | Row | Keyed by |
+|---|---|---|
+| `upcoming-todos-{matter,project,invoice,workassignment}.json` | Upcoming To Dos cards | `sprk_name` |
+| `matter-health.json`, `matter-budget.json`, `tasks-and-events.json` | Matter main form cards | fixed `recordId` |
+| `project-health.json`, `project-budget.json` | Project main form cards | fixed `recordId` |
+| `due-date-card-list.json` | Work Assignment main form card | fixed `recordId` |
+
+Main forms bind VisualHost to a chart row by the static `chartDefinitionId` form parameter, so a row a form references
+must keep its id: its file carries `recordId`, and the seeder upserts it by key. To change one of these cards, edit the
+file here (it is the source for new stamps), then update the row on existing environments. The fixed-id files were
+exported from spaarkedev1 on 2026-12-02 (ISS-057); reporting lookups are left out because VisualHost does not read them.
+
+The two finance files below are planning documents in a different format; they are not seeded.
+
+---
+
 # Finance Intelligence VisualHost Chart Definitions
 
 > **Created**: 2026-02-11

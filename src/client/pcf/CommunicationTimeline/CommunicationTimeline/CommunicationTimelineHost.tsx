@@ -8,9 +8,8 @@
  */
 
 import * as React from 'react';
-import { useMemo } from 'react';
 import { FluentProvider } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { usePcfTheme } from '@spaarke/ui-components/dist/pcf-safe';
 import { IInputs } from './generated/ManifestTypes';
 import { CommunicationTimelineApp } from './CommunicationTimelineApp';
 
@@ -20,10 +19,10 @@ export interface ICommunicationTimelineHostProps {
 }
 
 export const CommunicationTimelineHost: React.FC<ICommunicationTimelineHostProps> = ({ context, version }) => {
-  const theme = useMemo(() => resolveThemeWithUserPreference(context), [context]);
+  const { theme, isDark } = usePcfTheme(context);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%' }}>
+    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
       <CommunicationTimelineApp context={context} version={version} />
     </FluentProvider>
   );

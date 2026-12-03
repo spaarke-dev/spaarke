@@ -366,3 +366,7 @@ export * from './DecisionWizard';
 // registered by the host only when the probe says the caller can author policies (D-22). spaarke-ontology-platform-r1
 // task 104 (FR-56).
 export * from './OntologyAdmin';
+
+// RecordDecisions - one record's open Decide items decided in the embedded DecisionWizard, hosted by the Record Decisions dialog
+// code page (spaarke-intake-pipeline-r1 task 018, FR-11). Main barrel only: not pcf-safe.
+export * from './RecordDecisions';

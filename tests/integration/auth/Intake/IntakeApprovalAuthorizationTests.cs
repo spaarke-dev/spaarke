@@ -172,6 +172,43 @@ public sealed class IntakeApprovalAuthorizationTests
         bed.Run.Enqueued.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 025 (ontology-r1 condition): the Record Decisions dialog's claim block is UX only. A client that
+    /// skips it and commits an intake action on an item nobody has claimed is refused by the commit route's executor at preflight AND at
+    /// execute, with the existing reason code, and nothing is written.
+    /// </summary>
+    [Theory]
+    [InlineData("approve-intake")]
+    [InlineData("reject-intake")]
+    [InlineData("complete-triage")]
+    public async Task ACommitWithoutTheWizard_OnAnUnclaimedItem_IsRefusedAtPreflightAndAtExecute_AndNothingIsWritten(string code)
+    {
+        var bed = code == "complete-triage"
+            ? await new IntakeApprovalTestBed().NeedsTriageAsync()
+            : await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.Triggers.Clear();
+        IDecisionActionExecutor executor = code switch
+        {
+            "approve-intake" => new ApproveIntakeExecutor(bed.Service()),
+            "reject-intake" => new RejectIntakeExecutor(bed.Service()),
+            _ => new CompleteTriageExecutor(bed.Service()),
+        };
+        var parameters = code == "reject-intake" ? new Dictionary<string, string?> { ["reason"] = "Not ready" } : null;
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var preflight = await executor.PreflightAsync(ActionRequest(Alice, parameters), CancellationToken.None);
+        var execute = await executor.ExecuteAsync(ActionRequest(Alice, parameters), CancellationToken.None);
+
+        executor.Code.Should().Be(code);
+        preflight!.ReasonCode.Should().Be(DecisionActionReasons.InvalidState, "an unclaimed item is not in a state to be decided");
+        execute.Status.Should().Be(DecisionActionStatus.Refused);
+        execute.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        bed.WritesSince(before).Should().BeEmpty();
+        bed.Run.Enqueued.Should().BeEmpty();
+        bed.Run.Triggers.Should().BeEmpty();
+        bed.ClaimedBy().Should().BeNull();
+    }
+
     [Theory]
     [InlineData(IntakeApprovalAction.Approve)]
     [InlineData(IntakeApprovalAction.Reject)]

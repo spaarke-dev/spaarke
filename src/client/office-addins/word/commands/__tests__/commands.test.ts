@@ -450,10 +450,11 @@ describe('word/commands/index.ts', () => {
       expect(message.endsWith('…')).toBe(true);
     });
 
-    it('the dialog is large enough for an error and is never prompted for', async () => {
+    it('the dialog opens at the compact size and is never prompted for', async () => {
       mockApiPost.mockRejectedValue(serverRefusal({ status: 403, title: 'Forbidden', detail: 'No.' }));
       await runQuickSave(createMockEvent());
-      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 30, width: 35, promptBeforeOpen: false });
+      // Task 148 (owner 2026-12-02): compact, was 30 × 35.
+      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20, displayInIframe: true, promptBeforeOpen: false });
     });
 
     it('never opens the task pane on any path', async () => {
@@ -659,6 +660,21 @@ describe('word/commands/index.ts', () => {
       expect(lastNotifyStatus(displayDialogAsync)).toBe('error');
       expect(lastNotifyMessage(displayDialogAsync)).toMatch(/isn't set up/);
       expect(event.completed).toHaveBeenCalledTimes(1);
+    });
+
+    it('notify_DarkHost_PassesThemeDarkToTheNoticePage (task 148)', () => {
+      Object.assign(process.env, { ORG_URL: '' });
+      const context = global.Office.context as unknown as { officeTheme?: { bodyBackgroundColor: string } };
+      context.officeTheme = { bodyBackgroundColor: '#292929' };
+      try {
+        commands.openSpaarke(createMockEvent());
+        const url = new URL(lastNotifyCall(displayDialogAsync)![0] as string);
+        expect(url.searchParams.get('status')).toBe('error');
+        expect(url.searchParams.get('theme')).toBe('dark');
+        expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20 });
+      } finally {
+        delete context.officeTheme;
+      }
     });
 
     it('completes even when the opener throws', () => {

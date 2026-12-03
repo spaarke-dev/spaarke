@@ -9,12 +9,14 @@ import {
   tokens,
   useFluent,
 } from '@fluentui/react-components';
+import { useActivateModal } from '@fluentui/react-tabster';
 import { ChevronLeft20Regular, ChevronRight20Regular } from '@fluentui/react-icons';
 import { ModalWindowControls } from '../ModalWindowControls/ModalWindowControls';
 import { ModalScrollArea } from './ModalScrollArea';
 import { getSurfaceStyle, SIZE_SPEC, type SprkModalSize, type SprkModalLayout } from './sizes';
 import { useSidePaneLayering } from './sidePaneLayering';
 import { scheduleFocusReturn } from '../../utils/focusReturn';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalProps } from './SprkModal.types';
 
 export type { SprkModalDismiss, SprkModalBodyScroll, SprkModalNav, SprkModalProps } from './SprkModal.types';
@@ -167,21 +169,10 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
-    // Modern thin scrollbar (the Fluent 2 / Win11 look) — the STANDARD. Thin,
-    // rounded, inset thumb; darkens on hover; reserves gutter so content doesn't
-    // shift when the bar appears.
+    // The canonical thin scrollbar (hidden until hover, ADR-051 A1); the gutter
+    // stays reserved so content doesn't shift when the body starts to overflow.
     scrollbarGutter: 'stable',
-    scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-    '::-webkit-scrollbar': { width: '10px', height: '10px' },
-    '::-webkit-scrollbar-thumb': {
-      backgroundColor: tokens.colorNeutralStroke1,
-      borderRadius: tokens.borderRadiusCircular,
-      border: '2px solid transparent',
-      backgroundClip: 'content-box',
-    },
-    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-    '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+    ...thinScrollbarStyle,
   },
   bodyPadded: { padding: tokens.spacingHorizontalL },
   footer: {
@@ -342,6 +333,27 @@ export const SprkModal: React.FC<SprkModalProps> = ({
   // when the flag clears.
   const modalType = surfaceInert ? 'non-modal' : dismiss === 'alert' ? 'alert' : nonBlocking ? 'non-modal' : 'modal';
   const hasFooter = Boolean(footer || footerStart);
+
+  // #1906: a blocking modal that opens makes ITS Tabster modal layer the active one. Fluent leaves that to focus, which
+  // is not enough when one modal opens as another closes (Quick Start launching a wizard): the new surface is focused
+  // before Tabster has built its layer, so the focus activates nothing; the closing modal's layer then goes, Tabster
+  // falls back to "no active modal", and its 250 ms aria-hidden pass hides every modal, the new one included. The
+  // wizard is then invisible to screen readers and Tab is not trapped in it. Only the closed -> open edge: a modal whose
+  // side-pane yield ends must not take the layer from a host wizard above it (task 198). `useActivateModal` defers to
+  // the next tick, after Tabster has read the surface's attributes.
+  const activateModal = useActivateModal();
+  const activatedForOpenRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!open) {
+      activatedForOpenRef.current = false;
+      return;
+    }
+    if (activatedForOpenRef.current) return;
+    activatedForOpenRef.current = true; // the open edge is spent even when it opens hidden or yielding: focus decides later
+    if (hidden || modalType === 'non-modal') return;
+    const surface = surfaceRef.current;
+    if (surface) activateModal(surface);
+  }, [open, hidden, modalType, activateModal]);
 
   // Browse guard (`nav.onBeforeNavigate`): without one, navigate synchronously; with one, navigate only
   // when it allows it. A throwing / rejecting guard blocks the move (fail closed) and is reported with a

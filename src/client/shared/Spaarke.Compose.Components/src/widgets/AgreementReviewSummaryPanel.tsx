@@ -69,6 +69,7 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { Dismiss16Regular, ArrowSort16Regular } from '@fluentui/react-icons';
+import { thinScrollbarStyle } from '@spaarke/ui-components';
 
 const useStyles = makeStyles({
   // UAT round-5 #1 — the OUTER shell. The panel now lives INSIDE the editor's top region (below the
@@ -99,16 +100,8 @@ const useStyles = makeStyles({
     maxHeight: '32vh',
     overflowY: 'auto',
     // UAT round-8 #1 — a MODERN thin scrollbar (the round-4 scrollbar-hidden + down-arrow FAB was
-    // reverted per reviewer request). Thin, rounded, low-contrast thumb; transparent track.
-    scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-    '::-webkit-scrollbar': { width: '8px', height: '8px' },
-    '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
-    '::-webkit-scrollbar-thumb': {
-      backgroundColor: tokens.colorNeutralStroke1,
-      borderRadius: '4px',
-    },
-    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStrokeAccessible },
+    // reverted per reviewer request). The canonical thin scrollbar (hidden until hover, ADR-051 A1).
+    ...thinScrollbarStyle,
   },
   // UAT round-4 #2 / round-7 #2 — the title + sort control sit in a STICKY light-gray header bar that
   // stays pinned at the top of the card while the findings scroll beneath it.

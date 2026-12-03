@@ -513,6 +513,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// #3261: the enabled systemuser of an Entra object id, or null — the same oid → systemuserid resolution the send uses
+    /// (an enabled user only, #1576). The CommunicationPostSend job's archive bell calls it when the send could not resolve its
+    /// sender (a shared-mailbox send whose lookup failed), so the person who sent the email is still told it was not filed.
+    /// </summary>
+    internal Task<Guid?> FindEnabledSystemUserAsync(Guid objectId, CancellationToken ct) =>
+        _communicationService.QuerySystemUserByAzureAdOidAsync(objectId.ToString("D"), ct);
+
+    /// <summary>
     /// Returns the id of an existing email-archive <c>sprk_document</c> for the communication, or null.
     /// Used for idempotent on-demand archival (task 044), and by the CommunicationPostSend job after a 409 archive_in_progress
     /// (ISS-010 part E run 3: the archive that held the lock may have finished).
@@ -2731,12 +2739,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 cancellationToken);
 
+            // Task 243 fix round 1: the email has gone out, so its send count, its record and its Internet-Message-Id stamp are
+            // written whatever the caller does now. The sender's Sent Items capture can wait a few seconds, long enough for a request
+            // abort or a caller's linked timeout to land; a cancelled token would make the record create throw ("non-fatal") and
+            // leave a delivered email with no row. Same rule as the post-send tail below (tailCt) and TryEnqueuePostSendAsync.
+            var afterSendCt = CancellationToken.None;
+
             // Step 4b: Increment daily send count (best-effort — don't fail the send)
             if (senderAccount is not null)
             {
                 try
                 {
-                    await _accountService.IncrementSendCountAsync(senderAccount.Id, cancellationToken);
+                    await _accountService.IncrementSendCountAsync(senderAccount.Id, afterSendCt);
                 }
                 catch (Exception incEx)
                 {
@@ -2751,7 +2765,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, cancellationToken);
+                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
             }
             catch (Exception dvEx)
             {
@@ -2766,13 +2780,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
                 await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, cancellationToken);
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
             if (communicationId.HasValue && !request.DeferPostSend)
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, cancellationToken);
+                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
             }
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
@@ -2785,7 +2799,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    var archiveAccount = await _accountService.GetSendAccountByEmailAsync(senderResult.Email, cancellationToken);
+                    var archiveAccount = await _accountService.GetSendAccountByEmailAsync(senderResult.Email, afterSendCt);
                     if (archiveAccount is not null)
                     {
                         archiveOutgoingOptIn = archiveAccount.ArchiveOutgoingOptIn ?? true;
@@ -2804,9 +2818,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
-            // Run 3b (review F1): the inline fallback's tail runs to completion whatever the caller's token (the email is sent; the
-            // non-deferred tail below was never bounded by a caller that gave up either). Otherwise the caller's token.
-            var tailCt = cancellationToken;
+            // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
+            // so a caller that cancels during the capture's wait must not cost it its thread, .eml, attachment rows or participant index.
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
@@ -2822,8 +2835,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred)
                     {
-                        tailCt = CancellationToken.None;
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, tailCt);
+                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
                     }
                 }
             }
@@ -2852,14 +2864,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
                     archivedDocumentId = await ArchiveToSpeAsync(
-                        request, partialResponse, communicationId.Value, tailCt,
+                        request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
                         sentAttachments: fileAttachments ?? [],
                         sentSources: attachmentSources ?? [],
                         filedCommunication: preparedRecord);
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
-                    await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, tailCt);
+                    await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
                 }
                 catch (Exception archEx)
                 {
@@ -2879,7 +2891,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, cancellationToken, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
                     }
                     catch (Exception attArchEx)
                     {
@@ -2914,7 +2926,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         request.AttachmentDocumentIds,
                         attachmentNames,
                         correlationId,
-                        cancellationToken,
+                        afterSendCt,
                         Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
                 }
                 catch (Exception attEx)
@@ -2949,7 +2961,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, senderResult.Email!),
                         archivedDocumentId,
-                        tailCt);
+                        afterSendCt);
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -2967,13 +2979,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 await WriteParticipantIndexAsync(
                     communicationId.Value, senderResult.Email, null,
-                    request.To, request.Cc, request.Bcc, tailCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt);
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, tailCt);
+                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
             }
 
             if (inlinePostSendOwner is not null)
@@ -3133,11 +3145,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 ct);
 
+            // Task 243 fix round 1: the email has gone out, so its record and its Internet-Message-Id stamp are written whatever the
+            // caller does now (see the shared-mailbox path above).
+            var afterSendCt = CancellationToken.None;
+
             // Step 5: Create Dataverse communication record (best-effort)
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, ct);
+                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
             }
             catch (Exception dvEx)
             {
@@ -3152,29 +3168,30 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
                 await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, ct);
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
             if (communicationId.HasValue && !request.DeferPostSend)
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, ct);
+                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
             }
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
-            // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is the FromMailbox account when the
-            // request names one (unchanged), otherwise the signed-in user's own mailbox: the address resolved from the caller's token claims
-            // above (userEmail), never a request value (#2672). One account read per send, and only when the send will be archived.
+            // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is always the signed-in user: the
+            // address resolved from the caller's token claims above (userEmail) is the account the email goes out as, so its switch is the one
+            // that counts. A request's FromMailbox is client-supplied and may not be the sending account, so it is never read here (#2672,
+            // #3119). One account read per send, and only when the send will be archived.
             var archive = ShouldArchiveOutgoing(request, communicationId.HasValue ? preparedRecord : null);
             Guid? archivedDocumentId = null;
             string? archivalWarning = null;
             bool archiveOutgoingOptIn = true;
             if (archive)
             {
-                var optInMailbox = request.FromMailbox ?? userEmail;
+                var optInMailbox = userEmail;
                 try
                 {
-                    var senderAccount = await _accountService.GetSendAccountByEmailAsync(optInMailbox, ct);
+                    var senderAccount = await _accountService.GetSendAccountByEmailAsync(optInMailbox, afterSendCt);
                     if (senderAccount is not null)
                     {
                         archiveOutgoingOptIn = senderAccount.ArchiveOutgoingOptIn ?? true;
@@ -3184,7 +3201,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     _logger.LogWarning(
                         optInEx,
-                        "Failed to check ArchiveOutgoingOptIn for user sender {FromMailbox} (defaulting to true) | CorrelationId: {CorrelationId}",
+                        "Failed to check ArchiveOutgoingOptIn for user sender {SenderMailbox} (defaulting to true) | CorrelationId: {CorrelationId}",
                         optInMailbox, correlationId);
                 }
             }
@@ -3193,9 +3210,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
-            // Run 3b (review F1): the inline fallback's tail runs to completion whatever the caller's token (the email is sent; the
-            // non-deferred tail below was never bounded by a caller that gave up either). Otherwise the caller's token.
-            var tailCt = ct;
+            // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
+            // so a caller that cancels during the capture's wait must not cost it its thread, .eml, attachment rows or participant index.
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
@@ -3209,8 +3225,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred)
                     {
-                        tailCt = CancellationToken.None;
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, tailCt);
+                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
                     }
                 }
             }
@@ -3238,14 +3253,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
                     archivedDocumentId = await ArchiveToSpeAsync(
-                        request, partialResponse, communicationId.Value, tailCt,
+                        request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
                         sentAttachments: fileAttachments ?? [],
                         sentSources: attachmentSources ?? [],
                         filedCommunication: preparedRecord);
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
-                    await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, tailCt);
+                    await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
                 }
                 catch (Exception archEx)
                 {
@@ -3265,7 +3280,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
                     }
                     catch (Exception attArchEx)
                     {
@@ -3301,7 +3316,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         request.AttachmentDocumentIds,
                         attachmentNames,
                         correlationId,
-                        ct,
+                        afterSendCt,
                         Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
                 }
                 catch (Exception attEx)
@@ -3336,7 +3351,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, userEmail),
                         archivedDocumentId,
-                        tailCt);
+                        afterSendCt);
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -3355,13 +3370,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 await WriteParticipantIndexAsync(
                     communicationId.Value, userEmail, null,
-                    request.To, request.Cc, request.Bcc, tailCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt);
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, tailCt);
+                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
             }
 
             if (inlinePostSendOwner is not null)
@@ -4545,6 +4560,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
 
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Task 146: how many of the send's attachments carry each own name (case-insensitive, as the stored names are kept
+        // apart), so a repeated name's copy carries its stored file's " (n)" and a name that occurs once keeps its own.
+        var ownNameCounts = attachments
+            .Where(a => !string.IsNullOrWhiteSpace(a.Name))
+            .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
@@ -4594,7 +4617,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
 
                 // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
-                var spePath = $"{communicationId:N}_{SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames)}";
+                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
+
+                // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
+                // on the attachment's own name. sprk_filename keeps the own name.
+                attachmentDoc["sprk_documentname"] = TruncateTo(
+                    // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+                    SpeUploadPath.AttachmentDocumentName(
+                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200),
+                    200);
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
                 if (fileHandle?.Id is null)

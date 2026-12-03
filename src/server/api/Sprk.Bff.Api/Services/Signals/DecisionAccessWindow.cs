@@ -434,6 +434,11 @@ internal sealed class DecisionAccessWindowCallerClient : IDataverseUserClient, I
     public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
         _window.RouteGetAsync(_inner, relativePath, cancellationToken);
 
+    /// <summary>spaarke-intake-pipeline-r1 task 025: a data read with display text, the caller's own read, never a record-access question
+    /// the window answers; passed straight to the real client (declared here so the interface default, a plain GET, is never used).</summary>
+    public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        _inner.GetWithFormattedValuesAsync(relativePath, cancellationToken);
+
     public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken)
     {
         _window.ForgetRecordAccess();

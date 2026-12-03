@@ -475,3 +475,7 @@ shared/taskpane/services/__tests__/savedEmailAttachments.sameName.test.ts
 shared/taskpane/components/__tests__/SaveFlow.unreadableAddVisible.test.tsx
 shared/taskpane/services/__tests__/savedEmailAttachments.countsOnlySaveable.test.ts
 shared/taskpane/services/__tests__/savedEmailAttachments.cloudLinks.test.ts
+shared/taskpane/components/__tests__/SaveFlow.savedCardActions.test.tsx
+packaging/__tests__/mergeUnifiedManifest.sharedMailbox.test.ts
+# --- Task 148 (owner 2026-12-02): compact, themed Quick Save dialog ---
+word/commands/__tests__/quickSaveDialog.compactThemed.test.ts

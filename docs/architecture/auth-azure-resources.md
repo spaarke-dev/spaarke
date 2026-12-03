@@ -899,7 +899,7 @@ api://{client-id}/user_impersonation
 ```
 
 **API Permissions** (Delegated):
-- Microsoft Graph: `Files.ReadWrite.All`, `Sites.ReadWrite.All`, `User.Read`, `Mail.Send`
+- Microsoft Graph: `Files.ReadWrite.All`, `Sites.ReadWrite.All`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` (threaded replies: Graph `createReply` makes a draft)
 - Dynamics CRM: `user_impersonation`
 
 **Known Client Applications**: *(configured after PCF and Code Page prod client registrations are created)*

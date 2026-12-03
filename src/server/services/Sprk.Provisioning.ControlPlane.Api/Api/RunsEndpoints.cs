@@ -1457,6 +1457,13 @@ public static class RunsEndpoints
             return (limit.RejectionCode, $"nonSecretParameters: {limit.Diagnostic}");
         }
 
+        // eBilling opt-in (#2232 / #1915): exact 'true' | 'false', and Model 1 only — the rule H2a applies again.
+        if (Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.Validate(tenancyModel, parameters)
+            is Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeOutcome.Invalid ebilling)
+        {
+            return (ebilling.RejectionCode, $"nonSecretParameters: {ebilling.Diagnostic}");
+        }
+
         return null;
 
         static bool IsBlank(IDictionary<string, string> values, string key)

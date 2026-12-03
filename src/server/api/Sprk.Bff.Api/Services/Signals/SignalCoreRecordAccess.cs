@@ -175,14 +175,15 @@ public sealed class SignalCoreRecordAccess
 
     /// <summary>
     /// The decision: readability and, for a Do-lane Signal, the "mine" rule (D-141). Read routes never pass
-    /// <paramref name="enforceDoLaneMine"/>. False is for the commit route only, which then calls <see cref="ConfirmDoLaneMineAsync"/>
-    /// itself unless it is returning or resuming the caller's own recorded review of the same content; an allowed Do-lane decision
-    /// carries its subject for that later call. (One method, not an overload: the route ledger requires every body of
+    /// <paramref name="enforceDoLaneMine"/>. False is for two routes only: the commit route, which then calls <see cref="ConfirmDoLaneMineAsync"/>
+    /// itself unless it is returning or resuming the caller's own recorded review of the same content (an allowed Do-lane decision
+    /// carries its subject for that later call); and the claim route (intake task 025, uac-r2 F4), which claims only Decide-lane
+    /// items and answers every other lane with the uniform 404, so the "mine" rule must not answer 503/403 first. (One method, not an overload: the route ledger requires every body of
     /// <c>AuthorizeAsync</c> to reach the caller-identity client.)
     /// </summary>
     /// <param name="signalId">The Signal.</param>
     /// <param name="ct">Cancellation.</param>
-    /// <param name="enforceDoLaneMine">False only for the commit route (see above).</param>
+    /// <param name="enforceDoLaneMine">False only for the commit and claim routes (see above).</param>
     /// <param name="coreReads">Ontology task 205 (DI-146): the commit route's memo for ONE request, so a row of items on one core record
     /// reads that record's catalog row and asks the caller's Read on it once, not once per item. Only an answer that ALLOWED is kept, keyed
     /// by the core record itself (table and id); every Signal row is still read as the caller. Null (every other route): nothing is kept.</param>

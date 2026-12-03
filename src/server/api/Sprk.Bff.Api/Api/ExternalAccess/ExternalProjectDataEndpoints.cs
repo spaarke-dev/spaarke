@@ -131,7 +131,7 @@ public static class ExternalProjectDataEndpoints
         // GET /api/v1/external/projects/{id}/documents
         group.MapGet("/projects/{id:guid}/documents", GetDocuments)
             .WithName("GetExternalProjectDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadProjectDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.Project))
             .WithSummary("Get documents for a Secure Project")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -263,7 +263,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/matters/{id:guid}/documents", GetMatterDocuments)
             .WithName("GetExternalMatterDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadMatterDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.Matter))
             .WithSummary("Get documents for a matter the caller can read")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -304,7 +304,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/workassignments/{id:guid}/documents", GetWorkAssignmentDocuments)
             .WithName("GetExternalWorkAssignmentDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadWorkAssignmentDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.WorkAssignment))
             .WithSummary("Get documents for a work assignment the caller can read")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -345,7 +345,7 @@ public static class ExternalProjectDataEndpoints
 
         group.MapGet("/servicerequests/{id:guid}/documents", GetServiceRequestDocuments)
             .WithName("GetExternalServiceRequestDocuments")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.ReadServiceRequestDocuments)
+            .RequireWorkforceCeiling(ReadCeiling(ExternalDataService.DocumentParentKind.ServiceRequest))
             .WithSummary("Get documents for a service request the caller submitted")
             .Produces<ExternalDocumentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -669,10 +669,7 @@ public static class ExternalProjectDataEndpoints
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return DenyDocumentParent(parentKind);
 
-        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
-        // is hidden, even when it is also filed under this record (one seam call per page).
-        var documents = await HideInvoiceLinkedAsync(
-            await dataService.GetDocumentsAsync(parentKind, parentId, callerContext, ct), callerContext, hideInvoices, logger, "documents", ct);
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, callerContext, dataService, hideInvoices, logger, ct);
         return Results.Ok(new ExternalDocumentListResponse
         {
             Value = documents.Value,
@@ -683,8 +680,134 @@ public static class ExternalProjectDataEndpoints
             // route's ceiling filter refuses (FR-06).
             CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
                         && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
+            // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
+            // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
+            // (this parent's Read was just confirmed above) and declares DeleteCeiling; for a Dataverse-decided caller it also
+            // asks Dataverse's Delete on the row, so the list asks that caller's sprk_document Delete privilege (review F4). The
+            // per-row halves (the creator stamp, the row's other parents, and the privilege's depth against the row's owner,
+            // #3433) stay with the client and the route; the route decides every delete.
+            CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteDocumentPrivilege, logger, ct),
         });
     }
+
+    /// <summary>
+    /// The documents the list route returns for a parent the caller already holds Read on: the parent's documents
+    /// (<see cref="ExternalDataService.GetDocumentsAsync"/>, with its root rule and narrowing) minus those of an invoice the caller may
+    /// not see.
+    /// </summary>
+    private static async Task<ExternalCollectionResponse<ExternalDocumentDto>> VisibleDocumentsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct) =>
+        // Task 130-0 fix round 1: a document that belongs to an invoice the caller may not see (sprk_invoice or sprk_relatedinvoice)
+        // is hidden, even when it is also filed under this record (one seam call per page).
+        await HideInvoiceLinkedAsync(
+            await dataService.GetDocumentsAsync(parentKind, parentId, caller, ct), caller, hideInvoices, logger, "documents", ct);
+
+    /// <summary>
+    /// The ids of the documents the caller's own <c>GET /{parent}/{id}/documents</c> would list (spaarke-intake-pipeline-r1 task 024, for
+    /// the run-status route's output ids): the list route's workforce ceiling (<see cref="ReadCeiling"/>, the set its group filter checks),
+    /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
+    /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
+    /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// </summary>
+    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+        ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
+        ExternalModuleRegistry modules, IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, ILogger logger,
+        CancellationToken ct)
+    {
+        // Review 2 F4: the list route's ceiling first — a caller the list would refuse (403) sees none of its ids here either.
+        if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, ReadCeiling(parentKind), ct))
+            return new HashSet<Guid>();
+
+        var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
+            caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
+        if (upstreamFault is not null)
+            return null;
+        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+            return new HashSet<Guid>();
+
+        var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
+        return documents.Value
+            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
+    }
+
+    /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
+    /// route and <see cref="ListedDocumentIdsAsync"/> read one definition.</summary>
+    private static IReadOnlyList<WorkforceCeilingRequirement> ReadCeiling(ExternalDataService.DocumentParentKind parentKind) =>
+        parentKind switch
+        {
+            ExternalDataService.DocumentParentKind.Project => WorkforceRoleCeilingGate.ReadProjectDocuments,
+            ExternalDataService.DocumentParentKind.Matter => WorkforceRoleCeilingGate.ReadMatterDocuments,
+            ExternalDataService.DocumentParentKind.WorkAssignment => WorkforceRoleCeilingGate.ReadWorkAssignmentDocuments,
+            ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.ReadServiceRequestDocuments,
+            _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
+        };
+
+    /// <summary>The <c>sprk_document</c> Delete privilege, as the privilege reader names it.</summary>
+    internal const string DeleteDocumentPrivilege = "prvDeletesprk_Document";
+
+    /// <summary>The <c>sprk_event</c> Delete privilege, as the privilege reader names it (the events lists' and GET's <c>canDelete</c>).</summary>
+    internal const string DeleteEventPrivilege = "prvDeletesprk_Event";
+
+    /// <summary>
+    /// R4 D-27 review F4: for a caller whose access Dataverse decides (<see cref="CallerPrincipal.DataverseConfirmsWrites"/>), the
+    /// delete route also needs Dataverse's Delete on the row (<see cref="AuthorizeDeleteOwnAsync"/> step 2b), so the list offers
+    /// Delete only when the caller holds the row kind's Delete privilege (<c>sprk_document</c>: <see cref="DeleteDocumentPrivilege"/>;
+    /// <c>sprk_event</c>: <see cref="DeleteEventPrivilege"/>), asked through the same reader the list's
+    /// <c>canCreate</c> uses. Every other caller is asked nothing (<see langword="true"/>). An unanswered question (no
+    /// answer, or a throw) is <see langword="false"/>; only the caller's own cancellation is rethrown. Whether that privilege's
+    /// depth reaches a given row's owner is per row and stays with the route (#3433).
+    /// </summary>
+    private static async Task<bool> DataverseAdmitsDeleteAsync(
+        CallerPrincipal caller,
+        Func<string, CancellationToken, Task<bool?>> readCallerPrivilege,
+        string privilege,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!caller.DataverseConfirmsWrites)
+            return true;
+
+        bool? holds;
+        try
+        {
+            holds = await readCallerPrivilege(privilege, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            logger.LogWarning(ex,
+                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", privilege);
+            return false;
+        }
+
+        if (holds is null)
+        {
+            logger.LogWarning(
+                "[WF-AUTHZ] Dataverse gave no answer whether the caller holds {Privilege}: the list offers no Delete.",
+                privilege);
+            return false;
+        }
+
+        return holds.Value;
+    }
+
+    /// <summary>
+    /// The workforce ceiling the document delete route (<c>DELETE /documents/{id}</c>, its <c>RequireWorkforceCeiling</c>)
+    /// declares for a document under a parent of this kind: one route serves every kind, so every kind maps to its set.
+    /// </summary>
+    private static IReadOnlyList<WorkforceCeilingRequirement> DeleteCeiling(ExternalDataService.DocumentParentKind parentKind) =>
+        parentKind switch
+        {
+            ExternalDataService.DocumentParentKind.Project
+                or ExternalDataService.DocumentParentKind.Matter
+                or ExternalDataService.DocumentParentKind.WorkAssignment
+                or ExternalDataService.DocumentParentKind.ServiceRequest => WorkforceRoleCeilingGate.DeleteDocument,
+            _ => Array.Empty<WorkforceCeilingRequirement>(), // AdmitsAsync refuses an empty set
+        };
 
     /// <summary>The workforce ceiling the upload route of a document parent kind declares (its <c>RequireWorkforceCeiling</c>).</summary>
     private static IReadOnlyList<WorkforceCeilingRequirement> UploadCeiling(ExternalDataService.DocumentParentKind parentKind) =>
@@ -1273,7 +1396,7 @@ public static class ExternalProjectDataEndpoints
     /// speaks of the caller's create privilege on the record's TABLE, not of attaching to this record: a user who can never
     /// create a project but can file a to-do against one would be refused, and the reverse let through. Attaching to a
     /// record is AppendTo everywhere else in the BFF (<c>OperationAccessPolicy</c>: <c>entity.associate_document</c>,
-    /// <c>event.attach_regarding</c>). Append, Share and Dataverse's CreateAccess carry nothing here.
+    /// <c>event.attach_regarding</c>, which also asks Read since #3181). Append, Share and Dataverse's CreateAccess carry nothing here.
     /// <para>The Create mapped here is then kept only when the caller also holds the child table's Create privilege
     /// (<see cref="WithDataverseRightsAsync"/>, task 036 fix round 1, F1): AppendTo says "may attach to this record", the
     /// privilege says "may create that kind of row", and Dataverse asks both of a user creating the child in MDA.</para>
@@ -1879,8 +2002,8 @@ public static class ExternalProjectDataEndpoints
             dataService, modules, storageResolver, fileStore, entityService, logger, ct, hideInvoices);
 
     private static IResult DenyRoot(ExternalDataService.TodoRootKind rootKind) =>
-        Results.Problem(statusCode: 403, title: "Forbidden",
-            detail: $"You do not have access to this {RootNoun(rootKind)}");
+        Results.Problem(statusCode: 403, title: "Forbidden", detail: $"You do not have access to this {RootNoun(rootKind)}",
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = "sdap.access.deny.insufficient_rights" }); // ADR-019: the siblings' stable code
 
     /// <summary>The user-facing noun of a root kind in a problem detail ("project", "matter", "work assignment").</summary>
     private static string RootNoun(ExternalDataService.TodoRootKind rootKind) => rootKind switch
@@ -2452,6 +2575,11 @@ public static class ExternalProjectDataEndpoints
             Value = rows,
             Truncated = events.Truncated,
             CanCreate = canCreate,
+            // R4 review F1 (FR-06/07): the event delete route's list-level answer (the documents list's D-27 rule): Read on the
+            // root was confirmed above; the route's own ceiling (DeleteEvent) and, for a Dataverse-decided caller, the sprk_event
+            // Delete privilege. The creator stamp stays per row on the client; the route decides every delete.
+            CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct),
             CanCreateTask = canCreateTask,
             CreatableEventTypes = creatable.Select(ToTypeOptionDto).ToList(),
         });
@@ -3283,7 +3411,11 @@ public static class ExternalProjectDataEndpoints
             && await EventEditDecisionAsync(callerContext, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
                 httpContext: httpContext) == EventEditDecision.Allowed;
         var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct);
-        return Results.Ok(WithAffordances(served, canEdit, mayAssign, withRegarding: true));
+        var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
+        // R4 review F1: the delete route's answer apart from the creator stamp (the lists' canDelete; Read on every parent was just proved above).
+        affordances.CanDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                                && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct);
+        return Results.Ok(affordances);
     }
 
     /// <summary>

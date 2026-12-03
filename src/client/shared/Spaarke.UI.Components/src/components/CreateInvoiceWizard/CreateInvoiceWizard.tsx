@@ -204,6 +204,8 @@ const CorrectionHost: React.FC<ICorrectionHostProps> = ({
       renderAccepted={renderAccepted}
       processingNote={INTERNAL_PROCESSING_NOTE}
       processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
+      firmChoiceIntro={INTERNAL_FIRM_CHOICE_INTRO}
+      firmChoiceNotice={INTERNAL_FIRM_CHOICE_NOTICE}
     />
   );
 };
@@ -218,6 +220,13 @@ const keepPollingWhileHeld = (status: InvoiceSubmissionStatusView): boolean => i
 export const INTERNAL_PROCESSING_NOTE =
   "You can close this now. Processing continues, and you'll get a notification in the app (the bell) when it finishes.";
 export const INTERNAL_PROCESSING_CLOSE_LABEL = 'Close';
+
+// Owner 2026-11-30: the firm step said "Your account belongs to more than one firm", the firm portal's words. Here the firms listed are
+// the ones linked to the chosen record (D-106), so the internal host says that.
+export const INTERNAL_FIRM_CHOICE_INTRO =
+  'This record has more than one law firm. Pick the one that issued this invoice.';
+export const INTERNAL_FIRM_CHOICE_NOTICE =
+  'The record you chose has more than one law firm. Choose the firm this invoice is from.';
 
 // ---------------------------------------------------------------------------
 // CreateInvoiceWizard
@@ -330,6 +339,8 @@ const CreateInvoiceWizard: React.FC<ICreateInvoiceWizardProps> = ({
       renderAccepted={renderAccepted}
       processingNote={INTERNAL_PROCESSING_NOTE}
       processingCloseLabel={INTERNAL_PROCESSING_CLOSE_LABEL}
+      firmChoiceIntro={INTERNAL_FIRM_CHOICE_INTRO}
+      firmChoiceNotice={INTERNAL_FIRM_CHOICE_NOTICE}
     />
   );
 };

@@ -85,6 +85,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(CostEnvelopeIntake.EstimatedMonthlyUsdParameterKey),
                 RunInput.Intake("openaiPinFreshnessMinDays", required: false),
                 RunInput.Intake("openAiLocation", required: false),   // T247: H0's OpenAI probes (else westus3)
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: H0 also checks Content Understanding quota
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("currentBffVersion", required: false),
                 RunInput.Intake("currentSolutionVersion", required: false),
@@ -103,6 +104,9 @@ public static class HandlerRunInputs
                 RunInput.Intake("openAiLocation", required: false),
                 RunInput.Intake("provisionedOn", required: false),
                 RunInput.Intake("signalrEnabled", required: false),
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // eBilling: customer.bicep deployEbilling
+                // eBilling: with provisionedOn, marks a run against an existing stamp (the ebillingEnabled-absent check).
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
             ],
             [HandlerIds.H2b] =
             [
@@ -156,6 +160,12 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.StorageBlobEndpoint)),   // T186 follow-up: SessionFileStore__BlobEndpoint
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId)),   // T266: Ontology__Writer__ManagedIdentityClientId
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
+                // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
+                // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
+                RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
+                RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
+                RunInput.Output(nameof(InterStepState.DataverseOrganizationId), required: false),
                 RunInput.Output(nameof(InterStepState.BffAppRegId)),
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),   // T245b: Dataverse__ServiceUrl / __EnvironmentUrl
                 RunInput.Output(nameof(InterStepState.SpeContainerId)),    // T227c: EmailProcessing__DefaultContainerId / Communication__ArchiveContainerId
@@ -170,6 +180,8 @@ public static class HandlerRunInputs
                 // T228: the environment the operator created — H5 adopts it, never creates one.
                 RunInput.Intake(IntakeParameterCatalog.DataverseEnvUrl),
                 RunInput.Intake(IntakeParameterCatalog.EnvironmentName, required: false),
+                // eBilling: the WhoAmI organization id is required when H2a deployed eBilling.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
             ],
             [HandlerIds.H6] =
             [
@@ -210,6 +222,18 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.OntologyWriterSystemUserId)),
                 // T267 (#2618): the ontology writer's own business unit (H10) — S24 checks it by id and resolves the role there.
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId)),
+            ],
+            [HandlerIds.H7c] =
+            [
+                Tenant,
+                // #2429: H7b's environment and identity — the environment H5 adopted, signed in to as the BFF app registration (H3).
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                RunInput.Output(nameof(InterStepState.BffAppRegId)),
+                // The customer's top business unit H10 created — the owner teams live there (never the root).
+                RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
+                // Task 267/269: the ontology writer's own unit (H10) — never a customer unit; checked against the unit of its
+                // name (absent → found by name only, as scripts/common/OntologyWriterUnit.ps1 does).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],
             [HandlerIds.H8] =
             [
@@ -260,13 +284,27 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): every guest is placed in the customer's business unit (H10), never the root.
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
             ],
-            [HandlerIds.H12a] = [Tenant, RunInput.Output(nameof(InterStepState.DataverseEnvUrl))],
+            [HandlerIds.H12a] =
+            [
+                Tenant,
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+            ],
             [HandlerIds.H12b] =
             [
                 Tenant,
                 // Data-setup plan D4: legal-standard (default, stored at CreateRun) | none — the starter taxonomy pack.
                 RunInput.Intake(IntakeParameterCatalog.ReferenceDataPack, required: false),
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // #2300: the policies scope owns the rows it creates by the restricted-content owner team H7c recorded (H12b <- H7c, a
+                // direct edge since the #2429 review; also H12b <- H11 <- H7 <- H9 <- H7c).
+                RunInput.Output(nameof(InterStepState.RestrictedContentOwnerTeamId)),
+                // #2429 (FR-39): the field-mapping and search-index catalog scopes own the rows they create by the customer configuration
+                // owner team H7c recorded (same edges as above).
+                RunInput.Output(nameof(InterStepState.CustomerConfigurationOwnerTeamId)),
+                // #3515: the catalog rows name the stamp's own search service (H2a) and indexes H2b verified there
+                // (H12b <- H11 <- H7 <- H9 <- H4b <- H2b <- H2a).
+                RunInput.Output(nameof(InterStepState.AiSearchEndpoint)),
+                RunInput.Output(nameof(InterStepState.AiSearchIndexNames)),
             ],
             [HandlerIds.H12c] =
             [
@@ -308,6 +346,8 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
+                RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],
             [HandlerIds.H14] =
             [

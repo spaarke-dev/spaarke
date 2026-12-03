@@ -53,6 +53,13 @@ public sealed record IntakeHarnessRequest
     /// re-drove the run. A repeat delivery of the same start keeps the number. 1 for a step that is not external.
     /// </summary>
     public int DispatchAttempt { get; init; } = 1;
+
+    /// <summary>
+    /// True on the delivery of the run's job that is the last one the broker will make (<c>JobContract.IsFinalDelivery</c>): a step that
+    /// would otherwise throw a transient fault for a retry, and can end in a defined outcome that lets the run go on, ends in it now.
+    /// A step that has no such outcome ignores this.
+    /// </summary>
+    public bool IsFinalDelivery { get; init; }
 }
 
 /// <summary>Which FR-07 stage a harness step belongs to (it is shown as the run's current stage while it runs).</summary>
@@ -151,6 +158,38 @@ public sealed record IntakeHarnessPersistResult
 
     /// <summary>What to return through the door once approved (or immediately when no approval is required).</summary>
     public IntakeHarnessReturnPayload ReturnPayload { get; init; } = new();
+
+    /// <summary>
+    /// The standard the outputs were produced against, name and version (task 015, NFR-09: e.g. "Spaarke NDA – Mutual v1.2"),
+    /// stamped on the run. Null when the harness works against no standard.
+    /// </summary>
+    public string? SourceStandard { get; init; }
+
+    /// <summary>
+    /// Task 015 (FR-09f, skip-and-report): the edits that were NOT applied and are left for the attorney to make by hand, so the run
+    /// shows them before the external copy is approved. Codes and ids only, never clause text.
+    /// </summary>
+    public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; init; } = Array.Empty<IntakeRefusedEdit>();
+}
+
+/// <summary>
+/// One edit of a plan that was not applied (task 015): where it was refused (<see cref="Sources"/>), its 0-based index, the closed
+/// reason code, and its pinned topic id (empty when it named none). Never clause or plan text (ADR-015).
+/// </summary>
+public sealed record IntakeRefusedEdit(string Source, int Edit, string Code, string TopicId)
+{
+    /// <summary>The closed set of <see cref="Source"/> values.</summary>
+    public static class Sources
+    {
+        /// <summary>
+        /// Not in the plan the final engine pass ran: refused by the BFF's exact-match pre-check (first, or after its one rewrite), or a
+        /// refused edit with no accepted rewrite (task 015b). <see cref="Edit"/> is numbered after that plan's edits (Nf + i).
+        /// </summary>
+        public const string Precheck = "precheck";
+
+        /// <summary>The final engine pass refused it in skip-and-report mode; <see cref="Edit"/> is its index in the plan that pass ran.</summary>
+        public const string Engine = "engine";
+    }
 }
 
 /// <summary>Why the registry did or did not return a harness.</summary>

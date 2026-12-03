@@ -22,6 +22,19 @@
                                   end on the current version, is DRIFT (never rewritten).
       sprk_enabled             -> set to No on CREATE only. The script never changes it on an existing row: turning a policy on is
                                   the owner's review decision.
+      sprk_domain              -> sprk_policy is shared by the rule domains. An existing row whose sprk_domain is not empty or
+                                  Ontology belongs to another domain: the apply (and -WhatIf) refuses before ANY write, non-zero;
+                                  -Verify reports it and exits 1. It is never written.
+      administrator's change   -> an administrator's change made through the product wins (the rule H12b and H13 use,
+                                  PolicyComparison.AdministratorChangeOf). A policy an administrator RETIRED (statecode not 0), or
+                                  one whose sprk_currentversion names an active, open version of the same policy that is not in the
+                                  definition (an administrator's PUBLISH), gets no write and is not drift: the run, -WhatIf and
+                                  -Verify print "left as is" for it. After a publish the definition's versions must still exist,
+                                  unchanged, with the earlier ones keeping their ends. A pointer to a version that does not exist, is
+                                  another policy's, is inactive or is ended is not a publish: -Verify reports DRIFT and the apply
+                                  refuses it before any write of that policy (it is never re-pointed over).
+      judge before write       -> every row of a policy is judged before the policy's first write, so a refusal leaves nothing of
+                                  that policy half-written.
     After a write the rows are read back and compared; any difference fails the script.
 
     Before anything else (also in -WhatIf and -Verify) the definition is linted: it parses, ids and codes are unique, every
@@ -95,8 +108,8 @@ $KindRules = @{
     'do-lane-policies'        = @{ Lane = 'Do'; NextSteps = $NextStepCodes; Codes = @('mark-complete', 'reschedule', 'reassign', 'send-reminder', 'extend-response-date', 'record-the-response') }
     'know-promotion-policies' = @{ Lane = 'Decide'; NextSteps = $NextStepCodes; Codes = @('send-budget-inquiry', 'revise-budget', 'approve-variance', 'assign-work', 'assign-task') }
     # spaarke-intake-pipeline-r1 task 017 (config/intake-approval.policies.json, run through scripts/intake/Apply-IntakeApprovalPolicy.ps1): the intake
-    # approval plan offers only its own two actions and no Next steps, and its policy may leave workType empty (the Console shows it under Other
-    # until task 019 adds an approval work type). The intake codes are in no other kind's list, so no other plan can offer them.
+    # approval plan offers only its own two actions and no Next steps, and its policy may leave workType empty (it then shows under Other;
+    # task 019 sets the "Review intake requests" work type on both intake policies, so the definition no longer does). The intake codes are in no other kind's list, so no other plan can offer them.
     # Task 016 adds the triage policy (POL-INTAKE-TRIAGE) to the same definition and kind: its plan offers complete-triage alone.
     'intake-approval-policies' = @{ Lane = 'Decide'; NextSteps = @(); Codes = @('approve-intake', 'reject-intake', 'complete-triage'); AllowNoWorkType = $true }
 }
@@ -244,9 +257,25 @@ Write-Host "Definition OK: $DefinitionPath ($(@($definition.policies).Count) pol
 function Get-OwnerSelect { if ($script:OwnerTeamId) { ',_ownerid_value' } else { '' } }
 
 function Get-PolicyRow([string]$Id) {
-    $r = Invoke-Dv GET "$ApiBase/sprk_policies?`$select=sprk_policyid,sprk_name,sprk_policycode,sprk_shortname,sprk_lane,sprk_subjecttype,sprk_worktype,sprk_severity,sprk_priority,sprk_countstowardsuppression,sprk_enabled,statecode,_sprk_currentversion_value$(Get-OwnerSelect)&`$filter=sprk_policyid eq $Id" $null
+    $r = Invoke-Dv GET "$ApiBase/sprk_policies?`$select=sprk_policyid,sprk_name,sprk_policycode,sprk_shortname,sprk_lane,sprk_subjecttype,sprk_worktype,sprk_severity,sprk_priority,sprk_countstowardsuppression,sprk_enabled,statecode,_sprk_currentversion_value,sprk_domain$(Get-OwnerSelect)&`$filter=sprk_policyid eq $Id" $null
     if (@($r.value).Count -eq 0) { return $null }
     $r.value[0]
+}
+
+# sprk_policy is shared by the rule domains (sprk_domain, global choice sprk_policydomain: Billing 100000000, Ontology 100000001,
+# Docketing 100000002). This script writes ontology policies only: a row is ours when sprk_domain is empty or Ontology, the rule of the
+# BFF's RuleDomains.IsOntologyPolicy (Services/Signals/RuleDomain.cs) and of the control plane's port (PolicyRuleDomains.cs). Any other
+# value, or a value of another type, is another domain's row: $null for ours, otherwise the live value named for a message (fail closed).
+$OntologyPolicyDomain = 100000001
+function Get-ForeignPolicyDomain($row) {
+    $domain = $row.sprk_domain
+    if ($null -eq $domain) { return $null }
+    if (($domain -is [int] -or $domain -is [long]) -and [long]$domain -eq $OntologyPolicyDomain) { return $null }
+    "'$domain' ($($domain.GetType().Name))"
+}
+
+function Get-DomainRefusal($p, $row) {
+    "policy $($p.code) ($($p.policyId)) is not an Ontology policy: its sprk_domain is $(Get-ForeignPolicyDomain $row). It collides with a policy of another rule domain; an administrator must resolve the collision. Nothing is written for it."
 }
 
 function Get-VersionRow([string]$Id) {
@@ -294,6 +323,49 @@ function Get-VersionDiffs($p, $v, $row) {
     if ($row.statecode -ne 0) { $diffs.Add('statecode') }
     if (Get-InForceToDiff $p $v $row) { $diffs.Add((Get-InForceToDiff $p $v $row)) }
     $diffs
+}
+
+# ---- an administrator's change wins (#2300) -----------------------------------------------------------------------
+# The rule of the control plane's PolicyComparison.AdministratorChangeOf, which the H12b seed and the H13 check ask too, so the three
+# cannot diverge. It applies to an Ontology row only (the domain is judged first):
+#   'Retired'   the policy's statecode is not 0 (the product's Retire). Nothing is written for it or its versions; -Verify judges
+#               presence and domain only.
+#   'Published' sprk_currentversion names a version that is NOT one of the definition's, and that row exists, is bound to this policy,
+#               is active and is open (the product's publish: a new version, the old current one ended, the pointer moved). Nothing is
+#               written for the policy or its versions. Its managed columns, the pointer and the end of the definition's current version
+#               (which that publish ended) are not judged; every definition version must still exist, unchanged, and the earlier ones
+#               keep their ends.
+#   'None'      everything is judged as before. A pointer to a version that does not exist, is another policy's, is inactive or is
+#               ended is not a publish: -Verify reports it as DRIFT and the apply refuses it (it is never re-pointed over).
+function Test-PointsOutsideTheDefinition($p, $pointer) {
+    [bool]$pointer -and (@($p.versions | ForEach-Object { [string]$_.versionId }) -notcontains [string]$pointer)
+}
+
+function Get-AdministratorChange($p, $row) {
+    # A row read without its state is a failure, never "active" and never "retired".
+    if ($null -eq $row.statecode) { throw "$($p.code): the policy row $($p.policyId) was read without its statecode, so whether it is retired is unknown. Nothing was written for this policy." }
+    if ([int]$row.statecode -ne 0) { return 'Retired' }
+    $pointer = $row._sprk_currentversion_value
+    if (Test-PointsOutsideTheDefinition $p $pointer) {
+        $pointed = Get-VersionRow ([string]$pointer)
+        if ($null -ne $pointed -and $pointed._sprk_policy_value -eq $p.policyId -and $pointed.statecode -eq 0 -and $null -eq $pointed.sprk_inforceto) { return 'Published' }
+    }
+    'None'
+}
+
+function Get-AdministratorChangeNote($p, [string]$Change, $row) {
+    switch ($Change) {
+        'Retired' { "policy $($p.code) was retired by an administrator; left as is" }
+        'Published' { "policy $($p.code) runs version $($row._sprk_currentversion_value), published by an administrator; left as is" }
+    }
+}
+
+# The differences of a definition version under the administrator's change: after a publish the end of the definition's current
+# version (the version that publish ended) is not judged.
+function Get-VersionDiffsUnder($p, $v, $row, [string]$Change) {
+    $d = @(Get-VersionDiffs $p $v $row)
+    if ($Change -eq 'Published' -and [int]$v.versionNumber -eq [int]$p.currentVersion) { $d = @($d | Where-Object { $_ -notlike 'sprk_inforceto*' }) }
+    $d
 }
 
 # ---- owner (task 171, D-197) --------------------------------------------------------------------------------------
@@ -416,23 +488,34 @@ if ($Verify) {
     Write-Host "--- Verify (read-only) against $DataverseUrl ---"
     foreach ($p in $definition.policies) {
         $row = Get-PolicyRow $p.policyId
+        $change = 'None'
         if ($null -eq $row) {
             Write-Host ("{0,-18} policy ABSENT" -f $p.code) -ForegroundColor Yellow
             if ($RequireRows) { $failed = $true }
         }
+        elseif (Get-ForeignPolicyDomain $row) {
+            Write-Host ("{0,-18} policy OTHER RULE DOMAIN: {1}" -f $p.code, (Get-DomainRefusal $p $row)) -ForegroundColor Red; $failed = $true
+        }
         else {
-            $d = @(Get-PolicyDiffs $p $row) + @(Get-OwnerDiff $row)
-            if ($d.Count -eq 0) { Write-Host ("{0,-18} policy IN SYNC (enabled={1}, statecode={2})" -f $p.code, $row.sprk_enabled, $row.statecode) -ForegroundColor Green }
+            $change = Get-AdministratorChange $p $row
+            if ($change -eq 'Retired') {
+                Write-Host ("{0,-18} policy LEFT AS IS: {1}" -f $p.code, (Get-AdministratorChangeNote $p $change $row)) -ForegroundColor Cyan
+                continue
+            }
+            $d = @(if ($change -eq 'None') { Get-PolicyDiffs $p $row }) + @(Get-OwnerDiff $row)
+            if ($change -eq 'Published') { Write-Host ("{0,-18} policy LEFT AS IS: {1}" -f $p.code, (Get-AdministratorChangeNote $p $change $row)) -ForegroundColor Cyan }
+            if ($d.Count -eq 0) { if ($change -eq 'None') { Write-Host ("{0,-18} policy IN SYNC (enabled={1}, statecode={2})" -f $p.code, $row.sprk_enabled, $row.statecode) -ForegroundColor Green } }
             else { Write-Host ("{0,-18} policy DRIFT: {1}" -f $p.code, ($d -join '; ')) -ForegroundColor Red; $failed = $true }
         }
         foreach ($v in $p.versions) {
             $vr = Get-VersionRow $v.versionId
             if ($null -eq $vr) {
                 Write-Host ("{0,-18} v{1} ABSENT" -f $p.code, $v.versionNumber) -ForegroundColor Yellow
-                if ($RequireRows) { $failed = $true }
+                # After an administrator's publish the script writes nothing for the policy, so an absent definition version is a failure.
+                if ($RequireRows -or $change -eq 'Published') { $failed = $true }
             }
             else {
-                $d = @(Get-VersionDiffs $p $v $vr) + @(Get-OwnerDiff $vr)
+                $d = @(Get-VersionDiffsUnder $p $v $vr $change) + @(Get-OwnerDiff $vr)
                 if ($d.Count -eq 0) { Write-Host ("{0,-18} v{1} IN SYNC" -f $p.code, $v.versionNumber) -ForegroundColor Green }
                 else { Write-Host ("{0,-18} v{1} DRIFT: {2}" -f $p.code, $v.versionNumber, ($d -join '; ')) -ForegroundColor Red; $failed = $true }
             }
@@ -443,11 +526,50 @@ if ($Verify) {
 }
 
 # ---- apply --------------------------------------------------------------------------------------------------------
+# The rule domain of every existing policy row is judged before ANY write (also in -WhatIf): a row of another domain is never patched,
+# given versions, ended or re-pointed.
+$collisions = @(foreach ($p in $definition.policies) { $row = Get-PolicyRow $p.policyId; if ($null -ne $row -and (Get-ForeignPolicyDomain $row)) { Get-DomainRefusal $p $row } })
+if ($collisions.Count -gt 0) {
+    $collisions | ForEach-Object { Write-Host "DOMAIN FAIL: $_" -ForegroundColor Red }
+    throw "$($collisions.Count) policy row(s) belong to another rule domain. Nothing was written to $DataverseUrl."
+}
+
 $created = [System.Collections.Generic.HashSet[string]]::new()
 foreach ($p in $definition.policies) {
     $currentVersion = $p.versions | Where-Object { $_.versionNumber -eq $p.currentVersion }
     $row = Get-PolicyRow $p.policyId
 
+    # ---- judge every row of this policy before its first write (the H12b seed's order): a refusal leaves nothing of it half-written ----
+    $change = if ($null -eq $row) { 'None' } else { Get-AdministratorChange $p $row }
+    if ($change -eq 'Retired') {
+        Write-Host "LEFT AS IS: $(Get-AdministratorChangeNote $p $change $row)" -ForegroundColor Cyan
+        continue
+    }
+    if ($change -eq 'None' -and $null -ne $row -and (Test-PointsOutsideTheDefinition $p $row._sprk_currentversion_value)) {
+        throw "$($p.code): sprk_currentversion names version $($row._sprk_currentversion_value), which is not a version of the definition and not an active, open version of this policy. It is never re-pointed over: an administrator must settle it. Nothing was written for this policy."
+    }
+    foreach ($v in $p.versions) {
+        $vr = Get-VersionRow $v.versionId
+        if ($null -eq $vr) {
+            if ($change -eq 'Published') { throw "$($p.code) v$($v.versionNumber): the version row is absent, and the policy runs a version an administrator published, so the script writes nothing for it. Nothing was written for this policy." }
+            continue
+        }
+        $d = @(Get-VersionDiffs $p $v $vr | Where-Object { $_ -notlike 'sprk_inforceto*' })
+        if ($d.Count -gt 0) { throw "$($p.code) v$($v.versionNumber): the live version differs from the definition ($($d -join ', ')). A published version is immutable (FR-49): add a NEW version entry instead of editing this one. Nothing was written for this policy." }
+        $judgesEnd = $change -eq 'None' -or [int]$v.versionNumber -ne [int]$p.currentVersion
+        if ($judgesEnd -and (Get-VersionEndAction $p $v $vr) -eq 'Drift') {
+            throw "$($p.code) v$($v.versionNumber): its sprk_inforceto differs from the expected end ($(Get-InForceToDiff $p $v $vr)). A version row is never rewritten: fix it by hand in Dataverse or with the product's publish route. Nothing was written for this policy."
+        }
+        if ($change -eq 'Published' -and (Get-VersionEndAction $p $v $vr) -eq 'Stamp' -and $judgesEnd) {
+            throw "$($p.code) v$($v.versionNumber): its sprk_inforceto differs from the expected end ($(Get-InForceToDiff $p $v $vr)), and the policy runs a version an administrator published, so the script writes nothing for it. Nothing was written for this policy."
+        }
+    }
+    if ($change -eq 'Published') {
+        Write-Host "LEFT AS IS: $(Get-AdministratorChangeNote $p $change $row)" -ForegroundColor Cyan
+        continue
+    }
+
+    # ---- write ----
     if ($null -eq $row) {
         $body = [ordered]@{
             sprk_policyid                = $p.policyId
@@ -569,7 +691,10 @@ $bad = $false
 foreach ($p in $definition.policies) {
     $row = Get-PolicyRow $p.policyId
     if ($null -eq $row) { Write-Host "READ-BACK FAIL: policy $($p.code) is absent." -ForegroundColor Red; $bad = $true; continue }
-    $d = @(Get-PolicyDiffs $p $row)
+    # Under the same administrator's-change rule as the apply (which wrote nothing for such a policy).
+    $change = Get-AdministratorChange $p $row
+    if ($change -eq 'Retired') { Write-Host "READ-BACK LEFT AS IS: $(Get-AdministratorChangeNote $p $change $row)" -ForegroundColor Cyan; continue }
+    $d = @(if ($change -eq 'None') { Get-PolicyDiffs $p $row })
     # Only rows this run created are held to the owner: an existing row is never re-owned (-Verify reports it).
     if ($created.Contains([string]$p.policyId)) { $d += @(Get-OwnerDiff $row) }
     if ($d.Count -gt 0) { Write-Host "READ-BACK FAIL: policy $($p.code): $($d -join '; ')" -ForegroundColor Red; $bad = $true }
@@ -577,7 +702,7 @@ foreach ($p in $definition.policies) {
     foreach ($v in $p.versions) {
         $vr = Get-VersionRow $v.versionId
         if ($null -eq $vr) { Write-Host "READ-BACK FAIL: version $($p.code) v$($v.versionNumber) is absent." -ForegroundColor Red; $bad = $true; continue }
-        $vd = @(Get-VersionDiffs $p $v $vr)
+        $vd = @(Get-VersionDiffsUnder $p $v $vr $change)
         if ($created.Contains([string]$v.versionId)) { $vd += @(Get-OwnerDiff $vr) }
         if ($vd.Count -gt 0) { Write-Host "READ-BACK FAIL: version $($p.code) v$($v.versionNumber): $($vd -join ', ')" -ForegroundColor Red; $bad = $true }
         else { Write-Host ("READ-BACK OK version {0} v{1} {2} ruletype={3} plan={4}" -f $p.code, $v.versionNumber, $v.versionId, $vr.sprk_ruletype, $vr.sprk_decisionplan) -ForegroundColor Green }

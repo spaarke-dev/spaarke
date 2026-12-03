@@ -36,6 +36,7 @@ import { composeIssueLine } from '../Worklist/composeIssueLine';
 import {
   actionScope,
   clearDecision,
+  hasDismissalPath,
   isDismissal,
   nextScope,
   reviewReady,
@@ -46,7 +47,12 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, needsSendChoice } from './decisionRecording';
-import type { DecisionItemContextValue, DecisionLookup, DecisionOpenLookupForItem } from './decisionItemContext';
+import type {
+  DecisionItemContextValue,
+  DecisionLookup,
+  DecisionOpenLookupForItem,
+  DecisionClaimState,
+} from './decisionItemContext';
 import type {
   DecisionSendChoice,
   DecisionCommitFailure,
@@ -138,6 +144,8 @@ export interface DecisionItemReady {
   collectBecause?: boolean;
   /** Optional seam: What was found offers "Open in Spaarke" on an evidence line that names a record (needs `openRecord`). Absent or false: none, as before. */
   evidenceLinks?: boolean;
+  /** The item's claim prerequisite from its plan (task 025). Absent or null: none, as before. */
+  claim?: DecisionClaimState | null;
 }
 
 /** What the dialog shows for the current item: its steps once loaded, else a single Loading / Unavailable step. */
@@ -168,6 +176,27 @@ export interface DecisionItemWizardProps {
    * Absent or 0: no guard, as before. A fake timer drives it in tests.
    */
   confirmGuardMs?: number;
+  /**
+   * Optional seam: do not draw the shell's own title bar (and its Close), for an `embedded` host whose frame already carries the title
+   * (ADR-050: a wizard under platform chrome). Pass-through to `WizardShell`'s `hideTitle`. Absent or false: the title bar, as before.
+   * A host that hides it supplies its own way out through `contentHeader`.
+   */
+  hideTitle?: boolean;
+  /**
+   * Optional seam: content drawn above the shell, in the host's own layout (for a host that hid the title bar and needs a way back). It
+   * is given the title the title bar would show (`title`, the one value the shell is given) and the wizard's close (`requestClose`, the
+   * same path as the title bar's Close: the host's discard check runs first). Absent: nothing is drawn, as before. For an `embedded` host
+   * only: it is drawn outside the shell, so under a modal host it would sit outside the dialog frame.
+   */
+  contentHeader?: (context: DecisionContentHeaderContext) => React.ReactNode;
+}
+
+/** What `contentHeader` is given. */
+export interface DecisionContentHeaderContext {
+  /** The text the shell's title bar would show for the item now showing. */
+  title: string;
+  /** Close the wizard through the discard check (a no-op while a request is out). */
+  requestClose: () => void;
 }
 
 const useStyles = makeStyles({
@@ -302,6 +331,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   embedded,
   defaultMaximized,
   confirmGuardMs,
+  hideTitle,
+  contentHeader,
 }) => {
   const styles = useStyles();
   const ready = view.status === 'ready' ? view.ready : null;
@@ -406,7 +437,12 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         return {
           id: FOUND,
           label: 'What was found',
-          canAdvance: () => true,
+          // The claim prerequisite (task 025): the item's actions are not reachable until the plan says the caller holds the claim.
+          // No prerequisite: always true, as before.
+          canAdvance: () => {
+            const claim = latest.current?.claim;
+            return !claim || claim.satisfied;
+          },
           renderContent: handle => (
             <>
               <ShellSync handle={handle} syncRef={syncRef} />
@@ -465,6 +501,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
           id: stepId,
           label: action.label,
           isSkippable: true,
+          // A recorded decision replays with the action the person left out still marked skipped (dashed), not ticked.
+          settledSkipped: replayable && resolution.steps?.find(s => s.code === code)?.taken !== true,
           canAdvance: () => {
             const l = latest.current;
             return l ? (l.resolution ? true : stepValid(action, l.draft, actionScope(code))) : false;
@@ -491,7 +529,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
       }
       return null;
     },
-    [plan, cards, canonicalOrder]
+    [plan, cards, canonicalOrder, replayable, resolution]
   );
 
   syncRef.current = {
@@ -547,7 +585,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   }, [justRecorded, resetKey]);
 
   const title = ready ? composeIssueLine(ready.item.row, today).headline : 'Decision';
-  const dismissal = plan && draft ? isDismissal(plan, draft) : false;
+  // A plan with no dismissal reasons has no dismissal path (task 019, A): its Record button never says "Dismiss and record".
+  const dismissal = plan && draft ? isDismissal(plan, draft) && hasDismissalPath(plan) : false;
 
   const statusBar = resolution ? (
     <StatusBar
@@ -588,6 +627,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         today,
         collectBecause: ready.collectBecause,
         evidenceLinks: ready.evidenceLinks,
+        claim: ready.claim ?? null,
       }
     : null;
 
@@ -623,6 +663,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
 
   return (
     <DecisionItemContext.Provider value={contextValue}>
+      {contentHeader ? contentHeader({ title, requestClose: onClose }) : null}
       <WizardShell
         ref={shellRef}
         open
@@ -639,6 +680,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         dismiss="explicit"
         uiScale={uiScale}
         embedded={embedded}
+        hideTitle={hideTitle}
         defaultMaximized={defaultMaximized}
         nav={nav}
         statusBar={statusBar}

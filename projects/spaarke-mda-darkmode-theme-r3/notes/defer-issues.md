@@ -1,0 +1,34 @@
+# Deferred issues — spaarke-mda-darkmode-theme-r3
+
+Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
+
+## DI-001 — To Do form script restyles platform dialog chrome (2026-11-29)
+- **GitHub**: #3378
+- **Found by**: the regression inventory, row C21.
+- **What**: `sprk_todo_hide_tabnav.js` `isAppDark` recolours the platform form-dialog frame. ADR-050 forbids changing platform dialog chrome.
+- **r3 handling**: owner decided 2026-11-29: retired for consistency in task 031 (`decisions.md#todo-chrome`). Close #3378 when 031 merges.
+
+## DI-002 — Global SprkChat ribbon button targets an absent location (2026-11-29)
+- **GitHub**: #3393
+- **Found by**: task 002 (read-only `RetrieveApplicationRibbon()` on dev).
+- **What**: `sprk.Global.SprkChat.OpenButton.CustomAction` sits at `Mscrm.GlobalTab.MainTab.Actions.Controls._children`, which the merged application ribbon does not have, so the button probably renders nowhere.
+- **r3 handling**: out of scope (SprkChat owns it). Tasks 004 and 040 keep the action unchanged when they edit the application ribbon (criteria added 2026-11-29).
+
+## DI-003 — Spike side-pane page still follows the OS colour scheme (2026-11-30)
+- **GitHub**: #3401
+- **Found by**: task 031 (executable `prefers-color-scheme` sweep).
+- **What**: `sprk_sidepanespike.html` exists only in the SpaarkeMaster mirror (no source) and keeps an executable `@media (prefers-color-scheme: dark)` block.
+- **r3 handling**: out of scope (no source to fix). Task 050's guard lists it as a known remainder until #3401 is resolved.
+
+## DI-004 — Retire ThemeEnforcer after the Theme switch ribbon is live (2026-11-30)
+- **GitHub**: #3418
+- **Found by**: task 022 (read-only placement check; `notes/themeenforcer-placement.md`).
+- **What**: ThemeEnforcer is on no form on dev; its only placement is the Matter Management sitemap subarea `subarea_79794859`. It holds the third, unfixed copy of the URL-flag routine.
+- **r3 handling**: keep until task 041 is imported and task 046 passes row C04; then retire (owner go for each dev change).
+
+## DI-005 — Thin-scrollbar burn-down of the guard baseline (2026-11-30)
+- **GitHub**: #3455
+- **Found by**: task 050 (the `thin-scrollbar` rule's baseline holds 33 entries, over the POML's 25-per-rule trigger).
+- **What**: 33 shared-library scrollers outside FR-07's wizard and modal scope keep the native scrollbar. They are dark in dark mode (task 011) but not thin.
+- **r3 handling**: planned remainder (task 012 notes). The guard caps the rule at 33, so the list can only shrink; the burn-down is #3455.
+- **Resolved (2026-12-02, branch `fix/3455-thin-scrollbar-burndown`)**: by then other merges had cut the list to 24. Twenty slots now spread `thinScrollbarStyle`. Four hide their scrollbar on purpose (`QuickActionChips` chip row, `ModalScrollArea` with its own arrows, the `WorkspaceShell` outer scroller, the `RichFilePreview` thumbnail strip). The guard now accepts `scrollbarWidth: 'none'` as a pass, with controls. Baseline empty, cap 0.

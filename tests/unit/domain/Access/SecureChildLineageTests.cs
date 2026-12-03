@@ -672,8 +672,30 @@ public class SecureChildLineageTests
                 $"{table.LogicalName}'s external marker");
         }
 
+        // ebilling-r1 ISS-054 (#3143): the Procedure and its versions are hard-deny outside the lineage, not communication content.
         SecureChildLineage.OutsideLineage.Should().BeEquivalentTo(
-            new Dictionary<string, ExternalMarker> { ["sprk_affinity"] = ExternalMarker.Never });
+            new Dictionary<string, ExternalMarker>
+            {
+                ["sprk_affinity"] = ExternalMarker.Never,
+                ["sprk_procedure"] = ExternalMarker.HardDeny,
+                ["sprk_procedureversion"] = ExternalMarker.HardDeny,
+            });
+    }
+
+    /// <summary>ebilling-r1 ISS-054 (#3143): the registry itself says the Procedure tables are never external (hard-deny), they
+    /// are not lineage children, and they stay out of the communication-content set the assistant's guard refuses.</summary>
+    [Fact]
+    public void ExternalMarkerOf_TheProcedureTables_IsHardDeny_AndNotCommunicationContent()
+    {
+        foreach (var table in new[] { "sprk_procedure", "sprk_procedureversion", "SPRK_Procedure" })
+        {
+            SecureChildLineage.ExternalMarkerOf(table).Should().Be(ExternalMarker.HardDeny, table);
+            SecureChildLineage.IsChild(table).Should().BeFalse(table);
+            SecureChildLineage.IsRoot(table).Should().BeFalse(table);
+            SecureChildLineage.NeverExternalTables.Should().NotContain(table);
+        }
+
+        SecureChildLineage.ExternalMarkerOf("sprk_procedures").Should().BeNull("a neighbouring name is not declared");
     }
 
     /// <summary>Task 191b: the communication-content tables (the guard's refused list) are the registry's Never markers.</summary>

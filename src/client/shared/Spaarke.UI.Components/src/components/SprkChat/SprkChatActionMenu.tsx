@@ -31,6 +31,7 @@ import {
   MessageBarBody,
   mergeClasses,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { BookRegular, FlashRegular, SearchRegular, SettingsRegular } from '@fluentui/react-icons';
 import { IChatAction, ISprkChatActionMenuProps, ISprkChatActionMenuHandle, ChatActionCategory } from './types';
 
@@ -81,6 +82,7 @@ const useStyles = makeStyles({
   listContainer: {
     flexGrow: 1,
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     overflowX: 'hidden',
     ...shorthands.padding(tokens.spacingVerticalXS, '0'),
   },

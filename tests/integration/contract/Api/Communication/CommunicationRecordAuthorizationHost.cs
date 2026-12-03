@@ -121,7 +121,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
     // ── Request helpers ───────────────────────────────────────────────────────────────────────
 
-    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true)
+    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false)
     {
         var request = new HttpRequestMessage(method, url);
         if (withToken)
@@ -132,6 +132,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         if (!withOid)
         {
             request.Headers.Add(RecordAuthTestAuthHandler.NoOidHeader, "1");
+        }
+
+        if (appShaped)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AppShapedHeader, "1");
         }
 
         if (body is not null)
@@ -351,6 +356,9 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
 {
     public const string NoOidHeader = "X-Test-No-Oid";
 
+    /// <summary>An app-only token's shape: sub == oid and an app role, no scp, no idtyp (the shape this tenant issues).</summary>
+    public const string AppShapedHeader = "X-Test-App-Shaped";
+
     public RecordAuthTestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
@@ -367,6 +375,12 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
         if (!Request.Headers.ContainsKey(NoOidHeader))
         {
             claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
+        }
+
+        if (Request.Headers.ContainsKey(AppShapedHeader))
+        {
+            claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
+            claims.Add(new Claim("roles", "Mail.Send"));
         }
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));

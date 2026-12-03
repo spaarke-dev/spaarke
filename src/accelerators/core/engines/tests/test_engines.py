@@ -517,6 +517,12 @@ class RatingsSummaryTests(Base):
     def run_checks(self, plan, internal, cln):
         return {r["name"]: r for r in check_outputs.check(plan, internal, cln, self.orig)}
 
+    def test_page_one_provenance_names_the_version_once(self):
+        internal, _ = self.build(self.plan(provenance="Standards: Acme NDA v1.2 v1.2 (customer playbook) · Skill: t v1"))
+        text = "".join(t.text or "" for t in fx.document_root(internal).iter(fx.q("t")))
+        self.assertIn("Acme NDA v1.2 (customer playbook)", text)
+        self.assertNotIn("v1.2 v1.2", text)
+
     def test_review_summary_has_shaded_rating_cells_and_passes_checks(self):
         plan = self.plan()
         internal, cln = self.build(plan)
@@ -948,6 +954,334 @@ class SkipUnplaceableTests(Base):
             json.dump(bad_reports[0], f)
         self.assertEqual(summary_table.main([self.write_plan(SKIP_PLAN), self.path("redline.docx"), "--out",
                                              self.path("i2.docx"), "--refused", self.path("bad.json")]), 2)
+
+
+
+NOTES = [
+    {"para": "8. Remedies.", "topic": "nda.remedies", "comment": "Review the remedies clause by hand."},
+    {"para": "no such clause anywhere", "comment": "This note has no paragraph."},  # para_not_found
+    {"para": "Agreement", "comment": "This note matches many paragraphs."},  # para_not_unique
+]
+NOTES_PLAN = dict(SKIP_PLAN, notes=NOTES)
+BYHAND = ooxml_redline.BYHAND_MARKER
+EDIT2_COMMENT = f"{BYHAND} Derived-data use removed."  # refused edit 2 carries its own comment
+EDIT5_COMMENT = f"{BYHAND} {ooxml_redline.EDIT_REFUSAL_CODES['not_unique']}"  # refused edit 5 has none: the reason
+NOTE0_COMMENT = f"{BYHAND} Review the remedies clause by hand."
+
+
+class CommentRefusedTests(Base):
+    """--comment-refused: by-hand comments for refused edits and plan notes, internal redline only."""
+
+    def run_flagged(self, plan=NOTES_PLAN, flag=True, tag="", original=None):
+        """redline + summary + (separate) paths for one run; returns (rc, report, stdout, stderr, internal path)."""
+        red, ext, cln, rep, internal = (self.path(n + tag) for n in
+                                        ("redline.docx", "external.docx", "clean.docx", "report.json", "internal.docx"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = ooxml_redline.main([self.write_plan(plan), original or self.orig, red, "--external", ext, "--clean", cln,
+                                     "--skip-unplaceable", rep, *(["--comment-refused"] if flag else [])])
+        report = None
+        if os.path.exists(rep):
+            with open(rep, encoding="utf-8") as f:
+                report = json.load(f)
+        if rc == 0:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(summary_table.main([self.write_plan(plan), red, "--out", internal, "--refused", rep]), 0)
+        return rc, report, out.getvalue(), err.getvalue(), internal
+
+    def comments(self, path):
+        pkg = check_outputs.Pkg(path)
+        return pkg, pkg.comment_texts(pkg.comment_ids())
+
+    def check(self, plan, tag="", flag=True, mutate=None):
+        internal = self.path("internal.docx" + tag)
+        with open(self.path("report.json" + tag), encoding="utf-8") as f:
+            report = json.load(f)
+        return failed(check_outputs.check(plan, internal, self.path("clean.docx" + tag), self.orig,
+                                          self.path("external.docx" + tag), report, flag))
+
+    def test_comment_on_each_refused_edit_whose_paragraph_resolved_in_the_internal_redline_only(self):
+        rc, report, out, err, internal = self.run_flagged()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(err, "")
+        pkg, got = self.comments(internal)
+        by_hand = {t: n for t, n in got.items() if t.startswith(BYHAND)}
+        # edit 2 (not_found, own comment), edit 5 (not_unique, reason text), note 0; edit 6 (para_not_found) and
+        # notes 1 and 2 resolved no paragraph, so they get nothing
+        self.assertEqual(by_hand, {EDIT2_COMMENT: 1, EDIT5_COMMENT: 1, NOTE0_COMMENT: 1})
+        self.assertEqual(json.loads(out)["by_hand_comments"], 3)
+        # each sits on its own paragraph
+        anchors = dict(ooxml_redline_pairs(pkg))
+        self.assertIn("5. Anonymized Data.", anchors[EDIT2_COMMENT])
+        self.assertIn("7. Term.", anchors[EDIT5_COMMENT])
+        self.assertIn("8. Remedies.", anchors[NOTE0_COMMENT])
+        # the comment's author is the engine's
+        authors = {c.get(fx.q("author")) for c in pkg.comments.findall(fx.q("comment"))}
+        self.assertEqual(authors, {AUTHOR})
+        # external and clean copies carry none of them: the external keeps only the original's comments
+        ext, ext_comments = self.comments(self.path("external.docx"))
+        self.assertEqual(ext.comment_ids(), set())
+        self.assertFalse(any(t.startswith(BYHAND) for t in ext_comments))
+        self.assertNotIn(b"commentRangeStart", ext.parts["word/document.xml"])
+        self.assertNotIn("word/comments.xml", check_outputs.Pkg(self.path("clean.docx")).parts)
+        self.assertEqual(self.check(NOTES_PLAN), {})
+
+    def test_the_text_never_changes_for_a_note_or_a_refused_edit(self):
+        self.run_flagged(plan=NOTES_PLAN, tag="-n")
+        self.run_flagged(plan=SKIP_PLAN, flag=False, tag="-off")
+        for kind in ("accept", "reject"):
+            self.assertEqual(texts(self.path("internal.docx-n"), kind), texts(self.path("internal.docx-off"), kind))
+        self.assertEqual(texts(self.path("internal.docx-n"), "reject"), fx_texts(self.orig))
+
+    def test_flag_on_changes_nothing_in_the_external_and_clean_copies_or_the_report_edits(self):
+        _, off, _, _, off_internal = self.run_flagged(plan=SKIP_PLAN, flag=False, tag="-off")
+        _, on, _, _, on_internal = self.run_flagged(plan=SKIP_PLAN, flag=True, tag="-on")
+        for name in ("external.docx", "clean.docx"):
+            with open(self.path(name + "-off"), "rb") as a, open(self.path(name + "-on"), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
+        self.assertEqual(off, SKIP_REPORT)
+        self.assertEqual({k: v for k, v in on.items() if k not in ("notes_total", "notes_refused")}, SKIP_REPORT)
+        self.assertEqual((on["notes_total"], on["notes_refused"]), (0, []))
+        # internal: exactly the two by-hand comments more, and the same revisions
+        _, c_off = self.comments(off_internal)
+        _, c_on = self.comments(on_internal)
+        self.assertEqual(c_on - c_off, {EDIT2_COMMENT: 1, EDIT5_COMMENT: 1})
+        self.assertEqual(c_off - c_on, {})
+
+    def test_notes_that_match_no_single_paragraph_are_reported_with_a_code_and_get_no_comment(self):
+        rc, report, _, _, internal = self.run_flagged()
+        self.assertEqual(rc, 0)
+        self.assertEqual((report["notes_total"], report["notes_refused"]),
+                         (3, [{"note": 1, "code": "para_not_found"}, {"note": 2, "code": "para_not_unique"}]))
+        _, got = self.comments(internal)
+        self.assertFalse(any("no paragraph" in t or "many paragraphs" in t for t in got))
+        dumped = json.dumps(report)  # codes and indexes only: no plan text
+        for n in NOTES:
+            self.assertNotIn(n["comment"], dumped)
+            self.assertNotIn(n["para"], dumped)
+
+    def test_a_note_keyed_on_text_an_applied_edit_changes_still_passes_the_output_check(self):
+        # PR #3518 review (Codex P2): the note resolves before the edits; edits 0 and 1 then turn "three (3)" into
+        # "three|five (3|5)" inside its key. The check must judge the anchor by the paragraph's text before this run.
+        plan = dict(SKIP_PLAN, notes=[{"para": "The obligations of this Agreement last three (3) years",
+                                       "comment": "Check the term by hand."}])
+        rc, report, _, err, internal = self.run_flagged(plan=plan, tag="-k")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report["notes_refused"], [])
+        pkg, got = self.comments(internal)
+        self.assertEqual(got[f"{BYHAND} Check the term by hand."], 1)
+        self.assertIn("7. Term.", dict(ooxml_redline_pairs(pkg))[f"{BYHAND} Check the term by hand."])
+        self.assertEqual(self.check(plan, tag="-k"), {})
+
+    def test_a_by_hand_comment_moved_to_another_paragraph_still_fails_the_check(self):
+        # must-fire control for the anchor rule above: the pre-run text is the comment's OWN paragraph, so a
+        # comment that sits on a paragraph not holding its key is still caught.
+        plan = dict(SKIP_PLAN, notes=[{"para": "The obligations of this Agreement last three (3) years",
+                                       "comment": "Check the term by hand."}])
+        self.run_flagged(plan=plan, tag="-m")
+        internal = self.path("internal.docx-m")
+
+        def move(data):
+            root = etree.fromstring(data)
+            comment_id = next(c.get(fx.q("id")) for c in check_outputs.Pkg(internal).comments.findall(fx.q("comment"))
+                              if "".join(t.text or "" for t in c.iter(fx.q("t"))).endswith("Check the term by hand."))
+            marks = [e for tag in ("commentRangeStart", "commentRangeEnd") for e in root.iter(fx.q(tag))
+                     if e.get(fx.q("id")) == comment_id]
+            refs = [r.getparent() for r in root.iter(fx.q("commentReference")) if r.get(fx.q("id")) == comment_id]
+            target = next(p for p in root.iter(fx.q("p")) if "8. Remedies." in "".join(t.text or "" for t in p.iter(fx.q("t"))))
+            for e in marks + refs:
+                e.getparent().remove(e)
+                target.append(e)
+            return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+        fx.edit_part(internal, "word/document.xml", move)
+        self.assertIn("comments", self.check(plan, tag="-m"))
+
+    def test_a_note_whose_para_is_not_exact_is_not_matched_by_approximation(self):
+        near = dict(SKIP_PLAN, notes=[{"para": "8. Remedy.", "comment": "near miss"},
+                                      {"para": "8.  Remedies.", "comment": "whitespace is collapsed, so this matches"}])
+        rc, report, _, _, internal = self.run_flagged(plan=near)
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["notes_refused"], [{"note": 0, "code": "para_not_found"}])
+        _, got = self.comments(internal)
+        self.assertNotIn(f"{BYHAND} near miss", got)
+        self.assertEqual(got[f"{BYHAND} whitespace is collapsed, so this matches"], 1)
+
+    def test_notes_without_the_flag_are_rejected_like_any_unknown_key(self):
+        rc, report, _, err, _ = self.run_flagged(plan=NOTES_PLAN, flag=False)
+        self.assertEqual(rc, 3)
+        self.assertIsNone(report)
+        self.assertIn("unknown plan key 'notes'", json.loads(err)["error"])
+        self.assertNotIn("code", json.loads(err))
+        # the same in default (non-skip) mode, and for validate_plan called as before
+        with self.assertRaises(ooxml_redline.PlanError):
+            ooxml_redline.validate_plan(NOTES_PLAN)
+        ooxml_redline.validate_plan(NOTES_PLAN, allow_notes=True)
+        self.assertEqual(ooxml_redline.main([self.write_plan(NOTES_PLAN), self.orig, self.path("r.docx")]), 3)
+
+    def test_the_flag_needs_skip_mode(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = ooxml_redline.main([self.write_plan(PLAN), self.orig, self.path("r.docx"), "--comment-refused"])
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(self.path("r.docx")))
+        with self.assertRaises(ValueError):
+            ooxml_redline.run(PLAN, self.orig, self.path("r.docx"), comment_refused=True)
+
+    def test_malformed_notes_break_the_contract_even_in_skip_mode(self):
+        bad_notes = [[{"para": "8. Remedies."}], [{"comment": "x"}], [{"para": " ", "comment": "x"}],
+                     [{"para": "8. Remedies.", "comment": ""}], [{"para": "8. Remedies.", "comment": "x", "find": "y"}],
+                     [{"para": 8, "comment": "x"}], ["8. Remedies."], {"para": "8. Remedies."}]
+        for notes in bad_notes:
+            rc, report, _, err, _ = self.run_flagged(plan=dict(SKIP_PLAN, notes=notes))
+            self.assertEqual(rc, 3, msg=notes)
+            self.assertNotIn("code", json.loads(err), msg=notes)
+            self.assertIsNone(report, msg=notes)
+
+    def test_a_refused_edit_and_an_applied_edit_in_one_paragraph_both_come_out_right(self):
+        for order in ("refused first", "applied first"):
+            refused = {"para": "7. Term.", "find": "no such words", "replace": "x"}  # not_found
+            applied = {"para": "7. Term.", "find": "three", "replace": "five"}
+            plan = dict(MIN, edits=[refused, applied] if order == "refused first" else [applied, refused],
+                        notes=[{"para": "7. Term.", "comment": "Note on the same clause."}])
+            rc, report, _, err, internal = self.run_flagged(plan=plan, tag=order[:3])
+            self.assertEqual(rc, 0, err)
+            _, got = self.comments(internal)
+            self.assertEqual({t: n for t, n in got.items() if t.startswith(BYHAND)},
+                             {f"{BYHAND} Note on the same clause.": 1,
+                              f"{BYHAND} {ooxml_redline.EDIT_REFUSAL_CODES['not_found']}": 1}, msg=order)
+            self.assertIn("last five", texts(internal, "accept")[2], msg=order)
+            res = failed(check_outputs.check(plan, internal, self.path("clean.docx" + order[:3]), self.orig,
+                                             self.path("external.docx" + order[:3]), report, True))
+            self.assertEqual(res, {}, msg=order)
+
+    def test_prior_markup_is_preserved_in_the_internal_and_external_outputs(self):
+        # a counterparty revision and a counterparty comment sit in the draft; the refused edit crosses the revision
+        src = fx.build_raw(self.path("markup.docx"),
+                           fx.P(fx.R("4. Fees. Pay within "), fx.DEL("sixty ", 2), fx.R("thirty days of invoice."))
+                           + fx.P(fx.R("9. Law. New York.")))
+        plan = dict(MIN, edits=[{"para": "4. Fees.", "find": "within thirty", "replace": "x", "comment": "c"},
+                                dict(LAW)], notes=[{"para": "9. Law.", "comment": "Check by hand."}])
+        rc, report, _, err, internal = self.run_flagged(plan=plan, original=src)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([r["edit"] for r in report["refused"]], [0])
+        org = check_outputs.Pkg(src)
+        for path in (internal, self.path("external.docx")):
+            pkg = check_outputs.Pkg(path)
+            org_revs, _ = check_outputs.revisions(org.doc)
+            revs, _ = check_outputs.revisions(check_outputs.strip_summary(pkg.doc))
+            self.assertFalse(org_revs - revs, path)  # every prior revision is still there, unchanged
+        res = failed(check_outputs.check(plan, internal, self.path("clean.docx"), src, self.path("external.docx"),
+                                         report, True))
+        self.assertEqual(res, {})
+
+    # ---- check_outputs with and without the flag ----
+    def test_check_outputs_with_the_flag_passes_and_via_main(self):
+        self.run_flagged()
+        self.assertEqual(self.check(NOTES_PLAN), {})
+        rc = check_outputs.main([self.write_plan(NOTES_PLAN), self.path("internal.docx"), self.path("clean.docx"),
+                                 "--original", self.orig, "--external", self.path("external.docx"),
+                                 "--refused", self.path("report.json"), "--comment-refused"])
+        self.assertEqual(rc, 0)
+
+    def test_check_outputs_without_the_flag_does_not_accept_a_flagged_run(self):
+        self.run_flagged()
+        res = self.check(NOTES_PLAN, flag=False)
+        self.assertIn("plan", res)  # notes are an unknown key without the flag
+        self.assertIn("refusals", res)
+        # and a flagged run without notes still fails the comments check when checked as a plain skip run
+        self.run_flagged(plan=SKIP_PLAN, tag="-b")
+        res = self.check(SKIP_PLAN, tag="-b", flag=False)
+        self.assertIn("refusals", res)
+
+    def test_check_outputs_with_the_flag_needs_the_flagged_report(self):
+        self.run_flagged(plan=SKIP_PLAN, flag=False)
+        res = self.check(SKIP_PLAN)
+        self.assertIn("refusals", res)
+        self.assertEqual(check_outputs.main([self.write_plan(SKIP_PLAN), self.path("internal.docx"),
+                                             self.path("clean.docx"), "--original", self.orig, "--comment-refused"]), 2)
+
+    def test_check_outputs_fails_when_a_by_hand_comment_is_missing(self):
+        self.run_flagged()
+        drop_comment(self.path("internal.docx"), EDIT5_COMMENT)
+        self.assertIn("comments", self.check(NOTES_PLAN))
+
+    def test_check_outputs_fails_when_a_by_hand_comment_is_anchored_to_the_wrong_paragraph(self):
+        self.run_flagged()
+        move_comment_to_paragraph(self.path("internal.docx"), EDIT2_COMMENT, "9. Governing Law.")
+        res = self.check(NOTES_PLAN)
+        self.assertIn("comments", res)
+        self.assertIn("no by-hand comment on its paragraph", res["comments"])
+
+    def test_check_outputs_fails_when_a_by_hand_comment_leaks_into_the_external_copy(self):
+        self.run_flagged()
+        shutil_copy(self.path("internal.docx"), self.path("external.docx"))
+        res = self.check(NOTES_PLAN)
+        self.assertIn("external", res)
+
+    def test_check_outputs_fails_on_a_report_whose_note_counts_do_not_match_the_plan(self):
+        rc, report, _, _, internal = self.run_flagged()
+        for bad in (dict(report, notes_total=2), dict(report, notes_refused=[{"note": 1, "code": "not_found"}]),
+                    dict(report, notes_refused=report["notes_refused"] + [report["notes_refused"][0]]),
+                    dict(report, notes_refused=[{"note": 7, "code": "para_not_found"}]),
+                    dict(report, notes_total=True)):
+            with self.assertRaises(ValueError, msg=bad):
+                ooxml_redline.read_note_refusals(bad, NOTES_PLAN)
+            res = failed(check_outputs.check(NOTES_PLAN, internal, self.path("clean.docx"), self.orig,
+                                             self.path("external.docx"), bad, True))
+            self.assertIn("refusals", res, msg=bad)
+        one_key = {k: v for k, v in report.items() if k != "notes_refused"}
+        with self.assertRaises(ValueError):
+            ooxml_redline.read_refusals(one_key, NOTES_PLAN)  # both note keys, or neither
+
+
+def ooxml_redline_pairs(pkg):
+    """(comment text, text of the paragraph it starts in) for every comment of a package."""
+    paras = {}
+    for el in pkg.doc.iter(fx.q("commentRangeStart")):
+        owner = next(el.iterancestors(fx.q("p")))
+        paras[el.get(fx.q("id"))] = ooxml_redline.Redliner.full_text(owner)
+    for c in pkg.comments.findall(fx.q("comment")):
+        yield "".join(t.text or "" for t in c.iter(fx.q("t"))), paras[c.get(fx.q("id"))]
+
+
+def shutil_copy(src, dst):
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        b.write(a.read())
+
+
+def _rewrite(path, edit):
+    parts = safe_docx.read_parts(path)
+    doc, comments = safe_docx.parse(parts["word/document.xml"]), safe_docx.parse(parts["word/comments.xml"])
+    edit(doc, comments)
+    parts["word/document.xml"] = etree.tostring(doc, xml_declaration=True, encoding="UTF-8", standalone=True)
+    parts["word/comments.xml"] = etree.tostring(comments, xml_declaration=True, encoding="UTF-8", standalone=True)
+    safe_docx.write_parts(path, parts)
+
+
+def _comment_id(comments, text):
+    return next(c.get(fx.q("id")) for c in comments.findall(fx.q("comment"))
+                if "".join(t.text or "" for t in c.iter(fx.q("t"))) == text)
+
+
+def drop_comment(path, text):
+    """Remove one comment completely (part entry and every mark), as if the engine had not written it."""
+    def edit(doc, comments):
+        cid = _comment_id(comments, text)
+        comments.remove(next(c for c in comments.findall(fx.q("comment")) if c.get(fx.q("id")) == cid))
+        ooxml_redline.Redliner._strip_comment_marks(doc, {cid})
+    _rewrite(path, edit)
+
+
+def move_comment_to_paragraph(path, text, key):
+    """Move the start of one comment's range into the paragraph holding `key` (the end stays: only the start matters)."""
+    def edit(doc, comments):
+        cid = _comment_id(comments, text)
+        start = next(e for e in doc.iter(fx.q("commentRangeStart")) if e.get(fx.q("id")) == cid)
+        target = next(p for p in doc.iter(fx.q("p")) if key in ooxml_redline.Redliner.full_text(p))
+        start.getparent().remove(start)
+        target.insert(1 if target.find(fx.q("pPr")) is not None else 0, start)
+    _rewrite(path, edit)
 
 
 def fx_texts(path):
