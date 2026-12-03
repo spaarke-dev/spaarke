@@ -199,8 +199,8 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes a submission's status and failure columns, reopens a superseded invoice's status and rolls back its own rows",
             ["CompensateAsync", "NoteUndoHeldAsync", "ReopenSupersededAsync", "UndoAsync"]),
         ["Sprk.Bff.Api.Services.Finance.SubmissionOverrideService"] = new(
-            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction",
-            ["DecideLockedAsync", "RepairReleasedColumnsAsync"]),
+            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction, and a submission's findings JSON (its Signal set, DEF-030)",
+            ["DecideLockedAsync", "RepairReleasedColumnsAsync", "StoreHumanDecisionSetAsync"]),
         ["Sprk.Bff.Api.Services.Office.OfficeDocumentPersistence"] = new(
             "(a) writes sprk_document and its association lookups; the invoice is a document's association target, not a family row",
             ["CreateDocumentWithSpePointersAsync", "GraduateLinkedCopyIfDivergedAsync", "LinkEditableCopyToCanonicalAsync", "RecordNewVersionAsync"]),
