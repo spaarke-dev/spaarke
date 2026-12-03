@@ -321,7 +321,7 @@ public class ExternalDataServiceTests
                 ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Project)!, RootId, "Project", null,
                 TeamId, null),
             CreatePath.Event => ExternalDataService.BuildEventCreatePayload(
-                ExternalDataService.TodoRootKind.Project, RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>("{\"sprk_name\":\"Created\"}", web)!, TeamId),
+                ExternalDataService.TodoRootKind.Project, RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>("{\"sprk_name\":\"Created\"}", web)!, TeamId, "Project", null),
             CreatePath.Document => ExternalDataService.BuildDocumentCreatePayload(
                 ExternalDataService.DocumentParentKind.Project, RootId, new ExternalUploadedFilePointers("drive-1", "item-1", "a.pdf", 10, null), TeamId),
             _ => throw new ArgumentOutOfRangeException(nameof(path)),

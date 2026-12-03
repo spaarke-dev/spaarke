@@ -260,7 +260,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
         payload["sprk_EventType_Ref@odata.bind"].Should().Be($"/sprk_eventtype_refs({Reminder})");
         payload["sprk_priority"].Should().Be(100000001, "Normal when not sent");
         payload["sprk_description"].Should().Be("Ask about the draft");
@@ -373,7 +373,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         _fixture.ContactAccess.Calls.Should().BeEmpty();
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId)
+        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null)
             .Should().NotContainKey("sprk_AssignedTo@odata.bind");
     }
 
@@ -413,7 +413,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventTypeReads.Should().Be(0);
         _fixture.ContactAccess.Calls.Should().BeEmpty();
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
         payload.Keys.Should().NotContain(new[] { "sprk_EventType_Ref@odata.bind", "sprk_priority", "sprk_description", "sprk_AssignedTo@odata.bind" },
             "the pre-014b payload: no type, no priority, no description, no assignee");
         payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(2, "the root and the owner only");
@@ -454,7 +454,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId)
+        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null)
             ["sprk_EventType_Ref@odata.bind"].Should().Be($"/sprk_eventtype_refs({EventTypeRef.Task})");
     }
 
