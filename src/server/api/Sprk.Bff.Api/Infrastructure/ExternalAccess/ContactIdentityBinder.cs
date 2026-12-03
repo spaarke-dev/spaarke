@@ -892,9 +892,11 @@ public sealed class ContactIdentityBinder
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(ex,
+                // #3313: the exception's type only, never the exception object or its text (NFR-04).
+                _logger.LogError(
                     "[ID-BIND] The invite on contact {ContactId} whose email did not send could not be read back to clear it; "
-                    + "it may still be pending. Invite the person again.", contactId);
+                    + "it may still be pending. Invite the person again. | ExceptionType {ExceptionType}",
+                    contactId, ex.GetType().Name);
                 return InviteRetractOutcome.Failed;
             }
 
@@ -2029,7 +2031,9 @@ public sealed class ContactIdentityBinder
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "[ID-BIND] The bind-intent read for contact {ContactId} threw — denied", contactId);
+            // #3313: the exception's type only, never the exception object or its text (NFR-04).
+            _logger.LogWarning("[ID-BIND] The bind-intent read for contact {ContactId} threw — denied | ExceptionType {ExceptionType}",
+                contactId, ex.GetType().Name);
             intent = BindIntentLookup.Failed(contactId);
         }
 

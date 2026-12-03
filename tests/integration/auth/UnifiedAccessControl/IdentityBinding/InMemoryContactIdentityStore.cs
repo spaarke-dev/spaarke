@@ -162,6 +162,9 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
     /// <summary>Task 184: the intent read throws (a transport fault the store did not convert into a status).</summary>
     public bool ThrowOnIntentRead { get; set; }
 
+    /// <summary>#3313: the message of the intent read's thrown fault (default <c>injected intent-read fault</c>).</summary>
+    public string? IntentReadFaultMessage { get; set; }
+
     /// <summary>Task 184: the marker write fails with this status (null = it behaves like the platform).</summary>
     public StoreWriteStatus? MarkerWriteFailure { get; set; }
 
@@ -359,6 +362,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             InviteCodeHashColumnMissing = false;
             BindPreconditionFailures = 0;
             ThrowOnIntentRead = false;
+            IntentReadFaultMessage = null;
             MarkerWriteFailure = null;
             MarkerWriteError = null;
             InviteStampColumnsProof = ColumnReadProofOutcome.Proven;
@@ -925,7 +929,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             // ONE read (task 185): the marker and its code hash, selected together. No grant is read.
             Reads.Add("intent");
             AfterRead?.Invoke("intent");
-            if (ThrowOnIntentRead) throw new HttpRequestException("injected intent-read fault");
+            if (ThrowOnIntentRead) throw new HttpRequestException(IntentReadFaultMessage ?? "injected intent-read fault");
             var status = InviteCodeHashColumnMissing ? LookupStatus.ColumnMissing : InviteMarkerStatus;
             var row = status == LookupStatus.Read && Contacts.TryGetValue(contactId, out var c) ? c : null;
             var emailHash = MaskInviteStampColumns ? null : row?.InvitedEmailHash;

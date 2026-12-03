@@ -217,6 +217,54 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<Exte
         log.Messages.Should().OnlyContain(m => !m.Contains(BodyMarker));
     }
 
+    // ── ContactIdentityBinder: a read that throws logs the exception's type only, never the exception ──────────────────
+
+    private static (ContactIdentityBinder Binder, CapturingLogger<ContactIdentityBinder> Log) BinderOverThrowingIntentRead(
+        InMemoryContactIdentityStore store)
+    {
+        store.ThrowOnIntentRead = true;
+        store.IntentReadFaultMessage = $"intent read failed for pat@customer.example {ThrownMarker}";
+        var log = new CapturingLogger<ContactIdentityBinder>();
+        return (new ContactIdentityBinder(store, IdentityBindingTestKit.Tenants(IdentityBindingTestKit.CustomerTenant),
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(IdentityBindingTestKit.Now), log,
+            IdentityBindingTestKit.NoOwnerUnderTest), log);
+    }
+
+    [Fact]
+    public async Task AThrownInviteReadBack_LogsTheExceptionType_NeverItsText_NorTheExceptionObject()
+    {
+        var store = new InMemoryContactIdentityStore();
+        var (binder, log) = BinderOverThrowingIntentRead(store);
+
+        var outcome = await binder.RetractUnsentInviteAsync(Guid.NewGuid(), "email-hash", CancellationToken.None);
+
+        outcome.Should().Be(InviteRetractOutcome.Failed);
+        log.Entries.Where(e => e.Text.Contains("could not be read back")).Should().ContainSingle()
+            .Which.Text.Should().Contain(nameof(HttpRequestException));
+        log.Entries.Should().OnlyContain(e => e.Exception == null, "no entry carries the exception object");
+        log.Entries.Should().OnlyContain(e => !e.Text.Contains(ThrownMarker), "no entry carries the thrown text");
+    }
+
+    [Fact]
+    public async Task AThrownBindIntentRead_LogsTheExceptionType_NeverItsText_NorTheExceptionObject()
+    {
+        var store = new InMemoryContactIdentityStore();
+        var contactId = Guid.NewGuid();
+        var invite = InviteCode.Create(contactId);
+        store.AddContact(contactId, email: "pat@customer.example", invitedOn: IdentityBindingTestKit.Now, inviteCodeHash: invite.StoredValue);
+        store.StampInvite(contactId, "pat@customer.example");
+        var (binder, log) = BinderOverThrowingIntentRead(store);
+
+        var result = await binder.ResolveCiamCallerAsync(Guid.NewGuid().ToString(), "pat@customer.example", invite.Code,
+            CancellationToken.None);
+
+        result.DenyCode.Should().Be(ContactBindingDecision.DenyContactLookupFailed);
+        log.Entries.Where(e => e.Text.Contains("bind-intent read")).Should().ContainSingle()
+            .Which.Text.Should().Contain(nameof(HttpRequestException));
+        log.Entries.Should().OnlyContain(e => e.Exception == null, "no entry carries the exception object");
+        log.Entries.Should().OnlyContain(e => !e.Text.Contains(ThrownMarker), "no entry carries the thrown text");
+    }
+
     // ── B-3: ErrorCodeOf returns a code only when it is code-shaped ───────────────────────────────────────────────────
 
     [Theory]
