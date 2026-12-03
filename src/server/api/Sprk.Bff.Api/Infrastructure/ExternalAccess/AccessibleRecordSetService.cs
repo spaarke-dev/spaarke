@@ -259,6 +259,17 @@ public sealed class AccessibleRecordSet
     public int Count => RecordIds.Count;
 
     /// <summary>
+    /// #3154 (owner ruling "Yes, union"): the records the A9-linked WorkforceHome contact's grants OPEN for a systemuser
+    /// principal — in the set with Read, through that contact's grant term, after every veto that applies to it (its own as a
+    /// contact principal, and the systemuser's deny list and Restricted). A record kept only by the systemuser's own term is
+    /// not here. Drives the record-tab entitlement (<c>ModuleEntitlementResolver.IsGrantedWorkforceContact</c>); never an
+    /// access decision — <see cref="Rights"/> is. Empty on every other composition.
+    /// </summary>
+    public IReadOnlySet<Guid> LinkedContactRecordIds { get; init; } = EmptyRecordIds;
+
+    private static readonly IReadOnlySet<Guid> EmptyRecordIds = new HashSet<Guid>();
+
+    /// <summary>
     /// The enforcement check: <c>true</c> iff the principal holds <see cref="AccessRights.Read"/> on the
     /// record (task 136 · defect C2 — it used to be "the id is a key", which a None-rights key satisfied).
     /// </summary>
@@ -303,12 +314,19 @@ public sealed class AccessibleRecordSet
 /// <c>ExternalAccess:ImpersonatedRootSets:Enabled</c> is on. A principal composed this way has its writes confirmed against
 /// Dataverse (<c>CallerPrincipal.DataverseConfirmsWrites</c>).
 /// </param>
+/// <param name="LinkedContactGrants">
+/// systemuser → the A9-linked WorkforceHome contact's <c>sprk_externalrecordaccess</c> grants term ran (#3154, owner ruling
+/// "Yes, union"): <see cref="WorkforcePrincipal.LinkedHomeContactId"/> was set, distinct from the derived contact, on a
+/// grant-supported root type. Reports that the term RAN, like <paramref name="ContactGrants"/>; which records it opened is
+/// <see cref="AccessibleRecordSet.LinkedContactRecordIds"/>.
+/// </param>
 public readonly record struct AccessibleRecordSetSources(
     bool SystemUserMembership,
     bool ContactGrants,
     bool StandingGrantMembership,
     bool OrgExpansionMembership = false,
-    bool ImpersonatedRootSet = false);
+    bool ImpersonatedRootSet = false,
+    bool LinkedContactGrants = false);
 
 /// <summary>
 /// The outcome of the ONE read of a subject's organization memberships (<c>sprk_contactorganization</c>):
@@ -2370,6 +2388,31 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             ?? throw new InvalidOperationException(
                 "A SystemUser principal must carry a SystemUserId (task 020 invariant).");
 
+        // ── #3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): the A9-linked WorkforceHome contact's grants ─────────
+        // A5's "∪ contact grants" term also reads the WorkforceHome contact bound to the stored home link (the resolver
+        // matched it on the field-secured binding; WorkforcePrincipal.LinkedHomeContactId). It is composed EXACTLY as that
+        // contact's own grants-only principal is (ComposeContactPlaneAsync, no derived-member terms: the ruling names the
+        // contact's record grants, sprk_externalrecordaccess), so every contact veto applies to it per term, as for any
+        // contact principal: the contact's live state and removed marker, Secure/Limited direct-only (only its named direct
+        // grants count), its own deny list (the contact and its organizations), Restricted and inactive roots (nothing
+        // contact-sourced survives). Its surviving entries then join this composition as one more contact-sourced term, so the
+        // systemuser's own vetoes bind it too (deny list removes it, Restricted never keeps it — the survivor below is the
+        // systemuser's own term only). A contact equal to the derived contact is already the grant term below: not read twice.
+        // Started here so its reads overlap the own-term read. Fails CLOSED to "adds nothing", never to a 500 that would also
+        // cost the systemuser its own access: see ComposeLinkedHomeContactTermAsync.
+        var linkedHomeContactId = IsGrantSupported(entityType)
+                                  && principal.LinkedHomeContactId is { } linkedId && linkedId != Guid.Empty
+                                  && linkedId != principal.ContactId
+            ? linkedId
+            : (Guid?)null;
+        var linkedTermRead = linkedHomeContactId is { } linkedContact
+            ? ComposeLinkedHomeContactTermAsync(systemUserId, linkedContact, entityType, ct)
+            : null;
+        if (linkedTermRead is not null)
+        {
+            Observe(linkedTermRead);
+        }
+
         // FR-14: follow continuation tokens to the end of the stream. Passing `options: null`
         // here (the pre-fix shape) took only the first 500 rows and dropped the rest.
         //
@@ -2498,9 +2541,14 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             }
         }
 
+        // #3154: the linked WorkforceHome contact's term (started above), already vetoed as that contact's own. Its ids join
+        // the candidates so the systemuser's flags and deny list below see them too.
+        var linkedTerm = linkedTermRead is null ? null : await linkedTermRead.ConfigureAwait(false);
+
         // ── FLAGS: ONE batched read over every candidate id (NFR-02) ───────────────────────────────
         var candidates = ownTermIds
             .Concat(grants is null ? Enumerable.Empty<Guid>() : GrantedIdsFor(grants, entityType))
+            .Concat(linkedTerm is null ? Enumerable.Empty<Guid>() : linkedTerm.RecordIds)
             .ToList();
         // Task 174 (owner round 84; #1442): the EFFECTIVE flags — each candidate's own, folded with every record it is filed
         // under (secure-if-any; Restricted over Limited), through the ONE filing walk. The same walk answers the veto's
@@ -2597,6 +2645,14 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             AccumulateTerm(composed, GrantedRightsFor(grants, entityType, isDirectOnly));
         }
 
+        // Term 2b — #3154: the linked WorkforceHome contact's grants, as that contact's own composition left them (direct-only
+        // suppression, its deny list and Restricted already applied, Read-bearing only). Contact-sourced: it is NOT in the
+        // systemuser's own term, so the vetoes below can only remove it, never keep it.
+        if (linkedTerm is not null)
+        {
+            AccumulateTerm(composed, linkedTerm.Rights);
+        }
+
         // ── VETOES, after the max, in order: deny-list (task 039) → Restricted (task 037) ──────────
         // Deny-veto subject = this principal's OWN resolved contact identity (the SAME one the grant
         // term used above) + that contact's active organizations (task 039 / FR-23). The membership
@@ -2676,6 +2732,25 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
         // organization-only grant on a Secure or Limited root, which term 2 enters at None.
         RemoveEntriesWithoutRead(composed);
 
+        // #3154: what the linked contact's grants still open after the systemuser's vetoes — the record-tab entitlement's
+        // input. A record the deny list removed, or reduced to the systemuser's own term (ContactSourcedOnly), or that
+        // Restricted / an inactive root reduced to it, is not opened BY the contact, whatever the own term keeps.
+        var linkedContactRecordIds = linkedTerm is null
+            ? new HashSet<Guid>()
+            : linkedTerm.RecordIds
+                .Where(id => composed.TryGetValue(id, out var rights) && rights.HasFlag(AccessRights.Read)
+                             && !veto.ContactSourcedOnly.Contains(id)
+                             && !(flags.TryGetValue(id, out var f) && f.RemovesContactSourcedAccess))
+                .ToHashSet();
+        var linkedContactGrantsApplied = linkedTerm is not null;
+        if (linkedContactGrantsApplied)
+        {
+            _logger.LogInformation(
+                "[WF-AUTHZ] Systemuser {SystemUserId}'s linked WorkforceHome contact {ContactId} opens {Count} {EntityType} " +
+                "record(s) after every veto (#3154).",
+                systemUserId, linkedHomeContactId, linkedContactRecordIds.Count, entityType);
+        }
+
         if (dataverseDecides)
         {
             _logger.LogInformation(
@@ -2693,7 +2768,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
                 CapLimit = capLimit,
                 Sources = new AccessibleRecordSetSources(
                     SystemUserMembership: false, ContactGrants: contactGrantsApplied, StandingGrantMembership: false,
-                    ImpersonatedRootSet: true),
+                    ImpersonatedRootSet: true, LinkedContactGrants: linkedContactGrantsApplied),
+                LinkedContactRecordIds = linkedContactRecordIds,
             };
         }
 
@@ -2710,8 +2786,42 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             Rights = composed,
             Capped = capped,
             Sources = new AccessibleRecordSetSources(
-                SystemUserMembership: true, ContactGrants: contactGrantsApplied, StandingGrantMembership: false),
+                SystemUserMembership: true, ContactGrants: contactGrantsApplied, StandingGrantMembership: false,
+                LinkedContactGrants: linkedContactGrantsApplied),
+            LinkedContactRecordIds = linkedContactRecordIds,
         };
+    }
+
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union"): the A9-linked WorkforceHome contact's grant term for a systemuser
+    /// composition — that contact's own grants-only contact-plane composition (<see cref="ComposeContactPlaneAsync"/> with no
+    /// derived-member terms, as a CIAM contact's), so every contact veto applies to it exactly as for that contact principal.
+    /// </summary>
+    /// <returns>The contact's composed set, or <c>null</c> when it could not be composed. Fails CLOSED to "adds nothing"
+    /// (ADR-003; an additive term's fault contributes nothing, as an unreadable organization junction does): a throw here
+    /// must not become a 500 that also costs the systemuser its own access. Only the caller's own cancellation propagates.
+    /// Every veto read inside already fails closed to removal on its own.</returns>
+    private async Task<AccessibleRecordSet?> ComposeLinkedHomeContactTermAsync(
+        Guid systemUserId, Guid linkedContactId, string entityType, CancellationToken ct)
+    {
+        try
+        {
+            return await ComposeContactPlaneAsync(
+                    linkedContactId, entityType, includeDerivedMemberTerms: false, ct, planeLabel: "linked WorkforceHome")
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[WF-AUTHZ] Systemuser {SystemUserId}'s linked WorkforceHome contact {ContactId}: its {EntityType} grant term " +
+                "could not be composed — it adds NOTHING (fail closed); the systemuser's own access is unaffected (#3154).",
+                systemUserId, linkedContactId, entityType);
+            return null;
+        }
     }
 
     /// <summary>
@@ -2905,10 +3015,15 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
     /// the same Secure-suppressed grant term, the same deny resolution and the same
     /// <see cref="ApplyVetoPipeline"/> call. The only difference is
     /// <paramref name="includeDerivedMemberTerms"/>, named at its branch point below.
+    /// <para>#3154: also the systemuser plane's linked WorkforceHome contact term (grants only, like CIAM), whose logs name
+    /// it through <paramref name="planeLabel"/>.</para>
     /// </remarks>
+    /// <param name="planeLabel">The plane the logs name; null = "workforce" or "CIAM" by
+    /// <paramref name="includeDerivedMemberTerms"/>, as before.</param>
     private async Task<AccessibleRecordSet> ComposeContactPlaneAsync(
-        Guid contactId, string entityType, bool includeDerivedMemberTerms, CancellationToken ct)
+        Guid contactId, string entityType, bool includeDerivedMemberTerms, CancellationToken ct, string? planeLabel = null)
     {
+        var plane = planeLabel ?? (includeDerivedMemberTerms ? "workforce" : "CIAM");
         var composed = new Dictionary<Guid, AccessRights>();
 
         // ── Task 137 · defect C5: an INACTIVE contact confers nothing — read LIVE, first ───────────
@@ -2927,7 +3042,7 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             _logger.LogWarning(
                 "[WF-AUTHZ] Contact {ContactId} is {State}: its {Plane} contact-plane composition on {EntityType} is " +
                 "EMPTY — an inactive or unreadable contact confers nothing (task 137).",
-                contactId, contactState, includeDerivedMemberTerms ? "workforce" : "CIAM", entityType);
+                contactId, contactState, plane, entityType);
 
             return new AccessibleRecordSet
             {
@@ -2952,14 +3067,14 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
                 _logger.LogWarning(
                     "[WF-AUTHZ] Contact {ContactId}'s external access was removed by an administrator: its {Plane} " +
                     "contact-plane composition on {EntityType} is EMPTY.",
-                    contactId, includeDerivedMemberTerms ? "workforce" : "CIAM", entityType);
+                    contactId, plane, entityType);
             }
             else
             {
                 _logger.LogError(
                     "[WF-AUTHZ] Contact {ContactId}'s removed marker could not be proven empty ({Marker}): its {Plane} " +
                     "contact-plane composition on {EntityType} is EMPTY (fail closed) until the marker can be read.",
-                    contactId, removedMarker, includeDerivedMemberTerms ? "workforce" : "CIAM", entityType);
+                    contactId, removedMarker, plane, entityType);
             }
 
             return new AccessibleRecordSet
@@ -3237,7 +3352,7 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             "{EntityType}: {Count} records (grants: {Grants}, standing-grant membership: {Standing}, org " +
             "expansion: {OrgExpansion} over {OrgTerms} baseline(s), {Pages} membership page(s) total, " +
             "capped: {Capped}).",
-            contactId, includeDerivedMemberTerms ? "workforce" : "CIAM", entityType, composed.Count,
+            contactId, plane, entityType, composed.Count,
             grantsApplied, standingApplied, orgExpansionApplied, orgTerms.Count, membershipPages, capped);
 
         return new AccessibleRecordSet

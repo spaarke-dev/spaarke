@@ -183,6 +183,15 @@ public sealed class CallerPrincipal
     public bool DataverseConfirmsWrites { get; init; }
 
     /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union"): <c>true</c> when this workforce systemuser's A9-linked WorkforceHome
+    /// contact's grants open at least one project, matter or work assignment after every veto
+    /// (<see cref="AccessibleRecordSet.LinkedContactRecordIds"/> of the three compositions). The record-tab entitlement reads
+    /// it (<c>ModuleEntitlementResolver.IsGrantedWorkforceContact</c>), so the linked person sees the tabs those grants open.
+    /// Entitlement DATA only, never an access decision; <c>false</c> on every other caller.
+    /// </summary>
+    public bool LinkedContactGrantsOpenRecords { get; init; }
+
+    /// <summary>
     /// NFR-03 (task 036): the root entity types (logical names) whose accessible set is KNOWN INCOMPLETE — composition hit
     /// a ceiling with more records available (<see cref="AccessibleRecordSet.Capped"/>, the impersonated read's row cap or
     /// the membership walk's). A response listing records through this scope reports it (the module data fetch's
@@ -1027,6 +1036,10 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
             DataverseConfirmsWrites = accessibleProjects.Sources.ImpersonatedRootSet
                 || accessibleMatters.Sources.ImpersonatedRootSet
                 || accessibleWorkAssignments.Sources.ImpersonatedRootSet,
+            // #3154: the linked WorkforceHome contact's grants open a record (record tabs follow the composed rights).
+            LinkedContactGrantsOpenRecords = accessibleProjects.LinkedContactRecordIds.Count > 0
+                || accessibleMatters.LinkedContactRecordIds.Count > 0
+                || accessibleWorkAssignments.LinkedContactRecordIds.Count > 0,
             // NFR-03 (task 036): a set known to be incomplete is carried to the responses that list through it.
             TruncatedRootEntityTypes = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
                 .Where(set => set.Capped)

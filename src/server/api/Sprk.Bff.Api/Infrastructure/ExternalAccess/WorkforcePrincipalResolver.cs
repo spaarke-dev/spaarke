@@ -31,7 +31,9 @@
 //                               WorkforceHome scheme (chosen by scheme, never by iss) is resolved by ResolveHomeAsync
 //                               on (tid, oid) ONLY — stored link on the secured systemuser pair, else the WorkforceHome
 //                               contact, else 403 registration_required. It never reaches (a) or (b): a home oid is
-//                               never compared with systemuser.azureactivedirectoryobjectid. Read-only.
+//                               never compared with systemuser.azureactivedirectoryobjectid. Read-only. #3154: a caller
+//                               resolved through the stored link also carries the WorkforceHome contact bound to the same
+//                               (tid, oid), whose grants join the systemuser's composed rights; precedence is unchanged.
 //
 // Broker-only (ADR-028 A2 NFR-02): this resolver reads CLAIMS from the already-validated workforce
 // token and queries Dataverse APP-ONLY. It MUST NOT exchange the caller token downstream (no OBO) and MUST NOT
@@ -391,7 +393,8 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
         switch (link.Outcome)
         {
             case HomeLinkOutcome.Enabled:
-                return await ResolveLinkedHomeSystemUserAsync(link.SystemUserId!.Value, home, oidText, tidText, ct)
+                return await ResolveLinkedHomeSystemUserAsync(
+                        link.SystemUserId!.Value, home, homeTenant, homeOid, oidText, tidText, ct)
                     .ConfigureAwait(false);
 
             case HomeLinkOutcome.Disabled:
@@ -455,9 +458,14 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
     /// A home principal's enabled linked systemuser: its derived contact is read exactly as on the Spaarke-tenant branch
     /// (an unreadable contact is flagged, task 132), but the inline link (<see cref="TryLinkSystemUserAsync"/>) and the
     /// <c>membership-currentuser</c> cache are NOT used — both are keyed by the Spaarke-tenant oid and the inline link writes.
+    /// <para>#3154 (R4 D-40, owner ruling "Yes, union"): the WorkforceHome contact bound to the same (tid, oid) — the pair
+    /// <see cref="ContactBindingDecision.DecideHomeLink"/> just matched on the systemuser's SECURED columns — is read too, and
+    /// carried as <see cref="WorkforcePrincipal.LinkedHomeContactId"/> so its record grants join the composed rights. The
+    /// caller still resolves as the systemuser (precedence unchanged). See <see cref="ReadLinkedHomeContactAsync"/>.</para>
     /// </summary>
     private async Task<WorkforcePrincipalResolution> ResolveLinkedHomeSystemUserAsync(
-        Guid systemUserId, ClaimsPrincipal home, string oidText, string tidText, CancellationToken ct)
+        Guid systemUserId, ClaimsPrincipal home, Guid homeTenant, Guid homeOid, string oidText, string tidText,
+        CancellationToken ct)
     {
         Guid? derivedContactId = null;
         var contactUnreadable = false;
@@ -480,13 +488,66 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
                 systemUserId);
         }
 
+        var linkedHomeContactId = await ReadLinkedHomeContactAsync(systemUserId, homeTenant, homeOid, tidText, oidText, ct)
+            .ConfigureAwait(false);
+
         _logger.LogInformation(
             "[WF-AUTH] Resolved home tid={HomeTenant} oid={HomeOid} to linked systemuser {SystemUserId} " +
-            "(derivedContact: {HasContact}, contactUnreadable: {ContactUnreadable})",
-            tidText, oidText, systemUserId, derivedContactId is not null, contactUnreadable);
+            "(derivedContact: {HasContact}, contactUnreadable: {ContactUnreadable}, linkedHomeContact: {LinkedHomeContact})",
+            tidText, oidText, systemUserId, derivedContactId is not null, contactUnreadable, linkedHomeContactId);
 
         return WorkforcePrincipalResolution.ForSystemUser(
-            systemUserId, derivedContactId, oidText, tidText, ExtractTokenEmail(home), contactUnreadable: contactUnreadable);
+            systemUserId, derivedContactId, oidText, tidText, ExtractTokenEmail(home), contactUnreadable: contactUnreadable,
+            linkedHomeContactId: linkedHomeContactId);
+    }
+
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): the WorkforceHome contact whose record grants join a home-linked
+    /// systemuser's composed rights (ADR-028 A5's "∪ contact grants" term) — the contact on plane WorkforceHome bound to the
+    /// stored link's (tid, oid). The existing reader and decision: <see cref="IContactIdentityStore.FindHomeContactsAsync"/>
+    /// (filtered on the field-secured binding and home directory) and <see cref="ContactBindingDecision.DecideHomeContact"/>
+    /// (re-checks plane, directory and the BINDING on every row — a key mirror or an email never matches; a removed, inactive
+    /// or ambiguous contact resolves to nothing). Read-only.
+    /// <para>Fails closed to "no linked contact" (ADR-003): a failed or masked read, a refusal, or a throw adds nothing —
+    /// never a deny of the systemuser, whose own access does not depend on this contact, and never a broader grant. Only the
+    /// caller's own cancellation propagates.</para>
+    /// </summary>
+    private async Task<Guid?> ReadLinkedHomeContactAsync(
+        Guid systemUserId, Guid homeTenant, Guid homeOid, string tidText, string oidText, CancellationToken ct)
+    {
+        BindingDecision? decision;
+        try
+        {
+            var lookup = await _binder.Store.FindHomeContactsAsync(homeTenant, homeOid, ct).ConfigureAwait(false);
+            decision = ContactBindingDecision.DecideHomeContact(lookup, homeTenant, homeOid);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[WF-AUTH] Linked WorkforceHome contact read threw for systemuser {SystemUserId} (home tid={HomeTenant} " +
+                "oid={HomeOid}): its grants add nothing (fail closed); the systemuser's own access is unaffected (#3154).",
+                systemUserId, tidText, oidText);
+            return null;
+        }
+
+        if (decision is { Action: BindingAction.ResolveByOid, ContactId: { } contactId } && contactId != Guid.Empty)
+        {
+            return contactId;
+        }
+
+        if (decision is not null)
+        {
+            _logger.LogWarning(
+                "[WF-AUTH] Linked WorkforceHome contact for systemuser {SystemUserId} (home tid={HomeTenant} oid={HomeOid}) " +
+                "not used ({DenyCode}): its grants add nothing; the systemuser's own access is unaffected (#3154).",
+                systemUserId, tidText, oidText, decision.DenyCode);
+        }
+
+        return null;
     }
 
     private enum SystemUserLookupKind { None, Enabled, Disabled }

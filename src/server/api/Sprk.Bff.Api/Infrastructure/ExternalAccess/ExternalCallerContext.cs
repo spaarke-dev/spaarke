@@ -504,6 +504,16 @@ public sealed class WorkforcePrincipal
     /// </remarks>
     public bool ContactUnreadable { get; init; }
 
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): on a <see cref="WorkforcePrincipalKind.SystemUser"/> principal
+    /// reached through the ADR-028 A9 stored home link, the WorkforceHome contact bound to that same home (tid, oid) — matched
+    /// by its field-secured binding (<see cref="ContactBindingDecision.DecideHomeContact"/>), never a key mirror and never an
+    /// email. Its record grants join this systemuser's composed rights (ADR-028 A5's "∪ contact grants" term), each vetoed as
+    /// that contact's own. Null on every other principal, when no such contact exists, and when it could not be read (fail
+    /// closed: an unreadable link adds nothing). Never the principal's anchor: <see cref="ContactId"/> stays the derived contact.
+    /// </summary>
+    public Guid? LinkedHomeContactId { get; init; }
+
     /// <summary>The workforce AAD object id (<c>oid</c> claim) the caller was resolved by.</summary>
     public required string Oid { get; init; }
 
@@ -565,16 +575,19 @@ public sealed class WorkforcePrincipalResolution
     /// <summary>Constructs a systemuser outcome (systemuserId + derived contactId + token email).
     /// <paramref name="email"/> is display/audit only (see <see cref="WorkforcePrincipal.Email"/>).
     /// <paramref name="contactUnreadable"/>: the derived contact could not be read (task 132 — see
-    /// <see cref="WorkforcePrincipal.ContactUnreadable"/>); ignored when a contact was derived.</summary>
+    /// <see cref="WorkforcePrincipal.ContactUnreadable"/>); ignored when a contact was derived.
+    /// <paramref name="linkedHomeContactId"/>: #3154, the A9-linked WorkforceHome contact (see
+    /// <see cref="WorkforcePrincipal.LinkedHomeContactId"/>); <see cref="Guid.Empty"/> is read as none.</summary>
     public static WorkforcePrincipalResolution ForSystemUser(
         Guid systemUserId, Guid? derivedContactId, string oid, string tenantId, string? email = null,
-        bool contactUnreadable = false)
+        bool contactUnreadable = false, Guid? linkedHomeContactId = null)
         => Resolved(new WorkforcePrincipal
         {
             Kind = WorkforcePrincipalKind.SystemUser,
             SystemUserId = systemUserId,
             ContactId = derivedContactId,
             ContactUnreadable = derivedContactId is null && contactUnreadable,
+            LinkedHomeContactId = linkedHomeContactId is { } linked && linked != Guid.Empty ? linked : null,
             Oid = oid,
             TenantId = tenantId,
             Email = email ?? string.Empty
