@@ -930,7 +930,7 @@ describe('Version history: a SprkModal inside the record modal', () => {
       });
       const onClose = vi.fn();
       await openRecord(onClose);
-      // The row action of the Documents grid (task 023c): the button is named by its label, inside the document's row.
+      // The row action of the Documents grid (task 023c): the button is named for its document ("View version history for Mine.pdf"), inside the document's row.
       const row = await documentRow('Mine.pdf');
       const { child } = await openChild(
         async () => rowAction(row, 'Version history') as HTMLElement,

@@ -871,8 +871,20 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
     return [
       ...(canActOnDocuments
         ? [
-            { id: ACTION_DOWNLOAD, label: 'Download', icon: <ArrowDownloadRegular />, isVisible: hasFile },
-            { id: ACTION_VERSIONS, label: 'Version history', icon: <HistoryRegular />, isVisible: hasFile },
+            {
+              id: ACTION_DOWNLOAD,
+              label: 'Download',
+              ariaLabel: (row: Record<string, unknown>) => `Download ${documentOfRow(row).sprk_name}`,
+              icon: <ArrowDownloadRegular />,
+              isVisible: hasFile,
+            },
+            {
+              id: ACTION_VERSIONS,
+              label: 'Version history',
+              ariaLabel: (row: Record<string, unknown>) => `View version history for ${documentOfRow(row).sprk_name}`,
+              icon: <HistoryRegular />,
+              isVisible: hasFile,
+            },
           ]
         : []),
       ...(caller && deleteAllowed
@@ -880,6 +892,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
             {
               id: ACTION_DELETE,
               label: 'Delete',
+              ariaLabel: (row: Record<string, unknown>) => `Delete ${documentOfRow(row).sprk_name}`,
               icon: <DeleteRegular />,
               isVisible: (row: Record<string, unknown>) => isCreatedByCaller(documentOfRow(row), caller),
             },

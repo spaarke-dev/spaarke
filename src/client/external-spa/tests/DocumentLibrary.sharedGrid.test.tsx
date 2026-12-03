@@ -477,7 +477,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
       const mine = await documentRow('Mine.pdf');
       expect(screen.queryByRole('button', { name: /Upload Document/ })).toBeNull();
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(0);
       expect(rowAction(mine, 'Download')).toBeTruthy();
       expect(rowAction(mine, 'Version history')).toBeTruthy();
     },
@@ -525,7 +525,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
 
       const mine = await documentRow('Mine.pdf');
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -551,7 +551,9 @@ describe('row actions follow the caller (hide, never disable)', () => {
       expect(
         screen
           .queryAllByRole('button')
-          .filter(b => b.hasAttribute('disabled') && /Download|Version|Delete/.test(b.getAttribute('aria-label') ?? ''))
+          .filter(
+            b => b.hasAttribute('disabled') && /Download|[Vv]ersion|Delete/.test(b.getAttribute('aria-label') ?? '')
+          )
       ).toHaveLength(0);
     },
     SLOW
@@ -636,6 +638,38 @@ describe('an upload re-reads the list through the grid', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }, LOAD));
       await new Promise(resolve => setTimeout(resolve, 300));
       expect(listCalls()).toHaveLength(1);
+    },
+    SLOW
+  );
+});
+
+describe('row actions name their document (D-26, #2961)', () => {
+  it(
+    'each row action is named for its row: Download X, View version history for X, Delete X; the tooltip stays short',
+    async () => {
+      listReturns({
+        value: [
+          row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME }),
+          row(2, 'Other.pdf', { _sprk_createdbycontact_value: ME }),
+        ],
+        canCreate: true,
+        canDelete: true,
+      });
+      renderLibrary({ caller: asContact });
+
+      const mine = await documentRow('Mine.pdf');
+      const other = await documentRow('Other.pdf');
+      expect(within(mine).getByRole('button', { name: 'Download Mine.pdf' })).toBeTruthy();
+      expect(within(mine).getByRole('button', { name: 'View version history for Mine.pdf' })).toBeTruthy();
+      expect(within(mine).getByRole('button', { name: 'Delete Mine.pdf' })).toBeTruthy();
+      expect(within(other).getByRole('button', { name: 'Download Other.pdf' })).toBeTruthy();
+
+      // No two action buttons on the page share an accessible name.
+      const names = Array.from(document.querySelectorAll('[data-testid="datagrid-row-actions"] button')).map(b =>
+        b.getAttribute('aria-label')
+      );
+      expect(names.length).toBeGreaterThanOrEqual(6);
+      expect(new Set(names).size).toBe(names.length);
     },
     SLOW
   );
