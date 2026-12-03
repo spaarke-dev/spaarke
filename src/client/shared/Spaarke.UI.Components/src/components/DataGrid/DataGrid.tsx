@@ -944,6 +944,8 @@ function columnMinWidth(label: string, configuredWidth: number): number {
  * - A Money column (renderer 'currency') compares the amount from {@link moneyAmountOf}, never the text, so $9 < $10 <
  *   $100. A row with no amount (null, undefined, '', or text with no number) sorts LOWEST: first ascending and last
  *   descending, the same place an empty cell already took when the grid compared display strings. Two empty rows tie.
+ * - A column whose cell shows a server label (either row has one, not a date or percentage column) compares those
+ *   labels, so an option set sorts as it reads, not by its integer (#3050).
  * - Two numbers compare numerically (any renderer).
  * - Date renderers compare the raw ISO text (the display string is locale order, not time order).
  * - Everything else compares what the cell shows (an option set or lookup is an object, which would otherwise compare as
@@ -963,6 +965,17 @@ export function compareColumnValues(
       return aAmount === bAmount ? 0 : aAmount === null ? -1 : 1;
     }
     return aAmount - bAmount;
+  }
+  // A cell that shows a server label (an option set or badge read through Xrm.WebApi is an integer with a label beside
+  // it) sorts on that label, before the numbers shortcut below: Draft (1) comes after Active (2) under "A to Z" (#3050).
+  // The client-formatted renderers (dates, percentages) never show the label, so they skip this.
+  if (
+    !CLIENT_FORMATTED_RENDERERS.has(column.renderer) &&
+    (formattedLabelOf(a, column.name) !== undefined || formattedLabelOf(b, column.name) !== undefined)
+  ) {
+    return renderCellValue(aVal, column.renderer, formattedLabelOf(a, column.name)).localeCompare(
+      renderCellValue(bVal, column.renderer, formattedLabelOf(b, column.name))
+    );
   }
   if (typeof aVal === 'number' && typeof bVal === 'number') {
     return aVal - bVal;

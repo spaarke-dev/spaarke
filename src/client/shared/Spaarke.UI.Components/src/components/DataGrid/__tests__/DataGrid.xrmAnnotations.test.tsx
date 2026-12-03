@@ -6,8 +6,15 @@
  * `_{column}_value` and its name is that key's annotation. The grid must show (and sort, and export) the label.
  * The `@formattedValues` shape (BFF hosts) keeps working and wins when both are present.
  */
+
+// Node's Blob has `.arrayBuffer()`; jsdom's does not (same shim as DataGrid.exportSort.test.tsx).
+const { Blob: NodeBlob } = require('node:buffer');
+const { TextDecoder: NodeTextDecoder } = require('node:util');
+(globalThis as any).Blob = NodeBlob;
+(globalThis as any).TextDecoder = NodeTextDecoder;
+
 import * as React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { DataGrid, cellExportText, compareColumnValues, formattedLabelOf } from '../DataGrid';
 import type { IDataverseClient, EntityMetadata, FetchMultipleResult } from '../../../services/IDataverseClient';
@@ -29,6 +36,8 @@ const CONFIG: DataGridConfiguration = {
   _version: '1.0',
   source: { type: 'inline', fetchXml: FETCH, layoutXml: LAYOUT },
   display: { title: 'Service Requests' },
+  // Only Export to Excel, so it is the one inline button (as in DataGrid.exportSort.test).
+  commandBar: { showDefaultCommands: { newRecord: false, delete: false, refresh: false, editFilters: false } },
 };
 
 const METADATA: EntityMetadata = {
@@ -143,5 +152,73 @@ describe('Xrm annotation rows - export and sort follow the cell text', () => {
     const amy = xrmRow({ _sprk_requestedby_value: 'bbbb', [`_sprk_requestedby_value${SUFFIX}`]: 'Amy' });
     expect(compareColumnValues(zed, amy, lookupCol)).toBeGreaterThan(0);
     expect(compareColumnValues(amy, zed, lookupCol)).toBeLessThan(0);
+  });
+
+  it('sorts an option set by its label, not its integer (Draft = 1 comes after Active = 2) (#3050)', () => {
+    const draft = xrmRow({ statuscode: 1, [`statuscode${SUFFIX}`]: 'Draft' });
+    const active = xrmRow({ statuscode: 2, [`statuscode${SUFFIX}`]: 'Active' });
+    expect(compareColumnValues(draft, active, statusCol)).toBeGreaterThan(0);
+    expect(compareColumnValues(active, draft, statusCol)).toBeLessThan(0);
+    // The BFF @formattedValues shape sorts by label too, even when the raw values are plain numbers.
+    const mapDraft = { statuscode: 1, '@formattedValues': { statuscode: 'Draft' } };
+    const mapActive = { statuscode: 2, '@formattedValues': { statuscode: 'Active' } };
+    expect(compareColumnValues(mapDraft, mapActive, statusCol)).toBeGreaterThan(0);
+  });
+
+  it('two plain numbers with no label still sort numerically (control: 9 before 10)', () => {
+    expect(compareColumnValues({ statuscode: 9 }, { statuscode: 10 }, statusCol)).toBeLessThan(0);
+    expect(compareColumnValues({ qty: 9 }, { qty: 10 }, { name: 'qty', renderer: 'default' })).toBeLessThan(0);
+  });
+});
+
+describe('DataGrid - an Xrm option-set column sorts and exports in label order (#3050)', () => {
+  let captured: Blob | undefined;
+  let clickSpy: jest.SpyInstance;
+  const originalCreate = (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
+  const originalRevoke = (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
+
+  beforeEach(() => {
+    captured = undefined;
+    (URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b: Blob) => {
+      captured = b;
+      return 'blob:test';
+    };
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => undefined;
+    clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    clickSpy.mockRestore();
+    (URL as unknown as { createObjectURL?: unknown }).createObjectURL = originalCreate;
+    (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL = originalRevoke;
+  });
+
+  it('A to Z on Status shows Active (2) before Draft (1), and the export follows', async () => {
+    renderGrid([
+      xrmRow({ sprk_servicerequestid: 'r-1', sprk_name: 'SR-draft', statuscode: 1, [`statuscode${SUFFIX}`]: 'Draft' }),
+      xrmRow({
+        sprk_servicerequestid: 'r-2',
+        sprk_name: 'SR-active',
+        statuscode: 2,
+        [`statuscode${SUFFIX}`]: 'Active',
+      }),
+    ]);
+    await screen.findByText('SR-draft');
+    const screenOrder = () => screen.getAllByText(/^SR-/).map(el => el.textContent);
+    expect(screenOrder()).toEqual(['SR-draft', 'SR-active']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Status column options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'A to Z' }));
+    expect(screenOrder()).toEqual(['SR-active', 'SR-draft']);
+
+    fireEvent.click(await screen.findByRole('button', { name: /export to excel/i }));
+    await waitFor(() => expect(captured).toBeDefined());
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (captured as any).arrayBuffer());
+    const exported = text
+      .split('\r\n')
+      .slice(1)
+      .filter(line => line.length > 0)
+      .map(line => line.split(',')[0]);
+    expect(exported).toEqual(['SR-active', 'SR-draft']);
   });
 });
