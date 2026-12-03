@@ -676,11 +676,11 @@ git push origin HEAD
 ### Conflict Detection Commands
 
 ```powershell
-# See what files other PRs are changing
-gh pr list --json number,title,files
+# See other PRs and how many files each changes
+gh pr list --json number,title,changedFiles
 
-# See detailed files for specific PR
-gh pr view 101 --json files --jq '.files[].path'
+# See every file of a specific PR (paginated; `--json files` stops at 100, FAILURE-MODES G-29)
+gh api --paginate repos/{owner}/{repo}/pulls/101/files --jq '.[].filename'
 
 # Compare your changes with master
 git diff --name-only HEAD origin/master

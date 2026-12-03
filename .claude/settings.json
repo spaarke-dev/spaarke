@@ -30,6 +30,11 @@
           {
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-python3-stub.py\""
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-gh-pr-files.py\"",
+            "timeout": 5
           }
         ]
       },

@@ -87,6 +87,8 @@ ELIF user mentions "recent" or "last commit":
   SCOPE = git diff HEAD~1 --name-only
 ELIF reviewing a branch or PR:
   SCOPE = git diff $(git merge-base HEAD master) --name-only
+  (a merged PR's files: gh api --paginate repos/{owner}/{repo}/pulls/<n>/files, never
+   `gh pr view --json files`, which stops at 100 files — FAILURE-MODES G-29)
 ELSE:
   ASK user what to review
 

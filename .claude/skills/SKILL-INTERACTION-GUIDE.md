@@ -599,7 +599,8 @@ project-pipeline validates spec.md
     │   (PCF controls → src/client/pcf/)
     │   (API endpoints → src/server/api/)
     ├─→ Check active PRs for overlapping files
-    │   gh pr list --json number,title,files
+    │   gh pr list --json number,title  +  per PR:
+    │   gh api --paginate repos/{owner}/{repo}/pulls/<n>/files (G-29)
     ├─→ Compare file lists
     ↓
   IF overlap detected:
@@ -636,7 +637,8 @@ task-execute completes implementation
     ├─→ Get current branch files
     │   git diff --name-only origin/master...HEAD
     ├─→ Get active PR files
-    │   gh pr list --json number,files
+    │   gh pr list --json number  +  per PR:
+    │   gh api --paginate repos/{owner}/{repo}/pulls/<n>/files (G-29)
     ├─→ Calculate overlaps
     ↓
   IF overlaps found:

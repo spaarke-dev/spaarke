@@ -167,7 +167,7 @@ The tab runs the SPA build on the Static Web App. Deploy the SPA first; publish 
    git push origin external-spa-dev-rollback-<live-sha>
    ```
 
-3. Tag the commit to deploy and run the workflow on the tag. `workflow_dispatch` takes a branch or tag as `--ref`, not a bare SHA, so tag the exact commit:
+3. Tell the owner what the commit carries beyond the live build (`git log --oneline <live-sha>..<sha> -- src/client/external-spa src/client/shared`), then tag the commit to deploy and run the workflow on the tag. `workflow_dispatch` takes a branch or tag as `--ref`, not a bare SHA, so tag the exact commit. The workflow's first step after checkout (`scripts/quality/Assert-SpaDeployRef.ps1`) fails the run when the ref is not `external-spa-<env>-<sha>` or `external-spa-<env>-rollback-<sha>` on the commit it checked out, because a branch would build whatever it holds when the run starts (`.claude/FAILURE-MODES.md` G-28):
 
    ```powershell
    git tag external-spa-dev-<sha> <sha>

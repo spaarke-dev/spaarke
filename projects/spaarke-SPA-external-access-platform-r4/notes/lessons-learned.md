@@ -32,7 +32,8 @@ names). The surface was shared by three projects and had no deploy collisions. K
 ### L-6 — The SPA deploy workflow builds the dispatching ref, so dispatch from a tag and check the run's head SHA
 On 2026-11-19 a later master SHA went out instead of the agreed one and was reported only afterwards. From then on,
 every deploy was dispatched from tag `external-spa-dev-<sha>`, the run's `headSha` was checked, and the owner was told
-beforehand what else master carried. **Promote?** It is in the project `CLAUDE.md` §5 only.
+beforehand what else master carried. **Promoted 2026-12-03** (owner): `.claude/FAILURE-MODES.md` G-28, enforced by
+`scripts/quality/Assert-SpaDeployRef.ps1` in `deploy-external-spa.yml`.
 
 ### L-7 — Check the latest deploy run before naming a rollback target
 On 2026-12-02 another session had redeployed the dev SPA (`e767345bdc`) after our last deploy. The rollback target
@@ -40,8 +41,8 @@ recorded in our notes (`690006cb04`) was stale. Read `gh run list --workflow dep
 
 ### L-8 — `gh pr view --json files` returns at most 100 files per PR
 The wrap-up review scope first missed 23 files from the large first PR (#2681). Use
-`gh api --paginate repos/<owner>/<repo>/pulls/<n>/files` for any file inventory. **Promote?** A FAILURE-MODES entry
-would help every project close.
+`gh api --paginate repos/<owner>/<repo>/pulls/<n>/files` for any file inventory. **Promoted 2026-12-03** (owner):
+`.claude/FAILURE-MODES.md` G-29, enforced by the PreToolUse hook `scripts/quality/guard-gh-pr-files.py`.
 
 ### L-9 — Changing a button's visible style can change its accessible name and break many tests
 Switching the record command bar to the labelled variant (icon + text) made each button's name its visible text, and
