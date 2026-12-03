@@ -68,7 +68,7 @@ No interface yet (ADR-010): a request-type → classifier map with one entry (ag
 - **Approval:** still one Signal. `IntakeRefusedEditsView` passes the subject, and `FoundStep.tsx` labels "Document k+1" only when a subject is present.
 - **Return** (`FrontDoorReturn.cs:223-232`) iterates the keys, splits them, filters by `ReturnRoles`, and checks each id against `OutputDocumentIdFor(runId, role, k)`. It writes one transaction of 2N rows and one message. The **author is the shared legal mailbox**.
 - **Status emails:** unchanged; they are per request.
-- **State size:** `MaxStateLength` is 10 000 (`IntakeRunStore.cs:84`), and each subject adds about 1.5 KB. `IntakePipeline:MaxSubjectsPerRun` defaults to 3 (Q2). A test checks that 3 subjects with 25 refused edits fit.
+- **State size:** `MaxStateLength` is 10 000 (`IntakeRunStore.cs:84`), and each subject adds about 1.5 KB. `IntakePipeline:MaxSubjectsPerRun` defaults to 3 (Q2). A test checks that 3 subjects with 25 refused edits fit. *Superseded by the task 021 review F1 fix (owner 2026-12-03):* the column is 20 000, and the stored form (step references relative to the run's staging root, refused edits grouped by subject and source, empty collections not written) keeps the realistic three-subject worst case under 9 400 characters, so an environment whose column is still 10 000 works; `NdaIntakeHarnessSubjectTests` pins both.
 
 ## 4. Email and Copilot (later phases): server selection, no picker
 - Runs are created with `SubjectDocumentIds = null`, and Classify classifies every content document.
@@ -127,8 +127,9 @@ No interface yet (ADR-010): a request-type → classifier map with one entry (ag
 **Submit:** `POST /api/v1/external/servicerequests/{id}/submit`. The body:
 ```json
 { "subjectDocumentIds": ["guid", ...],
-  "assertions": [ { "documentId": "guid", "reason": "string <= 1000 chars, optional" } ] }
+  "assertions": [ { "documentId": "guid", "reason": "string <= 150 chars, optional" } ] }
 ```
+- **Note length (task 021 review F1, owner 2026-12-03):** the route's limit is the stored bound, `IntakeRunState.MaxStoredAssertionReasonLength` = 150 (`FrontDoorIntake.MaxAssertionReasonLength`), and the picker's `MAX_REASON_LENGTH` and the SPA's `MAX_ASSERTION_REASON_LENGTH` are the same. A note over 150 characters is 400 `EXT_INTAKE_SUBJECTS_INVALID`; a plain note of up to 150 is stored whole. One edge stays: the bound is on the stored JSON, escapes included, so a note whose characters JSON escapes (quotes, `<`, `>`, `&`, non-ASCII) can be accepted at 150 characters and still be trimmed by `BoundReason` to fit 150 stored characters.
 - `subjectDocumentIds` holds 1–3 ids (Q2).
 - `assertions` is optional, with at most one entry per ticked document whose classification did not match. The reason is free text from the requester explaining why it is the review type (Q1).
 - The server re-derives the match itself and never trusts the client's view of the classification.

@@ -73,7 +73,7 @@ public sealed class IntakePipelineOptionsValidatorTests
     [Fact]
     public void BoundReason_ALongNote_IsCutToTheStoredBound_AndABlankNoteIsNone()
     {
-        IntakeRunState.BoundReason(new string('x', FrontDoorIntake.MaxAssertionReasonLength))
+        IntakeRunState.BoundReason(new string('x', IntakeRunState.MaxStoredAssertionReasonLength + 50))
             .Should().HaveLength(IntakeRunState.MaxStoredAssertionReasonLength);
         IntakeRunState.BoundReason("  short note  ").Should().Be("short note");
         IntakeRunState.BoundReason("   ").Should().BeNull();

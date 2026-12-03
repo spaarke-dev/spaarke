@@ -81,8 +81,12 @@ public class IntakeRunStore
 
     internal const string DocumentRequest = "sprk_relatedservicerequest";
 
-    /// <summary><c>sprk_stagestatus</c> is Memo(10 000).</summary>
-    internal const int MaxStateLength = 10_000;
+    /// <summary>
+    /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
+    /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
+    /// 9 400 characters (<see cref="IntakeRunState.Serialize(Guid)"/>; pinned by the three-subject worst-case seam test).
+    /// </summary>
+    internal const int MaxStateLength = 20_000;
 
     /// <summary>Longer than one delivery's worst case (two AI calls and the writes), shorter than the processor's retry window.</summary>
     internal static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(15);
@@ -229,7 +233,7 @@ public class IntakeRunStore
             [RunRequest] = new EntityReference(RequestEntity, requestId),
             [RunCorrelation] = correlationId,
             [RunIdempotencyKey] = $"intake-run-{runId:N}",
-            [RunState] = Serialize(state),
+            [RunState] = Serialize(state, runId),
         };
         if (initiatedBy is { } user && user != Guid.Empty)
         {
@@ -406,7 +410,7 @@ public class IntakeRunStore
         {
             try
             {
-                state = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState));
+                state = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState), row.Id);
             }
             catch (System.Text.Json.JsonException)
             {
@@ -654,7 +658,7 @@ public class IntakeRunStore
             write[RunErrorMessage] = DBNull.Value;
         }
 
-        write[RunState] = Serialize(state);
+        write[RunState] = Serialize(state, run.RunId);
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, run.RunId, run.RowVersion, write, ct).ConfigureAwait(false);
@@ -696,7 +700,7 @@ public class IntakeRunStore
             // Released in the last write; otherwise refreshed, so a takeover only happens after the holder fell silent.
             state.Claim = release ? null : new IntakeRunClaim(owner, _time.GetUtcNow());
 
-            var write = new Dictionary<string, object> { [RunState] = Serialize(state) };
+            var write = new Dictionary<string, object> { [RunState] = Serialize(state, runId) };
             if (fields is not null)
             {
                 foreach (var (column, value) in fields)
@@ -742,7 +746,7 @@ public class IntakeRunStore
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
+                new Dictionary<string, object> { [RunState] = Serialize(run.State, run.RunId) }, ct).ConfigureAwait(false);
         }
         catch (System.Data.DBConcurrencyException)
         {
@@ -802,7 +806,7 @@ public class IntakeRunStore
             try
             {
                 await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
+                    new Dictionary<string, object> { [RunState] = Serialize(run.State, run.RunId) }, ct).ConfigureAwait(false);
                 return true;
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -866,7 +870,7 @@ public class IntakeRunStore
                 [RunCurrentStage] = stop.Stage.ToString(),
                 [RunErrorCode] = stop.Code,
                 [RunErrorMessage] = stop.Message,
-                [RunState] = Serialize(run.State),
+                [RunState] = Serialize(run.State, run.RunId),
             };
             try
             {
@@ -1016,7 +1020,7 @@ public class IntakeRunStore
             {
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
                 [RunCompleted] = _time.GetUtcNow().UtcDateTime,
-                [RunState] = Serialize(held.State),
+                [RunState] = Serialize(held.State, held.RunId),
             };
             try
             {
@@ -1051,7 +1055,7 @@ public class IntakeRunStore
             try
             {
                 await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
+                    new Dictionary<string, object> { [RunState] = Serialize(run.State, run.RunId) }, ct).ConfigureAwait(false);
                 return;
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -1188,7 +1192,7 @@ public class IntakeRunStore
                 try
                 {
                     await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                        new Dictionary<string, object> { [RunState] = Serialize(state) }, ct).ConfigureAwait(false);
+                        new Dictionary<string, object> { [RunState] = Serialize(state, runId) }, ct).ConfigureAwait(false);
                     return;
                 }
                 catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -1299,7 +1303,7 @@ public class IntakeRunStore
         try
         {
             written = await WriteDecisionAsync(
-                run, new Dictionary<string, object> { [RunState] = Serialize(state) },
+                run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
                 request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) },
                 ct).ConfigureAwait(false);
         }
@@ -1339,7 +1343,7 @@ public class IntakeRunStore
         state.ApprovedOn = _time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string>(versions);
         return await WriteDecisionAsync(
-            run, new Dictionary<string, object> { [RunState] = Serialize(state) },
+            run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.AwaitingApproval) },
             ct).ConfigureAwait(false);
     }
@@ -1364,7 +1368,7 @@ public class IntakeRunStore
             run,
             new Dictionary<string, object>
             {
-                [RunState] = Serialize(state),
+                [RunState] = Serialize(state, run.RunId),
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Cancelled),
                 [RunCompleted] = now.UtcDateTime,
             },
@@ -1446,9 +1450,10 @@ public class IntakeRunStore
 
     private static string JobOf(string owner) => owner.Split('.')[0];
 
-    private static string Serialize(IntakeRunState state)
+    /// <summary>The run <paramref name="runId"/>'s state in its stored form (<see cref="IntakeRunState.Serialize(Guid)"/>), refused over the column's size.</summary>
+    private static string Serialize(IntakeRunState state, Guid runId)
     {
-        var json = state.Serialize();
+        var json = state.Serialize(runId);
         if (json.Length > MaxStateLength)
         {
             throw new InvalidOperationException($"The run state is {json.Length} characters; the column holds {MaxStateLength}.");
@@ -1467,7 +1472,7 @@ public class IntakeRunStore
         CorrelationId = row.GetAttributeValue<string>(RunCorrelation),
         HarnessKey = row.GetAttributeValue<string>(RunHarnessKey),
         EngineExecutionId = row.GetAttributeValue<string>(RunEngineExecution),
-        State = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState)),
+        State = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState), row.Id),
         RowVersion = row.RowVersion
             ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
     };

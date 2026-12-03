@@ -1,12 +1,15 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
 // The intake run's stored shape (spaarke-intake-pipeline-r1 task 013, FR-07). Every value is an id, a key, a token, a
 // number or a time — never document text, classification reasoning or plan content (ADR-015): the state is stored on
-// the run row (sprk_processingjob.sprk_stagestatus, 10 000 characters) and read by operators. One exception (task 021c-5, no
+// the run row (sprk_processingjob.sprk_stagestatus, 20 000 characters; 10 000 on an environment not yet enlarged, which the
+// stored form still fits, task 021 review F1) and read by operators. One exception (task 021c-5, no
 // existing feedback sink fits without a schema change): IntakeRunState.AssertionReasons holds the requester's own short note,
 // length-bounded, which no route returns and nothing logs or prompts with.
 
@@ -182,7 +185,10 @@ public sealed record IntakeAwaitingStep(string Step, DateTimeOffset Since, bool 
 /// <summary>What the persist hook wrote (stage 7), by id.</summary>
 /// <param name="SourceStandard">Task 015 (NFR-09): the standard name and version the outputs were produced against; null when none.</param>
 /// <param name="RefusedEditCount">Task 015 (FR-09f): how many edits were left for the attorney to make by hand (exact).</param>
-/// <param name="RefusedEdits">Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column is 10 000 characters).</param>
+/// <param name="RefusedEdits">
+/// Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column holds the run). Stored grouped by
+/// subject and source (<see cref="IntakeRefusedEditListConverter"/>, task 021 review F1).
+/// </param>
 public sealed record IntakePersistedOutputs(
     IReadOnlyDictionary<string, Guid> DocumentIdsByRole,
     IReadOnlyDictionary<string, Guid> ResultIdsByKind,
@@ -191,7 +197,7 @@ public sealed record IntakePersistedOutputs(
     IReadOnlyList<string> ReturnDocumentRoles,
     string? SourceStandard = null,
     int RefusedEditCount = 0,
-    IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
+    [property: JsonConverter(typeof(IntakeRefusedEditListConverter))] IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
 {
     /// <summary>The most refused edits stored on the run; <see cref="RefusedEditCount"/> stays exact beyond it.</summary>
     public const int MaxStoredRefusedEdits = 25;
@@ -310,7 +316,9 @@ public sealed class IntakeRunState
 
     /// <summary>
     /// The most characters one stored note takes in the state's JSON, escapes included: three at the subject cap add under 700 characters
-    /// to the 10 000-character column (the three-subject state-size test counts them).
+    /// to the state, which stays under 9 400 characters at its three-subject worst case, so it fits a 10 000-character column not yet
+    /// enlarged to 20 000 (the three-subject worst-case seam test counts them). The submit route's input limit is this same number
+    /// (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>), so a plain note is stored whole.
     /// </summary>
     public const int MaxStoredAssertionReasonLength = 150;
 
@@ -481,15 +489,255 @@ public sealed class IntakeRunState
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { OmitEmptyCollections } },
     };
 
+    /// <summary>
+    /// The collections every state has from its initializer (task 021 review F1): written only when they hold something. An absent one
+    /// reads as its initial value, so <see cref="Steps"/>, <see cref="DispatchAttempts"/> and <see cref="Markers"/> keep their ordinal
+    /// comparer either way. The nullable collections are untouched: their null means "none" and is already not written.
+    /// </summary>
+    private static readonly HashSet<string> CollectionsOmittedWhenEmpty = new(StringComparer.Ordinal)
+    {
+        nameof(Completed), nameof(ContentDocumentIds), nameof(Steps), nameof(DispatchAttempts), nameof(Markers),
+    };
+
+    private static void OmitEmptyCollections(JsonTypeInfo info)
+    {
+        if (info.Type != typeof(IntakeRunState))
+        {
+            return;
+        }
+
+        foreach (var property in info.Properties)
+        {
+            if (property.AttributeProvider is MemberInfo member && CollectionsOmittedWhenEmpty.Contains(member.Name))
+            {
+                property.ShouldSerialize = static (_, value) => value is not System.Collections.ICollection { Count: 0 };
+            }
+        }
+    }
+
+    /// <summary>
+    /// The state as JSON, with every step reference as it is in memory. The run's own row is written with <see cref="Serialize(Guid)"/>.
+    /// </summary>
     public string Serialize() => JsonSerializer.Serialize(this, Json);
 
-    /// <summary>Reads the stored state; an empty column is a fresh state. A column that is not this shape throws.</summary>
+    /// <summary>
+    /// The stored form of the run <paramref name="runId"/>'s state (task 021 review F1): a step reference to one of the run's own staged
+    /// blobs is written relative to the run's staging root (<c>out/redline/2/</c>, not <c>{runId}/out/redline/2/</c>), because the run id
+    /// is already the row's id. <see cref="Parse(string?, Guid)"/> rebuilds the full path, so in memory a reference is always the full
+    /// path the engine contract and the harness compare against. Every other reference (a token, a target) is written as it is.
+    /// </summary>
+    public string Serialize(Guid runId)
+    {
+        var root = StagingRoot(runId);
+        if (!Steps.Values.Any(step => IsUnderStagingRoot(step.Reference, root)))
+        {
+            return Serialize();
+        }
+
+        var stored = (IntakeRunState)MemberwiseClone();
+        stored.Steps = Steps.ToDictionary(
+            step => step.Key,
+            step => IsUnderStagingRoot(step.Value.Reference, root) ? step.Value with { Reference = step.Value.Reference[root.Length..] } : step.Value,
+            StringComparer.Ordinal);
+        return JsonSerializer.Serialize(stored, Json);
+    }
+
+    /// <summary>Reads the stored state; an empty column is a fresh state. A column that is not this shape throws. Step references as stored.</summary>
     public static IntakeRunState Parse(string? json) =>
         string.IsNullOrWhiteSpace(json)
             ? new IntakeRunState()
             : JsonSerializer.Deserialize<IntakeRunState>(json, Json) ?? new IntakeRunState();
+
+    /// <summary>
+    /// Reads the run <paramref name="runId"/>'s stored state (<see cref="Serialize(Guid)"/>): a step reference stored relative to the run's
+    /// staging root gets the root back. A reference stored as a full path (a state written before task 021 review F1) starts with the run
+    /// id, not with a staging folder, and is used as it is, so old and new states read the same.
+    /// </summary>
+    public static IntakeRunState Parse(string? json, Guid runId)
+    {
+        var state = Parse(json);
+        var relative = state.Steps.Where(step => IsRelativeToStagingRoot(step.Value.Reference)).Select(step => step.Key).ToList();
+        if (relative.Count > 0)
+        {
+            var root = StagingRoot(runId);
+            foreach (var key in relative)
+            {
+                state.Steps[key] = state.Steps[key] with { Reference = root + state.Steps[key].Reference };
+            }
+        }
+
+        return state;
+    }
+
+    /// <summary>
+    /// The folders directly under a run's staging root (<c>{runId}/</c>) that hold its staged blobs: <c>in/</c> (sources, plans, dispatch
+    /// markers: <see cref="Engine.IntakeEngineDispatchId"/>, <c>NdaIntakeHarness.PlanBlob</c>) and <c>out/</c> (engine outputs,
+    /// <see cref="Engine.IntakeEngineDispatchId.OutPrefix"/>). No token or other reference a step stores starts with one of them.
+    /// </summary>
+    private static readonly string[] StagingFolders = ["in/", "out/"];
+
+    private static string StagingRoot(Guid runId) => $"{runId:D}/";
+
+    private static bool IsUnderStagingRoot(string? reference, string root) =>
+        reference is not null && reference.StartsWith(root, StringComparison.Ordinal) && IsRelativeToStagingRoot(reference[root.Length..]);
+
+    private static bool IsRelativeToStagingRoot(string? reference) =>
+        reference is not null && StagingFolders.Any(folder => reference.StartsWith(folder, StringComparison.Ordinal));
+}
+
+/// <summary>
+/// The stored form of <see cref="IntakePersistedOutputs.RefusedEdits"/> (task 021 review F1): the largest block of a run's state, so the
+/// subject and the source an edit shares with its neighbours are written once per group instead of once per edit. Every field the approval
+/// view (<see cref="IntakeRefusedEditsView"/>) and the decision plan show is kept, by its full name:
+/// <code>[{"subject":1,"engine":[{"edit":3,"code":"not_found","topicId":"nda.term"}],"precheck":[{"edit":21,"code":"para_not_found"}]}]</code>
+/// A group holds consecutive edits of one subject (no <c>subject</c> for a run with one subject, whose edits have none), one array per
+/// source in the order stored; a source seen again after another starts a new group, so the order is kept exactly. An empty topic id is
+/// not written (absent reads as empty). An edit whose source cannot be a group's property name (empty, <c>subject</c>, or <c>source</c>,
+/// which marks the flat form) is written in the flat form. Reads both forms: the flat form (one object per edit with its <c>source</c>
+/// and <c>subject</c>) is what states written before this change hold.
+/// </summary>
+internal sealed class IntakeRefusedEditListConverter : JsonConverter<IReadOnlyList<IntakeRefusedEdit>>
+{
+    private const string SubjectName = "subject";
+    private const string SourceName = "source";
+
+    public override IReadOnlyList<IntakeRefusedEdit>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.ParseValue(ref reader);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("The stored refused edits are not a list.");
+        }
+
+        var edits = new List<IntakeRefusedEdit>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException("A stored refused edit is not an object.");
+            }
+
+            if (IsFlat(item))
+            {
+                edits.Add(Edit(item, options));
+                continue;
+            }
+
+            int? subject = null;
+            foreach (var property in item.EnumerateObject())
+            {
+                if (IsSubject(property.Name) && property.Value.ValueKind != JsonValueKind.Null)
+                {
+                    subject = property.Value.GetInt32();
+                }
+            }
+
+            foreach (var property in item.EnumerateObject())
+            {
+                if (IsSubject(property.Name))
+                {
+                    continue;
+                }
+
+                if (property.Value.ValueKind != JsonValueKind.Array)
+                {
+                    throw new JsonException("A stored refused-edit group holds something that is not a list.");
+                }
+
+                foreach (var edit in property.Value.EnumerateArray())
+                {
+                    edits.Add(Edit(edit, options) with { Source = property.Name, Subject = subject });
+                }
+            }
+        }
+
+        return edits;
+    }
+
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<IntakeRefusedEdit> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        for (var i = 0; i < value.Count;)
+        {
+            if (!CanGroup(value[i]))
+            {
+                WriteFlat(writer, value[i++]);
+                continue;
+            }
+
+            var subject = value[i].Subject;
+            var sources = new HashSet<string>(StringComparer.Ordinal);
+            writer.WriteStartObject();
+            if (subject is { } number)
+            {
+                writer.WriteNumber(SubjectName, number);
+            }
+
+            while (i < value.Count && CanGroup(value[i]) && value[i].Subject == subject && sources.Add(value[i].Source))
+            {
+                var source = value[i].Source;
+                writer.WriteStartArray(source);
+                while (i < value.Count && value[i].Subject == subject && string.Equals(value[i].Source, source, StringComparison.Ordinal))
+                {
+                    writer.WriteStartObject();
+                    WriteFields(writer, value[i++]);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static bool CanGroup(IntakeRefusedEdit edit) =>
+        !string.IsNullOrEmpty(edit.Source) && !IsSubject(edit.Source) && !string.Equals(edit.Source, SourceName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSubject(string name) => string.Equals(name, SubjectName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An edit in the flat form names its source; a group never has a <c>source</c> property (its sources are its property names).</summary>
+    private static bool IsFlat(JsonElement item) =>
+        item.EnumerateObject().Any(property => string.Equals(property.Name, SourceName, StringComparison.OrdinalIgnoreCase));
+
+    private static IntakeRefusedEdit Edit(JsonElement item, JsonSerializerOptions options)
+    {
+        var edit = item.Deserialize<IntakeRefusedEdit>(options) ?? throw new JsonException("A stored refused edit is empty.");
+        return edit.TopicId is null ? edit with { TopicId = string.Empty } : edit;
+    }
+
+    private static void WriteFlat(Utf8JsonWriter writer, IntakeRefusedEdit edit)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(SourceName, edit.Source);
+        WriteFields(writer, edit);
+        if (edit.Subject is { } subject)
+        {
+            writer.WriteNumber(SubjectName, subject);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteFields(Utf8JsonWriter writer, IntakeRefusedEdit edit)
+    {
+        writer.WriteNumber("edit", edit.Edit);
+        writer.WriteString("code", edit.Code);
+        if (!string.IsNullOrEmpty(edit.TopicId))
+        {
+            writer.WriteString("topicId", edit.TopicId);
+        }
+    }
 }
 
 /// <summary>The run row as one delivery read it.</summary>

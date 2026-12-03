@@ -755,7 +755,7 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         "a-repeated-id",
         "a-note-on-an-unticked-document",
         "two-notes-on-one-document",
-        "a-note-over-1000-characters",
+        "a-note-over-the-stored-bound",
     };
 
     [Theory]
@@ -772,7 +772,7 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
             "a-repeated-id" => Selection(Upload, Upload),
             "a-note-on-an-unticked-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = SecondUpload, reason = "x" } } },
             "two-notes-on-one-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = "a" }, new { documentId = Upload, reason = "b" } } },
-            "a-note-over-1000-characters" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 1001) } } },
+            "a-note-over-the-stored-bound" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 151) } } },
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 
@@ -803,14 +803,19 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     }
 
     [Fact]
-    public async Task Submit_ANoteOfExactly1000Characters_IsAccepted()
+    public async Task Submit_ANoteOfExactly150PlainCharacters_IsAcceptedAndStoredWhole()
     {
+        // Task 021 review F1: the route's limit is the stored bound (IntakeRunState.MaxStoredAssertionReasonLength), so a note the route
+        // accepts is never cut on the way into the run; 151 characters is refused with the selection code (the invalid-selection theory).
+        FrontDoorIntake.MaxAssertionReasonLength.Should().Be(IntakeRunState.MaxStoredAssertionReasonLength).And.Be(150);
         RequestAsCreated();
+        var note = string.Concat(Enumerable.Repeat("0123456789", 15));
 
         var (status, _, _) = await SubmitAsync(WorkforceContact(Requester),
-            new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 1000) } } });
+            new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = note } } });
 
         status.Should().Be(HttpStatusCode.Accepted);
+        _bed.Run(RunId).State.AssertionReasons.Should().BeEquivalentTo(new Dictionary<Guid, string> { [Upload] = note });
     }
 
     [Theory]

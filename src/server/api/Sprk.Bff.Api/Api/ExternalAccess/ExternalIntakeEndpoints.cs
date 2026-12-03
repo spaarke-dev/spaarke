@@ -105,7 +105,7 @@ public static class ExternalIntakeEndpoints
     /// <summary>
     /// Error code (400) of the submit route for a selection it refuses (task 021c-5; design §8): no document or more than
     /// <c>IntakePipeline:MaxSubjectsPerRun</c>, a repeated id, an assertion that names an unticked document or repeats one, or a reason
-    /// over 1000 characters. Nothing is written.
+    /// over <see cref="Sprk.Bff.Api.Services.Intake.FrontDoorIntake.MaxAssertionReasonLength"/> (150) characters. Nothing is written.
     /// </summary>
     public const string ErrorSubjectsInvalid = "EXT_INTAKE_SUBJECTS_INVALID";
 

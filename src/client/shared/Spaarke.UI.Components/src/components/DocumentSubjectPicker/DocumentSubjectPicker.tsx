@@ -50,8 +50,11 @@ import {
 // Public types
 // ---------------------------------------------------------------------------
 
-/** Longest "Why is this a {type}?" text the picker accepts. The server stores at most this many characters. */
-export const MAX_REASON_LENGTH = 1000;
+/**
+ * Longest "Why is this a {type}?" text the picker accepts: the submit route's limit, which is what the server stores
+ * (`IntakeRunState.MaxStoredAssertionReasonLength`), so a note the picker allows is never cut.
+ */
+export const MAX_REASON_LENGTH = 150;
 
 /** Default for {@link DocumentSubjectPickerProps.notReviewableMessage}: the one file rule a review has today (NDA: .docx only). */
 export const DEFAULT_NOT_REVIEWABLE_MESSAGE = 'Only Word (.docx) files can be reviewed';

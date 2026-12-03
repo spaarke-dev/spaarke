@@ -182,9 +182,12 @@ export async function classifyDocument(requestId: string, documentId: string): P
   );
 }
 
-/** `ExternalIntakeEndpoints` limits: at most this many files are the subject of one run, and one reason is this long. */
+/**
+ * `ExternalIntakeEndpoints` limits: at most this many files are the subject of one run, and one reason is this long (the length the
+ * server stores, `FrontDoorIntake.MaxAssertionReasonLength`; the picker's `MAX_REASON_LENGTH` is the same).
+ */
 export const MAX_SUBJECT_DOCUMENTS = 3;
-export const MAX_ASSERTION_REASON_LENGTH = 1000;
+export const MAX_ASSERTION_REASON_LENGTH = 150;
 
 /** The requester's note on a ticked file the classifier did not rate as the request type. Optional text, never shown to another user. */
 export interface SubjectAssertion {

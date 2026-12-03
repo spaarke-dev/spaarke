@@ -936,9 +936,11 @@ public sealed class IntakeRunJobHandlerTests
 
         bed.Run(runId).State.Outputs!.RefusedEdits.Should().Equal(RefusedFor(2, "nda.term"));
         using var stored = JsonDocument.Parse(bed.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<string>(IntakeRunStore.RunState));
-        var edits = stored.RootElement.GetProperty("outputs").GetProperty("refusedEdits").EnumerateArray().ToList();
-        edits.Should().HaveCount(2);
-        edits.Count(e => e.TryGetProperty("subject", out _)).Should().Be(0, "a run with one subject stores today's shape");
+        // Task 021 review F1: stored grouped by source (one group here), and with no subject anywhere, as before subjects existed.
+        var groups = stored.RootElement.GetProperty("outputs").GetProperty("refusedEdits").EnumerateArray().ToList();
+        groups.Should().ContainSingle().Which.GetProperty(IntakeRefusedEdit.Sources.Engine).GetArrayLength().Should().Be(2);
+        stored.RootElement.GetProperty("outputs").GetProperty("refusedEdits").GetRawText()
+            .Should().NotContain("\"subject\"", "a run with one subject stores no subject");
     }
 
     [Fact]

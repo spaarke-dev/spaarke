@@ -16,7 +16,7 @@
 //   3. The intake settings, read inside a try: an invalid value is 503 EXT_INTAKE_SETTINGS_UNREADABLE for these routes only.
 //   4. The Front Door door: off is 409 EXT_INTAKE_DOOR_OFF.
 // Submit only: 5. the selection (400 EXT_INTAKE_SUBJECTS_INVALID: 0 or more than IntakePipeline:MaxSubjectsPerRun ids, a repeated id,
-//   an assertion naming an unticked document or a second one for a document, a reason over 1000 characters).
+//   an assertion naming an unticked document or a second one for a document, a reason over FrontDoorIntake.MaxAssertionReasonLength, 150, characters).
 // Then, both: the document gate, IntakeRunStore.IsRequesterContentAsync, on the document (classify) or on EVERY ticked id (submit) —
 // an active document filed on THIS request whose creator column, by the upload writer's own creator rule, names THIS caller. Anything
 // else (another requester's file, a run output, an inactive file, a file of another request, an unknown id) is the same uniform 404.
@@ -55,7 +55,7 @@ public static class ExternalIntakeClassificationEndpoints
     /// <summary>The classification budget (design §1): past it the answer is <c>unavailable</c>.</summary>
     public static readonly TimeSpan ClassificationBudget = TimeSpan.FromSeconds(60);
 
-    /// <summary>The submit body cap: a few ids and at most three 1000-character notes. Minimal API binds the body before any gate.</summary>
+    /// <summary>The submit body cap: a few ids and at most three 150-character notes. Minimal API binds the body before any gate.</summary>
     public const int MaxSubmitBodyBytes = 64 * 1024;
 
     /// <summary>

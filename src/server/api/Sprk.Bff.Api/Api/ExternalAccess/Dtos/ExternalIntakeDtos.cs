@@ -98,7 +98,7 @@ public sealed class SubjectAssertionRequest
     [JsonPropertyName("documentId")]
     public Guid DocumentId { get; init; }
 
-    /// <summary>Optional, at most 1000 characters.</summary>
+    /// <summary>Optional, at most <see cref="Sprk.Bff.Api.Services.Intake.FrontDoorIntake.MaxAssertionReasonLength"/> (150) characters; a longer one is refused.</summary>
     [JsonPropertyName("reason")]
     public string? Reason { get; init; }
 }

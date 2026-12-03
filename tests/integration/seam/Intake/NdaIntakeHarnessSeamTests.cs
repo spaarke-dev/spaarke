@@ -1356,7 +1356,7 @@ public sealed class NdaIntakeHarnessSeamTests
     }
 
     /// <summary>A pre-check refusal carrying the fixture folder's note: its para, comment and topic, and a synthetic find.</summary>
-    private static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
+    internal static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
     {
         var note = JsonNode.Parse(File.ReadAllBytes(Path.Combine(
             AuthoredActionMirror.RepoRoot(), "tests", "fixtures", "intake", "nda-harness", fixtureCase, folder, "plan.json")))!["notes"]![0]!;
@@ -1385,7 +1385,7 @@ public sealed class NdaIntakeHarnessSeamTests
         };
 
     /// <summary>The facade's answer when the refused edits at <paramref name="rewritten"/> got a rewrite: the folder's notes-free plan.</summary>
-    private static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
+    internal static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
     {
         var plan = bed.PlanWithoutNotes(folder);
         return new AgreementReplanResult
@@ -1670,6 +1670,10 @@ internal sealed class NdaBed
     public static string Stamp => $"{PinnedNdaStandard.Name} v{PinnedNdaStandard.Version}";
 
     public IntakeRunTestBed Run { get; } = new();
+
+    /// <summary>The door the run returns through; null is the bed's recording door (task 021 F1: a door that writes its marker).</summary>
+    public IIntakeDoorReturn? Door { get; set; }
+
     public InMemoryBlobGateway Blobs { get; } = new();
     public IntakeEngineStaging Staging { get; }
     public IntakeEngineDispatcher Dispatcher { get; }
@@ -1894,7 +1898,7 @@ internal sealed class NdaBed
         var registry = new IntakeHarnessRegistry([Harness], routing.Object, NullLogger<IntakeHarnessRegistry>.Instance);
 
         return new IntakeRunJobHandler(
-            Run.Store, registry, Run.CreateClassifier(), [Run.Door], Run.Options, Run.Signals.Object, Run.Time,
+            Run.Store, registry, Run.CreateClassifier(), [Door ?? Run.Door], Run.Options, Run.Signals.Object, Run.Time,
             Run.Logs.CreateLogger<IntakeRunJobHandler>());
     }
 

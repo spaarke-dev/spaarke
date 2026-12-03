@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -237,7 +239,7 @@ public sealed class NdaIntakeHarnessSubjectTests
             [IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.Returned)] = "intake.status_email.send_failed",
         };
 
-        // Task 021c-5: every subject asserted by the requester with a 1000-character note, stored at its bound.
+        // Task 021c-5: every subject asserted by the requester with the longest note the route accepts, all quotes, stored at its bound.
         state.AssertedSubjectIds = subjects.ToList();
         state.AssertionReasons = subjects.ToDictionary(
             id => id, _ => IntakeRunState.BoundReason(new string('"', FrontDoorIntake.MaxAssertionReasonLength))!);
@@ -247,11 +249,190 @@ public sealed class NdaIntakeHarnessSubjectTests
         length.Should().BeLessThan(IntakeRunStore.MaxStateLength);
     }
 
+    // ── state size: the realistic worst case of a Front Door run at the subject cap (task 021 review F1) ─────────────
+
+    /// <summary>The state column's size on an environment whose column has not been enlarged (Memo 10 000).</summary>
+    private const int LegacyColumnLength = 10_000;
+
+    /// <summary>What every write of the worst case must fit: the legacy column less a 600-character margin.</summary>
+    private const int LegacyColumnBudget = LegacyColumnLength - 600;
+
+    [Fact]
+    public async Task RunWrites_AThreeSubjectFrontDoorRunAtItsWorstCase_EachFitTheLegacyColumnWithMargin()
+    {
+        // The worst case a real Front Door run reaches at the subject cap: three ticked subjects, each with a refused first redline and an
+        // accepted rewrite (so a repair pass), two listed documents, a classification for all five, every subject asserted with a note at
+        // its stored bound (all quotes, so every character is escaped), the real markers (frontdoor-enqueued, approve, approve-continued,
+        // return, return-msg, record), two failed status emails, 25 stored refused edits of 60, and the delivery's claim. Built through the
+        // real store, harness and job handler (an SPE-length drive id), so a new state field is counted. Measured at the four writes that
+        // carry the most: the approval, the Return marker writes, the hold at Return, and the record after the re-drive.
+        var container = "b!" + new string('x', 64);
+        var bed = new NdaBed("nda-02-refused")
+        {
+            FirstPass = "note-first",
+            PrecheckRefused = [NdaIntakeHarnessSeamTests.NoteRefusal("nda-02-refused", "note-first", 3)],
+            SourceDrive = "drive:" + container,
+            Container = _ => new ContainerDecision(ContainerDecisionOutcome.ResolvedFallback, container),
+            DraftContainer = _ => new ContainerDecision(ContainerDecisionOutcome.ResolvedFallback, container),
+        };
+        bed.Replan = request => NdaIntakeHarnessSeamTests.Rewritten(bed, "repair-placed", request, 19);
+        var door = new MessageDoor { HoldWith = IntakeRunCodes.ReturnMessageFailed };
+        bed.Door = door;
+
+        var subjects = new[] { IntakeRunTestBed.DocumentId, SecondDraftId, Guid.Parse("01500000-0000-4000-8000-0000000000d4") };
+        var listed = new[] { Guid.Parse("01500000-0000-4000-8000-0000000000d5"), Guid.Parse("01500000-0000-4000-8000-0000000000d6") };
+        foreach (var id in subjects.Skip(1).Concat(listed))
+        {
+            bed.Run.SeedDocument(id);
+        }
+
+        var note = IntakeRunState.BoundReason(new string('"', IntakeRunState.MaxStoredAssertionReasonLength))!;
+        var seed = new IntakeRunSeed(
+            subjects,
+            subjects.ToDictionary(id => id, IntakeClassification? (_) => new IntakeClassification(true, "nda", 0.41))
+                .Concat(listed.ToDictionary(id => id, IntakeClassification? (_) => new IntakeClassification(false, null, 0.07)))
+                .ToDictionary(),
+            subjects,
+            subjects.ToDictionary(id => id, _ => note));
+        var store = bed.Run.Store;
+        var runId = await store.CreateRunAsync(
+            IntakeRunTestBed.RequestId, FrontDoorIntake.PassKey, [.. subjects, .. listed], IntakeRunTestBed.CorrelationId, null, CancellationToken.None, seed);
+        await store.MarkContinuationEnqueuedAsync(runId, FrontDoorIntake.EnqueuedMarker, FrontDoorIntake.EnqueueKey(IntakeRunTestBed.RequestId), CancellationToken.None);
+
+        await DriveToApprovalAsync(bed, runId, firstPass: "note-first", repair: "repair-placed");
+        var reached = bed.Run.Run(runId).State;
+        reached.Steps.Keys.Should().Contain([NdaIntakeHarness.RepairStep, NdaIntakeHarness.RepairStep + "@1", NdaIntakeHarness.RepairStep + "@2"], "every subject ran a repair pass");
+        reached.Outputs!.DocumentIdsByRole.Should().HaveCount(9);
+
+        // What the run stores at Persist when the review leaves 60 edits by hand (20 per subject: the final engine pass refused 5, the
+        // pre-check 15), and the two status emails that could not be sent. The stored list is the run's (IntakeRunJobHandler.FairShare): in
+        // subject order, each subject's own order (the harness lists the engine's refusals, then the pre-check's), 9 + 8 + 8 of them, every
+        // one with its subject, on the longest codes and topic ids of the pinned standard.
+        var codes = new[] { AgreementRefusalCodes.NothingAfterHeading, AgreementRefusalCodes.InExistingMarkup, AgreementRefusalCodes.OldNotInFind, AgreementRefusalCodes.ParaNotFound };
+        var topics = new[] { "nda.exclusion-independent-development", "nda.data-use-licence-back", "nda.compelled-disclosure", "nda.governing-law-venue" };
+        var stored = new List<IntakeRefusedEdit>();
+        foreach (var (subject, quota) in new[] { (0, 9), (1, 8), (2, 8) })
+        {
+            stored.AddRange(Enumerable.Range(0, 20)
+                .Select(i => new IntakeRefusedEdit(
+                    i < 5 ? IntakeRefusedEdit.Sources.Engine : IntakeRefusedEdit.Sources.Precheck,
+                    i < 5 ? 3 * i + 1 : 20 + i - 5, codes[i % codes.Length], topics[(i + subject) % topics.Length], subject))
+                .Take(quota));
+        }
+
+        stored.Should().HaveCount(IntakePersistedOutputs.MaxStoredRefusedEdits);
+        RewriteState(bed, runId, s =>
+        {
+            s.Outputs = s.Outputs! with { RefusedEditCount = 60, RefusedEdits = stored };
+            s.StatusEmailFailures = new()
+            {
+                [IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval)] = "intake.status_email.send_failed",
+                [IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.Returned)] = "intake.status_email.send_failed",
+            };
+        });
+
+        // 1. The approval (every output's version), then the approval's continuation marker.
+        var mark = bed.Run.Dataverse.Writes.Count;
+        var run = bed.Run.Run(runId);
+        var request = (await store.ReadApprovalRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!;
+        var versions = run.State.Outputs!.DocumentIdsByRole.Values.ToDictionary(id => id, _ => "123.0");
+        (await store.RecordApprovalAsync(run, request, versions, CancellationToken.None)).Should().Be(IntakeApprovalWriteResult.Written);
+        await store.MarkContinuationEnqueuedAsync(runId, IntakeApprovalService.ApprovalContinuedMarker, IntakeApprovalService.ReturnKey(runId), CancellationToken.None);
+        var approval = StateWrites(bed, runId, ref mark);
+
+        // 2 and 3. Return: the return marker, the door's message marker, then the door cannot post and the run is held.
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Poisoned, "a held delivery ends poisoned");
+        var returnDelivery = StateWrites(bed, runId, ref mark);
+        var hold = returnDelivery.Where(j => j.Contains("\"held\"", StringComparison.Ordinal)).ToList();
+        var returnMarkers = returnDelivery.Where(j => j.Contains(FrontDoorReturn.MessageMarker, StringComparison.Ordinal) && !j.Contains("\"held\"", StringComparison.Ordinal)).ToList();
+        hold.Should().NotBeEmpty("the door held the run");
+        returnMarkers.Should().NotBeEmpty("the door wrote its marker before the send");
+
+        // 4. An administrator re-drives; the door posts and the run records.
+        (await store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        door.HoldWith = null;
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Completed);
+        bed.Run.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Completed);
+        var record = StateWrites(bed, runId, ref mark).Where(j => j.Contains("\"record\"", StringComparison.Ordinal)).ToList();
+        record.Should().NotBeEmpty();
+
+        // The record write as it would be had the hold not been cleared on the re-drive: the most the state ever carries at once.
+        var recordWithHold = System.Text.Json.Nodes.JsonNode.Parse(record.MaxBy(j => j.Length)!)!.AsObject();
+        recordWithHold["held"] = System.Text.Json.Nodes.JsonNode.Parse(hold[0])!["held"]!.DeepClone();
+        var heaviest = recordWithHold.ToJsonString();
+
+        var measured = new (string Write, int Length)[]
+        {
+            ("approval", approval.Max(j => j.Length)),
+            ("return marker writes", returnMarkers.Max(j => j.Length)),
+            ("hold", hold.Max(j => j.Length)),
+            ("record", record.Max(j => j.Length)),
+            ("record (hold kept)", heaviest.Length),
+        };
+        foreach (var (write, length) in measured)
+        {
+            _output.WriteLine($"{write}: {length} characters (budget {LegacyColumnBudget}, column {IntakeRunStore.MaxStateLength})");
+        }
+
+        foreach (var (property, value) in recordWithHold)
+        {
+            _output.WriteLine($"  {property}: {value?.ToJsonString().Length ?? 0}");
+        }
+
+        foreach (var (write, length) in measured)
+        {
+            length.Should().BeLessThanOrEqualTo(LegacyColumnBudget, $"the {write} write fits a column that is not enlarged, with margin");
+            length.Should().BeLessThan(IntakeRunStore.MaxStateLength, $"the {write} write fits the column");
+        }
+    }
+
+    /// <summary>The state JSON of every run write since <paramref name="mark"/>, in order; moves the mark to the end.</summary>
+    private static List<string> StateWrites(NdaBed bed, Guid runId, ref int mark)
+    {
+        var writes = bed.Run.Dataverse.Writes.Skip(mark)
+            .Where(w => w.Entity == IntakeRunStore.RunEntity && w.Id == runId && w.Fields.ContainsKey(IntakeRunStore.RunState))
+            .Select(w => (string)w.Fields[IntakeRunStore.RunState]!)
+            .ToList();
+        mark = bed.Run.Dataverse.Writes.Count;
+        return writes;
+    }
+
+    /// <summary>Changes the stored state as a later stage would have written it (read and written back in the stored form).</summary>
+    private static void RewriteState(NdaBed bed, Guid runId, Action<IntakeRunState> change)
+    {
+        var row = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        change(state);
+        var copy = new Microsoft.Xrm.Sdk.Entity(row.LogicalName, row.Id);
+        foreach (var attribute in row.Attributes)
+        {
+            copy[attribute.Key] = attribute.Value;
+        }
+
+        copy[IntakeRunStore.RunState] = state.Serialize();
+        bed.Run.Dataverse.Seed(copy);
+    }
+
+    /// <summary>A Front Door double that writes its message marker before the send, as the real door does, then holds or returns.</summary>
+    private sealed class MessageDoor : IIntakeDoorReturn
+    {
+        public int Channel => IntakeChannels.FrontDoor;
+
+        public string? HoldWith { get; set; }
+
+        public async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+        {
+            await context.WriteMarkerAsync(FrontDoorReturn.MessageMarker, FrontDoorReturn.MessageKey(context.RunId), cancellationToken);
+            return HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code, "message_outcome_unknown") : IntakeDoorReturnOutcome.Returned;
+        }
+    }
+
     /// <summary>
     /// Delivers the run and plays the engine for each external step it waits on (the step's own dispatch attempt), until it stores its
-    /// outputs. Subjects run one after the other: one step awaited at a time.
+    /// outputs. Subjects run one after the other: one step awaited at a time. <paramref name="firstPass"/> and <paramref name="repair"/>
+    /// name the fixture folders of each subject's first redline and its repair pass.
     /// </summary>
-    private static async Task DriveToApprovalAsync(NdaBed bed, Guid runId)
+    private static async Task DriveToApprovalAsync(NdaBed bed, Guid runId, string? firstPass = null, string? repair = null)
     {
         for (var delivery = 0; delivery < 20; delivery++)
         {
@@ -271,7 +452,10 @@ public sealed class NdaIntakeHarnessSubjectTests
                     await bed.CompleteSegmentAsync(runId, attempt);
                     break;
                 case IntakeEngineOperations.Redline:
-                    await bed.CompleteRedlineAsync(runId, check: "passed", attempt: attempt);
+                    await bed.CompleteRedlineAsync(runId, check: "passed", attempt: attempt, folder: firstPass);
+                    break;
+                case NdaIntakeHarness.RepairStep when repair is not null:
+                    await bed.CompleteRedlineAsync(runId, check: "passed", attempt: attempt, folder: repair);
                     break;
                 default:
                     throw new InvalidOperationException($"unexpected awaited step {awaiting}");
