@@ -36,7 +36,7 @@
 ## Reviews (access gate)
 - Candidate 37c0881fae diff reviewed: #3563 telemetry scope only (no auth decision reads it); #3564 adds `sprk_organizationname` to the existing caller-scoped firm read + a nullable prefill DTO; #3558 confidence threshold → Unknown goes to review (stricter); #3560 description + sizeBytes; #3553 widget vite config (dist byte-identical per code-reuse-r1). No concerns.
 - **intake-r1 021b** (lift harness Restricted on approved ReturnRoles outputs): shape agreed 2026-12-02; F3 argument comes in the PR; not clear-cut → owner. 021a writes no access column.
-- **ebilling-r1:** #3543, #3551 live; #3558 merged (27fdbf5270), in 37c0881fae; job has no producer until intake task 042.
+- **ebilling-r1:** #3543, #3551 live; #3558 merged (27fdbf5270), in 37c0881fae; job has no producer until intake task 042. **PR #3581** (DEF-030 #2145 override/return shrink path + DEF-025 #2108) access review PASS 2026-12-03 at 754f66e79b; merge needs owner go.
 - intake task 017: merge SHA patch check vs 8565639919. Door tasks 021/022/040/044: door switch default fail-open, check at their PRs. word-add-in-r1 task 144: owner decides A vs B; I gate the code.
 
 ## My next fix round (wrap-up rule)
