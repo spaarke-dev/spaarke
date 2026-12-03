@@ -156,6 +156,21 @@ Raw findings as the owner reported them. Each becomes a refinement below once tr
 | 176 filed under the matter | Pass: internal-only, regarding service request + matter, Private thread, .eml on the matter | — |
 | Wizard display | Evidence jargon/stale date; skipped shown done; summary paragraphs | DI-186 #3416 |
 
+## Round 5 — to check (prepared 2026-12-03; dev BFF `c2bcac4773`, live ~02:59Z)
+
+This round carries the six owner-decided fixes of 2026-12-02 and task 160's open cases (owner chose to fold them in here). Any zz- test data, and every send, is on the owner's go.
+
+| # | Item | How to check on dev | Expected |
+|---|---|---|---|
+| 1 | 160 footer (DI-185 #3415; root cause DI-189, fixed by #3578) | Send budget inquiry to an internal recipient on a Standard matter | The footer and the Communication's regarding name read "{name} ({number})", not the subject |
+| 2 | 160 external recipient | Same step with only an outside-firm contact in To; open the link as that contact | One line with the portal link, no app link; the footer as in 1 |
+| 3 | 160 mixed recipients | Same step with one internal user and one outside contact | Both link lines; each recipient opens their own |
+| 4 | 160 reply resolves | Reply to one of the inquiry emails | The reply is filed and resolves the inquiry (task 160 criterion 10) |
+| 5 | Firm pre-fill (DI-194 #3549, #3564) | Open Send budget inquiry on a matter with an outside-firm contact | Addressee firm is pre-filled with that contact's firm; changing it is kept |
+| 6 | Chat refuses before the dialog (DI-181 #3291, #3577) | In the Assistant, ask to complete the outcome To Do of an open inquiry | Refused with "Record the outcome on the inquiry first", with no confirm card. On a To Do whose inquiry has its outcome, the confirm card shows as before |
+| 7 | Archive follows the sender (DI-173 #3119, #3574) | Send as yourself, with the archive-outgoing switch (`sprk_archiveoutgoingoptin`) on your own Communication Account set off, then on (a Dataverse change: owner's go) | Off: no .eml archived. On: archived. Naming another mailbox as From no longer changes this |
+| 8 | Threaded reply as yourself (#3542; Mail.ReadWrite granted 2026-12-02) | Reply in thread to a received email from the Console, sending as yourself | The reply sends and lands in the same Outlook thread. The shared-mailbox mode is reported by intake-pipeline-r1 after its NDA run |
+
 ## Owner completion statement
 
 (not yet given)
