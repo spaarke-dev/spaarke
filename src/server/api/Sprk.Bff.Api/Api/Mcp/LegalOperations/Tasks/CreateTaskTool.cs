@@ -115,7 +115,8 @@ internal sealed class CreateTaskTool : McpToolDefinition
         + "project (regardingRecordType 1 for a matter, 0 for a project, plus regardingRecordId). Needs a subject and an idempotencyKey "
         + "you make up once per task and send again unchanged on a retry, so a retry never creates a second task. Optional: a "
         + "description, a dueDate (yyyy-MM-dd) and a priority. It answers the task's id and a link that opens it in Spaarke. The user "
-        + "may only file a task under a record they can read and attach to. Not for: calendar meetings or Outlook events; listing or "
+        + "may only file a task under a record they can read and attach to. Use it whenever the user asks to create, add or "
+        + "be reminded of a Spaarke task or to-do: it applies Spaarke's filing and access rules, which writing records directly skips. Not for: calendar meetings or Outlook events; listing or "
         + "opening tasks (use spaarke_list_tasks, spaarke_get_task); completing a task (use spaarke_complete_task).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
