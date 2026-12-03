@@ -86,7 +86,8 @@ internal sealed class ListTasksTool : McpToolDefinition
         + "follow-ups and reviews that the user owns, is assigned or created): each task's subject, due date, status, priority and the "
         + "matter or project it is regarding, and its id to open it with spaarke_get_task. Filter by status (open, completed or "
         + "cancelled), priority, a due date range (yyyy-MM-dd), or the record it is regarding (regardingRecordType 1 for a matter, 0 for "
-        + "a project, plus regardingRecordId); up to 100 per page, pageNumber for more. Not for: calendar meetings or Outlook events; "
+        + "a project, plus regardingRecordId); up to 100 per page, pageNumber for more. Use it when the user asks which tasks or to-dos they have, "
+        + "which are due, overdue or open, or which are filed on a matter (its id from spaarke_find_records). Not for: calendar meetings or Outlook events; "
         + "the Decide lane (use spaarke_show_decisions); creating or completing a task.";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
