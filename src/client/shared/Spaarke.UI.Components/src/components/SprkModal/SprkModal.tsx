@@ -96,7 +96,7 @@ function resolveOpener(focused: HTMLElement): { el: HTMLElement; dialog: HTMLEle
   const trigger =
     labelledBy ??
     (menu.id ? open.find(b => idsOf(b.getAttribute('aria-controls')).includes(menu.id)) : undefined) ??
-    open[open.length - 1];
+    (open.length > 0 ? open[open.length - 1] : undefined);
   if (trigger) return { el: trigger, dialog: trigger.closest<HTMLElement>(DIALOG_SELECTOR) };
   const dialogs = doc.querySelectorAll<HTMLElement>(DIALOG_SELECTOR);
   return { el: focused, dialog: dialogs.length > 0 ? dialogs[dialogs.length - 1] : null };
