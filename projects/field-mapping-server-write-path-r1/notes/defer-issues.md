@@ -562,3 +562,23 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | Pre-existing, user-visible. Record launches use the platform dialog frame (light title bar); the invoice wizard adds its own header and close inside it; its firm list's scrollbar is light; the dark palette differs between hosts. |
 | **Need** | Part of a theme and modal review (owner, 2026-11-29: a rigorous top-tier review, outside this project). |
 | **Status** | Filed. Not caused by this project. |
+
+## DI-058 — External to-do and event creates do not write sprk_regardingrecordnumber
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-03, task 077 adversarial review (#2686). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3600 |
+| **Class** | Pre-existing, user-visible. ADR-024 asks for five resolver fields; `WriteRegardingResolverFields`, shared by both external creates, writes four. The internal event create writes the number. |
+| **Need** | Read the root's number column with its name, write it in the same POST, add a contract test per root; any backfill needs the owner's go. |
+| **Status** | Filed. Not caused by task 077; out of its scope (the POML names four fields). |
+
+## DI-059 — External event create writes an empty regarding name on a failed root read
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-03, task 077 adversarial review (#2686). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1409 (existing to-do issue; comment added for the event create) |
+| **Class** | Known limit, same as the to-do create. `GetRootDisplayNameAsync` treats a failed read as "no row", so the create proceeds with an empty `sprk_regardingrecordname` and a log line. Never refuses a create. |
+| **Need** | One fix for both creates: a fail-loud read, and refuse with 503 if the name is required. |
+| **Status** | Filed (on #1409). |
