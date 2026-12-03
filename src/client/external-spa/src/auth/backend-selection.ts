@@ -652,7 +652,9 @@ export function activePlaneOrNull(): BackendPlane | null {
  */
 export function activeCustomerKeyForLinkOrNull(): string | null {
   if (!activeBackend) return null;
-  if (!isDirectoryServiceEnabled() && activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
+  // Only the `VITE_BFF_API_URL` fallback is a non-customer "default"; a configured or directory customer may use the key.
+  const isFallback = !isDirectoryServiceEnabled() && !readOptionalEnv('VITE_BACKENDS');
+  if (isFallback && activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
   if (hasSingleConfiguredBackend(activeBackend.plane)) return null;
   return isCustomerKey(activeBackend.customerKey) ? activeBackend.customerKey : null;
 }

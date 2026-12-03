@@ -133,6 +133,13 @@ describe('Copy link carries the active customer key (#2693)', () => {
     expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=default&record=matter:${ID}`);
   });
 
+  it('must-fire: a configured customer whose key is "default" (one of several) keeps its key (PR #3599 review)', () => {
+    const DEFAULT_CUSTOMER = backend('default');
+    vi.stubEnv('VITE_BACKENDS', JSON.stringify([DEFAULT_CUSTOMER, BETA]));
+    activateBackend('ciam', DEFAULT_CUSTOMER);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=default&record=matter:${ID}`);
+  });
+
   it('must-not-fire: a single configured customer on the workforce plane keeps today\'s link', () => {
     vi.stubEnv('VITE_BACKENDS', JSON.stringify([ACME]));
     activateBackend('workforce', ACME);
