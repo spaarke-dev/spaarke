@@ -402,3 +402,14 @@ uac-r2 read the amendment text on 2026-12-01 and has no other access objection. 
 **Order:** #3433 D-52 (per-row document canDelete), #3313 D-46 (contact-store log text), #2687 D-2 (event create Location -> the existing `GET /api/v1/external/events/{id}`), #2688 D-3 (canCreate ceiling test gap), #2854 D-19 (assignee picker plane), #3153 D-39 (per-tab entitlement codes), #2270 (foreign-environment contact owner, owner's option (a): customer-BU column on `sprk_dataverseenvironment`), #3154 D-40 (principal precedence; design goes to the owner before code, ADR-028 A9), #2800 D-13 (delete the external to-do routes only after R4's fixes are live and the owner has retested), #2278 (contact owner backfill; live data change, owner go per environment).
 
 **Still needs the owner:** #3154's precedence rule; #2800's retest; #2278's per-environment go; any deploy (exact-SHA go here). The rest of round 90 is unchanged.
+
+## #3154 (R4 D-40): a licensed user linked to a WorkforceHome contact gets that contact's grants too (owner ruling in uac-r2, 2026-12-03)
+
+**Ruling (owner, this session): "Yes, union".** A licensed user whose systemuser is linked (ADR-028 A9 stored link: home tid+oid on the systemuser) to a WorkforceHome contact keeps resolving as the systemuser, and the contact's record grants (`sprk_externalrecordaccess`) join the systemuser's composed rights.
+
+**ADR check (project CLAUDE.md, 2026-10-13 rule):** no conflict. ADR-028 A5 already defines the systemuser branch as "Dataverse's own answer via app-only impersonated read ∪ contact grants" and says the contact-grants union term MUST be kept; the ruling decides which contact's grants that term reads (the A9-linked WorkforceHome contact). Resolution order and the token model are unchanged (A9: the systemuser is reached only through the stored link, never by email).
+
+**Bounds for the fix:**
+- Vetoes apply per term, as the evaluator does today: Restricted drops every contact term (the linked contact's included) and the systemuser's own answer only when that user is flagged external; the deny list and Secure suppression apply as for any principal.
+- The link must be the stored A9 link, matched by the field-secured columns, never the unsecured key mirrors and never by email; an unreadable link adds nothing (fail closed).
+- Entitlement codes (record tabs) follow the composed rights, so the linked person sees the tabs the contact's grants open.
