@@ -1866,7 +1866,10 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication));
                 // D-216: a sent inquiry whose .eml was not archived is still Done (the email is out), with a commit warning.
                 var done = DecisionActionOutcome.Done(code, [.. written]);
-                return string.IsNullOrWhiteSpace(result.ArchivalWarning) ? done : done with { Warning = BudgetInquiryExecutor.EmailNotArchivedWarning };
+                // DI-195 (#3617): one warning slot; the archival warning (the older, unchanged) wins, else replies that will not be tracked.
+                if (!string.IsNullOrWhiteSpace(result.ArchivalWarning))
+                    return done with { Warning = BudgetInquiryExecutor.EmailNotArchivedWarning };
+                return result.RepliesNotTracked ? done with { Warning = BudgetInquiryExecutor.RepliesNotTrackedWarning } : done;
             case BudgetInquiryOutcome.NotConfirmed or BudgetInquiryOutcome.Invalid:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter,
                     Fixed("The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));

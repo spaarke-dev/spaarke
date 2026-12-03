@@ -246,6 +246,8 @@ const WARNING_TEXT: Record<string, string> = {
     'This item had been closed automatically after the earlier attempt; it is now closed with this decision.',
   // Task 176 (D-216): the inquiry email went out; its copy was not filed in the matter's documents.
   inquiry_email_not_archived: 'The inquiry email was sent, but a copy of it could not be saved to the matter.',
+  inquiry_replies_not_tracked:
+    'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.',
   // Task 168 (D-194): the task was created and the decision recorded; only the email did not go.
   assignee_email_not_sent: 'The task was assigned, but the email to the assignee could not be sent.',
   assignee_email_missing: 'The task was assigned, but the assignee has no email address, so no email was sent.',

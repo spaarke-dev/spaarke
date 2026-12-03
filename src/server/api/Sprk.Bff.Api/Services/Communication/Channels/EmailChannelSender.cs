@@ -626,6 +626,16 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             }).ToList()
         };
 
+        // DI-195 (#3617): Reply-To only when a server caller set it; every other message keeps its shape (ReplyTo stays null). This is the one
+        // builder of the message a send, a threaded reply's draft update and a Sent-Items retry all use.
+        if (req.ReplyTo is { Count: > 0 } replyTo && replyTo.Where(a => !string.IsNullOrWhiteSpace(a)).ToList() is { Count: > 0 } replyAddresses)
+        {
+            message.ReplyTo = replyAddresses.Select(email => new Recipient
+            {
+                EmailAddress = new EmailAddress { Address = email.Trim() }
+            }).ToList();
+        }
+
         // Ontology task 243 (D-239): exactly one single-value extended property, holding only the random per-send tag.
         if (sendTag is not null)
         {

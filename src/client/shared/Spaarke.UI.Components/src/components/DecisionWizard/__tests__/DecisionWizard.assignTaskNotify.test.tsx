@@ -147,6 +147,14 @@ describe('Assign Task: Send email notification', () => {
       'The inquiry email was sent, but a copy of it could not be saved to the matter.'
     );
   });
+
+  it('DI-195: an inquiry whose replies will not be tracked reads as a sentence, not a code', () => {
+    const text = describeWarning('inquiry_replies_not_tracked');
+    expect(text).toBe(
+      'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.'
+    );
+    expect(text).not.toContain('inquiry_replies_not_tracked');
+  });
 });
 
 describe('must not fire', () => {

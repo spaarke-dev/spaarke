@@ -61,12 +61,15 @@ public enum BudgetInquiryOutcome
 /// <param name="ArchivalWarning">Ontology task 176 (D-216): set on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose email was sent
 /// but NOT archived as .eml (the communication core's <c>ArchivalWarning</c>, for example the matter's container could not be
 /// resolved). Server-side text: it can carry an exception message, so it is logged by id and never shown to the caller.</param>
+/// <param name="RepliesNotTracked">DI-195 (#3617): true on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose reply cannot be filed:
+/// the sender's own mailbox is not one Spaarke polls and no shared receive-enabled mailbox exists to copy the reply to.</param>
 public sealed record BudgetInquiryResult(
     BudgetInquiryOutcome Outcome,
     Guid? ServiceRequestId = null,
     Guid? CommunicationId = null,
     string? Error = null,
-    string? ArchivalWarning = null)
+    string? ArchivalWarning = null,
+    bool RepliesNotTracked = false)
 {
     public bool Succeeded => Outcome == BudgetInquiryOutcome.Sent;
 }
@@ -74,7 +77,11 @@ public sealed record BudgetInquiryResult(
 /// <summary>What <see cref="InquiryEmailSender.SendAsync"/> hands back: the tracked communication and the core's archival warning.</summary>
 /// <param name="CommunicationId">The <c>sprk_communication</c> id when the core tracked one.</param>
 /// <param name="ArchivalWarning">The core's <c>ArchivalWarning</c>: the email went out but the .eml was not archived (D-216).</param>
-public sealed record InquirySendResult(Guid? CommunicationId, string? ArchivalWarning = null);
+/// <param name="RepliesNotTracked">DI-195 (#3617): the email went out, but no mailbox Spaarke reads will receive a reply to it.</param>
+public sealed record InquirySendResult(Guid? CommunicationId, string? ArchivalWarning = null, bool RepliesNotTracked = false);
+
+/// <summary>DI-195 (#3617): where a reply to the inquiry goes. <paramref name="ReplyTo"/> is null for no Reply-To header.</summary>
+internal sealed record InquiryReplyRouting(IReadOnlyList<string>? ReplyTo, bool RepliesNotTracked);
 
 /// <summary>
 /// The inquiry email send: <see cref="CommunicationService.SendAsync"/> as the signed-in user (OBO), the same core
@@ -83,7 +90,11 @@ public sealed record InquirySendResult(Guid? CommunicationId, string? ArchivalWa
 /// </summary>
 /// <remarks>Task 160 (D-181): <paramref name="facts"/> adds, at send time, the record link chosen by recipient and the record's name for the
 /// footer. Optional so the test seams that build a sender without it keep working; DI always supplies it.</remarks>
-public class InquiryEmailSender(CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null)
+/// <remarks>DI-195 (#3617): <paramref name="accounts"/> adds, at send time, the check that a reply will reach a mailbox Spaarke polls
+/// (<see cref="ResolveReplyRoutingAsync"/>). Optional like <paramref name="facts"/>: without it the send is exactly what it was.</remarks>
+public class InquiryEmailSender(
+    CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null,
+    CommunicationAccountService? accounts = null, ILogger<InquiryEmailSender>? logger = null)
 {
     /// <summary>Sends the inquiry email, associated with the matter and the service request. Throws on failure.</summary>
     /// <returns>The <c>sprk_communication</c> id when the core tracked one, and the core's archival warning (D-216: the send is
@@ -94,11 +105,15 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
     {
         HttpContext context;
         SendCommunicationRequest send;
+        InquiryReplyRouting routing;
         try
         {
             context = http.HttpContext
                 ?? throw new InvalidOperationException("The inquiry email is sent as the signed-in user and needs an HTTP request.");
             send = await PrepareAsync(request, serviceRequestId, ct).ConfigureAwait(false);
+            routing = await ResolveReplyRoutingAsync(context.User, request.MatterId, serviceRequestId, ct).ConfigureAwait(false);
+            if (routing.ReplyTo is not null)
+                send = send with { ReplyTo = routing.ReplyTo };
         }
         catch (Exception ex)
         {
@@ -106,7 +121,64 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
         }
 
         var response = await communication.SendAsync(send, context, ct).ConfigureAwait(false);
-        return new InquirySendResult(response.CommunicationId, response.ArchivalWarning);
+        return new InquirySendResult(response.CommunicationId, response.ArchivalWarning, routing.RepliesNotTracked);
+    }
+
+    /// <summary>
+    /// DI-195 (#3617): the inquiry is sent as the signed-in user, so the firm's reply lands in THAT user's mailbox, and inbound capture
+    /// reads only the receive-enabled communication accounts. When the sender's address is not one of them, the reply is never filed and
+    /// the inquiry never resolves. Then the reply also goes to the first shared receive-enabled account (Reply-To = the sender, then that
+    /// mailbox; the signed footer token in the quoted body does the correlation). With none to copy to, the send stands and is flagged
+    /// <see cref="InquiryReplyRouting.RepliesNotTracked"/>. Never blocks or fails the send: a fault in the check (a Dataverse fault; the
+    /// caller's own cancellation still propagates) leaves the send as it was, and an unresolvable sender address is left to the core,
+    /// which refuses that send itself. Logs ids only, never an address.
+    /// </summary>
+    internal async Task<InquiryReplyRouting> ResolveReplyRoutingAsync(
+        System.Security.Claims.ClaimsPrincipal user, Guid matterId, Guid serviceRequestId, CancellationToken ct)
+    {
+        if (accounts is null)
+            return new InquiryReplyRouting(null, false);
+
+        var sender = CommunicationService.ResolveUserEmail(user)?.Trim();
+        if (string.IsNullOrWhiteSpace(sender))
+            return new InquiryReplyRouting(null, false);
+
+        CommunicationAccount[] receiving;
+        try
+        {
+            receiving = await accounts.QueryReceiveEnabledAccountsStrictAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex,
+                "Budget inquiry reply routing not checked (the receive-enabled accounts could not be read); sending without a Reply-To | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting(null, false);
+        }
+
+        if (receiving.Any(a => string.Equals(a.EmailAddress?.Trim(), sender, StringComparison.OrdinalIgnoreCase)))
+            return new InquiryReplyRouting(null, false);
+
+        var intake = receiving
+            .Where(a => a.AccountType == AccountType.SharedAccount
+                && !string.IsNullOrWhiteSpace(a.EmailAddress)
+                && !string.Equals(a.EmailAddress.Trim(), sender, StringComparison.OrdinalIgnoreCase))
+            .Select(a => a.EmailAddress.Trim())
+            .OrderBy(a => a, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+
+        if (intake is null)
+        {
+            logger?.LogWarning(
+                "Budget inquiry replies will not be tracked: the sender's mailbox is not monitored and no shared receive-enabled mailbox exists | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting(null, true);
+        }
+
+        logger?.LogInformation(
+            "Budget inquiry Reply-To set to the sender and a shared receive-enabled mailbox; the sender's mailbox is not monitored | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+            serviceRequestId, matterId);
+        return new InquiryReplyRouting([sender, intake], false);
     }
 
     /// <summary>
@@ -225,6 +297,9 @@ public sealed class BudgetInquiryExecutor(
 
     /// <summary>Commit warning (D-216): the inquiry email went out but was not archived as .eml. A fixed code; the client words it.</summary>
     internal const string EmailNotArchivedWarning = "inquiry_email_not_archived";
+
+    /// <summary>Commit warning (DI-195, #3617): the inquiry email went out, but no mailbox Spaarke reads will receive the reply. A fixed code; the client words it.</summary>
+    internal const string RepliesNotTrackedWarning = "inquiry_replies_not_tracked";
     internal const string Table = "sprk_servicerequest";
     /// <summary>sprk_servicerequest.sprk_direction: Outbound (task 001).</summary>
     internal const int DirectionOutbound = 100000001;
@@ -456,7 +531,8 @@ public sealed class BudgetInquiryExecutor(
             }
 
             return new(BudgetInquiryOutcome.Sent, serviceRequestId, sent.CommunicationId,
-                ArchivalWarning: string.IsNullOrWhiteSpace(sent.ArchivalWarning) ? null : sent.ArchivalWarning);
+                ArchivalWarning: string.IsNullOrWhiteSpace(sent.ArchivalWarning) ? null : sent.ArchivalWarning,
+                RepliesNotTracked: sent.RepliesNotTracked);
         }
         catch (Exception ex)
         {

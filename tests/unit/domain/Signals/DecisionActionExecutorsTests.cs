@@ -1584,6 +1584,24 @@ public class DecisionActionExecutorsTests
         archived.Warning.Should().BeNull();
     }
 
+    [Fact]
+    public void InquiryAdapter_RepliesNotTracked_IsDone_WithTheFixedCommitWarning_DI195()
+    {
+        var sr = Guid.NewGuid();
+        var comm = Guid.NewGuid();
+
+        var untracked = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, RepliesNotTracked: true));
+        var both = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, ArchivalWarning: "archival failed", RepliesNotTracked: true));
+        var neither = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm));
+
+        untracked.Status.Should().Be(DecisionActionStatus.Done, "the email is out; the decision stands");
+        untracked.Warning.Should().Be("inquiry_replies_not_tracked");
+        both.Warning.Should().Be("inquiry_email_not_archived", "the archival warning keeps its slot when both apply");
+        neither.Warning.Should().BeNull();
+    }
+
     /// <summary>Captures what is logged, to show where the inquiry's raw error text goes.</summary>
     private sealed class CapturingLogger : ILogger
     {
