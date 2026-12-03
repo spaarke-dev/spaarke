@@ -1395,39 +1395,13 @@ public sealed class SubmissionOverrideService
                     "The decision could not be added to the stored findings.", invoiceId);
             }
 
-            if (RowVersionOf(row) is not { } setVersion)
+            var stored0 = await StoreHumanDecisionSetAsync(verb, submissionId, invoiceId, row, disposition, withSet, ct).ConfigureAwait(false);
+            if (stored0.Stop is { } storeStopped)
             {
-                _logger.LogWarning("Submission {SubmissionId} was read without a row version; its decision is not written", submissionId);
-                return Unavailable(submissionId, invoiceId);
+                return storeStopped;
             }
 
-            try
-            {
-                await _entities.BulkUpdateIfRowVersionsMatchAsync(
-                    Entity, [(submissionId, new Dictionary<string, object> { [InvoiceSubmissionPersister.SubmissionFindingsJson] = withSet }, setVersion)], ct)
-                    .ConfigureAwait(false);
-                // Our own write moved the row version: the state write below rests on the row as it now is.
-                row = await ReadSubmissionAsync(submissionId, ct).ConfigureAwait(false);
-            }
-            catch (System.Data.DBConcurrencyException)
-            {
-                // As at the state write: a concurrent run that finished this same decision makes this call a no-op, anything else a 409.
-                return await AfterConflictAsync(verb, submissionId, invoiceId, recordId: null, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!IsCallerCancellation(ex, ct))
-            {
-                _logger.LogError(ex, "Submission {SubmissionId}: the Signal set could not be stored", submissionId);
-                return Unavailable(submissionId, invoiceId);
-            }
-
-            if (row is null || Classify(row) != disposition
-                || row.GetAttributeValue<string>(InvoiceSubmissionPersister.SubmissionFindingsJson) is not { } reread)
-            {
-                return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status409Conflict, BlockedSubmissionErrors.ConcurrentChange,
-                    "The submission changed while the decision was written. Try again.", invoiceId);
-            }
-
-            findingsJson = reread;
+            (row, findingsJson) = (stored0.Row, stored0.FindingsJson);
         }
 
         // ── ISS-034 (EB-D-244): the operator's own step, ONE append-only record, written after every refusal that needs no write (the rights, the
@@ -1454,6 +1428,22 @@ public sealed class SubmissionOverrideService
             {
                 var recorded = await _record(decision!, ct).ConfigureAwait(false);
                 (recordId, alreadyRecorded) = (recorded.RecordId, recorded.AlreadyRecorded);
+            }
+            catch (DecisionRecordRefusedException ex) when (ex.Reason == DecisionRecordRefusalReason.OwnerRefused && signalSet.Signals.Count > 0)
+            {
+                // ── DEF-030 (#2145): 049's shrink path. The writer refuses a record that lists a Signal which no longer exists, and every retry
+                //    replays the stored set, so without this the decision is refused 409 for good. When some listed Signals are gone, ONLY those
+                //    are removed (the read time is kept), the smaller set is stored for this decision, and the record is tried ONCE more with it;
+                //    a refusal then is answered as any refusal. When nothing is missing, the refusal stands. ──
+                var shrink = await RecordWithoutMissingSignalsAsync(
+                    verb, stored, submissionId, invoiceId, decider, reason, note, decisionId, row, disposition, findingsJson!, signalSet, ex, ct).ConfigureAwait(false);
+                if (shrink.Stop is { } shrinkStopped)
+                {
+                    return shrinkStopped;
+                }
+
+                (row, findingsJson, signalSet) = (shrink.Row, shrink.FindingsJson, shrink.Set);
+                (recordId, alreadyRecorded) = (shrink.Recorded!.RecordId, shrink.Recorded.AlreadyRecorded);
             }
             catch (DecisionRecordRefusedException ex)
             {
@@ -2199,6 +2189,135 @@ public sealed class SubmissionOverrideService
             Disposition.StillProcessing => Conflict(BlockedSubmissionErrors.StillProcessing, "The submission is still being processed. Try again shortly."),
             _ => Conflict(BlockedSubmissionErrors.NotBlocked, "The submission is not blocked."),
         };
+    }
+
+    /// <summary>What storing a decision's Signal set left: the submission row and findings as they now are, or the answer that stops the decision.</summary>
+    private sealed record SetStored(Entity Row, string FindingsJson, BlockedDecisionResult? Stop)
+    {
+        internal static SetStored Stopped(BlockedDecisionResult stop) => new(null!, null!, stop);
+    }
+
+    /// <summary>
+    /// Stores <paramref name="withSet"/> (the findings with this decision's <see cref="HumanDecisionSetMember"/>) on the submission, conditioned
+    /// on the row version <paramref name="row"/> was read at, and re-reads the row (the write moved its version). A concurrent change answers as
+    /// the state write does (<see cref="AfterConflictAsync"/>); a fault is 503; a row that changed disposition or lost its findings is 409.
+    /// </summary>
+    private async Task<SetStored> StoreHumanDecisionSetAsync(
+        Verb verb, Guid submissionId, Guid invoiceId, Entity row, Disposition disposition, string withSet, CancellationToken ct)
+    {
+        if (RowVersionOf(row) is not { } setVersion)
+        {
+            _logger.LogWarning("Submission {SubmissionId} was read without a row version; its decision is not written", submissionId);
+            return SetStored.Stopped(Unavailable(submissionId, invoiceId));
+        }
+
+        Entity? reread;
+        try
+        {
+            await _entities.BulkUpdateIfRowVersionsMatchAsync(
+                Entity, [(submissionId, new Dictionary<string, object> { [InvoiceSubmissionPersister.SubmissionFindingsJson] = withSet }, setVersion)], ct)
+                .ConfigureAwait(false);
+            // Our own write moved the row version: the state write after it rests on the row as it now is.
+            reread = await ReadSubmissionAsync(submissionId, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            // As at the state write: a concurrent run that finished this same decision makes this call a no-op, anything else a 409.
+            return SetStored.Stopped(await AfterConflictAsync(verb, submissionId, invoiceId, recordId: null, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (!IsCallerCancellation(ex, ct))
+        {
+            _logger.LogError(ex, "Submission {SubmissionId}: the Signal set could not be stored", submissionId);
+            return SetStored.Stopped(Unavailable(submissionId, invoiceId));
+        }
+
+        if (reread is null || Classify(reread) != disposition
+            || reread.GetAttributeValue<string>(InvoiceSubmissionPersister.SubmissionFindingsJson) is not { } findingsJson)
+        {
+            return SetStored.Stopped(BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status409Conflict, BlockedSubmissionErrors.ConcurrentChange,
+                "The submission changed while the decision was written. Try again.", invoiceId));
+        }
+
+        return new SetStored(reread, findingsJson, null);
+    }
+
+    /// <summary>What the DEF-030 shrink path left: the record and the set it lists, with the row and findings as they now are; or the answer that stops the decision.</summary>
+    private sealed record ShrinkRecorded(
+        BillingDecisionRecordResult? Recorded, InvoiceSubmissionAfterSteps.ResolvedSignalSet Set, Entity Row, string FindingsJson, BlockedDecisionResult? Stop)
+    {
+        internal static ShrinkRecorded Stopped(InvoiceSubmissionAfterSteps.ResolvedSignalSet set, BlockedDecisionResult stop) => new(null, set, null!, null!, stop);
+    }
+
+    /// <summary>
+    /// DEF-030 (#2145), the override and return's copy of 049's shrink path (<c>InvoiceSubmissionAfterSteps.RecordRejectionAsync</c>): after
+    /// the writer refused the record <see cref="DecisionRecordRefusalReason.OwnerRefused"/>, the listed Signals that no longer exist are read
+    /// (one query by id). None missing: the refusal stands. Otherwise ONLY those ids are removed (the read time kept), the subjects are taken
+    /// again from the remaining Signal rows (<see cref="StoredSignalSetCheck.SubjectsAsync"/>), the smaller set is stored for this decision
+    /// (<see cref="StoreHumanDecisionSetAsync"/>, so every later retry replays it), and the record is tried ONCE more; its refusal is answered
+    /// as any refusal. The caller's rights were asked on the larger set, which holds this one. A read or store fault is 503, nothing recorded.
+    /// </summary>
+    private async Task<ShrinkRecorded> RecordWithoutMissingSignalsAsync(
+        Verb verb, InvoiceSubmissionAfterSteps.StoredFindings stored, Guid submissionId, Guid invoiceId, Guid decider, string reason, string? note,
+        Guid decisionId, Entity row, Disposition disposition, string findingsJson, InvoiceSubmissionAfterSteps.ResolvedSignalSet set,
+        DecisionRecordRefusedException refused, CancellationToken ct)
+    {
+        HashSet<Guid> missing;
+        StoredSignalSetCheck.Result? check = null;
+        InvoiceSubmissionAfterSteps.ResolvedSignalSet shrunk = set;
+        try
+        {
+            missing = await InvoiceSubmissionAfterSteps.MissingSignalIdsAsync(_entities, set.Signals.Select(s => s.Id).ToList(), ct).ConfigureAwait(false);
+            if (missing.Count > 0)
+            {
+                shrunk = set with { Signals = set.Signals.Where(s => !missing.Contains(s.Id)).ToList() };
+                check = await StoredSignalSetCheck.SubjectsAsync(_entities, invoiceId, shrunk, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (!IsCallerCancellation(ex, ct))
+        {
+            _logger.LogWarning(ex, "Submission {SubmissionId}: after its Decision Record was refused, the Signals it lists could not be read", submissionId);
+            return ShrinkRecorded.Stopped(set, Unavailable(submissionId, invoiceId));
+        }
+
+        if (missing.Count == 0)
+        {
+            return ShrinkRecorded.Stopped(set, RecordRefusal(submissionId, invoiceId, refused));
+        }
+
+        if (check is not { Trusted: true })
+        {
+            _logger.LogWarning("Submission {SubmissionId}: the Signals left after removing the missing ones cannot be trusted ({Why}); nothing was changed", submissionId, check?.Why);
+            return ShrinkRecorded.Stopped(set, BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status409Conflict, BlockedSubmissionErrors.FindingsUnreadable,
+                "The stored findings of this submission cannot be read, so the decision cannot be recorded.", invoiceId));
+        }
+
+        _logger.LogWarning("Submission {SubmissionId}: {Missing} of {Count} Signals listed for its {Verb} no longer exist; the set shrinks to {Left} and the record is tried once more",
+            submissionId, missing.Count, set.Signals.Count, verb, shrunk.Signals.Count);
+
+        var setStored = await StoreHumanDecisionSetAsync(
+            verb, submissionId, invoiceId, row, disposition, WithHumanDecisionSet(findingsJson, decisionId, shrunk, check.Subjects), ct).ConfigureAwait(false);
+        if (setStored.Stop is { } storeStopped)
+        {
+            return ShrinkRecorded.Stopped(set, storeStopped);
+        }
+
+        var decision = BuildDecision(verb, stored, submissionId, invoiceId, decider, reason, shrunk, ChannelNameOf(setStored.Row), note);
+        try
+        {
+            _preflight(decision);
+            var recorded = await _record(decision, ct).ConfigureAwait(false);
+            return new ShrinkRecorded(recorded, shrunk, setStored.Row, setStored.FindingsJson, null);
+        }
+        catch (DecisionRecordRefusedException again)
+        {
+            return ShrinkRecorded.Stopped(shrunk, RecordRefusal(submissionId, invoiceId, again));
+        }
+        catch (Exception ex) when (!IsCallerCancellation(ex, ct))
+        {
+            _logger.LogError(ex, "Submission {SubmissionId}: the Decision Record could not be written", submissionId);
+            return ShrinkRecorded.Stopped(shrunk, BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.RecordUnavailable,
+                "The decision could not be recorded right now. Nothing was changed. Try again.", invoiceId));
+        }
     }
 
     private BlockedDecisionResult RecordRefusal(Guid submissionId, Guid invoiceId, DecisionRecordRefusedException ex)
