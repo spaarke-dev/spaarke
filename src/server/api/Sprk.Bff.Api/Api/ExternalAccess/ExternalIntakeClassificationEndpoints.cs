@@ -16,7 +16,7 @@
 //   3. The intake settings, read inside a try: an invalid value is 503 EXT_INTAKE_SETTINGS_UNREADABLE for these routes only.
 //   4. The Front Door door: off is 409 EXT_INTAKE_DOOR_OFF.
 // Submit only: 5. the selection (400 EXT_INTAKE_SUBJECTS_INVALID: 0 or more than IntakePipeline:MaxSubjectsPerRun ids, a repeated id,
-//   an assertion naming an unticked document or a second one for a document, a reason over FrontDoorIntake.MaxAssertionReasonLength, 150, characters).
+//   an assertion naming an unticked document or a second one for a document, a reason whose stored length, IntakeRunState.StoredReasonLength, is over FrontDoorIntake.MaxAssertionReasonLength, 150).
 // Then, both: the document gate, IntakeRunStore.IsRequesterContentAsync, on the document (classify) or on EVERY ticked id (submit) —
 // an active document filed on THIS request whose creator column, by the upload writer's own creator rule, names THIS caller. Anything
 // else (another requester's file, a run output, an inactive file, a file of another request, an unknown id) is the same uniform 404.
@@ -388,7 +388,9 @@ public static class ExternalIntakeClassificationEndpoints
                 return "assertion-repeated";
             }
 
-            if (assertion.Reason is { Length: > FrontDoorIntake.MaxAssertionReasonLength })
+            // The stored measure of the trimmed note (IntakeRunState.StoredReasonLength: its JSON form, a quote counts two), so a note this
+            // accepts is stored whole and BoundReason never cuts it.
+            if (assertion.Reason?.Trim() is { Length: > 0 } note && IntakeRunState.StoredReasonLength(note) > FrontDoorIntake.MaxAssertionReasonLength)
             {
                 return "reason-too-long";
             }

@@ -25,6 +25,7 @@ import {
   isIntakeDoorOff,
   reviewErrorMessage,
   submitForReview,
+  storedReasonLength,
   uploadRequestDocument,
   type DocumentClassification,
 } from '../src/api/intake-client';
@@ -584,6 +585,28 @@ describe('intake-client: review path calls', () => {
       subjectDocumentIds: [docId(1), docId(2)],
       assertions: [{ documentId: docId(2), reason: 'because' }],
     });
+  });
+
+  it('submitForReview counts a note as the server stores it: 150 apostrophes go whole, 75 quotes are the most', async () => {
+    const whole = "don't ".repeat(25).trim().padEnd(150, "'");
+    expect(storedReasonLength(whole)).toBe(150);
+    await submitForReview(REQUEST_ID, {
+      subjectDocumentIds: [docId(1)],
+      assertions: [{ documentId: docId(1), reason: whole }],
+    });
+    const [, init] = bffApiCall.mock.calls[0];
+    expect(JSON.parse((init as RequestInit).body as string).assertions[0].reason).toBe(whole);
+
+    bffApiCall.mockClear();
+    const quotes = '"'.repeat(76);
+    expect(storedReasonLength(quotes)).toBe(152);
+    await expect(
+      submitForReview(REQUEST_ID, {
+        subjectDocumentIds: [docId(1)],
+        assertions: [{ documentId: docId(1), reason: quotes }],
+      })
+    ).rejects.toThrow(/150 characters/);
+    expect(bffApiCall).not.toHaveBeenCalled();
   });
 
   it.each([

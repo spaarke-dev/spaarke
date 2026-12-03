@@ -68,7 +68,8 @@ public sealed class IntakePipelineOptions
 
     /// <summary>
     /// Task 021c-1 (design §3, owner Q2 2026-12-02): the most subject documents one run reviews. Each subject adds about 1.5 KB to the run
-    /// state (<c>sprk_stagestatus</c>, 10 000 characters). A run whose classifier-selected subjects exceed it goes to manual triage
+    /// state (<c>sprk_stagestatus</c>, 20 000 characters; the stored form is compacted so that three subjects also fit the older
+    /// 10 000-character column). A run whose classifier-selected subjects exceed it goes to manual triage
     /// (<c>intake.triage.too_many_subjects</c>). App setting <c>IntakePipeline__MaxSubjectsPerRun</c>; read through
     /// <see cref="EffectiveMaxSubjectsPerRun"/>.
     /// </summary>

@@ -52,9 +52,35 @@ import {
 
 /**
  * Longest "Why is this a {type}?" text the picker accepts: the submit route's limit, which is what the server stores
- * (`IntakeRunState.MaxStoredAssertionReasonLength`), so a note the picker allows is never cut.
+ * (`IntakeRunState.MaxStoredAssertionReasonLength`), so a note the picker allows is never cut. It is measured as
+ * {@link storedReasonLength}, not as the text's own length.
  */
 export const MAX_REASON_LENGTH = 150;
+
+/**
+ * The length of a note as the server stores and limits it: the trimmed text's JSON string form without the quotes
+ * (`IntakeRunState.StoredReasonLength`). An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2.
+ * Divergence: the server's encoder writes a character outside the Basic Multilingual Plane (an emoji) as two six-character escapes
+ * (12), which this counts as 2, and a lone surrogate or U+2028/2029 may differ too. The server is the authority: a note it refuses
+ * for that reason gets the usual "choose documents and notes" refusal.
+ */
+export function storedReasonLength(text: string): number {
+  return JSON.stringify(text.trim()).length - 2;
+}
+
+/** The longest prefix of `text` whose {@link storedReasonLength} is at most {@link MAX_REASON_LENGTH}; never splits a surrogate pair. */
+export function fitReason(text: string): string {
+  let end = Math.min(text.length, MAX_REASON_LENGTH);
+  const cut = (n: number) => {
+    const high = n > 0 && n < text.length && text.charCodeAt(n - 1) >= 0xd800 && text.charCodeAt(n - 1) <= 0xdbff;
+    return high ? n - 1 : n;
+  };
+  end = cut(end);
+  while (end > 0 && storedReasonLength(text.slice(0, end)) > MAX_REASON_LENGTH) {
+    end = cut(end - 1);
+  }
+  return text.slice(0, end);
+}
 
 /** Default for {@link DocumentSubjectPickerProps.notReviewableMessage}: the one file rule a review has today (NDA: .docx only). */
 export const DEFAULT_NOT_REVIEWABLE_MESSAGE = 'Only Word (.docx) files can be reviewed';
@@ -333,7 +359,7 @@ export const DocumentSubjectPicker: React.FC<DocumentSubjectPickerProps> = ({
                       </MessageBar>
                       <Field
                         label={`Why is this a ${requestTypeLabel}? (optional)`}
-                        hint={`${(reasons[row.documentId] ?? '').length} / ${MAX_REASON_LENGTH}`}
+                        hint={`${storedReasonLength(reasons[row.documentId] ?? '')} / ${MAX_REASON_LENGTH}`}
                       >
                         <Textarea
                           resize="vertical"
@@ -341,7 +367,7 @@ export const DocumentSubjectPicker: React.FC<DocumentSubjectPickerProps> = ({
                           disabled={disabled}
                           maxLength={MAX_REASON_LENGTH}
                           value={reasons[row.documentId] ?? ''}
-                          onChange={(_e, d) => onReasonChange(row.documentId, d.value.slice(0, MAX_REASON_LENGTH))}
+                          onChange={(_e, d) => onReasonChange(row.documentId, fitReason(d.value))}
                         />
                       </Field>
                     </TableCell>

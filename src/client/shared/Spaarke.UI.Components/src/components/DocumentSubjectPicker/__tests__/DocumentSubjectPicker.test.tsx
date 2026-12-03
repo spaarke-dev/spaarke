@@ -15,6 +15,8 @@ import {
   DocumentSubjectPicker,
   DEFAULT_NOT_REVIEWABLE_MESSAGE,
   MAX_REASON_LENGTH,
+  storedReasonLength,
+  fitReason,
   applySuggestedSelection,
   needsAssertion,
   type DocumentSubjectPickerProps,
@@ -172,6 +174,25 @@ describe('DocumentSubjectPicker', () => {
     expect(textarea.maxLength).toBe(MAX_REASON_LENGTH);
     fireEvent.change(textarea, { target: { value: 'x'.repeat(MAX_REASON_LENGTH + 5) } });
     expect(onReasonChange).toHaveBeenCalledWith('d2', 'x'.repeat(MAX_REASON_LENGTH));
+  });
+
+  it('counts a note as the server stores it: an apostrophe or non-ASCII letter is 1, a quote is 2', () => {
+    const note = 'don\'t ’café’ & "x"';
+    expect(storedReasonLength(note)).toBe(note.length + 2);
+    expect(storedReasonLength('  ' + note + '  ')).toBe(note.length + 2);
+    render(<Harness rows={[MSA]} selectedIds={['d2']} reasons={{ d2: note }} />);
+    expect(screen.getByText(`${note.length + 2} / ${MAX_REASON_LENGTH}`)).toBeInTheDocument();
+  });
+
+  it('keeps 150 apostrophes whole but cuts quotes at 75, so a note it allows is never cut by the server', () => {
+    const onReasonChange = jest.fn();
+    render(<Harness rows={[MSA]} selectedIds={['d2']} onReasonChange={onReasonChange} />);
+    const textarea = screen.getByLabelText(/Why is this a/) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "'".repeat(MAX_REASON_LENGTH) } });
+    expect(onReasonChange).toHaveBeenLastCalledWith('d2', "'".repeat(MAX_REASON_LENGTH));
+    fireEvent.change(textarea, { target: { value: '"'.repeat(MAX_REASON_LENGTH) } });
+    expect(onReasonChange).toHaveBeenLastCalledWith('d2', '"'.repeat(MAX_REASON_LENGTH / 2));
+    expect(fitReason('x'.repeat(149) + '"')).toBe('x'.repeat(149));
   });
 
   it('shows the reason it was given', () => {

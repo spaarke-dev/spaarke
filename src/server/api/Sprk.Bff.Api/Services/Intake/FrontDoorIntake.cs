@@ -58,9 +58,9 @@ public class FrontDoorIntake
     public const int MaxListedDocuments = 3;
 
     /// <summary>
-    /// The longest note the submit route accepts (design §8): the stored bound, <see cref="IntakeRunState.MaxStoredAssertionReasonLength"/>
-    /// (task 021 review F1), so a plain note is stored whole and a longer one is refused, never cut. A note whose characters JSON escapes
-    /// (quotes, angle brackets, non-ASCII) can still take more than that in the state; <see cref="IntakeRunState.BoundReason"/> trims it.
+    /// The longest note the submit route accepts (design §8): the stored bound, <see cref="IntakeRunState.MaxStoredAssertionReasonLength"/>,
+    /// measured as <see cref="IntakeRunState.StoredReasonLength"/> (the note's JSON form without its quotes). A note over it is refused,
+    /// never cut, so an accepted note is stored whole; <see cref="IntakeRunState.BoundReason"/> stays as the bound for any other caller.
     /// </summary>
     public const int MaxAssertionReasonLength = IntakeRunState.MaxStoredAssertionReasonLength;
 

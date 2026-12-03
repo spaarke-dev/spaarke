@@ -1,6 +1,8 @@
 export {
   DocumentSubjectPicker,
   MAX_REASON_LENGTH,
+  storedReasonLength,
+  fitReason,
   DEFAULT_MAX_SELECTED,
   DEFAULT_NOT_REVIEWABLE_MESSAGE,
   applySuggestedSelection,

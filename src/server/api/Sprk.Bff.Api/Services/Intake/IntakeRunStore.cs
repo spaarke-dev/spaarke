@@ -84,7 +84,8 @@ public class IntakeRunStore
     /// <summary>
     /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
     /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
-    /// 9 400 characters (<see cref="IntakeRunState.Serialize(Guid)"/>; pinned by the three-subject worst-case seam test).
+    /// 9 500 characters (measured 9 460; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
+    /// under 9 600, the legacy column less a 400 margin).
     /// </summary>
     internal const int MaxStateLength = 20_000;
 

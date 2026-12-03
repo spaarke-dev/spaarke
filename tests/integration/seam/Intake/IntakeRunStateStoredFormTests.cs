@@ -174,6 +174,32 @@ public sealed class IntakeRunStateStoredFormTests
             new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 21, AgreementRefusalCodes.NotFound, string.Empty));
     }
 
+    [Fact]
+    public void Parse_ANoteStoredWithTheEarlierEncodersEscapes_ReadsTheSameText_AndIsWrittenWithoutThem()
+    {
+        // Rows written before the state's relaxed encoder hold an apostrophe, an ampersand and non-ASCII text as six-character escapes.
+        const string json = "{\"assertionReasons\":{\"01500000-0000-4000-8000-0000000000d1\":\"don\\u0027t accept the 5-year term \\u0026 caf\\u00e9 \\u003Cat all\\u003E \\u002B\"}}";
+        const string text = "don't accept the 5-year term & caf\u00e9 <at all> +";
+
+        var state = IntakeRunState.Parse(json);
+
+        state.AssertionReasons!.Values.Should().ContainSingle().Which.Should().Be(text);
+        IntakeRunState.StoredReasonLength(text).Should().Be(text.Length, "an apostrophe, an ampersand, angle brackets, a plus and non-ASCII each take one stored character");
+        state.Serialize().Should().Contain(text).And.NotContain("\\u0027");
+        IntakeRunState.Parse(state.Serialize()).AssertionReasons.Should().BeEquivalentTo(state.AssertionReasons);
+    }
+
+    [Fact]
+    public void StoredReasonLength_QuotesBackslashesAndControlCharacters_CostMoreThanOne()
+    {
+        IntakeRunState.StoredReasonLength("a\"b").Should().Be(4, "a quote is written as backslash and quote");
+        IntakeRunState.StoredReasonLength("a\\b").Should().Be(4);
+        IntakeRunState.StoredReasonLength("a\nb").Should().Be(4, "a line feed is written as backslash and n");
+        IntakeRunState.StoredReasonLength("a\u0001b").Should().Be(8, "another control character is written as a six-character escape");
+        IntakeRunState.StoredReasonLength("\U0001F600").Should().Be(12, "a character outside the Basic Multilingual Plane is written as two six-character escapes");
+        IntakeRunState.BoundReason(new string('\'', 150)).Should().Be(new string('\'', 150), "an apostrophe is one stored character, so the bound never cuts it");
+    }
+
     // ── empty collections and step references ────────────────────────────────────────────────────────────────────
 
     [Fact]

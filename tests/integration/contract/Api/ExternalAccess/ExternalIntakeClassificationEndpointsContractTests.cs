@@ -756,6 +756,7 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         "a-note-on-an-unticked-document",
         "two-notes-on-one-document",
         "a-note-over-the-stored-bound",
+        "a-note-of-150-characters-that-stores-as-151",
     };
 
     [Theory]
@@ -773,6 +774,8 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
             "a-note-on-an-unticked-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = SecondUpload, reason = "x" } } },
             "two-notes-on-one-document" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = "a" }, new { documentId = Upload, reason = "b" } } },
             "a-note-over-the-stored-bound" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 151) } } },
+            // 150 characters, but a quote is two in the stored JSON: 149 + 2 = 151, over the bound by the stored measure.
+            "a-note-of-150-characters-that-stores-as-151" => new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = new string('x', 149) + "\"" } } },
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 
@@ -810,6 +813,22 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         FrontDoorIntake.MaxAssertionReasonLength.Should().Be(IntakeRunState.MaxStoredAssertionReasonLength).And.Be(150);
         RequestAsCreated();
         var note = string.Concat(Enumerable.Repeat("0123456789", 15));
+
+        var (status, _, _) = await SubmitAsync(WorkforceContact(Requester),
+            new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = note } } });
+
+        status.Should().Be(HttpStatusCode.Accepted);
+        _bed.Run(RunId).State.AssertionReasons.Should().BeEquivalentTo(new Dictionary<Guid, string> { [Upload] = note });
+    }
+
+    [Fact]
+    public async Task Submit_A150CharacterNoteWithApostrophesAmpersandsAndNonAscii_IsAcceptedAndStoredWhole()
+    {
+        // The state is stored without HTML-safe escaping, so an apostrophe, an ampersand, angle brackets, a plus and non-ASCII text each
+        // take one stored character: a note of 150 characters is accepted and the run stores all of it (it was cut to about 25 before).
+        RequestAsCreated();
+        var note = string.Concat(Enumerable.Repeat("don't&caf\u00e9\u2014\u2019<>+x", 12))[..150];
+        note.Should().HaveLength(150);
 
         var (status, _, _) = await SubmitAsync(WorkforceContact(Requester),
             new { subjectDocumentIds = new[] { Upload }, assertions = new[] { new { documentId = Upload, reason = note } } });

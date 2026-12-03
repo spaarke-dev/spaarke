@@ -189,6 +189,16 @@ export async function classifyDocument(requestId: string, documentId: string): P
 export const MAX_SUBJECT_DOCUMENTS = 3;
 export const MAX_ASSERTION_REASON_LENGTH = 150;
 
+/**
+ * A note's length as the server stores and limits it (`IntakeRunState.StoredReasonLength`): the trimmed text's JSON string form
+ * without the quotes. An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2. The same count
+ * as the picker's `storedReasonLength`. Divergence: the server writes a character outside the Basic Multilingual Plane (an emoji) as
+ * 12 characters where this counts 2; the server is the authority and refuses such a note with the usual 400.
+ */
+export function storedReasonLength(text: string): number {
+  return JSON.stringify(text.trim()).length - 2;
+}
+
 /** The requester's note on a ticked file the classifier did not rate as the request type. Optional text, never shown to another user. */
 export interface SubjectAssertion {
   documentId: string;
@@ -208,7 +218,8 @@ export interface SubmitForReviewAccepted {
 }
 
 /**
- * Submit the ticked files for Legal's review. Refuses locally (no request sent) a selection the server would answer 400 to.
+ * Submit the ticked files for Legal's review. Refuses locally (no request sent) a selection the server would answer 400 to, a note
+ * longer than the server stores included (it is never cut here: the picker keeps a note within the limit as it is typed).
  * A 409 `EXT_INTAKE_DOOR_OFF` means the intake pipeline is off: the request and files are filed and Legal picks them up by hand
  * (see {@link isIntakeDoorOff}).
  */
@@ -226,7 +237,12 @@ export async function submitForReview(
   for (const id of ids) assertGuid(id, 'document id');
   const assertions = (input.assertions ?? [])
     .filter(a => ids.includes(a.documentId) && (a.reason ?? '').trim().length > 0)
-    .map(a => ({ documentId: a.documentId, reason: (a.reason ?? '').trim().slice(0, MAX_ASSERTION_REASON_LENGTH) }));
+    .map(a => ({ documentId: a.documentId, reason: (a.reason ?? '').trim() }));
+  if (assertions.some(a => storedReasonLength(a.reason) > MAX_ASSERTION_REASON_LENGTH)) {
+    return Promise.reject(
+      new IntakeInputError(`Keep each note to ${MAX_ASSERTION_REASON_LENGTH} characters (a quote counts as two).`)
+    );
+  }
   const body = JSON.stringify({ subjectDocumentIds: ids, ...(assertions.length > 0 ? { assertions } : {}) });
   return bffApiCall<SubmitForReviewAccepted>(`/api/v1/external/servicerequests/${requestId}/submit`, {
     method: 'POST',

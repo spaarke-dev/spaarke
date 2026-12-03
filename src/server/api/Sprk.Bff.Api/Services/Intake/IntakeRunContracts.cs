@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -309,22 +310,35 @@ public sealed class IntakeRunState
     /// <summary>
     /// Task 021c-5 (design §8, owner Q1): the requester's own note on a ticked document ("why this is the request type's document"), by
     /// document id, stored as a classifier signal. Data only: never shown to another user by any route, never put in a prompt, never
-    /// logged. Each note is cut to <see cref="MaxStoredAssertionReasonLength"/> characters of stored JSON (<see cref="BoundReason"/>), so
+    /// logged. A note is at most <see cref="MaxStoredAssertionReasonLength"/> characters of stored JSON (<see cref="StoredReasonLength"/>):
+    /// the submit route refuses a longer one and never trims it (<see cref="BoundReason"/> is the defensive bound for other callers), so
     /// the notes of a run at the subject cap fit the state column. Null when there is none.
     /// </summary>
     public Dictionary<Guid, string>? AssertionReasons { get; set; }
 
     /// <summary>
-    /// The most characters one stored note takes in the state's JSON, escapes included: three at the subject cap add under 700 characters
-    /// to the state, which stays under 9 400 characters at its three-subject worst case, so it fits a 10 000-character column not yet
-    /// enlarged to 20 000 (the three-subject worst-case seam test counts them). The submit route's input limit is this same number
-    /// (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>), so a plain note is stored whole.
+    /// The most characters one stored note takes in the state's JSON, escapes included (<see cref="StoredReasonLength"/>): three at the
+    /// subject cap add under 700 characters to the state, which stays under 9 500 characters at its three-subject worst case (measured
+    /// 9 460; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
+    /// yet enlarged to 20 000. The submit route's input limit is this same measure (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>),
+    /// so an accepted note is stored whole.
     /// </summary>
     public const int MaxStoredAssertionReasonLength = 150;
 
     /// <summary>
-    /// <paramref name="reason"/> trimmed and cut to the longest prefix whose JSON string form (escapes included, quotes excluded) is at most
-    /// <see cref="MaxStoredAssertionReasonLength"/> characters, never splitting a surrogate pair. Null for a blank reason.
+    /// The one measure of a note's length: the characters of its JSON string form under the state's own serializer, without the surrounding
+    /// quotes. The state serializer's relaxed encoder writes an apostrophe, <c>&amp;</c>, angle brackets and <c>+</c> as themselves, so only a
+    /// quote, a backslash and a control character take more than one character (two or six). A character outside the Basic Multilingual
+    /// Plane (an emoji) is written as two six-character escapes, so it takes twelve; the clients' <c>JSON.stringify(text).length - 2</c>
+    /// counts it as two, and the server is the authority. The route refuses a note over <see cref="MaxStoredAssertionReasonLength"/> by
+    /// this measure; the clients show the same count.
+    /// </summary>
+    public static int StoredReasonLength(string text) => JsonSerializer.Serialize(text, Json).Length - 2;
+
+    /// <summary>
+    /// <paramref name="reason"/> trimmed and cut to the longest prefix whose <see cref="StoredReasonLength"/> is at most
+    /// <see cref="MaxStoredAssertionReasonLength"/>, never splitting a surrogate pair. Null for a blank reason. The submit route refuses a
+    /// longer note before it gets here, so on that path nothing is cut; this is the defensive bound for any other caller.
     /// </summary>
     public static string? BoundReason(string? reason)
     {
@@ -341,7 +355,7 @@ public sealed class IntakeRunState
             length--;
         }
 
-        while (length > 0 && JsonSerializer.Serialize(text[..length], Json).Length - 2 > MaxStoredAssertionReasonLength)
+        while (length > 0 && StoredReasonLength(text[..length]) > MaxStoredAssertionReasonLength)
         {
             length--;
             if (length > 0 && char.IsHighSurrogate(text[length - 1]))
@@ -488,6 +502,9 @@ public sealed class IntakeRunState
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
+        // The state is stored in a Dataverse column and never embedded in HTML, so it is written without the HTML-safe escaping that
+        // would turn an apostrophe or an ampersand into a six-character escape. Reading an older row that has those escapes is unchanged.
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { OmitEmptyCollections } },
     };

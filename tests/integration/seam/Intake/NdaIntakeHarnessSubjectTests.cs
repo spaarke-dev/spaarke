@@ -256,7 +256,7 @@ public sealed class NdaIntakeHarnessSubjectTests
 
     /// <summary>
     /// What every write of the worst case must fit: the legacy column less a 400-character margin. Measured 2026-12-03 at the full
-    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 480.
+    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 460 (9 480 before the state was written without HTML-safe escaping).
     /// </summary>
     private const int LegacyColumnBudget = LegacyColumnLength - 400;
 
@@ -364,7 +364,9 @@ public sealed class NdaIntakeHarnessSubjectTests
         // The record write as it would be had the hold not been cleared on the re-drive: the most the state ever carries at once.
         var recordWithHold = System.Text.Json.Nodes.JsonNode.Parse(record.MaxBy(j => j.Length)!)!.AsObject();
         recordWithHold["held"] = System.Text.Json.Nodes.JsonNode.Parse(hold[0])!["held"]!.DeepClone();
-        var heaviest = recordWithHold.ToJsonString();
+        // Written with the state serializer's own relaxed encoder: the default one would write each quote of the notes as six characters
+        // instead of the two the stored state takes, and measure a state the run never writes.
+        var heaviest = recordWithHold.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
         var measured = new (string Write, int Length)[]
         {
