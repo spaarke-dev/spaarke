@@ -77,6 +77,14 @@ describe('renderCellValue - Money with no server label', () => {
     expect(renderCellValue(money(1234.5), 'currency', 'EUR 1.234,50', 'EUR')).toBe('EUR 1.234,50');
   });
 
+  it('the server label wins for a plain number too (the Xrm.WebApi shape), over the code and the bare number (#3046)', () => {
+    expect(renderCellValue(1200, 'currency', '€1,200.00')).toBe('€1,200.00');
+    expect(renderCellValue(1200, 'currency', '€1,200.00', 'USD')).toBe('€1,200.00');
+    // Control: no label, so the code, then the plain number.
+    expect(renderCellValue(1200, 'currency', undefined, 'USD')).toContain('$');
+    expect(renderCellValue(1200, 'currency')).toBe('1,200.00');
+  });
+
   it('an empty amount stays empty', () => {
     expect(renderCellValue(null, 'currency', undefined, 'EUR')).toBe('');
     expect(renderCellValue('', 'currency')).toBe('');
@@ -103,6 +111,23 @@ describe('cellExportText - Money matches the cell', () => {
   it('with a label writes the label (control)', () => {
     const row = { sprk_totalamount: money(1200), '@formattedValues': { sprk_totalamount: '$1,200.00' } };
     expect(cellExportText(row, MONEY_COLUMN)).toBe('$1,200.00');
+  });
+
+  it('an Xrm.WebApi row (plain number + OData annotation) writes the server label, not the plain number (#3046)', () => {
+    const row = {
+      sprk_totalamount: 1200,
+      'sprk_totalamount@OData.Community.Display.V1.FormattedValue': '€1,200.00',
+    };
+    expect(cellExportText(row, MONEY_COLUMN)).toBe('€1,200.00');
+  });
+
+  it('the server label beats the row ISO code for a plain number too', () => {
+    const row = {
+      sprk_totalamount: 1200,
+      isocurrencycode: 'USD',
+      '@formattedValues': { sprk_totalamount: '€1,200.00' },
+    };
+    expect(cellExportText(row, MONEY_COLUMN)).toBe('€1,200.00');
   });
 
   it('a column that is not currency ignores an isocurrencycode on the row (must-not-fire)', () => {
@@ -165,16 +190,16 @@ describe('DataGrid - an unlabelled Money cell and its export say the same thing'
     (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL = originalRevoke;
   });
 
-  it('shows euros for the EUR row, the plain number for the no-code row, the label for the labelled row', async () => {
+  function renderRows(rows: Array<Record<string, unknown>>) {
     const client = {
       retrieveRecord: jest.fn(async () => ({ sprk_configjson: JSON.stringify(CONFIG) })),
       retrieveSavedQueriesForEntity: jest.fn(async () => []),
       retrieveEntityMetadata: jest.fn(async () => METADATA),
       retrieveMultipleRecords: jest.fn(
-        async (): Promise<FetchMultipleResult> => ({ entities: ROWS.map(r => ({ ...r })), moreRecords: false })
+        async (): Promise<FetchMultipleResult> => ({ entities: rows.map(r => ({ ...r })), moreRecords: false })
       ),
     } as unknown as IDataverseClient;
-    const { container } = render(
+    return render(
       <FluentProvider theme={webLightTheme}>
         <DataGrid
           configId={CONFIG_ID}
@@ -184,6 +209,17 @@ describe('DataGrid - an unlabelled Money cell and its export say the same thing'
         />
       </FluentProvider>
     );
+  }
+
+  async function exportedLines(): Promise<string[]> {
+    fireEvent.click(await screen.findByRole('button', { name: /export to excel/i }));
+    await waitFor(() => expect(captured).toBeDefined());
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (captured as any).arrayBuffer());
+    return text.split('\r\n');
+  }
+
+  it('shows euros for the EUR row, the plain number for the no-code row, the label for the labelled row', async () => {
+    const { container } = renderRows(ROWS);
 
     const eur = renderCellValue(money(1234.5), 'currency', undefined, 'EUR');
     expect(await screen.findByText(eur)).toBeInTheDocument();
@@ -191,13 +227,26 @@ describe('DataGrid - an unlabelled Money cell and its export say the same thing'
     expect(screen.getByText('CHF 7.00')).toBeInTheDocument();
     expect(container.textContent).not.toContain('$');
 
-    fireEvent.click(await screen.findByRole('button', { name: /export to excel/i }));
-    await waitFor(() => expect(captured).toBeDefined());
-    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (captured as any).arrayBuffer());
-    const lines = text.split('\r\n');
+    const lines = await exportedLines();
     const quoted = (s: string) => (s.includes(',') ? `"${s}"` : s);
     expect(lines[1]).toBe(`INV-eur,${quoted(eur)}`);
     expect(lines[2]).toBe('INV-none,99.50');
     expect(lines[3]).toBe('INV-label,CHF 7.00');
+  });
+
+  it('an Xrm.WebApi row (plain number + OData annotation) shows and exports the server label (#3046)', async () => {
+    const { container } = renderRows([
+      {
+        sprk_invoiceid: 'i-9',
+        sprk_name: 'INV-xrm',
+        sprk_totalamount: 1200,
+        'sprk_totalamount@OData.Community.Display.V1.FormattedValue': '€1,200.00',
+      },
+    ]);
+
+    expect(await screen.findByText('€1,200.00')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('$');
+    const lines = await exportedLines();
+    expect(lines[1]).toBe('INV-xrm,"€1,200.00"');
   });
 });

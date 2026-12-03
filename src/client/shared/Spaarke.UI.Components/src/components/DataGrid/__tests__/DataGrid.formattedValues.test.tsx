@@ -140,9 +140,9 @@ describe('renderCellValue — with a formatted label', () => {
     expect(renderCellValue(iso, renderer, 'server string')).toBe(renderCellValue(iso, renderer));
   });
 
-  it('does not replace the percentage renderer, or currency for a plain number (review K2)', () => {
+  it('does not replace the percentage renderer, but does replace currency for a plain number (the Xrm.WebApi shape, #3046)', () => {
     expect(renderCellValue(0.25, 'percentage', '0.25')).toBe('25%');
-    expect(renderCellValue(100, 'currency', 'server')).toBe(renderCellValue(100, 'currency'));
+    expect(renderCellValue(100, 'currency', '€100.00')).toBe('€100.00');
   });
 
   it('an empty value stays empty', () => {

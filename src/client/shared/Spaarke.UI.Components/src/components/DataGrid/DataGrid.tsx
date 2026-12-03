@@ -789,13 +789,13 @@ const CLIENT_FORMATTED_RENDERERS = new Set(['date', 'dateonly', 'datetime', 'per
 const DATE_RENDERERS = new Set(['date', 'dateonly', 'datetime']);
 
 /**
- * Whether a server label replaces the client rendering of a cell (task 061). Not for the client-formatted renderers,
- * and not for a plain number under 'currency' (a configured currency column keeps its client formatting; a Money
- * object, which would otherwise render as JSON, takes the label).
+ * Whether a server label replaces the client rendering of a cell (task 061). Not for the client-formatted renderers.
+ * It does for 'currency', plain number or Money object alike: the server label carries the row's own currency symbol,
+ * and a plain number is the shape `Xrm.WebApi` returns for a Money column, so rejecting it there lost the symbol
+ * (#3046). The order for a Money cell is server label, then the row's ISO code, then the plain number.
  */
-function usesFormattedLabel(value: unknown, renderer: string): boolean {
-  if (CLIENT_FORMATTED_RENDERERS.has(renderer)) return false;
-  return !(renderer === 'currency' && typeof value === 'number');
+function usesFormattedLabel(renderer: string): boolean {
+  return !CLIENT_FORMATTED_RENDERERS.has(renderer);
 }
 
 /**
@@ -804,7 +804,7 @@ function usesFormattedLabel(value: unknown, renderer: string): boolean {
  * `formattedLabel` is the server-side display string for the cell (see {@link formattedLabelOf}). It takes
  * precedence over the raw value so an option set / lookup / money value shows its label instead of JSON. The date and
  * percentage renderers ignore it (a server-formatted date carries the server's culture and zone and would undo the
- * calendar-day handling below, task 098), and so does 'currency' for a plain number (see usesFormattedLabel).
+ * calendar-day handling below, task 098). 'currency' takes the label, plain number or Money object (see usesFormattedLabel).
  *
  * An object with no label is never drawn as JSON or "[object Object]": a lookup shows its name (or label), a Money
  * object its amount, anything else nothing (see {@link objectCellText}).
@@ -820,7 +820,7 @@ export function renderCellValue(
   currencyCode?: string
 ): string {
   if (value === null || value === undefined || value === '') return '';
-  if (formattedLabel && usesFormattedLabel(value, renderer)) {
+  if (formattedLabel && usesFormattedLabel(renderer)) {
     return formattedLabel;
   }
   // An object (not a Date; not Money, which the currency branch reads) has no label here: show its name or nothing.
