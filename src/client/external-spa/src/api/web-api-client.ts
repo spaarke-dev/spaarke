@@ -162,6 +162,13 @@ export interface ODataEvent extends CreatorStamps {
   allowedStatuses?: number[];
   /** The PATCH would admit a reassign (`assignedToContactId`): `canEdit`, open work, and a role that reads contacts. */
   canReassign?: boolean;
+  /**
+   * `DELETE /events/{id}` would admit this caller apart from the creator stamp (R4 review F1: the delete route's workforce
+   * ceiling and, for a Dataverse-decided caller, the `sprk_event` Delete privilege). Written by `GET /events/{id}`; a list row
+   * never carries it (the list's envelope `canDelete` does, and the Events list stamps it on the row it opens). Delete is
+   * offered only on an explicit `true`: absent (a deep link read by an older BFF, any other source) is "not said" = hidden.
+   */
+  canDelete?: boolean;
 }
 
 /** The record an event is regarding, as `GET /events/{id}` names it. */
@@ -260,9 +267,10 @@ interface ODataCollectionResponse<T> {
    */
   canCreate?: boolean;
   /**
-   * Document lists only (R4 D-27, #2962): whether the document delete route would admit the caller at the list level (Read
-   * on the record and the workforce role's Delete on documents). Per-row ownership is still the client's check. A BFF that
-   * predates it omits it: absent is "not said", never "can".
+   * Document lists (R4 D-27, #2962) and event lists (R4 review F1): whether the delete route would admit the caller at the
+   * list level (Read on the record, the workforce role's Delete on the row kind, and for a Dataverse-decided caller its
+   * Delete privilege). Per-row ownership is still the client's check. A BFF that predates it omits it: absent is "not
+   * said", never "can".
    */
   canDelete?: boolean;
   /**
@@ -283,7 +291,7 @@ export interface ListResult<T> {
   truncated: boolean;
   /** The BFF's `canCreate` for the record the list is scoped to, when it wrote one (task 036 fix round 1); else absent. */
   canCreate?: boolean | null;
-  /** The BFF's `canDelete` (document lists only, R4 D-27), when it wrote one; else absent. */
+  /** The BFF's `canDelete` (document lists, R4 D-27, and event lists, R4 review F1), when it wrote one; else absent. */
   canDelete?: boolean | null;
   /**
    * The event lists' `creatableEventTypes` (task 014b), only when the BFF sent an array (an empty one included: "no type may

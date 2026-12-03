@@ -3,8 +3,9 @@
  * the rule is the Events list's own, task 054).
  *
  * OFFERED (hide, don't disable) only for an event the caller CREATED (`isCreatedByCaller`, read from the creator stamps of the
- * event the BFF returned). The server re-checks every delete (creator, and Read on every parent) and answers a uniform 403
- * when this guess is wrong; that refusal is shown, never hidden. Asks first (`DeleteOwnConfirm`); a 204 shows the record as
+ * event the BFF returned) AND when the BFF said the delete route would admit the caller (`canDelete === true`, R4 review F1).
+ * The server re-checks every delete (creator, Read on every parent, the row's Dataverse Delete and the workforce ceiling) and
+ * answers a uniform 403 when this guess is wrong; that refusal is shown, never hidden. Asks first (`DeleteOwnConfirm`); a 204 shows the record as
  * deleted and tells its opener (`onRecordDeleted`), so the Events list behind it re-reads when the record closes. The delete
  * in flight holds the record (`onBusyChange`).
  */
@@ -23,7 +24,10 @@ export const EventDeleteActionHost: React.FC<RecordActionHostContext> = ({
   onRecordDeleted,
 }) => {
   const event = eventOf(record);
-  const offered = event !== null && isCreatedByCaller(event, caller);
+  // The BFF's answer for the delete route (`canDelete`: its workforce ceiling and, for a Dataverse-decided caller, the sprk_event
+  // Delete privilege) must be a known `true`, as must the creator stamp. The record carries it from `GET /events/{id}` or from the
+  // Events list it was opened from; a record with neither (absent) hides Delete (fail closed, FR-06/07).
+  const offered = event !== null && event.canDelete === true && isCreatedByCaller(event, caller);
 
   const del = useDeleteOwn<ODataEvent>({
     noun: 'event',
