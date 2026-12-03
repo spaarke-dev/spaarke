@@ -757,6 +757,31 @@ function cellValueOf(row: Record<string, unknown>, column: string): unknown {
   return row[`_${column}_value`] !== undefined ? formattedLabelOf(row, column) : undefined;
 }
 
+/** A well-formed ISO 4217 currency code. */
+const ISO_CURRENCY_CODE = /^[A-Za-z]{3}$/;
+
+/**
+ * The ISO currency code a row carries for its Money amounts, or undefined (D-35, #3046). Reads `isocurrencycode`, or
+ * the `{alias}.isocurrencycode` a view's linked `transactioncurrency` returns. The grid fetches nothing to find it:
+ * a row that does not already hold a code has none. A value that is not three letters is no code.
+ */
+function isoCurrencyCodeOf(row: Record<string, unknown>): string | undefined {
+  const direct = row['isocurrencycode'];
+  if (typeof direct === 'string' && ISO_CURRENCY_CODE.test(direct)) return direct;
+  for (const key of Object.keys(row)) {
+    if (key.toLowerCase().endsWith('.isocurrencycode')) {
+      const linked = row[key];
+      if (typeof linked === 'string' && ISO_CURRENCY_CODE.test(linked)) return linked;
+    }
+  }
+  return undefined;
+}
+
+/** The code to format a cell's Money amount in: the row's, for a 'currency' cell only (other renderers ignore it). */
+function currencyCodeFor(row: Record<string, unknown>, renderer: string): string | undefined {
+  return renderer === 'currency' ? isoCurrencyCodeOf(row) : undefined;
+}
+
 /** Renderers whose client formatting wins over a server label: dates (task 098 calendar-day rule) and percentages. */
 const CLIENT_FORMATTED_RENDERERS = new Set(['date', 'dateonly', 'datetime', 'percentage']);
 
@@ -783,8 +808,17 @@ function usesFormattedLabel(value: unknown, renderer: string): boolean {
  *
  * An object with no label is never drawn as JSON or "[object Object]": a lookup shows its name (or label), a Money
  * object its amount, anything else nothing (see {@link objectCellText}).
+ *
+ * A Money amount with no server label is formatted in `currencyCode` (the row's ISO code, see {@link isoCurrencyCodeOf})
+ * when the row has one. With no code it is the plain number (locale grouping, two decimals), with no currency symbol:
+ * the grid never guesses a currency (D-35, #3046).
  */
-export function renderCellValue(value: unknown, renderer: string, formattedLabel?: string): string {
+export function renderCellValue(
+  value: unknown,
+  renderer: string,
+  formattedLabel?: string,
+  currencyCode?: string
+): string {
   if (value === null || value === undefined || value === '') return '';
   if (formattedLabel && usesFormattedLabel(value, renderer)) {
     return formattedLabel;
@@ -803,11 +837,16 @@ export function renderCellValue(value: unknown, renderer: string, formattedLabel
             ? value
             : Number(value);
       if (Number.isNaN(num)) return typeof value === 'object' ? objectCellText(value) : String(value);
-      return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
-        minimumFractionDigits: 2,
-      }).format(num);
+      if (currencyCode && ISO_CURRENCY_CODE.test(currencyCode)) {
+        try {
+          return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode.toUpperCase() }).format(
+            num
+          );
+        } catch {
+          /* a code the runtime rejects: show the plain number below, never a guessed currency */
+        }
+      }
+      return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num);
     }
     case 'percentage': {
       const num = typeof value === 'number' ? value : Number(value);
@@ -949,7 +988,7 @@ export function cellExportText(
   if (value instanceof Date) return undefined;
   const isObject = typeof value === 'object' && value !== null;
   if (!isObject && CLIENT_FORMATTED_RENDERERS.has(renderer)) return undefined;
-  return renderCellValue(value, renderer, formattedLabelOf(record, column.name));
+  return renderCellValue(value, renderer, formattedLabelOf(record, column.name), currencyCodeFor(record, renderer));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1639,7 +1678,12 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           if (customRenderer) {
             return customRenderer(value, item) as React.ReactNode;
           }
-          const text = renderCellValue(shownValue, col.renderer, formattedLabelOf(item, col.name));
+          const text = renderCellValue(
+            shownValue,
+            col.renderer,
+            formattedLabelOf(item, col.name),
+            currencyCodeFor(item, col.renderer)
+          );
           return effectiveTruncateWithTooltip ? <TruncatedCellText text={text} /> : text;
         },
       })
