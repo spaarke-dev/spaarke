@@ -42,7 +42,10 @@ export const READY_WAIT_MS = 3000;
  * more compact dialog"): was 30 × 35; the page also keeps its content a compact centred block if a host opens it larger.
  * Width stays at 30 so a 400-character error still fits above the Close button on a scaled 1280-wide display.
  */
-export const DIALOG_SIZE = { height: 25, width: 30 } as const;
+export const DIALOG_SIZE = { height: 20, width: 20 } as const;
+// Owner live check 2026-12-02, after `displayInIframe` (below) made new Outlook show an in-window overlay: 25 × 30
+// was "still pretty big". 20 × 20 is about 400 × 215 px in a 2000 × 1080 Outlook window; Office floors the height at
+// 250 px. A long error (up to DIALOG_MAX_CHARS) on a small native-window host scrolls inside the page.
 
 /**
  * Task 148 (owner live check 2026-12-02, new Outlook for Windows: "still looks like a way too big popup"): with the
