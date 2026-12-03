@@ -413,3 +413,9 @@ uac-r2 read the amendment text on 2026-12-01 and has no other access objection. 
 - Vetoes apply per term, as the evaluator does today: Restricted drops every contact term (the linked contact's included) and the systemuser's own answer only when that user is flagged external; the deny list and Secure suppression apply as for any principal.
 - The link must be the stored A9 link, matched by the field-secured columns, never the unsecured key mirrors and never by email; an unreadable link adds nothing (fail closed).
 - Entitlement codes (record tabs) follow the composed rights, so the linked person sees the tabs the contact's grants open.
+
+**Review decisions (main session, 2026-12-03, under round 75: clearly consistent with the per-term-veto bound and NFR-01).** The Opus adversarial review of 63a998df09 found no way to the union without a genuine stored link and no skipped veto, but:
+- **The workforce role ceiling binds the linked term.** A write whose required right comes only from the linked contact's grants (not the user's own Dataverse answer, not the derived contact) must also pass WorkforceRoleCeilingGate, as when the contact signs in itself. Otherwise the person could do what neither identity can alone. The existing derived-contact gap (B-17) is filed separately.
+- **A No Access entry naming the linked contact removes a Secure record whole** (Q4), as one naming the user does: the ruling treats them as one person. On a non-secure record it cuts only the linked term.
+- **Grant notices and Assign Task follow the union:** a grant to a linked contact emails as for any contact; the Assign Task gate decides as the linked systemuser.
+- **Scoped, pending the owner:** only home-scheme sign-ins get the union (Spaarke-tenant sign-ins do not); only direct record grants and organization-named grant rows count (standing grants and org expansion do not). Delete-own of rows created as the linked contact is filed (narrower, not wider).
