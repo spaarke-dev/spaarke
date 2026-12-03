@@ -34,6 +34,12 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<IReadOnlyList<AgreementTypeInfo>> GetAgreementTypesAsync(CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(GetAgreementTypesAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     public Task<AgreementEditPlan> BuildEditPlanAsync(
         AgreementEditPlanRequest request,
         CancellationToken cancellationToken = default)

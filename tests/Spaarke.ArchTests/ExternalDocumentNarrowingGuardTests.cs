@@ -1375,6 +1375,13 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ClaimRequestAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the one claimer column (RequestClaimedBy, a contact reference built here), " +
             "conditioned on the row version; never an owner, a link column or an Access Permission.",
+        // spaarke-intake-pipeline-r1 task 021c-5: the Front Door submit opens the request and makes its run current, each conditional on
+        // the row version read.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::OpenRequestAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage, sprk_intakechannel and sprk_sendemailupdates (literal keys, " +
+            "values built here), only while the request has no intake stage.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",

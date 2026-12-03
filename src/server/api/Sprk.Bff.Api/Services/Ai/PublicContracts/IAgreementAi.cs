@@ -30,6 +30,14 @@ public interface IAgreementAi
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The active <c>sprk_agreementtype</c> registry rows: the same rows <see cref="ClassifyAsync"/> injects as its closed key set
+    /// (spaarke-intake-pipeline-r1 task 021c-4). A caller reads a type's label and per-type threshold here, and can tell when the
+    /// classifier's key set changed. No Action runs.
+    /// </summary>
+    /// <exception cref="AgreementAiException">The registry could not be read (<see cref="AgreementAiException.CompletionFailed"/>).</exception>
+    Task<IReadOnlyList<AgreementTypeInfo>> GetAgreementTypesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Runs <see cref="ConsumerTypes.AgreementEditPlan"/> over the NDA and returns a complete edit plan. The model writes only
     /// topic-keyed edits; this method fills <c>author</c>, <c>date</c>, <c>review_basis</c>, <c>provenance</c>, the bookmarks and
     /// the summary numbering, then validates the whole plan against <c>edit-plan.schema.json</c> and the pinned standard's topic

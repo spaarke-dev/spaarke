@@ -68,6 +68,12 @@ public sealed class NdaIntakeHarnessSeamTests
         outputs.ApprovalRequired.Should().BeTrue();
         outputs.DocumentIdsByRole.Keys.Should().BeEquivalentTo(NdaIntakeHarness.RedlineRole, NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
         outputs.ReturnDocumentRoles.Should().Equal(NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
+        foreach (var (role, id) in outputs.DocumentIdsByRole)
+        {
+            // Task 021b: the Front Door Return accepts an output only at this id, so it must be the id the harness created.
+            id.Should().Be(NdaIntakeHarness.OutputDocumentIdFor(runId, role), $"the {role} output is created at OutputDocumentIdFor");
+        }
+
         outputs.OutputDocumentId.Should().Be(outputs.DocumentIdsByRole[NdaIntakeHarness.RedlineRole]);
         bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<EntityReference>(IntakeRunStore.RunOutputDocument).Id
             .Should().Be(outputs.OutputDocumentId!.Value);
@@ -595,6 +601,7 @@ public sealed class NdaIntakeHarnessSeamTests
     [InlineData("an-item-with-the-wrong-name")]
     [InlineData("an-item-uploaded-by-a-person")]
     [InlineData("not-restricted")]
+    [InlineData("an-own-restricted-without-the-until-return-marker")] // task 021b: a person's narrowing is not the harness's hold
     public async Task ADocumentPlantedAfterTheOutputsStepWithoutProvenance_IsNotAdoptedOrUpdatedByPersist(string planted)
     {
         var bed = new NdaBed(Nda01);
@@ -602,7 +609,8 @@ public sealed class NdaIntakeHarnessSeamTests
         await bed.CompleteRedlineAsync(runId, check: "passed");
         bed.Run.Dataverse.CrashAfter(state => state.Steps.ContainsKey(NdaIntakeHarness.OutputsStep));
         (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed, "the delivery crashed right after the outputs step was stored");
-        var id = PlantExternalOutput(bed, runId, restricted: planted != "not-restricted");
+        var id = PlantExternalOutput(
+            bed, runId, restricted: planted != "not-restricted", untilReturn: planted != "an-own-restricted-without-the-until-return-marker");
         var uploadName = planted == "an-item-with-the-wrong-name" ? "not-this-runs-name.docx" : $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx";
         bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
         if (planted == "an-item-uploaded-by-a-person")
@@ -654,7 +662,7 @@ public sealed class NdaIntakeHarnessSeamTests
     /// request, the decided drive, Restricted with its own-narrowing record, no file metadata), or as the named difference makes it.
     /// </summary>
     private static Guid PlantExternalOutput(
-        NdaBed bed, Guid runId, bool restricted = true, bool record = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
+        NdaBed bed, Guid runId, bool restricted = true, bool record = true, bool untilReturn = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
     {
         var id = NdaIntakeHarness.DeterministicId(runId, "document:" + NdaIntakeHarness.ExternalRole);
         var row = new Entity(IntakeRunStore.DocumentEntity, id)
@@ -669,8 +677,12 @@ public sealed class NdaIntakeHarnessSeamTests
             row["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
             if (record)
             {
-                row["sprk_accessinheritance"] =
-                    Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
+                // Task 021b: the shape RestrictUntilReturn writes (the until-return hold), or a plain own narrowing a person could set.
+                var create = new CreateDocumentRequest { Name = "planted", ContainerId = NdaBed.DraftDrive };
+                NdaIntakeHarness.RestrictUntilReturn(create);
+                row["sprk_accessinheritance"] = untilReturn
+                    ? create.AccessInheritanceRecord!
+                    : Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
             }
         }
 
@@ -1344,7 +1356,7 @@ public sealed class NdaIntakeHarnessSeamTests
     }
 
     /// <summary>A pre-check refusal carrying the fixture folder's note: its para, comment and topic, and a synthetic find.</summary>
-    private static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
+    internal static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
     {
         var note = JsonNode.Parse(File.ReadAllBytes(Path.Combine(
             AuthoredActionMirror.RepoRoot(), "tests", "fixtures", "intake", "nda-harness", fixtureCase, folder, "plan.json")))!["notes"]![0]!;
@@ -1373,7 +1385,7 @@ public sealed class NdaIntakeHarnessSeamTests
         };
 
     /// <summary>The facade's answer when the refused edits at <paramref name="rewritten"/> got a rewrite: the folder's notes-free plan.</summary>
-    private static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
+    internal static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
     {
         var plan = bed.PlanWithoutNotes(folder);
         return new AgreementReplanResult
@@ -1527,7 +1539,8 @@ internal sealed class NdaBed
                 SourceFileName is null || SourceGone ? null : new IntakeSourceFile(id, SourceDrive, "item-of-the-draft", SourceFileName));
         Run.TextReader
             .Setup(r => r.OpenSourceAsync(It.IsAny<IntakeSourceFile>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new MemoryStream(Draft));
+            .ReturnsAsync((IntakeSourceFile file, CancellationToken _) =>
+                new MemoryStream(DraftBytesOf.TryGetValue(file.DocumentId, out var own) ? own : Draft));
 
         Run.AgreementAi
             .Setup(a => a.BuildEditPlanAsync(It.IsAny<AgreementEditPlanRequest>(), It.IsAny<CancellationToken>()))
@@ -1657,6 +1670,10 @@ internal sealed class NdaBed
     public static string Stamp => $"{PinnedNdaStandard.Name} v{PinnedNdaStandard.Version}";
 
     public IntakeRunTestBed Run { get; } = new();
+
+    /// <summary>The door the run returns through; null is the bed's recording door (task 021 F1: a door that writes its marker).</summary>
+    public IIntakeDoorReturn? Door { get; set; }
+
     public InMemoryBlobGateway Blobs { get; } = new();
     public IntakeEngineStaging Staging { get; }
     public IntakeEngineDispatcher Dispatcher { get; }
@@ -1673,6 +1690,9 @@ internal sealed class NdaBed
     public string PlanJson { get; }
     public JsonArray PlanEdits { get; }
     public byte[] Draft { get; }
+
+    /// <summary>Task 021c-2b: the bytes of a document that is not the default <see cref="Draft"/> (a run's second subject); read by document id.</summary>
+    public Dictionary<Guid, byte[]> DraftBytesOf { get; } = new();
     public string? SourceFileName { get; init; } = DraftFileName;
 
     /// <summary>When set, the draft can no longer be located (deleted, or its pointer refused at read).</summary>
@@ -1808,12 +1828,12 @@ internal sealed class NdaBed
         return runId;
     }
 
-    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion.</summary>
-    public async Task CompleteSegmentAsync(Guid runId)
+    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion (task 021c-2: of any attempt).</summary>
+    public async Task CompleteSegmentAsync(Guid runId, int attempt = 1)
     {
-        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, 1);
+        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, attempt);
         Blobs.Seed(EngineBed.Container, dispatch.Output(NdaIntakeHarness.ClausesFile), Fixture(NdaIntakeHarness.ClausesFile));
-        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null), CancellationToken.None))
+        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null, attempt), CancellationToken.None))
             .Status.Should().Be(JobStatus.Completed);
     }
 
@@ -1878,7 +1898,7 @@ internal sealed class NdaBed
         var registry = new IntakeHarnessRegistry([Harness], routing.Object, NullLogger<IntakeHarnessRegistry>.Instance);
 
         return new IntakeRunJobHandler(
-            Run.Store, registry, Run.AgreementAi.Object, Run.TextReader.Object, [Run.Door], Run.Options, Run.Signals.Object, Run.Time,
+            Run.Store, registry, Run.CreateClassifier(), [Door ?? Run.Door], Run.Options, Run.Signals.Object, Run.Time,
             Run.Logs.CreateLogger<IntakeRunJobHandler>());
     }
 

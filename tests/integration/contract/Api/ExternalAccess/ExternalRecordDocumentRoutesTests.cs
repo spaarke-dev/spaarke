@@ -25,8 +25,10 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -1816,6 +1818,53 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     };
 
     // =====================================================================
+    // spaarke-intake-pipeline-r1 task 021c-5: an upload never starts the Front Door run. The requester chooses the documents to review
+    // and submits them (POST .../servicerequests/{id}/submit); the upload route is back to its pre-021 behaviour. The intake run
+    // store is the intake test bed's in-memory Dataverse, so a run the upload started would be visible here.
+    // =====================================================================
+
+    [Fact]
+    public async Task UploadDocumentForParent_ToAnNdaRequestWithTheFrontDoorOn_Is201_AndStartsNoRun()
+    {
+        SeedIntakeRequest(RecordA, channel: null, stage: null);
+        _fixture.IntakeOptions.CurrentValue = new IntakePipelineOptions
+        {
+            Doors = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [FrontDoorIntake.DoorName] = true },
+        };
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
+        IntakeRunJobs().Should().BeEmpty("the submit route, not the upload, sends the intake run");
+        (await _fixture.Intake.Store.ReadRunAsync(IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey), CancellationToken.None))
+            .Should().BeNull("no run is created on upload");
+        _fixture.Intake.Dataverse.Get(IntakeRunStore.RequestEntity, RecordA).Contains(IntakeRunStore.RequestIntakeStage)
+            .Should().BeFalse("the request enters the pipeline at submit");
+        _fixture.SubmittedJobs.Should().NotBeEmpty("the upload's own profile job is unchanged");
+    }
+
+    private IReadOnlyList<JobContract> IntakeRunJobs() =>
+        _fixture.SubmittedJobs.Where(j => j.JobType == IntakeRunJobHandler.JobTypeName).ToList();
+
+    /// <summary>A service request as the intake store reads it (synthetic): by default a Front Door NDA request at stage Submitted with no run.</summary>
+    private void SeedIntakeRequest(
+        Guid requestId, int requestType = FrontDoorIntake.NdaRequestType, int? channel = IntakeChannels.FrontDoor,
+        int? stage = IntakeRequestStages.Submitted)
+    {
+        var row = new Entity(IntakeRunStore.RequestEntity, requestId)
+        {
+            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
+        };
+        if (channel is { } c)
+            row[IntakeRunStore.RequestChannel] = new OptionSetValue(c);
+        if (stage is { } s)
+            row[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(s);
+        _fixture.Intake.Dataverse.Seed(row);
+    }
+
+    // =====================================================================
     // Fixture
     // =====================================================================
 
@@ -1914,8 +1963,19 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         /// <summary>Task 036: the caller's own Dataverse rights, as the upload route asks a Dataverse-decided caller for them.</summary>
         public CallerRecordAccessProbeDouble Probe { get; } = new();
 
+        /// <summary>
+        /// spaarke-intake-pipeline-r1 task 021a: the intake run store's Dataverse (the intake test bed's in-memory boundary), fresh per
+        /// test. Its default request and document rows use ids no route test names.
+        /// </summary>
+        internal IntakeRunTestBed Intake { get; private set; } = new();
+
+        /// <summary>Tasks 021a/021c-5: the host's intake switches; default: the code defaults (the Front Door off).</summary>
+        internal TestOptionsMonitor IntakeOptions { get; } = new(new IntakePipelineOptions());
+
         public void Reset()
         {
+            Intake = new IntakeRunTestBed();
+            IntakeOptions.CurrentValue = new IntakePipelineOptions();
             Data.Reset();
             Probe.Reset();
             Principal = null;
@@ -2113,6 +2173,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                     });
                 services.RemoveAll<JobSubmissionService>();
                 services.AddSingleton(jobs.Object);
+
+                // Tasks 021a/021c-5: the REAL Front Door intake over the REAL intake run store, whose Dataverse is the intake test bed's
+                // in-memory boundary (read per request, so each test's fresh bed is the one used); the job queue is the double above.
+                // The host's intake switches are this fixture's, so a test that turns the door on turns it on for every route.
+                services.RemoveAll<IOptionsMonitor<IntakePipelineOptions>>();
+                services.AddSingleton<IOptionsMonitor<IntakePipelineOptions>>(IntakeOptions);
+                services.RemoveAll<FrontDoorIntake>();
+                services.AddScoped(sp => new FrontDoorIntake(
+                    Intake.Store, sp.GetRequiredService<JobSubmissionService>(), Intake.CreateClassifier(), Intake.Time,
+                    NullLogger<FrontDoorIntake>.Instance));
 
                 services.AddSingleton<ILoggerProvider>(Logs);
             });

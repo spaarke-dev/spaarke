@@ -434,6 +434,47 @@ internal sealed class RunStatusDocumentData : ExternalDataService
 
     public ConcurrentQueue<(DocumentParentKind Kind, Guid Id)> ListedParents { get; } = new();
 
+    /// <summary>Documents whose own Access Permission is Restricted: the single-document check's narrowing hides them.</summary>
+    public HashSet<Guid> RestrictedDocuments { get; } = new();
+
+    /// <summary>Document id → the invoice it links to. No invoice-hiding seam is registered, so such a document's decision cannot be made.</summary>
+    public Dictionary<Guid, Guid> InvoiceLinkedDocuments { get; } = new();
+
+    /// <summary>Every document read by the single-document check, so a test can assert a refused document was asked about once.</summary>
+    public ConcurrentQueue<Guid> DocumentScopeReads { get; } = new();
+
+    /// <summary>
+    /// The scope read the download route's check starts from, in memory: every document is filed on the request through the service-request
+    /// lookup, with no root link, no parent and no invoice link (an explicit null each), unless the test restricted it or linked an invoice.
+    /// </summary>
+    public override Task<DocumentScopeRead> GetDocumentParentAndNameAsync(
+        DocumentParentKind parentKind, Guid documentId, CancellationToken ct = default)
+    {
+        DocumentScopeReads.Enqueue(documentId);
+        var row = ExternalRecordDocumentRoutesTests.InMemoryExternalDataService.NoLinks.Row!.ToDictionary(kv => kv.Key, kv => kv.Value);
+        if (RestrictedDocuments.Contains(documentId))
+        {
+            row[ExternalDocumentNarrowing.AccessPermissionField] = System.Text.Json.JsonSerializer.SerializeToElement(InheritedAccessPermission.Restricted);
+        }
+
+        if (InvoiceLinkedDocuments.TryGetValue(documentId, out var invoice))
+        {
+            row[InvoiceLinks.LinkColumnsOf("sprk_document").Select(c => $"_{c}_value").First()] =
+                System.Text.Json.JsonSerializer.SerializeToElement(invoice.ToString("D"));
+        }
+
+        return Task.FromResult(new DocumentScopeRead(
+            parentKind == DocumentParentKind.ServiceRequest ? IntakeRunTestBed.RequestId : null,
+            "SYNTHETIC draft.docx",
+            ExternalRecordDocumentRoutesTests.InMemoryExternalDataService.NoLinks with { Row = row }));
+    }
+
+    /// <summary>Every asked live parent resolves, to no root (an invoice with no matter or project).</summary>
+    public override Task<LiveParentRootsRead> GetLiveParentRootsAsync(
+        IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct = default) =>
+        Task.FromResult(new LiveParentRootsRead(
+            parents.ToDictionary(p => p, _ => (IReadOnlyList<(ExternalGrantRootType Root, Guid Id)>)Array.Empty<(ExternalGrantRootType, Guid)>())));
+
     public override Task<Guid?> GetServiceRequestRequesterAsync(Guid serviceRequestId, CancellationToken ct = default) =>
         RequesterReadFault is { } fault
             ? Task.FromException<Guid?>(fault)
