@@ -17,6 +17,8 @@
  * open a record; it cannot widen what the caller may see.
  */
 
+import { activeCustomerKeyForLinkOrNull, isCustomerKey } from '../../auth/backend-selection';
+
 /** The record the shared opener should show. */
 export interface RecordTarget {
   /** Logical name of a `RECORD_DETAIL_ENTITIES` entity. */
@@ -94,22 +96,30 @@ export function parseRecordLink(search: string): RecordTarget | null {
 }
 
 /**
- * The shareable link to a record: `{origin}{pathname}?record={token}:{id}` (R4 task 003, FR-04 Copy link). It is the
+ * The shareable link to a record: `{origin}{pathname}?[customer={key}&]record={token}:{id}` (R4 task 003, FR-04 Copy link;
+ * the `customer` key is the one the grant email's link carries, #2693). It is the
  * inverse of {@link parseRecordLink}: the token is the record's own key in {@link RECORD_LINK_TOKENS} and the id its
  * lowercase GUID, so `parseRecordLink` of the link's query string gives back the same target. Null for an entity with no
  * token or an id that is not a GUID (never a link that the parser would ignore).
  *
- * Only the origin and the path of `base` are used: every other query parameter and the hash are dropped, so the link
- * carries nothing but the record (a link can only ask to open a record; it grants nothing).
+ * Only the origin and the path of `base` are used: every other query parameter and the hash are dropped (the `customer`
+ * key is added from the active backend, not copied from `base`), so the link
+ * carries nothing but the record and the customer key (a link can only ask to open a record; it grants nothing).
  */
 export function recordLinkFor(
   entityName: string,
   recordId: string,
-  base: { origin: string; pathname: string }
+  base: { origin: string; pathname: string },
+  customerKey?: string | null
 ): string | null {
   const token = Object.keys(RECORD_LINK_TOKENS).find(key => RECORD_LINK_TOKENS[key] === entityName);
   if (!token || !isGuid(recordId)) return null;
-  return `${base.origin}${base.pathname}?${RECORD_PARAM}=${token}:${recordId.toLowerCase()}`;
+  // The customer the link reopens under (#2693), as the grant email's link carries it: `?customer={key}&record=...`.
+  // Omitted (`undefined`) it is the tab's active customer; `null` (or no active customer to name, e.g. a single-customer
+  // deployment) leaves today's link exactly. A key, never a host or URL; one that is not a well-formed key is dropped.
+  const key = customerKey === undefined ? activeCustomerKeyForLinkOrNull() : customerKey;
+  const customer = key && isCustomerKey(key) ? `customer=${encodeURIComponent(key)}&` : '';
+  return `${base.origin}${base.pathname}?${customer}${RECORD_PARAM}=${token}:${recordId.toLowerCase()}`;
 }
 
 /** The query string without its `record` parameter (every other parameter, e.g. `customer`, is kept as written). */
