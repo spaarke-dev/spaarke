@@ -405,6 +405,19 @@ Results are recorded as `c2-CH-…` and `c2-CW-…` rows, separate from the (c) 
 - **G5 stubs on the same connector (from spike `5cd40984b0`).** Once that SHA is on dev, the connector also lists `spike_review_agreement` and `spike_review_legal_hold`, and `spike_review_nda`'s description is broader (NDAs and confidentiality agreements, mutual or one-way; notes/decisions.md 2026-11-27). A G1 call to either stub in the run window is a deviation, recorded like the one above. Record in the notes column which spike SHA was live for each (c) run.
 - Record the switched-on set (variant, accelerator skills off: yes/no) in the results sheet header for each run.
 
+## Cowork arm, owner steps (added 2026-12-03)
+
+State seen by the session on the owner account (Plugins, Cowork, Added; read only, 2026-12-03 ~22:15Z): `Spaarke MCP` on; `spaarke-legal-g1a`, `-g1b`, `-g1c` and `-g1c2-cowork-test` all **off**; `Legal for Cowork` off; the accelerator skills now carry their new names (`spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup`) and show no switch on that page. The run-isolation rule above ("accelerator skills off") now means `spaarke-nda-review` and `spaarke-nda-library-review`.
+
+Before the (b) Cowork block, on the account that will run it (owner first, then `demo@`), the owner (never the session):
+
+1. In Copilot, Plugins, Cowork, Added: switch **on** `spaarke-legal-g1b-cowork-test` only. Leave g1a, g1c and g1c2 off.
+2. Make sure `spaarke-nda-review` and `spaarke-nda-library-review` are off or removed for Cowork for this account (they show no switch on the Added list; use the row's More actions, or tell the session if they cannot be turned off).
+3. Keep `Spaarke MCP` on. If the first Cowork call shows a sign-in card for Spaarke MCP, the owner clicks it.
+4. Tell the session "Cowork (b) ready".
+
+The session then runs P1–P5 twice in new Cowork tasks with the prefix `Use the spaarke-test-g1-nda-review-b skill.` and the same inline NDA text as the Chat runs (route recorded as "inline text"), scoring only logged calls. For (c2) afterwards: switch g1b off and `spaarke-legal-g1c2-cowork-test` on, prefix `Use the spaarke-test-g1-nda-review-c2 skill.`
+
 ## Owner checklist before the pilot restarts (added 2026-12-02)
 
 Why: three P1 sends as the owner with g1a (2026-11-30 and 2026-12-01) were no-calls. The replies quoted profile A, but no MCP request reached the dev BFF, so Copilot reused earlier chats. Deleting the old chats is an account action, so the owner does it; the session never signs in, signs out or deletes.
