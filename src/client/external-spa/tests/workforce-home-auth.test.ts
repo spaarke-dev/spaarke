@@ -1438,15 +1438,46 @@ describe('Workforce home gate: registration_required -> silent link -> profile f
     await expectEmailMissingScreen(g);
   });
 
-  it('email missing -> link -> a refused link (blocked) still shows the administrator screen', async () => {
+  it('email missing -> link -> a refused link (perhaps the wrong account): a notice and Back, never a dead end', async () => {
     h.script = { [ME]: [REG_REQUIRED_NO_EMAIL], [LINK]: [problem(403, 'sdap.access.link.collision')] };
+    const onSignOut = vi.fn();
+    const g = await renderGate({
+      onSignOut,
+      guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
+    });
+    await expectEmailMissingScreen(g);
+    g.fireEvent.click(g.screen.getByRole('button', { name: LINK_EXISTING }));
+    expect(await g.screen.findByText(/that account could not be linked/i)).toBeTruthy();
+    expect(g.screen.queryByText(/an administrator must resolve your account link/i)).toBeNull();
+    expect(g.screen.queryByText(/sdap\.access/)).toBeNull(); // never the server code
+    expect(calls()).toEqual([ME, LINK]);
+    // Back leads to the email-missing screen, whose Sign out still works.
+    g.fireEvent.click(g.screen.getByRole('button', { name: /^back$/i }));
+    await expectEmailMissingScreen(g);
+    g.fireEvent.click(g.screen.getByRole('button', { name: /^sign out$/i }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('email missing -> link -> unavailable, then a retry: the step keeps its own wording and Back on every attempt', async () => {
+    h.script = {
+      [ME]: [REG_REQUIRED_NO_EMAIL],
+      [LINK]: [problem(503, 'sdap.access.link.unavailable'), problem(403, 'sdap.access.link.no_systemuser')],
+    };
     const g = await renderGate({
       guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
     });
     await expectEmailMissingScreen(g);
     g.fireEvent.click(g.screen.getByRole('button', { name: LINK_EXISTING }));
-    expect(await g.screen.findByText(/an administrator must resolve your account link/i)).toBeTruthy();
-    expect(calls()).toEqual([ME, LINK]);
+    expect(await g.screen.findByText(/linking is not available right now/i)).toBeTruthy();
+    expect(g.screen.getByText(/if you already have a spaarke account, link it/i)).toBeTruthy();
+    expect(g.screen.getByRole('button', { name: /^back$/i })).toBeTruthy();
+
+    g.fireEvent.click(g.screen.getByRole('button', { name: /link my account/i })); // the retry
+    expect(await g.screen.findByText(/we did not find a spaarke account for that sign-in/i)).toBeTruthy();
+    expect(g.screen.getByText(/if you already have a spaarke account, link it/i)).toBeTruthy();
+    expect(g.screen.queryByText(/this address belongs to a spaarke user/i)).toBeNull();
+    expect(g.screen.getByRole('button', { name: /^back$/i })).toBeTruthy();
+    expect(calls()).toEqual([ME, LINK, LINK]);
   });
 
   it('licensed-user link step (not from email missing): no_systemuser keeps the administrator screen and offers no Back', async () => {

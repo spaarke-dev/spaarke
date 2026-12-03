@@ -20,8 +20,8 @@
  *                                  the prefill has no email (FR-27): the BFF prefills with the registration's own email
  *                                  rule, so an empty one means the registration could only refuse. "I already have a
  *                                  Spaarke account – link it" (#3201) runs the link step from that click (the link needs
- *                                  no email); no licensed user for that sign-in returns to the step with Back, not to an
- *                                  administrator screen
+ *                                  no email); no licensed user for that sign-in, or a refused link, returns to the step
+ *                                  with a notice and Back, not to the administrator screen (it may be the wrong account)
  *   not invited (403)              no current invitation names this sign-in: ask for a new invitation
  *   not configured (500)           the organization's set-up is unfinished: an administrator must finish it; no retry
  *   error                          anything else: "Try again" repeats the same request
@@ -89,7 +89,7 @@ type View =
   | {
       kind: 'linkRequired';
       busy: boolean;
-      notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount';
+      notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount' | 'blocked';
       fromEmailMissing?: boolean;
     }
   | { kind: 'conflict' }
@@ -164,7 +164,7 @@ export const LinkBlockedNotice: React.FC = () => {
  */
 const EMAIL_MISSING_MESSAGE =
   "Your sign-in did not include an email address, so we cannot register you. Ask your organization's IT administrator " +
-  'to set the Email on your Microsoft Entra account, then sign in again.';
+  'to set the Email on your Microsoft Entra account, then sign in again. Already have a Spaarke account? You can link it instead.';
 
 function refusalView(reason: RegistrationRefusal, confirm: boolean): View {
   switch (reason) {
@@ -266,7 +266,10 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
    */
   const link = React.useCallback(
     async (fromEmailMissing: boolean) => {
-      const step = (busy: boolean, notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount'): View => ({
+      const step = (
+        busy: boolean,
+        notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount' | 'blocked'
+      ): View => ({
         kind: 'linkRequired',
         busy,
         ...(notice ? { notice } : {}),
@@ -305,7 +308,9 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
           break;
         case 'blocked':
         default:
-          setView({ kind: 'linkBlocked' });
+          // From the email-missing screen the person may simply have signed in with the wrong account: keep Back (and,
+          // through it, Sign out) instead of the administrator screen, which offers no way on.
+          setView(fromEmailMissing ? step(false, 'blocked') : { kind: 'linkBlocked' });
       }
     },
     [loginHint, onDone]
@@ -350,7 +355,9 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
               ? 'The sign-in could not be completed. Try again.'
               : view.notice === 'noAccount'
                 ? 'We did not find a Spaarke account for that sign-in. Go back to see how to fix your email address.'
-                : null;
+                : view.notice === 'blocked'
+                  ? 'That account could not be linked. Try again with your Spaarke account, or contact your Spaarke administrator.'
+                  : null;
       const fromEmailMissing = view.fromEmailMissing === true;
       return message(
         <Link48Regular className={s.iconBrand} />,
