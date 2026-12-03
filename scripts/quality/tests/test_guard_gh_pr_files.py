@@ -36,6 +36,10 @@ class MustFire(unittest.TestCase):
         "x=$(gh pr view 1 --json files --jq '.files | length')",
         "gh.exe pr view 1 --json files",
         "git fetch; gh pr list --json number,files",
+        # A substitution inside double quotes still runs (PR #3590 review).
+        'files="$(gh pr view 3579 --json files)"',
+        "echo \"n=$(gh pr view 1 --json files --jq '.files | length')\"",
+        'echo "n=`gh pr view 1 --json files`"',
     ]
 
     def test_bash_commands_denied(self):
@@ -46,7 +50,8 @@ class MustFire(unittest.TestCase):
                 self.assertTrue(denied(out), out)
 
     def test_powershell_forms_denied(self):
-        for cmd in ["gh pr view 1 --json files", "$f = gh pr view 1 --json files", "& gh pr list --json number,files"]:
+        for cmd in ["gh pr view 1 --json files", "$f = gh pr view 1 --json files", "& gh pr list --json number,files",
+                    'Write-Output "files: $(gh pr view 1 --json files)"']:
             with self.subTest(cmd=cmd):
                 self.assertTrue(denied(run(cmd, tool="PowerShell")[1]), cmd)
 
@@ -70,6 +75,9 @@ class MustNotFire(unittest.TestCase):
         "cat > notes.md <<'EOF'\ngh pr view 1 --json files\nEOF",
         "# gh pr view 1 --json files",
         "gh issue view 1 --json title,body",
+        # Single quotes run nothing, even around a substitution.
+        "git commit -m 'note: $(gh pr view 1 --json files) is capped'",
+        'files="$(gh pr view 3579 --json number,title)"',
         "ls files",
         "",
     ]

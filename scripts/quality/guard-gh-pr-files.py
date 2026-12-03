@@ -35,10 +35,24 @@ def _load_parser():
 # `--json "a,b"` / `--json='a,b'` -> `--json a,b`, so the field list survives the removal of quoted strings.
 QUOTED_JSON_FIELDS = re.compile(r"--json(\s*=\s*|\s+)(['\"])([A-Za-z0-9_,\s]*)\2")
 GH_PR_JSON = r"gh(?:\.exe)?\s+pr\s+(?:view|list)\b[^\n;|&]*?--json(?:\s*=\s*|\s+)([A-Za-z0-9_,]+)"
+# A double-quoted string is data, but a command substitution inside it runs (Bash `"$(...)"` / `"`...`"`, PowerShell
+# `"$(...)"`). Single-quoted strings run nothing. Leftmost quote wins, as in the shared parser.
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+
+
+def executed_in_double_quotes(text):
+    """The command substitutions inside double-quoted strings, one per line."""
+    found = []
+    for q in QUOTED.finditer(text):
+        if q.group(0).startswith('"'):
+            found += [m.group(1) if m.group(1) is not None else m.group(2) for m in SUBSTITUTION.finditer(q.group(0))]
+    return found
 
 
 def asks_for_files(command, tool_name, parser):
-    code = parser.strip_unexecuted(QUOTED_JSON_FIELDS.sub(lambda m: "--json " + m.group(3).replace(" ", ""), command))
+    normalized = QUOTED_JSON_FIELDS.sub(lambda m: "--json " + m.group(3).replace(" ", ""), command)
+    code = "\n".join([parser.strip_unexecuted(normalized)] + executed_in_double_quotes(normalized))
     patterns = [parser.COMMAND_START + parser.ENV_ASSIGN + parser.PREFIX_WORDS + GH_PR_JSON]
     if tool_name == "PowerShell":
         # The right side of a PowerShell assignment runs as a command: `$f = gh pr view 1 --json files`.
