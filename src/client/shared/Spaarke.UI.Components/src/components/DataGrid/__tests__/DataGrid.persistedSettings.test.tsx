@@ -297,7 +297,7 @@ describe('DataGrid persisted settings (task 032)', () => {
 
     it('never starts a column below its minimum width', async () => {
       await renderGrid({ initialSettings: { widths: { sprk_name: 20 } } });
-      expect(widthOf('Name')).toBe(150); // max(80, 300 × 0.5), as for a drag
+      expect(widthOf('Name')).toBe(105); // 300 × 0.35 (D-31, #3008), as for a drag
     });
 
     it('drops widths it cannot use (unknown column, not a number, zero, negative) and keeps the container fit', async () => {

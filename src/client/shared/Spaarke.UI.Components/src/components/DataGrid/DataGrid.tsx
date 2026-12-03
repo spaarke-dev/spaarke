@@ -919,6 +919,23 @@ export function moneyAmountOf(raw: unknown): number | null {
   return finiteNumberOf(raw);
 }
 
+const MIN_COLUMN_WIDTH = 80;
+const HEADER_CHAR_WIDTH = 8;
+/** Cell padding (24) plus the sort chevron (about 20) plus slack. */
+const HEADER_CHROME_WIDTH = 56;
+
+/**
+ * The narrowest a column may be squeezed to (D-31, #3008). The old rule, `max(80, 0.5 x width)`, left about 30px for a
+ * header label once padding and the sort chevron were taken off, so short labels were cut ("Ty...") whenever the grid was
+ * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), never more than the
+ * configured width, with 80px as the floor. A wide free-text column gives way instead: 0.35 of its configured width, so
+ * width flows from it to the short-label columns.
+ */
+function columnMinWidth(label: string, configuredWidth: number): number {
+  const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), Math.min(labelWidth, configuredWidth));
+}
+
 /**
  * The comparator behind every sortable column (task 061 display-string key; task 033 Money). Returns the ascending
  * order; Fluent multiplies it by -1 for a descending sort, so both Fluent's own sort state and the host-controlled one
@@ -1889,7 +1906,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     const mins: number[] = [];
     let sum = 0;
     for (const col of visibleColumns) {
-      const minW = Math.max(80, Math.round(col.width * 0.5));
+      const minW = columnMinWidth(col.label, col.width);
       const target = Math.max(minW, Math.round(col.width * scale));
       targets.push(target);
       mins.push(minW);
