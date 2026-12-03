@@ -930,6 +930,9 @@ const HEADER_CHROME_WIDTH = 56;
  * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), never more than the
  * configured width, with 80px as the floor. A wide free-text column gives way instead: 0.35 of its configured width, so
  * width flows from it to the short-label columns.
+ *
+ * This is the minimum for the container fit only. A width the user dragged or the host saved clamps to
+ * {@link MIN_COLUMN_WIDTH} alone (see `columnSizingOptions`), so it can be narrower than this.
  */
 function columnMinWidth(label: string, configuredWidth: number): number {
   const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
@@ -1886,6 +1889,8 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     const options: TableColumnSizingOptions = {};
     if (visibleColumns.length === 0) return options;
     const baseSum = visibleColumns.reduce((s, c) => s + c.width, 0);
+    // The grid fits the columns to the container until the user (or a saved setting) sets a width; see the loop below.
+    const fitsToContainer = Object.keys(userColumnWidths).length === 0;
     // Reserve space for selection cell (~44px when multiselect), gridScroll
     // horizontal padding (24px = 12+12), and a small scrollbar safety
     // buffer (10px). Anything left over is shared across the columns.
@@ -1947,10 +1952,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     for (let i = 0; i < visibleColumns.length; i++) {
       // A column the user dragged keeps the dragged width (F1-2 above); the others take the fit.
       const userWidth = userColumnWidths[visibleColumns[i].name];
-      const width = userWidth !== undefined ? Math.max(mins[i], userWidth) : targets[i];
+      // The label-derived minimum is for the container fit only. Once the user has set a width (dragged, or saved by the
+      // host), Fluent's auto-fit is off, and a user or persisted width and the drag floor clamp to the fixed floor, so a
+      // saved 100px stays 100px and a long-label column can be narrowed again (#3008).
+      const minWidth = fitsToContainer ? mins[i] : MIN_COLUMN_WIDTH;
+      const width = userWidth !== undefined ? Math.max(MIN_COLUMN_WIDTH, userWidth) : targets[i];
       options[visibleColumns[i].name] = {
         defaultWidth: width,
-        minWidth: mins[i],
+        minWidth,
         idealWidth: width,
       };
     }

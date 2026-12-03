@@ -295,9 +295,20 @@ describe('DataGrid persisted settings (task 032)', () => {
       expect(onSettingsChange).not.toHaveBeenCalled();
     });
 
-    it('never starts a column below its minimum width', async () => {
+    it('never starts a column below the fixed 80px floor', async () => {
       await renderGrid({ initialSettings: { widths: { sprk_name: 20 } } });
-      expect(widthOf('Name')).toBe(105); // 300 × 0.35 (D-31, #3008), as for a drag
+      expect(widthOf('Name')).toBe(80); // the fixed floor; the label-derived fit minimum does not apply to a saved width
+    });
+
+    it('honours a saved width below the label-derived fit minimum (#3008)', async () => {
+      const original = METADATA.attributes.sprk_type.displayName;
+      METADATA.attributes.sprk_type.displayName = 'Document Type'; // fit minimum = the configured 150
+      try {
+        await renderGrid({ initialSettings: { widths: { sprk_type: 100 } } });
+        expect(widthOf('Document Type')).toBe(100);
+      } finally {
+        METADATA.attributes.sprk_type.displayName = original;
+      }
     });
 
     it('drops widths it cannot use (unknown column, not a number, zero, negative) and keeps the container fit', async () => {
