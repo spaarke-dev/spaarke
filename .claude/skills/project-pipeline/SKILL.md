@@ -98,7 +98,9 @@ Report: word count, sections present, ready for planning.
 Detect likely file conflicts with active PRs before investing in setup (`conflict-check` covers the same ground per task).
 
 ```
-gh pr list --state open --json number,title,headRefName,files
+gh pr list --state open --limit 200 --json number,title,headRefName
+FOR each open PR: gh api --paginate repos/{owner}/{repo}/pulls/<number>/files --jq '.[].filename'
+  (not `--json files`: it stops at 100 files per PR, FAILURE-MODES G-29)
 Infer likely touched areas from spec.md:
   PCF controls → src/client/pcf/ · API endpoints, record create/update paths and invariants → src/server/api/
   (BFF write path; no plugins — ADR-002) · shared libraries → src/*/shared/ · docs → docs/, .claude/
