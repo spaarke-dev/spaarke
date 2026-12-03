@@ -44,7 +44,7 @@ class CollapseRepeatedVersionTests(unittest.TestCase):
             self.assertEqual(playbook_parse.collapse_repeated_version(text), want)
 
     def test_must_not_fire(self):
-        for text in ["Mutual v1.2 v1.20", "Mutual v1 v1.2", "Mutual v1.2 (customer playbook) · Skill: nda-review v0.1.2-poc",
+        for text in ["Mutual v1.2 v1.20", "Mutual v1 v1.2", "Mutual v1.2 (customer playbook) · Skill: spaarke-nda-review v0.1.2-poc",
                      "Spaarke baseline positions (not tailored) v1.0", ""]:
             self.assertEqual(playbook_parse.collapse_repeated_version(text), text)
         self.assertIsNone(playbook_parse.collapse_repeated_version(None))
