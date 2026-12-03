@@ -362,6 +362,26 @@ public class FrontDoorReturnTests
     }
 
     [Fact]
+    public async Task ReturnAsync_TwoSubjects_ASubjectWithNoStoredOutputAtAll_HoldsAsOutputIdMismatch_AndWritesNothing()
+    {
+        // Task 021 review: the subjects come from the run's subject count, never from the stored keys. Subject 1 stored no output of any
+        // role (no "@1" key at all): before, it was simply not a subject of the Return, and subject 0's outputs went out alone.
+        var door = TwoSubjectDoor();
+        var context = TwoSubjectContext();
+        context = context with
+        {
+            DocumentIdsByRole = context.DocumentIdsByRole.Where(p => IntakeSubjectKeys.Split(p.Key).Subject == 0).ToDictionary(p => p.Key, p => p.Value),
+        };
+
+        var outcome = await door.ReturnAsync(context, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be("output_id_mismatch");
+        _transactions.Should().BeEmpty();
+        NothingReleasedForTwoSubjects();
+    }
+
+    [Fact]
     public async Task ReturnAsync_TwoSubjects_ASubjectOneOutputThatCannotBeDecided_HoldsThePlan_AndWritesNothing()
     {
         // uac-r2 (e) at N = 2: subject 1's output cannot be decided, so the whole plan holds (subject 0's outputs included).
@@ -571,7 +591,7 @@ public class FrontDoorReturnTests
             [External1] = ApprovedVersion,
             [Clean1] = ApprovedVersion,
         };
-        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved };
+        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2 };
     }
 
     private void NothingReleasedForTwoSubjects(Guid? recordUnreadable = null)

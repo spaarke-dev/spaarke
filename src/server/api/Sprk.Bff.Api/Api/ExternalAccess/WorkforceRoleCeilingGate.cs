@@ -70,7 +70,12 @@ internal static class WorkforceRoleCeilingGate
     // filed under (the owner's convention for the service-request upload); an update needs Write; a delete, Delete. The
     // routes name their set with RequireWorkforceCeiling (WorkforceCeilingEndpointFilter.cs).
 
-    /// <summary><c>POST /servicerequests</c> (intake): Create on the service request.</summary>
+    /// <summary>
+    /// <c>POST /servicerequests</c> (intake): Create on the service request. Also <c>POST /servicerequests/{id}/submit</c>
+    /// (spaarke-intake-pipeline-r1 task 021c-5, uac-r2 ruling): submit completes the requester's own create, and the writes it makes on
+    /// the request (intake stage, channel, current run) are app-written intake state, not a requester's update, so the set is Create,
+    /// not Write.
+    /// </summary>
     internal static readonly IReadOnlyList<WorkforceCeilingRequirement> SubmitServiceRequest = Set(
         (ServiceRequestTable, AccessRights.Create));
 

@@ -211,6 +211,12 @@ public sealed record IntakeRunSeed(
     IReadOnlyList<Guid>? AssertedSubjectIds = null,
     IReadOnlyDictionary<Guid, string>? AssertionReasons = null);
 
+/// <summary>
+/// What <see cref="IntakeRunStore.TryCreateRunAsync"/> did (task 021 review): the run's id, and whether this call wrote the row (false: the
+/// row already existed for the same request, with whatever state its creator gave it).
+/// </summary>
+public sealed record IntakeRunCreation(Guid RunId, bool Created);
+
 /// <summary>What <see cref="IntakeRunStore.OpenRequestAsync"/> found or did (task 021c-5).</summary>
 public enum IntakeRequestOpenOutcome
 {
@@ -641,6 +647,12 @@ public sealed record IntakeReturnContext
     public IReadOnlyDictionary<string, Guid> DocumentIdsByRole { get; init; } = new Dictionary<string, Guid>();
     public IReadOnlyList<string> ReturnDocumentRoles { get; init; } = Array.Empty<string>();
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// Task 021 review: how many subject documents the run reviewed (<see cref="IntakeRunState.SubjectDocumentIds"/>; 1 when the state has
+    /// none). The door returns the outputs of subjects 0 to N-1, so a subject with no stored output holds the run instead of being missed.
+    /// </summary>
+    public int SubjectCount { get; init; } = 1;
 
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>

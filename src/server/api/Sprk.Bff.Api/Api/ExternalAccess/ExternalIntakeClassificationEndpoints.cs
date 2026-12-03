@@ -7,8 +7,9 @@
 // ceiling filter; nothing about the group changes here.
 //
 // Gates, in order, the same for both routes (RequestGateAsync), each before any AI call or write:
-//   1. The group's principal filter (inherited) and the route's workforce ceiling: UploadServiceRequestDocument, the upload route's
-//      own ceiling (a caller who could not upload the file may not classify or submit it).
+//   1. The group's principal filter (inherited) and the route's workforce ceiling. Classify: UploadServiceRequestDocument, the upload
+//      route's own ceiling (a caller who could not upload the file may not classify it). Submit: SubmitServiceRequest, the create
+//      route's ceiling (uac-r2 ruling: submit completes the requester's own create).
 //   2. The record gate: ExternalProjectDataEndpoints.RightsForDocumentParentAsync, the same gate the upload route asks, must give
 //      Create on the request. A read fault is that gate's own 503. Anything short of Create is the uniform 404 (no data, nothing that
 //      tells whether the request exists).
@@ -19,6 +20,9 @@
 // Then, both: the document gate, IntakeRunStore.IsRequesterContentAsync, on the document (classify) or on EVERY ticked id (submit) —
 // an active document filed on THIS request whose creator column, by the upload writer's own creator rule, names THIS caller. Anything
 // else (another requester's file, a run output, an inactive file, a file of another request, an unknown id) is the same uniform 404.
+// Task 021 review: the classify answer says whether the request type's harness can review the file (IntakeSubjectClassifier
+// .IsReviewableAsync, the harness's own file rule: NDA = .docx only), and submit refuses a ticked file it cannot review (400
+// EXT_INTAKE_SUBJECTS_INVALID), so one such file never holds the whole run.
 //
 // Classify: a request that already has an intake run is 409 EXT_INTAKE_ALREADY_SUBMITTED; then IntakeSubjectClassifier (the one
 // classifier the run's Classify stage uses too) with a 60 s budget. Out of budget, AI switched off or any classifier fault is 200 status
@@ -67,8 +71,8 @@ public static class ExternalIntakeClassificationEndpoints
             .WithSummary("Classify one document the caller uploaded to their own service request")
             .WithDescription(
                 "The document's type for the Front Door subject picker: status (classified, unreadable or unavailable), type key and " +
-                "label, confidence, whether it is the request type's document, whether it is suggested, and the source (classifier or " +
-                "profile). Only the requester, on a document they uploaded to this request; anyone else, and an unknown id, gets 404. " +
+                "label, confidence, whether it is the request type's document, whether it is suggested, the source (classifier or " +
+                "profile), and whether the request type's review can read the file (reviewable). Only the requester, on a document they uploaded to this request; anyone else, and an unknown id, gets 404. " +
                 "409 EXT_INTAKE_DOOR_OFF while the Front Door is off, 409 EXT_INTAKE_ALREADY_SUBMITTED once the request has an intake " +
                 "run, 503 when the request or the settings cannot be read.")
             .Produces<ExternalDocumentClassificationDto>(StatusCodes.Status200OK)
@@ -81,7 +85,7 @@ public static class ExternalIntakeClassificationEndpoints
 
         externalGroup.MapPost("/servicerequests/{id:guid}/submit", SubmitForReviewAsync)
             .WithName("SubmitExternalServiceRequestForReview")
-            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.UploadServiceRequestDocument)
+            .RequireWorkforceCeiling(WorkforceRoleCeilingGate.SubmitServiceRequest)
             .RequireRateLimiting("dataverse-query")
             .WithMetadata(new RequestSizeLimitAttribute(MaxSubmitBodyBytes))
             .WithSummary("Submit the documents the caller ticked on their own service request for Legal's review")
@@ -89,7 +93,7 @@ public static class ExternalIntakeClassificationEndpoints
                 "Starts the request's one Front Door intake run with the ticked documents as its subjects (1 to " +
                 "IntakePipeline:MaxSubjectsPerRun distinct ids of documents the caller uploaded to this request), and stores the " +
                 "optional note on a ticked document as a classifier signal. 202 { runId }; the same set again returns the same run. " +
-                "400 EXT_INTAKE_SUBJECTS_INVALID for a bad selection, 404 for a document that is not the caller's own upload to this " +
+                "400 EXT_INTAKE_SUBJECTS_INVALID for a bad selection or a file the request type's review cannot read, 404 for a document that is not the caller's own upload to this " +
                 "request (and for anyone but the requester), 409 EXT_INTAKE_DOOR_OFF while the Front Door is off, 409 " +
                 "EXT_INTAKE_ALREADY_SUBMITTED for a different set once the request has a run, 503 when the request or the settings " +
                 "cannot be read or written right now (retry the same submit).")
@@ -130,8 +134,10 @@ public static class ExternalIntakeClassificationEndpoints
             return refusal;
         }
 
-        // 5 and 6. The document gate, then the request's run. A read fault is a retry-able 503 (nothing was classified).
+        // 5 and 6. The document gate, then the request's run and whether its harness can review the file. A read fault is a retry-able 503
+        // (nothing was classified).
         IntakeRequestSnapshot? request;
+        var reviewable = false;
         try
         {
             if (!await store.IsRequesterContentAsync(id, documentId, principal!, ct).ConfigureAwait(false))
@@ -143,6 +149,11 @@ public static class ExternalIntakeClassificationEndpoints
             }
 
             request = await store.ReadRequestAsync(id, ct).ConfigureAwait(false);
+            if (request is not null && request.CurrentRunId is null)
+            {
+                reviewable = await classifier.IsReviewableAsync(IntakeSubjectClassifier.RequestTypeToken(request.RequestType), documentId, ct)
+                    .ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -175,9 +186,9 @@ public static class ExternalIntakeClassificationEndpoints
         {
             var result = await classifier.ClassifyAsync(requestType, documentId, documentId, linked.Token).ConfigureAwait(false);
             logger.LogInformation(
-                "[EXT-INTAKE] Classified document {DocumentId} on request {RequestId}: {Status} from {Source}, matches {Matches}",
-                documentId, id, result.Status, result.Source, result.MatchesRequestType);
-            return Results.Ok(ToDto(documentId, result));
+                "[EXT-INTAKE] Classified document {DocumentId} on request {RequestId}: {Status} from {Source}, matches {Matches}, reviewable {Reviewable}",
+                documentId, id, result.Status, result.Source, result.MatchesRequestType, reviewable);
+            return Results.Ok(ToDto(documentId, result, reviewable));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -193,7 +204,7 @@ public static class ExternalIntakeClassificationEndpoints
                 Source = IntakeSubjectClassifier.SubDomainOf(requestType) is null
                     ? IntakeSubjectClassifier.SourceProfile
                     : IntakeSubjectClassifier.SourceClassifier,
-            }));
+            }, reviewable));
         }
     }
 
@@ -206,6 +217,7 @@ public static class ExternalIntakeClassificationEndpoints
         [FromServices] ExternalInvoiceHiding? hideInvoices,
         IOptionsMonitor<IntakePipelineOptions> intakeOptions,
         IntakeRunStore store,
+        IntakeSubjectClassifier classifier,
         FrontDoorIntake frontDoor,
         ILogger<Program> logger,
         CancellationToken ct)
@@ -230,7 +242,9 @@ public static class ExternalIntakeClassificationEndpoints
                 $"of up to {FrontDoorIntake.MaxAssertionReasonLength} characters for each.", ExternalIntakeEndpoints.ErrorSubjectsInvalid);
         }
 
-        // 6. The document gate on EVERY ticked id: any refusal is the uniform 404. A read fault is a retry-able 503 (nothing was written).
+        // 6. The document gate on EVERY ticked id: any refusal is the uniform 404. Then (task 021 review) every ticked file must be one the
+        // request type's harness can review, else the selection is invalid (400), checked only on the caller's own uploads so it tells
+        // nothing about anyone else's file. A read fault is a retry-able 503 (nothing was written).
         try
         {
             foreach (var documentId in subjects)
@@ -241,6 +255,18 @@ public static class ExternalIntakeClassificationEndpoints
                         "[EXT-INTAKE] Submit refused for contact {ContactId}: document {DocumentId} is not their active upload to request {RequestId}",
                         principal!.ContactId, documentId, id);
                     return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                }
+            }
+
+            var requestType = IntakeSubjectClassifier.RequestTypeToken((await store.ReadRequestAsync(id, ct).ConfigureAwait(false))?.RequestType);
+            foreach (var documentId in subjects)
+            {
+                if (!await classifier.IsReviewableAsync(requestType, documentId, ct).ConfigureAwait(false))
+                {
+                    logger.LogInformation("[EXT-INTAKE] Submit refused for request {RequestId}: document {DocumentId} is not a reviewable file",
+                        id, documentId);
+                    return Problem(StatusCodes.Status400BadRequest, "Bad Request",
+                        "Only Word (.docx) files can be reviewed. Untick any other file and submit again.", ExternalIntakeEndpoints.ErrorSubjectsInvalid);
                 }
             }
         }
@@ -371,8 +397,11 @@ public static class ExternalIntakeClassificationEndpoints
         return null;
     }
 
-    /// <summary>Design §8's body. <c>suggested</c> follows the match for a classifier answer and is always false from the profile.</summary>
-    internal static ExternalDocumentClassificationDto ToDto(Guid documentId, IntakeSubjectResult result) => new()
+    /// <summary>
+    /// Design §8's body. <c>suggested</c> follows the match for a classifier answer, is always false from the profile, and is false for a
+    /// file the request type's harness cannot review (task 021 review: such a file is never pre-ticked).
+    /// </summary>
+    internal static ExternalDocumentClassificationDto ToDto(Guid documentId, IntakeSubjectResult result, bool reviewable) => new()
     {
         DocumentId = documentId.ToString("D"),
         Status = result.Status switch
@@ -385,8 +414,9 @@ public static class ExternalIntakeClassificationEndpoints
         TypeLabel = result.TypeLabel,
         Confidence = result.Confidence,
         MatchesRequestType = result.MatchesRequestType,
-        Suggested = result.Source == IntakeSubjectClassifier.SourceClassifier && result.MatchesRequestType,
+        Suggested = result.Source == IntakeSubjectClassifier.SourceClassifier && result.MatchesRequestType && reviewable,
         Source = result.Source,
+        Reviewable = reviewable,
     };
 
     private static IResult Problem(int status, string title, string detail, string errorCode) =>

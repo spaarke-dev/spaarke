@@ -652,6 +652,27 @@ public sealed class IntakeRunJobHandlerTests
         bed.Triggers.Should().ContainSingle(t => t.Kind == Sprk.Bff.Api.Services.Signals.SignalTriggerKind.IntakeAwaitingApproval, "one approval for the whole run");
     }
 
+    [Fact]
+    public async Task ProcessAsync_TwoFixedSubjectsApproved_PassesTheRunsSubjectCountToTheDoor()
+    {
+        // Task 021 review: the door returns subjects 0..N-1 from the run's own subject count, so the handler must pass it (1 when the
+        // state has no subjects: a single-subject run below).
+        var (bed, runId) = await TwoFixedSubjectsAsync();
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Approve(runId);
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Door.SubjectCounts.Should().Equal(2);
+
+        var single = new IntakeRunTestBed();
+        var singleRun = await single.CreateRunAsync();
+        await single.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(singleRun), CancellationToken.None);
+        single.Approve(singleRun);
+        await single.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(singleRun), CancellationToken.None);
+        single.Door.SubjectCounts.Should().Equal(1);
+    }
+
     public static TheoryData<string> TwoSubjectCrashPoints() => new()
     {
         "classify:first-document",

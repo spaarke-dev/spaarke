@@ -56,7 +56,15 @@ const localRowId = (fileId: string): string => `local:${fileId}`;
 
 /** The picker row for one file. Exported for tests. */
 export function rowFor(file: Pick<IUploadedFile, 'id' | 'name'>, entry: ReviewEntry | undefined): DocumentSubjectRow {
-  const base = { fileName: file.name, typeLabel: null, confidence: null, matchesRequestType: false, suggested: false };
+  // Not yet known (pending, failed, or no answer): reviewable, so the server decides on submit.
+  const base = {
+    fileName: file.name,
+    typeLabel: null,
+    confidence: null,
+    matchesRequestType: false,
+    suggested: false,
+    reviewable: true,
+  };
   if (!entry || entry.state === 'working') {
     return { ...base, documentId: entry?.documentId ?? localRowId(file.id), status: 'pending', source: 'classifier' };
   }
@@ -81,6 +89,7 @@ export function rowFor(file: Pick<IUploadedFile, 'id' | 'name'>, entry: ReviewEn
     matchesRequestType: c.matchesRequestType,
     suggested: c.suggested,
     source: c.source,
+    reviewable: c.reviewable,
   };
 }
 

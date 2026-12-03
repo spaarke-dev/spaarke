@@ -67,6 +67,13 @@ public sealed class ExternalDocumentClassificationDto
     /// <summary><c>classifier</c> or <c>profile</c>.</summary>
     [JsonPropertyName("source")]
     public required string Source { get; init; }
+
+    /// <summary>
+    /// Task 021 review: true when the file is a format the request type's harness can review (NDA: .docx only; a type with no such rule:
+    /// always true). A file that is not reviewable is never suggested, and submit refuses it (400 <c>EXT_INTAKE_SUBJECTS_INVALID</c>).
+    /// </summary>
+    [JsonPropertyName("reviewable")]
+    public bool Reviewable { get; init; }
 }
 
 /// <summary>

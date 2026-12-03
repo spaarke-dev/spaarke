@@ -694,8 +694,10 @@ public partial class RouteAuthorizationGuardTests
             + "(ExternalProjectDataEndpoints.RightsForDocumentParentAsync: the requester of the service request through the "
             + "service-requests module) and require Create, then the document gate IntakeRunStore.IsRequesterContentAsync (active, filed "
             + "on this request, created by the caller by the upload writer's creator rule) on the document or on every ticked id; anything "
-            + "else is the uniform 404. Workforce ceiling: RequireWorkforceCeiling(WorkforceRoleCeilingGate.UploadServiceRequestDocument), "
-            + "the upload route's own. App-only reads and writes, no OBO; the answers carry no reasoning and no document text."),
+            + "else is the uniform 404. Workforce ceiling: classify RequireWorkforceCeiling(WorkforceRoleCeilingGate.UploadServiceRequestDocument), "
+            + "the upload route's own; submit RequireWorkforceCeiling(WorkforceRoleCeilingGate.SubmitServiceRequest), the create route's "
+            + "(uac-r2 ruling: submit completes the requester's own create). App-only reads and writes, no OBO; the answers carry no "
+            + "reasoning and no document text."),
         new GovernedFile("Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs", Scope.GroupGated,
             "POST /api/v1/external/{matters|projects|workassignments}/{id}/invoice-submissions, GET /api/v1/external/invoice-submissions"
             + "/{id} and GET /api/v1/external/invoice-submissions (ebilling-r1 task 044, FR-17 SPA channel, NFR-10) on the COLLABORATION "
@@ -2385,15 +2387,15 @@ public partial class RouteAuthorizationGuardTests
         // spaarke-intake-pipeline-r1 task 021c-4: the classify route asks the upload route's own record gate.
         new HandlerDecision("POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification", "ClassifyDocumentAsync", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
             "Create on the service request only for its requester (module.IsRecordAccessible through RightsForDocumentParentAsync in "
-            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:300, :308; anything less is the uniform 404), then the documentId: "
-            + "IntakeRunStore.IsRequesterContentAsync (:137) - active, filed on this request and created by the caller - "
-            + "else the same uniform 404, before any content read or AI call (:176)."),
+            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:326, :334; anything less is the uniform 404), then the documentId: "
+            + "IntakeRunStore.IsRequesterContentAsync (:143) - active, filed on this request and created by the caller - "
+            + "else the same uniform 404, before any content read or AI call (:187)."),
         // spaarke-intake-pipeline-r1 task 021c-5: the submit route asks the same gates, in the classify route's order.
         new HandlerDecision("POST /api/v1/external/servicerequests/{id:guid}/submit", "SubmitForReviewAsync", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
             "Create on the service request only for its requester (module.IsRecordAccessible through RightsForDocumentParentAsync in "
-            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:300, :308; anything less is the uniform 404), then the selection "
-            + "(:224, 400) and IntakeRunStore.IsRequesterContentAsync on EVERY ticked id (:238) - active, filed on this request and created "
-            + "by the caller - else the same uniform 404, before any write or job send (:259)."),
+            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:326, :334; anything less is the uniform 404), then the selection "
+            + "(:236, 400) and IntakeRunStore.IsRequesterContentAsync on EVERY ticked id (:252) - active, filed on this request and created "
+            + "by the caller - else the same uniform 404, then the reviewable-format check (:264, 400), before any write or job send (:285)."),
         new HandlerDecision("GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/versions", "GetServiceRequestDocumentVersions", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
             "Delegates to ListDocumentVersionsForParent: the requester check (ExternalProjectDataEndpoints.cs:989) and the "
             + "document's service-request scoping (:1445, IsReadableUnder: also Read on every SECURE linked root, by effective status (ExternalMultiRootRule / ExternalDataService.GetNonSecureRootsAsync; unknown counts as secure), one uniform 403) before the version read."),

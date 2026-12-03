@@ -3,7 +3,8 @@
  *
  * Covers: one row per file with type / confidence / status; a spinner for a pending row and no tick for it; "Couldn't classify"
  * for unreadable and unavailable rows; the inline warning and the optional reason box only for a ticked classifier row that
- * did not match; the 4th tick refused with a message; the reason capped at 1000 characters; and the pure pre-tick rule.
+ * did not match; the 4th tick refused with a message; the reason capped at 1000 characters; and the pure pre-tick rule. Task 021
+ * review: a row the review cannot read (`reviewable` false) cannot be ticked, is never pre-ticked and says why.
  */
 import '@testing-library/jest-dom';
 import * as React from 'react';
@@ -12,6 +13,7 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import {
   DocumentSubjectPicker,
+  DEFAULT_NOT_REVIEWABLE_MESSAGE,
   MAX_REASON_LENGTH,
   applySuggestedSelection,
   needsAssertion,
@@ -27,6 +29,7 @@ const row = (over: Partial<DocumentSubjectRow> & { documentId: string }): Docume
   matchesRequestType: true,
   suggested: true,
   source: 'classifier',
+  reviewable: true,
   ...over,
 });
 
@@ -219,6 +222,28 @@ describe('DocumentSubjectPicker', () => {
     expect(onRetry).toHaveBeenCalledWith('f1');
   });
 
+  it.each(['classified', 'unreadable', 'unavailable'] as const)(
+    'a %s row the review cannot read cannot be ticked and says only Word files can be reviewed',
+    status => {
+      const onSelectionChange = jest.fn();
+      const pdf = row({ documentId: 'x1', fileName: 'Contoso NDA.pdf', status, suggested: false, reviewable: false });
+      render(<Harness rows={[pdf]} onSelectionChange={onSelectionChange} />);
+      expect(screen.getByText('Only Word (.docx) files can be reviewed')).toBeInTheDocument();
+      expect(screen.queryByText('Couldn’t classify')).toBeNull();
+      expect(box('Contoso NDA.pdf')).toBeDisabled();
+      fireEvent.click(box('Contoso NDA.pdf'));
+      expect(box('Contoso NDA.pdf')).not.toBeChecked();
+      expect(onSelectionChange).not.toHaveBeenCalled();
+    }
+  );
+
+  it('shows the host’s own not-reviewable message when it gives one', () => {
+    const pdf = row({ documentId: 'x2', fileName: 'Plan.pdf', suggested: false, reviewable: false });
+    render(<Harness rows={[pdf]} notReviewableMessage="Only spreadsheets can be reviewed" />);
+    expect(screen.getByText('Only spreadsheets can be reviewed')).toBeInTheDocument();
+    expect(screen.queryByText(DEFAULT_NOT_REVIEWABLE_MESSAGE)).toBeNull();
+  });
+
   it('disables every control while disabled', () => {
     render(<Harness rows={[NDA, MSA]} selectedIds={['d2']} disabled />);
     expect(box('Contoso NDA.docx')).toBeDisabled();
@@ -235,6 +260,10 @@ describe('applySuggestedSelection / needsAssertion', () => {
     expect(applySuggestedSelection([], MSA)).toEqual([]);
     expect(applySuggestedSelection([], row({ documentId: 'p', status: 'pending' }))).toEqual([]);
     expect(applySuggestedSelection([], row({ documentId: 'f', status: 'failed' }))).toEqual([]);
+  });
+
+  it('never pre-ticks a row the review cannot read, even one marked suggested', () => {
+    expect(applySuggestedSelection([], row({ documentId: 'x', reviewable: false }))).toEqual([]);
   });
 
   it('does not exceed the limit, repeat a tick or drop one', () => {

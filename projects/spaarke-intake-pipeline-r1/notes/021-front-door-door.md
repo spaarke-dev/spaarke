@@ -642,3 +642,63 @@ Stored on the run's state (`IntakeRunState.AssertionReasons`), at most 150 chara
 - State-size headroom at three subjects with worst-case notes is 208 characters of 10 000.
 - The classify route's settings-unreadable 503 now comes from the shared gate helper; its code is unchanged, its detail text is the shared one.
 - Workforce ceiling: submit uses `UploadServiceRequestDocument`, as the task brief says; `021c-design.md:34` names `SubmitServiceRequest` (`WorkforceRoleCeilingGate.cs:74`). The owner decides which one; the design text or the route changes to match.
+
+## 021 review-fix round
+
+The adversarial review of task 021 raised eight findings. Seven are fixed here. F1 (state size) stopped at the brief's stop condition and is reported with its numbers; nothing in it changed.
+
+### Fixed
+
+1. **Submit ceiling.** The submit route uses the create-route ceiling (uac-r2 ruling): `ExternalIntakeClassificationEndpoints.cs:88`; the set's summary (`WorkforceRoleCeilingGate.cs:79`) now names the submit route. The ledger text and the two handler-decision entries in `RouteAuthorizationGuardTests.Ledger.cs` cite the new lines. This closes the "Left open" ceiling item of 021c-5.
+2. **F2: reviewable.** The classify response carries `reviewable` (`ExternalIntakeDtos.cs`, `ExternalDocumentClassificationDto.Reviewable`): true when the request type's harness can read the file's format. The rule is the harness's own (`NdaIntakeHarness.IsReviewableFileName`, `NdaIntakeHarness.cs:1652`, used by its `.docx` hold), reached through `IntakeSubjectClassifier.RequestTypeReviewableFiles` and `IsReviewableAsync` (`IntakeSubjectClassifier.cs:166`, `:178`); a request type with no rule is reviewable without reading the file. A file that is not reviewable is never suggested. Submit refuses a ticked file that is not reviewable with 400 `EXT_INTAKE_SUBJECTS_INVALID` (`ExternalIntakeClassificationEndpoints.cs:264`), before any write. The picker (`DocumentSubjectPicker.tsx`) takes a required `reviewable` on each row: such a row cannot be ticked, is never pre-ticked (`applySuggestedSelection`) and shows "Only Word (.docx) files can be reviewed" (`DEFAULT_NOT_REVIEWABLE_MESSAGE`, a host can pass its own). The external SPA maps the field (`intake-client.ts`, `useNdaReviewFlow.ts`); a row with no answer counts as reviewable, so the server decides. The harness hold is unchanged.
+3. **Concurrent submits with different sets.** `IntakeRunStore.TryCreateRunAsync` (`IntakeRunStore.cs:203`) says whether it created the row. When a concurrent submit created it first (`FrontDoorIntake.cs:180`), the run is re-read and handled as a resubmit: the same set (order-insensitive) is accepted with the one run and sends at most once; a different set is `AlreadySubmitted` (409) and sends nothing.
+4. **Stuck claim after a double fault.** `AwaitsItsFirstSend` (`FrontDoorIntake.cs:341`) treats a claim older than `IntakeRunStore.ClaimLease` as absent, as `TryClaimAsync` already does, so the first submit after the lease sends the run. The release comment now says this.
+5. **Make-current fault.** After the create, making the run current is best effort (`MakeCurrentAfterCreateAsync`, `FrontDoorIntake.cs:264`): a fault is logged (run id, request id, exception type) and the run is still sent, not held. The Receive stage makes the run current again (`IntakeRunJobHandler.cs`, `WriteRequestStageAsync(..., makeCurrentRun: true)`). Window: between the create and Receive, a request whose make-current failed has no current run, so the classify route still classifies (it writes nothing but its cache); a resubmit of the same set makes the run current; a different set meets the existing run and is `AlreadySubmitted`.
+6. **Return subject discovery.** `IntakeReturnContext.SubjectCount` (`IntakeRunContracts.cs:655`) carries the run's subject count from the job (`IntakeRunJobHandler.cs:523`, the existing `SubjectCount(state)`; 1 for a run with no subject list), and `FrontDoorReturn.ReturnSlots` (`FrontDoorReturn.cs:282`) loops over every subject. A subject with no stored output at all now holds as `output_id_mismatch` and writes nothing, where before it was not seen.
+7. **Requester-content test gap.** A new test seeds, on the same request, a document by another contact, one with no creator and one stamped with a person for a contact caller; the run's content ids are exactly the ticked ids plus the requester's own upload.
+
+### F1: stopped (no change)
+
+Realistic worst case at three subjects, measured with the real stores and the seam fixture: each subject with a refused first redline and an accepted rewrite (so a repair pass), a claim, 25 refused edits of 60, three notes at the 150-character stored bound (all quotes, escaped), classifications for three subjects and two listed documents, the real markers (`frontdoor-enqueued`, `approve`, `approve-continued`, `return`, `return-msg`, `record`), and the status-email failure markers.
+
+| Write | Characters (limit 10 000) |
+|---|---|
+| Approval | 10 521 |
+| Return marker writes | 10 714 |
+| Hold | 10 818 |
+| Record (hold kept) | 10 943 |
+
+Breakdown at the hold write: steps 2 964, outputs 3 857 (refused edits most of it), markers 1 016, classifications 574, notes 575, approved versions 443. Storing a plan hash instead of the blob path for the six edit-plan and repair-plan references saves 368 (hold 10 450). With no notes at all the hold is still about 9 855, above the 9 400 target (600 margin), and about 9 698 without the status-email markers. No layout of plan-hash references and note length reaches 150 characters with the margin, so per the brief nothing was changed: no compaction, the note stays at 150 stored characters, the route's input limit stays 1 000, the client `MAX_REASON_LENGTH` and design §8 are unchanged. The worst-case test is not committed (it fails today). What would make it fit is a design choice: a shorter stored form for refused edits (the largest block), shorter step references (about 555 saved by not repeating the run id), fewer stored refused edits, or a larger column.
+
+### Tests
+
+New or changed, all under KEEP paths:
+
+- `ExternalIntakeClassificationEndpointsContractTests.cs`: the route-map test now asserts the create-route ceiling; a caller that ceiling refuses is refused before any record or document read; callers the ceiling does not apply to are unaffected (must-not-fire control); classify of an NDA that is not a `.docx` (`.pdf`, `.doc`, no extension) is not reviewable and not suggested; a request type with no file rule is reviewable without locating the file (control); submit of a ticked file the review cannot read is 400 and writes nothing; the shape test includes `reviewable`.
+- `FrontDoorIntakeTests.cs`: interleaved submits with different sets (the later one is `AlreadySubmitted`, one send), with the same set (both accepted, one run, one send), the hold write and its release both failing (blocked until the lease, then sent), make-current faulting (still sent, not held), and the requester-content test above.
+- `FrontDoorReturnTests.cs`: a two-subject return where one subject has no stored output holds as `output_id_mismatch`.
+- `RecordOwnerAssignmentCensusTests.cs`: the census entry names `TryCreateRunAsync`, where the run's owner write now sits.
+- `IntakeRunJobHandlerTests.cs`: the job passes the run's subject count to the door (2, and 1 for a single-subject run).
+- `DocumentSubjectPicker.test.tsx`: a classified, unreadable or unavailable row that is not reviewable cannot be ticked and shows the message; a host message replaces it; `applySuggestedSelection` never pre-ticks such a row.
+- `NdaReviewPath.test.tsx`: an NDA `.pdf` next to an NDA `.docx` is not ticked, cannot be ticked, says why, and only the `.docx` is submitted.
+
+Fail before (temporary mutations, each restored and checked with `cmp`):
+
+- Server batch 1 (the submit route's previous ceiling; `FrontDoorReturn.cs` and `IntakeRunJobHandler.cs` at HEAD; `IsReviewableAsync` always true): 8 failed (the ceiling refusal test, the route-map test, the three not-a-docx cases, the submit 400, the return hold, the subject-count test); every other test in those classes passed.
+- Server batch 2 (no `Created` check, no lease condition, make-current not best effort): 4 failed (both interleaved tests, the stuck-claim test, the make-current test).
+- Server batch 3 (the creator condition dropped from `ListRequesterContentAsync`): the new requester-content test and one existing test failed.
+- Picker (`reviewable` ignored): 5 failed. SPA (`reviewable` not mapped): the new wizard test failed.
+- Not able to fail before: the two must-not-fire ceiling cases and the no-file-rule case are must-not-fire controls.
+
+| Check | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| `Sprk.Bff.Api.Tests --filter "Intake\|Engine"` | 1575 passed, 4 skipped (live-model), 0 failed |
+| `--filter "ExternalAccess\|AccessControl\|ChildAccessPermission"` (+ `IntakeRunJobHandlerTests`) | 14 233 / 14 233 pass |
+| `dotnet test tests/Spaarke.ArchTests` | 2959 / 2959 pass (the owner-write census entry follows the create to `TryCreateRunAsync`) |
+| `DocumentSubjectPicker` + `DecisionWizard` jest | 26 suites, 362 / 362 pass |
+| External SPA vitest (`NdaReviewPath`, `IntakeWizards`, `IntakeModels`, `ReviewDetail`) | 213 / 213 pass; `tsc --noEmit` clean |
+| `npx tsc --noEmit` in `Spaarke.UI.Components` | 9 errors, none in changed files (the known `@spaarke/auth` ones and four `'err' is of type 'unknown'` in `VisualizationApiService.ts` and `useDocumentActions.ts`) |
+| `dotnet format whitespace --verify-no-changes` on the changed .cs files | clean |
+
+Not done: F1 (above). No publish-size measurement (no package or new file in the BFF), no deploy, no live Dataverse.

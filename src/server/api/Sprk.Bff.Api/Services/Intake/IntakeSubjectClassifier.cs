@@ -160,6 +160,33 @@ public class IntakeSubjectClassifier
     }
 
     /// <summary>
+    /// Task 021 review: request-type token → the file rule of the harness that reviews that type's subjects. The rule is the harness's own
+    /// (never a copy), so the picker, the submit route and the run agree. A type with no entry has no file rule: every file is reviewable.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, Func<string?, bool>> RequestTypeReviewableFiles =
+        new Dictionary<string, Func<string?, bool>>(StringComparer.Ordinal)
+        {
+            ["nda"] = Harnesses.Nda.NdaIntakeHarness.IsReviewableFileName,
+        };
+
+    /// <summary>
+    /// Task 021 review: true when the document's file is a format the harness of <paramref name="requestType"/> can review (NDA: .docx
+    /// only), read from the file the harness itself would locate (<see cref="IntakeContentTextReader.LocateSourceAsync"/>). A file that
+    /// cannot be located is not reviewable for a type with a file rule (the harness would hold the run on it). A type with no file rule
+    /// reads nothing and answers true. A read fault propagates.
+    /// </summary>
+    public virtual async Task<bool> IsReviewableAsync(string? requestType, Guid documentId, CancellationToken ct)
+    {
+        if (requestType is null || !RequestTypeReviewableFiles.TryGetValue(requestType, out var rule))
+        {
+            return true;
+        }
+
+        var source = await _text.LocateSourceAsync(documentId, ct).ConfigureAwait(false);
+        return source is not null && rule(source.FileName);
+    }
+
+    /// <summary>
     /// Task 021c-5 (design §2, Submit): the cached classification of a document the picker classified, matched against the request type
     /// exactly as <see cref="ClassifyAsync"/> matches it; null when there is none (a cache miss, no eTag, a registry that cannot be read, or
     /// a request type with no classifier). Never reads the text and never calls the classifier: a miss is classified by the run.

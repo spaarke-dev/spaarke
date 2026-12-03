@@ -49,6 +49,7 @@ const NDA_CLASS: Omit<DocumentClassification, 'documentId'> = {
   matchesRequestType: true,
   suggested: true,
   source: 'classifier',
+  reviewable: true,
 };
 const MSA_CLASS: Omit<DocumentClassification, 'documentId'> = {
   status: 'classified',
@@ -58,6 +59,13 @@ const MSA_CLASS: Omit<DocumentClassification, 'documentId'> = {
   matchesRequestType: false,
   suggested: false,
   source: 'classifier',
+  reviewable: true,
+};
+/** Task 021 review: an NDA the review cannot read (not a .docx): recognised, but never suggested and not reviewable. */
+const NDA_PDF_CLASS: Omit<DocumentClassification, 'documentId'> = {
+  ...NDA_CLASS,
+  suggested: false,
+  reviewable: false,
 };
 
 const problem = (status: number, extra: Record<string, unknown> = {}): string =>
@@ -127,6 +135,7 @@ function installServer(over: Partial<Server> = {}): void {
             matchesRequestType: false,
             suggested: false,
             source: 'classifier',
+            reviewable: true,
           };
     }
     if (path === SUBMIT_PATH) {
@@ -387,6 +396,24 @@ describe('NDA review path: create, upload, classify, submit', () => {
     fireEvent.click(box(unticked));
     expect(screen.getByRole('status').textContent).toContain('You can choose up to 3 documents');
     expect(box(unticked).checked).toBe(false);
+  });
+
+  it('a file the review cannot read is not ticked, cannot be ticked, says why, and is not submitted', async () => {
+    installServer({ classes: { 'nda.docx': NDA_CLASS, 'nda.pdf': NDA_PDF_CLASS } });
+    renderWizard();
+    fillReviewToDocuments();
+    addFiles('nda.docx', 'nda.pdf');
+    clickButton('Next');
+    await waitFor(() => expect(box('nda.docx').checked).toBe(true));
+    await screen.findByText('Only Word (.docx) files can be reviewed');
+    expect(box('nda.pdf').checked).toBe(false);
+    expect(box('nda.pdf').disabled).toBe(true);
+    fireEvent.click(box('nda.pdf'));
+    expect(box('nda.pdf').checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+    await screen.findByText('NDA request sent to Legal');
+    expect(server.submitted).toEqual([{ subjectDocumentIds: [docId(1)] }]);
   });
 
   it('a file that cannot be classified says so and can still be ticked and submitted', async () => {

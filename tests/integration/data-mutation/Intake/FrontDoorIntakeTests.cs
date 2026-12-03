@@ -304,6 +304,142 @@ public sealed class FrontDoorIntakeTests
         bed.RequestStage().Should().Be(IntakeRequestStages.Submitted, "the request stays Submitted with no run");
     }
 
+    // ── Task 021 review ────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Submit_TwoInterleavedSubmitsWithDifferentSets_TheLaterCreateIsAlreadySubmitted_AndSendsNothing()
+    {
+        // Both submits read "no run" before either created it; the second create finds the first's row. Before the fix both answered 202
+        // and both sent, the second for a set the run does not hold.
+        var bed = Bed();
+        FrontDoorSubmitResult? first = null;
+        var resolutions = 0;
+        bed.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref resolutions) == 1)
+                {
+                    // The other submit runs to the end between this submit's checks and its create.
+                    first = Submit(bed, [First, Second]).GetAwaiter().GetResult();
+                }
+            })
+            .ReturnsAsync(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(IntakeRunTestBed.RunOwnerTeamId));
+
+        var later = await Submit(bed, [First]);
+
+        first.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        later.Outcome.Should().Be(FrontDoorSubmitOutcome.AlreadySubmitted, "the run holds the other submit's set");
+        bed.Enqueued.Should().ContainSingle("only the submit whose set the run holds sends it");
+        bed.Run(RunId).State.SubjectDocumentIds.Should().Equal([First, Second]);
+    }
+
+    [Fact]
+    public async Task Submit_TwoInterleavedSubmitsWithTheSameSet_BothAreAccepted_WithTheOneRun()
+    {
+        // Must-not-fire control: the same set (in another order) is the same submit, so the later one is accepted for the same run.
+        var bed = Bed();
+        FrontDoorSubmitResult? first = null;
+        var resolutions = 0;
+        bed.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref resolutions) == 1)
+                {
+                    first = Submit(bed, [Second, First]).GetAwaiter().GetResult();
+                }
+            })
+            .ReturnsAsync(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(IntakeRunTestBed.RunOwnerTeamId));
+
+        var later = await Submit(bed, [First, Second]);
+
+        first.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        later.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        bed.Enqueued.Should().ContainSingle("the run was marked sent by the first; the second sends nothing more");
+    }
+
+    [Fact]
+    public async Task Submit_TheHoldWriteAndItsReleaseBothFail_TheClaimBlocksUntilTheLease_ThenTheNextSubmitSendsTheRun()
+    {
+        // A double fault: the send fails, the hold's fenced write fails, and the release of the hold's claim fails too. The claim is left
+        // behind; within its lease a repeated submit must not send (a live delivery could hold it), after the lease it must.
+        var bed = Bed();
+        SendFails(bed);
+        bed.Dataverse.RunWriteHook = (state, _) => state.Held is not null || state.Claim is null
+            ? new TimeoutException("synthetic Dataverse timeout")
+            : null;
+
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
+        bed.Run(RunId).State.Claim.Should().NotBeNull("the release failed: the hold's claim is still there");
+
+        bed.Dataverse.RunWriteHook = null;
+        SendSucceeds(bed);
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
+        bed.Enqueued.Should().BeEmpty("within the lease the claim may be a live delivery's");
+
+        bed.Time.Advance(IntakeRunStore.ClaimLease);
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.Accepted);
+        bed.Enqueued.Should().ContainSingle("a claim older than the lease is no one's: the run still awaits its first send");
+        bed.Run(RunId).State.Markers.Should().ContainKey(FrontDoorIntake.EnqueuedMarker);
+    }
+
+    [Fact]
+    public async Task Submit_MakingTheNewRunCurrentFaults_StillSendsTheRun_AndDoesNotHoldIt()
+    {
+        // The post-create current-run write is best effort: the Receive stage makes the run current anyway. Before the fix the fault
+        // reached the outer catch and the run was held for an administrator although nothing stopped its send.
+        var bed = Bed();
+        bed.Dataverse.Mock
+            .Setup(s => s.UpdateIfRowVersionMatchesAsync(IntakeRunStore.RequestEntity, It.IsAny<Guid>(), It.IsAny<string>(),
+                It.Is<Dictionary<string, object>>(f => f.ContainsKey(IntakeRunStore.RequestCurrentRun)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("synthetic Dataverse timeout"));
+
+        var result = await Submit(bed, [First]);
+
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        bed.Enqueued.Should().ContainSingle("the run is sent");
+        var run = bed.Run(RunId);
+        run.State.Held.Should().BeNull("a run whose send went is not held");
+        run.State.Markers.Should().ContainKey(FrontDoorIntake.EnqueuedMarker);
+        (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!.CurrentRunId
+            .Should().BeNull("not current until the Receive stage writes it");
+        bed.Logs.AllText().Should().Contain(nameof(TimeoutException)).And.NotContain("synthetic Dataverse timeout", "ids and the exception type only");
+    }
+
+    [Fact]
+    public async Task Submit_ListsOnlyTheRequestersOwnUploads_NeverAnotherContactsAnOutputOrAPersonStampedDocument()
+    {
+        // The same request also holds, oldest of all: a document another contact uploaded, a run output (no creator stamp) and a document
+        // stamped with a person (systemuser) creator. A contact requester's listing applies the creator rule: none of them is content.
+        var bed = Bed();
+        var byOtherContact = Guid.Parse("021c5000-0000-4000-8000-0000000000e1");
+        var output = Guid.Parse("021c5000-0000-4000-8000-0000000000e2");
+        var personStamped = Guid.Parse("021c5000-0000-4000-8000-0000000000e3");
+        foreach (var (id, column, creator) in new[]
+        {
+            (byOtherContact, IntakeRunStore.DocumentCreatedByContact, (EntityReference?)new EntityReference("contact", Guid.Parse("021c5000-0000-4000-8000-00000000c0a2"))),
+            (output, (string?)null, (EntityReference?)null),
+            (personStamped, IntakeRunStore.DocumentCreatedByPerson, new EntityReference("systemuser", Guid.Parse("021c5000-0000-4000-8000-00000000b0a1"))),
+        })
+        {
+            var row = new Entity(IntakeRunStore.DocumentEntity, id)
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["createdon"] = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc),
+                [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+            };
+            if (column is not null)
+            {
+                row[column] = creator;
+            }
+
+            bed.Dataverse.Seed(row);
+        }
+
+        await Submit(bed, [Second]);
+
+        bed.Run(RunId).State.ContentDocumentIds.Should().Equal([Second, First, Other], "the ticked document, then the requester's own uploads only");
+    }
+
     [Fact]
     public async Task Submit_WithARequesterNote_StoresItBoundedOnTheRun_AndNeverLogsIt()
     {

@@ -12,6 +12,8 @@
  *   - Ticking a row the classifier did NOT rate as the request type (`source === 'classifier'`, `matchesRequestType === false`)
  *     shows an inline warning, "Not recognised as a {type} - it will still be reviewed", and an optional "Why is this a
  *     {type}?" box (at most {@link MAX_REASON_LENGTH} characters). The tick itself is the acknowledgement; there is no dialog.
+ *   - A row the request type's review cannot read (`reviewable === false`, for example an NDA that is not a .docx) cannot be
+ *     ticked and is never pre-ticked; it shows {@link DocumentSubjectPickerProps.notReviewableMessage} (task 021 review).
  *   - A tick beyond `maxSelected` is refused with a message; the selection is unchanged.
  *   - The selection is controlled. Pre-ticking the rows the classifier suggested is the host's job at the moment each
  *     classification settles (a picker that pre-ticked on mount would undo the requester's choice when the step is revisited):
@@ -51,6 +53,9 @@ import {
 /** Longest "Why is this a {type}?" text the picker accepts. The server stores at most this many characters. */
 export const MAX_REASON_LENGTH = 1000;
 
+/** Default for {@link DocumentSubjectPickerProps.notReviewableMessage}: the one file rule a review has today (NDA: .docx only). */
+export const DEFAULT_NOT_REVIEWABLE_MESSAGE = 'Only Word (.docx) files can be reviewed';
+
 /** Default for {@link DocumentSubjectPickerProps.maxSelected} (the run's `MaxSubjectsPerRun`). */
 export const DEFAULT_MAX_SELECTED = 3;
 
@@ -81,6 +86,11 @@ export interface DocumentSubjectRow {
   /** The classifier suggests ticking this row. */
   suggested: boolean;
   source: DocumentSubjectRowSource;
+  /**
+   * The request type's review can read this file's format (the classification route's `reviewable`). False: the row cannot be
+   * ticked and is never pre-ticked. Use true when it is not known (a pending, failed or unanswered row): the server decides on submit.
+   */
+  reviewable: boolean;
   /** `failed` rows: the text to show. */
   message?: string;
 }
@@ -102,15 +112,21 @@ export interface DocumentSubjectPickerProps {
   onRetry?: (documentId: string) => void;
   /** Disables every control (for example while submitting). */
   disabled?: boolean;
+  /** Shown on a row that is not `reviewable`. Default {@link DEFAULT_NOT_REVIEWABLE_MESSAGE}. */
+  notReviewableMessage?: string;
 }
 
 // ---------------------------------------------------------------------------
 // Pure rules (exported for hosts and tests)
 // ---------------------------------------------------------------------------
 
-/** A row that can be ticked: it has settled and reached the server. */
+/** A row that can be ticked: it has settled, reached the server, and the request type's review can read it. */
 export const isRowSelectable = (row: DocumentSubjectRow): boolean =>
-  row.status !== 'pending' && row.status !== 'failed';
+  row.status !== 'pending' && row.status !== 'failed' && row.reviewable;
+
+/** A settled row the request type's review cannot read: shown with the not-reviewable message instead of its status. */
+const isNotReviewable = (row: DocumentSubjectRow): boolean =>
+  row.status !== 'pending' && row.status !== 'failed' && !row.reviewable;
 
 /** A row is settled when nothing more will change it without a retry: every status but `pending`. */
 export const isRowSettled = (row: DocumentSubjectRow): boolean => row.status !== 'pending';
@@ -176,6 +192,7 @@ export const DocumentSubjectPicker: React.FC<DocumentSubjectPickerProps> = ({
   maxSelected = DEFAULT_MAX_SELECTED,
   onRetry,
   disabled = false,
+  notReviewableMessage = DEFAULT_NOT_REVIEWABLE_MESSAGE,
 }) => {
   const styles = useStyles();
   const [limitMessage, setLimitMessage] = React.useState<string | null>(null);
@@ -290,7 +307,16 @@ export const DocumentSubjectPicker: React.FC<DocumentSubjectPickerProps> = ({
                   </TableCell>
                   <TableCell>
                     <TableCellLayout className={styles.statusCell}>
-                      <RowStatus row={row} onRetry={disabled ? undefined : onRetry} />
+                      {isNotReviewable(row) ? (
+                        <>
+                          <Badge appearance="tint" color="warning">
+                            Can’t be reviewed
+                          </Badge>
+                          <Text size={200}>{notReviewableMessage}</Text>
+                        </>
+                      ) : (
+                        <RowStatus row={row} onRetry={disabled ? undefined : onRetry} />
+                      )}
                     </TableCellLayout>
                   </TableCell>
                 </TableRow>

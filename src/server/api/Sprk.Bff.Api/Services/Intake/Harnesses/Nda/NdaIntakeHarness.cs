@@ -1642,8 +1642,15 @@ public class NdaIntakeHarness : IIntakeHarness
     private static Guid? DraftIdOf(IntakeHarnessRequest request) =>
         request.Content.FirstOrDefault()?.DocumentId is { } id && id != Guid.Empty ? id : null;
 
-    private static bool IsDocx(IntakeSourceFile source) =>
-        string.Equals(Path.GetExtension(source.FileName), ".docx", StringComparison.OrdinalIgnoreCase);
+    private static bool IsDocx(IntakeSourceFile source) => IsReviewableFileName(source.FileName);
+
+    /// <summary>
+    /// The one file rule of the NDA harness (the engines read .docx only): the harness holds a subject whose draft fails it
+    /// (<see cref="NdaIntakeCodes.SourceNotDocx"/>), and the Front Door's picker and submit refuse such a file before a run starts
+    /// (<see cref="IntakeSubjectClassifier.IsReviewableAsync"/>, task 021 review).
+    /// </summary>
+    internal static bool IsReviewableFileName(string? fileName) =>
+        string.Equals(Path.GetExtension(fileName), ".docx", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The engine dispatch a stored step result points at: its kind must be <paramref name="kind"/> and its reference exactly the output

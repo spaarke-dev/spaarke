@@ -19,11 +19,13 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <see cref="MaxListedDocuments"/>), subjects = the ticked documents in tick order, the picker's cached classifications, the ticked
 /// documents the server's own cached classification does not rate as the request type (asserted), and the requester's bounded notes.
 /// 3. The run made the request's current run (<see cref="IntakeRunStore.MakeCurrentRunAsync"/>), so "already submitted" holds from here
-/// on, before the job's first stage. 4. The <see cref="IntakeRunJobHandler.CreateJob"/> send through the ADR-004
+/// on, before the job's first stage; best effort (a fault is logged and the send goes on: the Receive stage makes the run current too).
+/// 4. The <see cref="IntakeRunJobHandler.CreateJob"/> send through the ADR-004
 /// <see cref="JobSubmissionService"/>. 5. The <see cref="EnqueuedMarker"/> marker (task 014's marker-after-send rule).</para>
 /// <para><b>Idempotent.</b> A repeat with the same subject set (order-insensitive) returns the same run, re-doing only what is missing
 /// (current run, the first send of a run that awaits it); a different set, or a request that is already another run's, is
-/// <see cref="FrontDoorSubmitOutcome.AlreadySubmitted"/>.</para>
+/// <see cref="FrontDoorSubmitOutcome.AlreadySubmitted"/>. Two concurrent submits create one row: the one whose create found the row
+/// already there compares the sets the same way, so a different set is refused and sends nothing.</para>
 /// <para><b>A failed send holds the run</b> (main-session decision 2026-12-02): status stays Pending, the state is held at Receive with
 /// <see cref="IntakeRunCodes.EnqueueFailed"/>, through the store's own claim and fenced write, so the run re-drive (task 023,
 /// <c>requireHeld: true</c>) recovers it; the submit is still accepted. A hold write that fails releases the claim it took (021a review
@@ -161,9 +163,11 @@ public class FrontDoorIntake
 
             var seed = new IntakeRunSeed(subjectIds.ToList(), classifications, asserted, reasons);
             createAttempted = true;
+            IntakeRunCreation creation;
             try
             {
-                await _store.CreateRunAsync(requestId, PassKey, [.. subjectIds, .. listed], correlation, initiatedBy: null, ct, seed).ConfigureAwait(false);
+                creation = await _store.TryCreateRunAsync(requestId, PassKey, [.. subjectIds, .. listed], correlation, initiatedBy: null, ct, seed)
+                    .ConfigureAwait(false);
             }
             catch (IntakeRunOwnerRefusedException ex)
             {
@@ -173,12 +177,29 @@ public class FrontDoorIntake
                 return FrontDoorSubmitResult.OwnerUnresolved(runId);
             }
 
+            if (!creation.Created)
+            {
+                // Task 021 review: a concurrent submit created the run first. It holds THAT submit's subjects, so it is this submit's run only
+                // when the sets match (the same rule as a resubmit); otherwise nothing is sent for this one.
+                _logger.LogInformation("Front Door submit: request {RequestId} run {RunId} was created by a concurrent submit", requestId, runId);
+                var created = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+                if (created is null)
+                {
+                    return FrontDoorSubmitResult.Unavailable(runId);
+                }
+
+                createAttempted = false;
+                return await ResubmitAsync(requestId, runId, created, subjectIds, correlation, ct).ConfigureAwait(false);
+            }
+
             _logger.LogInformation(
                 "Front Door submit: request {RequestId} run {RunId} created with {SubjectCount} subjects, {ListedCount} listed, {CachedCount} classified, {AssertedCount} asserted, {NoteCount} notes",
                 requestId, runId, subjectIds.Count, listed.Count, classifications.Count, asserted.Count, reasons.Count);
 
-            // 3. Current from the create on.
-            await MakeCurrentAsync(requestId, runId, ct).ConfigureAwait(false);
+            // 3. Current from the create on, best effort (task 021 review): a fault here must not hold a run whose send can still go. The
+            // Receive stage makes the run current anyway; until it does, the classify route can still classify (no write but its cache)
+            // and a repeated submit makes it current.
+            await MakeCurrentAfterCreateAsync(requestId, runId, ct).ConfigureAwait(false);
 
             // 4–5. Send, then mark.
             return await SendAsync(requestId, runId, correlation, ct).ConfigureAwait(false);
@@ -236,6 +257,27 @@ public class FrontDoorIntake
         }
     }
 
+    /// <summary>
+    /// Right after the create, best effort (task 021 review): a fault is logged (ids and the exception type) and the submit goes on to send.
+    /// The caller's own cancellation still propagates.
+    /// </summary>
+    private async Task MakeCurrentAfterCreateAsync(Guid requestId, Guid runId, CancellationToken ct)
+    {
+        try
+        {
+            await MakeCurrentAsync(requestId, runId, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Front Door submit: run {RunId} of request {RequestId} not made current after its create ({ExceptionType}); sending it anyway",
+                runId, requestId, ex.GetType().Name);
+        }
+    }
+
     /// <summary>After a fault, best effort and under its own budget: the held run becomes current, so the request reads as submitted.</summary>
     private async Task MakeCurrentAfterFaultAsync(Guid requestId, Guid runId)
     {
@@ -286,15 +328,17 @@ public class FrontDoorIntake
 
     /// <summary>
     /// True when the existing run is this request's intake run and no job of it is known to have been sent or worked on: Pending, no
-    /// stage completed, not held, not claimed, no marker. Only such a run is sent (again).
+    /// stage completed, not held, no live claim, no marker. Only such a run is sent (again). A claim older than
+    /// <see cref="IntakeRunStore.ClaimLease"/> counts as absent (task 021 review): it is the claim of a hold whose write and release both
+    /// failed (or of a delivery that died), and <see cref="IntakeRunStore.TryClaimAsync"/> takes such a claim over too.
     /// </summary>
-    private static bool AwaitsItsFirstSend(IntakeRunSnapshot run, Guid requestId) =>
+    private bool AwaitsItsFirstSend(IntakeRunSnapshot run, Guid requestId) =>
         run.RequestId == requestId
         && run.JobType == (int)ProcessingJobType.IntakeRun
         && run.Status == (int)ProcessingJobStatus.Pending
         && run.State.Completed.Count == 0
         && run.State.Held is null
-        && run.State.Claim is null
+        && (run.State.Claim is null || _time.GetUtcNow() - run.State.Claim.At >= IntakeRunStore.ClaimLease)
         && !run.State.Markers.ContainsKey(EnqueuedMarker);
 
     /// <summary>
@@ -350,8 +394,9 @@ public class FrontDoorIntake
             _logger.LogWarning("Front Door submit: run {RunId}: the hold after a failed send was not written ({ExceptionType})", runId, ex.GetType().Name);
             if (owner is not null)
             {
-                // 021a finding 1: the hold took the claim and its write failed. Left in place, the claim would keep every later submit from
-                // sending the run and the re-drive would answer NOT_HELD. Best effort: an unreleased claim still expires after its lease.
+                // 021a finding 1: the hold took the claim and its write failed. Left in place, the claim keeps every later submit from
+                // sending the run, and the re-drive answers NOT_HELD, until IntakeRunStore.ClaimLease has passed. Best effort: if this release
+                // fails too, the first submit after the lease sends the run (AwaitsItsFirstSend treats an older claim as absent).
                 try
                 {
                     await _store.ReleaseClaimAsync(runId, owner, CancellationToken.None).ConfigureAwait(false);

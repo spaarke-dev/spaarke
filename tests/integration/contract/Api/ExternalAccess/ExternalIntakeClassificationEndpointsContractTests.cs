@@ -61,6 +61,8 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     private readonly Mock<IDataverseService> _rows = new();
     private IOptionsMonitor<IntakePipelineOptions>? _optionsOverride;
     private string _eTag = ETag;
+    private readonly Dictionary<Guid, string> _fileNames = new();
+    private bool _partnerServiceRequestsEnabled;
 
     public ExternalIntakeClassificationEndpointsContractTests()
         : this(new IntakeRunTestBed())
@@ -77,6 +79,10 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
             .ReturnsAsync(Registry(ndaThreshold: 0.8));
         _bed.TextReader.Setup(r => r.ReadVersionTagAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _eTag);
+        // Task 021 review: the file the harness would locate; a Word file unless a test names another (FileNames).
+        _bed.TextReader.Setup(r => r.LocateSourceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) =>
+                new IntakeSourceFile(id, "drive", "item", _fileNames.TryGetValue(id, out var name) ? name : "SYNTHETIC draft.docx"));
 
         // The run-status route's record read (the "other route" of the settings test): the request names its requester.
         _rows.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -135,11 +141,14 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         _bed.Dataverse.Seed(request);
     }
 
-    private static ExternalModuleRegistry ProductionRegistry()
+    private static ExternalModuleRegistry ProductionRegistry(bool partnerServiceRequestsEnabled)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ExternalAccess:PartnerServiceRequestsEnabled"] = partnerServiceRequestsEnabled ? "true" : "false",
+        }).Build());
         services.AddExternalAccess();
         return services.BuildServiceProvider().GetRequiredService<ExternalModuleRegistry>();
     }
@@ -164,7 +173,7 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
             opt.AddPolicy("dataverse-query", _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("dataverse-query-test"));
         });
         builder.Services.AddSingleton<ICallerPrincipalResolver>(new ExternalTodoScopeTestFixture.StubCallerPrincipalResolver { Principal = principal });
-        builder.Services.AddSingleton(ProductionRegistry());
+        builder.Services.AddSingleton(ProductionRegistry(_partnerServiceRequestsEnabled));
         builder.Services.AddSingleton<ExternalDataService>(_data);
         builder.Services.AddSingleton<IDataversePrivilegeChecker>(_ceiling);
         builder.Services.AddSingleton(_optionsOverride ?? _bed.Options);
@@ -238,7 +247,7 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
 
     private static void ShouldBeTheContractShape(JsonObject body) =>
         body.Select(p => p.Key).Should().BeEquivalentTo(
-            "documentId", "status", "typeKey", "typeLabel", "confidence", "matchesRequestType", "suggested", "source");
+            "documentId", "status", "typeKey", "typeLabel", "confidence", "matchesRequestType", "suggested", "source", "reviewable");
 
     // ---- §8 shapes ----
 
@@ -257,8 +266,40 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
         body["matchesRequestType"]!.GetValue<bool>().Should().BeTrue();
         body["suggested"]!.GetValue<bool>().Should().BeTrue();
         body["source"]!.GetValue<string>().Should().Be("classifier");
+        body["reviewable"]!.GetValue<bool>().Should().BeTrue("a Word file");
         text.Should().NotContain(IntakeRunTestBed.SecretDocumentText).And.NotContain(IntakeRunTestBed.SecretReasoning);
         _bed.Logs.AllText().Should().NotContain(IntakeRunTestBed.SecretDocumentText).And.NotContain(IntakeRunTestBed.SecretReasoning);
+    }
+
+    [Theory]
+    [InlineData("SYNTHETIC nda.pdf")]
+    [InlineData("SYNTHETIC nda.doc")]
+    [InlineData("SYNTHETIC nda")]
+    public async Task Classify_AnNdaThatIsNotAWordFile_IsNotReviewable_AndNeverSuggested(string fileName)
+    {
+        // Task 021 review: the NDA harness reads .docx only (its SourceNotDocx hold). The picker learns it here, so the file is never pre-ticked.
+        _fileNames[Upload] = fileName;
+
+        var (status, body, _) = await ClassifyAsync(WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        ShouldBeTheContractShape(body!);
+        body!["matchesRequestType"]!.GetValue<bool>().Should().BeTrue("it is still recognised as an NDA");
+        body["reviewable"]!.GetValue<bool>().Should().BeFalse();
+        body["suggested"]!.GetValue<bool>().Should().BeFalse("a file the review cannot read is never pre-ticked");
+    }
+
+    [Fact]
+    public async Task Classify_ARequestTypeWithNoFileRule_IsReviewable_WithoutLocatingTheFile()
+    {
+        var bed = new IntakeRunTestBed(requestType: 100000002); // Policy Question: no harness file rule
+        var test = new ExternalIntakeClassificationEndpointsContractTests(bed);
+        test._fileNames[Upload] = "SYNTHETIC question.pdf";
+
+        var (_, body, _) = await test.ClassifyAsync(WorkforceContact(Requester));
+
+        body!["reviewable"]!.GetValue<bool>().Should().BeTrue();
+        bed.TextReader.Verify(r => r.LocateSourceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -744,6 +785,24 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     }
 
     [Fact]
+    public async Task Submit_ATickedFileTheRequestTypesReviewCannotRead_Is400_SubjectsInvalid_AndWritesNothing()
+    {
+        // Task 021 review: one .pdf among the ticked NDA files would hold the whole run at its target step (SourceNotDocx). Submit refuses it
+        // with the existing selection code instead; the harness hold stays as the email door's backstop.
+        SeedUpload(SecondUpload, Requester);
+        _fileNames[SecondUpload] = "SYNTHETIC signed copy.pdf";
+        RequestAsCreated();
+
+        var (status, body, text) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload, SecondUpload));
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body!["errorCode"]!.GetValue<string>().Should().Be(ExternalIntakeEndpoints.ErrorSubjectsInvalid);
+        text.Should().NotContain("signed copy", "the file name is not echoed");
+        _bed.Dataverse.Writes.Should().BeEmpty();
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Submit_ANoteOfExactly1000Characters_IsAccepted()
     {
         RequestAsCreated();
@@ -813,15 +872,79 @@ public sealed class ExternalIntakeClassificationEndpointsContractTests
     }
 
     [Fact]
-    public async Task SubmitRoute_DeclaresTheUploadCeiling_AndTheDataverseQueryLimiter()
+    public async Task SubmitRoute_DeclaresTheCreateRouteCeiling_NotTheUploadSet_AndTheDataverseQueryLimiter()
     {
+        // uac-r2 ruling (task 021 review): submit completes the requester's own create, so it declares the create route's set.
         await using var app = await StartAsync(WorkforceContact(Requester));
 
         var endpoint = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Single(e => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "SubmitExternalServiceRequestForReview");
 
         endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("dataverse-query");
-        endpoint.Metadata.OfType<WorkforceCeilingMetadata>().Single().Requirements
-            .Should().BeEquivalentTo(WorkforceRoleCeilingGate.UploadServiceRequestDocument);
+        var requirements = endpoint.Metadata.OfType<WorkforceCeilingMetadata>().Single().Requirements;
+        requirements.Should().BeEquivalentTo(WorkforceRoleCeilingGate.SubmitServiceRequest);
+        requirements.Should().NotBeEquivalentTo(WorkforceRoleCeilingGate.UploadServiceRequestDocument);
+    }
+
+    /// <summary>The Workforce role as the owner grants it, less Create on the service request (document Create and request AppendTo kept).</summary>
+    private void RoleWithoutRequestCreate()
+    {
+        var withoutRequestCreate = WorkforceCeilingDouble.OwnerPrerequisite.ToDictionary(p => p.Key, p => p.Value);
+        withoutRequestCreate["sprk_servicerequest"] = AccessRights.Read | AccessRights.AppendTo | AccessRights.Delete;
+        _ceiling.Ceiling = WorkforceRoleCeiling.Available(withoutRequestCreate);
+    }
+
+    [Fact]
+    public async Task Submit_AWorkforceContactWhoseRoleLacksCreateOnTheRequest_Is403_BeforeAnyRecordOrDocumentRead()
+    {
+        // The role can still upload (document Create, request AppendTo): only the create route's ceiling refuses it.
+        RoleWithoutRequestCreate();
+        RequestAsCreated();
+        _data.RequesterReadFault = new InvalidOperationException("the record gate must not be asked");
+
+        var (status, body, _) = await SubmitAsync(WorkforceContact(Requester), Selection(Upload));
+
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body!["reasonCode"]!.GetValue<string>().Should().Be(WorkforceRoleCeilingGate.DenyBaselinePrivilegeMissing);
+        _bed.Dataverse.Mock.Invocations.Should().BeEmpty("no request, document or run is read before the ceiling refuses");
+        _bed.Dataverse.Writes.Should().BeEmpty();
+        _bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("ciam-partner")]
+    [InlineData("licensed-systemuser")]
+    public async Task Submit_ACallerTheCeilingDoesNotApplyTo_SkipsIt_AndIs202(string kind)
+    {
+        // Must-not-fire control: the ceiling binds workforce contacts only. A CIAM partner contact and a licensed systemuser keep their own
+        // access, so a role without request Create neither refuses them nor is read.
+        RoleWithoutRequestCreate();
+        RequestAsCreated();
+        var documentId = Guid.Parse("021c5000-0000-4000-8000-0000000000e2");
+        CallerPrincipal caller;
+        if (kind == "ciam-partner")
+        {
+            // A CIAM partner reaches a service request only with the partner switch on (FR-06).
+            _partnerServiceRequestsEnabled = true;
+            caller = new CallerPrincipal
+            {
+                Plane = CallerPrincipalPlane.CiamContact,
+                ContactId = Requester,
+                SystemUserId = null,
+                Email = "partner@firm.test",
+                ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            };
+            SeedStampedUpload(documentId, "by-contact-caller");
+        }
+        else
+        {
+            caller = WorkforceSystemUser(Requester, SystemUser);
+            SeedStampedUpload(documentId, "by-systemuser-caller");
+        }
+
+        var (status, body, _) = await SubmitAsync(caller, Selection(documentId));
+
+        status.Should().Be(HttpStatusCode.Accepted, body?.ToJsonString());
+        _ceiling.Reads.Should().Be(0, "the ceiling does not apply, so the role is never read");
     }
 }

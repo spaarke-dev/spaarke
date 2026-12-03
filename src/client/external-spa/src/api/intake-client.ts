@@ -165,6 +165,11 @@ export interface DocumentClassification {
   matchesRequestType: boolean;
   suggested: boolean;
   source: 'classifier' | 'profile';
+  /**
+   * The request type's review can read the file's format (NDA: .docx only; a type with no file rule: always true). A file that is
+   * not reviewable is never suggested, and submit refuses it (400 `EXT_INTAKE_SUBJECTS_INVALID`).
+   */
+  reviewable: boolean;
 }
 
 /** Classify one uploaded file (synchronous on the server, 60 s budget; the caller runs at most 3 at a time). */

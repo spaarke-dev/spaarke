@@ -190,6 +190,23 @@ public class IntakeRunStore
         string correlationId,
         Guid? initiatedBy,
         CancellationToken ct,
+        IntakeRunSeed? seed = null) =>
+        (await TryCreateRunAsync(requestId, passKey, contentDocumentIds, correlationId, initiatedBy, ct, seed).ConfigureAwait(false)).RunId;
+
+    /// <summary>
+    /// <see cref="CreateRunAsync"/>, reporting whether THIS call wrote the row (task 021 review): <see cref="IntakeRunCreation.Created"/> is
+    /// false when the row already existed for the same request (a retry, or a concurrent door call that created it first). Such a row
+    /// holds the other caller's state, not <paramref name="seed"/>; a door that seeds the run compares it before acting on it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A row with that id exists but belongs to another request or is not an intake run.</exception>
+    /// <exception cref="IntakeRunOwnerRefusedException">No owner team resolves for the request; no row was written.</exception>
+    public virtual async Task<IntakeRunCreation> TryCreateRunAsync(
+        Guid requestId,
+        string passKey,
+        IReadOnlyList<Guid> contentDocumentIds,
+        string correlationId,
+        Guid? initiatedBy,
+        CancellationToken ct,
         IntakeRunSeed? seed = null)
     {
         var runId = RunIdFor(requestId, passKey);
@@ -233,7 +250,7 @@ public class IntakeRunStore
         try
         {
             await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
-            return runId;
+            return new IntakeRunCreation(runId, Created: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -249,7 +266,7 @@ public class IntakeRunStore
                 throw new InvalidOperationException($"Run {runId} exists but is not this request's intake run.");
             }
 
-            return runId;
+            return new IntakeRunCreation(runId, Created: false);
         }
     }
 

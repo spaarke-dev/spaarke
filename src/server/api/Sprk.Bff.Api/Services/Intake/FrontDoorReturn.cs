@@ -273,21 +273,16 @@ public class FrontDoorReturn : IIntakeDoorReturn
     }
 
     /// <summary>
-    /// Task 021c-3: every (subject, role) the release must cover, subject by subject. The subjects are subject 0 plus every subject a
-    /// stored output key names (<see cref="IntakeSubjectKeys.Split"/>), so a subject whose returned output is missing or moved holds the
-    /// whole run instead of being skipped; each subject's roles are the run's <see cref="IntakeReturnContext.ReturnDocumentRoles"/>. One
-    /// subject: exactly the roles, in order, at today's keys and ids.
+    /// Task 021c-3: every (subject, role) the release must cover, subject by subject. The subjects are 0 to
+    /// <see cref="IntakeReturnContext.SubjectCount"/> - 1, the run's own subject count (task 021 review: never derived from the stored keys,
+    /// so a subject with no stored output at all holds the whole run as <c>output_id_mismatch</c> instead of being missed); each subject's
+    /// roles are the run's <see cref="IntakeReturnContext.ReturnDocumentRoles"/>. One subject: exactly the roles, in order, at today's keys
+    /// and ids.
     /// </summary>
     private static IEnumerable<(int Subject, string Role)> ReturnSlots(IntakeReturnContext context)
     {
-        var subjects = context.DocumentIdsByRole.Keys
-            .Select(key => IntakeSubjectKeys.Split(key).Subject)
-            .Append(0)
-            .Distinct()
-            .Order()
-            .ToList();
         var roles = context.ReturnDocumentRoles.Distinct(StringComparer.Ordinal).ToList();
-        return subjects.SelectMany(subject => roles.Select(role => (subject, role)));
+        return Enumerable.Range(0, Math.Max(1, context.SubjectCount)).SelectMany(subject => roles.Select(role => (subject, role)));
     }
 
     private IntakeDoorReturnOutcome HoldRelease(IntakeReturnContext context, string reason)
