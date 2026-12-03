@@ -413,10 +413,12 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventTypeReads.Should().Be(0);
         _fixture.ContactAccess.Calls.Should().BeEmpty();
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", Guid.Parse("7a1d0000-0000-0000-0000-000000000077"));
         payload.Keys.Should().NotContain(new[] { "sprk_EventType_Ref@odata.bind", "sprk_priority", "sprk_description", "sprk_AssignedTo@odata.bind" },
             "the pre-014b payload: no type, no priority, no description, no assignee");
-        payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(2, "the root and the owner only");
+        payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(3, "the root, the owner and the record-type ref (task 077): no event-type or assignee bind");
+        payload.Keys.Should().Contain(new[] { "sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl" },
+            "every event create, legacy body included, writes the ADR-024 resolver fields (task 077)");
     }
 
     [Theory]

@@ -3693,8 +3693,9 @@ public class ExternalDataService
 
         // R4 task 014b (owner Q-4, S-2): priority (Normal when not sent), description, and the first assignee — a plain bind of
         // the contact the route found in the record's assignable set (setting the first assignee is not a reassign).
-        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes exactly the
-        // pre-014b payload, so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
+        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes the
+        // pre-014b fields (no type, priority, description or assignee; it does get the ADR-024 resolver fields, task 077),
+        // so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
         if (!request.IsLegacyUntypedCreate)
             body[EventPriorityColumn] = priority;
         if (!string.IsNullOrEmpty(request.SprkDescription))
