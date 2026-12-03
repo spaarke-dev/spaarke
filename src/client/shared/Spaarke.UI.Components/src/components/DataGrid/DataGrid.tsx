@@ -53,6 +53,7 @@ import type { IDataverseClient, EntityMetadata, SavedQueryResult } from '../../s
 import { XrmDataverseClient } from '../../services/XrmDataverseClient';
 import { OOB_MODAL_SIZES } from '../../utils/adapters/oobModalSizes';
 import { cleanGuid } from '../../utils/guid';
+import { odataFormattedValueOf } from '../../utils/formattedValue';
 import { getXrm } from '../../utils/xrmContext';
 import type { CommandBarAction, DataGridConfiguration, MembershipFilter } from '../../types/DataGridConfiguration';
 import { fetchConfigRecord, resolveSource } from './resolveGridSource';
@@ -729,8 +730,11 @@ export function buildRecordOpenNavArgs(
 }
 
 /**
- * The display label the BFF fetch seam attached for one column: `row['@formattedValues'][column]`
- * (task 061). Undefined when the row has no map, no entry, or the entry is not a non-blank string.
+ * The server display label for one column of a row, from either shape a host can hand the grid (task 061; D-36, #3050):
+ *  1. `row['@formattedValues'][column]` - the map the BFF fetch seam attaches;
+ *  2. the Dataverse annotations a row read through `Xrm.WebApi` carries: `{column}@OData.Community.Display.V1.FormattedValue`,
+ *     and `_{column}_value@OData.Community.Display.V1.FormattedValue` for a lookup (see {@link odataFormattedValueOf}).
+ * The map wins when both are present. Undefined when there is no label or it is not a non-blank string.
  */
 export function formattedLabelOf(row: Record<string, unknown>, column: string): string | undefined {
   const map = row['@formattedValues'];
@@ -738,7 +742,19 @@ export function formattedLabelOf(row: Record<string, unknown>, column: string): 
     const label = (map as Record<string, unknown>)[column];
     if (typeof label === 'string' && label.trim()) return label;
   }
-  return undefined;
+  return odataFormattedValueOf(row, column);
+}
+
+/**
+ * The value a cell shows, sorts and exports for `column`: `row[column]`, except for a lookup read through `Xrm.WebApi`,
+ * whose row has no `{column}` key (the raw id sits under `_{column}_value`, its display name in that key's annotation).
+ * There the display name stands in for the value, so the cell, the sort and the export show the name, and never the id.
+ * A lookup with no name is undefined (an empty cell), as before.
+ */
+function cellValueOf(row: Record<string, unknown>, column: string): unknown {
+  const value = row[column];
+  if (value !== undefined) return value;
+  return row[`_${column}_value`] !== undefined ? formattedLabelOf(row, column) : undefined;
 }
 
 /** Renderers whose client formatting wins over a server label: dates (task 098 calendar-day rule) and percentages. */
@@ -882,8 +898,8 @@ export function compareColumnValues(
   b: Record<string, unknown>,
   column: { name: string; renderer: string }
 ): number {
-  const aVal = a[column.name];
-  const bVal = b[column.name];
+  const aVal = cellValueOf(a, column.name);
+  const bVal = cellValueOf(b, column.name);
   if (column.renderer === 'currency') {
     const aAmount = moneyAmountOf(aVal);
     const bAmount = moneyAmountOf(bVal);
@@ -924,7 +940,7 @@ export function cellExportText(
   record: Record<string, unknown>,
   column: { name: string; renderer: string; isPrimaryName?: boolean }
 ): string | undefined {
-  const value = record[column.name];
+  const value = cellValueOf(record, column.name);
   const renderer = column.isPrimaryName ? 'default' : column.renderer;
   if (DATE_RENDERERS.has(renderer)) {
     const shown = renderCellValue(value, renderer, formattedLabelOf(record, column.name));
@@ -1591,10 +1607,12 @@ export const DataGrid: React.FC<DataGridProps> = props => {
         ),
         renderCell: item => {
           const value = item[col.name];
+          // What the cell shows: the value, or for an Xrm-read lookup its display name (cellValueOf).
+          const shownValue = cellValueOf(item, col.name);
 
           if (col.isPrimaryName && resolved) {
             const idValue = String(item[resolved.primaryIdAttribute] ?? item._rowId ?? '');
-            const label = renderCellValue(value, 'default', formattedLabelOf(item, col.name)) || '(no name)';
+            const label = renderCellValue(shownValue, 'default', formattedLabelOf(item, col.name)) || '(no name)';
             const link = React.createElement(
               Link,
               {
@@ -1621,7 +1639,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           if (customRenderer) {
             return customRenderer(value, item) as React.ReactNode;
           }
-          const text = renderCellValue(value, col.renderer, formattedLabelOf(item, col.name));
+          const text = renderCellValue(shownValue, col.renderer, formattedLabelOf(item, col.name));
           return effectiveTruncateWithTooltip ? <TruncatedCellText text={text} /> : text;
         },
       })

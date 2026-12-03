@@ -8,6 +8,7 @@ import { CheckmarkCircle20Regular, DismissCircle20Regular } from '@fluentui/reac
 import { IDatasetColumn, IDatasetRecord } from '../types/DatasetTypes';
 import { ColumnRenderer, DataverseAttributeType } from '../types/ColumnRendererTypes';
 import { isDateOnlyString, parseDueDate } from '../utils/dateLocal';
+import { odataFormattedValueOf } from '../utils/formattedValue';
 
 /**
  * Column renderer registry
@@ -237,8 +238,7 @@ export class ColumnRendererService {
     if (value == null) return '';
 
     // Use formatted value if available (e.g., "columnname@OData.Community.Display.V1.FormattedValue")
-    const formattedValue =
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) || String(value);
+    const formattedValue = odataFormattedValueOf(record, column.name) ?? String(value);
 
     return (
       <Badge appearance="outline" color="informative">
@@ -258,8 +258,7 @@ export class ColumnRendererService {
     if (value == null) return '';
 
     // Multi-select values come as comma-separated string or array
-    const formattedValue =
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) || String(value);
+    const formattedValue = odataFormattedValueOf(record, column.name) ?? String(value);
     const options = formattedValue.split(';').map((s: string) => s.trim());
 
     return (
@@ -291,10 +290,7 @@ export class ColumnRendererService {
 
     // Lookup formatted value is in columnname_formatted or @OData annotation
     const lookupName =
-      (record[`${column.name}_formatted`] as string) ||
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) ||
-      (record[`_${column.name}_value@OData.Community.Display.V1.FormattedValue`] as string) ||
-      String(value);
+      (record[`${column.name}_formatted`] as string) || odataFormattedValueOf(record, column.name) || String(value);
 
     // Could add click handler to open related record (future enhancement)
     return <Link>{lookupName}</Link>;
