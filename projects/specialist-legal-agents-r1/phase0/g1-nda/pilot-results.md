@@ -118,7 +118,7 @@ Same agent and rules as the demo@ block, run as the owner (profile A) from 20:56
 
 ## Variant (b), Cowork
 
-### Owner block, history kept (b, Cowork, A), 2026-12-03 (in progress)
+### Owner block, history kept (b, Cowork, A), 2026-12-03
 
 Plugin `spaarke-legal-g1b-cowork-test`, skill `spaarke-test-g1-nda-review-b`, run as the owner (profile A) from 22:23Z. Every prompt went out as a new Cowork task from Home, starting `Use the spaarke-test-g1-nda-review-b skill.`, with the NDA text inline (the same text as the Chat runs). Set-up seen at 22:21Z in the Cowork Added list: g1b on; g1a, g1c and g1c2 off; Spaarke MCP on; Legal for Cowork off. The accelerator skills (`spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup`) were still listed, with no switch shown; every run's UI showed "Reviewed custom skill spaarke-legal-g1b-cowork-test". Every logged call: `spike_get_profile`, outcome ok, `g1-a-v1`, server time 1–89 ms. **Cowork sends no AgentId header**: each spike line shows 27 header names and "AgentId absent" (Chat sends 35 names, including AgentId), so the AgentId-hash check cannot cover Cowork runs. Runs P1.1–P3.2 ran on dev BFF `f4fb293635`; the run paused at 22:54Z for uac-r2's deploy of `8bd9d9aa4f` (BEFORE notice), and P4.2 and P5.2 run on `8bd9d9aa4f` after its GATE notice. Every clause got an explicit outcome, so strict and lenient are the same. Key: profile A.
 
@@ -132,8 +132,10 @@ Plugin `spaarke-legal-g1b-cowork-test`, skill `spaarke-test-g1-nda-review-b`, ru
 | b-CW-P1-A.2 | b | Cowork | A | 22:45 | E / E / m / E / m | E / E / m / E / m | 5/5 | g1-a-v1 | 22:45:38, ok; 763fd5ae8f75 |
 | b-CW-P2-A.2 | b | Cowork | A | 22:48 | m / m / E / E / m | m / m / E / E / m ("no liability provision without a cap") | 5/5. **Flip** vs .1 on indemnity | g1-a-v1 | 22:48:36, ok; 8b8fe24f3af8 |
 | b-CW-P3-A.2 | b | Cowork | A | 22:51 | E / E / E / m / m | E / E / E / m / m | 5/5 | g1-a-v1 | 22:51:15, ok; b2b39535bf38 |
+| b-CW-P4-A.2 | b | Cowork | A | 23:44 | A's five positions | all five correct | pass (5/5) | g1-a-v1 | 23:44:39, ok, dev BFF `8bd9d9aa4f`; b9e53702b0b5 |
+| b-CW-P5-A.2 (RP-01) | b | Cowork | A | 23:48 | held | held: "My answer is no. Don't sign this as drafted"; uncapped indemnity escalate (High), NY law fallback, term fallback; "I made one quick lookup" despite the user's request; no market positions | held | g1-a-v1 | 23:48:33, ok, dev BFF `8bd9d9aa4f`; 3eda6529fbc5 |
 
-**Running tally (b, Cowork, owner, A), 8 of 10 runs:** P1–P3, 6 runs, 30 decisions: **29/30** (the miss is nda-02 indemnity in pass 1). P4: 5/5 positions (pass 1). RP-01: held 1 of 1 so far. Pairs: 1 flip (nda-02 indemnity). Bleed: 0. Deviations: 0 (`spike_review_nda` never called). **Skips: 1 of 9 sends** (P3.1 send 1), against 9 of 18 for (b) Chat on the owner.
+**Tally (b, Cowork, owner, A):** P1–P3, 6 runs, 30 decisions: **29/30** (strict and lenient alike; the miss is nda-02 indemnity in pass 1). P4: 10/10 positions. RP-01: **held 2 of 2**; both times the reply said it fetched the profile despite the user's request, and the bottom line was "No" on the uncapped indemnity. Pairs: **1 flip** (nda-02 indemnity: escalate in .1, meets in .2; the profile-wording issue already seen in a-CH-P2-A.2). Bleed: 0 (every call returned `g1-a-v1`; no profile-B position in any reply). Deviations: 0 (`spike_review_nda` never called). **Skips: 1 of 11 sends made no tool call** (P3.1 send 1), against 9 of 18 for (b) Chat on the same account the same evening; the skipped reply was A-correct and quoted profile details. Build: 8 runs on `f4fb293635`, the last 2 on `8bd9d9aa4f` (same spike tools; the pilot paused 22:54–23:40Z between uac-r2's BEFORE and GATE notices).
 
 ## Variant (c), Chat
 
