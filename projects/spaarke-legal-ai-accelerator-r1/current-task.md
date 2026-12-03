@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | **Done 2026-12-03** | PR #3592 MERGED (`67e5b1e288`): skills renamed `spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup` (Copilot rule R3); package v0.2 with an "Updating from version 0.1" section in Read me first; `build_accelerator.py` runs `scripts/quality/check-copilot-packages.py` on every build (result in the gate results; `-ForUpload` / `--for-upload` fails the build on a guard failure, a normal build says "NOT UPLOADABLE"). `src/accelerators` here = master (`5022327d89`, `0819e9fb7f`). OneDrive: the 4 live skill folders renamed in place, 9 skill files + 3 Start-here docx replaced (byte-exact); old copies in `Spaarke test archive (not current)/2026-12-03 old skill names (before PR 3592)`. Coordination told. Guard worktree + branch removed. #3559 (standards line) also merged and synced earlier |
-| **Next action** | Owner: in Cowork, turn off any old-name skills (nda-review etc.) if they still show, and re-paste the Agent Builder D2/D3 instructions from the new recipes (they now say `/spaarke-…`). Then the open lanes below (WP-7 first) |
+| **Next action** | Owner: in Cowork, turn off any old-name skills (nda-review etc.) if they still show, and re-paste the Agent Builder D2/D3 instructions from the new recipes (they now say `/spaarke-…`). When the owner says the old names are off, tell copilot-platform-coordination (it adds that to register row X14; swap recorded in its PR #3607). Then the open lanes below (WP-7 first) |
 | **Uncommitted** | None. Never commit the owner's untracked `notes/copilot v claude nda comparison/` |
 
 ## Active lanes
