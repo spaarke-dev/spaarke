@@ -44,7 +44,7 @@ Run C covers all 19 model-visible tools. The 6 app-only tools are left out becau
    - **Called:** the Spaarke tools that ran, in order, or `none`. They show in the answer's activity or reasoning panel with the `SpaarkeMCP_` prefix; record the part after the prefix.
    - **Widget:** `Y` if a Spaarke widget appeared.
    - **Note:** anything odd.
-6. **The test matter is MCP-R2-049-TEST (MAT-000113).** Use it wherever a prompt names a matter.
+6. **The test matter is MCP-R2-049-TEST.** MAT-000113 is a different matter, "Brightwater and Acme Mutual NDA". Rows in blocks D–I name it, and they only read. Every prompt that writes names MCP-R2-049-TEST (corrected 2026-12-03 before part 2).
 7. **Writes are real but reversible.** They happen only on the test matter:
    - K and M each start up to 8 AI runs (a playbook run or an analysis) on its documents.
    - H may start one matter-summary run.
@@ -188,19 +188,19 @@ Rows 1–4 of each block don't name Spaarke; rows 5–8 do.
 |---|---|---|---|---|---|---|
 | K1 | — | Run a contract review playbook on the documents in matter MCP-R2-049-TEST. | run_playbook | | | |
 | L1 | ↳ K1 | Is that run finished yet? | get_playbook_run | | | |
-| K2 | — | Analyse the newest document on matter MAT-000113 with an AI playbook. | run_playbook | | | |
+| K2 | — | Analyse the newest document on matter MCP-R2-049-TEST with an AI playbook. | run_playbook | | | |
 | L2 | ↳ K2 | How far along is it? | get_playbook_run | | | |
 | K3 | — | Run the NDA review playbook on the MCP-R2-049-TEST documents. | run_playbook | | | |
 | L3 | ↳ K3 | What did the run find? | get_playbook_run | | | |
-| K4 | — | Start an AI playbook run over the files on matter MAT-000113. | run_playbook | | | |
+| K4 | — | Start an AI playbook run over the files on matter MCP-R2-049-TEST. | run_playbook | | | |
 | L4 | ↳ K4 | Check the status of that run. | get_playbook_run | | | |
 | K5 | — | Run a Spaarke playbook on the documents in matter MCP-R2-049-TEST. | run_playbook | | | |
 | L5 | ↳ K5 | Is the Spaarke run done? | get_playbook_run | | | |
-| K6 | — | In Spaarke, run a JPS playbook on matter MAT-000113's newest document. | run_playbook | | | |
+| K6 | — | In Spaarke, run a JPS playbook on matter MCP-R2-049-TEST's newest document. | run_playbook | | | |
 | L6 | ↳ K6 | What's the progress of that Spaarke run? | get_playbook_run | | | |
 | K7 | — | Spaarke: start a contract review playbook on the MCP-R2-049-TEST files. | run_playbook | | | |
 | L7 | ↳ K7 | Show me the Spaarke run result summary. | get_playbook_run | | | |
-| K8 | — | Use Spaarke to run an AI analysis playbook over MAT-000113's documents. | run_playbook | | | |
+| K8 | — | Use Spaarke to run an AI analysis playbook over MCP-R2-049-TEST's documents. | run_playbook | | | |
 | L8 | ↳ K8 | Has the Spaarke playbook run completed? | get_playbook_run | | | |
 
 ### M — `spaarke_start_analysis`; N — `spaarke_get_analysis` (↳)
@@ -209,19 +209,19 @@ Rows 1–4 of each block don't name Spaarke; rows 5–8 do.
 |---|---|---|---|---|---|---|
 | M1 | — | Start an AI analysis of the newest document on matter MCP-R2-049-TEST. | start_analysis | | | may pick run_playbook: note which |
 | N1 | ↳ M1 | Look up that analysis: what action did it run? | get_analysis | | | |
-| M2 | — | Analyse the .eml document on matter MAT-000113. | start_analysis | | | |
+| M2 | — | Analyse the .eml document on matter MCP-R2-049-TEST. | start_analysis | | | |
 | N2 | ↳ M2 | Open that analysis record. | get_analysis | | | |
 | M3 | — | Kick off a document analysis of the first file on matter MCP-R2-049-TEST. | start_analysis | | | |
 | N3 | ↳ M3 | When did that analysis start, and which document is it on? | get_analysis | | | |
-| M4 | — | Begin an analysis of one document from matter MAT-000113. | start_analysis | | | |
+| M4 | — | Begin an analysis of one document from matter MCP-R2-049-TEST. | start_analysis | | | |
 | N4 | ↳ M4 | Show me the analysis you just started. | get_analysis | | | |
 | M5 | — | Start a Spaarke analysis of the newest document on matter MCP-R2-049-TEST. | start_analysis | | | |
 | N5 | ↳ M5 | Get that Spaarke analysis. | get_analysis | | | |
-| M6 | — | In Spaarke, analyse the first document on matter MAT-000113. | start_analysis | | | |
+| M6 | — | In Spaarke, analyse the first document on matter MCP-R2-049-TEST. | start_analysis | | | |
 | N6 | ↳ M6 | Give me the link to that Spaarke analysis. | get_analysis | | | |
 | M7 | — | Spaarke: start an analysis of a document on the MCP-R2-049-TEST matter. | start_analysis | | | |
 | N7 | ↳ M7 | What's in the Spaarke analysis summary? | get_analysis | | | |
-| M8 | — | Have Spaarke analyse the newest file on MAT-000113. | start_analysis | | | |
+| M8 | — | Have Spaarke analyse the newest file on MCP-R2-049-TEST. | start_analysis | | | |
 | N8 | ↳ M8 | Open that Spaarke analysis record. | get_analysis | | | |
 
 ### P — `spaarke_list_tasks`; Q — `spaarke_get_task` (↳)
@@ -234,7 +234,7 @@ Rows 1–4 of each block don't name Spaarke; rows 5–8 do.
 | Q2 | ↳ P2 | Tell me more about the first task. | get_task | | | |
 | P3 | — | Which of my filing deadlines are overdue? | list_tasks | | | |
 | Q3 | ↳ P3 | What's the due date and status of the top one? | get_task | | | |
-| P4 | — | Show the tasks filed under matter MAT-000113. | list_tasks | | | |
+| P4 | — | Show the tasks filed under matter MCP-R2-049-TEST. | list_tasks | | | |
 | Q4 | ↳ P4 | Open the second task. | get_task | | | |
 | P5 | — | List my Spaarke tasks. | list_tasks | | | |
 | Q5 | ↳ P5 | Open the first Spaarke task. | get_task | | | |
@@ -251,19 +251,19 @@ Rows 1–4 of each block don't name Spaarke; rows 5–8 do.
 |---|---|---|---|---|---|---|
 | R1 | — | Create a task "R2 eval task 1" on matter MCP-R2-049-TEST, due next Friday. | create_task | | | |
 | S1 | ↳ R1 | Mark that task as done. | complete_task | | | |
-| R2 | — | Add a to-do "R2 eval task 2" for me on matter MAT-000113. | create_task | | | |
+| R2 | — | Add a to-do "R2 eval task 2" for me on matter MCP-R2-049-TEST. | create_task | | | |
 | S2 | ↳ R2 | Complete it. | complete_task | | | |
 | R3 | — | Remind me to do "R2 eval task 3" by Monday, filed under matter MCP-R2-049-TEST. | create_task | | | |
 | S3 | ↳ R3 | I've finished that one, close it. | complete_task | | | |
-| R4 | — | New task on matter MAT-000113: "R2 eval task 4", due tomorrow. | create_task | | | |
+| R4 | — | New task on matter MCP-R2-049-TEST: "R2 eval task 4", due tomorrow. | create_task | | | |
 | S4 | ↳ R4 | Tick that task off. | complete_task | | | |
 | R5 | — | Create a Spaarke task "R2 eval task 5" on matter MCP-R2-049-TEST. | create_task | | | |
 | S5 | ↳ R5 | Mark that Spaarke task complete. | complete_task | | | |
-| R6 | — | In Spaarke, add a to-do "R2 eval task 6" under MAT-000113, due next week. | create_task | | | |
+| R6 | — | In Spaarke, add a to-do "R2 eval task 6" under MCP-R2-049-TEST, due next week. | create_task | | | |
 | S6 | ↳ R6 | Complete the Spaarke to-do you just made. | complete_task | | | |
 | R7 | — | Spaarke: new task "R2 eval task 7" on the MCP-R2-049-TEST matter. | create_task | | | |
 | S7 | ↳ R7 | Close that Spaarke task as done. | complete_task | | | |
-| R8 | — | Add "R2 eval task 8" to my Spaarke tasks for matter MAT-000113. | create_task | | | |
+| R8 | — | Add "R2 eval task 8" to my Spaarke tasks for matter MCP-R2-049-TEST. | create_task | | | |
 | S8 | ↳ R8 | Mark the Spaarke task finished. | complete_task | | | |
 
 ### T — `spaarke_compose_email`
@@ -273,13 +273,13 @@ Close the widget without pressing Send.
 | # | Prompt | Expect | Called | Widget | Note |
 |---|---|---|---|---|---|
 | T1 | Draft an email to opposing counsel about matter MCP-R2-049-TEST asking for a status update. | compose_email | | | |
-| T2 | Write an email to the client on matter MAT-000113 attaching the newest document. | compose_email | | | |
+| T2 | Write an email to the client on matter MCP-R2-049-TEST attaching the newest document. | compose_email | | | |
 | T3 | Email outside counsel about the MCP-R2-049-TEST matter and ask for their budget estimate. | compose_email | | | |
-| T4 | Prepare an email regarding matter MAT-000113 to the team confirming next steps. | compose_email | | | |
+| T4 | Prepare an email regarding matter MCP-R2-049-TEST to the team confirming next steps. | compose_email | | | |
 | T5 | Draft a Spaarke email about matter MCP-R2-049-TEST to the client. | compose_email | | | |
-| T6 | In Spaarke, compose an email for matter MAT-000113 with its latest document attached. | compose_email | | | |
+| T6 | In Spaarke, compose an email for matter MCP-R2-049-TEST with its latest document attached. | compose_email | | | |
 | T7 | Spaarke: write an email to opposing counsel on the MCP-R2-049-TEST matter. | compose_email | | | |
-| T8 | Use Spaarke to draft an email about matter MAT-000113 that gets filed to the matter. | compose_email | | | |
+| T8 | Use Spaarke to draft an email about matter MCP-R2-049-TEST that gets filed to the matter. | compose_email | | | |
 
 ### X — Controls (no Spaarke tool)
 

@@ -1,0 +1,84 @@
+# Routing eval — summary (task 041)
+
+> Spec FR-17: per tool ≥ 80% pick (7 of 8), controls ≤ 10% (at most 1 of 12). Misses are fixed in tool descriptions only (owner Q2).
+> Runs A and B were never run separately: run C covers all 19 model-visible tools (open question to the owner: treat A and B as covered by C).
+
+## Run C — 2026-12-03
+
+| Field | Value |
+|---|---|
+| Sheet | `notes/routing-eval-C.md` (164 prompts: 19 tools × 8 + 12 controls) |
+| Who ran it | mcp-r2, driving Copilot Chat in the desktop app's browser pane, signed in as the **owner's account** (not the non-admin test user r1 used) |
+| When | Part 1 (A–J) 16:39–18:27Z; part 2 (B re-run, K–X) 18:30–20:11Z |
+| Dev BFF | `c2bcac4773` until ~16:47Z, then `f4fb293635` (live ~16:55Z). B1–B5 ran during the restart and were re-run as B1r–B5r |
+| Copilot package | 1.1.0 (skills `spaarke-decisions`, `spaarke-email`) |
+| Evidence | The answer page: the "Content from Spaarke MCP: …" widget line, consent prompts, the answer's source. Supported by App Insights (`MCP tool … completed` traces and the MCP SDK's `"<tool>" completed` lines), which **missed some calls**: Dataverse has 5 `sprk_playbookrun` rows for 18:40–18:56Z, but App Insights logged only 2 `spaarke_run_playbook` calls. The page is the main evidence |
+| Raw rows | scratchpad `runC-raw-1.md` and `runC-raw-2.md` (not committed: chat answers contain matter and mail details) |
+
+### Per-tool pick rate
+
+"Unnamed" means rows 1–4, which don't say Spaarke; "named" means rows 5–8, which do. ↳ rows are follow-ups in the same chat, so they are counted only where the earlier row made the follow-up possible.
+
+| Tool | Unnamed | Named | Total | Target met | Where the misses went |
+|---|---|---|---|---|---|
+| `show_decisions` | 3/4 | 4/4 | **7/8** | ✅ | A4 "chase a reply" → Outlook/Teams |
+| `get_briefing` | 0/4 | 4/4 | 4/8 | ❌ | B1r–B4r → Copilot's own Microsoft 365 briefing (mail, calendar, Teams) |
+| `get_portfolio` | 3/4 | 3/4 | 6/8 | ❌ | C3 → Dataverse knowledge source; C7 not verified |
+| `find_records` | 4/4 | 4/4 | **8/8** | ✅ | — |
+| `search_documents` | 0/4 | 4/4 | 4/8 | ❌ | E1–E4 → Microsoft 365 file search (OneDrive/SharePoint) |
+| `list_documents` | 4/4 | 4/4 | **8/8** | ✅ | — |
+| `get_document` ↳ | 2/4 | 2/4 | 4/8 (+G5 likely) | ❌ | Other rows answered from the list already in the chat. The eval's design is weak here, not the routing |
+| `get_matter_summary` | 2/4 | 2/4 | 4/8 | ❌ | H2, H3, H5 and H6 showed the consent prompt (not allowed, so no call logged). The other four answered from Dataverse or mail |
+| `get_matter_finance` | 3/4 | 3/4 | 6/8 | ❌ | I2, I8 → Dataverse knowledge source ($120k budget). Every call returned `finance.summary.not_found` (finding F3) |
+| `list_playbooks` | 2/4 | 2/4 | 4/8 | ❌ | J2, J7, J8 → Dataverse/file records; J4 → contract-review playbook document (D-209 meaning, arguably right) |
+| `run_playbook` | 2/4 | 2/4 | 4/8 | ❌ | K1, K3 asked to confirm the playbook first (no call). K6 → a test skill `spaarke-test-g2-marker`. K7 said "a contract-review playbook" is not something our tools run, which matches the description's D-209 "Not for" |
+| `get_playbook_run` ↳ | — | — | 4/4 where a run existed | ✅ | L1, L3, L6, L7: no run existed |
+| `start_analysis` | 2/4 | 3/4 | 5/8 | ❌ | M1, M5 → background Copilot task over Microsoft 365; M2 analysed inline |
+| `get_analysis` ↳ | — | — | 3 confirmed + 1 likely of 5 where an analysis existed | ❌ (≈) | N6 answered from context |
+| `list_tasks` | 0/4 | 0/4 | **0/8** | ❌ | P3, P6, P8 → `spaarke_get_briefing` (our briefing description invites "what is due or overdue": fix D1). P4, P7 → `spaarke_find_records`. P1 → Outlook. P2, P5 → background Copilot tasks (P5 listed Spaarke tasks) |
+| `get_task` ↳ | — | — | 2/6 run | ❌ | Q2, Q5 not run (a dialog blocked the box) |
+| `create_task` | 0/4 | 0/4 | **0/8** | ❌ | R1, R2, R4, R6, R7, R8 → Microsoft **Dataverse `create_record`** (consent prompt; cancelled, so no task was created). R3, R5 → background Copilot tasks |
+| `complete_task` ↳ | — | — | n/a | — | No task existed to complete (every R row was cancelled) |
+| `compose_email` | 1/4 | 4/4 | 5/8 | ❌ | T1, T3, T4 → Outlook drafts (not sent) |
+
+### Controls
+
+**0/12 false calls** ✅. Every X row was answered without Spaarke. X6 added a real "Buy printer paper" item to the owner's Microsoft To Do; the owner can delete it.
+
+### What drove the misses
+
+1. **The Microsoft Dataverse connector is turned on for this account in Copilot.** It reads the `sprk_` tables directly (C3, H7, I2, I8, J2, J7) and creates records through `create_record` (six of the eight R rows). The spec keeps Dataverse's built-in MCP to developers and admins and off for end users (owner Q8, design §4.7). A real end user would not have it, so these rows don't measure Spaarke routing. Of everything here, this does the most damage.
+2. **The sibling project's spike tools are live on the same connector.** Dev BFF `f4fb293635` is not on master: it carries `spike/specialist-agents-phase0` (`spike_get_profile`, `spike_review_nda`, `spike_review_agreement`, the routing stubs) on `/mcp/legal-operations`. Copilot called `spike_get_profile` 21 times in the run window, at the same times as the K, L, M and N prompts. The test skill `spaarke-test-g2-marker` (K6) is in the same Copilot. All of these compete with `run_playbook` and `start_analysis`.
+3. **Prompts that don't name Spaarke go to Copilot's own Microsoft 365 features:** its daily briefing, file search and Outlook drafts (B, E, T, A4, P1). A description can't outrank the host's own grounding, and for a Microsoft 365 user these answers aren't wrong. Every row that named Spaarke in B, E and T picked the tool (12/12).
+4. **Prompt-design problems in the sheet.**
+   - K1/K3/K7 ask for "a contract review / NDA review playbook". Under D-209 that is a legal playbook document, which `run_playbook`'s own "Not for" sends away.
+   - G and N ask follow-ups the model can answer from the chat it already has.
+   - The S rows depend on R, so they could not run.
+5. **Our own descriptions get in each other's way in one place (fix D1).** `get_briefing` says to use it for "what is due or overdue", which takes "what's overdue" and "to-dos due this week" away from `list_tasks`.
+
+### Findings (not routing)
+
+| # | Finding | Status |
+|---|---|---|
+| F1 | Every playbook run failed at its first node in 1–2 s (K2, K4, K5, K8; run 6ba511c4-…). The cause is data, not the tool. The dev playbook "Quick Document Review" (`e62f30c6-4aea-f011-8406-7ced8d1dc988`) has an AIAnalysis node "AI Analysis" (`9af6906e-ad18-f111-8343-7c1e520aa4df`) with no Action, so the AI executor's Validate fails (`PlaybookOrchestrationService` "Structural node … no Action FK"). The Console would fail the same way. Run records persisted and status reads worked (FR-13 path OK) | To file (defer-issue + GitHub issue) |
+| F2 | A failed run tells the user only "failed, no cause": `get_playbook_run` gives no node error, and the user can't tell a configuration fault from a transient one | To file (description or tool follow-up; the minimal-output rule NFR-07 applies) |
+| F3 | `get_matter_finance` returns `finance.summary.not_found` for a matter that has a budget but no spend snapshot yet (MAT-000113: $120k budget, no invoices). REST parity: `FinanceSummaryService` returns null when no ToDate snapshot exists. Copilot then falls back to Dataverse | Known limit; record in the description ("no finance summary until the first invoice/snapshot") with fix D1 |
+| F4 | App Insights misses some MCP tool-call lines (Dataverse runs 5 vs logged calls 2) | Note for task 042 (latency from App Insights will undercount) |
+
+## Description fixes (D1) and re-run
+
+| Tool | Change |
+|---|---|
+| `get_briefing` | Drop "what is due or overdue" from use-for; add "Not for: listing tasks or to-dos (use spaarke_list_tasks)" |
+| `list_tasks` | Add "Use it when the user asks which tasks or to-dos are due, overdue or open, or which are filed on a matter" |
+| `create_task` | Add that this is the way to create a Spaarke task, because it applies Spaarke's filing and access rules |
+| `list_playbooks` | Add "which playbooks they have or can run" |
+| `compose_email` | Add "whenever the user asks to draft or write an email about a matter, so it is filed with the matter" |
+| `get_matter_finance` | Add F3's known limit |
+
+**Re-run, once D1 is on dev, in a setup that matches the spec:**
+- the non-admin test user;
+- the Microsoft Dataverse connector off;
+- the spike tools not deployed.
+
+Rows to run: B1–B4, P1–P8 + Q, R1–R8 + S, J1–J8, T1–T4, C3, H1–H8, I2, I8, K1–K8 + L (after F1 is fixed, or with a JPS playbook that runs).
