@@ -543,9 +543,9 @@ describe('DocumentLibrary on each record type', () => {
       bffApiCall.mockImplementation(async () => ({ value: mixedDocs() }));
       renderInTheme(<DocumentLibrary root="matters" recordId={MATTER} canUpload={false} canDownload={false} />);
       await documentRow('Mine.pdf');
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
-      expect(screen.queryAllByRole('button', { name: 'Download' })).toHaveLength(0);
-      expect(screen.queryAllByRole('button', { name: 'Version history' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Download(\s|$)/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^View version history(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -575,6 +575,27 @@ describe('delete own document', () => {
   const renderLibrary = (caller: CallerIdentity | null = asContact) =>
     renderInTheme(<DocumentLibrary root="matters" recordId={MATTER} canUpload canDownload caller={caller} />);
 
+  // R4 review (#2961): a row with no name must not give its actions the name "Delete undefined".
+  it.each([
+    ['an empty name', ''],
+    ['a blank name', '   '],
+    ['no name member', undefined],
+  ])(
+    'a row with %s names its actions by the plain action, never "undefined"',
+    async (_label, name) => {
+      const nameless = { ...doc(7, 'x', { _sprk_createdbycontact_value: ME }), sprk_name: name } as unknown as DocRow;
+      installList([nameless]);
+      renderLibrary();
+
+      const del = await screen.findByRole('button', { name: 'Delete' }, SLOW);
+      expect(del).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'View version history' })).toBeTruthy();
+      expect(screen.queryAllByRole('button', { name: /undefined/ })).toHaveLength(0);
+    },
+    SLOW
+  );
+
   it(
     'shows Delete only on the rows the caller created',
     async () => {
@@ -586,7 +607,7 @@ describe('delete own document', () => {
       expect(deleteDoc('Theirs.pdf')).toBeNull();
       expect(deleteDoc('ByStaff.pdf')).toBeNull();
       expect(deleteDoc('Unstamped.pdf')).toBeNull();
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
     },
     SLOW
   );
@@ -606,7 +627,7 @@ describe('delete own document', () => {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(deleteDoc('Mine.pdf')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(docAction(screen, 'Mine.pdf', 'Download')).not.toBeNull();
       expect(screen.getByRole('button', { name: /Upload Document/ })).toBeTruthy();
       expect(deleteCalls()).toHaveLength(0);
@@ -623,7 +644,7 @@ describe('delete own document', () => {
 
       expect(await findDeleteDoc('Mine.pdf', screen)).toBeTruthy();
       for (const other of ['Theirs.pdf', 'ByStaff.pdf', 'Unstamped.pdf']) expect(deleteDoc(other)).toBeNull();
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
     },
     SLOW
   );
@@ -687,7 +708,7 @@ describe('delete own document', () => {
       await documentRow('Mine.pdf');
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -701,7 +722,7 @@ describe('delete own document', () => {
 
       expect(deleteDoc('ByStaff.pdf')).not.toBeNull();
       expect(deleteDoc('Mine.pdf')).toBeNull(); // a contact stamp, and this systemuser has no linked contact
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
     },
     SLOW
   );
@@ -1195,7 +1216,7 @@ describe('the record detail view', () => {
       expect(await within(dialog).findByRole('button', { name: 'Upload documents' })).toBeTruthy();
       // Delete appears exactly on the caller's rows - once the identity read (/me) has returned.
       await waitFor(() =>
-        expect(within(dialog).getAllByRole('button', { name: /^Delete( event .*)?$/ })).toHaveLength(2)
+        expect(within(dialog).getAllByRole('button', { name: /^Delete( event | )\S/ })).toHaveLength(2)
       );
       expect(deleteDoc('Mine.pdf', within(dialog))!).toBeTruthy();
       expect(within(dialog).getByRole('button', { name: 'Delete event My call' })).toBeTruthy();
@@ -1232,7 +1253,7 @@ describe('the record detail view', () => {
       await waitFor(() => expect(docAction(within(docs), 'Theirs.pdf', 'Download')).toBeTruthy());
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1247,7 +1268,7 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(dialog).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1262,7 +1283,7 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
 
       expect(await within(dialog).findByRole('button', { name: 'Upload documents' })).toBeTruthy();
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
       expect(bffApiCall.mock.calls.map(c => String(c[0]))).toContain(`/api/v1/external/matters/${MATTER}/documents`);
     },
     SLOW
@@ -1291,7 +1312,7 @@ describe('the record detail view', () => {
         // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
         await new Promise(resolve => setTimeout(resolve, 100));
       }
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(deletes);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(deletes);
       for (const other of ['Theirs.pdf', 'ByStaff.pdf', 'Unstamped.pdf'])
         expect(deleteDoc(other, within(docs))).toBeNull();
     },
@@ -1310,7 +1331,7 @@ describe('the record detail view', () => {
       expect(docAction(within(docs), 'Theirs.pdf', 'Download')).toBeTruthy();
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -1374,7 +1395,7 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1403,11 +1424,11 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       // /me has returned once the caller's own Delete shows (canCreate true); with canCreate false there is none to wait for.
       if (offered)
-        await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+        await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
       else {
         // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
         await new Promise(resolve => setTimeout(resolve, 100));
-        expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+        expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       }
 
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' }) !== null).toBe(offered);
@@ -1423,7 +1444,7 @@ describe('the record detail view', () => {
       const dialog = await openDetail('sr');
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       // The only Delete in the whole dialog is the caller's own document: nothing deletes the request or a message.
       expect(deleteDoc('Mine.pdf', within(dialog))!).toBeTruthy();
@@ -1491,7 +1512,7 @@ describe('the record detail view', () => {
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       // The confirmation appears on top of the detail view; nothing is sent until Delete is pressed.
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
@@ -1528,7 +1549,7 @@ describe('the record detail view', () => {
       );
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       // First confirmation: Cancel sends nothing and closes it.
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
@@ -1560,7 +1581,7 @@ describe('the record detail view', () => {
       );
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
       fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }));
@@ -1601,14 +1622,14 @@ describe('the record detail view', () => {
       const dialog = await screen.findByRole('dialog');
       await within(dialog).findByTestId('record-detail-fields');
       await within(dialog).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
       await within(dialog).findByText('2 of 2');
       await within(dialog).findByTestId('record-detail-fields');
       await within(dialog).findByText('Mine.pdf', undefined, SLOW);
       // Delete is still offered on the second record: the identity from the one read is kept.
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       expect(bffApiCall.mock.calls.filter(c => c[0] === '/api/v1/external/me')).toHaveLength(1);
     },

@@ -141,9 +141,8 @@ export const defaultCreateFormHandler: DefaultHandler = async ctx => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const xrm: any = getXrm((x: any) => typeof x.Navigation?.openForm === 'function');
   if (!xrm?.Navigation?.openForm) {
-    // eslint-disable-next-line no-console
-    console.warn('[CommandBar] Xrm.Navigation.openForm not available. Cannot open new form.');
-    return;
+    // Thrown so the <CommandBar /> tells the user New did not open anything (D-16, #2823).
+    throw new Error('Xrm.Navigation.openForm not available. Cannot open new form.');
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -158,8 +157,8 @@ export const defaultCreateFormHandler: DefaultHandler = async ctx => {
     }
     await xrm.Navigation.openForm(formOptions);
   } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error('[CommandBar] Failed to open new form:', err);
+    // Rethrown: the <CommandBar /> logs it and shows the inline error banner (D-16, #2823).
+    throw err instanceof Error ? err : new Error(String(err));
   }
 };
 
@@ -180,9 +179,8 @@ export const defaultDeleteSelectedHandler: DefaultHandler = async ctx => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const xrm: any = getXrm((x: any) => typeof x.WebApi?.deleteRecord === 'function');
   if (!xrm?.WebApi?.deleteRecord) {
-    // eslint-disable-next-line no-console
-    console.warn('[CommandBar] Xrm.WebApi.deleteRecord not available. Cannot delete.');
-    return;
+    // Nothing was deleted and the user must be told (the <CommandBar /> shows its error banner for a throw).
+    throw new Error('Xrm.WebApi.deleteRecord not available. Cannot delete.');
   }
   try {
     await Promise.all(ctx.selectedIds.map(id => xrm.WebApi.deleteRecord(ctx.entityName, cleanGuid(id))));
@@ -190,21 +188,9 @@ export const defaultDeleteSelectedHandler: DefaultHandler = async ctx => {
     console.log(`[CommandBar] Deleted ${ctx.selectedIds.length} ${ctx.entityName} record(s).`);
     ctx.refresh();
   } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error('[CommandBar] Bulk delete failed:', err);
-    // The alert is best-effort: the nearest frame that can open one (task 081 round 5).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const alertXrm: any = getXrm((x: any) => typeof x.Navigation?.openAlertDialog === 'function');
-    if (alertXrm?.Navigation?.openAlertDialog) {
-      try {
-        await alertXrm.Navigation.openAlertDialog({
-          title: 'Delete failed',
-          text: `Some records failed to delete: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      } catch {
-        /* swallow — alert dialog is best-effort */
-      }
-    }
+    // Rethrown, not swallowed: the <CommandBar /> logs it and shows the inline error banner (D-16, #2823). This
+    // replaces the former best-effort Xrm.Navigation.openAlertDialog, which only existed under an Xrm host.
+    throw err instanceof Error ? err : new Error(String(err));
   }
 };
 
