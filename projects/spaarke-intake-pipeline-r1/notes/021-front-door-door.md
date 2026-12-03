@@ -709,3 +709,18 @@ Not done: F1 (above). No publish-size measurement (no package or new file in the
 - **PR must say:** output rows written before 021b do not carry the new Return marker, so a re-run of a pre-021b Front Door or NDA run holds at that output instead of adopting it (fail closed). An environment with such in-flight runs needs a re-drive plan; dev likely has none.
 - Observation: the requester-content gate reads only the current service-request lookup on the document; an upload filed through a legacy lookup would get the uniform 404. Mention in the PR if any client still files that way.
 - The run-state size fix is access-neutral unless it changes which ids reach the Return selection or the release plan.
+
+## F1 resolved; quality gates (2026-12-03)
+
+**F1, owner decision 2026-12-03:** compact without losing quality, and enlarge the column only as far as needed.
+- Column `sprk_processingjob.sprk_stagestatus` is 20 000 on dev (owner); `IntakeRunStore.MaxStateLength`, the SpaarkeMaster `Entity.xml`, the creation script and the data-model doc match. Stamps get it at the next SpaarkeMaster release (provisioning-r1 told).
+- Stored form (`f02191ab5f`): step references relative to the run's staging root, empty collections not written, refused edits grouped by subject and source. Old forms read. Markers keep the run id (idempotency keys).
+- Notes (`cba00b584c`, `0567e41c41`): the state serializer uses the relaxed encoder; one measure of note length (`IntakeRunState.StoredReasonLength`) on route, picker and SPA (an emoji counts 12 everywhere); the route refuses a note over 150 instead of trimming it.
+- Worst case at three subjects and three listed documents (`cb914754f8` made the test list three): 9 460 characters at the heaviest write, pinned under 9 600 (legacy 10 000 − 400).
+- The breakdown figures in "F1: stopped" above are the pre-compaction measurement.
+
+**Re-check of the compaction diff** (sonnet, scoped): no F-class. K items: a rollback to a version before this change cannot read runs written in the compact form (drain in-flight runs first); an environment still at 10 000 relies on the margin.
+
+**ADR check** (merge base → `cb914754f8`, 47 source files): no violations. ADR-008 (both new routes in the authorized external group with its filter, each rate-limited), ADR-010 (no new interfaces), ADR-013 (AI only through `IAgreementAi`), ADR-015 (logs carry ids, codes, counts, exception type only), ADR-032 (door off unless enabled), ADR-049 I-5/I-7 Path C confirmed (no fuzzy or closest-match placement; outputs not authored through Compose), ADR-002/007/009/052 (no plugins, no Graph outside infrastructure, no `IMemoryCache`, no new hosted work).
+
+**Publish size** (fresh master `93d1ebec1d` vs branch after master merge `433e9caa3a`; `C:\wt021m` / `C:\wt021b`, `dotnet publish -c Release`, `Compress-Archive`): 43 879 700 → 43 937 291 bytes, +57 591 (+0.05 MB); 186 files each. **CVE:** no vulnerable packages.
