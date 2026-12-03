@@ -1632,7 +1632,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
         CancellationToken ct,
         Task<IReadOnlyDictionary<Guid, ReferencedOrganizations>>? referencedOrgsRead = null,
         Guid? linkedHomeContactId = null,
-        ActiveOrgMemberships? linkedHomeOrgs = null)
+        ActiveOrgMemberships? linkedHomeOrgs = null,
+        bool linkedHomeUnreadable = false)
     {
         if (referencedOrgsRead is not null)
         {
@@ -1749,7 +1750,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
                         hasContact ? linkedContactOrgs : null,
                         ct,
                         linkedHome,
-                        linkedHomeMemberships)
+                        linkedHomeMemberships,
+                        linkedHomeUnreadable)
                     .ConfigureAwait(false);
 
                 // Who the secure query decides: the secure candidates (their own list and their ancestors') and the
@@ -2764,7 +2766,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             // 1: plus the A9-linked WorkforceHome contact and its organizations (one person with the user).
             veto = await ResolveSystemUserDenyVetoAsync(
                     entityType, candidates, systemUserId, grantContactId, activeOrgs, flags, ancestry, ct, referencedOrgsRead,
-                    linkedHomeContactId, linkedOrgs)
+                    linkedHomeContactId, linkedOrgs,
+                    linkedHomeUnreadable: principal.LinkedHomeContactUnreadable && IsGrantSupported(entityType))
                 .ConfigureAwait(false);
         }
 
@@ -3010,10 +3013,12 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
     /// <remarks>#3154 review round 1: <paramref name="linkedHomeContactId"/> (the A9-linked WorkforceHome contact, already
     /// read with its organizations <paramref name="linkedHomeOrgs"/>) is added to a readable answer after the shared read —
     /// the guard's resolution reads the user's link and Spaarke-tenant oid only, so it never finds that contact itself. An
-    /// unreadable answer stays unreadable (every decided candidate is removed).</remarks>
+    /// unreadable answer stays unreadable (every decided candidate is removed). Review round 2: when the linked contact's
+    /// lookup itself did not read cleanly (<paramref name="linkedHomeUnreadable"/>), the answer is UNREADABLE too — a wall
+    /// naming that unknown contact cannot be ruled out, so every secure candidate and every one below a secure parent goes.</remarks>
     private async Task<SystemUserNoAccessSubjects> ResolveSecureVetoSubjectsAsync(
         Guid systemUserId, Guid? linkedContactId, ActiveOrgMemberships? linkedContactOrgs, CancellationToken ct,
-        Guid? linkedHomeContactId = null, ActiveOrgMemberships? linkedHomeOrgs = null)
+        Guid? linkedHomeContactId = null, ActiveOrgMemberships? linkedHomeOrgs = null, bool linkedHomeUnreadable = false)
     {
         Task<SystemUserNoAccessSubjects> Read(CancellationToken token) => SecureShareNoAccessGuard.ResolveSubjectsAsync(
             _identityStore, _participations, systemUserId, linkedContactId, linkedContactOrgs, token);
@@ -3028,6 +3033,11 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
                     answer => answer.Readable,
                     ct))
             .ConfigureAwait(false);
+
+        if (subjects.Readable && linkedHomeUnreadable)
+        {
+            return subjects with { Fault = "linked WorkforceHome contact lookup" };
+        }
 
         if (!subjects.Readable || linkedHomeContactId is not { } home || home == Guid.Empty)
         {

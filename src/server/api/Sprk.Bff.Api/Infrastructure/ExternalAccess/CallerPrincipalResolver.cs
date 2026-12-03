@@ -206,31 +206,54 @@ public sealed class CallerPrincipal
         new Dictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights>();
 
     /// <summary>
-    /// #3154 review round 1 (F1): whether any right of this caller exists only through the linked WorkforceHome contact's
-    /// grants and is more than Read — the only rights the workforce ceiling can take away from a systemuser.
+    /// #3154 review round 2: whether this systemuser carries anything that exists only through its A9-linked WorkforceHome
+    /// contact's grants — a linked-only right (<see cref="LinkedContactOnlyRights"/>, Read included) or the record tabs those
+    /// grants open (<see cref="LinkedContactGrantsOpenRecords"/>). The workforce ceiling binds exactly these, as it would bind
+    /// the contact signing in itself (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c> and
+    /// <c>BindLinkedContactTermPerTableAsync</c>, run by the one <c>WorkforceCeilingEndpointFilter</c>).
     /// </summary>
-    public bool HoldsLinkedContactOnlyWriteRights =>
-        SystemUserId is not null && LinkedContactOnlyRights.Values.Any(rights => (rights & ~AccessRights.Read) != AccessRights.None);
+    public bool HoldsLinkedContactTerm =>
+        SystemUserId is not null
+        && (LinkedContactGrantsOpenRecords || LinkedContactOnlyRights.Values.Any(rights => rights != AccessRights.None));
 
     /// <summary>
-    /// #3154 review round 1 (F1): this principal without the linked-contact-only rights beyond Read
-    /// (<see cref="LinkedContactOnlyRights"/>): what a route whose workforce ceiling the role does not meet may use. Read
-    /// stays (the route's ceiling decides the write, as it refuses the contact's whole request; reads are not narrowed). Every
-    /// other property is copied unchanged — <c>CallerPrincipalCopyTests</c> fails when a property is added and not copied.
-    /// Returns this instance when there is nothing to remove.
+    /// #3154 review round 2: this principal without ANY right only the linked WorkforceHome contact's grants give
+    /// (<see cref="LinkedContactOnlyRights"/>, Read included) and without the record tabs those grants open — what a route
+    /// whose workforce ceiling the role does not meet may use, as the contact signing in itself would be refused there.
+    /// A record left with no right is dropped from its map. Every other property is copied unchanged —
+    /// <c>CallerPrincipalCopyTests</c> fails when a property is added and not copied. Returns this instance when there is
+    /// nothing to remove.
     /// </summary>
-    internal CallerPrincipal WithoutLinkedContactOnlyWriteRights()
+    internal CallerPrincipal WithoutLinkedContactOnlyRights() =>
+        WithoutLinkedContactOnlyRights(keepRootTypes: EmptyRootTypes, keepRecordTabs: false);
+
+    private static readonly IReadOnlySet<ExternalGrantRootType> EmptyRootTypes = new HashSet<ExternalGrantRootType>();
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision A): the per-table form — the linked-only rights on the root types in
+    /// <paramref name="keepRootTypes"/> stay (the role can Read that root's table), every other linked-only right goes, Read
+    /// included; the record tabs the linked grants open stay only when <paramref name="keepRecordTabs"/>.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyRights(IReadOnlySet<ExternalGrantRootType> keepRootTypes, bool keepRecordTabs)
     {
-        if (!HoldsLinkedContactOnlyWriteRights)
+        ArgumentNullException.ThrowIfNull(keepRootTypes);
+        if (!HoldsLinkedContactTerm)
+            return this;
+
+        var dropped = LinkedContactOnlyRights
+            .Where(kvp => kvp.Value != AccessRights.None && !keepRootTypes.Contains(kvp.Key.RootType))
+            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+        var tabs = LinkedContactGrantsOpenRecords && keepRecordTabs;
+        if (dropped.Count == 0 && tabs == LinkedContactGrantsOpenRecords)
             return this;
 
         AccessRights Narrow(ExternalGrantRootType rootType, Guid recordId, AccessRights rights) =>
-            LinkedContactOnlyRights.TryGetValue((rootType, recordId), out var only)
-                ? rights & ~(only & ~AccessRights.Read)
-                : rights;
+            dropped.TryGetValue((rootType, recordId), out var only) ? rights & ~only : rights;
 
         IReadOnlyDictionary<Guid, AccessRights> NarrowMap(ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> map) =>
-            map.ToDictionary(kvp => kvp.Key, kvp => Narrow(rootType, kvp.Key, kvp.Value));
+            map.Select(kvp => (kvp.Key, Rights: Narrow(rootType, kvp.Key, kvp.Value)))
+                .Where(e => !dropped.ContainsKey((rootType, e.Key)) || e.Rights != AccessRights.None)
+                .ToDictionary(e => e.Key, e => e.Rights);
 
         return new CallerPrincipal
         {
@@ -246,14 +269,16 @@ public sealed class CallerPrincipal
                     ProjectId = p.ProjectId,
                     Rights = Narrow(ExternalGrantRootType.Project, p.ProjectId, p.Rights),
                 })
+                .Where(p => !dropped.ContainsKey((ExternalGrantRootType.Project, p.ProjectId)) || p.Rights != AccessRights.None)
                 .ToList(),
             MatterAccess = NarrowMap(ExternalGrantRootType.Matter, MatterAccess),
             WorkAssignmentAccess = NarrowMap(ExternalGrantRootType.WorkAssignment, WorkAssignmentAccess),
             UndatedAccessTermEntityTypes = UndatedAccessTermEntityTypes,
             DataverseConfirmsWrites = DataverseConfirmsWrites,
-            LinkedContactGrantsOpenRecords = LinkedContactGrantsOpenRecords,
+            LinkedContactGrantsOpenRecords = tabs,
             LinkedContactOnlyRights = LinkedContactOnlyRights
-                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value & AccessRights.Read),
+                .Where(kvp => !dropped.ContainsKey(kvp.Key))
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
             TruncatedRootEntityTypes = TruncatedRootEntityTypes,
         };
     }

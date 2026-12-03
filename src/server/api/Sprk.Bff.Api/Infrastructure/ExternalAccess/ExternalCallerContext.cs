@@ -514,6 +514,16 @@ public sealed class WorkforcePrincipal
     /// </summary>
     public Guid? LinkedHomeContactId { get; init; }
 
+    /// <summary>
+    /// #3154 review round 2: the linked WorkforceHome contact lookup did NOT end in a clean read — it failed, a column was
+    /// missing, the match was ambiguous, or it threw — so whether a contact shares this user's home sign-in is unknown, not
+    /// "no link". <see cref="LinkedHomeContactId"/> is null then (its grants add nothing), and because a No Access entry
+    /// naming that unknown contact would wall this user off a secure record, the composition removes every secure candidate,
+    /// and every candidate filed under a secure parent, whole (as <see cref="ContactUnreadable"/> fails closed). A clean read
+    /// that finds no contact, or a removed or inactive one, leaves this false.
+    /// </summary>
+    public bool LinkedHomeContactUnreadable { get; init; }
+
     /// <summary>The workforce AAD object id (<c>oid</c> claim) the caller was resolved by.</summary>
     public required string Oid { get; init; }
 
@@ -580,7 +590,7 @@ public sealed class WorkforcePrincipalResolution
     /// <see cref="WorkforcePrincipal.LinkedHomeContactId"/>); <see cref="Guid.Empty"/> is read as none.</summary>
     public static WorkforcePrincipalResolution ForSystemUser(
         Guid systemUserId, Guid? derivedContactId, string oid, string tenantId, string? email = null,
-        bool contactUnreadable = false, Guid? linkedHomeContactId = null)
+        bool contactUnreadable = false, Guid? linkedHomeContactId = null, bool linkedHomeContactUnreadable = false)
         => Resolved(new WorkforcePrincipal
         {
             Kind = WorkforcePrincipalKind.SystemUser,
@@ -588,6 +598,7 @@ public sealed class WorkforcePrincipalResolution
             ContactId = derivedContactId,
             ContactUnreadable = derivedContactId is null && contactUnreadable,
             LinkedHomeContactId = linkedHomeContactId is { } linked && linked != Guid.Empty ? linked : null,
+            LinkedHomeContactUnreadable = linkedHomeContactUnreadable,
             Oid = oid,
             TenantId = tenantId,
             Email = email ?? string.Empty

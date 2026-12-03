@@ -488,7 +488,8 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
                 systemUserId);
         }
 
-        var linkedHomeContactId = await ReadLinkedHomeContactAsync(systemUserId, homeTenant, homeOid, tidText, oidText, ct)
+        var (linkedHomeContactId, linkedHomeUnreadable) = await ReadLinkedHomeContactAsync(
+                systemUserId, homeTenant, homeOid, tidText, oidText, ct)
             .ConfigureAwait(false);
 
         _logger.LogInformation(
@@ -498,7 +499,7 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
 
         return WorkforcePrincipalResolution.ForSystemUser(
             systemUserId, derivedContactId, oidText, tidText, ExtractTokenEmail(home), contactUnreadable: contactUnreadable,
-            linkedHomeContactId: linkedHomeContactId);
+            linkedHomeContactId: linkedHomeContactId, linkedHomeContactUnreadable: linkedHomeUnreadable);
     }
 
     /// <summary>
@@ -508,11 +509,12 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
     /// (filtered on the field-secured binding and home directory) and <see cref="ContactBindingDecision.DecideHomeContact"/>
     /// (re-checks plane, directory and the BINDING on every row — a key mirror or an email never matches; a removed, inactive
     /// or ambiguous contact resolves to nothing). Read-only.
-    /// <para>Fails closed to "no linked contact" (ADR-003): a failed or masked read, a refusal, or a throw adds nothing —
-    /// never a deny of the systemuser, whose own access does not depend on this contact, and never a broader grant. Only the
-    /// caller's own cancellation propagates.</para>
+    /// <para>Never a broader grant: anything but a clean match adds nothing, and never a deny of the systemuser's own
+    /// access on a non-secure record. But a lookup that did not end in a clean read (<see cref="IsUnreadableHomeContactDecision"/>,
+    /// or a throw) is reported as UNREADABLE, not "no link" (#3154 review round 2): the composition then removes the secure
+    /// candidates whole, as a wall naming that unknown contact could. Only the caller's own cancellation propagates.</para>
     /// </summary>
-    private async Task<Guid?> ReadLinkedHomeContactAsync(
+    private async Task<(Guid? ContactId, bool Unreadable)> ReadLinkedHomeContactAsync(
         Guid systemUserId, Guid homeTenant, Guid homeOid, string tidText, string oidText, CancellationToken ct)
     {
         BindingDecision? decision;
@@ -529,26 +531,39 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
         {
             _logger.LogError(ex,
                 "[WF-AUTH] Linked WorkforceHome contact read threw for systemuser {SystemUserId} (home tid={HomeTenant} " +
-                "oid={HomeOid}): its grants add nothing (fail closed); the systemuser's own access is unaffected (#3154).",
+                "oid={HomeOid}): its grants add nothing, and its walls are unknown — secure records fail closed (#3154).",
                 systemUserId, tidText, oidText);
-            return null;
+            return (null, true);
         }
 
         if (decision is { Action: BindingAction.ResolveByOid, ContactId: { } contactId } && contactId != Guid.Empty)
         {
-            return contactId;
+            return (contactId, false);
         }
 
+        var unreadable = IsUnreadableHomeContactDecision(decision);
         if (decision is not null)
         {
             _logger.LogWarning(
                 "[WF-AUTH] Linked WorkforceHome contact for systemuser {SystemUserId} (home tid={HomeTenant} oid={HomeOid}) " +
-                "not used ({DenyCode}): its grants add nothing; the systemuser's own access is unaffected (#3154).",
-                systemUserId, tidText, oidText, decision.DenyCode);
+                "not used ({DenyCode}): its grants add nothing{Unreadable} (#3154).",
+                systemUserId, tidText, oidText, decision.DenyCode,
+                unreadable ? "; the lookup did not read cleanly, so secure records fail closed" : string.Empty);
         }
 
-        return null;
+        return (null, unreadable);
     }
+
+    /// <summary>
+    /// #3154 review round 2: whether a home-contact decision means the lookup did NOT read cleanly — a failed read, a missing
+    /// column, or an ambiguous match — as opposed to a clean "none", or a removed or inactive contact. Shared by the resolver
+    /// and the assign-task gate so both treat the same answers as unknown.
+    /// </summary>
+    internal static bool IsUnreadableHomeContactDecision(BindingDecision? decision) =>
+        decision is { Action: not BindingAction.ResolveByOid }
+        && decision.DenyCode is ContactBindingDecision.DenyContactLookupFailed
+            or ContactBindingDecision.DenyBindingColumnMissing
+            or ContactBindingDecision.DenyContactOidAmbiguous;
 
     private enum SystemUserLookupKind { None, Enabled, Disabled }
 

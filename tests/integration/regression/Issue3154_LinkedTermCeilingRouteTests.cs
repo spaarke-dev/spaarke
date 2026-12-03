@@ -42,7 +42,8 @@ public sealed class Issue3154_LinkedTermCeilingRouteTests : IClassFixture<Extern
     private static object ValidEvent() => new { sprk_name = "Hearing", sprk_duedate = "2026-12-01", eventType = "task" };
 
     /// <summary>A home-linked licensed user holding Collaborate on the matter; <paramref name="linkedOnly"/>: the rights only
-    /// the linked contact's grant gives (all of them, or none).</summary>
+    /// the linked contact's grant gives (all of them, or none; for a caller Dataverse decides, all but the Read its own
+    /// Dataverse answer gives).</summary>
     private static CallerPrincipal LinkedUser(bool linkedOnly, bool dataverseDecides = false) => new()
     {
         Plane = CallerPrincipalPlane.Workforce,
@@ -54,7 +55,7 @@ public sealed class Issue3154_LinkedTermCeilingRouteTests : IClassFixture<Extern
         WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
         DataverseConfirmsWrites = dataverseDecides,
         LinkedContactOnlyRights = linkedOnly
-            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, Matter)] = Collaborate }
+            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, Matter)] = dataverseDecides ? Collaborate & ~AccessRights.Read : Collaborate }
             : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
     };
 
@@ -141,5 +142,45 @@ public sealed class Issue3154_LinkedTermCeilingRouteTests : IClassFixture<Extern
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
         (await ReasonCode(response)).Should().Be(InsufficientRights);
         _fixture.Data.CreateEventCallCount.Should().Be(0);
+    }
+
+    // ── review round 2 (K1): a READ route whose ceiling the role does not meet serves no linked-only record ──────────────
+
+    [Fact]
+    public async Task ListMatterTodos_MatterReachedOnlyThroughTheLinkedContact_RoleLacksTodoRead_Is403_AndReadsNothing()
+    {
+        _fixture.Principal = LinkedUser(linkedOnly: true);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.TodoTable, AccessRights.Read);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{Matter}/todos");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _fixture.Data.ListCallCount.Should().Be(0, "the linked-only matter is not served");
+    }
+
+    [Fact]
+    public async Task ListMatterTodos_MatterReachedOnlyThroughTheLinkedContact_RoleHoldsThePair_Is200()
+    {
+        _fixture.Principal = LinkedUser(linkedOnly: true);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{Matter}/todos");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _fixture.Data.ListCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ListMatterTodos_TheUsersOwnMatter_RoleLacksTodoRead_Is200()
+    {
+        _fixture.Principal = LinkedUser(linkedOnly: false);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.TodoTable, AccessRights.Read);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{Matter}/todos");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the ceiling never binds what the user holds itself");
+        _fixture.Data.ListCallCount.Should().Be(1);
     }
 }

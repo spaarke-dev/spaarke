@@ -338,12 +338,12 @@ public class Issue3154_LinkedHomeContactUnionTests
             "what the own term already gives is not the linked contact's alone");
         principal.LinkedContactOnlyRights[(ExternalGrantRootType.Matter, LinkedMatter)].Should()
             .Be(set.LinkedContactOnlyRights[LinkedMatter]);
-        principal.HoldsLinkedContactOnlyWriteRights.Should().BeTrue();
+        principal.HoldsLinkedContactTerm.Should().BeTrue();
 
         var unlinked = (await WorkforcePrincipalStrategy.ComposeAsync(world.Sut(), UnlinkedPrincipal(), TokenEmail, CancellationToken.None))
             .Principal;
         unlinked.LinkedContactOnlyRights.Should().BeEmpty("control: no link, nothing is the linked contact's");
-        unlinked.HoldsLinkedContactOnlyWriteRights.Should().BeFalse();
+        unlinked.HoldsLinkedContactTerm.Should().BeFalse();
     }
 
     // ── (d) Secure: only the linked contact's NAMED DIRECT grant counts ──────────────────────────────────────────────────────
@@ -458,6 +458,56 @@ public class Issue3154_LinkedHomeContactUnionTests
         result.Principal!.SystemUserId.Should().Be(SystemUser);
         result.Principal.ContactId.Should().Be(DerivedContact);
         result.Principal.LinkedHomeContactId.Should().BeNull("an unreadable link adds nothing (fail closed)");
+        result.Principal.LinkedHomeContactUnreadable.Should().BeTrue("review round 2: unknown, never 'no link'");
+    }
+
+    // ── review round 2 (item 2): an unreadable linked-contact lookup fails SECURE records closed ─────────────────────────
+
+    [Theory]
+    [InlineData("failed", true)]
+    [InlineData("column-missing", true)]
+    [InlineData("throws", true)]
+    [InlineData("ambiguous", true)]
+    [InlineData("no contact", false)]
+    [InlineData("removed contact", false)]
+    public async Task ASecureRecordTheUserReachesItself_IsRemovedWhole_WhenTheLinkedLookupIsUnreadable_AndStaysOnACleanRead(
+        string lookup, bool unreadable)
+    {
+        var store = LinkedStore();
+        if (lookup != "no contact")
+            AddWorkforceHomeContact(store, LinkedContact, oid: HomeOid.ToString("D"));
+        switch (lookup)
+        {
+            case "failed": store.HomeContactLookupStatus = LookupStatus.Failed; break;
+            case "column-missing": store.HomeContactLookupStatus = LookupStatus.ColumnMissing; break;
+            case "throws":
+                store.AfterRead = read =>
+                {
+                    if (read == "home-contact") throw new HttpRequestException("injected home-contact fault");
+                };
+                break;
+            case "ambiguous":
+                AddWorkforceHomeContact(store, Guid.Parse("a3154000-0000-4000-8000-000000000004"), oid: HomeOid.ToString("D"));
+                break;
+            case "removed contact": store.Contacts[LinkedContact].RemovedOn = Now; break;
+        }
+
+        var principal = (await Resolver(store).ResolveAsync(HomeUser(), CancellationToken.None)).Principal!;
+        principal.LinkedHomeContactUnreadable.Should().Be(unreadable, lookup);
+        principal.LinkedHomeContactId.Should().BeNull();
+
+        var world = new World();
+        world.Participations.Flags[OwnMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
+        var set = await world.Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().Be(!unreadable,
+            unreadable
+                ? "a wall naming the unknown linked contact cannot be ruled out on a secure record: removed whole"
+                : "a clean read with no linked contact leaves the user's own secure record");
+
+        // A non-secure record the user reaches itself is never touched by the unknown contact.
+        var open = new World();
+        (await open.Sut().ComposeAsync(principal, Matter, CancellationToken.None)).Contains(OwnMatter).Should().BeTrue();
     }
 
     [Fact]
@@ -602,9 +652,26 @@ public class Issue3154_LinkedHomeContactUnionTests
         verdict.Should().Be(AssignTaskRecipient.Refused(AssignTaskRefusal.NoAccess), "a deny entry naming the contact cuts its grant");
     }
 
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("ambiguous")]
+    [InlineData("throws")]
+    public async Task AssignGate_AHomeLinkedContact_WhoseLinkedLookupIsUnreadable_IsUnverified_MustNotFire(string lookup)
+    {
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        var data = new ExternalRootEventReadTests.FakeDataverse();
+        var task = data.Add("matters", LinkedMatter, "Assigned task");
+
+        var verdict = await AssignGate(world, data.NewService(), lookup)
+            .DecideAsync(LinkedContact, new DecisionCoreRecord(Matter, LinkedMatter), Guid.Parse(task), null, CancellationToken.None);
+
+        verdict.Should().Be(AssignTaskRecipient.Refused(AssignTaskRefusal.Unverified),
+            "what that sign-in sees is unknown while the linked contact cannot be read (review round 2)");
+    }
+
     /// <summary>The gate as DI builds it (the 9-argument constructor), over the world's REAL evaluator; the contact is the
     /// linked WorkforceHome contact, whose home pair the enabled licensed user carries.</summary>
-    private static AssignTaskRecipientGate AssignGate(World world, ExternalDataService portalData)
+    private static AssignTaskRecipientGate AssignGate(World world, ExternalDataService portalData, string lookup = "clean")
     {
         var tenant = HomeTenant.ToString("D");
         var row = new ContactBindingRow(LinkedContact, 0, HomeOid.ToString("D"), (int)IdentityPlaneMarker.WorkforceHome,
@@ -615,8 +682,16 @@ public class Issue3154_LinkedHomeContactUnionTests
             .ReturnsAsync(HomeTenantLookup.FromStored(tenant));
         identities.Setup(i => i.FindHomeLinkedSystemUsersAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
             .ReturnsAsync(HomeLinkLookup.Of(new HomeLinkRow(SystemUser, false, tenant, HomeOid.ToString("D"))));
-        identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ContactLookup.Of(row));
+        var homeContacts = identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()));
+        switch (lookup)
+        {
+            case "failed": homeContacts.ReturnsAsync(ContactLookup.Failed); break;
+            case "ambiguous":
+                homeContacts.ReturnsAsync(ContactLookup.Of(row, row with { ContactId = Guid.Parse("a3154000-0000-4000-8000-000000000004") }));
+                break;
+            case "throws": homeContacts.ThrowsAsync(new HttpRequestException("injected")); break;
+            default: homeContacts.ReturnsAsync(ContactLookup.Of(row)); break;
+        }
 
         var userIdentity = new Mock<IIdentityNormalizationService>(MockBehavior.Strict);
         userIdentity.Setup(i => i.ResolveAsync(SystemUser, It.IsAny<CancellationToken>()))

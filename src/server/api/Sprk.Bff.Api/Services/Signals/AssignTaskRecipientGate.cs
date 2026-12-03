@@ -557,8 +557,9 @@ public class AssignTaskRecipientGate
     /// the stored tenant and the bound oid), composed by <see cref="WorkforcePrincipalStrategy.ComposeAsync"/>.
     /// </summary>
     /// <returns><see langword="null"/> (Unverified) when the user's derived contact cannot be read, or no identity service was
-    /// supplied. As in the resolver, a linked-contact read that fails or is refused adds nothing (the user's own rights still
-    /// decide). An evaluator fault propagates (the decision is Unverified); an unreadable stored tenant throws
+    /// supplied, or when the linked-contact lookup did not read cleanly or threw (review round 2: unknown, not "no link"). A
+    /// removed or inactive linked contact adds nothing (the user's own rights still decide). An evaluator fault propagates (the
+    /// decision is Unverified); an unreadable stored tenant throws
     /// <see cref="HomeTenantUnreadableException"/>. Cancellation propagates.</returns>
     internal virtual async Task<ContactPrincipalComposition?> ComposeLinkedUserPrincipalAsync(
         ContactBindingRow contact, Guid systemUserId, CancellationToken ct)
@@ -592,19 +593,31 @@ public class AssignTaskRecipientGate
             return null;
         }
 
+        // #3154 review round 2: a lookup that did not read cleanly (or threw) is UNKNOWN, not "no link" — the portal then
+        // fails secure records closed, and this gate cannot tell what that sign-in sees: Unverified (null), never a guess.
         Guid? linkedHomeContactId = null;
         try
         {
             var decision = ContactBindingDecision.DecideHomeContact(
                 await _identities.FindHomeContactsAsync(homeTenant, homeOid, ct).ConfigureAwait(false), homeTenant, homeOid);
             if (decision is { Action: BindingAction.ResolveByOid, ContactId: { } linked } && linked != Guid.Empty)
+            {
                 linkedHomeContactId = linked;
+            }
+            else if (WorkforcePrincipalResolver.IsUnreadableHomeContactDecision(decision))
+            {
+                _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
+                    "[ASSIGN-TASK-NOTIFY] the linked WorkforceHome contact read for user {UserId} did not read cleanly ({DenyCode}).",
+                    systemUserId, decision!.DenyCode);
+                return null;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
-                "[ASSIGN-TASK-NOTIFY] the linked WorkforceHome contact read for user {UserId} threw ({ExceptionType}); its grants " +
-                "add nothing, as in the portal.", systemUserId, ex.GetType().Name);
+                "[ASSIGN-TASK-NOTIFY] the linked WorkforceHome contact read for user {UserId} threw ({ExceptionType}).",
+                systemUserId, ex.GetType().Name);
+            return null;
         }
 
         var principal = WorkforcePrincipalResolution.ForSystemUser(
