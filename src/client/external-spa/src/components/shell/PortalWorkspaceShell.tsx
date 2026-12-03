@@ -319,6 +319,7 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
               className={s.empty}
               icon={<AppsAddInRegular className={s.emptyIcon} />}
               heading="Nothing to show here"
+              headingAs="h3"
               description={
                 hasQuickStart ? 'Add a widget, or head back to Quick Start.' : 'Add a widget to get started.'
               }

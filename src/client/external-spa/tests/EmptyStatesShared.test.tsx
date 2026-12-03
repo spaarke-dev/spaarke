@@ -485,6 +485,8 @@ describe('PortalWorkspaceShell - shared EmptyState', () => {
     const region = screen.getByRole('status');
     expect(region.textContent).toContain('Nothing to show here');
     expect(region.textContent).toContain('Add a widget to get started.');
+    // It stays a heading (the old Title3 was an h3), so heading navigation still lands on it (review F1).
+    expect(within(region).getByRole('heading', { level: 3, name: 'Nothing to show here' })).toBeTruthy();
     const button = within(region).getByRole('button', { name: 'Add widget' });
     fireEvent.click(button);
     expect(onAddWidget).toHaveBeenCalledTimes(1);
