@@ -1282,7 +1282,7 @@ SpaarkeMaster release; the seed row needs no change.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — PR #3582 (open, CI green; merge and L2 Worker deploy need the owner's OK) |
 | **Urgency** | now |
 | **Filed** | 2026-12-02 |
 | **Source** | ACME upgrade run `4cd0a5f8-fb92-41ce-aa1e-217f7a903f01` (BFF 2026.12.02-126) failed at H0 |
@@ -1314,6 +1314,42 @@ limit = requested; a fresh stamp is unchanged; another account's usage in the su
 **Estimated effort**: 3-4 h with tests, plus an L2 Worker deploy
 **Blockers**: none. Workaround: a regional quota increase for gpt-5.2 DataZoneStandard in westus on the stamp subscription
 **Related**: ISS-038 (upgrade mode), task 247 (PinnedModelCatalog), the eBilling provisioning change (#3514)
+
+---
+
+### ISS-062 — L2 provisioning does not seed the external record Documents grid row (#3426, handed over from SPA r4 D-51)
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress — PR #3598 (open; merge and L2 Worker deploy need the owner's OK) |
+| **Urgency** | now |
+| **Filed** | 2026-12-03 (accepted from `spaarke-SPA-external-access-platform-r4`, its D-51) |
+| **Source** | ACME read-only check 2026-12-03: `sprk_gridconfigurations(286be8b4-f96f-4d5a-b1d5-82fd83ca9693)` returns 404 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3426 |
+
+**Description**
+
+The external SPA loads the `sprk_gridconfiguration` row "External record documents" (`286be8b4-...`) for every external
+record's Documents section. Only `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1` (Deploy-Release Phase 2b)
+wrote it, so a stamp provisioned through L2 alone shows a load error and no Upload in every external record's Documents
+section. ACME has no row.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`ExternalRecordDocumentsGridConfiguration.cs`, `DataverseWebApiFixedGridConfigSeeder.cs`, `AppConfigSeedModule.cs` registration (1d))
+- `Handlers/E2EAcceptance/GridConfigurationRowVerifier.cs`, `H13E2EAcceptanceGateHandler.cs` step 7g
+- Workaround on an existing stamp: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1` (-WhatIf, apply, -Verify -RequireRow)
+
+**Fix (PR #3598)**
+
+H12b scope `external-record-documents` seeds the row (lint, create/update, read-back); H13 step 7g checks it
+(Failed -> QuarantineRequired `h13-external-record-documents-configuration-failed`; no verdict -> Resumable). The ISS-050
+worklist seeder and verifier were generalized (`FixedGridConfigurationDefinition`) rather than copied. ACME gets the row on
+its next run after the L2 Worker deploy.
+
+**Estimated effort**: done (≈1 day incl. review)
+**Blockers**: owner OK to merge #3598 and deploy the L2 Worker
+**Related**: ISS-050 (worklist row), ISS-061 (#3582, same L2 deploy), spa-r4 D-51
 
 ---
 
