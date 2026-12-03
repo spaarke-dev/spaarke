@@ -151,8 +151,44 @@ public sealed class ExternalMeRecordLevelsContractTests : IClassFixture<External
 
         var (_, root) = await GetMeAsync();
 
+        // r4 #3576: beside type, id and level an entry may carry only the three optional action flags (each omitted when unknown).
         foreach (var entry in root.GetProperty("records").EnumerateArray())
-            entry.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("recordType", "recordId", "accessLevel");
+            entry.EnumerateObject().Select(p => p.Name).Except(ActionFlagNames)
+                .Should().BeEquivalentTo("recordType", "recordId", "accessLevel");
+    }
+
+    private static readonly string[] ActionFlagNames = { "canInvite", "canListIssuedGrants", "canSubmitInvoice" };
+
+    // ── r4 #3576 / #3159: the per-record action flags ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Me_ActionFlags_AreWrittenOnEveryEntryWhenDecided_AndOmittedWhenNot()
+    {
+        // View Only everywhere: both grant decisions are a definite refusal, made before any membership read, so they are written.
+        _fixture.Principal = new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.CiamContact,
+            ContactId = ContactId,
+            Email = "caller@outside.test",
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(ProjectView, ExternalAccessLevel.ViewOnly) },
+            MatterAccess = new Dictionary<Guid, AccessRights> { [MatterView] = AccessRights.Read },
+            WorkAssignmentAccess = new Dictionary<Guid, AccessRights> { [WorkAssignmentView] = AccessRights.Read },
+        };
+
+        var (raw, root) = await GetMeAsync();
+
+        // eBilling is off in this host (no firms list): the submit flag is not decided, so it is omitted, never written as null.
+        root.TryGetProperty("firms", out _).Should().BeFalse("precondition: eBilling is off in this host");
+        raw.Should().NotContain("\"canSubmitInvoice\"");
+
+        var entries = root.GetProperty("projects").EnumerateArray().Concat(root.GetProperty("records").EnumerateArray()).ToList();
+        entries.Should().HaveCount(3);
+        foreach (var entry in entries)
+        {
+            entry.GetProperty("canInvite").ValueKind.Should().Be(JsonValueKind.False);
+            entry.GetProperty("canListIssuedGrants").ValueKind.Should().Be(JsonValueKind.False);
+            entry.TryGetProperty("canSubmitInvoice", out _).Should().BeFalse();
+        }
     }
 
     [Fact]

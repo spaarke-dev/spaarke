@@ -57,21 +57,61 @@ public record ExternalUserContextResponse(
 public record ExternalFirmEntry(Guid FirmId, string Name);
 
 /// <summary>
-/// A single project access entry in the external user context response.
+/// A single project access entry in the external user context response. The action flags are those of
+/// <see cref="RecordAccessEntry"/>: they authorize nothing, and the routes still enforce every check.
 /// </summary>
 /// <param name="ProjectId">The Dataverse Project (sprk_project) ID.</param>
 /// <param name="AccessLevel">The access level string: "ViewOnly", "Collaborate", or "FullAccess".</param>
+/// <param name="CanInvite">See <see cref="RecordAccessEntry.CanInvite"/>.</param>
+/// <param name="CanListIssuedGrants">See <see cref="RecordAccessEntry.CanListIssuedGrants"/>.</param>
+/// <param name="CanSubmitInvoice">See <see cref="RecordAccessEntry.CanSubmitInvoice"/>.</param>
 public record ProjectAccessEntry(
     Guid ProjectId,
-    string AccessLevel);
+    string AccessLevel,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanInvite = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanListIssuedGrants = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanSubmitInvoice = null);
 
 /// <summary>
 /// One matter or work-assignment access entry in the external user context response (task 008).
 /// </summary>
+/// <remarks>
+/// <para><b>The action flags</b> (spaarke-SPA-external-access-platform-r4, #3576 / #3159; additive, the fields above are unchanged). Each
+/// says whether the route behind one SPA action would admit THIS caller on THIS record, computed by the same decision the route's own
+/// filters run (<c>ContactGrantorAuthorizationFilter.DecideGrantorAsync</c>,
+/// <c>ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync</c>) behind the same Workforce-role ceiling
+/// (<c>WorkforceRoleCeilingGate.AdmitsAsync</c>). <b>They authorize nothing</b>: they decide only what the client OFFERS, and every route
+/// still enforces its own checks on every call. <see langword="null"/> — OMITTED from the JSON — when a read the decision needs faulted
+/// (the caller's organization memberships or firms, or the ceiling); a reader treats an absent flag exactly as <see langword="false"/>.</para>
+/// </remarks>
 /// <param name="RecordType">The wire root token: <c>"matter"</c> or <c>"workassignment"</c> (the tokens the grant routes accept).</param>
 /// <param name="RecordId">The Dataverse record id.</param>
 /// <param name="AccessLevel">The display level string, as for projects: "ViewOnly", "Collaborate" or "FullAccess".</param>
+/// <param name="CanInvite">
+/// <c>POST /contact-grants</c> for this record would pass its checks: the caller is a contact principal (a systemuser, even with a
+/// linked contact, is <see langword="false"/>), holds Collaborate or Full Access, belongs to a conferring organization, and — a
+/// workforce contact — its role holds the route's ceiling. Authorizes nothing; the route re-checks.
+/// </param>
+/// <param name="CanListIssuedGrants">
+/// <c>GET /contact-grants</c> for this record would pass its checks (as <paramref name="CanInvite"/>, without the organization).
+/// Authorizes nothing; the route re-checks.
+/// </param>
+/// <param name="CanSubmitInvoice">
+/// eBilling only (omitted when it is off). The caller-and-record part of <c>POST /{core}/{id}/invoice-submissions</c> would pass: not a
+/// systemuser, Read and Create on the record, at least one firm, and — a workforce contact — its role holds the route's ceiling. The
+/// firm the request names and that firm's link to the record are decided per request (the SPA's firm-records read). Authorizes
+/// nothing; the route re-checks.
+/// </param>
 public record RecordAccessEntry(
     string RecordType,
     Guid RecordId,
-    string AccessLevel);
+    string AccessLevel,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanInvite = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanListIssuedGrants = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanSubmitInvoice = null);

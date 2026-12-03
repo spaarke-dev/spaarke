@@ -52,6 +52,39 @@ internal sealed record ContactGrantor(
     public Guid ContactId => Principal.ContactId;
 }
 
+/// <summary>What <see cref="ContactGrantorAuthorizationFilter.DecideGrantorAsync"/> decided, in the route's check order.</summary>
+internal enum ContactGrantorOutcome
+{
+    /// <summary>Every check passed.</summary>
+    Allowed,
+
+    /// <summary>Not a contact principal (a systemuser, with or without a linked contact): 403 use_manage_access.</summary>
+    UseManageAccess,
+
+    /// <summary>The record is not named or not resolvable: 400 record_invalid.</summary>
+    RecordInvalid,
+
+    /// <summary>View Only or no access on the record: 403 level_insufficient.</summary>
+    LevelInsufficient,
+
+    /// <summary>Grant only: the membership read could not be completed: 503 membership_unreadable.</summary>
+    MembershipUnreadable,
+
+    /// <summary>Grant only: no conferring organization: 403 no_organization.</summary>
+    NoOrganization,
+}
+
+/// <summary>The contact-grantor decision (<see cref="ContactGrantorAuthorizationFilter.DecideGrantorAsync"/>).</summary>
+/// <param name="Outcome">The first check that failed, or <see cref="ContactGrantorOutcome.Allowed"/>.</param>
+/// <param name="Rights">The caller's post-veto rights on the record (<see cref="AccessRights.None"/> before they were asked).</param>
+/// <param name="Level">The granting level, once the level check passed.</param>
+/// <param name="OrganizationIds">The conferring organizations when the grant was allowed; empty otherwise.</param>
+internal readonly record struct ContactGrantorDecision(
+    ContactGrantorOutcome Outcome,
+    AccessRights Rights,
+    ExternalAccessLevel? Level,
+    IReadOnlyList<Guid> OrganizationIds);
+
 /// <summary>
 /// unified-access-control-r2 task 140 (#1063) — the route-level gate for contact-side Grant Access (ADR-008). Owner C4:
 /// "a contact user with collaborate or full access … should not be prevented from using the 'grant access' feature";
@@ -171,43 +204,84 @@ internal sealed class ContactGrantorAuthorizationFilter : IEndpointFilter
         if (ContactPrincipalOrDenial(httpContext, logger) is not { } principal)
             return (null, PrincipalDenial(httpContext));
 
-        if (!principal.IsContactPrincipal)
-            return (null, UseManageAccessDenial(httpContext, logger, principal));
-
         var root = GrantExternalAccessEndpoint.ResolveExplicitRoot(recordType, recordId);
+        var decision = await DecideGrantorAsync(
+            principal, root, requireOrganization,
+            token => ReadMembershipsAsync(participations, principal.ContactId, logger, token), ct);
+
+        switch (decision.Outcome)
+        {
+            case ContactGrantorOutcome.UseManageAccess:
+                return (null, UseManageAccessDenial(httpContext, logger, principal));
+
+            case ContactGrantorOutcome.RecordInvalid:
+                return (null, Problem(httpContext, StatusCodes.Status400BadRequest, "Validation Error",
+                    "sdap.access.contact_grant.record_invalid", root.Error!));
+
+            case ContactGrantorOutcome.MembershipUnreadable:
+                return (null, MembershipUnreadableDenial(httpContext,
+                    "Your organization membership could not be checked, so nothing was granted. Try again in a moment."));
+
+            case ContactGrantorOutcome.NoOrganization:
+                logger.LogWarning(
+                    "[CONTACT-GRANT] DENIED: contact {ContactId} belongs to no active organization, so has no colleagues to " +
+                    "grant (owner Q2).", principal.ContactId);
+                return (null, Problem(httpContext, StatusCodes.Status403Forbidden, "Forbidden", NoOrganizationReasonCode,
+                    "You can grant access only to colleagues in your own organization, and you are not an active member of " +
+                    "any organization in this system. Ask the record's team to grant access."));
+
+            case ContactGrantorOutcome.Allowed when decision.Level is { } level:
+                return (new ContactGrantor(principal, root.Type, root.Id, decision.Rights, level, decision.OrganizationIds), null);
+
+            default:
+                // LevelInsufficient (and, fail closed, any outcome this switch does not name).
+                logger.LogWarning(
+                    "[CONTACT-GRANT] DENIED: contact {ContactId} holds {Rights} on {RootType} {RootId} — not Collaborate or Full " +
+                    "Access (or no access at all; the two are one answer).", principal.ContactId, decision.Rights, root.Type, root.Id);
+                return (null, LevelInsufficientDenial(httpContext));
+        }
+    }
+
+    /// <summary>
+    /// The ONE definition of the contact-grantor decision, without an <see cref="HttpContext"/> (spaarke-SPA-external-access-platform-r4,
+    /// #3576): <see cref="EvaluateGrantorAsync"/> maps its outcome to the route's denials and log lines, and
+    /// <c>GET /api/v1/external/me</c> maps it to <c>canInvite</c> / <c>canListIssuedGrants</c>, so the client is offered exactly what
+    /// the route admits. The checks, in the route's order: a CONTACT principal (a systemuser, even one with a linked contact, is
+    /// <see cref="ContactGrantorOutcome.UseManageAccess"/>); a resolvable record; Collaborate or Full Access on it — the post-veto
+    /// rights <see cref="CallerPrincipal.RightsOn"/> answers; and, only when <paramref name="requireOrganization"/> and only after the
+    /// checks above, a conferring organization through <paramref name="readMemberships"/> (called at most once, never before).
+    /// </summary>
+    /// <param name="readMemberships">The caller contact's membership read. It must not throw: a fault is
+    /// <see cref="ActiveOrgMemberships.Failed"/> (<see cref="ReadMembershipsAsync"/>).</param>
+    internal static async Task<ContactGrantorDecision> DecideGrantorAsync(
+        CallerPrincipal principal,
+        GrantExternalAccessEndpoint.GrantRootResolution root,
+        bool requireOrganization,
+        Func<CancellationToken, Task<ActiveOrgMemberships>> readMemberships,
+        CancellationToken ct)
+    {
+        if (!principal.IsContactPrincipal)
+            return new ContactGrantorDecision(ContactGrantorOutcome.UseManageAccess, AccessRights.None, null, Array.Empty<Guid>());
+
         if (!root.Ok)
-            return (null, Problem(httpContext, StatusCodes.Status400BadRequest, "Validation Error",
-                "sdap.access.contact_grant.record_invalid", root.Error!));
+            return new ContactGrantorDecision(ContactGrantorOutcome.RecordInvalid, AccessRights.None, null, Array.Empty<Guid>());
 
         var rights = principal.RightsOn(root.Type, root.Id);
         if (GrantingLevel(rights) is not { } level)
-        {
-            logger.LogWarning(
-                "[CONTACT-GRANT] DENIED: contact {ContactId} holds {Rights} on {RootType} {RootId} — not Collaborate or Full " +
-                "Access (or no access at all; the two are one answer).", principal.ContactId, rights, root.Type, root.Id);
-            return (null, LevelInsufficientDenial(httpContext));
-        }
+            return new ContactGrantorDecision(ContactGrantorOutcome.LevelInsufficient, rights, null, Array.Empty<Guid>());
 
         if (!requireOrganization)
-            return (new ContactGrantor(principal, root.Type, root.Id, rights, level, Array.Empty<Guid>()), null);
+            return new ContactGrantorDecision(ContactGrantorOutcome.Allowed, rights, level, Array.Empty<Guid>());
 
-        var memberships = await ReadMembershipsAsync(participations, principal.ContactId, logger, ct);
+        var memberships = await readMemberships(ct);
         if (memberships.Unreadable)
-            return (null, MembershipUnreadableDenial(httpContext,
-                "Your organization membership could not be checked, so nothing was granted. Try again in a moment."));
+            return new ContactGrantorDecision(ContactGrantorOutcome.MembershipUnreadable, rights, level, Array.Empty<Guid>());
 
         if (memberships.ConferringOrganizationIds.Count == 0)
-        {
-            logger.LogWarning(
-                "[CONTACT-GRANT] DENIED: contact {ContactId} belongs to no active organization, so has no colleagues to " +
-                "grant (owner Q2).", principal.ContactId);
-            return (null, Problem(httpContext, StatusCodes.Status403Forbidden, "Forbidden", NoOrganizationReasonCode,
-                "You can grant access only to colleagues in your own organization, and you are not an active member of " +
-                "any organization in this system. Ask the record's team to grant access."));
-        }
+            return new ContactGrantorDecision(ContactGrantorOutcome.NoOrganization, rights, level, Array.Empty<Guid>());
 
-        return (new ContactGrantor(
-            principal, root.Type, root.Id, rights, level, memberships.ConferringOrganizationIds.Distinct().ToList()), null);
+        return new ContactGrantorDecision(
+            ContactGrantorOutcome.Allowed, rights, level, memberships.ConferringOrganizationIds.Distinct().ToList());
     }
 
     /// <summary>

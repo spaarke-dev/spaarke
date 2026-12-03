@@ -123,6 +123,16 @@ public static class ExternalUserContextEndpoint
     /// already made it), one membership read, and — when there is at least one firm — ONE query for all the firm names. A workforce systemuser
     /// costs nothing extra (<c>Firms = []</c>: internal users submit through the internal route). A fault in
     /// the membership or name read leaves <c>null</c> — an additive field never fails /me, and "unknown" is not "no firm".</para>
+    /// <para><b>The action flags</b> (spaarke-SPA-external-access-platform-r4, #3576 / #3159). Each <c>projects</c> and <c>records</c> entry
+    /// also carries <c>canInvite</c>, <c>canListIssuedGrants</c> and (eBilling on) <c>canSubmitInvoice</c>: whether the route behind the
+    /// SPA's action would admit the caller on that record, decided by THE route's own decision — the Workforce-role ceiling the route
+    /// declares (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>, asked first, as the group's ceiling filter runs first), then
+    /// <see cref="ContactGrantorAuthorizationFilter.DecideGrantorAsync"/> or
+    /// <see cref="ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync"/>. The flags authorize nothing; the routes re-check.
+    /// Reads, at most once per request: the caller contact's memberships (shared by the firm list and the grant decision), the caller's
+    /// firms (shared by the firm list and the submit decision), and one ceiling answer per requirement set. A systemuser and a CIAM
+    /// partner make no role read. A read that faults leaves the flags it decides <c>null</c> (omitted); a membership fault omits
+    /// <c>canInvite</c> and <c>canSubmitInvoice</c> on every entry. Nothing here fails /me.</para>
     /// </remarks>
     public static async Task<IResult> HandleAsync(
         HttpContext httpContext,
@@ -133,39 +143,245 @@ public static class ExternalUserContextEndpoint
         // Fully qualified: a `using` here would shift the line numbers the route ledger cites (:46, :75, :86).
         var result = Handle(httpContext, logger);
         if (result is not Microsoft.AspNetCore.Http.HttpResults.Ok<ExternalUserContextResponse> { Value: { } response }
-            || !ebilling.CurrentValue.Enabled
             || httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal caller)
         {
             return result;
         }
 
-        // A systemuser is refused on the external submission routes (ExternalInvoiceSubmissionAuthorizationFilter), so it is offered no firm.
-        if (ExternalInvoiceSubmissionAuthorizationFilter.IsSystemUser(caller))
-        {
-            return Results.Ok(response with { Firms = Array.Empty<ExternalFirmEntry>() });
-        }
+        var ebillingOn = ebilling.CurrentValue.Enabled;
+        var reads = new CallerActionReads(httpContext, caller, logger, ct);
 
         IReadOnlyList<ExternalFirmEntry>? firms = null;
-        try
+        if (ebillingOn && ExternalInvoiceSubmissionAuthorizationFilter.IsSystemUser(caller))
         {
-            // Resolved here, after the flag check: with eBilling off nothing below is built (the services are not parameters of the handler).
-            var participations = httpContext.RequestServices.GetRequiredService<ExternalParticipationService>();
-            var (firmIds, unreadable) = await ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync(caller, participations, logger, ct);
-            if (!unreadable)
+            // A systemuser is refused on the external submission routes (ExternalInvoiceSubmissionAuthorizationFilter), so it is offered no firm.
+            firms = Array.Empty<ExternalFirmEntry>();
+        }
+        else if (ebillingOn)
+        {
+            try
             {
-                var named = firmIds.Count == 0
-                    ? Array.Empty<(Guid FirmId, string Name)>()
-                    : await httpContext.RequestServices
-                        .GetRequiredService<Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionService>()
-                        .ReadActiveFirmNamesAsync(firmIds, ct);
-                firms = named?.Select(f => new ExternalFirmEntry(f.FirmId, f.Name)).ToList();
+                // The firm ids are the shared firm read (the submit decision below reads the same answer), then ONE name query.
+                var (firmIds, unreadable) = await reads.FirmsAsync(ct);
+                if (!unreadable)
+                {
+                    // Resolved here, after the flag check: with eBilling off nothing below is built (the services are not parameters of the handler).
+                    var named = firmIds.Count == 0
+                        ? Array.Empty<(Guid FirmId, string Name)>()
+                        : await httpContext.RequestServices
+                            .GetRequiredService<Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionService>()
+                            .ReadActiveFirmNamesAsync(firmIds, ct);
+                    firms = named?.Select(f => new ExternalFirmEntry(f.FirmId, f.Name)).ToList();
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "[EXT-ME] Firm list unavailable. TraceId={TraceId}", httpContext.TraceIdentifier);
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+
+        var projects = new List<ProjectAccessEntry>(response.Projects.Count);
+        foreach (var project in response.Projects)
         {
-            logger.LogWarning(ex, "[EXT-ME] Firm list unavailable. TraceId={TraceId}", httpContext.TraceIdentifier);
+            var (canInvite, canList, canSubmit) = await ActionFlagsAsync(reads, ExternalGrantRootType.Project, project.ProjectId, ebillingOn);
+            projects.Add(project with { CanInvite = canInvite, CanListIssuedGrants = canList, CanSubmitInvoice = canSubmit });
         }
 
-        return Results.Ok(response with { Firms = firms });
+        var records = new List<RecordAccessEntry>(response.Records?.Count ?? 0);
+        foreach (var record in response.Records ?? Array.Empty<RecordAccessEntry>())
+        {
+            if (!Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalGrantRoot.TryParse(record.RecordType, out var rootType))
+            {
+                records.Add(record); // Handle writes only the wire tokens; an entry it did not write carries no flag (hidden).
+                continue;
+            }
+
+            var (canInvite, canList, canSubmit) = await ActionFlagsAsync(reads, rootType, record.RecordId, ebillingOn);
+            records.Add(record with { CanInvite = canInvite, CanListIssuedGrants = canList, CanSubmitInvoice = canSubmit });
+        }
+
+        // UAC review rule 3: a membership read that faulted makes the invite AND the submit unknown, on every entry (omitted, never false).
+        if (reads.MembershipsFaulted)
+        {
+            logger.LogWarning(
+                "[EXT-ME] The caller's organization memberships could not be read; canInvite and canSubmitInvoice are omitted. TraceId={TraceId}",
+                httpContext.TraceIdentifier);
+            projects = projects.Select(p => p with { CanInvite = null, CanSubmitInvoice = null }).ToList();
+            records = records.Select(r => r with { CanInvite = null, CanSubmitInvoice = null }).ToList();
+        }
+
+        return Results.Ok(response with
+        {
+            Projects = projects,
+            Records = response.Records is null ? null : records,
+            Firms = firms,
+        });
+    }
+
+    /// <summary>
+    /// The three action flags of one readable record, each the route's own answer: the ceiling the route declares, then the route's
+    /// filter decision. <see langword="true"/> only when both admit; <see langword="null"/> when a read either needs faulted.
+    /// </summary>
+    private static async Task<(bool? CanInvite, bool? CanListIssuedGrants, bool? CanSubmitInvoice)> ActionFlagsAsync(
+        CallerActionReads reads, ExternalGrantRootType rootType, Guid recordId, bool ebillingOn)
+    {
+        var caller = reads.Caller;
+        var ct = reads.Ct;
+
+        // The request the SPA sends for this record ({ recordType, recordId }), resolved by the route's own resolver.
+        var wire = SecureRecordRoot.For(rootType).WireToken;
+        var root = GrantExternalAccessEndpoint.ResolveExplicitRoot(wire, recordId);
+
+        // POST /contact-grants: RequireWorkforceCeiling(GrantAsContact(recordType)), then the grantor filter with an organization.
+        var canInvite = await reads.CeilingAdmitsAsync($"grant:{wire}", WorkforceRoleCeilingGate.GrantAsContact(wire));
+        if (canInvite is true)
+        {
+            canInvite = GrantorFlag(caller, await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
+                caller, root, requireOrganization: true, reads.MembershipsAsync, ct));
+        }
+
+        // GET /contact-grants: RequireWorkforceCeiling(ListIssuedGrants), then the grantor filter without an organization.
+        var canList = await reads.CeilingAdmitsAsync("list", WorkforceRoleCeilingGate.ListIssuedGrants);
+        if (canList is true)
+        {
+            canList = GrantorFlag(caller, await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
+                caller, root, requireOrganization: false, reads.MembershipsAsync, ct));
+        }
+
+        // POST /{core}/{id}/invoice-submissions (eBilling only): RequireWorkforceCeiling(SubmitInvoiceTo{core}), then the submit filter's
+        // caller-and-record decision on the shared firm read.
+        bool? canSubmit = null;
+        if (ebillingOn)
+        {
+            var core = new Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecord(InvoiceKindOf(rootType), recordId);
+            canSubmit = await reads.CeilingAdmitsAsync(
+                $"submit:{core.EntityLogicalName}", WorkforceRoleCeilingGate.SubmitInvoiceTo(core.EntityLogicalName));
+            if (canSubmit is true)
+            {
+                var (outcome, _) = await ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync(caller, core, reads.FirmsAsync, ct);
+                canSubmit = outcome switch
+                {
+                    SubmitCallerOutcome.Allowed => true,
+                    SubmitCallerOutcome.FirmsUnreadable => null,
+                    _ => false,
+                };
+            }
+        }
+
+        return (canInvite, canList, canSubmit);
+    }
+
+    /// <summary>
+    /// A grantor decision as a flag: allowed is <see langword="true"/>; a membership read that could not be completed, or a contact the
+    /// principal could not read (not a systemuser), is unknown; every other refusal is <see langword="false"/>.
+    /// </summary>
+    private static bool? GrantorFlag(CallerPrincipal caller, ContactGrantorDecision decision) => decision.Outcome switch
+    {
+        ContactGrantorOutcome.Allowed => true,
+        ContactGrantorOutcome.MembershipUnreadable => null,
+        ContactGrantorOutcome.UseManageAccess when caller.SystemUserId is null && caller.ContactUnreadable => null,
+        _ => false,
+    };
+
+    private static Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind InvoiceKindOf(ExternalGrantRootType rootType) => rootType switch
+    {
+        ExternalGrantRootType.Matter => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.Matter,
+        ExternalGrantRootType.Project => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.Project,
+        _ => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.WorkAssignment,
+    };
+
+    /// <summary>
+    /// The reads behind /me's action flags and firm list, each made at most ONCE for the request and shared (no caching beyond it):
+    /// the caller contact's organization memberships, the caller's firms (over that same membership read) and one ceiling answer per
+    /// requirement set. Services are resolved from the request only when a read is first needed.
+    /// </summary>
+    private sealed class CallerActionReads(HttpContext httpContext, CallerPrincipal caller, ILogger logger, CancellationToken ct)
+    {
+        private readonly Dictionary<string, bool?> _ceilings = new(StringComparer.Ordinal);
+        private Task<ActiveOrgMemberships>? _memberships;
+        private Task<(IReadOnlyList<Guid> Firms, bool Unreadable)>? _firms;
+        private ExternalParticipationService? _participations;
+        private Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker? _privileges;
+
+        public CallerPrincipal Caller => caller;
+
+        public CancellationToken Ct => ct;
+
+        private bool _membershipReadFailed;
+
+        /// <summary>True when the membership read was made and faulted (thrown, or reported unreadable).</summary>
+        public bool MembershipsFaulted => _membershipReadFailed
+                                          || (_memberships is { IsCompleted: true } read
+                                              && (!read.IsCompletedSuccessfully || read.Result.Unreadable));
+
+        private ExternalParticipationService Participations =>
+            _participations ??= httpContext.RequestServices.GetRequiredService<ExternalParticipationService>();
+
+        /// <summary>The ONE membership read of the caller's own contact (raw: a fault propagates to each reader, which handles it).</summary>
+        private Task<ActiveOrgMemberships> ReadMembershipsOnceAsync(CancellationToken token) =>
+            _memberships ??= Participations.ReadOrganizationMembershipsAsync(caller.ContactId, token);
+
+        /// <summary>The membership read for the grantor decision: a fault is <see cref="ActiveOrgMemberships.Failed"/>, never "none".</summary>
+        public async Task<ActiveOrgMemberships> MembershipsAsync(CancellationToken token)
+        {
+            try
+            {
+                return await ReadMembershipsOnceAsync(token);
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                _membershipReadFailed = true;
+                return ActiveOrgMemberships.Failed; // logged once by HandleAsync (MembershipsFaulted)
+            }
+        }
+
+        /// <summary>The caller's firms (the submission filter's definition), over the shared membership read.</summary>
+        public Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> FirmsAsync(CancellationToken token) =>
+            _firms ??= ReadFirmsAsync(token);
+
+        private async Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> ReadFirmsAsync(CancellationToken token)
+        {
+            try
+            {
+                return await ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync(
+                    caller, Participations, ReadMembershipsOnceAsync, logger, token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "[EXT-ME] The caller's firms could not be read. TraceId={TraceId}", httpContext.TraceIdentifier);
+                return (Array.Empty<Guid>(), true);
+            }
+        }
+
+        /// <summary>
+        /// Whether the route's ceiling would admit the caller (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>, whose role read is
+        /// tenant-cached and is not made for a systemuser or a CIAM partner), asked at most once per <paramref name="key"/>. A fault is
+        /// <see langword="null"/>; a <see langword="null"/> requirement set (an unparseable record type) is the gate's empty set, refused.
+        /// </summary>
+        public async Task<bool?> CeilingAdmitsAsync(string key, IReadOnlyList<WorkforceCeilingRequirement>? required)
+        {
+            if (_ceilings.TryGetValue(key, out var known))
+            {
+                return known;
+            }
+
+            bool? answer;
+            try
+            {
+                _privileges ??= httpContext.RequestServices
+                    .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>();
+                answer = await WorkforceRoleCeilingGate.AdmitsAsync(
+                    caller, _privileges, required ?? Array.Empty<WorkforceCeilingRequirement>(), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "[EXT-ME] The workforce ceiling for {Requirement} could not be decided; the flag is omitted. TraceId={TraceId}",
+                    key, httpContext.TraceIdentifier);
+                answer = null;
+            }
+
+            _ceilings[key] = answer;
+            return answer;
+        }
     }
 }
