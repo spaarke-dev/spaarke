@@ -130,3 +130,11 @@ _To be filled:_
 The matter has 5 documents, not 3. Documents `70ac155b-…` (`2026-12-02_MCP-R2-049-TEST – Brightwater Mutual NDA WP3.eml`, 42,559 B, `sprk_emailmessageid` set, related to communication `3fca65ee-…`) and its child `85ac155b-…` (`Brightwater Mutual NDA WP3.docx`) were created at 2026-12-02 20:38:42Z by the **Outlook add-in save path**: App Insights shows `GET /api/office/communications/by-message-id/{id}/suggestions` from the owner at 20:37:39Z, then `UploadFinalizationWorker` job `5eac155b-…` ("User selected 1 attachments … Created child document 85ac155b"). So the sent email was saved again from Outlook ~3.5 h after the Spaarke send; the send itself filed exactly one communication and one `.eml`.
 
 Open question for the owner: was that save intentional, and did the add-in say the email was already filed? Context: the Spaarke-send archive `.eml` (`49ca65ee-…`) stores no `sprk_emailmessageid` (known: `DocumentUrlIdentityResolution.cs:76`), so key-based duplicate checks on the `.eml` miss it; the add-in linked the new row to the same communication but still filed a second `.eml` and attachment. Outlook add-in is not an r2 surface; file to its owner if it is a defect.
+
+**Closed (owner, 2026-12-03):** the owner may have saved the email from Outlook; not treated as a defect, no issue filed. Same pattern: communication `5dad8c34-…` (Incoming, no attachments, created 2026-12-03 14:24Z) is the attempt-1 email (Copilot's own Outlook send, document as a SharePoint link) saved to the matter from Outlook with the add-in.
+
+### Owner send from the widget, 2026-12-03 14:46Z: PASS
+
+Owner pressed Send in the Spaarke compose widget (Cowork subject "MCP-R2-049-TEST – Brightwater Mutual NDA WP3"); arrived in the owner's mailbox with the 30 KB attachment. Dataverse: communication `29cf6148-28ef-f111-a5ed-002248359bb2` (14:46:14Z); one attachment row `6bcf6148-…` → document `21be120d-…` (the matter's NDA); one archived `.eml` `4acf6148-…` (14:46:17Z). Nothing doubled for this send.
+
+Owner feedback: the tracking footer ("This message is filed with Spaarke regarding … Ref: <signed token>", `CommunicationService.ApplyTrackingFooterAsync`, `TrackingFooterOptions`) is confusing and takes a lot of space; make it more discreet.
