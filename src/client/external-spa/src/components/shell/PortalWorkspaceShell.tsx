@@ -21,7 +21,7 @@
  * (its own §11 justification). Semantic tokens only — zero hardcoded hex (ADR-021).
  */
 import * as React from 'react';
-import { makeStyles, tokens, mergeClasses, Text, Title3, Button, Tooltip } from '@fluentui/react-components';
+import { makeStyles, tokens, mergeClasses, Text, Button, Tooltip } from '@fluentui/react-components';
 import {
   AddRegular,
   AppsAddInRegular,
@@ -34,6 +34,7 @@ import {
   PanelLeftExpandRegular,
   PanelRightExpandRegular,
 } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { TabStrip, type TabItem } from './TabStrip';
 import { QUICK_START_TAB, type WidgetTab } from './useWorkspaceTabs';
 import { PHONE_MEDIA } from '../phoneLayout';
@@ -81,17 +82,9 @@ const useStyles = makeStyles({
     paddingRight: tokens.spacingHorizontalXL,
     [PHONE_MEDIA]: { paddingLeft: tokens.spacingHorizontalM, paddingRight: tokens.spacingHorizontalM },
   },
-  empty: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: tokens.spacingVerticalM,
-    minHeight: '300px',
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-  },
-  emptyIcon: { fontSize: '40px', color: tokens.colorNeutralForeground3 },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17); the band keeps its old height.
+  empty: { minHeight: '300px' },
+  emptyIcon: { color: tokens.colorNeutralForeground3 },
   // ── Assistant dock (left OR right) ─────────────────────────────────────────
   dock: {
     width: '400px',
@@ -322,16 +315,19 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
           ) : activeWidgetBody ? (
             activeWidgetBody
           ) : (
-            <div className={s.empty}>
-              <AppsAddInRegular className={s.emptyIcon} aria-hidden="true" />
-              <Title3>Nothing to show here</Title3>
-              <Text>
-                {hasQuickStart ? 'Add a widget, or head back to Quick Start.' : 'Add a widget to get started.'}
-              </Text>
-              <Button appearance="primary" icon={<AddRegular />} onClick={onAddWidget}>
-                Add widget
-              </Button>
-            </div>
+            <EmptyState
+              className={s.empty}
+              icon={<AppsAddInRegular className={s.emptyIcon} />}
+              heading="Nothing to show here"
+              description={
+                hasQuickStart ? 'Add a widget, or head back to Quick Start.' : 'Add a widget to get started.'
+              }
+              footer={
+                <Button appearance="primary" icon={<AddRegular />} onClick={onAddWidget}>
+                  Add widget
+                </Button>
+              }
+            />
           )}
         </div>
       </main>

@@ -9,6 +9,8 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { PeopleRegular } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { listContactGrants, problemMessage, revokeContactGrant, type ContactIssuedGrant } from '../auth/bff-client';
 import { accessLevelLabel } from './InviteUserDialog';
 
@@ -44,6 +46,8 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     flexShrink: 0,
   },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
 });
 
 interface IssuedGrantsListProps {
@@ -137,7 +141,11 @@ export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
       {grants === null && <Spinner size="tiny" label="Loading..." />}
 
       {grants !== null && grants.length === 0 && !loadError && (
-        <Text className={styles.meta}>You have not given anyone access to this project.</Text>
+        <EmptyState
+          size="compact"
+          icon={<PeopleRegular className={styles.emptyIcon} />}
+          heading="You have not given anyone access to this project."
+        />
       )}
 
       {grants?.map(grant => (

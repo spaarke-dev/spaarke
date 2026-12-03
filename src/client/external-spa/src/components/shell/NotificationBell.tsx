@@ -38,7 +38,14 @@ import {
   tokens,
   useArrowNavigationGroup,
 } from '@fluentui/react-components';
-import { Alert20Regular, AlertOn20Regular, Chat20Regular, PersonAdd20Regular } from '@fluentui/react-icons';
+import {
+  Alert20Regular,
+  AlertOn20Regular,
+  Chat20Regular,
+  CheckmarkCircleRegular,
+  PersonAdd20Regular,
+} from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { unreadBadgeText, type ExternalNotification, type NotificationFailure } from '../../api/notifications-client';
 import { useNotificationFeed } from '../../hooks/useNotificationFeed';
 import { useOpenRecord } from '../detail/RecordOpener';
@@ -83,6 +90,8 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     textAlign: 'center',
   },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
   list: { listStyleType: 'none', margin: 0, padding: 0 },
   row: {
     borderBottomWidth: tokens.strokeWidthThin,
@@ -296,8 +305,13 @@ export const NotificationBell: React.FC = () => {
     );
   } else if (feed.value.length === 0) {
     body = (
-      <div className={styles.center} role="status" data-testid="notifications-empty">
-        <Text>You're all caught up. Nothing new in the last 30 days.</Text>
+      <div data-testid="notifications-empty">
+        <EmptyState
+          size="compact"
+          icon={<CheckmarkCircleRegular className={styles.emptyIcon} />}
+          heading="You're all caught up."
+          description="Nothing new in the last 30 days."
+        />
       </div>
     );
   } else {
