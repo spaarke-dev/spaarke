@@ -53,7 +53,7 @@ export const FRAMED_FOCUS_CONFIRM_MS = 150;
 type MaybeElement = HTMLElement | null | undefined;
 
 /** True when `win` is a frame inside another window (an iframe), not the top-level window. */
-function isFramedWindow(win: Window): boolean {
+export function isFramedWindow(win: Window): boolean {
   try {
     return win.top !== null && win.top !== win;
   } catch {
@@ -143,6 +143,8 @@ export interface FocusReturnSpec {
   isKept?: (active: Element | null) => boolean;
   /** False once the surface unmounted: the pending attempt stops. */
   isActive?: () => boolean;
+  /** Called once, when an attempt has put focus on the element it chose (not when focus was kept elsewhere). */
+  onLanded?: (element: HTMLElement) => void;
 }
 
 /** Starts the deferred, verified focus return. Returns a cancel function (call it on unmount or to supersede). */
@@ -154,6 +156,7 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
   let attempts = 0;
   let skipped = 0; // framed only: attempts passed over because the top page had a real element focused
   let landed = false; // framed only: focus landed once and the next step confirms the frame still holds it
+  let landedReported = false; // `onLanded` has been called
   let cancelled = false;
   let timerId: number | undefined;
   let seenAfterAttempt: Element | null = null; // what had focus right after our previous attempt
@@ -196,6 +199,10 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
     // Recorded even when nothing could be focused yet (control disabled or not re-rendered): that is what the next
     // attempt compares against, so a link the pane left focus on is not mistaken for "a host chose this".
     seenAfterAttempt = doc.activeElement;
+    if (element && seenAfterAttempt === element && !landedReported && (!framed || doc.hasFocus())) {
+      landedReported = true;
+      spec.onLanded?.(element);
+    }
     if (element && (seenAfterAttempt === element || spec.isKept?.(seenAfterAttempt)) && (!framed || doc.hasFocus())) {
       if (!framed || landed) return;
       landed = true; // framed: look once more after the parent frame and the platform have settled

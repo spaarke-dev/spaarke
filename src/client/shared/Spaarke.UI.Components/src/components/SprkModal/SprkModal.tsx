@@ -15,7 +15,7 @@ import { ModalWindowControls } from '../ModalWindowControls/ModalWindowControls'
 import { ModalScrollArea } from './ModalScrollArea';
 import { getSurfaceStyle, SIZE_SPEC, type SprkModalSize, type SprkModalLayout } from './sizes';
 import { useSidePaneLayering } from './sidePaneLayering';
-import { scheduleFocusReturn } from '../../utils/focusReturn';
+import { isFramedWindow, scheduleFocusReturn } from '../../utils/focusReturn';
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalProps } from './SprkModal.types';
 
@@ -59,6 +59,12 @@ interface OpenerCandidate {
   el: HTMLElement;
   /** Surfaces that must all be gone before `el` may be used: an inherited opener belongs behind a modal that may still be open. */
   goneSurfaces: HTMLElement[];
+  /**
+   * #2707: the open dialog `el` sat in when the modal opened (null on the page). It takes focus when `el` cannot (gone,
+   * disabled, inert, refused focus, or removed right after it got focus back), so the keyboard stays in that dialog and the
+   * next Esc still reaches it.
+   */
+  dialog: HTMLElement | null;
 }
 interface ModalFocusRecord {
   surface: HTMLElement | null;
@@ -66,30 +72,103 @@ interface ModalFocusRecord {
 }
 const modalFocusRecords = new WeakMap<HTMLElement, ModalFocusRecord>();
 
+const DIALOG_SELECTOR = '[role="dialog"],[role="alertdialog"]';
+
+/**
+ * #2707 gap 3 (R4 D-50): the element to remember for `focused`, and the dialog it sits in. An item of a popup menu is not
+ * usable: Fluent portals the menu outside the dialog its trigger sits in, and the item is gone once the menu closes. It is
+ * read here, while the menu is still open, so the open menu button (`aria-haspopup="menu"` + `aria-expanded="true"`, not a
+ * submenu item) is still found: the button whose `aria-controls` names the menu, else the last one in document order. With
+ * no such button the item is kept and the topmost open dialog is the fallback. A menu rendered inside a dialog is left alone.
+ */
+function resolveOpener(focused: HTMLElement): { el: HTMLElement; dialog: HTMLElement | null } {
+  const dialog = focused.closest<HTMLElement>(DIALOG_SELECTOR);
+  const menu = focused.closest<HTMLElement>('[role="menu"]');
+  if (dialog || !menu) return { el: focused, dialog };
+  const doc = focused.ownerDocument;
+  const open = Array.from(
+    doc.querySelectorAll<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]:not([role="menuitem"])')
+  );
+  const trigger =
+    (menu.id ? open.find(b => (b.getAttribute('aria-controls') ?? '').split(/\s+/).includes(menu.id)) : undefined) ??
+    open[open.length - 1];
+  if (trigger) return { el: trigger, dialog: trigger.closest<HTMLElement>(DIALOG_SELECTOR) };
+  const dialogs = doc.querySelectorAll<HTMLElement>(DIALOG_SELECTOR);
+  return { el: focused, dialog: dialogs.length > 0 ? dialogs[dialogs.length - 1] : null };
+}
+
 /** The chain a modal opening now should keep: `focused` first, then the chain of the SprkModal surface it sits in, if any. */
 function openerChainOf(focused: HTMLElement | null): OpenerCandidate[] {
   if (!focused) return [];
+  const { el, dialog } = resolveOpener(focused);
   let parent: ModalFocusRecord | undefined;
-  for (let node: HTMLElement | null = focused; node && !parent; node = node.parentElement) {
+  for (let node: HTMLElement | null = el; node && !parent; node = node.parentElement) {
     parent = modalFocusRecords.get(node);
   }
   const inherited =
     parent && parent.surface
-      ? parent.chain.map(c => ({ el: c.el, goneSurfaces: [...c.goneSurfaces, parent!.surface as HTMLElement] }))
+      ? parent.chain.map(c => ({ ...c, goneSurfaces: [...c.goneSurfaces, parent!.surface as HTMLElement] }))
       : [];
-  return [{ el: focused, goneSurfaces: [] }, ...inherited];
+  return [{ el, goneSurfaces: [], dialog }, ...inherited];
 }
 
-/** The first element of the chain that may take focus now: connected, enabled, not inert, and its holding modals gone. */
-function firstUsableOpener(chain: OpenerCandidate[]): HTMLElement | null {
-  const usable = chain.find(
-    ({ el, goneSurfaces }) =>
-      el.isConnected &&
-      !el.closest('[inert]') &&
-      !(el as HTMLButtonElement).disabled &&
-      goneSurfaces.every(surface => !surface.isConnected)
-  );
-  return usable ? usable.el : null;
+/** Connected, not disabled and not inside an `[inert]` subtree. */
+function mayTakeFocus(el: HTMLElement): boolean {
+  return el.isConnected && !el.closest('[inert]') && !(el as HTMLButtonElement).disabled;
+}
+
+/**
+ * Where focus goes now: the first candidate whose holding modals are gone, as itself when it may take focus (and has not
+ * refused it), else the dialog it sat in (#2707 gap 1). Each candidate is tried before the next, so an inherited opener is
+ * reached only once the dialog in between is gone too.
+ */
+function firstUsableTarget(chain: OpenerCandidate[], refused: ReadonlySet<HTMLElement>): HTMLElement | null {
+  for (const { el, goneSurfaces, dialog } of chain) {
+    if (!goneSurfaces.every(surface => !surface.isConnected)) continue;
+    if (mayTakeFocus(el) && !refused.has(el)) return el;
+    if (dialog && mayTakeFocus(dialog) && !refused.has(dialog)) return focusableDialog(dialog);
+  }
+  return null;
+}
+
+/** A dialog surface is not tabbable by itself: give it a programmatic tab stop so it can hold focus (and Esc reaches it). */
+function focusableDialog(dialog: HTMLElement): HTMLElement {
+  if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
+  return dialog;
+}
+
+/**
+ * #2707 gap 2. Focus went back to `el`, which sits in `dialog`; a re-read can remove `el` right after (the action that opened
+ * the child is withdrawn). If it leaves the page while focus fell to nobody, `dialog` gets focus. Stops once focus moves to
+ * another element, or `el` or `dialog` has gone. Returns the stop function.
+ */
+function keepFocusInDialogIfRemoved(el: HTMLElement, dialog: HTMLElement): () => void {
+  const doc = el.ownerDocument;
+  const win = doc.defaultView;
+  if (!win || typeof win.MutationObserver === 'undefined') return () => undefined;
+  const observer = new win.MutationObserver(() => {
+    if (!dialog.isConnected) {
+      stop();
+      return;
+    }
+    if (el.isConnected) return;
+    stop();
+    const active = doc.activeElement;
+    if ((!active || active === doc.body || active === doc.documentElement) && mayTakeFocus(dialog)) {
+      focusableDialog(dialog).focus();
+    }
+  });
+  const onFocusOut = (e: FocusEvent): void => {
+    // Focus moved to another element: nothing to rescue. (A removal moves it nowhere: relatedTarget is null.)
+    if (e.relatedTarget) stop();
+  };
+  function stop(): void {
+    observer.disconnect();
+    el.removeEventListener('focusout', onFocusOut);
+  }
+  observer.observe(dialog, { childList: true, subtree: true });
+  el.addEventListener('focusout', onFocusOut);
+  return stop;
 }
 
 // Room left at the right edge for the platform's lookup side pane while
@@ -263,11 +342,26 @@ export const SprkModal: React.FC<SprkModalProps> = ({
     if (chain.length === 0) return;
     const doc = chain[0].el.ownerDocument;
     cancelRestoreRef.current?.();
-    cancelRestoreRef.current = scheduleFocusReturn({
+    // #2707 gap 1: an element that was given focus and did not take it (hidden, not focusable) is passed over on the next
+    // attempt. Not in a frame: there focus() fails while the parent page still holds the focus, and the retry is the cure.
+    const refused = new Set<HTMLElement>();
+    const judgeRefusals = !isFramedWindow(doc.defaultView ?? window);
+    let tried: HTMLElement | null = null;
+    let stopWatching: (() => void) | null = null;
+    const cancelReturn = scheduleFocusReturn({
       doc,
       // Evaluated at each attempt (the opener may re-render); the opener itself, else the one the modal it replaced
-      // had (see openerChainOf). Never one that is disabled, detached or inert.
-      target: () => firstUsableOpener(chain),
+      // had (see openerChainOf), else the dialog one of them sat in. Never one that is disabled, detached or inert.
+      target: () => {
+        if (judgeRefusals && tried && tried.isConnected && doc.activeElement !== tried) refused.add(tried);
+        tried = firstUsableTarget(chain, refused);
+        return tried;
+      },
+      // #2707 gap 2: the opener got focus back; if it is removed right after, the dialog it sits in takes focus.
+      onLanded: el => {
+        const dialog = chain.find(c => c.el === el)?.dialog;
+        if (dialog && dialog !== el) stopWatching = keepFocusInDialogIfRemoved(el, dialog);
+      },
       // Focus is "lost" only on body/nothing, on a node inside this closing surface, or on a removed node. Anywhere else
       // (another dialog the host focused on purpose, the parent wizard) is kept, so a host that moved focus wins.
       isKept: active =>
@@ -277,6 +371,10 @@ export const SprkModal: React.FC<SprkModalProps> = ({
         active.isConnected &&
         !(surface && surface.contains(active)),
     });
+    cancelRestoreRef.current = () => {
+      cancelReturn();
+      stopWatching?.();
+    };
   }, []);
 
   React.useLayoutEffect(() => {
