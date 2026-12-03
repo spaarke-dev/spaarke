@@ -364,3 +364,17 @@ uac-r2 read the amendment text on 2026-12-01 and has no other access objection. 
   - CIAM identities are refused by MCP.
   - A same-tenant B2B guest with Dataverse Read on the matter can read the summary via the MCP tool or directly in Dataverse. Under this ruling that is intended: record access means summary access.
 - **Wording:** the ADR-052 row 1b known limit should state the owner's rule ("readable by anyone with Read on the matter"), not "external users excluded by surface", which no code enforces.
+
+## Front Door "requester content" gate follows the upload's creator stamp (uac-r2 main-session ruling, round 75 authority, 2026-12-02)
+
+**Asked by intake-pipeline-r1:** the document gate on its classify route (021c-4) and submit route (021c-5), `IntakeRunStore.IsRequesterContentAsync`, matched only `sprk_createdbycontact`.
+
+**Problem:** `ExternalDataService.StampCreator` writes exactly ONE creator column. A principal that carries a systemuser gets `sprk_createdbyperson`; any other principal gets `sprk_createdbycontact`. So a requester signed in as a systemuser (for example a licensed user resolved through the stored home-directory link) got the uniform 404 on their own uploads.
+
+- **Ruling, option (a) in mirrored form:** the gate reads the same column the writer stamps, with the same rule. If the principal carries a systemuser, `sprk_createdbyperson` must equal that systemuser id. Otherwise `sprk_createdbycontact` must equal the principal's contact id. It never accepts "either column": a systemuser principal is not matched on a contact id.
+- **Single source of truth:** the gate and `StampCreator` share one rule, a helper or the same selection code, so they cannot drift.
+- **Fails closed:** a blank or mismatched column, a principal of neither kind, or an empty id is a refusal, with the same uniform 404.
+- **Narrowing only:** the parent record gate (`RightsForDocumentParentAsync`, Create) still runs first and alone grants access. This gate only narrows the route to the caller's own uploads, so a wrong `sprk_createdbyperson` value cannot widen access beyond the parent's Create right.
+- **Tests:** one must-pass case per principal kind. Must-fail cases: a systemuser principal against a contact-stamped document, a contact principal against a person-stamped document, and a blank creator column.
+
+**Why this is clear-cut:** it matches the Model 1 sign-in decision (ADR-028 A9, recorded in project CLAUDE.md §3), under which a licensed user resolves to their systemuser. It also keeps D1/C9's rule that "Created By" says who a record is FOR: here it narrows, never opens.
