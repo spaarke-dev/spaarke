@@ -268,6 +268,11 @@ WORD_STEPS = [
 ]
 
 
+# Skill folders that version 0.1 of the individual base package installed under their old names (Copilot rule R3
+# renamed them in 0.2). The Read me first tells an updating user to move them out, or Cowork shows each skill twice.
+RENAMED_IN_0_2 = ("nda-review", "nda-library-review", "legal-hold-review", "accelerator-setup")
+
+
 def render_readme(out_path, version, created=None):
     d = new_document("Spaarke – Read me first", "Individual base package", created)
     d.add_paragraph("Spaarke Legal Accelerator for Microsoft Copilot", style="Title")
@@ -281,8 +286,8 @@ def render_readme(out_path, version, created=None):
 
     d.add_heading("What is in the package", level=2)
     bullets([
-        "Cowork/Skills: four Cowork skills, spaarke-nda-review, spaarke-nda-library-review, spaarke-legal-hold-review and "
-        "spaarke-accelerator-setup.",
+        "Cowork/Skills: four Cowork skills, spaarke-nda-review, spaarke-nda-library-review, "
+        "spaarke-legal-hold-review and spaarke-accelerator-setup.",
         "Cowork/Playbooks/NDA and Cowork/Playbooks/Legal Hold Notice: for each type, the playbook as a four-column "
         "Word file (to attach in Word; the legal hold one starts with the review method), a readable copy marked "
         "(agent knowledge), and the Markdown master in Playbook master (Cowork reads it).",
@@ -311,6 +316,12 @@ def render_readme(out_path, version, created=None):
         "Optional, in Cowork: type /spaarke-accelerator-setup once to record your name and defaults.",
     ], 1):
         d.add_paragraph(f"{i}. {s}").paragraph_format.left_indent = Inches(0.25)
+    d.add_heading("Updating from version 0.1", level=2)
+    d.add_paragraph("Version 0.2 renamed the four skills to start with spaarke-. Before you extract this version, "
+                    "move these old folders out of Documents/Cowork/Skills (to an archive folder, or delete them): "
+                    + ", ".join(RENAMED_IN_0_2) + ". Otherwise Cowork lists each skill twice and may run the old "
+                    "copy. If you built an agent from a recipe, paste its instructions again from the new recipe: "
+                    "they name the new skills.")
     for heading, intro, items in WORD_STEPS:
         d.add_heading(heading, level=2)
         if intro:

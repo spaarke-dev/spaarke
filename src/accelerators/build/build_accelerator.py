@@ -8,7 +8,9 @@ catalogue and rendered as Word playbooks; skills assembled (engines -> scripts/,
 -> references/); lint gates; engine and gate tests; local end-to-end run; Cowork plugin zip
 (unified manifest, agentSkills[]), Claude-format plugin zip, per-skill zips; manifest.json with
 the version and SHA-256 of every output; the Copilot registration guard on the plugin zip (recorded in
-manifest.json; with --for-upload a failure fails the build). Exit 0 only when every gate passes.
+manifest.json). Exit 0 when every build gate passes; a failed registration guard ends the log with
+"BUILD OK (NOT UPLOADABLE ...)" and exits 0, except with --for-upload, where it exits 1. Build with
+--for-upload (Build-Accelerator.ps1 -ForUpload) for any package that goes to the tenant.
 """
 import argparse
 import hashlib
@@ -340,7 +342,9 @@ def main(argv=None):
         "outputs": {os.path.relpath(o, out).replace("\\", "/"): sha256(o) for o in outputs},
     })
     write(os.path.join(out, "manifest.json"), json.dumps(results, indent=2))
-    log("\nBUILD OK")
+    log("\nBUILD OK" + ("" if results["copilot_guard"]["passed"] else
+                        " (NOT UPLOADABLE: the Copilot registration guard failed; see above. Do not upload this "
+                        "plugin zip; rebuild with --for-upload once the findings are fixed)"))
     for o in outputs:
         log(f"  {os.path.relpath(o, out)}")
     return 0

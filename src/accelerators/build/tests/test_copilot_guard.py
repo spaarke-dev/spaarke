@@ -1,4 +1,6 @@
 """build_accelerator.copilot_guard runs the Copilot registration guard on a built package (copilot-tenant.md R3/R4)."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -6,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -64,6 +67,37 @@ class CopilotGuardTests(unittest.TestCase):
             build_accelerator.COPILOT_GUARD = saved
         self.assertFalse(passed)
         self.assertIn("guard not found", lines[0])
+
+
+class BuildWiringTests(unittest.TestCase):
+    """main() stops a build for upload when the guard fails, and only records the failure otherwise."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.failing = mock.patch.object(build_accelerator, "copilot_guard", return_value=(False, ["FAIL seeded"]))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def build(self, *extra):
+        with self.failing, contextlib.redirect_stdout(io.StringIO()) as log:
+            code = build_accelerator.main(["--practice", "nda", "--skip-tests", "--out", self.tmp, *extra])
+        return code, log.getvalue()
+
+    def test_must_fire_for_upload_fails_the_build(self):
+        code, log = self.build("--for-upload")
+        self.assertEqual(code, 1, log)
+        self.assertIn("BUILD FAILED: Copilot registration guard (--for-upload)", log)
+
+    def test_must_not_fire_normal_build_records_and_says_not_uploadable(self):
+        code, log = self.build()
+        self.assertEqual(code, 0, log)
+        self.assertIn("BUILD OK (NOT UPLOADABLE", log)
+        with open(os.path.join(self.tmp, "nda", "manifest.json"), encoding="utf-8") as f:
+            guard = json.load(f)["copilot_guard"]
+        self.assertEqual((guard["passed"], guard["for_upload"]), (False, False))
 
 
 if __name__ == "__main__":
