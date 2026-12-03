@@ -7,7 +7,7 @@
 #   2. Copy out/controls/*/{bundle.js,ControlManifest.xml,styles.css}
 #      to Solution/Controls/sprk_Spaarke.Spike.SpikeAWizardHost/
 #   3. Zip solution.xml + customizations.xml + [Content_Types].xml + Controls/*
-#      to Solution/bin/SpaarkeSpikeAWizardHost_v0.0.1.0.zip
+#      to Solution/bin/SpaarkeSpikeAWizardHost_v0.0.2.0.zip
 #
 # Requires: Node/npm on PATH. Does NOT require pac CLI (uses System.IO.Compression).
 
@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 Set-Location $PSScriptRoot
-$version = "0.0.1.0"
+$version = "0.0.2.0"
 $solutionName = "SpaarkeSpikeAWizardHost"
 $controlSchemaName = "sprk_Spaarke.Spike.SpikeAWizardHost"
 # Absolute: [System.IO.Compression.ZipFile] resolves relative paths against the process cwd, not Set-Location.

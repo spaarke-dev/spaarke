@@ -24,6 +24,11 @@ export class SpikeAWizardHost implements ComponentFramework.ReactControl<IInputs
     // PROBE ONLY, not the design: a harmless same-realm marker the ribbon script logs
     // (window.__sprkSpikeAMarker / window.top.__sprkSpikeAMarker) to answer "same window?".
     (window as unknown as Record<string, unknown>).__sprkSpikeAMarker = Date.now();
+    // Variant B (second live run, 2026-12-03): on spaarkedev1 the form OnLoad and the Create Event command ran
+    // sprk_wizard_commands in separate script instances (3 of 3 tries), so an opener kept in the library is not
+    // seen by the command. The command instance can read window.top (it logged this marker), so the opener is
+    // also published there. The PCF runs in the top window. UNDOCUMENTED window-level hand-off: spike only.
+    (window as unknown as Record<string, unknown>).__sprkSpikeAOpener = { open: spikeOpen };
     console.info('[SpikeA] init; window === window.top:', safeIsTop());
     this.raiseOpenerReady(context, 'init');
   }

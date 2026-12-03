@@ -11,7 +11,7 @@
     <Descriptions>
       <Description description="THROWAWAY spike, spaarke-mda-darkmode-theme-r3 task 003. Remove after the spike (task 065)." languagecode="1033" />
     </Descriptions>
-    <Version>0.0.1.0</Version>
+    <Version>0.0.2.0</Version>
     <Managed>0</Managed>
     <Publisher>
       <UniqueName>Spaarke</UniqueName>

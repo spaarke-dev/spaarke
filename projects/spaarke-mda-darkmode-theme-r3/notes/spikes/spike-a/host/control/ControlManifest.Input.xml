@@ -2,7 +2,7 @@
 <manifest>
   <!-- THROWAWAY spike (spaarke-mda-darkmode-theme-r3 task 003, Spike A). Not shipped.
        Skeleton copied from src/client/pcf/MatterHeader/control/ControlManifest.Input.xml. -->
-  <control namespace="Spaarke.Spike" constructor="SpikeAWizardHost" version="0.0.1"
+  <control namespace="Spaarke.Spike" constructor="SpikeAWizardHost" version="0.0.2"
            display-name-key="Spike A Wizard Host"
            description-key="SPIKE ONLY. Mounts the shared InAppWizardHost on a form and hands an opener to the ribbon script through the sprkOpenerReady custom event."
            control-type="virtual">

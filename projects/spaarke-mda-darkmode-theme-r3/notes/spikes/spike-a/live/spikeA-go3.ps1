@@ -11,7 +11,8 @@ $wr = @((Invoke-RestMethod -Headers $h -Uri "$api/webresourceset?`$select=webres
 if ($wr.Count -ne 1) { throw "Expected one sprk_wizard_commands, found $($wr.Count)." }
 $liveSha = & $sha ([Convert]::FromBase64String($wr[0].content))
 "live: id $($wr[0].webresourceid), modified $($wr[0].modifiedon), sha $liveSha"
-if ($liveSha -ne $expectedLive) { throw "Live content changed since the revert copy was taken. Nothing uploaded." }
+# Variant B re-upload: live may already hold the first spike copy (605d0f2d...).
+if ($liveSha -ne $expectedLive -and $liveSha -ne '605d0f2deac12124975a76e728ee51f7e5df967fb1b4585a78e4fd740c8ee312') { throw "Live content is neither the pre-spike copy nor the first spike copy. Nothing uploaded." }
 $bytes = [IO.File]::ReadAllBytes($spike)
 $spikeSha = & $sha $bytes
 "spike: $($bytes.Length) bytes, sha $spikeSha"

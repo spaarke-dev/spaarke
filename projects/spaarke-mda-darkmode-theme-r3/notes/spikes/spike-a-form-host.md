@@ -1,38 +1,49 @@
 # Spike A: form-level wizard host (task 003)
 
-Status 2026-12-03: first live run done and reverted. **Q4 and Q5 were not tested before the revert**, so there is no verdict yet. A second, short live run is needed (same writes, scripts ready).
+Status 2026-12-03: two live runs on spaarkedev1, both reverted and verified. All six questions answered. The verdict waits on one owner decision: where the Q5 fix goes (the task's escalation trigger for a change under `src/`).
 
-Evidence files: `spike-a/desk-q2-react16.md` (Q2 desk), `spike-a/research-q1-q6.md` (Q1/Q6 desk, Learn citations), `spike-a/host/README.md` (build and sizes), `spike-a/live-run.md` (live run detail).
+Evidence files: `spike-a/desk-q2-react16.md` (Q2 desk), `spike-a/research-q1-q6.md` (Q1/Q6 desk, Learn citations), `spike-a/host/README.md` (build and sizes), `spike-a/live-run.md` (both live runs in detail).
 
 ## Answers
 
 | Q | Answer | Evidence |
 |---|---|---|
-| Q1 ribbon script reaches the host through a supported, same-origin path | **Yes, observed.** The PCF raises its declared custom event `sprkOpenerReady` with `{ open }`; the form OnLoad subscribes with `formContext.getControl(name).addEventHandler(...)`; the Create Event command script calls the stored `open`. On the copy form the wizard opened in the in-app host (Fluent `DialogSurface` in the top document, no iframe). The PCF runs in the top window; form and command scripts run in same-origin `ClientApiFrame_*` iframes, and the opener is called across that boundary. | Live: `live-run.md`. Learn: PCF events (preview) https://learn.microsoft.com/en-us/power-apps/developer/component-framework/events and `addEventHandler` on a control https://learn.microsoft.com/en-us/power-apps/developer/model-driven-apps/clientapi/reference/controls/addeventhandler. Calling a function across the script-frame boundary is not documented: record as "UNDOCUMENTED, observed working on spaarkedev1, 2026-12-03" (`research-q1-q6.md` section 2.2). |
-| Q2 runs under platform React and Fluent | **Yes for what ran** (file step, Event Details, step navigation, Cancel, focus return): no wizard or React error. Top-window `React.version` = **17.0.2** (the manifest names 16.14.0). Fluent runtime version not read. Desk: no React 17+/18/19-only API on the path. | `live-run.md`; `desk-q2-react16.md` |
-| Q3 size | V1 host (InAppWizardHost) 1,321,621 B; V2 (CreateEventWizard only) 1,009,285 B; MatterHeader variant ≤ 1,390,811 B. All under 5 MB. | `host/README.md` |
-| Q4 BFF calls authenticate through `@spaarke/auth` | **Not tested.** No BFF call was triggered (no file added, no submit). | — |
-| Q5 side-pane lookup and email compose inside the wizard | **Not tested.** Found instead: the Matter is not pre-linked in Event Details (`InAppWizardHost` ignores `entityType`/`entityId`; needs a `src` change in task 060). | `live-run.md` |
+| Q1 ribbon script reaches the host through a supported, same-origin path | **Yes, through `window.top`; not through the form OnLoad script.** Design e3 (PCF custom event `sprkOpenerReady` → form OnLoad stores the opener → the command calls it) worked once in run 1 and failed 4 of 4 times in run 2: the form OnLoad and the Create Event command ran `sprk_wizard_commands` in separate script instances, so the command had no opener. Variant B: the host PCF (which runs in the top window) also sets `window.__sprkSpikeAOpener = { open }`, and the command uses its own opener first, else `window.top.__sprkSpikeAOpener`. That opened the wizard in the in-app host every time (`openerSource: window.top`). Both paths are same-origin and **UNDOCUMENTED, observed working on spaarkedev1, 2026-12-03**; the documented pieces are PCF events and `addEventHandler`, neither of which survives the separate instances. | `live-run.md` (run 2 finding and results). Learn: PCF events (preview) https://learn.microsoft.com/en-us/power-apps/developer/component-framework/events ; `research-q1-q6.md` section 2.2. |
+| Q2 runs under platform React and Fluent | **Yes for what ran:** file step, Event Details, the Dataverse lookup pane round trip, Next Steps, the Send Email step (EmailComposer with its Lexical editor), the template menu and its confirm dialog, Cancel and focus return. No wizard or React error. Top-window `React.version` = **17.0.2** (the manifest names 16.14.0): record for tasks 040/041. | `live-run.md`; `desk-q2-react16.md` |
+| Q3 size | V1 host (InAppWizardHost) 1,321,621 B; variant B 1,321,657 B; V2 (CreateEventWizard only) 1,009,285 B; MatterHeader variant ≤ 1,390,811 B. All under 5 MB. | `host/README.md`, `live-run.md` |
+| Q4 BFF calls authenticate through `@spaarke/auth` | **Yes.** Applying an email template in the wizard sent `POST https://spaarke-bff-dev.azurewebsites.net/api/communications/template/render` with an `Authorization` header (presence only), response 200, through the host's `authenticatedFetch` (`@spaarke/auth`, `authInit.ts`). | `live-run.md` (run 2 results) |
+| Q5 side-pane lookup and email compose inside the wizard | **Email compose: yes.** It renders and works (From, To/Cc/Bcc, subject, attachments, editor, Apply template, Draft with AI); nothing sent. **Side-pane lookup: opens but cannot be used as shipped.** Assigned To and the email To button open the Dataverse "Lookup Records" pane beside the wizard, but the Fluent dialog backdrop (`fui-DialogSurface__backdrop`, same top document) covers it: clicks land on the backdrop. With the backdrop's `pointer-events` off (browser only, no dev change), search, pick and Add worked and the value came back to the wizard; the focus trap did not interfere. The Console avoids this because its wizard is inside the code page iframe. **Fix needs a `src` change** (owner decision below). Also found: the Matter is not pre-linked in Event Details (`InAppWizardHost` ignores `entityType`/`entityId`; run 1), and the template menu opens partly above the viewport. | `live-run.md` |
 | Q6 home-grid host (FR-21 input, not part of the verdict) | Possible with caveats: only a dataset PCF that becomes the grid, with an undocumented window-level hand-off; otherwise a side pane or another page. | `research-q1-q6.md` section 4 |
-| Negative: without the host, Create Event still uses `navigateTo` | **Yes, observed.** On the normal Matter form, Create Event opened `sprk_createeventwizard` in a dialog iframe. | `live-run.md` |
+| Negative: without the host, Create Event still uses `navigateTo` | **Yes, observed** (run 1 on the normal Matter form; run 2 whenever no opener was found). | `live-run.md` |
 
 ## Host recommendation for task 060 (provisional)
 
-A dedicated host on the form is enough; it need not live in RecordHeader or MatterHeader. The hand-off only needs a control that raises `sprkOpenerReady` and an OnLoad line. Folding it into MatterHeader keeps one control per form (≤ 1.33 MiB); confirm after Q4/Q5.
+A dedicated host control on the form, or folded into MatterHeader (one control per form, ≤ 1.33 MiB). The hand-off is the host publishing its opener on its own window (the top window) and the command script reading `window.top`; no form OnLoad registration (it does not reach the command's script instance). Task 060 also needs: the backdrop fix for platform side panes (Q5), and passing the record (`entityType`/`entityId`) so the Matter is pre-linked.
+
+## Owner decision needed (task escalation trigger)
+
+The Q5 side-pane fix is a change under `src/`. Proposed: in `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx` (or the `SprkModal` it renders through), when the wizard is hosted in the model-driven top document, let pointer events through the dialog backdrop while a platform lookup pane is open (or render non-modal for that time), so the pane above the wizard is usable as ADR-050 requires. Scope it into task 060 → the step-11 rule gives PASS. Keep it out of scope → FAIL (phase 6 stops, D1 returns to the owner).
 
 ## Dev-write log (each with its own owner go in the session; all reverted)
 
-| Go | Write | Reverted |
-|---|---|---|
-| GO 1 "Go, import it" | Solution `SpaarkeSpikeAWizardHost` 0.0.1.0 imported (16:12:58Z), bundle published | Control, bundle and solution deleted |
-| GO 2 "Go, use a copy" | Form "Matter main form (Spike A)" `4e939b06-…` created, `sprk_matter` published | Form deleted, `sprk_matter` published |
-| GO 2b "Go, add it" | Copy added to Matter Management, app published | Removed from the app (needed before the form delete), app published |
-| GO 3 "Go, upload it" | `sprk_wizard_commands` replaced by the spike version, published | Restored from `spike-a/revert/`; read-back SHA-256 `b47c44d1…` matches |
-| GO 2c "Go, move it" | Host row moved to the visible section, `sprk_matter` published | (form deleted) |
-| GO 4 "Go, revert" | Revert of all of the above | Verified: no spike form, control, web resource or solution; app components without the copy; script SHA matches the pre-spike copy |
+| Run | Go | Write | Reverted |
+|---|---|---|---|
+| 1 | GO 1 "Go, import it" | Solution `SpaarkeSpikeAWizardHost` 0.0.1.0 imported (16:12:58Z), bundle published | Deleted in GO 4 |
+| 1 | GO 2 "Go, use a copy" | Form copy `4e939b06-…`, `sprk_matter` published | Deleted |
+| 1 | GO 2b "Go, add it" | Copy added to Matter Management, app published | Removed, app published |
+| 1 | GO 3 "Go, upload it" | `sprk_wizard_commands` → spike (605d0f2d…) | Restored, SHA b47c44d1… |
+| 1 | GO 2c "Go, move it" | Host row moved to the visible section | (form deleted) |
+| 1 | GO 4 "Go, revert" | Revert of run 1 | Verified clean |
+| 2 | GO 1 "Go, second run" | Solution 0.0.1.0 imported (20:53:37Z) | Deleted in GO 4 |
+| 2 | GO 2 "Go, use a copy" | Form copy `b132b039-5cef-f111-a5ed-002248359bb2` (host in the visible section), `sprk_matter` published (20:58:22Z) | Deleted |
+| 2 | GO 2b "Go, add it" | Copy added to Matter Management, app published (21:34:09Z) | Removed, app published |
+| 2 | GO 3 "Go, upload it" | `sprk_wizard_commands` → spike (605d0f2d…) (21:56:49Z) | Restored |
+| 2 | GO 1b "Go, re-import it" | Solution 0.0.2.0, variant B (22:12:31Z) | Deleted |
+| 2 | GO 3b "Go, upload it" | `sprk_wizard_commands` → variant B (8a6c3aa0…) (22:17:48Z) | Restored, SHA b47c44d1… |
+| 2 | GO 4 "Go, revert" | Revert of run 2 (22:53:15Z) | Verified: no spike form, control, web resource or solution; script SHA b47c44d1… |
 
-No change under `src/` or `infrastructure/`.
+Nothing stays on dev. No change under `src/` or `infrastructure/`.
 
 ## Verdict
 
-**Not reached.** Q4 and Q5 are untested. Next: a second live run (re-apply GO 1–3 with the saved scripts, add a file and open the side-pane lookup and email compose inside the in-app wizard, read BFF requests for an `Authorization` header (presence only), revert), then PASS or FAIL by the step-11 rule.
+**Pending the owner decision above:** PASS if the Q5 backdrop fix is scoped into task 060 (Q1, Q2 and Q4 are yes, the host is under 5 MB); FAIL otherwise.

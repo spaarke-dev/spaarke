@@ -309,13 +309,27 @@ Spaarke.Commands.Wizards = (function () {
    */
   function trySpikeHostOpener(primaryControl, webresourceName, baseData) {
     var visibility = spikeMarkerVisibility();
-    if (!_spikeOpener) {
+    // Variant B: the form OnLoad instance and this command instance can differ (second live run), so fall back to
+    // the opener the host PCF publishes on window.top.
+    var opener = _spikeOpener;
+    visibility.openerSource = opener ? "event" : "none";
+    if (!opener) {
+      try {
+        if (window.top && window.top.__sprkSpikeAOpener && typeof window.top.__sprkSpikeAOpener.open === "function") {
+          opener = window.top.__sprkSpikeAOpener;
+          visibility.openerSource = "window.top";
+        }
+      } catch (e) {
+        visibility.openerSource = "window.top blocked";
+      }
+    }
+    if (!opener) {
       console.info("[SpikeA] path=navigateTo (no opener stored)", visibility);
       return false;
     }
     var result;
     try {
-      result = _spikeOpener.open(webresourceName, baseData);
+      result = opener.open(webresourceName, baseData);
     } catch (e) {
       console.warn("[SpikeA] path=navigateTo (opener threw)", visibility, e);
       return false;
