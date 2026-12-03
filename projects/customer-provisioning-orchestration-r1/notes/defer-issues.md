@@ -1353,6 +1353,47 @@ its next run after the L2 Worker deploy.
 
 ---
 
+### ISS-063 — Provisioning does not ensure receive-enabled communication accounts for user-mode email senders (from ontology-r1, #3617 DI-195)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-03 (owner-approved setup rule, handed over by ontology-r1) |
+| **Source** | ontology-r1 UAT on dev: a budget-inquiry reply sat unfiled in the sender's inbox because the sender's mailbox had no receive-enabled `sprk_communicationaccount`; the inquiry never resolved |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3620 |
+
+**Description**
+
+Rule (owner 2026-12-03): every user who sends email from Spaarke as themselves (user-mode / OBO: Compose, threaded
+replies, the Decision wizard's budget inquiry) needs an active `sprk_communicationaccount` for their mailbox with
+`sprk_receiveenabled = true`, because inbound capture polls only receive-enabled accounts. The org's shared intake
+mailbox must also be a receive-enabled account of type Shared.
+
+The shared part is already covered: H14m (`H14mCustomerMailboxSubHandler` → `DataverseWebApiCommunicationAccountStore`)
+creates the customer mailbox as Shared, send- and receive-enabled, and H13 `CustomerMailboxVerifier` checks it. Nothing
+in provisioning or the operator guide covers the per-user accounts. ontology-r1's PR sets the inquiry's Reply-To to
+{sender, shared intake} for an uncollected sender; general Compose and threaded replies still depend on this rule.
+Account names on dev: ask ontology-r1 by message (never in the public repo).
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/IntegrationWiring/H14mCustomerMailboxSubHandler.cs`
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/E2EAcceptance/CustomerMailboxVerifier.cs`
+- `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`
+
+**Suggested fix**
+
+(1) Add a deployment-guide checklist item. (2) Add an H13 post-check that reports user-mode senders without a
+receive-enabled account and fails when there is no Shared receive-enabled account. Settle first what defines a "sender"
+(role or group); users added after provisioning also need the account, so the lasting owner may be user onboarding.
+
+**Estimated effort**: guide item about 1 hour; H13 check about 1 day after the sender definition is settled
+**Blockers**: sender definition; #1562 (Model 1 mail model)
+**Related**: #3617 (DI-195, ontology-r1), #1562, H14m / H13 mailbox checks
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
