@@ -72,7 +72,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /app/requ
 
 # The engines, unchanged, and the NDA summary intro they take.
 COPY src/accelerators/core/engines/*.py /app/engines/
-COPY src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md /app/assets/summary-intro.md
+COPY src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md /app/assets/summary-intro.md
 
 # The entrypoint layer.
 COPY src/server/services/Sprk.Intake.EngineJob/entrypoint/*.py /app/entrypoint/

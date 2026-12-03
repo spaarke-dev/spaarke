@@ -10,7 +10,7 @@ Output (under <out>/package/):
   Spaarke test documents v0.1.zip                       its top level is Spaarke Test Documents/
   manifest.json                                         sizes and SHA-256 of every file
 
-Documents/Cowork/ holds Skills/ (the nda build's three skills + legal-hold-review) and Playbooks/ (per document
+Documents/Cowork/ holds Skills/ (the nda build's three skills + spaarke-legal-hold-review) and Playbooks/ (per document
 type: the four-column Word playbook, the readable "(agent knowledge)" copy and the Markdown master; the review method;
 Start here). No network or model calls; nothing secret. Exit 0 only when every gate passes.
 """
@@ -45,7 +45,7 @@ TEST_ZIP = f"Spaarke test documents v{VERSION}.zip"
 DEFAULT_KIT = os.path.join(REPO, "projects", "spaarke-legal-ai-accelerator-r1", "notes", "poc-e2e")
 REVIEW_METHOD_SRC = os.path.join(ROOT, "core", "shared-references", "spaarke-review-method.md")
 METHOD_DOCX = "Spaarke Review Method.docx"
-NDA_SKILLS = ("nda-review", "nda-library-review", "accelerator-setup")
+NDA_SKILLS = ("spaarke-nda-review", "spaarke-nda-library-review", "spaarke-accelerator-setup")
 
 # the library playbooks of the package: practice (topics catalogue), Type folder under Cowork/Playbooks, master file
 # method_inside: the Word copy starts with the review method (non-contract only; gap #36, test G-5). A contract
@@ -164,7 +164,7 @@ def build_individual_base(out, nda_skills, work):
     for spec in PLAYBOOKS:
         stems[spec["practice"]], _ = render_playbook(spec, work, lk)
 
-    log("[2/5] skills: nda build output + legal-hold-review")
+    log("[2/5] skills: nda build output + spaarke-legal-hold-review")
     nda_dirs = []
     for name in NDA_SKILLS:
         dst = os.path.join(skills_dir, name)
@@ -300,7 +300,7 @@ def expected_package_files(stems):
              f"{k}/Review method/{METHOD_DOCX}"]
     files += [f"{k}/Start here/{n}" for n in
               (START_HERE["readme"], START_HERE["instruction"], *(a["file"] for a in docs.AGENTS.values()))]
-    files += [f"Cowork/Skills/{s}/SKILL.md" for s in (*NDA_SKILLS, "legal-hold-review")]
+    files += [f"Cowork/Skills/{s}/SKILL.md" for s in (*NDA_SKILLS, "spaarke-legal-hold-review")]
     return files
 
 

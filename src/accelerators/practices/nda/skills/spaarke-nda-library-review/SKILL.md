@@ -1,6 +1,6 @@
 ---
-name: nda-library-review
-description: Review a folder or set of NDAs (nondisclosure or confidentiality agreements) against one NDA playbook and deliver a library grid - one row per agreement, one column per playbook topic, each cell rated GREEN, YELLOW or RED with the clause and a quote checked by script - as an Excel workbook and an HTML heatmap. Use for "review all the NDAs in this folder", "run our NDA playbook across these agreements", "NDA library review", "which of these NDAs have red flags", "tabular review of these NDAs". Do NOT use for a single NDA that needs a redline (use nda-review), for key-term extraction without a playbook (use compare-key-terms), for non-NDA contracts (use review-contract), or for summarizing redlines (use summarize-redlines).
+name: spaarke-nda-library-review
+description: Review a folder or set of NDAs (nondisclosure or confidentiality agreements) against one NDA playbook and deliver a library grid - one row per agreement, one column per playbook topic, each cell rated GREEN, YELLOW or RED with the clause and a quote checked by script - as an Excel workbook and an HTML heatmap. Use for "review all the NDAs in this folder", "run our NDA playbook across these agreements", "NDA library review", "which of these NDAs have red flags", "tabular review of these NDAs". Do NOT use for a single NDA that needs a redline (use spaarke-nda-review), for key-term extraction without a playbook (use compare-key-terms), for non-NDA contracts (use review-contract), or for summarizing redlines (use summarize-redlines).
 license: Proprietary
 metadata:
   category: analysis
@@ -50,7 +50,7 @@ next, and do not carry its text forward.
    (silent topics: the baseline in `references/baseline-mutual.md`, basis "playbook silent").
 4. Write `work/<document stem>.review.json` in the shape of `references/review-result.schema.json`:
    `document.file_name` (exact file name with extension), `document.url` if known, `review_basis`,
-   `provenance` (skill `nda-library-review`, version `0.1.2-poc`, the standards line), and one
+   `provenance` (skill `spaarke-nda-library-review`, version `0.1.2-poc`, the standards line), and one
    `topics` entry per checklist topic with `rating`, `status`, `clause` (section number), a short
    verbatim `quote` (the words that decide the rating; omit when the protection is missing), `basis`,
    a one-sentence `note` and `action`.
@@ -92,8 +92,8 @@ In chat, in this order:
    line: "Click the dashboard to see the heatmap on the right; the workbook holds the clause and
    quote behind every cell."
 
-Then offer, without starting it: "Redline the RED ones with nda-review?" If the user agrees, run
-nda-review on one document at a time, in the order shown, and finish each before the next.
+Then offer, without starting it: "Redline the RED ones with spaarke-nda-review?" If the user agrees, run
+spaarke-nda-review on one document at a time, in the order shown, and finish each before the next.
 
 ## Common issues
 

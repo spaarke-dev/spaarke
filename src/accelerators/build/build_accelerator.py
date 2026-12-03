@@ -1,13 +1,14 @@
 """build_accelerator.py - assemble, gate and package one practice accelerator (design §5.5).
 
-Usage: <real python> build_accelerator.py --practice nda [--out DIR] [--skip-tests] [--regen-corpus]
+Usage: <real python> build_accelerator.py --practice nda [--out DIR] [--skip-tests] [--regen-corpus] [--for-upload]
 Normally run through Build-Accelerator.ps1. Build-time dependencies: PyYAML, python-docx, lxml.
 
 Steps: topics.yaml -> topics.json + review-checklist.md; playbooks validated against the topic
 catalogue and rendered as Word playbooks; skills assembled (engines -> scripts/, shared references
 -> references/); lint gates; engine and gate tests; local end-to-end run; Cowork plugin zip
 (unified manifest, agentSkills[]), Claude-format plugin zip, per-skill zips; manifest.json with
-the version and SHA-256 of every output. Exit 0 only when every gate passes.
+the version and SHA-256 of every output; the Copilot registration guard on the plugin zip (recorded in
+manifest.json; with --for-upload a failure fails the build). Exit 0 only when every gate passes.
 """
 import argparse
 import hashlib
@@ -197,6 +198,24 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
     return manifest, [cowork_zip, claude_zip]
 
 
+REPO = os.path.dirname(os.path.dirname(ROOT))
+COPILOT_GUARD = os.path.join(REPO, "scripts", "quality", "check-copilot-packages.py")
+
+
+def copilot_guard(package, product=False, register=None):
+    """Run the Copilot registration guard (.claude/constraints/copilot-tenant.md, R3/R4) on one built package.
+
+    Returns (passed, lines). R4 asks for the app id's register row before an upload, not before a build, so the
+    caller decides whether a failure stops the build (a build for upload) or is only recorded."""
+    if not os.path.isfile(COPILOT_GUARD):
+        return False, [f"guard not found: {COPILOT_GUARD}"]
+    args = [sys.executable, "-B", COPILOT_GUARD, "--root", REPO, "--package", package]
+    args += (["--product"] if product else []) + (["--register", register] if register else [])
+    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    return p.returncode == 0, [ln for ln in (p.stdout + p.stderr).strip().splitlines() if ln.strip()]
+
+
 def run_py(args, label):
     log(f"  - {label}")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")  # never leave __pycache__ in assembled skills
@@ -213,6 +232,8 @@ def main(argv=None):
     ap.add_argument("--out", default=os.path.join(BUILD, "out"))
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--regen-corpus", action="store_true")
+    ap.add_argument("--for-upload", action="store_true",
+                    help="the plugin zip is going to the tenant: fail unless the Copilot registration guard passes")
     a = ap.parse_args(argv)
     practice_dir = os.path.join(ROOT, "practices", a.practice)
     with open(os.path.join(practice_dir, "accelerator.yaml"), encoding="utf-8") as f:
@@ -292,6 +313,19 @@ def main(argv=None):
         results["personal_skills"] = [os.path.basename(d) for d in skill_dirs if d not in plugin_dirs]
         manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
         skill_zips = [zip_dir(d, d + ".zip", arc_prefix=os.path.basename(d) + "/") for d in skill_dirs]
+
+        # Copilot registration guard on the plugin zip (zips[0]). An accelerator build is a test build: its name
+        # carries "test" (R3). Recorded on every build; it stops only a build for upload, because R4 asks for the
+        # register row before the upload, not before the build.
+        passed, lines = copilot_guard(zips[0])
+        results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
+        log(f"  - Copilot registration guard: {'pass' if passed else 'FAIL'}"
+            + ("" if passed or a.for_upload else " (recorded; not uploadable until it passes)"))
+        for ln in lines if not passed else []:
+            log(f"      {ln}")
+        if a.for_upload and not passed:
+            raise GateFailure("Copilot registration guard (--for-upload): fix the findings above, or send the "
+                              "register row to copilot-platform-coordination first (R4)")
     except GateFailure as ex:
         log(f"\nBUILD FAILED: {ex}")
         return 1

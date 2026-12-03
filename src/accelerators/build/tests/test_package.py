@@ -161,7 +161,7 @@ class AgentRecipeTests(unittest.TestCase):
                'a new Word file named "<original name> - Spaarke redline.docx".')
         problems = pd.recipe_problems("nda", v02)
         self.assertTrue(any("build a redline itself" in p for p in problems), problems)
-        self.assertTrue(any("/nda-review" in p for p in problems), problems)
+        self.assertTrue(any("/spaarke-nda-review" in p for p in problems), problems)
 
     def test_a_mismatched_knowledge_name_would_be_caught(self):
         a = pd.AGENTS["nda"]
