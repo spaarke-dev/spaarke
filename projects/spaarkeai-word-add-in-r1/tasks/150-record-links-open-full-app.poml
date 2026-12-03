@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="150" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Record links from the add-in open the record in the full Spaarke app (no navbar=off)</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies a .ts production file and its tests (root CLAUDE.md §8: test-modifying tasks run code-review + adr-check). The change is one URL parameter in one builder; review is scoped to that.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Main session; small change.</model-tier-reason>
+    <effort>high</effort>
+    <deps>none</deps>
+    <tags>office-addins, frontend, testing</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-12-03: "in the add-in, for any of the 'open in Spaarke' links, they always open in 'navbar=off' it would be better if the link just opened the record in the full app. this should be for all -- so view Document, view Record, copy Link".</prompt>
+
+  <goal>Every link the add-in builds to open an existing Spaarke record opens it in the full Spaarke app, with the app's navigation. One builder, `shared/taskpane/services/openRecordLauncher.ts` `buildOpenRecordUrl`, serves every such link: the pane's View Document / View Record buttons, Copy Link, the Quick Save dialog's "Open in Spaarke", Find results, the created To Do, the Email tab's sent communication, and record links inserted into a sent email.</goal>
+
+  <constraints>
+    <constraint source="owner 2026-12-03">No `navbar=off` on any open-record link. Keep `appname=` (task 088) and the `cleanGuid` id (ADR-044); keep `pagetype=entityrecord`.</constraint>
+    <constraint source="task scope">Quick Create (`App.tsx` `onQuickCreate`, `cmdbar=false&amp;navbar=off`) opens a blank create popup, not an existing record; it is not an "open in Spaarke" link and is not changed.</constraint>
+    <constraint source="spec FR-10">FR-10's focused-page sentence (task 086) is amended by the owner's instruction (spec.md updated in the main session).</constraint>
+    <constraint source="project">Client only: no server, manifest or package change; the add-in site redeploys on merge. Links already sent in emails keep the parameter they were sent with.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/office-addins/shared/taskpane/services/openRecordLauncher.ts</file>
+      <file>src/client/office-addins/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before test (new file): `buildOpenRecordUrl` and `openRecord` build a link with no `navbar` parameter, for a document and a record, with and without `appname`.</step>
+    <step>openRecordLauncher.ts: drop `navbar=off`; update the doc comments.</step>
+    <step>Update the existing tests that pin the old URL (search `navbar=off` under `office-addins/**/__tests__`).</step>
+    <step>Gates: full office-addins jest, eslint/prettier on touched files, typecheck count in changed files, production webpack build with the CI env; confirm `navbar=off` remains only in the Quick Create URL.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>View Document, View Record, Copy Link, Quick Save "Open in Spaarke", Find, To Do and Email-tab links open the record with the Spaarke app's navigation visible.</criterion>
+    <criterion>The links still name the Spaarke app (`appname=`) and the canonical id.</criterion>
+    <criterion>Negative: Quick Create is unchanged; the Quick Save dialog still opens only links on the configured origin.</criterion>
+  </acceptance-criteria>
+</task>

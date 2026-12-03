@@ -3,7 +3,7 @@
   <metadata>
     <title>The Quick Save dialog is compact and follows the light/dark theme</title>
     <phase>Phase 7: fixes before close (owner 2026-12-02)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Two client files (the dialog opener and its static page) plus a new jest suite; no server, route, manifest or package change. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
     <model-tier>opus</model-tier>
