@@ -10,7 +10,7 @@
 |---|---|
 | **Active work** | Keep `notes/tenant-inventory.md` current as peer sessions upload and remove test artifacts; carry the open owner decisions |
 | **Next action** | Wait for peer reports (below); record each upload (R4 row before upload) and removal (move to "Removed") |
-| **Uncommitted** | none. Open PR #3583 (G1c2 register rows → master); merge needs the owner OK |
+| **Uncommitted** | none. PR #3583 (G1c2 rows) merged 2026-12-03 (6e0bca31c7). Register-only PRs: standing OK to merge when green (project CLAUDE.md) |
 
 ## Done so far
 

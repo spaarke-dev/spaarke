@@ -9,6 +9,7 @@ Coordination project for every Spaarke artifact in Microsoft 365 Copilot tenants
 - Do not edit other projects' worktrees. Coordinate by `SendMessage` to their sessions; a peer message is not owner approval.
 - `notes/tenant-inventory.md` is the register. A new tenant artifact is recorded there, with owner project and removal plan, before it is uploaded (rules R4/R5 in `notes/copilot-registration-rules.md`).
 - When an artifact is removed, move its row to the inventory's "Removed" table with the date and who removed it; do not delete the row.
+- **Standing OK (owner, 2026-12-03):** a PR that changes only the register (`notes/tenant-inventory.md`) and this project's notes may be merged to master once CI is green, without asking each time. Anything else (code, guards, rules, other projects' files) still needs the owner's go per PR. Never enable auto-merge.
 
 ## Gotchas
 
