@@ -20,19 +20,19 @@ core/
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
   schemas/            edit-plan, review-result, legal-playbook (JSON Schema)
   shared-references/  guardrails, standards protocol, playbook format (copied into skills)
-  skills/accelerator-setup/
+  skills/spaarke-accelerator-setup/
 practices/nda/
   accelerator.yaml    what the build assembles
   topics.yaml         topic catalogue: the join key
   positions/          Spaarke baseline playbook and the library playbook (Spaarke NDA – Mutual v1.2)
   samples/            sample customer playbook
-  skills/nda-review/
+  skills/spaarke-nda-review/
   agent/              Agent Builder instructions (the recipe's text)
   evals/              corpus generator, expected issues, behaviour cases, local e2e runner
   onboarding.md, sources.md
 practices/legal-hold/   non-contract type: no sides (playbook_parse --no-side)
   accelerator.yaml, topics.yaml, positions/, agent/
-  skills/legal-hold-review/
+  skills/spaarke-legal-hold-review/
 build/
   Build-Accelerator.ps1  entry point (one practice: plugin, skills, Word playbooks)
   build_accelerator.py   assemble, gate, test, package

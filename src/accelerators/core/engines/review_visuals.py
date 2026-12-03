@@ -226,7 +226,7 @@ def render_html(review, plan, catalogue, counts, doc_link=None):
     b = [f"<h1>NDA review dashboard</h1><p class='sub'><b>{esc(name)}</b>"
          f"{' · ' + esc(', '.join(doc.get('parties', []))) if doc.get('parties') else ''}{link}</p>",
          f"<p class='sub'>{esc(standards_text(prov, plan))} · Skill: "
-         f"{esc(prov.get('skill', 'nda-review'))} v{esc(prov.get('skill_version', ''))} · Side: {esc(basis.get('side'))}"
+         f"{esc(prov.get('skill', 'spaarke-nda-review'))} v{esc(prov.get('skill_version', ''))} · Side: {esc(basis.get('side'))}"
          f" · Approach: {esc(basis.get('posture'))}</p>",
          "<p class='note'>Draft for attorney review; not legal advice. Numbers come from the edit plan and the "
          "review result that built the redline.</p>"]
@@ -284,7 +284,7 @@ def render_xlsx(review, plan, catalogue, counts, path, doc_link=None):
     s.append(["Agreement", {"v": doc.get("title") or doc.get("file_name"), "link": doc_link} if doc_link
               else doc.get("title") or doc.get("file_name")])
     s.append(["Standards", standards_text(prov, plan)])
-    s.append(["Skill", f"{prov.get('skill', 'nda-review')} v{prov.get('skill_version', '')}"])
+    s.append(["Skill", f"{prov.get('skill', 'spaarke-nda-review')} v{prov.get('skill_version', '')}"])
     s.append(["Generated", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")])
     s.append(["Note", "Draft for attorney review; not legal advice."])
     s.append([])

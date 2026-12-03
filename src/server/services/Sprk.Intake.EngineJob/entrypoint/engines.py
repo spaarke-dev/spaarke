@@ -240,7 +240,7 @@ def run_segment(settings, source, workdir, deadline):
 
 
 def run_redline(settings, plan, source, workdir, deadline):
-    """dry-run, redline, summary, check (the nda-review sequence). Outputs are local files under `workdir`."""
+    """dry-run, redline, summary, check (the spaarke-nda-review sequence). Outputs are local files under `workdir`."""
     p = {name: os.path.join(workdir, name) for name in (INTERNAL, EXTERNAL, CLEAN, CHECK_REPORT, REFUSED_REPORT)}
     working = os.path.join(workdir, "redline-working.docx")
     skip = ["--skip-unplaceable", p[REFUSED_REPORT], "--comment-refused"] if settings.skip_and_report else []

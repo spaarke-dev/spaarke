@@ -33,6 +33,8 @@ export const MOCK_MARKERS = [
   'mock-contact-001',
   'mock-project-001',
   'getMockResponse',
+  'getMockDataverseGridResponse',
+  'DEV_MOCK_NO_DATA',
   '(Mock)',
 ];
 

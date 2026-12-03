@@ -1,7 +1,7 @@
 """library_grid.py - assemble per-document reviews into a library grid: documents x playbook topics.
 
 Python 3 standard library only (+ sibling review_visuals, xlsx_lite). The model reviews one document
-at a time and writes `<document stem>.review.json` (same shape as review.json in nda-review); this
+at a time and writes `<document stem>.review.json` (same shape as review.json in spaarke-nda-review); this
 script validates every file, checks each quote against the document's own text, and writes:
   - an Excel grid (rows = documents, columns = topics, cell = rating + clause; detail, by-topic chart);
   - a static HTML heatmap (no script) with counts, the documents needing attention and the top issues.

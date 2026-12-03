@@ -124,7 +124,7 @@ public sealed class ExternalRootEventCreateContractTests : IClassFixture<Externa
             c => c.TargetEntityLogicalName == ExternalDataService.TryGetRootBinding(kind)!.EntityLogicalName && c.TargetRecordId == rootId);
 
         // The body the write sends: ONE root bind, to the route's record, and the owner bind.
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
         payload.Should().ContainKey(bindKey).WhoseValue.Should().Be($"/{entitySet}({rootId})");
         payload.Should().ContainKey(ExternalDataService.OwnerBindKey).WhoseValue.Should().Be($"/teams({args.OwningTeamId})");
         payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(3,
