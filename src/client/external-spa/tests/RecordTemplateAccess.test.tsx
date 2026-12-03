@@ -90,8 +90,9 @@ const RECORDS = {
 type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
+type ListRows = { value: Array<Record<string, unknown>>; canCreate?: boolean; canDelete?: boolean; creatableEventTypes?: unknown };
 type ListAnswer =
-  | { value: Array<Record<string, unknown>>; canCreate?: boolean; canDelete?: boolean; creatableEventTypes?: unknown }
+  | ListRows
   | { throws: ApiError }
   | 'pending';
 
@@ -109,17 +110,17 @@ interface Net {
 
 // An events list names the types the caller may create (`creatableEventTypes`, task 014); a documents or messages list
 // ignores the member, so every answer carries it. `may` = the right AND two types; `silent` = the BFF said nothing.
-const may = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const may = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: true,
   creatableEventTypes: EVENT_TYPES,
 });
-const mayNot = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const mayNot = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: false,
   creatableEventTypes: EVENT_TYPES,
 });
-const silent = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({ value: rows });
+const silent = (rows: Array<Record<string, unknown>> = []): ListRows => ({ value: rows });
 const fails: ListAnswer = { throws: new ApiError(500, JSON.stringify({ status: 500, title: 'broken' })) };
 
 const all = (a: ListAnswer): Pick<Net, 'documents' | 'messages' | 'events'> => ({

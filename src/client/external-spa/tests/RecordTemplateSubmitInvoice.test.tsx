@@ -88,7 +88,7 @@ const OFFERING = [
 const MATTER = OFFERING[0];
 
 type FirmAnswer =
-  | { matters?: string[]; projects?: string[]; workAssignments?: string[]; partial?: boolean; truncated?: boolean }
+  | { matters?: readonly string[]; projects?: readonly string[]; workAssignments?: readonly string[]; partial?: boolean; truncated?: boolean }
   | 'fail'
   | 'pending';
 

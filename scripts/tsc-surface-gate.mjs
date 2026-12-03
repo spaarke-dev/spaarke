@@ -30,6 +30,10 @@
 // `--owned <folder>` (issue 2965, repeatable) adds a folder outside src/** to the files that count as surface-owned (see below).
 // Without the flag nothing changes, in either mode.
 //
+// `--project <tsconfig>` (#2699) type-checks with that tsconfig instead of the default one (`tsc --noEmit -p <file>`). The external SPA uses
+// it for tsconfig.test.json, which adds tests/** to src/**: a test-file error is then outside src/** and is pinned by the baseline,
+// while an error in src/** still fails outright. Without the flag the command is the plain `npx tsc --noEmit`, as before.
+//
 // Fails closed: tsc exiting non-zero without printing an `error TS` line means tsc did
 // not run (missing install, bad tsconfig), which is a broken gate, not a clean tree.
 
@@ -43,6 +47,12 @@ const baselineArg = args.indexOf('--baseline');
 const baselinePath = baselineArg >= 0 ? args[baselineArg + 1] : null;
 const updateBaseline = args.includes('--update-baseline');
 const failOnStale = args.includes('--fail-on-stale');
+const projectArg = args.indexOf('--project');
+const projectFile = projectArg >= 0 ? args[projectArg + 1] : null;
+if (projectArg >= 0 && (!projectFile || projectFile.startsWith('--'))) {
+  console.error('✗ tsc-surface-gate: --project needs a tsconfig path.');
+  process.exit(2);
+}
 
 if (baselineArg >= 0 && !baselinePath) {
   console.error('✗ tsc-surface-gate: --baseline needs a file path.');
@@ -78,7 +88,7 @@ function isInOwnedFolder(line) {
 
 function runTsc() {
   try {
-    execSync('npx tsc --noEmit', { stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
+    execSync(projectFile ? `npx tsc --noEmit -p "${projectFile}"` : 'npx tsc --noEmit', { stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
     return { ok: true, output: '' };
   } catch (e) {
     return { ok: false, output: (e.stdout?.toString() ?? '') + (e.stderr?.toString() ?? '') };
