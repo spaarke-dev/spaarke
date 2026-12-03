@@ -165,6 +165,8 @@ interface DocRow {
   createdon: string;
   _sprk_createdbycontact_value?: string;
   _sprk_createdbyperson_value?: string;
+  /** #3433: the row's own delete answer (a Dataverse-decided caller's rows); `unknown` so a malformed value can be sent. */
+  canDelete?: unknown;
 }
 
 const doc = (n: number, name: string, stamps: Partial<DocRow> = {}): DocRow => ({
@@ -617,6 +619,55 @@ describe('delete own document', () => {
     SLOW
   );
 
+  // #3433: for a Dataverse-decided caller the BFF answers the per-row half too (the delete route's check of Dataverse's Delete on
+  // THAT row). With the list's canDelete true and the creator stamp the caller's, only a row whose own canDelete is absent or
+  // true offers Delete; a row the BFF says false (the privilege's depth does not reach it) is hidden, never offered to fail.
+  it(
+    "a row's own canDelete narrows the list's: false hides Delete, true or absent keeps it",
+    async () => {
+      installList(
+        [
+          doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true }),
+          doc(2, 'Denied.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: false }),
+          doc(3, 'NotSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER }),
+          doc(4, 'NullSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: null }),
+          doc(5, 'Odd.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: 'true' }),
+          doc(6, 'TheirsButTrue.pdf', { _sprk_createdbyperson_value: STAFF, canDelete: true }),
+        ],
+        undefined,
+        true
+      );
+      renderLibrary(asSystemUser);
+      await documentRow('Granted.pdf');
+
+      expect(await findDeleteDoc('Granted.pdf', screen)).toBeTruthy();
+      expect(deleteDoc('NotSaid.pdf')).not.toBeNull();
+      expect(deleteDoc('NullSaid.pdf')).not.toBeNull();
+      expect(deleteDoc('Denied.pdf')).toBeNull();
+      expect(deleteDoc('Odd.pdf')).toBeNull(); // only an explicit true (or nothing said) allows
+      expect(deleteDoc('TheirsButTrue.pdf')).toBeNull(); // the row answer never stands in for the creator stamp
+      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(3);
+    },
+    SLOW
+  );
+
+  it(
+    "a row's own canDelete true does not stand in for the list's: no list canDelete, no Delete",
+    async () => {
+      installList(
+        [doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true })],
+        undefined,
+        null
+      );
+      renderLibrary(asSystemUser);
+      await documentRow('Granted.pdf');
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+    },
+    SLOW
+  );
+
   it(
     'canDelete true does not stand in for the write verdict: no Upload right, no Delete',
     async () => {
@@ -834,6 +885,38 @@ describe('delete own event', () => {
       // The list has answered: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
       expect(screen.queryAllByRole('button', { name: /^Delete event / })).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  // #3433: a Dataverse-decided caller's rows carry their own canDelete (the delete route's check of Dataverse's Delete on THAT
+  // row). With the list's canDelete true and the caller's stamp, a row the BFF says false is hidden; true or absent is offered.
+  it(
+    "a row's own canDelete narrows the list's: false hides Delete on the caller's own event, true or absent keeps it",
+    async () => {
+      bffApiCall.mockImplementation(async (path: string) => {
+        if (path === `/api/v1/external/projects/${PROJECT}/events`) {
+          return {
+            canDelete: true,
+            value: [
+              { ...event(1, 'Granted call', { _sprk_createdbyperson_value: SYSTEM_USER }), canDelete: true },
+              { ...event(2, 'Denied call', { _sprk_createdbyperson_value: SYSTEM_USER }), canDelete: false },
+              event(3, 'Unsaid call', { _sprk_createdbyperson_value: SYSTEM_USER }),
+              { ...event(4, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: true },
+            ],
+          };
+        }
+        throw new Error(`unexpected BFF call ${path}`);
+      });
+      renderEvents(asSystemUser);
+      await screen.findByText('Granted call');
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(deleteButton('Delete event Granted call')).not.toBeNull();
+      expect(deleteButton('Delete event Unsaid call')).not.toBeNull();
+      expect(deleteButton('Delete event Denied call')).toBeNull();
+      expect(deleteButton('Delete event Staff call')).toBeNull(); // the row answer never stands in for the creator stamp
+      expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(2);
     },
     SLOW
   );

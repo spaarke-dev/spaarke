@@ -506,6 +506,141 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         (await response.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!.CanDelete.Should().BeFalse();
     }
 
+    // #3433: the privilege's depth is judged against each row's owner, so the list-level answer can say yes where the delete
+    // route's own row check (Dataverse's Delete on the ROW, delete-own step 2b) says no. For a Dataverse-decided caller each row
+    // the caller created carries that row answer; every other row is false; a contact's rows carry nothing.
+    private const string DocumentSet = "sprk_documents";
+
+    /// <summary>A Dataverse-decided systemuser whose list-level <c>canDelete</c> is true on <paramref name="segment"/>'s RecordA.</summary>
+    private CallerPrincipal DataverseDecidedDeleter(string segment)
+    {
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege, DocumentDeletePrivilege);
+        return SystemUserReading(segment, RecordA, dataverseDecides: true);
+    }
+
+    /// <summary>Each listed row's <c>canDelete</c>: <see langword="null"/> when the row carries none.</summary>
+    private static async Task<(bool? Envelope, Dictionary<Guid, bool?> Rows)> CanDeleteOfListAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        bool? Of(System.Text.Json.JsonElement e) => e.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+        return (Of(root), root.GetProperty("value").EnumerateArray()
+            .ToDictionary(r => Guid.Parse(r.GetProperty("sprk_documentid").GetString()!), Of));
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_RowCanDelete_IsTheDeleteRoutesOwnRowAnswer_OnEachRowTheCallerCreated(string segment)
+    {
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var granted = _fixture.Data.Seed(KindOf(segment), RecordA, "granted.pdf", "d", "i1", caller);
+        var denied = _fixture.Data.Seed(KindOf(segment), RecordA, "denied.pdf", "d", "i2", caller);
+        var unanswered = _fixture.Data.Seed(KindOf(segment), RecordA, "unanswered.pdf", "d", "i3", caller);
+        var notMine = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i4");
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, granted, AccessRights.Read | AccessRights.Delete)
+            .AnswerAppOnly(CallerUser, DocumentSet, denied, AccessRights.Read | AccessRights.Write)
+            .AnswerAppOnly(CallerUser, DocumentSet, unanswered, null)
+            .AnswerAppOnly(CallerUser, DocumentSet, notMine, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue("the privilege is held: the list-level answer is unchanged");
+        rows[granted].Should().BeTrue("Dataverse grants the caller Delete on this row");
+        rows[denied].Should().BeFalse("the privilege's depth does not reach this row: the route would answer 403");
+        rows[unanswered].Should().BeFalse("an unanswered question offers no Delete (the route would answer 503)");
+        rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        _fixture.Probe.AppOnlyCalls.Where(c => c.EntitySet == DocumentSet).Select(c => c.RecordId)
+            .Should().BeEquivalentTo(new[] { granted, denied, unanswered }, "only the caller's own rows are asked, once each");
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_WithoutTheListLevelAnswer_EveryRowCanDeleteIsFalse_AndNoRowIsAsked(string segment)
+    {
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege);
+        var caller = _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, mine, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeFalse();
+        rows[mine].Should().BeFalse("the row answer never widens the list-level answer");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet);
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsCarryNoCanDelete_WithoutAskingAnyRow(string segment)
+    {
+        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
+        // the route decides), so a caller with many documents of their own keeps Delete. A row they did not create stays false.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var ids = Enumerable.Range(1, Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1)
+            .Select(n => _fixture.Data.Seed(KindOf(segment), RecordA, $"mine-{n}.pdf", "d", $"i{n}", caller))
+            .ToList();
+        foreach (var id in ids)
+            _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, id, AccessRights.Read | AccessRights.Delete);
+        var notMine = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i-staff");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows.Should().HaveCount(ids.Count + 1);
+        ids.Select(id => rows[id]).Should().OnlyContain(v => v == null,
+            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "no row is asked above the limit");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ARowStampedByTheSystemUsersLinkedContact_IsTheCallersOwn_AndIsAsked(string segment)
+    {
+        // Owner decision 2026-10-11 (b): a systemuser created a row it created as its linked contact before a licence was added
+        // (sprk_createdbycontact = its linked contact). That row is the caller's own, so its row Delete is asked and answered.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var asContact = _fixture.Data.Seed(KindOf(segment), RecordA, "as-contact.pdf", "d", "i1", WorkforceContact());
+        caller.ContactId.Should().Be(WorkforceContact().ContactId, "the row is stamped with the caller's linked contact");
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, asContact, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[asContact].Should().BeTrue("the linked contact's stamp is the caller's own, and Dataverse grants Delete on the row");
+        _fixture.Probe.AppOnlyCalls.Where(c => c.EntitySet == DocumentSet).Select(c => c.RecordId)
+            .Should().Equal(new[] { asContact }, "the caller's own row is asked once");
+    }
+
+    [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task List_ForAContact_RowsCarryNoCanDelete_AndDataverseIsAskedNothing(string segment)
+    {
+        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; nothing is asked of Dataverse.
+        var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
+        var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().NotBeNull();
+        rows[mine].Should().BeNull("a contact's row carries no canDelete");
+        _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
+    }
+
     // =====================================================================
     // Task 054 review: the list says whether the caller can upload (so the SPA offers Upload only to one who can)
     // =====================================================================
@@ -2194,13 +2329,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return row;
         }
 
-        /// <summary>Seeds a document filed to <paramref name="parentId"/> through <paramref name="kind"/>'s lookup.</summary>
-        public Guid Seed(DocumentParentKind kind, Guid parentId, string name, string driveId, string itemId)
+        /// <summary>Seeds a document filed to <paramref name="parentId"/> through <paramref name="kind"/>'s lookup, stamped as
+        /// created by <paramref name="creator"/> when one is given (#3433).</summary>
+        public Guid Seed(DocumentParentKind kind, Guid parentId, string name, string driveId, string itemId, CallerPrincipal? creator = null)
         {
             var payload = BuildDocumentCreatePayload(kind, parentId,
                 new ExternalUploadedFilePointers(driveId, itemId, name, 3, null), RecordOwnershipResolverDouble.DefaultTeamId);
+            if (creator is not null)
+                StampCreator(payload, creator);
             var id = Guid.NewGuid();
-            lock (_documents) _documents.Add(new StoredDocument(id, name, driveId, itemId, payload, null));
+            lock (_documents) _documents.Add(new StoredDocument(id, name, driveId, itemId, payload, creator));
             return id;
         }
 
@@ -2231,7 +2369,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                     // Task 130-0 fix round 2 (K1): a row's links are set explicitly (none here); unset links hide the row.
                     .Select(d => ListWithUnsetLinks
                         ? new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name }
-                        : new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name, InvoiceLinks = Array.Empty<Guid>() })
+                        : new ExternalDocumentDto
+                        {
+                            SprkDocumentid = d.Id.ToString(),
+                            SprkName = d.Name,
+                            InvoiceLinks = Array.Empty<Guid>(),
+                            // #3433: the creator stamps the real read selects, as StampCreator wrote them (a systemuser's person
+                            // stamp, else the contact's).
+                            SprkCreatedbypersonValue = d.Creator?.SystemUserId?.ToString(),
+                            SprkCreatedbycontactValue = d.Creator is { SystemUserId: null } contact ? contact.ContactId.ToString() : null,
+                        })
                     .ToList(),
             });
         }

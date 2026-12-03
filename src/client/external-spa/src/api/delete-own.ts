@@ -10,7 +10,8 @@
  *       - a contact principal matches `createdbycontact` = its contact id, and NEVER a person stamp;
  *       - a systemuser principal matches `createdbyperson` = its systemuser id, OR `createdbycontact` = its linked contact;
  *       - a row with neither stamp (older than task 030, or filed by staff) is nobody's, and an empty id never matches.
- *     Names are never compared. A caller whose identity is not known shows no Delete at all.
+ *     Names are never compared. A caller whose identity is not known shows no Delete at all. For a caller whose access
+ *     Dataverse decides, a row also carries its own `canDelete` (#3433, `rowDeleteAllowed`), which can only hide Delete.
  *
  *  2. WHAT TO SAY WHEN THE SERVER REFUSES. `deleteFailureOf` maps the delete routes' answers to a user message:
  *       204 success; 403 uniform refusal (not yours / no Read on the parent / absent - one answer, no oracle);
@@ -75,6 +76,18 @@ export function isCreatedByCaller(row: CreatorStamps, caller: CallerIdentity | n
   const byPerson = usableId(row._sprk_createdbyperson_value);
   if (caller.systemUserId && byPerson === caller.systemUserId) return true;
   return caller.contactId !== null && byContact === caller.contactId;
+}
+
+/**
+ * #3433: whether a list row's own `canDelete` allows Delete. The BFF answers it per row for a caller whose access Dataverse
+ * decides (the delete route's own check of Dataverse's Delete on THAT row: the privilege's depth is judged against the row's
+ * owner, so the list-level `canDelete` cannot stand in for it). Absent or null — a contact, whose per-row rule is the creator
+ * stamp, or an older BFF — leaves the decision to the list-level answer and the stamp; only an explicit `true` allows
+ * otherwise, so `false` or any other value hides Delete. It only ever narrows: callers AND it with the list-level answer and
+ * `isCreatedByCaller`, and the server re-checks every delete.
+ */
+export function rowDeleteAllowed(row: { canDelete?: unknown }): boolean {
+  return row.canDelete === undefined || row.canDelete === null || row.canDelete === true;
 }
 
 /**
