@@ -3,6 +3,7 @@
 > **Status:** Draft v0.6 for owner review → `/design-to-spec` after the decisions in §18 are made.
 > **Date:** 2026-11-06 (v0.5 2026-11-05; v0.4 2026-10-31; v0.3 earlier that day; v0.2 2026-10-30; v0.1 2026-10-29)
 > **Author:** Ralph Schroeder + Claude Code
+> **Skill names (2026-12-03, owner):** the four Cowork skills carry the `spaarke-` prefix required by Copilot registration rule R3 (`.claude/constraints/copilot-tenant.md`): `spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup` (PR #3592; individual base package v0.2). Before 2026-12-03 they were `nda-review`, `nda-library-review`, `legal-hold-review` and `accelerator-setup`; test results and notes from before then use the old names.
 > **Companion documents:**
 > - [solution-strategy.md](solution-strategy.md): the program vision
 > - [references.md](references.md): curated reference set
@@ -49,7 +50,7 @@
 7. **POC results folded in:**
    - T-P10 is proven on the Cowork side (playbook and kit read from the team site in Acts 1, 3, 5 and 6).
    - The drift handling works in Cowork (Act 5).
-   - `nda-library-review` scored 375/384 topic cells (380/384 after kit corrections) for 185 credits, against Microsoft's `compare-key-terms` at 259 credits with no ratings and `review-contract` at 449 credits, narrative only.
+   - `spaarke-nda-library-review` scored 375/384 topic cells (380/384 after kit corrections) for 185 credits, against Microsoft's `compare-key-terms` at 259 credits with no ratings and `review-contract` at 449 credits, narrative only.
    - All package changes are listed in `notes/poc-e2e/package-backlog.md` (§16 Phase 1).
 8. **Positioning against Harvey Vault and Legora Tabular Review** (§8.2; researcher, 2026-11-06). We lead on playbook-rated cells, script-verified quotes and measured accuracy. We trail on interactivity, re-runs, ad hoc columns, scale and collaboration. Backlog items 6-5 and 6-7 to 6-10.
 
@@ -95,7 +96,7 @@
 2. **§5.6 rewritten: why the engines exist.** Covers their origin (the POC), the precedent (Anthropic's document skills, Agent Skills guidance) and the evidence (date and arithmetic benchmarks). An engine-by-engine verdict states the Microsoft built-in alternative for each. `ooxml_redline.py` is **repositioned**: a single-document review in Word goes to Microsoft's plugin. New: `probe.py`, the untracked-edit check, and onboarding tools.
 3. **New §8.5: where skill content comes from.** A per-practice source register (licence, what we take, what attorneys must write), from web, GitHub and Hugging Face research.
 4. **§7.2 and §8.3 reframed: existing Spaarke content is an *untested candidate*, not the seed.** It is compared against researched content on the same eval corpus, and the findings go to the Spaarke backlog (§7.3).
-5. **New §8.1a: onboarding.** The `accelerator-setup` skill and its tools take a new user through:
+5. **New §8.1a: onboarding.** The `spaarke-accelerator-setup` skill and its tools take a new user through:
    1. an environment check;
    2. choosing and installing skills;
    3. importing or building their legal playbook;
@@ -267,7 +268,7 @@ There is no in-product router, so every accelerator states this in its install g
 |---|---|---|
 | Review **one** contract against the group's positions and accept or reject redlines while reading | **Word** + our Word playbook | Native, in-document, no credits. Our skills don't compete here. |
 | Draft from an approved precedent, filling placeholders | **Word** `@Draft-new-contract` | Content controls and Finish Draft |
-| Get our **packaged deliverable**: an internal redline with a page-1 linked summary, an external redline, a clean copy and a cover email | **Our Cowork skill** (e.g., `nda-review`) | Bookmarks, linked summary, plan-bound comments, clean copy and output checks need our engines (§5.6) |
+| Get our **packaged deliverable**: an internal redline with a page-1 linked summary, an external redline, a clean copy and a cover email | **Our Cowork skill** (e.g., `spaarke-nda-review`) | Bookmarks, linked summary, plan-bound comments, clean copy and output checks need our engines (§5.6) |
 | Triage a batch, compare many agreements, build a lease abstract or invoice exception report in Excel, run an automation | **Our Cowork skill** | Multi-file, formulas, unattended |
 | Work outside our practices (MSA, chronology, memo, minutes, obligations tracker) | **Legal for Cowork** built-ins | We don't duplicate them (§5.7-1) |
 | Turn precedents into a first-draft legal playbook | **Legal for Cowork** `create-playbook`, then our setup skill converts it to our format (§8.1a) | Re-use Microsoft's skill and keep one master (§6.2) |
@@ -278,7 +279,7 @@ There is no in-product router, so every accelerator states this in its install g
 2. No positions or house style for the Word plugin → our rendered Word playbooks (§6).
 3. No personalization that crosses surfaces → the attorney profile and the custom-instructions block from onboarding (§8.1a).
 4. No deterministic, verifiable redline output in Cowork → our engines (§5.6).
-5. No onboarding or setup skill from Microsoft for either surface → `accelerator-setup` (§8.1a).
+5. No onboarding or setup skill from Microsoft for either surface → `spaarke-accelerator-setup` (§8.1a).
 6. No guidance on Word vs Cowork → §2.4.4 in every guide.
 
 #### 2.4.6 How a playbook is activated, surface by surface
@@ -414,7 +415,7 @@ S6 is answered (§12).
 | ID | Actor | Journey | Tier |
 |---|---|---|---|
 | **UC-1** | Attorney (firm or department) | Installs the NDA Accelerator, either by copying its skill folders into OneDrive `Documents/Cowork/Skills/` or by uploading the plugin `.zip`. In a new Cowork session, they ask "review this NDA" and answer one question card. They get back a redline with comments and a linked summary table, a clean version and an emailed cover note. | T0 |
-| **UC-2** | Attorney | Runs **onboarding** (`/accelerator-setup`, §8.1a): environment check, skill choice and install, legal playbook (the group's, imported, built from precedents, or baseline), personalization, a trial run and refinement. It writes their attorney profile and a custom-instructions block to paste. Later reviews ask at most one question and state "Standards: <org> NDA – Disclosing v1.2". | T0 |
+| **UC-2** | Attorney | Runs **onboarding** (`/spaarke-accelerator-setup`, §8.1a): environment check, skill choice and install, legal playbook (the group's, imported, built from precedents, or baseline), personalization, a trial run and refinement. It writes their attorney profile and a custom-instructions block to paste. Later reviews ask at most one question and state "Standards: <org> NDA – Disclosing v1.2". | T0 |
 | **UC-3** | Attorney | Attaches the accelerator's Word playbook (`NDA – Disclosing.docx`) in the legal plugin in Word, runs a playbook review and accepts tracked changes. The Word playbook uses the same topics and positions as the Cowork skill. | T0 |
 | **UC-4** | Knowledge lawyer / practice lead | Runs setup in **team** mode to seed the `Legal Knowledge/` SharePoint tree (§5.9), read-only for attorneys (§5.3), and maintains the group's playbooks there: Markdown master plus one Word copy. Shares the accelerator plugin with the group through Cowork, or asks the admin to deploy it to the group. | T1 |
 | **UC-5** | Practice-group member | Reviews use the group's legal playbook from the library ahead of any personal copy, so the whole group reviews against the same positions and version. | T1 |
@@ -451,7 +452,7 @@ Core             onboarding (setup) · help · shared references · engines  sha
 | A skill can *ask for* Cowork's built-in skills in prose ("present this as an Adaptive Card", "use Communications instead"); the model then loads them. There is no call contract, and routing is the model's choice (§5.2a). | `[Cited]` (handoff wording) / `[Verify]` |
 | Outputs persist only when saved to OneDrive or SharePoint. A run's files go to `Documents/Cowork/Tasks/<task>/output/` with no approval needed. The rest of `Documents/Cowork/` is read-only to the agent: a write there (e.g., the profile) needs a Copy/Edit approval card. | `[Tested]` S3, L10 |
 | A later session reads the profile and finds a playbook in `Documents/Cowork/Playbooks/<practice>/` without being told. Discovery is a search, though: GPT 5.5 also picked up a playbook from another folder and a previous task's plan (L15, L16), so skills must name exact locations (§5.7). | `[Tested]` T-06, T-07, T-11 |
-| Copilot chooses the skill by matching the request against enabled skills' descriptions: "Review this NDA" → `nda-review`; "Review this MSA" → Legal for Cowork's `review-contract`, with our plugin not loaded. | `[Tested]` S9, T-09 |
+| Copilot chooses the skill by matching the request against enabled skills' descriptions: "Review this NDA" → `spaarke-nda-review`; "Review this MSA" → Legal for Cowork's `review-contract`, with our plugin not loaded. | `[Tested]` S9, T-09 |
 | Send, post and delete actions need the user's approval unless pre-approved. | `[Observed]` |
 | SharePoint Embedded returns 403 to Cowork's Graph access. Dataverse is readable under the user's own security roles where the tenant provides it. | `[Observed]` |
 | **Personalization.** Custom instructions are set in Customize › Preferences (20 KB) and are included in every task; no skill can write them. Projects carry their own instructions, take precedence over global ones, and are **private to their creator**. **Memory is conversation-scoped.** There is no `copilot-instructions.md` file; the POC's description of one was Cowork's own claim, not documentation. | `[Cited]` |
@@ -534,7 +535,7 @@ Rules:
 - **Versions** (POC Act 5). The profile names the folder plus family and side, **never a file or version**. The skill takes the newest version in the folder, ignores `Archive/`, names the version in the provenance line, and says so when the profile is stale. Superseded versions are **moved** to `Archive/`, never deleted.
 - **Fallback if T-P10 fails** (Cowork can't read a read-only library): setup copies the governed playbook into OneDrive with its version line, and the skill warns when the copy is older than the library version.
 
-The **attorney profile** is `Documents/Cowork/Profile/legal-profile.md` `[Tested]` S3. Setup writes it after one approval card. A later session reads it unprompted, and with it `nda-review` asked no questions (L11). The custom-instructions block (§8.1a) stays as a complement: it is always loaded, but no skill can write it.
+The **attorney profile** is `Documents/Cowork/Profile/legal-profile.md` `[Tested]` S3. Setup writes it after one approval card. A later session reads it unprompted, and with it `spaarke-nda-review` asked no questions (L11). The custom-instructions block (§8.1a) stays as a complement: it is always loaded, but no skill can write it.
 
 **Provenance rule.** Every substantive output begins with the standards it used:
 - With a playbook: *"Standards: Acme Legal NDA – Disclosing v1.2 (SharePoint) · Accelerator nda 1.0.0 · Side: disclosing · Posture: balanced"*.
@@ -562,7 +563,7 @@ SharePoint site skills run only in Copilot in SharePoint, not in Cowork `[Cited]
 src/accelerators/
 ├── README.md
 ├── core/
-│   ├── skills/<name>/                    accelerator-setup, accelerator-help
+│   ├── skills/<name>/                    spaarke-accelerator-setup, accelerator-help
 │   ├── shared-references/                standards-protocol.md · verification.md · disclaimer.md ·
 │   │                                     review-result.schema.md · edit-plan.schema.md
 │   ├── engines/                          probe.py · segment_clauses.py · ooxml_redline.py ·
@@ -578,7 +579,7 @@ src/accelerators/
 │   ├── positions/baseline.md             baseline legal playbook(s), attorney-approved
 │   ├── skills/<name>/                    SKILL.md + references/ + assets/ (engines copied in at build)
 │   ├── library/                          T1 template content
-│   ├── onboarding.md                     practice interview module (copied into accelerator-setup)
+│   ├── onboarding.md                     practice interview module (copied into spaarke-accelerator-setup)
 │   ├── sources.md                        content source register (§8.5)
 │   ├── evals/                            cases, rubric, corpus manifest
 │   └── THIRD-PARTY-NOTICES.md
@@ -844,8 +845,8 @@ The protocol answers, for every primitive we use, what it is for, how it is buil
 
 **Non-overlap rules:**
 1. **Microsoft first.** Before building a skill, inventory what Microsoft Legal (Word and Cowork) and installed third parties already do (T-P1). Where Microsoft owns a task, Spaarke supplies content (a playbook), not a competing skill.
-2. **In Word, review = Microsoft Legal + the Spaarke Word playbook.** No Spaarke Word review skill. This withdraws the `nda-review-inline` idea of 2026-11-02.
-3. **NDAs in Cowork route to Spaarke `nda-review`** because of the packaged, checked output (owner-approved, 2026-11-02). A customer who doesn't want the package uses Microsoft's `review-contract` with our playbook and switches our plugin off.
+2. **In Word, review = Microsoft Legal + the Spaarke Word playbook.** No Spaarke Word review skill. This withdraws the `spaarke-nda-review-inline` idea of 2026-11-02.
+3. **NDAs in Cowork route to Spaarke `spaarke-nda-review`** because of the packaged, checked output (owner-approved, 2026-11-02). A customer who doesn't want the package uses Microsoft's `review-contract` with our playbook and switches our plugin off.
 4. **Every description names its neighbours' owners** ("Do NOT use for MSAs (use review-contract)"). This is gated.
 5. **Playbooks complement, never overlap.** One playbook per agreement type; a routing step or the user picks it.
 
@@ -857,7 +858,7 @@ The protocol answers, for every primitive we use, what it is for, how it is buil
 **Plugin structure** `[Proposed]` (OD-20).
 - *Protocol v0.2 proposes two plugins per practice:*
   - **K (Knowledge)**: instruction-only skills, safe to load anywhere including Word, with no review procedure;
-  - **E (Engines)**: Cowork-only, holding `nda-review` and its scripts.
+  - **E (Engines)**: Cowork-only, holding `spaarke-nda-review` and its scripts.
 - *v0.5 recommends deferring the split, for four reasons:*
   - Word has no third-party skill loader (L25). Harvey reaches Word through an MCP tool (L26).
   - K's candidate skills are thin: setup, playbook routing, and "explain our position".
@@ -1023,12 +1024,12 @@ The result: the accelerators never inherit untested Spaarke content, and Spaarke
 
 | Component | Purpose |
 |---|---|
-| `accelerator-setup` skill | Onboarding: environment check, choosing and installing skills, legal playbook, personalization, trial run, refinement, automations. Re-runnable (§8.1a). |
+| `spaarke-accelerator-setup` skill | Onboarding: environment check, choosing and installing skills, legal playbook, personalization, trial run, refinement, automations. Re-runnable (§8.1a). |
 | `accelerator-help` skill | What is installed, which skills do what, which standards and versions are active, **which flow goes where (§2.4.4)**, how to update, the disclaimer |
 | Shared references | `standards-protocol.md`, `verification.md`, `disclaimer.md`, `review-result.schema.md`, `edit-plan.schema.md`, `word-or-cowork.md` |
 | Engines | §5.6 |
 
-### 8.1a Onboarding: `accelerator-setup` and its tools
+### 8.1a Onboarding: `spaarke-accelerator-setup` and its tools
 
 **Why it is needed.** Microsoft ships no setup or onboarding skill for either legal plugin `[Cited]`. Without one, an attorney has to do five things by hand:
 - read an install guide;
@@ -1071,12 +1072,12 @@ We port the *pattern*, re-pointed from Claude's `~/.claude/...` paths to OneDriv
 | 9. Wrap-up | Summary of what was set up, open `[PENDING]` items, and how to change things later | — | Profile summary |
 
 **Re-running.**
-- `/accelerator-setup` with no options resumes `[PENDING]` steps.
+- `/spaarke-accelerator-setup` with no options resumes `[PENDING]` steps.
 - `--redo` re-runs everything and shows a diff before overwriting.
 - `--section playbook|personalize|skills|automations` re-runs one step.
 - `--check` repeats step 1 only.
 
-**Practice modules.** A skill can read only its own folder. So the build copies each installed practice's `onboarding.md` into `accelerator-setup/references/`. Each module holds the practice-specific interview questions, the recommended skills and the sample document. Five practices fit within the 20-file limit.
+**Practice modules.** A skill can read only its own folder. So the build copies each installed practice's `onboarding.md` into `spaarke-accelerator-setup/references/`. Each module holds the practice-specific interview questions, the recommended skills and the sample document. Five practices fit within the 20-file limit.
 
 **Guardrails:**
 - Onboarding never sends mail.
@@ -1152,7 +1153,7 @@ Changes on the way in:
 The POC's test NDA (RPX / Helios IP) may be kept for informational and test use.
 
 **MVP status (2026-11-02)** `[Tested]`:
-- **Built:** `src/accelerators/` holds the `nda-review` and `accelerator-setup` skills, the engines, the build and gates, the mutual baseline (24 topics), the Word renderer, and an eval corpus (nda-01 to nda-03, msa-01) with a golden plan.
+- **Built:** `src/accelerators/` holds the `spaarke-nda-review` and `spaarke-accelerator-setup` skills, the engines, the build and gates, the mutual baseline (24 topics), the Word renderer, and an eval corpus (nda-01 to nda-03, msa-01) with a golden plan.
 - **Proven in Cowork** (T-05 to T-11, S9, S10):
   - the internal redline (page-1 linked summary), external redline and clean copy;
   - side and posture overrides;
@@ -1179,7 +1180,7 @@ The POC's test NDA (RPX / Helios IP) may be kept for informational and test use.
 
 | Run | Credits | Result |
 |---|---|---|
-| `nda-library-review` (6c), 16 NDAs | 185 | 375/384 topic cells correct (380/384 after kit errors); 356/356 quotes verbatim |
+| `spaarke-nda-library-review` (6c), 16 NDAs | 185 | 375/384 topic cells correct (380/384 after kit errors); 356/356 quotes verbatim |
 | Microsoft `compare-key-terms` (6a) | 259 | No ratings |
 | Microsoft `review-contract` on the folder (6b) | 449 | Narrative only |
 
@@ -1187,7 +1188,7 @@ The playbook change (Act 5) was picked up without reinstalling anything. The pac
 
 **Positioning against Harvey Vault review tables and Legora Tabular Review** `[Cited]`. Sources: vendor release notes and blogs, researcher note `harvey-vault-legora-tabular-review-2026-11-06`. Both vendors' help centers are login-walled.
 
-| | Harvey / Legora | Spaarke `nda-library-review` |
+| | Harvey / Legora | Spaarke `spaarke-nda-library-review` |
 |---|---|---|
 | Grid | Interactive web grid; user-defined question columns; up to 10,000 files per table (Harvey) or 10,000 cells per review (Legora) | Static Excel, chart and dashboard; columns = playbook topics; 16 NDAs tested |
 | Playbook ratings in the grid | **Not documented.** Harvey can attach a reference file to a column; Legora's playbooks are Word-only | **GREEN / YELLOW / RED per topic against the firm's playbook** |
@@ -1205,7 +1206,7 @@ The playbook change (Act 5) was picked up without reinstalling anything. The pac
 | | **NDA** | **Legal Intake** | **Invoice Review** | **Commercial Real Estate** | **Employment** | **U.S. Patent Applications** |
 |---|---|---|---|---|---|---|
 | **Wave** | 1 (reference) | 1 | 1 | 2 | 2 | 3 |
-| **Skills (proposed)** | `nda-review` (redline + summary + clean); `nda-triage` (GREEN/YELLOW/RED for high volume) | `legal-intake` (question cards by request type → structured request → **email to the designated intake mailbox**); `intake-from-email` (turn a forwarded business email into the same request) | `billing-guidelines-to-rules`; `invoice-compliance-review` (LEDES 1998B or PDF → Excel exception report, arithmetic by engine); `reduction-letter-draft` | `lease-review` (tenant or landlord; office/retail/industrial); `lease-abstract` (Excel abstract, critical dates as formulas) | `employment-agreement-review` (either side); `restrictive-covenant-check` (state reference); `separation-agreement-review` (OWBPA timing via `calc_dates`) | `application-qc` (claims antecedent basis, dependency, numbering, spec support, reference numerals, §112(b) watch-terms, abstract); `invention-disclosure-intake`; `office-action-outline` |
+| **Skills (proposed)** | `spaarke-nda-review` (redline + summary + clean); `nda-triage` (GREEN/YELLOW/RED for high volume) | `legal-intake` (question cards by request type → structured request → **email to the designated intake mailbox**); `intake-from-email` (turn a forwarded business email into the same request) | `billing-guidelines-to-rules`; `invoice-compliance-review` (LEDES 1998B or PDF → Excel exception report, arithmetic by engine); `reduction-letter-draft` | `lease-review` (tenant or landlord; office/retail/industrial); `lease-abstract` (Excel abstract, critical dates as formulas) | `employment-agreement-review` (either side); `restrictive-covenant-check` (state reference); `separation-agreement-review` (OWBPA timing via `calc_dates`) | `application-qc` (claims antecedent basis, dependency, numbering, spec support, reference numerals, §112(b) watch-terms, abstract); `invention-disclosure-intake`; `office-action-outline` |
 | **Word playbooks** | Mutual; disclosing; receiving | n/a (request catalogue) | n/a (rules file) | Office (tenant); office (landlord); retail (tenant) | Executive agreement; offer letter; separation | n/a (QC checklist) |
 | **Content sources** | See §8.5 | See §8.5 | See §8.5 | See §8.5 | See §8.5 | See §8.5 |
 | **Spaarke candidate (compare, §7.3)** | NDA Analysis + NDA Review Checklist | The Spaarke service-request / Legal Front Door request types and fields | Invoice Processing + invoice-validation-rules + Invoice Extractor (accounts-payable focus) | Lease Agreement Review + Lease Agreement Standards | Employment Agreement Review + Employment Law Quick Reference | IPPAT × Patent Application extract |
@@ -1614,13 +1615,13 @@ Customer documents stay in the customer's tenant.
 | SC-7 | Customer layer: changing a position in the library's legal playbook changes the outcome for that topic in Cowork and, after re-rendering, in Word. Every output carries the provenance line. With no playbook, outputs say "Spaarke baseline (not tailored)" |
 | SC-8 | Alignment: every topic ID in every output (legal playbook, Word playbook, JPS file, eval rubric) is in `topics.yaml`; version stamps match `manifest.json`; generated JPS files pass `jps-validate` |
 | SC-9 | Evaluation: each skill has ≥ 3 cases, including ≥ 1 negative. Each accelerator meets the §13 pass bar on GPT and Claude. Cowork acceptance runs are recorded |
-| SC-10 | No skill name or primary trigger collides with a Legal for Cowork skill (lint), and S9 shows correct selection, including "review this MSA" not triggering `nda-review` |
+| SC-10 | No skill name or primary trigger collides with a Legal for Cowork skill (lint), and S9 shows correct selection, including "review this MSA" not triggering `spaarke-nda-review` |
 | SC-11 | Unattended mode: an automation recipe runs end to end, asks no questions and states its defaults on page 1 |
 | SC-12 | Every adapted file traces to a pinned upstream with its licence and notice; no upstream trademarks in names |
 | SC-13 | Every baseline legal playbook and legal reference file has a recorded attorney approval and an as-of date |
 | SC-14 | The guides, IT one-pager, automation recipes and sprint runbook exist and were used in the Phase 4 dry run |
 | SC-15 | **Negative:** no R1 change touches `src/server/**`, Dataverse schema or data, `src/solutions/SpaarkeAi/**` or the Office add-ins, and no skill writes to Dataverse |
-| SC-16 | Onboarding: on a fresh account, `accelerator-setup` completes the Quick path in ≤ 5 minutes and the Full path in ≤ 20. Each run produces:<ul><li>an installed skill set;</li><li>a legal playbook (by each of routes a–d);</li><li>a rendered Word playbook;</li><li>a profile with no unmarked gaps;</li><li>a custom-instructions block ≤ 20 KB;</li><li>a successful trial run.</li></ul>A paused run resumes, and `--redo` shows a diff before overwriting. **Negative:** it never installs or overwrites without an explicit yes, and never sends mail. |
+| SC-16 | Onboarding: on a fresh account, `spaarke-accelerator-setup` completes the Quick path in ≤ 5 minutes and the Full path in ≤ 20. Each run produces:<ul><li>an installed skill set;</li><li>a legal playbook (by each of routes a–d);</li><li>a rendered Word playbook;</li><li>a profile with no unmarked gaps;</li><li>a custom-instructions block ≤ 20 KB;</li><li>a successful trial run.</li></ul>A paused run resumes, and `--redo` shows a diff before overwriting. **Negative:** it never installs or overwrites without an explicit yes, and never sends mail. |
 | SC-17 | For each accelerator, `notes/spaarke-content-comparison-<p>.md` records the mapping, the eval scores for the Spaarke Action and the Agent Skill on the same corpus, and the per-topic decision. Every Spaarke gap or defect found has a GitHub issue. **Negative:** no Agent Skill content comes from Spaarke without passing that comparison and attorney approval. |
 | SC-18 | Each practice has `sources.md` (§8.5) listing every source used, with licence, version or date, and what was taken. **Negative:** no content from a non-commercial, ShareAlike or AGPL source ships in a skill. |
 | SC-19 | Each accelerator's guide and `accelerator-help` state which flows belong in Word and which in Cowork (§2.4.4), including "Spaarke reviews run in Cowork; in Word, pick Microsoft's Legal plugin with the Spaarke Word playbook, not our skill" (L21). Our skills' descriptions route a single-document review in Word to Microsoft's plugin. |

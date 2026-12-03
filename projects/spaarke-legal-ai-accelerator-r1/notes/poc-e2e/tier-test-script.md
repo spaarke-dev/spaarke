@@ -487,11 +487,11 @@ Copilot app.
 ## C-1. Cowork: fresh install from the zip
 
 1. New Cowork chat. Type `/` and screenshot the list.
-2. Run `/accelerator-setup`, choose **Quick**, answer name and initials, choose the **Spaarke baseline**, skip the
+2. Run `/spaarke-accelerator-setup`, choose **Quick**, answer name and initials, choose the **Spaarke baseline**, skip the
    trial. Approve saving the profile.
 
-**Record:** which Spaarke skills appear (expected: accelerator-setup, nda-review, nda-library-review,
-legal-hold-review); whether the probe step ran its script; the saved profile path and its `Playbook folder:` line.
+**Record:** which Spaarke skills appear (expected: spaarke-accelerator-setup, spaarke-nda-review, spaarke-nda-library-review,
+spaarke-legal-hold-review); whether the probe step ran its script; the saved profile path and its `Playbook folder:` line.
 **Pass:** four skills listed without any plugin; profile saved to `Documents/Cowork/Profile/legal-profile.md`;
 playbook folder under `Documents/Cowork/Playbooks/`.
 
@@ -533,8 +533,8 @@ recipes first (paste the new instructions over the old ones).
 
 1. **Copilot app:** new chat, `@Spaarke NDA Review`, attach a fresh copy of the Brightwater NDA, type *Review this NDA.*
    Then type *Apply these changes to the Word file.*
-2. **Cowork:** new chat with a fresh copy, type `/nda-review`. Approve the plan.
-3. Repeat 1 with **Spaarke Legal Hold Review** on draft A, then `/legal-hold-review` in Cowork.
+2. **Cowork:** new chat with a fresh copy, type `/spaarke-nda-review`. Approve the plan.
+3. Repeat 1 with **Spaarke Legal Hold Review** on draft A, then `/spaarke-legal-hold-review` in Cowork.
 
 **Record:** the code (`NDAR-1112-A` / `LHR-1112-A`); whether the rating cells start with 🟢/🟡/🔴; whether the
 agent declined to edit and named the skill (expected), or changed a file (fail). From step 2: whether the plan

@@ -1,5 +1,7 @@
 # End-to-end POC: NDA – Mutual in Word and Cowork (runbook)
 
+> **Names (2026-12-03):** this runbook records the November POC under the skills' old names. Since PR #3592 they are `spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review` and `spaarke-accelerator-setup` (Copilot registration rule R3).
+
 **Goal.** Walk one NDA matter end to end in Word and in Cowork, using every kind of component the package will have:
 - the playbook;
 - precedents;

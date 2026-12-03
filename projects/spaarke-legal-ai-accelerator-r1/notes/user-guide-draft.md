@@ -39,7 +39,7 @@ People get confused because "playbook" and "skill" each mean more than one thing
 |---|---|---|
 | **Playbook file** | Our file for one document type, for example `Spaarke NDA – Mutual v1.2.docx`. This is the master you keep up to date | `Documents/Cowork/Playbooks/<document type>/` in your OneDrive |
 | **Saved playbook** | A copy Word keeps after you choose *Save playbook*. It is **not a file**: you won't find it in OneDrive. It **does not change** when the file changes | Inside Copilot. You see the list when you choose *Review contract with a playbook* |
-| **Skill** | A procedure Copilot follows. **Microsoft's** skills come with the Legal plugin (in Word: *Review contract*, *Draft new contract from a precedent*, *Create playbook*). **Ours** run in Cowork (`/nda-review`, `/legal-hold-review`, `/nda-library-review`, `/accelerator-setup`) | Microsoft's: built into Copilot. Ours: `Documents/Cowork/Skills/` |
+| **Skill** | A procedure Copilot follows. **Microsoft's** skills come with the Legal plugin (in Word: *Review contract*, *Draft new contract from a precedent*, *Create playbook*). **Ours** run in Cowork (`/spaarke-nda-review`, `/spaarke-legal-hold-review`, `/spaarke-nda-library-review`, `/spaarke-accelerator-setup`) | Microsoft's: built into Copilot. Ours: `Documents/Cowork/Skills/` |
 
 Other Word files with "playbook" in their name (for example `mutual-nda-review-playbook.docx`) are drafts that
 Word's *Create playbook* made, or old test copies. They are not your playbooks. Don't use them.
@@ -50,8 +50,8 @@ Word's *Create playbook* made, or old test copies. They are not your playbooks. 
 |---|---|---|
 | Review a contract and get tracked changes in the document I have open | Word | `/` → **Review contract with a playbook** → pick the saved playbook |
 | Review a legal hold notice (or another document that is not a contract) | Word | Agent mode, *Chat only*, attach the playbook file |
-| Get a redlined copy, a clean copy and a one-page summary without opening Word | Cowork | `/nda-review` or `/legal-hold-review` |
-| Review a whole folder of NDAs | Cowork | `/nda-library-review` |
+| Get a redlined copy, a clean copy and a one-page summary without opening Word | Cowork | `/spaarke-nda-review` or `/spaarke-legal-hold-review` |
+| Review a whole folder of NDAs | Cowork | `/spaarke-nda-library-review` |
 | Draft a contract from our approved form | Word | `/` → **Draft new contract from a precedent** |
 | Draft a notice from a template and the matter's facts | Word | Agent mode, *Allow editing*, attach the template and the facts |
 | Check who must approve and sign | Word or Copilot chat | Attach the approval policy and ask |
@@ -64,10 +64,10 @@ You get one zip file. Extracting it into your OneDrive **Documents** folder puts
 Documents/
 └─ Cowork/                         ← Cowork's own folder (Microsoft made it)
    ├─ Skills/                      ← OURS. Cowork loads these by itself. Don't open or change them
-   │  ├─ nda-review/
-   │  ├─ legal-hold-review/
-   │  ├─ nda-library-review/
-   │  └─ accelerator-setup/
+   │  ├─ spaarke-nda-review/
+   │  ├─ spaarke-legal-hold-review/
+   │  ├─ spaarke-nda-library-review/
+   │  └─ spaarke-accelerator-setup/
    ├─ Playbooks/                   ← OURS. Your playbook files
    │  ├─ Start here/               ← Read me first, the custom instruction text, two agent recipes
    │  ├─ NDA/
@@ -77,7 +77,7 @@ Documents/
    │  ├─ Legal Hold Notice/        ← the same three files for the legal hold notice playbook
    │  └─ Review method/
    │     └─ Spaarke Review Method.docx  ← for the rated chart in Word (optional)
-   ├─ Profile/                     ← OURS. Your name and defaults, written by /accelerator-setup
+   ├─ Profile/                     ← OURS. Your name and defaults, written by /spaarke-accelerator-setup
    └─ Projects/, Tasks/, AGENTS.md ← COWORK'S. Leave them alone
 ```
 
@@ -106,7 +106,7 @@ Two other folders you may notice, both **Copilot's own**. Put nothing of yours i
    If you have never used Cowork, `Documents/Cowork` won't exist yet; extracting creates it, and Cowork adds its own
    folders next to ours the first time you use it.
 3. **Wait about 15 minutes** so Copilot's search can find the new files. Then open Cowork, type `/` and check that
-   `nda-review`, `nda-library-review`, `legal-hold-review` and `accelerator-setup` are listed (they also show under
+   `spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review` and `spaarke-accelerator-setup` are listed (they also show under
    **Plugins › Cowork › Added**). If they are not, check that the skills are in `Documents/Cowork/Skills/`, not in a
    second `Cowork` or `Documents` folder inside it.
 4. **Save each contract playbook in Word** (once per playbook version):
@@ -119,7 +119,7 @@ Two other folders you may notice, both **Copilot's own**. Put nothing of yours i
    5. If an older saved playbook for the same document type is in the list, delete it: **[TO CONFIRM: the owner's
       route]**.
 5. **Run setup in Cowork** (optional, recommended): open the Microsoft 365 Copilot app, switch to **Cowork**, and
-   type `/accelerator-setup`. It checks your setup and saves your name and defaults in `Cowork/Profile/`. Run it
+   type `/spaarke-accelerator-setup`. It checks your setup and saves your name and defaults in `Cowork/Profile/`. Run it
    **after** extracting the package, and again after you add or update a playbook: the profile records which
    playbook you use, and a stale profile makes the review skills stop and ask which one to use (for example "your
    profile still says Spaarke baseline").
@@ -186,7 +186,7 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 ## 7. Using it in Cowork
 
 1. Open the Microsoft 365 Copilot app and switch to **Cowork**.
-2. Type `/nda-review` (or `/legal-hold-review`) and attach or name the document. Unlike Word, Cowork finds the
+2. Type `/spaarke-nda-review` (or `/spaarke-legal-hold-review`) and attach or name the document. Unlike Word, Cowork finds the
    playbook in `Cowork/Playbooks/` by itself.
 3. The first card asks only what your profile doesn't already say, including **Review first, then redline** or
    **Straight to the redline**. Pick an option, then click **Submit** (picking alone does nothing).
@@ -203,7 +203,7 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 
 ### Review a set of NDAs at once (library review)
 
-1. In Cowork, type `/nda-library-review` (or ask for "a grid of these NDAs by playbook topic") and name the
+1. In Cowork, type `/spaarke-nda-library-review` (or ask for "a grid of these NDAs by playbook topic") and name the
    OneDrive or SharePoint folder, or attach the files. Up to 20 `.docx` or `.pdf` NDAs per run.
 2. Cowork shows the plan (documents, playbook, outputs) on one card: **Start**, then **Submit**.
 3. It reviews the NDAs one at a time and builds `NDA Library Review.xlsx` (the grid: one row per NDA, one column per
@@ -212,9 +212,9 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
    checked). Quotes from `.docx` files are checked word for word by script; quotes from PDFs are marked unchecked.
    The chat shows the grid in color (one row per NDA, a column for each topic that isn't green everywhere), and the
    reply ends with file cards: **click the dashboard card** to see the heatmap on the right.
-4. It then offers to redline the NDAs with red cells with `/nda-review`, one at a time.
+4. It then offers to redline the NDAs with red cells with `/spaarke-nda-review`, one at a time.
 
-`/accelerator-setup` checks your setup.
+`/spaarke-accelerator-setup` checks your setup.
 
 ## 8. Keeping playbooks current
 
@@ -250,7 +250,7 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 | Copilot offers another plugin or connector | It matched a word in your prompt | Decline, and start again with `/` |
 | Your custom instruction seems ignored in Word or Cowork | It applies only to Copilot chat and agents | Nothing to fix; the playbooks and skills carry the method |
 | Cowork's card says "changes listed above" with nothing above | An old version of our skill | Extract the current package (fixed 2026-11-25) |
-| Cowork asks whether to use the playbook or "Spaarke baseline" | Your profile names a different playbook from the one in `Cowork/Playbooks/` | Choose the playbook, then run `/accelerator-setup` again |
+| Cowork asks whether to use the playbook or "Spaarke baseline" | Your profile names a different playbook from the one in `Cowork/Playbooks/` | Choose the playbook, then run `/spaarke-accelerator-setup` again |
 | The reply lists file names but there are no cards, and nothing under **Output** | The files were saved only to another folder | Ask Cowork to save a copy in its output folder, or open them from that folder in OneDrive |
 | You chose an option on a Cowork card and nothing happens | The card needs **Submit** as well | Click Submit |
 | The skills are not listed after `/` in Cowork | The `Cowork` folder landed in the wrong place (for example `Documents/Documents/Cowork` or `Documents/Cowork/Cowork`) | Move it so the skills are in `Documents/Cowork/Skills/` |

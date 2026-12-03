@@ -9,7 +9,7 @@ verification code, never by its name alone.
 | Folder (OneDrive `Documents/`) | Owner | What it is | Do we put files here? |
 |---|---|---|---|
 | `Cowork/Skills/<skill>/` | Microsoft defines the location; the content is ours | Cowork loads every `SKILL.md` found here at the start of each conversation (Microsoft Cowork FAQ: `Documents/Cowork/skills/<name>/SKILL.md`, up to 50 skills; tested T-01/T-02) | **Yes**: our skill folders, from the package zip |
-| `Cowork/Profile/legal-profile.md` | Ours (written by `accelerator-setup`) | Attorney profile read by our skills | Written by setup, not copied |
+| `Cowork/Profile/legal-profile.md` | Ours (written by `spaarke-accelerator-setup`) | Attorney profile read by our skills | Written by setup, not copied |
 | `Cowork/Tasks/`, `Cowork/Projects/`, `Cowork/AGENTS.md` | Cowork | Cowork's own task inputs/outputs, projects, and a note saying the folder is Cowork's durable, agent-read-only user folder | **No**: Cowork writes these |
 | `Copilot/Created/` | Microsoft 365 Copilot | Where Copilot saves files it creates (Word Legal skill outputs, revised copies; observed, not documented) | **No** |
 | `Copilot/Memory/v2/` | Microsoft 365 Copilot | Memory store (`MEMORY.md`, `PREFERENCES.md`, `CONTEXT.md`, JSON). Undocumented; ours are empty ("none yet") | **No, never edit** |
@@ -35,7 +35,7 @@ original path kept inside it:
 | Was | Now |
 |---|---|
 | `Documents/Cowork/MVP-Evidence/`, `Playbooks/`, `Test/` (incl. all `POC-Act*/screens/`) | `Spaarke test archive (not current)/Documents-Cowork/…` |
-| `Documents/Cowork/Skills/nda-library-review/`, `spaarke-visual-probe/` | `…/Documents-Cowork/Skills/` |
+| `Documents/Cowork/Skills/spaarke-nda-library-review/`, `spaarke-visual-probe/` | `…/Documents-Cowork/Skills/` |
 | `Documents/Cowork/Profile/legal-profile.md` | `…/Documents-Cowork/Profile/` |
 | 22 test task folders in `Documents/Cowork/Tasks/` | `…/Documents-Cowork/Tasks/` |
 | `Documents/Copilot/Skills/playbook-document-review.md` (owner protocol v1.0, PBR-1109-A) | `…/Documents-Copilot/Skills/` (source copy in the repo: `src/accelerators/core/shared-references/review-method.owner-v1.0.md`) |
