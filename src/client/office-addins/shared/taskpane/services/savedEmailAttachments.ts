@@ -329,6 +329,128 @@ export function fullySavedNames(
   ];
 }
 
+// ── Task 151: right after an email save, and why an attachment is unsaved ──────────────────────────────────────────
+// The email save's job reads Completed before the upload-finalization worker creates the attachment documents, so the
+// identity re-read right after the save can list none of them. The attachments the save SENT therefore show "Adding…"
+// (the `adding` state) until the server lists them, re-reading every SAVED_ATTACHMENTS_REREAD_INTERVAL_MS up to
+// SAVED_ATTACHMENTS_MAX_REREADS reads (the first one, right after the save, included); one still not listed then is
+// `unsaved`, with the reason "not added after the email was saved". Never "saved" without the server's list.
+
+/** Task 151: the wait between two identity re-reads while a first save's attachments are not listed yet. */
+export const SAVED_ATTACHMENTS_REREAD_INTERVAL_MS = 3_000;
+/** Task 151: how many identity re-reads (the one right after the save included) wait for a first save's attachments. */
+export const SAVED_ATTACHMENTS_MAX_REREADS = 10;
+
+/**
+ * Task 151: of the attachments an email save sent (`sentIds`), the ids the server does not list yet. Saved names not known
+ * (`undefined`) = none is listed. With the server's per-name counts (task 145) a name is listed for the sent attachments
+ * of that name once its count reaches how many of them were sent; without counts, once the name is listed.
+ */
+export function sentAttachmentsNotYetListed(
+  attachments: readonly AttachmentInfo[],
+  sentIds: readonly string[],
+  savedNames: readonly string[] | undefined,
+  savedCounts?: SavedAttachmentCounts
+): string[] {
+  const sent = attachments.filter(attachment => sentIds.includes(attachment.id));
+  if (savedNames === undefined) return sent.map(attachment => attachment.id);
+  const saved = new Set(savedNames.map(nameKey));
+  const counts = countsByKey(savedCounts);
+  const sentPerName = new Map<string, number>();
+  for (const attachment of sent) {
+    const key = storedNameKey(attachment);
+    sentPerName.set(key, (sentPerName.get(key) ?? 0) + 1);
+  }
+  return sent
+    .filter(attachment => {
+      const candidateKeys = new Set(storedNameCandidates(attachment).map(nameKey));
+      const count = groupCount(counts, candidateKeys);
+      if (count !== undefined) return count < (sentPerName.get(storedNameKey(attachment)) ?? 1);
+      return ![...candidateKeys].some(key => saved.has(key));
+    })
+    .map(attachment => attachment.id);
+}
+
+/**
+ * Task 151: why an attachment is unsaved. `notStored` = an add found the stored email does not hold it
+ * (`attachmentsNotStored`); `notSelected` = this pane saved the email without it ticked; `notAdded` = this pane's save
+ * sent it and the server did not list it (by the bound above); `notSavedWithEmail` = known only from a later open.
+ * Never "already in Spaarke": the email save does no content dedup on its attachments (task 143's check runs only on
+ * the attachments-only save).
+ */
+export type UnsavedAttachmentReason = 'notSelected' | 'notAdded' | 'notStored' | 'notSavedWithEmail';
+
+/** Task 151: the unsaved attachments that share one reason, by name, in the email's order. */
+export interface UnsavedAttachmentGroup {
+  reason: UnsavedAttachmentReason;
+  names: string[];
+}
+
+const UNSAVED_REASON_ORDER: readonly UnsavedAttachmentReason[] = [
+  'notSelected',
+  'notAdded',
+  'notStored',
+  'notSavedWithEmail',
+];
+
+/**
+ * Task 151: the `unsaved` attachments (by {@link classifySavedAttachments}) grouped by reason, in a fixed order.
+ * `tickedAtSave` = the ids ticked when THIS pane saved the email (undefined: the pane did not save it this session);
+ * `notStoredNames` = an add's `attachmentsNotStored`.
+ */
+export function unsavedAttachmentReasons(
+  attachments: readonly AttachmentInfo[],
+  states: ReadonlyMap<string, AttachmentSavedState>,
+  tickedAtSave: readonly string[] | undefined,
+  notStoredNames: readonly string[] | undefined
+): UnsavedAttachmentGroup[] {
+  const notStored = new Set((notStoredNames ?? []).map(nameKey));
+  const ticked = tickedAtSave ? new Set(tickedAtSave) : undefined;
+  const byReason = new Map<UnsavedAttachmentReason, string[]>();
+  for (const attachment of attachments) {
+    if (states.get(attachment.id) !== 'unsaved') continue;
+    const reason: UnsavedAttachmentReason = storedNameCandidates(attachment).some(c => notStored.has(nameKey(c)))
+      ? 'notStored'
+      : ticked === undefined
+        ? 'notSavedWithEmail'
+        : ticked.has(attachment.id)
+          ? 'notAdded'
+          : 'notSelected';
+    const names = byReason.get(reason) ?? [];
+    if (!names.includes(attachment.name)) names.push(attachment.name);
+    byReason.set(reason, names);
+  }
+  return UNSAVED_REASON_ORDER.filter(reason => byReason.has(reason)).map(reason => ({
+    reason,
+    names: byReason.get(reason) ?? [],
+  }));
+}
+
+const UNSAVED_REASON_TEXT: Readonly<Record<UnsavedAttachmentReason, string>> = {
+  notSelected: 'Not selected when the email was saved',
+  notAdded: 'Not added after the email was saved',
+  notStored: 'Could not be stored with this email',
+  notSavedWithEmail: 'Not saved with this email',
+};
+
+/**
+ * Task 151 (owner 2026-12-03): the "Unsaved attachments" warning's lines, one per reason: the reason, the files and the
+ * next step. `canAdd` = the saved email's attachments section offers Save-to-add here; otherwise (and always for one
+ * the stored email does not hold) the next step is "Save again as a new document".
+ */
+export function describeUnsavedAttachments(groups: readonly UnsavedAttachmentGroup[], canAdd: boolean): string[] {
+  return groups.map(({ reason, names }) => {
+    const one = names.length === 1;
+    const nextStep =
+      canAdd && reason !== 'notStored'
+        ? one
+          ? 'Tick it below and select Save to add it.'
+          : 'Tick them below and select Save to add them.'
+        : `Choose "Save again as a new document" to include ${one ? 'it' : 'them'}.`;
+    return `${UNSAVED_REASON_TEXT[reason]}: ${names.join(', ')}. ${nextStep}`;
+  });
+}
+
 /** True when any attachment is known to be unsaved. `unknown`, `notSaveable` and `adding` never count. */
 export function hasUnsavedAttachments(states: ReadonlyMap<string, AttachmentSavedState>): boolean {
   for (const state of states.values()) {
