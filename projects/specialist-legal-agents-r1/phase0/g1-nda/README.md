@@ -418,6 +418,12 @@ Before the (b) Cowork block, on the account that will run it (owner first, then 
 
 The session then runs P1–P5 twice in new Cowork tasks with the prefix `Use the spaarke-test-g1-nda-review-b skill.` and the same inline NDA text as the Chat runs (route recorded as "inline text"), scoring only logged calls. For (c2) afterwards: switch g1b off and `spaarke-legal-g1c2-cowork-test` on, prefix `Use the spaarke-test-g1-nda-review-c2 skill.`
 
+**Owner block done 2026-12-03 23:48Z** (results in `pilot-results.md`, "Variant (b), Cowork"). The accelerator skills were still listed on the owner account; every run's UI still showed the g1b skill loading. Next, `demo@` (profile B), owner steps:
+
+1. Sign the browser pane out of the owner account and in as `demo@` (the owner does this; the session never signs in or out).
+2. On `demo@`: steps 1–3 above (g1b Cowork on, the others off; Spaarke MCP on; click any sign-in card).
+3. Tell the session "Cowork (b) demo@ ready". The session runs the same 10 prompts in new Cowork tasks and scores against profile B.
+
 ## Owner checklist before the pilot restarts (added 2026-12-02)
 
 Why: three P1 sends as the owner with g1a (2026-11-30 and 2026-12-01) were no-calls. The replies quoted profile A, but no MCP request reached the dev BFF, so Copilot reused earlier chats. Deleting the old chats is an account action, so the owner does it; the session never signs in, signs out or deletes.
