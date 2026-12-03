@@ -56,6 +56,9 @@ import {
   DialogContent,
   DialogActions,
   FluentProvider,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
   Spinner,
   Text,
   Tooltip,
@@ -74,6 +77,7 @@ import {
   Column20Regular,
   Filter20Regular,
   MoreHorizontal20Regular,
+  Dismiss16Regular,
 } from '@fluentui/react-icons';
 
 import { dataGridTokens } from '../tokens';
@@ -213,6 +217,17 @@ export interface CommandBarProps {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const useStyles = makeStyles({
+  // The toolbar plus, when a command fails, its error banner underneath. With no error it holds only the toolbar.
+  wrapper: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    rowGap: tokens.spacingVerticalXS,
+    minWidth: 0,
+  },
+  errorBar: {
+    maxWidth: '28rem',
+  },
   root: {
     display: 'flex',
     alignItems: 'center',
@@ -439,6 +454,9 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   // ── Dialog state for bulk-delete confirmation ────────────────────────────
   const [deleteDialogOpen, setDeleteDialogOpen] = React.useState<boolean>(false);
   const [isDeleting, setIsDeleting] = React.useState<boolean>(false);
+  // D-16 (#2823): what the user is told when a command handler or the bulk delete fails. One fixed sentence (the
+  // detail goes to the console, like the grid's other banners); null = nothing to show.
+  const [commandError, setCommandError] = React.useState<string | null>(null);
 
   // ── Build effective item list (defaults + configjson + showDefaultCommands) ─
   const effectiveItems = React.useMemo(
@@ -495,6 +513,9 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
       // Dialog will then intercept.
       onCommandInvoke?.(item.id, selectedIds);
 
+      // A new command starts clean: the previous failure's banner no longer applies.
+      setCommandError(null);
+
       // Host-supplied command: the host owns the behaviour; nothing else runs.
       if (item.hostCommand) {
         try {
@@ -528,6 +549,7 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error(`[CommandBar] Handler for "${item.id}" threw:`, err);
+        setCommandError(`"${item.label}" could not be completed. Try again.`);
       }
     },
     [onCommandInvoke, onCreateNew, selectedIds, resolveHandler, handlerContext]
@@ -537,11 +559,16 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   const performBulkDelete = React.useCallback(async () => {
     const handler = DEFAULT_ACTION_HANDLERS['delete-selected'];
     setIsDeleting(true);
+    setCommandError(null);
     try {
       await handler(handlerContext);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[CommandBar] Bulk delete failed:', err);
+      // Some of the selected records may already be gone (the deletes run together), so say so and point at Refresh.
+      setCommandError(
+        'The selected records could not be deleted, or only some of them were. Refresh to see the current list.'
+      );
     } finally {
       setIsDeleting(false);
       setDeleteDialogOpen(false);
@@ -639,10 +666,30 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   const showDivider = inlineItems.length > 0 && overflowItems.length > 0;
 
   return (
-    <div className={mergeClasses(styles.root, className)} role="toolbar" aria-label="Grid actions">
-      {inlineItems.map(item => renderInlineButton(item))}
-      {showDivider ? <Divider vertical className={styles.divider} /> : null}
-      {renderOverflowMenu()}
+    <div className={styles.wrapper}>
+      <div className={mergeClasses(styles.root, className)} role="toolbar" aria-label="Grid actions">
+        {inlineItems.map(item => renderInlineButton(item))}
+        {showDivider ? <Divider vertical className={styles.divider} /> : null}
+        {renderOverflowMenu()}
+      </div>
+
+      {/* ── Command failure banner (D-16, #2823): under the toolbar, dismissible ─────────────── */}
+      {commandError && (
+        <MessageBar intent="error" className={styles.errorBar} data-testid="commandbar-error">
+          <MessageBarBody>{commandError}</MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button
+                appearance="transparent"
+                size="small"
+                aria-label="Dismiss"
+                icon={<Dismiss16Regular />}
+                onClick={() => setCommandError(null)}
+              />
+            }
+          />
+        </MessageBar>
+      )}
 
       {/* ── Bulk-delete confirmation Dialog ─────────────────────────────── */}
       <Dialog
