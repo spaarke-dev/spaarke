@@ -842,6 +842,7 @@ export function renderCellValue(
           return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode.toUpperCase() }).format(
             num
           );
+          // eslint-disable-next-line no-restricted-syntax -- Intl throws RangeError for a code it does not know; the amount then shows as a plain number
         } catch {
           /* a code the runtime rejects: show the plain number below, never a guessed currency */
         }

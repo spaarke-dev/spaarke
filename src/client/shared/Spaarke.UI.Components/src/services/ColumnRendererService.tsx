@@ -166,6 +166,7 @@ export class ColumnRendererService {
     if (typeof code === 'string' && /^[A-Za-z]{3}$/.test(code)) {
       try {
         return <Text>{num.toLocaleString(undefined, { style: 'currency', currency: code.toUpperCase() })}</Text>;
+        // eslint-disable-next-line no-restricted-syntax -- toLocaleString throws RangeError for a code it does not know; the amount then shows as a plain number
       } catch {
         /* a code the runtime rejects: fall through to the plain number */
       }
