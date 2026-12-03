@@ -1,6 +1,6 @@
 # Spike A: form-level wizard host (task 003)
 
-Status 2026-12-03: two live runs on spaarkedev1, both reverted and verified. All six questions answered. The verdict waits on one owner decision: where the Q5 fix goes (the task's escalation trigger for a change under `src/`).
+Status 2026-12-03: two live runs on spaarkedev1, both reverted and verified. All six questions answered. **Verdict: PASS** (owner scoped the Q5 fix into task 060, see below).
 
 Evidence files: `spike-a/desk-q2-react16.md` (Q2 desk), `spike-a/research-q1-q6.md` (Q1/Q6 desk, Learn citations), `spike-a/host/README.md` (build and sizes), `spike-a/live-run.md` (both live runs in detail).
 
@@ -20,9 +20,11 @@ Evidence files: `spike-a/desk-q2-react16.md` (Q2 desk), `spike-a/research-q1-q6.
 
 A dedicated host control on the form, or folded into MatterHeader (one control per form, ≤ 1.33 MiB). The hand-off is the host publishing its opener on its own window (the top window) and the command script reading `window.top`; no form OnLoad registration (it does not reach the command's script instance). Task 060 also needs: the backdrop fix for platform side panes (Q5), and passing the record (`entityType`/`entityId`) so the Matter is pre-linked.
 
-## Owner decision needed (task escalation trigger)
+## Owner decision (task escalation trigger), 2026-12-03
 
-The Q5 side-pane fix is a change under `src/`. Proposed: in `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx` (or the `SprkModal` it renders through), when the wizard is hosted in the model-driven top document, let pointer events through the dialog backdrop while a platform lookup pane is open (or render non-modal for that time), so the pane above the wizard is usable as ADR-050 requires. Scope it into task 060 → the step-11 rule gives PASS. Keep it out of scope → FAIL (phase 6 stops, D1 returns to the owner).
+Owner, in the session: "Yes, scope into 060". Task 060 now carries the side-pane backdrop fix and the record pre-link (steps 4.1, 4.2, an ADR-050 constraint, acceptance criteria and a UI test), and its step 4 publishes the opener on the top window.
+
+The Q5 side-pane fix is a change under `src/`. As proposed: in `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx` (or the `SprkModal` it renders through), when the wizard is hosted in the model-driven top document, let pointer events through the dialog backdrop while a platform lookup pane is open (or render non-modal for that time), so the pane above the wizard is usable as ADR-050 requires. Scope it into task 060 → the step-11 rule gives PASS. Keep it out of scope → FAIL (phase 6 stops, D1 returns to the owner).
 
 ## Dev-write log (each with its own owner go in the session; all reverted)
 
@@ -46,4 +48,6 @@ Nothing stays on dev. No change under `src/` or `infrastructure/`.
 
 ## Verdict
 
-**Pending the owner decision above:** PASS if the Q5 backdrop fix is scoped into task 060 (Q1, Q2 and Q4 are yes, the host is under 5 MB); FAIL otherwise.
+Q1, Q2 and Q4 are yes; the recommended host is under 5 MB (1.32 MB); Q5 is yes for email compose and has its side-pane fix scoped for task 060 (owner, 2026-12-03). By the step-11 rule:
+
+Verdict: PASS

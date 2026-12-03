@@ -21,10 +21,11 @@
   <goal>A host on main forms mounts InAppWizardHost and publishes one opener the ribbon scripts and VisualHost can reach (spike A answer 1). With it, the FR-20 wizards open in SprkModal (dismiss="explicit", uiScale); without it nothing changes. The PCF builds with npm run build:prod, under 5 MB, no bundled React.</goal>
 
   <context>
-    <background>Spec FR-20, NFR-04, NFR-05; design.md "Why record launches use the platform modal today" (D1); notes/reuse-scan.md capability 5. The seam's registry is module-level, so a separate bundle (ribbon script, VisualHost) cannot reach it by import: spike A answer 1 names the same-origin hand-off. Report Card (sprk_createreportcardwizard) is not yet in IN_APP_WIZARD_NAMES or the host; FR-20 lists it.</background>
+    <background>Spec FR-20, NFR-04, NFR-05; design.md "Why record launches use the platform modal today" (D1); notes/reuse-scan.md capability 5. The seam's registry is module-level, so a separate bundle (ribbon script, VisualHost) cannot reach it by import: spike A answer 1 names the same-origin hand-off. Report Card (sprk_createreportcardwizard) is not yet in IN_APP_WIZARD_NAMES or the host; FR-20 lists it. Spike A (PASS 2026-12-03) found: (1) the ribbon script must read the opener from window.top, which the host PCF (top window) publishes; a form-OnLoad registration does not reach the command's script instance; (2) on a form the in-app dialog's backdrop sits over the Dataverse lookup side pane in the same top document, so the pane cannot be used; (3) InAppWizardHost ignores entityType/entityId, so the record is not pre-linked. The owner scoped the fixes for (2) and (3) into this task (2026-12-03).</background>
     <relevant-files>
       <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md</file>
-      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx (add the Report Card branch; no other behaviour change)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx (add the Report Card branch; the side-pane backdrop fix and the record pre-link, owner-scoped 2026-12-03; no other behaviour change)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SprkModal/ (only if the backdrop fix belongs in SprkModal rather than the host; keep the Console's behaviour unchanged)</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts (Report Card name; the hand-off publish/unpublish; header comment about ribbon scripts)</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/pcf-safe.ts (export InAppWizardHost only if spike A answer 2 verified it; else a dist/ deep path)</file>
       <file role="new">src/client/pcf/{HostControl}/ (only if spike A chose a dedicated PCF; name from the spike note)</file>
@@ -35,7 +36,7 @@
       <file role="test">src/client/shared/Spaarke.UI.Components/src/components/Wizard/__tests__/</file>
     </relevant-files>
     <dependencies>
-      <dependency task="003" status="pending">Spike A note with a pass verdict and answers 1-6</dependency>
+      <dependency task="003" status="complete">Spike A note with a pass verdict and answers 1-6 (PASS 2026-12-03)</dependency>
       <dependency task="010" status="pending">WizardStepHeader, so hosted steps render one header line pair</dependency>
       <dependency task="012" status="pending">Thin scrollbars in WizardShell and SprkModal</dependency>
     </dependencies>
@@ -48,7 +49,8 @@
     <constraint source="ADR-050">For every hosted wizard the host passes dismiss="explicit" and forwards uiScale; it injects nothing into platform chrome.</constraint>
     <constraint source="ADR-021">The host wraps the modal in a FluentProvider whose theme comes from themeStorage (usePcfTheme or the MatterHeaderHost pattern); tokens only, no hex, rgb or named colours in any file this task changes.</constraint>
     <constraint source="ADR-028">BFF calls from hosted wizards use the @spaarke/auth authenticatedFetch function passed as a prop; no token is stored, passed through the hand-off, or put in launch data; no new auth flow is added.</constraint>
-    <constraint source="project">For every file in this task: no second host, launcher list or wizard copy; InAppWizardHost and the seam change only by the Report Card branch and the hand-off.</constraint>
+    <constraint source="project">For every file in this task: no second host, launcher list or wizard copy; InAppWizardHost and the seam change only by the Report Card branch, the hand-off, the side-pane backdrop fix and the record pre-link.</constraint>
+    <constraint source="ADR-050">While the wizard is hosted in the model-driven top document and a Dataverse lookup pane (Xrm.Utility.lookupObjects) is open, the pane is usable above the wizard (pointer and keyboard) and the wizard's values stay intact; the dialog stays explicit-dismiss. In the Console (code-page iframe) the modal behaves exactly as today.</constraint>
     <constraint source="ADR-038">Tests added in this task cover only the hand-off contract and the Report Card branch.</constraint>
   </constraints>
 
@@ -88,7 +90,9 @@
     <step order="1">Read notes/spikes/spike-a-form-host.md. If its verdict is not "pass", STOP. Record the chosen host, hand-off path (answer 1) and bundle baseline (answer 3) in task notes.</step>
     <step order="2">Add sprk_createreportcardwizard to IN_APP_WIZARD_NAMES and DEFAULT_IN_APP_WIZARD_NAMES and its InAppWizardHost branch, built as its code page main.tsx builds it (non-embedded). Test it opens in-app and an unknown name still falls back.</step>
     <step order="3">Add the hand-off spike A specified to wizardLaunchers.ts: publish an opener on mount, unpublish on unmount. It accepts an InAppWizardName and the launch data string, routes through tryOpenInApp, and reports not-handled for any other name. Test publish, unpublish, busy and not-handled.</step>
-    <step order="4">Build the host in the chosen PCF: InAppWizardHost with authenticatedFetch from @spaarke/auth, bffBaseUrl, tenantId, uiScale and the renderers spike A proved fit (Document Upload), under a FluentProvider themed from themeStorage. A second instance on the form must not replace the first registration.</step>
+    <step order="4">Build the host in the chosen PCF: InAppWizardHost with authenticatedFetch from @spaarke/auth, bffBaseUrl, tenantId, uiScale and the renderers spike A proved fit (Document Upload), under a FluentProvider themed from themeStorage. A second instance on the form must not replace the first registration. Publish the opener on the host's own window (the top window, where the PCF runs) so the ribbon script reads it from window.top (spike A answer 1); no form OnLoad registration.</step>
+    <step order="4.1">Side-pane backdrop fix (owner-scoped): when the host runs in the model-driven top document, a Dataverse lookup pane opened from a wizard step (DataverseLookupField, EmailComposer To/Cc/Bcc) must receive pointer and keyboard input; e.g. let pointer events through the dialog backdrop while a lookupObjects call is pending, or render non-modal for that time. Spike A showed backdrop pointer-events off is sufficient and the focus trap does not interfere. Test: backdrop passes pointer events only while a lookup is pending; Console path unchanged.</step>
+    <step order="4.2">Record pre-link (owner-scoped): InAppWizardHost passes the launch data's entityType/entityId to the wizard as its code page main.tsx does, so Event Details shows the Matter pre-selected and locked. Test it for Create Event.</step>
     <step order="5">Bump the PCF version everywhere PCF-DEPLOYMENT-GUIDE lists; run npm run build:prod; record bundle size against the baseline and 5 MB; confirm React is not bundled.</step>
     <step order="6">List in the task notes every code page and PCF bundling the changed InAppWizardHost or wizardLaunchers (import graph) for task 065. The CAPABILITY-INDEX row is task 062.</step>
     <step order="7">Run the shared-library and PCF tests and verify all pass.</step>
@@ -129,6 +133,14 @@
       <steps><step>Press Escape, click the backdrop, then Tab to the close control and activate it</step></steps>
       <expected>Escape and backdrop do not close; the keyboard-reached close control does (NFR-05)</expected>
     </test>
+    <test name="Side-pane lookup above the in-app wizard">
+      <steps>
+        <step>Open Create Event from the Matter command bar; in Event Details click Assigned To</step>
+        <step>Type in the Lookup Records pane, pick a contact, click Add</step>
+        <step>In the Send Email follow-on, click To and repeat</step>
+      </steps>
+      <expected>The pane takes input; the picks appear in the wizard; other wizard values are unchanged; the wizard stays open</expected>
+    </test>
   </ui-tests>
 
   <tools>
@@ -150,6 +162,9 @@
     <criterion testable="true">Negative: a name outside InAppWizardName, or a supported name the host has no renderer for, is reported not-handled and is not swallowed.</criterion>
     <criterion testable="true">Negative: a second launch while a wizard is open opens nothing and reports busy.</criterion>
     <criterion testable="true">Authorization: hosted BFF calls use the authenticatedFetch prop; a failed silent sign-in shows the wizard's existing error state, not an unhandled error; no token is in launch data or on the opener.</criterion>
+    <criterion testable="true">Given the wizard is hosted on a form, when a step opens the Dataverse lookup pane, then the pane's search box takes a click and typing, a pick returns to the wizard field, and the wizard's other values are unchanged; Escape and a backdrop click still do not close the wizard.</criterion>
+    <criterion testable="true">Negative: in the Console (code-page iframe) the backdrop and focus behaviour is unchanged (existing SprkModal/InAppWizardHost tests still pass).</criterion>
+    <criterion testable="true">Given Create Event is launched from a Matter form, then Event Details shows that Matter pre-linked as the code page does.</criterion>
     <criterion testable="true">The host PCF builds with npm run build:prod, does not bundle React, and is under 5 MB; the size is recorded in the task notes.</criterion>
     <criterion testable="true">Changed files have no hex, rgb or named colours; the host PCF imports the shared library only via dist/ paths.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All shared-library and PCF tests pass.</criterion>
