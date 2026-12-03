@@ -135,8 +135,11 @@ function isBehindHostingDialog(win: Window, active: Element): boolean {
 export interface FocusReturnSpec {
   /** The document that owns the surface. Capture it before awaiting: after unmount the owner frame cannot be derived. */
   doc: Document;
-  /** Where focus goes. Evaluated on every attempt, so a control that re-rendered into another element is found fresh. */
-  target: () => MaybeElement;
+  /**
+   * Where focus goes. Evaluated on every attempt, so a control that re-rendered into another element is found fresh.
+   * `isLastAttempt` is true on the final attempt of the retry budget (a caller may then settle for a fallback).
+   */
+  target: (attempt: { isLastAttempt: boolean }) => MaybeElement;
   /** Used when `target` is missing, detached or disabled. With none, the attempt counts and retries. */
   fallback?: () => MaybeElement;
   /** True when focus is already where it should stay (inside the host dialog, on purpose): nothing is moved. */
@@ -187,7 +190,7 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
     // Retry only: focus is somewhere other than where our last attempt left it, and not "nowhere".
     if (attempts > 0 && active !== seenAfterAttempt && active && active !== doc.body) return;
 
-    const wanted = spec.target();
+    const wanted = spec.target({ isLastAttempt: attempts + skipped + 1 >= maxAttempts });
     const usable = wanted && wanted.isConnected && !(wanted as HTMLButtonElement).disabled;
     const element = usable ? wanted : spec.fallback?.();
     attempts += 1;

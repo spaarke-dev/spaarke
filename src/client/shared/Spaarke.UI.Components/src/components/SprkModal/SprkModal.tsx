@@ -78,19 +78,24 @@ const DIALOG_SELECTOR = '[role="dialog"],[role="alertdialog"]';
  * #2707 gap 3 (R4 D-50): the element to remember for `focused`, and the dialog it sits in. An item of a popup menu is not
  * usable: Fluent portals the menu outside the dialog its trigger sits in, and the item is gone once the menu closes. It is
  * read here, while the menu is still open, so the open menu button (`aria-haspopup="menu"` + `aria-expanded="true"`, not a
- * submenu item) is still found: the button whose `aria-controls` names the menu, else the last one in document order. With
- * no such button the item is kept and the topmost open dialog is the fallback. A menu rendered inside a dialog is left alone.
+ * submenu item) is still found: the one the menu's `aria-labelledby` names (Fluent v9 wires a MenuList to its MenuTrigger
+ * that way), else the one whose `aria-controls` names the menu, else the last one in document order. With no such button
+ * the item is kept and the topmost open dialog is the fallback. A menu rendered inside a dialog is left alone.
  */
 function resolveOpener(focused: HTMLElement): { el: HTMLElement; dialog: HTMLElement | null } {
   const dialog = focused.closest<HTMLElement>(DIALOG_SELECTOR);
   const menu = focused.closest<HTMLElement>('[role="menu"]');
   if (dialog || !menu) return { el: focused, dialog };
   const doc = focused.ownerDocument;
-  const open = Array.from(
-    doc.querySelectorAll<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]:not([role="menuitem"])')
-  );
+  const openMenuButton = '[aria-haspopup="menu"][aria-expanded="true"]:not([role="menuitem"])';
+  const open = Array.from(doc.querySelectorAll<HTMLElement>(openMenuButton));
+  const idsOf = (value: string | null): string[] => (value ?? '').split(/\s+/).filter(Boolean);
+  const labelledBy = idsOf(menu.getAttribute('aria-labelledby'))
+    .map(id => doc.getElementById(id))
+    .find((b): b is HTMLElement => !!b && b.matches(openMenuButton));
   const trigger =
-    (menu.id ? open.find(b => (b.getAttribute('aria-controls') ?? '').split(/\s+/).includes(menu.id)) : undefined) ??
+    labelledBy ??
+    (menu.id ? open.find(b => idsOf(b.getAttribute('aria-controls')).includes(menu.id)) : undefined) ??
     open[open.length - 1];
   if (trigger) return { el: trigger, dialog: trigger.closest<HTMLElement>(DIALOG_SELECTOR) };
   const dialogs = doc.querySelectorAll<HTMLElement>(DIALOG_SELECTOR);
@@ -118,15 +123,28 @@ function mayTakeFocus(el: HTMLElement): boolean {
 }
 
 /**
- * Where focus goes now: the first candidate whose holding modals are gone, as itself when it may take focus (and has not
- * refused it), else the dialog it sat in (#2707 gap 1). Each candidate is tried before the next, so an inherited opener is
- * reached only once the dialog in between is gone too.
+ * Where focus goes now: the first candidate whose holding modals are gone, as itself when it may take focus, else the
+ * dialog it sat in (#2707 gap 1). Each candidate is tried before the next, so an inherited opener is reached only once the
+ * dialog in between is gone too.
+ *
+ * When the dialog takes over: at once for an opener that is gone or that refused focus (`refused`); only on the last
+ * attempt for one that is still there but cannot take focus now (disabled or inert: it may be busy for a moment, and the
+ * retries give it the chance to come back) or that took no focus on the previous attempt (`stuck`: in a frame, where a
+ * failed focus() is not judged a refusal). Until then the attempt waits (null) rather than give focus to the dialog.
  */
-function firstUsableTarget(chain: OpenerCandidate[], refused: ReadonlySet<HTMLElement>): HTMLElement | null {
+function firstUsableTarget(
+  chain: OpenerCandidate[],
+  refused: ReadonlySet<HTMLElement>,
+  stuck: HTMLElement | null,
+  isLastAttempt: boolean
+): HTMLElement | null {
   for (const { el, goneSurfaces, dialog } of chain) {
     if (!goneSurfaces.every(surface => !surface.isConnected)) continue;
-    if (mayTakeFocus(el) && !refused.has(el)) return el;
-    if (dialog && mayTakeFocus(dialog) && !refused.has(dialog)) return focusableDialog(dialog);
+    const givenUp = refused.has(el) || (isLastAttempt && el === stuck);
+    if (mayTakeFocus(el) && !givenUp) return el;
+    if (dialog && mayTakeFocus(dialog) && !refused.has(dialog)) {
+      return !el.isConnected || givenUp || isLastAttempt ? focusableDialog(dialog) : null;
+    }
   }
   return null;
 }
@@ -343,7 +361,8 @@ export const SprkModal: React.FC<SprkModalProps> = ({
     const doc = chain[0].el.ownerDocument;
     cancelRestoreRef.current?.();
     // #2707 gap 1: an element that was given focus and did not take it (hidden, not focusable) is passed over on the next
-    // attempt. Not in a frame: there focus() fails while the parent page still holds the focus, and the retry is the cure.
+    // attempt. Not in a frame: there focus() fails while the parent page still holds the focus, and the retry is the cure;
+    // a framed opener that still takes no focus gives way to its dialog on the last attempt (`stuck`).
     const refused = new Set<HTMLElement>();
     const judgeRefusals = !isFramedWindow(doc.defaultView ?? window);
     let tried: HTMLElement | null = null;
@@ -352,9 +371,11 @@ export const SprkModal: React.FC<SprkModalProps> = ({
       doc,
       // Evaluated at each attempt (the opener may re-render); the opener itself, else the one the modal it replaced
       // had (see openerChainOf), else the dialog one of them sat in. Never one that is disabled, detached or inert.
-      target: () => {
-        if (judgeRefusals && tried && tried.isConnected && doc.activeElement !== tried) refused.add(tried);
-        tried = firstUsableTarget(chain, refused);
+      target: ({ isLastAttempt }) => {
+        // Asked again: the previous attempt did not land on `tried` (scheduleFocusReturn stops once one does).
+        const stuck = tried && tried.isConnected ? tried : null;
+        if (judgeRefusals && stuck && doc.activeElement !== stuck) refused.add(stuck);
+        tried = firstUsableTarget(chain, refused, stuck, isLastAttempt);
         return tried;
       },
       // #2707 gap 2: the opener got focus back; if it is removed right after, the dialog it sits in takes focus.
