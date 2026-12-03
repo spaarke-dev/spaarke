@@ -440,7 +440,9 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         var probe = new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance);
         var input = new PreflightProbeInput("acme", "tenant-1", new Dictionary<string, string>
         {
-            ["openAiLocation"] = "westus", ["subscriptionId"] = SubscriptionId, ["ebillingEnabled"] = "true",
+            ["openAiLocation"] = "westus",
+            ["subscriptionId"] = SubscriptionId,
+            ["ebillingEnabled"] = "true",
         });
 
         var result = await probe.CheckAsync(input, CancellationToken.None);
@@ -475,7 +477,9 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         var probe = new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance);
         var input = new PreflightProbeInput("acme", "tenant-1", new Dictionary<string, string>
         {
-            ["openAiLocation"] = "westus", ["subscriptionId"] = SubscriptionId, ["ebillingEnabled"] = "true",
+            ["openAiLocation"] = "westus",
+            ["subscriptionId"] = SubscriptionId,
+            ["ebillingEnabled"] = "true",
         });
 
         var result = await probe.CheckAsync(input, CancellationToken.None);
@@ -496,7 +500,9 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         var probe = new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance);
         var input = new PreflightProbeInput("acme", "tenant-1", new Dictionary<string, string>
         {
-            ["openAiLocation"] = Region, ["subscriptionId"] = SubscriptionId, ["environmentName"] = "dev",
+            ["openAiLocation"] = Region,
+            ["subscriptionId"] = SubscriptionId,
+            ["environmentName"] = "dev",
         });
 
         await probe.CheckAsync(input, CancellationToken.None);
