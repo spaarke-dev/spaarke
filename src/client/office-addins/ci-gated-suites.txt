@@ -247,7 +247,7 @@ outlook/commands/__tests__/commands.test.ts
 # REAL CommunicationPage parseParams.ts decode algorithm, reproduced inline), associatedTo omitted
 # with no related record (email still opens), ORG_URL unset degrades the Spaarke option only, the
 # gating decision (Outlook unchanged / Word gets the choice / neither capability -> no affordance),
-# and openRecordLauncher's URL now carrying navbar=off without cmdbar=false.
+# and openRecordLauncher's URL (navbar=off without cmdbar=false; task 150 removed navbar=off).
 # (openRecordLauncher.test.ts and sendEmailService.test.ts already existed from task 027/036 and are
 # listed above; this section exists so the diff is traceable to task 086.)
 # SUPERSEDED by task 096 (2026-10-04): the Word two-choice menu is gone (Word has the Email tab) and the
@@ -479,3 +479,5 @@ shared/taskpane/components/__tests__/SaveFlow.savedCardActions.test.tsx
 packaging/__tests__/mergeUnifiedManifest.sharedMailbox.test.ts
 # --- Task 148 (owner 2026-12-02): compact, themed Quick Save dialog ---
 word/commands/__tests__/quickSaveDialog.compactThemed.test.ts
+# --- Task 150 (owner 2026-12-03): record links open the full Spaarke app (no navbar=off) ---
+shared/taskpane/services/__tests__/openRecordLauncher.fullApp.test.ts
