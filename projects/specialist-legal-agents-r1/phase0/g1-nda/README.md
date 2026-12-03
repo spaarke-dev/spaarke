@@ -381,7 +381,7 @@ The names change so the two agents and skills cannot be confused: `g1c` becomes 
 | `spaarke-legal-g1c2-nda-test` (app id `fd88143b-659f-4f57-b09e-70b036af2e41`, v1.0.0) | App package: one declarative agent (v1.6), one MCP action on `/mcp/legal-operations`, A1 `reference_id`, dynamic discovery (as G1c-chat) | specialist-legal-agents-r1 | Owner + `demo@`, org catalog | Owner removes it in the admin center at the Phase 0 clean-up; coordination row closed after | at task 031 |
 | `spaarke-legal-g1c2-cowork-test` (app id `24804155-9c84-4d21-a0ae-1353023c50b5`, v1.0.0; skill `spaarke-test-g1-nda-review-c2`) | Plugin package, manifest 1.30, one skill, no action and no connector (uses the tenant connector "Spaarke MCP") (as G1c-cw) | specialist-legal-agents-r1 | Owner + `demo@`, plugin registry, switched on in Cowork by those two only | Owner removes it from the registry at the Phase 0 clean-up; coordination row closed after | at task 031 |
 
-R4 rows sent **2026-12-03** to COPILOT-PLATFORM-COORDINATION; recorded PLANNED as G1c2-chat and G1c2-cw on `work/copilot-platform-coordination` (PR #3583, not merged). Package check against that branch's register: **both pass** (2026-12-03). **Ready for the owner upload.** Tell coordination when each is installed and when removed.
+R4 rows sent **2026-12-03** to COPILOT-PLATFORM-COORDINATION; recorded PLANNED as G1c2-chat and G1c2-cw on master (PR #3583, merged 2026-12-03, `6e0bca31c7`). Package check against master's register: **both pass** (2026-12-03). **Ready for the owner upload.** Tell coordination when each is installed and when removed.
 
 **Owner steps (first upload, as in `packages/UPLOAD.md`).**
 1. Wait until the session says the R4 rows were sent.
