@@ -329,8 +329,8 @@ public sealed class IntakeRunState
     /// The one measure of a note's length: the characters of its JSON string form under the state's own serializer, without the surrounding
     /// quotes. The state serializer's relaxed encoder writes an apostrophe, <c>&amp;</c>, angle brackets and <c>+</c> as themselves, so only a
     /// quote, a backslash and a control character take more than one character (two or six). A character outside the Basic Multilingual
-    /// Plane (an emoji) is written as two six-character escapes, so it takes twelve; the clients' <c>JSON.stringify(text).length - 2</c>
-    /// counts it as two, and the server is the authority. The route refuses a note over <see cref="MaxStoredAssertionReasonLength"/> by
+    /// Plane (an emoji) is written as two six-character escapes, so it takes twelve; the clients add ten per such character to
+    /// <c>JSON.stringify(text).length - 2</c> so they count it the same, and the server is the authority. The route refuses a note over <see cref="MaxStoredAssertionReasonLength"/> by
     /// this measure; the clients show the same count.
     /// </summary>
     public static int StoredReasonLength(string text) => JsonSerializer.Serialize(text, Json).Length - 2;

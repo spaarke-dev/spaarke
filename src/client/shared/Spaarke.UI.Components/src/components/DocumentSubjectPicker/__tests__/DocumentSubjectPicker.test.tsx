@@ -180,6 +180,8 @@ describe('DocumentSubjectPicker', () => {
     const note = 'don\'t ’café’ & "x"';
     expect(storedReasonLength(note)).toBe(note.length + 2);
     expect(storedReasonLength('  ' + note + '  ')).toBe(note.length + 2);
+    // An emoji is stored as two six-character escapes, so it counts 12, as the server counts it.
+    expect(storedReasonLength('ok \u{1F600}')).toBe(3 + 12);
     render(<Harness rows={[MSA]} selectedIds={['d2']} reasons={{ d2: note }} />);
     expect(screen.getByText(`${note.length + 2} / ${MAX_REASON_LENGTH}`)).toBeInTheDocument();
   });

@@ -600,6 +600,8 @@ describe('intake-client: review path calls', () => {
     bffApiCall.mockClear();
     const quotes = '"'.repeat(76);
     expect(storedReasonLength(quotes)).toBe(152);
+    // An emoji counts 12, as the server stores it (two six-character escapes).
+    expect(storedReasonLength('ok \u{1F600}')).toBe(3 + 12);
     await expect(
       submitForReview(REQUEST_ID, {
         subjectDocumentIds: [docId(1)],

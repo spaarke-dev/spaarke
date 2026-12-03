@@ -191,12 +191,14 @@ export const MAX_ASSERTION_REASON_LENGTH = 150;
 
 /**
  * A note's length as the server stores and limits it (`IntakeRunState.StoredReasonLength`): the trimmed text's JSON string form
- * without the quotes. An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2. The same count
- * as the picker's `storedReasonLength`. Divergence: the server writes a character outside the Basic Multilingual Plane (an emoji) as
- * 12 characters where this counts 2; the server is the authority and refuses such a note with the usual 400.
+ * without the quotes. An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2; a character
+ * outside the Basic Multilingual Plane (an emoji) counts 12, as the server writes it (two six-character escapes). The same count as
+ * the picker's `storedReasonLength`. The server is the authority and refuses an over-long note with the usual 400.
  */
 export function storedReasonLength(text: string): number {
-  return JSON.stringify(text.trim()).length - 2;
+  const trimmed = text.trim();
+  const astral = trimmed.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0;
+  return JSON.stringify(trimmed).length - 2 + 10 * astral;
 }
 
 /** The requester's note on a ticked file the classifier did not rate as the request type. Optional text, never shown to another user. */

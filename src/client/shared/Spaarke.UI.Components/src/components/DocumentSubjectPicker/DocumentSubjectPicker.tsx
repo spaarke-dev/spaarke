@@ -59,13 +59,15 @@ export const MAX_REASON_LENGTH = 150;
 
 /**
  * The length of a note as the server stores and limits it: the trimmed text's JSON string form without the quotes
- * (`IntakeRunState.StoredReasonLength`). An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2.
- * Divergence: the server's encoder writes a character outside the Basic Multilingual Plane (an emoji) as two six-character escapes
- * (12), which this counts as 2, and a lone surrogate or U+2028/2029 may differ too. The server is the authority: a note it refuses
- * for that reason gets the usual "choose documents and notes" refusal.
+ * (`IntakeRunState.StoredReasonLength`). An apostrophe, `&` or non-ASCII letter counts 1; a quote, a backslash or a line break counts 2;
+ * a character outside the Basic Multilingual Plane (an emoji) counts 12, because the server's encoder writes it as two six-character
+ * escapes where `JSON.stringify` keeps its two UTF-16 units. A lone surrogate or U+2028/2029 may still differ; the server is the
+ * authority, and a note it refuses gets the usual "choose documents and notes" refusal.
  */
 export function storedReasonLength(text: string): number {
-  return JSON.stringify(text.trim()).length - 2;
+  const trimmed = text.trim();
+  const astral = trimmed.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0;
+  return JSON.stringify(trimmed).length - 2 + 10 * astral;
 }
 
 /** The longest prefix of `text` whose {@link storedReasonLength} is at most {@link MAX_REASON_LENGTH}; never splits a surrogate pair. */
