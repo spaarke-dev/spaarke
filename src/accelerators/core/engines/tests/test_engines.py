@@ -517,6 +517,12 @@ class RatingsSummaryTests(Base):
     def run_checks(self, plan, internal, cln):
         return {r["name"]: r for r in check_outputs.check(plan, internal, cln, self.orig)}
 
+    def test_page_one_provenance_names_the_version_once(self):
+        internal, _ = self.build(self.plan(provenance="Standards: Acme NDA v1.2 v1.2 (customer playbook) · Skill: t v1"))
+        text = "".join(t.text or "" for t in fx.document_root(internal).iter(fx.q("t")))
+        self.assertIn("Acme NDA v1.2 (customer playbook)", text)
+        self.assertNotIn("v1.2 v1.2", text)
+
     def test_review_summary_has_shaded_rating_cells_and_passes_checks(self):
         plan = self.plan()
         internal, cln = self.build(plan)

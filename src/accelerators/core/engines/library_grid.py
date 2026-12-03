@@ -112,7 +112,7 @@ def render_html(docs, catalogue, title, base_url, totals):
     docs = sorted(docs, key=lambda d: (-doc_counts(d)["RED"], -doc_counts(d)["YELLOW"], d["document"]["file_name"]))
     all_cells = [t for d in docs for t in d["topics"]]
     by = {k: sum(1 for t in all_cells if t["rating"] == k) for k in rv.RATINGS}
-    standards = sorted({d.get("provenance", {}).get("standards", "") for d in docs} - {""})
+    standards = sorted({rv.standards_text(d.get("provenance", {}), {}) for d in docs} - {""})
     checked = totals["verified"] + totals["NOT FOUND"]
     b = [f"<h1>{rv.esc(title)}</h1>",
          f"<p class='sub'>{len(docs)} documents x {len(topics)} playbook topics · {rv.esc('; '.join(standards))}</p>",
@@ -214,7 +214,7 @@ def render_xlsx(docs, catalogue, title, base_url, path):
         c, link = doc_counts(d), doc_link(d, base_url)
         ds.append([{"v": d["document"]["file_name"], "link": link} if link else d["document"]["file_name"], c["RED"], c["YELLOW"], c["GREEN"],
                    sum(1 for t in d["topics"] if t["_cite"] == "verified"), sum(1 for t in d["topics"] if t["_cite"] == "NOT FOUND"),
-                   d.get("provenance", {}).get("standards"), d.get("provenance", {}).get("run_at")])
+                   rv.standards_text(d.get("provenance", {}), {}) or None, d.get("provenance", {}).get("run_at")])
     ds.widths = [44, 6, 8, 7, 10, 10, 40, 20]
     ab = wb.sheet("About")
     ab.append([{"v": title, "s": "title"}])
