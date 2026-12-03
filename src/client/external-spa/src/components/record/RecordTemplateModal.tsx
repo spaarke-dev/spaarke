@@ -17,7 +17,7 @@
  * button (the record-level actions: Refresh, Copy link, Download, Delete request, Submit invoice); one it lists in
  * `sectionActions[section]` is an icon slot in that section card's `HeaderToolbar` (`headerActions` in the section's
  * context). Both are built by one function from the same offers, so the hide-don't-disable rules are the same in both
- * places, and a child dialog's focus returns to whichever button opened it (`useChildDialog`).
+ * places, and a child dialog's focus returns to whichever button opened it (the child's SprkModal does it, #2707).
  *
  * ENVELOPE (ADR-050). A thin config of the canonical `SprkModal`, size `lg`: its own header carries "‹ N of M ›", the
  * title, the window controls and ×; its footer carries Close only. No nested `RecordNavigationModalShell`.

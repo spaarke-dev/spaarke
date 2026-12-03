@@ -252,9 +252,19 @@ function uninstallLayout(): void {
 const reachableButton = (name: string | RegExp): Promise<HTMLElement> =>
   screen.findByRole('button', { name }, { timeout: 5000 });
 
-/** Tabster applies (and lifts) `aria-hidden` on a 250 ms debounce after a modal opens or closes. */
-const MODALIZER_SETTLE_MS = 350;
-const settleModalizer = (): Promise<void> => new Promise(resolve => setTimeout(resolve, MODALIZER_SETTLE_MS));
+/**
+ * Waits for tabster's aria-hidden pass for `dialog` (it runs on a debounce after a modal opens: every top-level element of
+ * the page that does not hold the dialog is then aria-hidden, the record dialog behind it included), then asserts the dialog
+ * itself is not inside an aria-hidden subtree: what a keyboard or screen-reader user needs.
+ */
+async function expectReachableAfterHidePass(dialog: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    const others = Array.from(document.body.children).filter(el => !el.contains(dialog));
+    expect(others.length).toBeGreaterThan(0);
+    for (const other of others) expect(other.getAttribute('aria-hidden')).toBe('true');
+  });
+  expect(dialog.closest('[aria-hidden="true"]')).toBeNull();
+}
 
 /**
  * The shared confirmation modal (ConfirmModal -> SprkModal): its dialog element, AFTER tabster has had its hide pass.
@@ -264,11 +274,10 @@ const settleModalizer = (): Promise<void> => new Promise(resolve => setTimeout(r
 async function confirmDialog(title: RegExp = /^Delete (document|task|event)$/): Promise<HTMLElement> {
   const heading = await screen.findByText(title);
   // ConfirmModal is `dismiss="alert"`, which Fluent renders as an alertdialog.
-  const dialog = heading.closest('[role="dialog"], [role="alertdialog"]');
+  const dialog = heading.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
   if (!dialog) throw new Error('confirmation title is not inside a dialog');
-  await settleModalizer();
-  expect(dialog.getAttribute('aria-hidden')).toBeNull();
-  return dialog as HTMLElement;
+  await expectReachableAfterHidePass(dialog);
+  return dialog;
 }
 
 beforeEach(() => {
@@ -1642,8 +1651,7 @@ const hasRelatedRecords = (): ApiError =>
 /** The "Send recall request" box (a nested modal): found once tabster has finished its hide pass. */
 async function recallDialog(): Promise<HTMLElement> {
   const dialog = await screen.findByRole('dialog', { name: 'Send recall request' }, { timeout: 5000 });
-  await settleModalizer();
-  expect(dialog.getAttribute('aria-hidden')).toBeNull();
+  await expectReachableAfterHidePass(dialog);
   return dialog;
 }
 
@@ -2194,7 +2202,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
       expect(await within(dialog).findByTestId('record-detail-deleted', undefined, SLOW)).toBeTruthy();
       const readsAfterDelete = readsOf(SR_2).length;
 
-      await settleModalizer();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
       await within(dialog).findByText('3 of 3');
       await within(dialog).findByTestId('record-detail-fields');
@@ -2267,7 +2274,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
 
       // What the server would now return on the grid's re-read: the request is gone.
       gridSpecs[GRID.sr.configId].rows = [];
-      await settleModalizer();
       fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW);
 
@@ -2282,7 +2288,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe, onDelete: () => undefined }));
       const dialog = await openDetail('sr');
-      await settleModalizer();
       fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW);
       expect(gridMounts.count).toBe(1);
