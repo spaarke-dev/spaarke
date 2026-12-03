@@ -481,3 +481,5 @@ packaging/__tests__/mergeUnifiedManifest.sharedMailbox.test.ts
 word/commands/__tests__/quickSaveDialog.compactThemed.test.ts
 # --- Task 150 (owner 2026-12-03): record links open the full Spaarke app (no navbar=off) ---
 shared/taskpane/services/__tests__/openRecordLauncher.fullApp.test.ts
+# --- Task 152 (owner 2026-12-03): content-hashed bundles + no-cache pages ---
+packaging/__tests__/siteCaching.test.ts

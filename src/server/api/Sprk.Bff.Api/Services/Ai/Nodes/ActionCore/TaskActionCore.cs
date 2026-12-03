@@ -65,7 +65,7 @@ internal sealed class TaskActionCore
     /// <summary>The Task event-type ref row id (source of truth: <c>sprk_eventtype_ref</c> records in spaarkedev1).
     /// Setting this lookup is what makes the created <c>sprk_event</c> a Task.</summary>
     private const string EventTypeRefEntity = "sprk_eventtype_ref";
-    private static readonly Guid EventTypeTaskId = new("124f5fc9-98ff-f011-8406-7c1e525abd8b");
+    private static readonly Guid EventTypeTaskId = EventTypeRef.Task;
 
     /// <summary>
     /// <c>sprk_event.statuscode</c> = Open. MUST match <c>DailyBriefingCollector</c>'s own
