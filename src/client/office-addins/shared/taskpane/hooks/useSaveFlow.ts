@@ -284,9 +284,7 @@ export interface AttachmentsOnlyOutcome {
  */
 export function existingDocumentOf(responseData: unknown): { id: string; name: string } | undefined {
   const existing = (responseData as { existingDocument?: unknown } | null | undefined)?.existingDocument as
-    | { id?: unknown; name?: unknown }
-    | null
-    | undefined;
+    { id?: unknown; name?: unknown } | null | undefined;
   return typeof existing?.id === 'string' && existing.id && typeof existing.name === 'string' && existing.name
     ? { id: existing.id, name: existing.name }
     : undefined;
@@ -565,6 +563,12 @@ export interface SaveAttachmentsAnswer {
   notSaveable: string[];
   /** Round 2: the job creating `added`, present only when the save is an add that queued names (kept so a watch can resume). */
   jobId?: string;
+  /**
+   * Task 151: the ids of the attachments an email save (not an add) SENT to become documents — the ticked ones the capture
+   * carried — present only when the server queued a job for it. What the pane sent, never a saved claim: the caller shows
+   * them "Adding…" until the server lists them.
+   */
+  sentIds?: string[];
 }
 
 /**
@@ -888,6 +892,8 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
   const attachmentsAddedRef = useRef(0);
   // Task 138 (#2209): the names the CURRENT save was asked to add that the stored email does not hold. Empty = none.
   const attachmentsNotStoredRef = useRef<string[]>([]);
+  // Task 151: the attachment ids the current email save sent to become documents (see SaveAttachmentsAnswer.sentIds).
+  const sentAttachmentIdsRef = useRef<string[]>([]);
   // Task 141 review (F2): the job of the CURRENT add-attachments save, when its answer queued names; read (and cleared)
   // when that save completes, to start watching the job until the add has finished. Cleared when a save starts.
   const pendingAddJobRef = useRef<{ jobId: string; names: string[] } | null>(null);
@@ -1434,6 +1440,7 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
       emailFilingProblemRef.current = null;
       attachmentsAddedRef.current = 0;
       attachmentsNotStoredRef.current = [];
+      sentAttachmentIdsRef.current = [];
 
       try {
         // Auth v2 (D-AUTH-7 / task 082): no top-level token snapshot.
@@ -1608,6 +1615,13 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
                     .map(id => context.attachments.find(a => a.id === id)?.name)
                     .filter((name): name is string => !!name)
                 : undefined;
+          // Task 151: the ids of the attachments this email save sends to become documents — the ticked ones the capture
+          // carried (a skipped one is not in the .eml). Without the capture's ids: the ticked ones.
+          if (!addTarget) {
+            sentAttachmentIdsRef.current = captured?.selectedAttachments
+              ? captured.selectedAttachments.map(a => a.attachmentId).filter((id): id is string => !!id)
+              : context.attachments.filter(a => selectedAttachmentIds.has(a.id)).map(a => a.id);
+          }
 
           const typedEmailName = context.documentName?.trim();
           serverRequest.email = {
@@ -1852,6 +1866,10 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
         attachmentsAnswerRef.current = {
           added: readAttachmentsAdded(saveResponse?.attachmentsAdded),
           notSaveable: readAttachmentsNotSaveable(saveResponse?.attachmentsNotSaveable),
+          // Task 151: only when a job was queued — with none, no worker will create anything to wait for.
+          ...(saveResponse?.jobId && sentAttachmentIdsRef.current.length > 0
+            ? { sentIds: [...sentAttachmentIdsRef.current] }
+            : {}),
         };
 
         // Task 141: an answer with NO job that names the saved document completes here — nothing was queued to track
