@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="149" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>ISS-045 (#3554): the review panel's Related-to card is titled with the record's name, never an attachment's file name</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies production .ts in a shared client package and a BFF engine record, and adds tests (root CLAUDE.md §8: code-review + adr-check). Touches the BFF hot path.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The primary-review model has several states (confirmed, needs-confirmation, requires-review) shared by three surfaces; task 140 needed two review passes on the same function.</model-tier-reason>
+    <effort>high</effort>
+    <deps>140</deps>
+    <tags>frontend, bff-api, testing</tags>
+  </metadata>
+
+  <prompt>Owner 2026-12-02 (dev check, screenshot of the review panel): a mailbox-captured email auto-filed to a matter showed its Related-to card as an attachment's file name with "Matter · 90% match". Owner 2026-12-02: no communications owner exists, so an active session handles it; owner go 2026-12-03: "Yes, start 149".</prompt>
+
+  <goal>Every Related-to card (primary and candidate cards, in every surface that renders the shared review model) is titled with the record's own name. An evidence token from a contributor's provenance (an attachment's or document's file name) is never a card title.</goal>
+
+  <constraints>
+    <constraint source="diagnosis 2026-12-03">`provenance.ts` `candidateDisplayName` returns the first `name="…"` token of ANY contributor. `AttachmentDocumentAssociationRung` writes `attachment-document:document={id}:name="{file name}":link=…:target=…`, so its `name=` is the DOCUMENT's file name, not the target record's. `flattenPrimaryCandidates` and `deriveConnections` both fall back to `candidateDisplayName`, and `derivePrimaryReview`'s auto-matched branch uses the top candidate as the primary without taking the filed lookup's name. Only `record-name-match:` and `contact-name-match:` tokens name the target.</constraint>
+    <constraint source="design A (client, all existing rows)">`candidateDisplayName` reads the `name="…"` token only from contributors whose provenance names the TARGET (`record-name-match:`, `contact-name-match:`); every other provenance is ignored. A primary (auto-matched, needs-confirmation or confirmed) whose record is a FILED lookup takes the filed lookup's record name. With no name known, the existing GUID fallback applies (the card shows the entity type and match reason via `looksLikeGuid`), never a file name.</constraint>
+    <constraint source="design B (server, new rows)">`CandidateTrace` gains an optional `TargetName` written from the aggregated target's `EntityReference.Name` when a rung set it (the attachment-document rung sets it from the document's lookup); null is omitted from the JSON as today's readers expect a missing `targetName`. Check the serializer's casing so the client reads `targetName`. No other engine behaviour changes: no confidence, status, write or rung change. Follow `.claude/constraints/bff-extensions.md` (placement: modification of existing surface; publish-size delta against a fresh master build).</constraint>
+    <constraint source="project">Keep task 140's rules exactly: a written regarding on an unconfirmed row is the primary ("needs confirmation", never "No confident match"); the pair id (`denorm.recordId`) picks the primary among filed lookups; Ambiguous stays requires-review. Keep `logic/connections` free of imports (documented invariant). New tests in new files, each shown failing before its fix; the main session adds the client suite(s) to the gate lists. The repo is public: no real names in fixtures beyond the existing synthetic ones.</constraint>
+    <constraint source="deploy">Client consumers: `src/solutions/CommunicationReconciliation` (code page), the Console's Email workspace (`EmailWorkspace`), and the Outlook add-in (`communicationSuggestionsService`, `SaveFlow`). The add-in site deploys on the master merge; the code page and the Console redeploy and the dev BFF deploy each need the owner's go (BFF through uac-r2). The implementer deploys nothing.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts</file>
+      <file>src/client/shared/Spaarke.Communication.Components/src/logic/connections/__tests__/derivePrimaryReviewWrittenRegarding.test.ts</file>
+      <file>src/client/shared/Spaarke.Communication.Components/src/components/EmailAssociationsAndTracking/EmailConnectionsReviewRows.tsx</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/Engine/AssociationProvenance.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/Engine/AssociationStatusMapper.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/Engine/Rungs/AttachmentDocumentAssociationRung.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Communication/Engine/Rungs/RungProvenanceFormat.cs</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before client tests (new file): a candidate whose only `name=` token is an attachment-document contributor's gets no display name (GUID fallback), in `flattenPrimaryCandidates` and `deriveConnections`; a record-name-match or contact-name-match token still names it; an auto-filed row whose top candidate is the filed matter shows the filed record's name as the primary, not the attachment file name; a candidate's own `targetName` wins over everything.</step>
+    <step>Client fix in `provenance.ts` (design A).</step>
+    <step>Must-fail-before server test (new file under a KEEP path): the mapper's candidate trace carries the target's name when the rung's target had one, and omits it when not; the serialized provenance JSON uses `targetName`.</step>
+    <step>Server fix (design B).</step>
+    <step>Gates: the Communication.Components jest suite, office-addins jest suites that import it, the CommunicationReconciliation build, eslint/prettier on touched files; `dotnet build` of the BFF, the new test plus the existing engine/provenance tests (set IDENTITY_ENDPOINT / IDENTITY_HEADER, never `--no-build`); `dotnet format` on touched C#; BFF publish-size delta vs a fresh master build.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>The owner's case (auto-filed to a matter, top contributor the attachment-document rung): the Related-to card shows the matter's name.</criterion>
+    <criterion>A suggested (unfiled) candidate found only by the attachment-document rung shows the record's name on new rows (design B) and the entity type with its match reason on existing rows; never a file name.</criterion>
+    <criterion>Names from record-name-match and contact-name-match contributors still show as before.</criterion>
+    <criterion>Negative: task 140's states and Confirm behaviour are unchanged (its suites pass unmodified); the engine's confidences, statuses and writes are unchanged; no new endpoint, DI registration or package.</criterion>
+  </acceptance-criteria>
+</task>
