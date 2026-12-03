@@ -211,8 +211,6 @@ async function openMatter(): Promise<HTMLElement> {
   );
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByTestId('record-template-columns', undefined, WAIT);
-  // The ~250 ms aria-hidden pass of the parent (tabster) must have run before a child is opened.
-  await settle(350);
   return dialog;
 }
 

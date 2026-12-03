@@ -544,8 +544,6 @@ async function openWizard(
   const onClose = vi.fn();
   const dialog = await openRecord({ onClose, entity: record.entity, ids: [record.id] });
   await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
-  // tabster's aria-hidden pass over the record settles first (project gotcha, D-8 #2704).
-  await settle(350);
   if (opts.wizardAnswer !== undefined) net.firmRecords[FIRM_A.firmId] = opts.wizardAnswer;
   const button = submitButton(dialog)!;
   button.focus(); // a real click focuses the button; fireEvent.click does not

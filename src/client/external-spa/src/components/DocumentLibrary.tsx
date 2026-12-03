@@ -73,14 +73,7 @@ import {
 } from '../api/web-api-client';
 import { isCreatedByCaller, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
-import {
-  currentFocusTarget,
-  type FocusTarget,
-  restoreFocusTo,
-  useChildDialog,
-  useOfferCreateAction,
-  type CreateActionReporter,
-} from './createAction';
+import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
 import { bffApiCall, bffApiBlob, problemMessage } from '../auth/bff-client';
 import { levelVerdictOf, listCreateRightOf } from './record/recordAccess';
 import { gridDataverseClient } from '../services/gridDataverseClient';
@@ -751,9 +744,8 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // Bumped after an upload or a delete: the grid re-reads page 1 (`rowSourceKey`).
   const [reloadCount, setReloadCount] = React.useState<number>(0);
   const upload = useChildDialog();
+  // The version history's dialog (a SprkModal) returns focus to the control that opened it when it closes (#2707).
   const [versionHistoryDoc, setVersionHistoryDoc] = React.useState<ODataDocument | null>(null);
-  // The control that opened the version history, so focus returns to it when the dialog closes.
-  const versionInvoker = React.useRef<FocusTarget | null>(null);
   // Documents whose download is in flight: a second click on the same row waits for the first.
   const downloading = React.useRef<Set<string>>(new Set());
   // Task 066: why the last download failed (null = none); cleared when the next download starts.
@@ -896,7 +888,6 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           void handleDownload(doc);
           break;
         case ACTION_VERSIONS:
-          versionInvoker.current = currentFocusTarget();
           setVersionHistoryDoc(doc);
           break;
         case ACTION_DELETE:
@@ -1008,11 +999,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           documentId={versionHistoryDoc.sprk_documentid}
           documentName={versionHistoryDoc.sprk_name}
           open={versionHistoryDoc !== null}
-          onClose={() => {
-            setVersionHistoryDoc(null);
-            restoreFocusTo(versionInvoker.current);
-            versionInvoker.current = null;
-          }}
+          onClose={() => setVersionHistoryDoc(null)}
         />
       )}
     </div>
