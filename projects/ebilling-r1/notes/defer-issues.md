@@ -1514,7 +1514,7 @@ Each restamps afterwards, but none refuses any of these:
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work/ebilling-r1 (2026-12-03): `Describe` refuses the system type (throws with `SystemRuleRefusal`); `SubmissionRejectionRuleTests` loops over every billing type, plus a system-type test (Flag only, never reject-eligible, no reject-capable reason). The save-path consequence tests stay authorable-only: `BillingSystemPolicyTests` covers the system type's refusal there. Master PR #3581 (754f66e79b on master 836a015073), open; review asked of ontology-r1 (Services/Signals) and uac-r2; merge on the owner's go |
+| **Status** | Done (master PR #3581 merged 2026-12-03 as 323b3c7b85; #2108 closed; ontology-r1 D-125 item closed). Was: fixed on work/ebilling-r1 (2026-12-03): `Describe` refuses the system type (throws with `SystemRuleRefusal`); `SubmissionRejectionRuleTests` loops over every billing type, plus a system-type test (Flag only, never reject-eligible, no reject-capable reason). The save-path consequence tests stay authorable-only: `BillingSystemPolicyTests` covers the system type's refusal there. Master PR #3581 (754f66e79b on master 836a015073), open; review asked of ontology-r1 (Services/Signals) and uac-r2; merge on the owner's go |
 | **Urgency** | low (cleanup) |
 | **Filed** | 2026-10-19 |
 | **Source** | ebilling-r1 task 049, ontology-r1 review of the D-125 system policy (`039c3fda9..212bdc935`) |
@@ -1602,7 +1602,7 @@ Moot once task 193's columns are gone on every environment; close then.
 
 | Field | Value |
 |---|---|
-| **Status** | Fixed on work/ebilling-r1 at 4b44623d1d (2026-12-03): the override and return copy 049's shrink path (`RecordWithoutMissingSignalsAsync`: drop only the missing Signals, store the smaller set, record once more). Regression `tests/integration/regression/Issue2145_OverrideSignalDeletedBeforeRecordTests.cs` (seed-proven: 3 must-fire fail without the fix). Review items fixed at c75a87505d. Master PR #3581 (754f66e79b on master 836a015073), open; review asked of ontology-r1 and uac-r2; merge on the owner's go |
+| **Status** | Done (master PR #3581 merged 2026-12-03 as 323b3c7b85; #2145 closed; reaches dev with uac-r2's next BFF candidate). Was: fixed on work/ebilling-r1 at 4b44623d1d (2026-12-03): the override and return copy 049's shrink path (`RecordWithoutMissingSignalsAsync`: drop only the missing Signals, store the smaller set, record once more). Regression `tests/integration/regression/Issue2145_OverrideSignalDeletedBeforeRecordTests.cs` (seed-proven: 3 must-fire fail without the fix). Review items fixed at c75a87505d. Master PR #3581 (754f66e79b on master 836a015073), open; review asked of ontology-r1 and uac-r2; merge on the owner's go |
 | **Urgency** | medium (a decision can stay blocked) |
 | **Filed** | 2026-10-20 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2145 |
