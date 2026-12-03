@@ -2,7 +2,7 @@
 
 > **Purpose**: Cross-cutting failure patterns that don't belong inside any single skill's Gotchas section. The agent should mentally cross-reference this catalog before executing a skill; sessions that hit a NEW failure type should append an entry here.
 
-> **Last Updated**: 2026-11-05 (added G-25: sub-agent worktrees pile up in the main checkout); 2026-10-09 (added G-19: sub-agent fan-out cost and out-of-memory crashes; earlier 2026-10-08 added G-18: a shared git stash popped by another session; earlier 2026-09-03 added G-16: grep silently returns 0 for non-BMP characters; earlier 2026-09-02 added AP-12: a comment becomes the constraint — prose outliving its mechanism, 8 instances in one session; also back-filled the missing AP-11 TOC entry)
+> **Last Updated**: 2026-12-03 (added G-28: a dispatched deploy builds its ref, not the approved commit; G-29: `gh pr view|list --json files` stops at 100 files); 2026-11-05 (added G-25: sub-agent worktrees pile up in the main checkout); 2026-10-09 (added G-19: sub-agent fan-out cost and out-of-memory crashes; earlier 2026-10-08 added G-18: a shared git stash popped by another session; earlier 2026-09-03 added G-16: grep silently returns 0 for non-BMP characters; earlier 2026-09-02 added AP-12: a comment becomes the constraint — prose outliving its mechanism, 8 instances in one session; also back-filled the missing AP-11 TOC entry)
 
 ---
 
@@ -64,6 +64,8 @@ The distinction matters because the fix is different. Anti-patterns require *unl
 - [G-25: Sub-agent worktrees pile up in the main checkout and hang sessions opened there](#g-25-sub-agent-worktrees-pile-up-in-the-main-checkout-and-hang-sessions-opened-there)
 - [G-26: Tool-call children outlive their call and spin for days](#g-26-tool-call-children-outlive-their-call-and-spin-for-days)
 - [G-27: A stopped test host stays in memory, and a long BFF test leg slows down as it goes](#g-27-a-stopped-test-host-stays-in-memory-and-a-long-bff-test-leg-slows-down-as-it-goes)
+- [G-28: A dispatched deploy workflow builds its ref at run time, not the commit that was approved](#g-28-a-dispatched-deploy-workflow-builds-its-ref-at-run-time-not-the-commit-that-was-approved)
+- [G-29: `gh pr view|list --json files` stops at 100 files per pull request, silently](#g-29-gh-pr-viewlist---json-files-stops-at-100-files-per-pull-request-silently)
 
 ---
 
@@ -1332,6 +1334,34 @@ A test can also leave a host undisposed itself. Office save tests built their ho
 - The test-side releases for the framework holders live in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`. To find a new holder, record the stopped host's `IServiceProvider` in a `WeakReference`, collect, and walk from static fields to it. Also compare thread names (`GetThreadDescription`) before and after.
 
 **Enforced by:** `TestHostReleaseTests.A_stopped_host_is_collected`, which fails when a holder on the `CustomWebAppFactory` + `GET /ping` path comes back; holders on other paths are not seen. `OfficeVersionSaveFactoryTests` covers the derived Office save host: the mark lands in the host that saved, and the stopped host is collected. Must-fire checks confirm that the rate limiter and every configuration file provider were released. The release reaches only `Sprk.Bff.Api.Tests` (and `Mcp.Conformance.Host`); other test assemblies get only the API fixes.
+
+---
+
+### G-28: A dispatched deploy workflow builds its ref at run time, not the commit that was approved
+
+> **Added 2026-12-03** (spaarke-SPA-external-access-platform-r4, lesson L-6). **Class**: shared mutable state (a branch head).
+
+**What happens.** A `workflow_dispatch` run checks out the ref it was dispatched from as that ref stands when the run starts. Dispatched from `master`, it builds whatever master holds by then, not the commit the owner approved. On 2026-11-19 the external SPA deploy built `2963d1565b` instead of the agreed `fe51619cfc`, so commits from other projects went to dev unreviewed and were reported only afterwards.
+
+**Rule.**
+- Dispatch `deploy-external-spa.yml` only from a tag on the approved commit: `external-spa-<env>-<sha>`, or `external-spa-<env>-rollback-<sha>` for a rollback (steps: `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md`).
+- Before dispatching, tell the owner what master carries beyond the live SHA (`git log --oneline <live>..<sha> -- src/client/external-spa src/client/shared`). After it runs, check the run's `headSha` (`gh run list --workflow deploy-external-spa.yml`).
+- Read the latest run before naming a rollback target: another session may have deployed since (R4 lesson L-7).
+- The same trap applies to any dispatched deploy that builds from source. BFF dev deploys go through the uac-r2 gate by exact SHA (`docs/procedures/dev-bff-deploy-coordination.md`).
+
+**Enforced by:** `scripts/quality/Assert-SpaDeployRef.ps1`, the first step after checkout in `deploy-external-spa.yml`. It fails the run unless the ref is such a tag for the target environment and the checked-out commit starts with the tag's SHA. Controls (branch ref, other environment, SHA mismatch, malformed tag; must-not-fire for deploy, rollback, full-SHA and prod tags) are in `tests/scripts/Assert-SpaDeployRef.Tests.ps1` (CI `agent-guard-tests`). Telling the owner first is prose: it is a conversation, not a check a workflow can make.
+
+---
+
+### G-29: `gh pr view|list --json files` stops at 100 files per pull request, silently
+
+> **Added 2026-12-03** (spaarke-SPA-external-access-platform-r4, lesson L-8). **Class**: tool limit with no warning.
+
+**What happens.** `gh pr view <n> --json files` and `gh pr list --json ...,files` fetch the files through GraphQL with a fixed page of 100. A pull request with more files comes back cut to 100, with no error and no "more" marker. R4's wrap-up review built its scope this way and missed 23 of the 123 files in PR #2681. Conflict checks that compare file lists miss overlaps the same way.
+
+**Rule.** Take a pull request's files from the paginated REST call: `gh api --paginate repos/{owner}/{repo}/pulls/<n>/files --jq '.[].filename'`. For several pull requests, list them with `gh pr list --json number,title,headRefName` and make that call per PR. `changedFiles` gives the true count.
+
+**Enforced by:** the PreToolUse hook `scripts/quality/guard-gh-pr-files.py` (Bash and PowerShell). It denies a `gh pr view|list` command whose `--json` fields include `files`, and names the paginated call. Controls are in `scripts/quality/tests/test_guard_gh_pr_files.py` (CI `agent-guard-tests`). `conflict-check`, `project-pipeline`, `worktree-setup`, `code-review` and `SKILL-INTERACTION-GUIDE.md` were changed to the paginated call in the same change.
 
 ---
 
