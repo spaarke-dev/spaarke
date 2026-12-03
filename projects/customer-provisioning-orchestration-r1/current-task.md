@@ -2,16 +2,25 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§6. Decisions → `notes/model1-dedicated-remediation-plan.md`. Narrative → commit messages. Older detail: `notes/handoff-history/current-task-archive-2026-11-06.md` and git history of this file.
 
-> **Last Updated**: 2026-12-02 ~14:40Z (ACME upgrade run e054b844 Completed; BFF 2026.12.02-110 live on ACME).
+> **Last Updated**: 2026-12-03 ~18:45Z (dev L2 redeployed from master `ebfa9e58a4` with ISS-061 + ISS-062).
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | **ACTIVE: bring the ACME demo to the full solution** (owner 2026-11-26: "whatever is required so that demo is running the full solution"; 2026-12-01: "Update the bff.api and other latest threads from dev (confirm and coordinate with uac-r2)", "eBilling on for ACME"). |
-| **State** | ACME = SpaarkeMaster managed 1.3.4.0 + BFF `2026.12.02-110` (master `3e619c5ed0`, uac-r2 dev-gated; prod dll sha256 `d2d020d2…54fc`, readback sent to uac-r2). Upgrade run `e054b844` **Completed 14:27:52Z** with eBilling provisioning; two owner-approved resumes (H9 Kudu 504 → ISS-058 #3540; H13 Cost Mgmt 429 → ISS-048 #3222). Registry row `721bce03` Ready, no current run. Handoff `runs/e054b844-….md`, INDEX row added. Dev L2 API+Worker = master `3e619c5ed0` (deployed 2026-12-02). |
-| **Chart fix** | Six VisualHost chart rows (matter/project health+budget, tasks & events, due-date card list) written to ACME under dev ids (owner OK). Provisioning fix ISS-057 #3539 = commit `6f4bffdb0a` on the work branch (fixed-id keyed upsert in H12b + 6 seed files in `infrastructure/dataverse/charts/`), pushed, **no PR yet, not deployed to L2**. Owner has not yet visually confirmed the ACME cards. Also filed ISS-059 #3541 (Currency option 1000005 vs VisualHost 100000005). PROJECT BUDGET drill-through page missing everywhere (#1951); TASKS & EVENTS needs event-type rows (ISS-039). |
-| **Next Action** | Ask owner: (a) PR `6f4bffdb0a` to master; (b) after-BFF ACME steps below, each with owner OK. |
+| **Task** | **ACTIVE: bring the ACME demo to the full solution** (owner 2026-11-26: "whatever is required so that demo is running the full solution"; 2026-12-01: "eBilling on for ACME"). |
+| **ACME state** | SpaarkeMaster managed 1.3.4.0 + BFF `2026.12.02-110` (master `3e619c5ed0`). Registry row `721bce03` Ready, `sprk_provisionedon` **2026-12-02T14:27:52Z**, no current run. Upgrade run `4cd0a5f8` **Failed at H0** (ISS-061 double count, nothing changed on the stamp). ACME has **no** External record Documents grid row (`286be8b4-…` GET 404). |
+| **Dev L2** | API + Worker = master `ebfa9e58a4`, deployed 2026-12-03 18:37Z (owner OK; `Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap -Confirm:$false`, exit 0, all checks OK, both `/healthz` 200). Contains ISS-061 (#3582, `8aaef71dd0`: H0 credits a stamp's own catalog deployments), ISS-062/#3426 (#3598, `7836853598`: H12b `external-record-documents` scope + H13 step 7g), ISS-057 (six VisualHost chart rows, #3548) and #3521 (search-index-catalog scope). |
+| **SpaarkeMaster** | 1.3.5.0 published (`dataverse-solutions-latest.json` → 1.3.5.0). Not imported on spaarkedev1 or ACME. 1.3.5.0's `src/client` changes need a uac-r2 gate or an owner ruling before ACME — else pin 1.3.4.0 in the run. Next release must carry `sprk_processingjob.sprk_stagestatus` MaxLength 20000 (intake-r1 changed Entity.xml on its branch, task 021 PR). |
+| **BFF for ACME** | uac-r2 GATE PASS for dev BFF `f4fb293635` (= master `96feab87c9` server content, 2026-12-03 16:55–17:33Z) — latest gated reference. Published BFF `2026.12.02-126` contains #3521. Owner picks which BFF ACME gets. |
+| **Next Action** | Ask owner: (a) BFF for ACME's next run (126, or a new publish of the f4fb293635 server content); (b) SpaarkeMaster for ACME (1.3.5.0 with a uac-r2 gate/ruling, or pin 1.3.4.0); then the new ACME upgrade run through `/provision-environment` (owner types "proceed with provisioning"). |
+
+## Next ACME run — checklist
+
+1. Remove `confirmationAcknowledgment` from `runs/acme-intake.json` (never print or commit its personal data).
+2. `upgradeOfProvisionedOn` = 2026-12-02T14:27:52Z unless the row changed; pin `buildId` and the SpaarkeMaster version.
+3. Expect H0 to pass now (gpt-5.2 100 − 100 + 100 ≤ 100); H12b seeds the Documents row; H13 7g checks it. Possible resumes: H9 Kudu 504 (ISS-058), H13 Cost Mgmt 429 (ISS-048) — each resume needs the owner's OK.
+4. The run moves 3 profiles and 20 rules to the customer team (W2).
 
 ## After-BFF ACME steps (uac-r2 checklist; each needs owner OK, pass `-SolutionUniqueName(s) SpaarkeMaster`)
 
@@ -21,31 +30,28 @@
 4. W5 `Load-DemoSampleData -CustomerId acme -Billing -WhatIf`, then the real run.
 5. `Set-ExternalFlagForB2BGuests -CustomerTenantIds <ACME dir id>`: dry → owner review → `-Apply` → `-Verify` (NEVER `-AllGuestsExternal`).
 6. AccessMarker / `Set-ExternalCollaboratorRole`: only with an explicit owner go.
-
-## Demo W2 release order
-
-Merge #3521 (owner OK, all checks green) → publish a BFF containing it (needs a new uac-r2 gate) → deploy L2 Worker with the search-index-catalog scope → import a SpaarkeMaster release with `sprk_worktype` option 100000006 → ACME re-own run. Nothing past `3e619c5ed0` goes to ACME without a new uac-r2 gate or the owner's ruling.
+7. Watch ontology-r1 #3571 (Mail.ReadWrite → admin consent on ACME BFF app b4882848); warn the owner before it lands on ACME.
 
 ## 🔔 Owner questions open
 
-0. Demo plan `notes/demo-environment-plan.md` §5 decisions (decision 1, loader user token, is security-sensitive).
-1. ISS-040 #3089; #3173 (retired Copilot agent param); ISS-038 #3018 decisions; ISS-046 intake engine ACR grant.
-2. Stamp plan sizing (S1 saturates after every swap); A9 decisions; DEF-005.
-3. From before: `version-compat-matrix.json` stale v1 cell; #2443/#2532 go-live gates; demo accounts; ISS-026; D3, D5, D8.
+1. BFF and SpaarkeMaster version for ACME (above). Import 1.3.5.0 on spaarkedev1?
+2. external-spa / add-ins redeploy for the theme/scrollbar rollout (scrollbar session asked).
+3. #1562 Model 1 mail model (which mailbox per customer; only Spaarke-tenant shared mailboxes are reachable) — spa-r4 waits on it.
+4. Earlier: demo plan §5 decisions; ISS-040 #3089; #3173; ISS-038 #3018; ISS-046; stamp plan sizing; A9; DEF-005; `version-compat-matrix.json`; #2443/#2532; ISS-026; D3/D5/D8.
 
 ## Ordering rules (live)
 
-- Before ANY stamp's next SpaarkeMaster MANAGED UPGRADE past 1.3.4.0: run `scripts/ebilling/Remove-EbillingRateCardCoreLookups.ps1` in report mode.
-- Upgrade runs send `upgradeOfProvisionedOn` = the row's current `sprk_provisionedon` (now **2026-12-02T14:27:52Z** for ACME) and pin `buildId` when the BFF must not change.
-- `Ebilling__StoredFileReconcileEnabled` must never be true (DEF-044). Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots.
-- Never remove System Administrator from the BFF identities.
+- Before ANY stamp's next SpaarkeMaster managed upgrade past 1.3.4.0: `scripts/ebilling/Remove-EbillingRateCardCoreLookups.ps1` report mode (ACME: done 2026-12-02, already retired).
+- Nothing past `3e619c5ed0` goes to ACME without a new uac-r2 gate or the owner's ruling; any `src/server/api|shared`, `src/client/widgets|shared` change needs a gate.
+- `Ebilling__StoredFileReconcileEnabled` must never be true (DEF-044). Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots. Never apply the intake policies on ACME.
+- Never remove System Administrator from the BFF identities. Dev BFF deploys belong to uac-r2.
 
 ## 📋 Remaining
 
-- ISS-057 PR + L2 redeploy (owner OK) so new stamps get the six chart rows; ISS-058 (H9 504 retry); ISS-048 (H13 429 retry); ISS-059.
-- ISS-054/055/056, ISS-051/052, #3459; field-mapping 054; #2232; #2584; #2594; PR #2536 review; T186 close-out; builds D36, D37, T240c, T240d, A9 H3, 203d; wrap-up 090.
-- Temp worktrees: `C:\tmp\wt-acme-run`, `C:\code_files\wtcp2`, `wt044`, `wt041` — remove only with `scripts/worktree/Remove-WorktreeSafe.ps1`. `wtd4c`, `wt3107` locked: owner deletes by hand.
+- ISS-058 (H9 504 retry); ISS-048 (H13 429 retry); ISS-059; ISS-060; ISS-054/055/056, ISS-051/052, #3459; field-mapping 054; #2232; #2584; #2594; PR #2536 review; T186 close-out; builds D36, D37, T240c, T240d, A9 H3, 203d; wrap-up 090.
+- Notify spa-r4 when #1562 is scheduled (done for #3426: merged + told).
+- Temp worktrees: `C:\tmp\wt-sm135`, `C:\tmp\wt-iss061`, `C:\tmp\wt-iss3426` (detached at master `ebfa9e58a4`, the L2 deploy source), `C:\tmp\wt-acme-run`, `C:\code_files\wtcp2`, `wt044`, `wt041` — remove only with `scripts/worktree/Remove-WorktreeSafe.ps1`. `wtd4c`, `wt3107` locked: owner deletes by hand.
 
 ## 🐞 Open defects
 
-#1543 · #1484 · #1485 · #1487 · #1499 · #1500 · #1523 · #1561 · #1562 · #1564 · #1570 · #1590 · #1803 · #1811 · #1504 · #1432 · #1376 · #1377 · #2584 · #2594 · #2725 · #3018 · #3089 · #3105 · #3189 · #3173 · #3222 · #3539 · #3540 · #3541.
+#1543 · #1484 · #1485 · #1487 · #1499 · #1500 · #1523 · #1561 · #1562 · #1564 · #1570 · #1590 · #1803 · #1811 · #1504 · #1432 · #1376 · #1377 · #2584 · #2594 · #2725 · #3018 · #3089 · #3105 · #3189 · #3173 · #3222 · #3540 · #3541 · #3552 · #3459.
