@@ -1,0 +1,6 @@
+{
+  "_comment": "tsc-surface-gate ratchet baseline. Errors OUTSIDE this package's src/** that its own `tsc --noEmit` reports today, keyed file|code|message with a count. A new one fails the gate; regenerate with `node <repo>/scripts/tsc-surface-gate.mjs --baseline <this file> --update-baseline` (plus the same `--project <tsconfig>` the gate runs with, if any; the package's npm script passes it) only after fixing, never to admit a new error.",
+  "errors": {
+    "tests/DetailDocumentsDelete.test.tsx|TS6133|'path' is declared but its value is never read.": 1
+  }
+}

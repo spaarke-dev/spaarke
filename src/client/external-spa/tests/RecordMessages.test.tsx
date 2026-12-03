@@ -480,7 +480,7 @@ describe('sending', () => {
   it('if the post worked but the re-read fails, says so, keeps the thread, and clears the sent draft', async () => {
     thread = [dto(1)];
     let readFails = false;
-    bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+    bffApiCall.mockImplementation(async (_path: string, options?: RequestInit) => {
       if (options?.method === 'POST') {
         readFails = true;
         return dto(99);
