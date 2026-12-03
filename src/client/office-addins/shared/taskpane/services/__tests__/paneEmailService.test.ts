@@ -47,7 +47,7 @@ describe('subject + body', () => {
   it('body = a short line + the related RECORD link (escaped), never a sharing link', () => {
     const body = buildPaneEmailBody({ documentId: DOC }, MATTER, ORG);
     expect(body).toContain('<p>Please see the attached document.</p>');
-    expect(body).toContain(`${ORG}/main.aspx?etn=sprk_matter&amp;id=${REC}&amp;pagetype=entityrecord&amp;navbar=off`);
+    expect(body).toContain(`${ORG}/main.aspx?etn=sprk_matter&amp;id=${REC}&amp;pagetype=entityrecord`);
     expect(body).toContain('Matter: Smith v. Jones');
     expect(body).not.toMatch(/sharepoint|share-link/i);
   });
@@ -81,7 +81,7 @@ describe('attachment + association', () => {
         entityType: 'sprk_matter',
         entityId: REC,
         entityName: 'Smith v. Jones',
-        entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord&navbar=off`,
+        entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord`,
       },
     ]);
   });
