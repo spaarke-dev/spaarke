@@ -669,7 +669,11 @@ describe("Workforce home plane: discovery on organizations, BFF token on /{tid} 
     const { MemoryRouter } = await import('react-router-dom');
     const { AuthGuard } = await import('../src/components/AuthGuard');
     render(
-      React.createElement(MemoryRouter, null, React.createElement(AuthGuard, { teamsHost: false, children: 'signed-in content' }))
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(AuthGuard, { teamsHost: false, children: 'signed-in content' })
+      )
     );
     const { waitFor } = await import('@testing-library/react');
     await waitFor(() => expect(h.requests.filter(r => r.call === 'loginRedirect')).toHaveLength(1));
@@ -1359,6 +1363,110 @@ describe('Workforce home gate: registration_required -> silent link -> profile f
     const g = await renderGate();
     await expectEmailMissingScreen(g);
     expect(g.screen.queryByRole('button', { name: /sign out/i })).toBeNull();
+  });
+
+  // #3201: a person with no email claim who already has a Spaarke account can link now (the link needs no email).
+  const REG_REQUIRED_NO_EMAIL: Reply = {
+    status: 403,
+    json: { ...(REG_REQUIRED.json as Record<string, unknown>), email: null },
+  };
+  const LINK_EXISTING = /i already have a spaarke account/i;
+
+  it('email missing: "I already have a Spaarke account" opens the popup only on the click, then links and shows the workspace', async () => {
+    h.script = { [ME]: [REG_REQUIRED_NO_EMAIL, ME_OK], [LINK]: [LINKED] };
+    const g = await renderGate({
+      onSignOut: vi.fn(),
+      guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
+    });
+    await expectEmailMissingScreen(g);
+    const button = g.screen.getByRole('button', { name: LINK_EXISTING });
+    expect(g.screen.getByRole('button', { name: /^sign out$/i })).toBeTruthy(); // both actions are offered
+    expect(h.requests.filter(r => r.call === 'acquireTokenPopup')).toEqual([]); // not before the click
+    expect(calls()).toEqual([ME]);
+
+    g.fireEvent.click(button);
+    expect(await g.screen.findByTestId('workspace')).toBeTruthy();
+    const popup = h.requests.find(r => r.call === 'acquireTokenPopup')!;
+    expect(popup.request).toStrictEqual({ scopes: [scopeOf(CONTOSO.bffAppId)], loginHint: 'jane@contoso.test' });
+    expect(calls()).toEqual([ME, LINK, ME]); // never a registration POST
+    expect(bodies(LINK)).toEqual([{ guestAccessToken: 'guest-token-popup' }]);
+    expect(h.console.join('\n')).not.toContain('guest-token-popup');
+  });
+
+  it('email missing in Teams (no sign-out): the link action is still offered', async () => {
+    h.script = { [ME]: [REG_REQUIRED_NO_EMAIL] };
+    const g = await renderGate();
+    await expectEmailMissingScreen(g);
+    expect(g.screen.getByRole('button', { name: LINK_EXISTING })).toBeTruthy();
+  });
+
+  it('email missing -> link -> no licensed user: says no account was found, offers Back (not the administrator screen)', async () => {
+    h.script = { [ME]: [REG_REQUIRED_NO_EMAIL], [LINK]: [problem(403, 'sdap.access.link.no_systemuser')] };
+    const g = await renderGate({
+      guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
+    });
+    await expectEmailMissingScreen(g);
+    g.fireEvent.click(g.screen.getByRole('button', { name: LINK_EXISTING }));
+    expect(await g.screen.findByText(/we did not find a spaarke account for that sign-in/i)).toBeTruthy();
+    expect(g.screen.queryByText(/an administrator must resolve your account link/i)).toBeNull();
+    // The step is worded as the person's choice: it never claims the address belongs to a Spaarke user.
+    expect(g.screen.queryByText(/this address belongs to a spaarke user/i)).toBeNull();
+    expect(g.screen.queryByTestId('workspace')).toBeNull();
+    expect(calls()).toEqual([ME, LINK]);
+
+    g.fireEvent.click(g.screen.getByRole('button', { name: /^back$/i }));
+    await expectEmailMissingScreen(g);
+    expect(calls()).toEqual([ME, LINK]); // Back sends nothing
+  });
+
+  it('email missing -> link -> popup cancelled: nothing is posted; Back returns to the email-missing screen', async () => {
+    const { BrowserAuthError, BrowserAuthErrorCodes } = await import('@azure/msal-browser');
+    h.script = { [ME]: [REG_REQUIRED_NO_EMAIL] };
+    const g = await renderGate({
+      guest: {
+        popup: async () => {
+          throw new BrowserAuthError(BrowserAuthErrorCodes.userCancelled);
+        },
+      },
+    });
+    await expectEmailMissingScreen(g);
+    g.fireEvent.click(g.screen.getByRole('button', { name: LINK_EXISTING }));
+    expect(await g.screen.findByText(/closed before it finished/i)).toBeTruthy();
+    expect(g.screen.getByRole('button', { name: /link my account/i })).toBeTruthy(); // can try again
+    expect(calls()).toEqual([ME]);
+    g.fireEvent.click(g.screen.getByRole('button', { name: /^back$/i }));
+    await expectEmailMissingScreen(g);
+  });
+
+  it('email missing -> link -> a refused link (blocked) still shows the administrator screen', async () => {
+    h.script = { [ME]: [REG_REQUIRED_NO_EMAIL], [LINK]: [problem(403, 'sdap.access.link.collision')] };
+    const g = await renderGate({
+      guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
+    });
+    await expectEmailMissingScreen(g);
+    g.fireEvent.click(g.screen.getByRole('button', { name: LINK_EXISTING }));
+    expect(await g.screen.findByText(/an administrator must resolve your account link/i)).toBeTruthy();
+    expect(calls()).toEqual([ME, LINK]);
+  });
+
+  it('licensed-user link step (not from email missing): no_systemuser keeps the administrator screen and offers no Back', async () => {
+    h.script = { [ME]: [REG_REQUIRED_LICENSED(true)], [LINK]: [problem(403, 'sdap.access.link.no_systemuser')] };
+    const g = await renderGate({
+      guest: { popup: async () => ({ accessToken: 'guest-token-popup', account: guestAccount }) },
+    });
+    const button = await g.screen.findByRole('button', { name: /link my account/i });
+    expect(g.screen.queryByRole('button', { name: /^back$/i })).toBeNull();
+    expect(g.screen.getByText(/this address belongs to a spaarke user/i)).toBeTruthy();
+    g.fireEvent.click(button);
+    expect(await g.screen.findByText(/an administrator must resolve your account link/i)).toBeTruthy();
+    expect(g.screen.queryByText(/we did not find a spaarke account/i)).toBeNull();
+  });
+
+  it('the profile form (an email is present) offers no "I already have a Spaarke account" action', async () => {
+    h.script = { [ME]: [REG_REQUIRED] };
+    const g = await renderGate();
+    await g.screen.findByLabelText(/first name/i);
+    expect(g.screen.queryByRole('button', { name: LINK_EXISTING })).toBeNull();
   });
 
   it.each([
