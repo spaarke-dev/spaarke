@@ -12,27 +12,30 @@
 // same three fields (name.value / currentValue / limit) the PS script itself
 // asserts are present per its shape-verification block).
 //
-// THRESHOLD LOGIC: ported verbatim from Test-AzureOpenAiTpmHeadroom.ps1's
-// per-model matching + headroom computation (see <see cref="Evaluate"/>):
+// THRESHOLD LOGIC: per-model matching from Test-AzureOpenAiTpmHeadroom.ps1 (see <see cref="Evaluate"/>);
+// the projection differs from the script since ISS-061 (below):
 //   - name.value matched against "(?:^|[.\-/_ ])modelName$" (case-insensitive)
 //     so a request for 'gpt-4o' does not also match 'gpt-4o-mini'.
 //   - No match -> observed/limit = "not-reported", fits = false.
 //   - Match(es) found -> observed = SUM(currentValue), limit = MAX(limit),
-//     projected = observed + requested, fits = projected <= limit.
+//     projected = max(0, observed - ownExisting) + requested, fits = projected <= limit.
 //   - H0 blocks the run if ANY requested model fails (no advisory results).
 //
 // RE-RUNS COUNT THE STAMP'S OWN DEPLOYMENTS ONCE (ISS-061, #3575): on a run against a stamp that already
-// exists, currentValue already contains the stamp's own deployments, which H2a's idempotent template PUT
-// replaces rather than adds to. Before ISS-061 the probe counted them twice (observed + requested), so the
-// eBilling Content Understanding gpt-5.2 deployment (limit 100 in westus, request 100) failed every run after
-// the stamp's first. The probe now reads the deployments in the stamp's own resource group
-// (rg-spaarke-{customerId}-{env}, H2a's StampResourceGroupName), maps each to its quota name through the
-// catalog (model + SKU, in the evaluated region), and evaluates
-//     projected = max(0, observed - ownExisting) + requested.
-// Content Understanding is credited only with the CU account's deployments, OpenAI with the other accounts'.
-// A missing resource group (fresh stamp) means no credit. Any other read failure also means no credit: the
-// check falls back to the old, stricter rule and says so in the headroom ("ownDeployments") and diagnostic.
-// Usage from anything else in the subscription is never credited.
+// exists, currentValue already contains the stamp's own deployments, which H2a's template PUT replaces rather
+// than adds to. Before ISS-061 the probe counted them twice (observed + requested), so the eBilling Content
+// Understanding gpt-5.2 deployment (limit 100 in westus, request 100) failed every run after the stamp's first.
+// ownExisting is the capacity of exactly the deployments the PUT replaces: in the stamp's resource group
+// (rg-spaarke-{customerId}-{env}, H2a's StampResourceGroupName), in the template's account for that set
+// (sprk-{id}-{env}-openai, or the CU account), with a catalog deployment NAME, Succeeded, and whose current
+// model + SKU is that catalog entry's quota name. H2a deploys Incrementally, so any other deployment (a manual
+// test deployment, a rotated old name, another account) keeps its quota and is never credited. A resource group
+// that does not exist (fresh stamp) means no credit; any other read failure also means no credit, and the
+// headroom ("ownDeployments") and diagnostic say so. Usage from anything else in the subscription always counts.
+//
+// SHARED REGION: when openAiLocation equals the Content Understanding region, both sets draw on the same
+// regional quota (text-embedding-3-large DataZoneStandard). The Content Understanding check then evaluates
+// the combined request and credit for the quota names both sets use, so the total is checked once.
 //
 // REQUESTED TPM + REGION (task 247): PinnedModelCatalog.RequestedTpmByQuotaName — the summed
 // capacity of the stamp's deployments per Azure quota name (SKU + model, e.g.
@@ -154,14 +157,14 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
         // ISS-061: the stamp's own existing deployments, credited once (see the file header).
         var environmentName = IntakeParameterCatalog.ResolveEnvironmentName(
             new Dictionary<string, string>(input.NonSecretParameters));
+        var openAiAccountName = OpenAiAccountName(input.CustomerId, environmentName);
         var cuAccountName = ContentUnderstandingAccount.Name(input.CustomerId, environmentName);
         var own = await ReadOwnDeploymentsAsync(subscriptionId, input.CustomerId, environmentName, cancellationToken)
             .ConfigureAwait(false);
 
+        var openAiCredit = own.CreditByQuotaName(PinnedModelCatalog.Deployments, openAiAccountName, region);
         var openAiResult = Evaluate(region, PinnedModelCatalog.RequestedTpmByQuotaName, usage,
-            ownExistingByQuotaName: own.CreditByQuotaName(
-                PinnedModelCatalog.Deployments, region,
-                d => !string.Equals(d.AccountName, cuAccountName, StringComparison.OrdinalIgnoreCase)),
+            ownExistingByQuotaName: openAiCredit,
             ownDeploymentsStatus: own.Status);
 
         if (!input.NonSecretParameters.TryGetValue(IntakeParameterCatalog.EbillingEnabled, out var ebilling)
@@ -172,17 +175,54 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
 
         // eBilling: the Content Understanding account's DataZoneStandard deployments, in its own region.
         var cuRegion = PinnedModelCatalog.DefaultContentUnderstandingLocation;
-        var cuUsage = string.Equals(cuRegion, region, StringComparison.OrdinalIgnoreCase)
+        var sharedRegion = string.Equals(cuRegion, region, StringComparison.OrdinalIgnoreCase);
+        var cuUsage = sharedRegion
             ? usage
             : await ReadUsageAsync(subscription, cuRegion, cancellationToken).ConfigureAwait(false);
-        var cuResult = Evaluate(cuRegion, PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName, cuUsage,
-            label: "Content Understanding (eBilling)",
+        var cuRequested = PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName;
+        var cuCredit = own.CreditByQuotaName(PinnedModelCatalog.ContentUnderstandingDeployments, cuAccountName, cuRegion);
+        var cuLabel = "Content Understanding (eBilling)";
+        if (sharedRegion)
+        {
+            // Both sets draw on this region's quota: check the combined request (and credit) once, here.
+            cuRequested = AddShared(cuRequested, PinnedModelCatalog.RequestedTpmByQuotaName);
+            cuCredit = AddShared(cuCredit, openAiCredit, cuRequested.Keys);
+            cuLabel = "Content Understanding (eBilling, combined with the OpenAI deployments in the same region)";
+        }
+        var cuResult = Evaluate(cuRegion, cuRequested, cuUsage,
+            label: cuLabel,
             regionHint: "another Content Understanding region (customer.bicep contentUnderstandingLocation, default westus)",
-            ownExistingByQuotaName: own.CreditByQuotaName(
-                PinnedModelCatalog.ContentUnderstandingDeployments, cuRegion,
-                d => string.Equals(d.AccountName, cuAccountName, StringComparison.OrdinalIgnoreCase)),
+            ownExistingByQuotaName: cuCredit,
             ownDeploymentsStatus: own.Status);
         return Combine(openAiResult, cuResult);
+    }
+
+    /// <summary><c>sprk-{customerId}-{environmentName}-openai</c>, exactly customer.bicep's <c>openAiName</c>.</summary>
+    internal static string OpenAiAccountName(string customerId, string environmentName)
+        => $"sprk-{customerId}-{environmentName}-openai";
+
+    /// <summary><paramref name="baseline"/> plus <paramref name="other"/>'s values for the quota names baseline has.</summary>
+    private static IReadOnlyDictionary<string, int> AddShared(
+        IReadOnlyDictionary<string, int> baseline, IReadOnlyDictionary<string, int> other)
+        => baseline.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value + (other.TryGetValue(kv.Key, out var extra) ? extra : 0),
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary><paramref name="baseline"/> plus <paramref name="other"/>'s values, for <paramref name="quotaNames"/>.</summary>
+    private static IReadOnlyDictionary<string, double> AddShared(
+        IReadOnlyDictionary<string, double> baseline, IReadOnlyDictionary<string, double> other, IEnumerable<string> quotaNames)
+    {
+        var sum = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in quotaNames)
+        {
+            var value = baseline.GetValueOrDefault(name) + other.GetValueOrDefault(name);
+            if (value > 0)
+            {
+                sum[name] = value;
+            }
+        }
+        return sum;
     }
 
     /// <summary>
@@ -213,13 +253,15 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
                     deployments.Add(new OwnDeployment(
                         AccountName: account.Data.Name,
                         Location: account.Data.Location.Name,
+                        DeploymentName: deployment.Data.Name,
                         ModelName: deployment.Data.Properties?.Model?.Name ?? string.Empty,
                         Sku: deployment.Data.Sku?.Name ?? string.Empty,
-                        Capacity: deployment.Data.Sku?.Capacity ?? 0));
+                        Capacity: deployment.Data.Sku?.Capacity ?? 0,
+                        ProvisioningState: deployment.Data.Properties?.ProvisioningState?.ToString() ?? string.Empty));
                 }
             }
         }
-        catch (RequestFailedException ex) when (ex.Status == 404)
+        catch (RequestFailedException ex) when (ex.Status == 404 && string.Equals(ex.ErrorCode, "ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase))
         {
             // ResourceGroupNotFound: a fresh stamp has no deployments of its own yet.
             return new OwnDeployments(Array.Empty<OwnDeployment>(), $"none (resource group {resourceGroupName} not found)");
@@ -405,32 +447,36 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
 internal sealed record CognitiveServicesUsageEntry(string NameValue, double CurrentValue, double Limit);
 
 /// <summary>One model deployment found in the stamp's own resource group (ISS-061).</summary>
-internal sealed record OwnDeployment(string AccountName, string Location, string ModelName, string Sku, int Capacity);
+internal sealed record OwnDeployment(
+    string AccountName, string Location, string DeploymentName, string ModelName, string Sku, int Capacity, string ProvisioningState);
 
 /// <summary>The stamp's own deployments and how they were read (ISS-061).</summary>
 internal sealed record OwnDeployments(IReadOnlyList<OwnDeployment> Deployments, string Status)
 {
     /// <summary>
-    /// The capacity the stamp already holds per quota name of <paramref name="catalog"/>, in <paramref name="region"/>,
-    /// from the accounts <paramref name="accountFilter"/> accepts. A deployment counts toward a catalog entry's quota
-    /// name when its model name and SKU equal that entry's (case-insensitive) — the same pair Azure's quota name spells.
+    /// The capacity H2a's template PUT replaces, per quota name of <paramref name="catalog"/>: deployments in
+    /// <paramref name="accountName"/> (in <paramref name="region"/>) whose NAME is a catalog entry's name, that are
+    /// Succeeded, and whose current model + SKU is that entry's (case-insensitive) — so the existing capacity draws on
+    /// the same quota name the run requests. Every other deployment survives the Incremental deploy and is not credited.
     /// </summary>
     public IReadOnlyDictionary<string, double> CreditByQuotaName(
-        IReadOnlyList<PinnedDeployment> catalog, string region, Func<OwnDeployment, bool> accountFilter)
+        IReadOnlyList<PinnedDeployment> catalog, string accountName, string region)
     {
-        var quotaByModelAndSku = catalog
-            .GroupBy(d => (Model: d.ModelId.ToLowerInvariant(), Sku: d.Sku.ToLowerInvariant()))
-            .ToDictionary(g => g.Key, g => g.First().QuotaName);
+        var entryByName = catalog.ToDictionary(d => d.Name, StringComparer.OrdinalIgnoreCase);
 
         var credit = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in Deployments)
         {
-            if (!SameRegion(d.Location, region) || !accountFilter(d)
-                || !quotaByModelAndSku.TryGetValue((d.ModelName.ToLowerInvariant(), d.Sku.ToLowerInvariant()), out var quotaName))
+            if (!string.Equals(d.AccountName, accountName, StringComparison.OrdinalIgnoreCase)
+                || !SameRegion(d.Location, region)
+                || !string.Equals(d.ProvisioningState, "Succeeded", StringComparison.OrdinalIgnoreCase)
+                || !entryByName.TryGetValue(d.DeploymentName, out var entry)
+                || !string.Equals(d.ModelName, entry.ModelId, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(d.Sku, entry.Sku, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
-            credit[quotaName] = credit.GetValueOrDefault(quotaName) + d.Capacity;
+            credit[entry.QuotaName] = credit.GetValueOrDefault(entry.QuotaName) + d.Capacity;
         }
         return credit;
     }
