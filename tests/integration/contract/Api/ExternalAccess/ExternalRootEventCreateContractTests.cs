@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
@@ -97,6 +98,22 @@ public sealed class ExternalRootEventCreateContractTests : IClassFixture<Externa
         return json.RootElement.TryGetProperty("reasonCode", out var code) ? code.GetString() : null;
     }
 
+    // ── #2687 (R4 D-2): the Location the 201 answers names a GET that is mapped ───────────────────────────────────
+
+    [Fact]
+    public void CreateEvent_Location_NamesTheMappedEventRead()
+    {
+        var gets = _fixture.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.HttpMethodMetadata>()?.HttpMethods.Contains("GET") == true)
+            .Select(e => e.RoutePattern.RawText)
+            .ToList();
+
+        gets.Should().Contain("/api/v1/external/events/{id:guid}", "the create route's Location points at this read");
+        gets.Should().NotContain(p => p != null && p.EndsWith("/events/{eventId:guid}", StringComparison.OrdinalIgnoreCase),
+            "no per-root event read is mapped, which is why Location does not name one");
+    }
+
     // ── 201: the event is created under the ROUTE's root, owned by the root's team ──────────────────────────────
 
     [Theory]
@@ -112,7 +129,8 @@ public sealed class ExternalRootEventCreateContractTests : IClassFixture<Externa
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var created = await response.Content.ReadFromJsonAsync<ExternalEventDto>();
         created!.SprkName.Should().Be("Hearing");
-        response.Headers.Location!.OriginalString.Should().Be($"/api/v1/external/{segment}/{rootId}/events/{created.SprkEventid}");
+        // #2687 (R4 D-2): Location names the event read that is mapped (GET /events/{id}), not a per-root path that is not.
+        response.Headers.Location!.OriginalString.Should().Be($"/api/v1/external/events/{created.SprkEventid}");
 
         _fixture.Data.CreateEventCallCount.Should().Be(1);
         var args = _fixture.Data.LastCreateEventArgs!.Value;

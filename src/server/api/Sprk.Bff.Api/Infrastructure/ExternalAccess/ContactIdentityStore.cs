@@ -2539,8 +2539,8 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
         catch (Exception ex)
         {
             // A timeout surfaces as TaskCanceledException without ct being cancelled — a failure, not a cancel.
-            _logger.LogWarning(ex, "[ID-BIND] {Method} {Path} threw", method, path);
-            return new StoreWriteResult(StoreWriteStatus.Failed, Error: ex.Message);
+            _logger.LogWarning("[ID-BIND] {Method} {Path} threw | ExceptionType {ExceptionType}", method, path, ex.GetType().Name); // #3313: type only, never the text
+            return new StoreWriteResult(StoreWriteStatus.Failed, Error: ex.GetType().Name);
         }
     }
 
@@ -2592,8 +2592,8 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[ID-BIND] GET {Path} threw — treated as could-not-read (deny)", logLabel ?? path);
-            return (LookupStatus.Failed, default, null, ex.Message);
+            _logger.LogWarning("[ID-BIND] GET {Path} threw — treated as could-not-read (deny) | ExceptionType {ExceptionType}", logLabel ?? path, ex.GetType().Name); // #3313: type only, never the text
+            return (LookupStatus.Failed, default, null, ex.GetType().Name);
         }
     }
 

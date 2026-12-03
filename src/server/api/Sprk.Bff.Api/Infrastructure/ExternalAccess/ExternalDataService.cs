@@ -1082,8 +1082,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} — {Body}",
-                parentKind, parentId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} {ErrorCode}",
+                parentKind, parentId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create document: {response.StatusCode}");
         }
 
@@ -1555,8 +1555,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} — {Body}",
-                requestType, requesterContactId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} {ErrorCode}",
+                requestType, requesterContactId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
 
             // 429 and 5xx are Dataverse being unavailable or throttling: retryable, so a 503 upstream. Anything else
             // (a 4xx the payload earned) stays a plain failure and a 500.
@@ -3482,8 +3482,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create event: {response.StatusCode}");
         }
 
@@ -3906,8 +3906,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create to-do: {response.StatusCode}");
         }
 
@@ -4136,8 +4136,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} — {Body}",
-                todoId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} {ErrorCode}",
+                todoId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to update to-do: {response.StatusCode}");
         }
     }
@@ -4392,8 +4392,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 var errorBody = await response.Content.ReadAsStringAsync(ct);
-                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} — {Body}",
-                    binding.EntityLogicalName, id, response.StatusCode, errorBody);
+                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} {ErrorCode}",
+                    binding.EntityLogicalName, id, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
                 throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode} to the delete.");
             }
 

@@ -91,7 +91,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
         upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
         var created = await upload.Content.ReadFromJsonAsync<ExternalDocumentDto>();
-        upload.Headers.Location!.ToString().Should().Be($"/api/v1/external/{segment}/{RecordA}/documents/{created!.SprkDocumentid}");
+        // #2687: Location names the content read, a route that exists; the download below follows it.
+        upload.Headers.Location!.ToString().Should().Be($"/api/v1/external/{segment}/{RecordA}/documents/{created!.SprkDocumentid}/content");
 
         // The row is bound to the ROUTE record through that type's own lookup, and owned/stored from that record.
         var row = _fixture.Data.Documents.Should().ContainSingle().Subject;
@@ -105,8 +106,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         _fixture.Uploads.Should().ContainSingle().Which.Container.Should().Be(
             segment == "servicerequests" ? Fixture.BusinessUnitContainer : Fixture.RecordContainer);
 
-        using var download = await client.GetAsync(
-            $"/api/v1/external/{segment}/{RecordA}/documents/{created.SprkDocumentid}/content");
+        using var download = await client.GetAsync(upload.Headers.Location);
         download.StatusCode.Should().Be(HttpStatusCode.OK);
         (await download.Content.ReadAsByteArrayAsync()).Should().Equal(bytes);
 
@@ -556,21 +556,28 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     // R4 task 002 (FR-06): the list's canCreate also carries the upload route's workforce ceiling, so a workforce contact
     // whose role cannot create documents is not offered an upload the route refuses with the ceiling's 403.
+    // #2688 (R4 D-3): driven over HTTP for every parent type, not the service request only.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task List_ForAWorkforceContact_CanCreate_FollowsTheUploadRoutesCeiling(bool roleHoldsDocumentCreate)
+    [InlineData("servicerequests", true)]
+    [InlineData("servicerequests", false)]
+    [InlineData("projects", true)]
+    [InlineData("projects", false)]
+    [InlineData("matters", true)]
+    [InlineData("matters", false)]
+    [InlineData("workassignments", true)]
+    [InlineData("workassignments", false)]
+    public async Task List_ForAWorkforceContact_CanCreate_FollowsTheUploadRoutesCeiling(string segment, bool roleHoldsDocumentCreate)
     {
         _fixture.WorkforceCeiling.Reset();
-        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+        _fixture.Principal = WorkforceContactCollaboratingOn(segment, RecordA);
         if (!roleHoldsDocumentCreate)
             _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Create);
 
         try
         {
             using var client = _fixture.CreateAuthenticatedClient();
-            using var list = await client.GetAsync($"/api/v1/external/servicerequests/{RecordA}/documents");
-            using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+            using var list = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+            using var upload = await client.PostAsync($"/api/v1/external/{segment}/{RecordA}/documents", FileForm());
 
             list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling needs Read only");
             (await list.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!.CanCreate.Should().Be(roleHoldsDocumentCreate);
@@ -591,6 +598,10 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     [InlineData("servicerequests", false)]
     [InlineData("projects", true)]
     [InlineData("projects", false)]
+    [InlineData("matters", true)]
+    [InlineData("matters", false)]
+    [InlineData("workassignments", true)]
+    [InlineData("workassignments", false)]
     public async Task List_ForAWorkforceContact_CanDelete_FollowsTheDeleteRoutesCeiling(string segment, bool roleHoldsDocumentDelete)
     {
         _fixture.WorkforceCeiling.Reset();
@@ -652,13 +663,18 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         if (segment == "servicerequests")
             return CollaborateOn(segment, record);
 
+        // #2688: the grant is held on the ROUTE's type (a project, matter or work assignment), as Principal builds it; only the
+        // plane and the identity are the workforce contact's.
         var contact = WorkforceContact();
+        var holds = Principal(segment, record, ExternalAccessLevel.Collaborate);
         return new CallerPrincipal
         {
             Plane = contact.Plane,
             ContactId = contact.ContactId,
             Email = contact.Email,
-            ProjectAccess = new[] { CallerProjectAccess.FromLevel(record, ExternalAccessLevel.Collaborate) },
+            ProjectAccess = holds.ProjectAccess,
+            MatterAccess = holds.MatterAccess,
+            WorkAssignmentAccess = holds.WorkAssignmentAccess,
         };
     }
 

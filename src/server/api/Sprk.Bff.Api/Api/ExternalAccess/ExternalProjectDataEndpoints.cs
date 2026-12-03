@@ -2263,8 +2263,10 @@ public static class ExternalProjectDataEndpoints
             indexing, jobs, configuration, httpContext.TraceIdentifier, logger);
 
         // Response carries the document row only — Graph pointers are never surfaced on this surface.
+        // #2687 (R4 D-2): Location names a route that exists — the document's content read under the same parent (no
+        // GET …/documents/{documentId} is mapped on this plane). It is authorized like every read here.
         return Results.Created(
-            $"/api/v1/external/{DocumentParentSegment(parentKind)}/{id}/documents/{created.SprkDocumentid}", created);
+            $"/api/v1/external/{DocumentParentSegment(parentKind)}/{id}/documents/{created.SprkDocumentid}/content", created);
     }
 
     /// <summary>
@@ -2802,7 +2804,9 @@ public static class ExternalProjectDataEndpoints
 
         // Task 030 (FR-25): the creator stamp comes from the resolved principal.
         var created = await dataService.CreateEventAsync(rootKind, id, request, owningTeamId, callerContext, ct);
-        return Results.Created($"/api/v1/external/{RootRouteSegment(rootKind)}/{id}/events/{created.SprkEventid}", created);
+        // #2687 (R4 D-2): Location names the event read that exists (GET /events/{id}); no GET …/{root}/{id}/events/{eventId}
+        // is mapped on this plane. That read re-checks Read on every parent of the event.
+        return Results.Created($"/api/v1/external/events/{created.SprkEventid}", created);
     }
 
     /// <summary>The event create's insufficient-rights 403 (its detail and <c>reasonCode</c> are the shipped ones).</summary>
@@ -2866,8 +2870,10 @@ public static class ExternalProjectDataEndpoints
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
-            logger.LogInformation(ex,
-                "[EXT-EVENT] AppendTo on event type {EventTypeId} could not be read. TraceId={TraceId}", eventTypeId, traceId);
+            // #3313 (R4 D-46): the exception's type only, never its text (NFR-04: no tenant, oid, UPN, email or token in logs).
+            logger.LogInformation(
+                "[EXT-EVENT] AppendTo on event type {EventTypeId} could not be read | ExceptionType {ExceptionType}. TraceId={TraceId}",
+                eventTypeId, ex.GetType().Name, traceId);
             return null;
         }
 
