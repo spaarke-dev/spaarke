@@ -20,12 +20,19 @@
 //   - Match(es) found -> observed = SUM(currentValue), limit = MAX(limit),
 //     projected = observed + requested, fits = projected <= limit.
 //   - H0 blocks the run if ANY requested model fails (no advisory results).
-//   - A re-run against a stamp that already exists counts its own deployments
-//     twice (they are in currentValue, and requested again). With the
-//     fresh-subscription grants (westus3, 2026-10-06: gpt-4o 300, gpt4.1-mini
-//     2000, text-embedding-3-large 1000) and one stamp per subscription, 2x the
-//     request still fits (gpt-4o exactly: 2 x 150 = 300). If an upgrade run
-//     fails here on a subscription with lower limits, raise the quota.
+//
+// RE-RUNS COUNT THE STAMP'S OWN DEPLOYMENTS ONCE (ISS-061, #3575): on a run against a stamp that already
+// exists, currentValue already contains the stamp's own deployments, which H2a's idempotent template PUT
+// replaces rather than adds to. Before ISS-061 the probe counted them twice (observed + requested), so the
+// eBilling Content Understanding gpt-5.2 deployment (limit 100 in westus, request 100) failed every run after
+// the stamp's first. The probe now reads the deployments in the stamp's own resource group
+// (rg-spaarke-{customerId}-{env}, H2a's StampResourceGroupName), maps each to its quota name through the
+// catalog (model + SKU, in the evaluated region), and evaluates
+//     projected = max(0, observed - ownExisting) + requested.
+// Content Understanding is credited only with the CU account's deployments, OpenAI with the other accounts'.
+// A missing resource group (fresh stamp) means no credit. Any other read failure also means no credit: the
+// check falls back to the old, stricter rule and says so in the headroom ("ownDeployments") and diagnostic.
+// Usage from anything else in the subscription is never credited.
 //
 // REQUESTED TPM + REGION (task 247): PinnedModelCatalog.RequestedTpmByQuotaName — the summed
 // capacity of the stamp's deployments per Azure quota name (SKU + model, e.g.
@@ -70,10 +77,13 @@
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Azure;
 using Azure.Core;
 using Azure.ResourceManager;
 using Azure.ResourceManager.CognitiveServices;
 using Azure.ResourceManager.Resources;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
+using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
 using Sprk.Provisioning.ControlPlane.Models;
 
@@ -140,7 +150,19 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
 
         var subscription = _armClient.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(subscriptionId));
         var usage = await ReadUsageAsync(subscription, region, cancellationToken).ConfigureAwait(false);
-        var openAiResult = Evaluate(region, PinnedModelCatalog.RequestedTpmByQuotaName, usage);
+
+        // ISS-061: the stamp's own existing deployments, credited once (see the file header).
+        var environmentName = IntakeParameterCatalog.ResolveEnvironmentName(
+            new Dictionary<string, string>(input.NonSecretParameters));
+        var cuAccountName = ContentUnderstandingAccount.Name(input.CustomerId, environmentName);
+        var own = await ReadOwnDeploymentsAsync(subscriptionId, input.CustomerId, environmentName, cancellationToken)
+            .ConfigureAwait(false);
+
+        var openAiResult = Evaluate(region, PinnedModelCatalog.RequestedTpmByQuotaName, usage,
+            ownExistingByQuotaName: own.CreditByQuotaName(
+                PinnedModelCatalog.Deployments, region,
+                d => !string.Equals(d.AccountName, cuAccountName, StringComparison.OrdinalIgnoreCase)),
+            ownDeploymentsStatus: own.Status);
 
         if (!input.NonSecretParameters.TryGetValue(IntakeParameterCatalog.EbillingEnabled, out var ebilling)
             || !string.Equals(ebilling, "true", StringComparison.Ordinal))
@@ -155,8 +177,64 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
             : await ReadUsageAsync(subscription, cuRegion, cancellationToken).ConfigureAwait(false);
         var cuResult = Evaluate(cuRegion, PinnedModelCatalog.ContentUnderstandingRequestedTpmByQuotaName, cuUsage,
             label: "Content Understanding (eBilling)",
-            regionHint: "another Content Understanding region (customer.bicep contentUnderstandingLocation, default westus)");
+            regionHint: "another Content Understanding region (customer.bicep contentUnderstandingLocation, default westus)",
+            ownExistingByQuotaName: own.CreditByQuotaName(
+                PinnedModelCatalog.ContentUnderstandingDeployments, cuRegion,
+                d => string.Equals(d.AccountName, cuAccountName, StringComparison.OrdinalIgnoreCase)),
+            ownDeploymentsStatus: own.Status);
         return Combine(openAiResult, cuResult);
+    }
+
+    /// <summary>
+    /// Reads the model deployments in the stamp's own resource group (ISS-061). Only OpenAI and AIServices accounts
+    /// carry model deployments. A missing resource group is a fresh stamp (status "none"); any other ARM failure
+    /// gives no credit (status "unreadable …"), which keeps the stricter pre-ISS-061 rule.
+    /// </summary>
+    private async Task<OwnDeployments> ReadOwnDeploymentsAsync(
+        string subscriptionId, string customerId, string environmentName, CancellationToken cancellationToken)
+    {
+        var resourceGroupName = H2aBicepInfraDeployHandler.StampResourceGroupName(customerId, environmentName);
+        var resourceGroup = _armClient.GetResourceGroupResource(
+            ResourceGroupResource.CreateResourceIdentifier(subscriptionId, resourceGroupName));
+        var deployments = new List<OwnDeployment>();
+        try
+        {
+            await foreach (var account in resourceGroup.GetCognitiveServicesAccounts().GetAllAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var kind = account.Data.Kind ?? string.Empty;
+                if (!string.Equals(kind, "OpenAI", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(kind, "AIServices", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                await foreach (var deployment in account.GetCognitiveServicesAccountDeployments().GetAllAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    deployments.Add(new OwnDeployment(
+                        AccountName: account.Data.Name,
+                        Location: account.Data.Location.Name,
+                        ModelName: deployment.Data.Properties?.Model?.Name ?? string.Empty,
+                        Sku: deployment.Data.Sku?.Name ?? string.Empty,
+                        Capacity: deployment.Data.Sku?.Capacity ?? 0));
+                }
+            }
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            // ResourceGroupNotFound: a fresh stamp has no deployments of its own yet.
+            return new OwnDeployments(Array.Empty<OwnDeployment>(), $"none (resource group {resourceGroupName} not found)");
+        }
+        catch (RequestFailedException ex)
+        {
+            _logger.LogWarning(
+                "{CheckName} could not read the stamp's own deployments in {ResourceGroup} (HTTP {Status} {ErrorCode}); " +
+                "evaluating without crediting them (ISS-061 fallback)",
+                CheckName, resourceGroupName, ex.Status, ex.ErrorCode);
+            return new OwnDeployments(Array.Empty<OwnDeployment>(),
+                $"unreadable (HTTP {ex.Status} {ex.ErrorCode} reading {resourceGroupName}); not credited");
+        }
+
+        return new OwnDeployments(deployments, $"read from {resourceGroupName} ({deployments.Count} deployment(s))");
     }
 
     private static async Task<IReadOnlyList<CognitiveServicesUsageEntry>> ReadUsageAsync(
@@ -200,7 +278,9 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
         IReadOnlyDictionary<string, int> requestedTpmPerModel,
         IReadOnlyList<CognitiveServicesUsageEntry> usage,
         string label = "OpenAI",
-        string regionHint = "another openAiLocation")
+        string regionHint = "another openAiLocation",
+        IReadOnlyDictionary<string, double>? ownExistingByQuotaName = null,
+        string? ownDeploymentsStatus = null)
     {
         var perModelReport = new Dictionary<string, object?>();
         var failedModels = new List<string>();
@@ -228,12 +308,17 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
 
             var observed = matched.Sum(m => m.CurrentValue);
             var limit = matched.Max(m => m.Limit);
-            var projected = observed + requested;
+            // ISS-061: the stamp's own existing deployments on this quota are replaced by the run, not added to.
+            var ownExisting = ownExistingByQuotaName is not null && ownExistingByQuotaName.TryGetValue(modelName, out var own)
+                ? own
+                : 0d;
+            var projected = Math.Max(0d, observed - ownExisting) + requested;
             var fits = projected <= limit;
 
             perModelReport[modelName] = new Dictionary<string, object?>
             {
                 ["observed"] = observed,
+                ["ownExisting"] = ownExisting,
                 ["limit"] = limit,
                 ["requested"] = requested,
                 ["projected_after"] = projected,
@@ -245,11 +330,16 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
             }
         }
 
-        var headroom = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        var headroomReport = new Dictionary<string, object?>
         {
             ["region"] = region,
             ["perModel"] = perModelReport,
-        });
+        };
+        if (ownDeploymentsStatus is not null)
+        {
+            headroomReport["ownDeployments"] = ownDeploymentsStatus;
+        }
+        var headroom = JsonSerializer.SerializeToElement(headroomReport);
 
         if (failedModels.Count == 0)
         {
@@ -277,10 +367,18 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
             else
             {
                 var shortfall = (double)p["projected_after"]! - (double)p["limit"]!;
+                var ownPart = (double)p["ownExisting"]! > 0
+                    ? $" - this stamp's own existing deployments {p["ownExisting"]} (replaced by the run)"
+                    : string.Empty;
                 lines.Add(
-                    $"  - Model '{m}': observed usage {p["observed"]} + requested {p["requested"]} = projected {p["projected_after"]}, " +
+                    $"  - Model '{m}': observed usage {p["observed"]}{ownPart} + requested {p["requested"]} = projected {p["projected_after"]}, " +
                     $"regional quota = {p["limit"]}. SHORTFALL: {shortfall}. File quota-bump request per External Dependencies (1-3 day lead time).");
             }
+        }
+
+        if (ownDeploymentsStatus is not null)
+        {
+            lines.Add($"  Stamp's own existing deployments: {ownDeploymentsStatus}.");
         }
 
         return new PreflightCheckResult(
@@ -305,3 +403,41 @@ public sealed class ArmCognitiveServicesTpmProbe : IPreflightQuotaProbe
 /// can build arbitrary boundary-case inputs directly.
 /// </summary>
 internal sealed record CognitiveServicesUsageEntry(string NameValue, double CurrentValue, double Limit);
+
+/// <summary>One model deployment found in the stamp's own resource group (ISS-061).</summary>
+internal sealed record OwnDeployment(string AccountName, string Location, string ModelName, string Sku, int Capacity);
+
+/// <summary>The stamp's own deployments and how they were read (ISS-061).</summary>
+internal sealed record OwnDeployments(IReadOnlyList<OwnDeployment> Deployments, string Status)
+{
+    /// <summary>
+    /// The capacity the stamp already holds per quota name of <paramref name="catalog"/>, in <paramref name="region"/>,
+    /// from the accounts <paramref name="accountFilter"/> accepts. A deployment counts toward a catalog entry's quota
+    /// name when its model name and SKU equal that entry's (case-insensitive) — the same pair Azure's quota name spells.
+    /// </summary>
+    public IReadOnlyDictionary<string, double> CreditByQuotaName(
+        IReadOnlyList<PinnedDeployment> catalog, string region, Func<OwnDeployment, bool> accountFilter)
+    {
+        var quotaByModelAndSku = catalog
+            .GroupBy(d => (Model: d.ModelId.ToLowerInvariant(), Sku: d.Sku.ToLowerInvariant()))
+            .ToDictionary(g => g.Key, g => g.First().QuotaName);
+
+        var credit = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in Deployments)
+        {
+            if (!SameRegion(d.Location, region) || !accountFilter(d)
+                || !quotaByModelAndSku.TryGetValue((d.ModelName.ToLowerInvariant(), d.Sku.ToLowerInvariant()), out var quotaName))
+            {
+                continue;
+            }
+            credit[quotaName] = credit.GetValueOrDefault(quotaName) + d.Capacity;
+        }
+        return credit;
+    }
+
+    private static bool SameRegion(string location, string region)
+        => string.Equals(
+            location.Replace(" ", string.Empty, StringComparison.Ordinal),
+            region.Replace(" ", string.Empty, StringComparison.Ordinal),
+            StringComparison.OrdinalIgnoreCase);
+}

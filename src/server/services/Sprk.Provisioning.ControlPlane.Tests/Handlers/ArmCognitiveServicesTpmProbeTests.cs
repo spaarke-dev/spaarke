@@ -130,6 +130,10 @@ public sealed class ArmCognitiveServicesTpmProbeTests
     {
         var handler = ArmSdkTestFakes.NewHandler(request =>
         {
+            if (request.RequestUri!.AbsolutePath.Contains("/resourceGroups/", StringComparison.Ordinal))
+            {
+                return StampResourceGroupNotFound();
+            }
             request.RequestUri!.AbsolutePath.Should().Be(
                 $"/subscriptions/{SubscriptionId}/providers/Microsoft.CognitiveServices/locations/{Region}/usages",
                 "the probe must call the REAL usages endpoint, not a hard-coded stub");
@@ -151,7 +155,7 @@ public sealed class ArmCognitiveServicesTpmProbeTests
             "each stamp deployment's DataZoneStandard quota fits (fresh-subscription auto-grants, read 2026-10-06); " +
             "the Standard gpt-4o entry (limit 0) is a different quota name and must not be consulted");
         result.CheckName.Should().Be(PreflightCheckNames.AzureOpenAiTpmHeadroom);
-        handler.RequestedUris.Should().ContainSingle();
+        UsageRequests(handler).Should().ContainSingle();
     }
 
     [Fact]
@@ -168,7 +172,7 @@ public sealed class ArmCognitiveServicesTpmProbeTests
 
         var result = await probe.CheckAsync(input, CancellationToken.None);
 
-        handler.RequestedUris.Should().ContainSingle()
+        UsageRequests(handler).Should().ContainSingle()
             .Which.AbsolutePath.Should().Contain($"/locations/{PinnedModelCatalog.DefaultOpenAiLocation}/usages");
         result.Passed.Should().BeFalse("no quota is reported for any stamp deployment");
     }
@@ -192,12 +196,13 @@ public sealed class ArmCognitiveServicesTpmProbeTests
                       { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
         """;
 
-    private static string CuUsage(double gpt52Current) => $$"""
-        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-5.2", "localizedValue": "gpt-5.2" }, "currentValue": {{gpt52Current}}, "limit": 1000.0 },
+    private static string CuUsage(double gpt52Current, double gpt52Limit = 1000) => $$"""
+        { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-5.2", "localizedValue": "gpt-5.2" }, "currentValue": {{gpt52Current}}, "limit": {{gpt52Limit}} },
                       { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 0.0, "limit": 1000.0 } ] }
         """;
 
-    private static (ArmCognitiveServicesTpmProbe Probe, FakeArmHttpMessageHandler Handler) EbillingProbe(double gpt52Current)
+    private static (ArmCognitiveServicesTpmProbe Probe, FakeArmHttpMessageHandler Handler) EbillingProbe(
+        double gpt52Current, double gpt52Limit = 1000, Func<string, HttpResponseMessage?>? stamp = null)
     {
         var handler = ArmSdkTestFakes.NewHandler(request =>
         {
@@ -205,10 +210,191 @@ public sealed class ArmCognitiveServicesTpmProbeTests
             if (path.EndsWith($"/locations/{Region}/usages", StringComparison.Ordinal))
                 return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, OpenAiUsageFits);
             if (path.EndsWith($"/locations/{PinnedModelCatalog.DefaultContentUnderstandingLocation}/usages", StringComparison.Ordinal))
-                return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CuUsage(gpt52Current));
+                return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CuUsage(gpt52Current, gpt52Limit));
+            if (path.StartsWith(StampResourceGroupPath, StringComparison.Ordinal))
+                return (stamp ?? (_ => null))(path) ?? StampResourceGroupNotFound();
             throw new InvalidOperationException("unexpected request: " + path);
         });
         return (new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance), handler);
+    }
+
+    // ---------- ISS-061: the stamp's own existing deployments count once ----------
+
+    private const string StampResourceGroup = "rg-spaarke-acme-prod";
+    private const string CuAccount = "sprk-acme-prod-cu";
+    private const string OpenAiAccount = "sprk-acme-prod-openai";
+    private static readonly string StampResourceGroupPath = $"/subscriptions/{SubscriptionId}/resourceGroups/{StampResourceGroup}";
+    private static readonly string AccountsPath = $"{StampResourceGroupPath}/providers/Microsoft.CognitiveServices/accounts";
+
+    private static IEnumerable<Uri> UsageRequests(FakeArmHttpMessageHandler handler)
+        => handler.RequestedUris.Where(u => u.AbsolutePath.EndsWith("/usages", StringComparison.Ordinal));
+
+    private static HttpResponseMessage StampResourceGroupNotFound() => ArmSdkTestFakes.JsonResponse(
+        HttpStatusCode.NotFound,
+        ArmSdkTestFakes.ArmErrorBody("ResourceGroupNotFound", $"Resource group '{StampResourceGroup}' could not be found."));
+
+    private static string AccountJson(string name, string kind, string location) => $$"""
+        { "id": "{{AccountsPath}}/{{name}}", "name": "{{name}}", "type": "Microsoft.CognitiveServices/accounts",
+          "location": "{{location}}", "kind": "{{kind}}", "sku": { "name": "S0" }, "properties": {} }
+        """;
+
+    private static string DeploymentJson(string account, string name, string model, string sku, int capacity) => $$"""
+        { "id": "{{AccountsPath}}/{{account}}/deployments/{{name}}", "name": "{{name}}",
+          "type": "Microsoft.CognitiveServices/accounts/deployments",
+          "sku": { "name": "{{sku}}", "capacity": {{capacity}} },
+          "properties": { "model": { "format": "OpenAI", "name": "{{model}}", "version": "1" } } }
+        """;
+
+    private static HttpResponseMessage List(params string[] items)
+        => ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, $$"""{ "value": [ {{string.Join(",", items)}} ] }""");
+
+    /// <summary>ACME after its first eBilling run: the OpenAI account in the run's OpenAI region and the CU account in westus.</summary>
+    private static HttpResponseMessage? ExistingAcmeStamp(string path)
+    {
+        if (path == AccountsPath)
+        {
+            return List(
+                AccountJson(OpenAiAccount, "OpenAI", Region),
+                AccountJson(CuAccount, "AIServices", "westus"),
+                AccountJson("sprk-acme-prod-docintel", "FormRecognizer", "westus2"));
+        }
+        if (path == $"{AccountsPath}/{OpenAiAccount}/deployments")
+        {
+            return List(
+                DeploymentJson(OpenAiAccount, "gpt-4o", "gpt-4o", "DataZoneStandard", 150),
+                DeploymentJson(OpenAiAccount, "gpt-4o-mini", "gpt-4.1-mini", "DataZoneStandard", 200),
+                DeploymentJson(OpenAiAccount, "text-embedding-3-large", "text-embedding-3-large", "DataZoneStandard", 350));
+        }
+        if (path == $"{AccountsPath}/{CuAccount}/deployments")
+        {
+            return List(
+                DeploymentJson(CuAccount, "gpt-5.2", "gpt-5.2", "DataZoneStandard", 100),
+                DeploymentJson(CuAccount, "text-embedding-3-large", "text-embedding-3-large", "DataZoneStandard", 50));
+        }
+        throw new InvalidOperationException("unexpected stamp request (a FormRecognizer account has no model deployments): " + path);
+    }
+
+    [Fact]
+    public async Task CheckAsync_RerunOfAnExistingEbillingStamp_CountsItsOwnDeploymentsOnce()
+    {
+        // ACME run 4cd0a5f8: gpt-5.2 DataZoneStandard in westus, limit 100, used 100 by ACME's own CU deployment.
+        var (probe, handler) = EbillingProbe(gpt52Current: 100, gpt52Limit: 100, stamp: ExistingAcmeStamp);
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeTrue("the run replaces the stamp's own gpt-5.2 deployment: 100 - 100 + 100 = 100 <= 100");
+        var gpt52 = result.Headroom.GetProperty("contentUnderstanding").GetProperty("perModel").GetProperty("OpenAI.DataZoneStandard.gpt-5.2");
+        gpt52.GetProperty("ownExisting").GetDouble().Should().Be(100);
+        gpt52.GetProperty("projected_after").GetDouble().Should().Be(100);
+        result.Headroom.GetProperty("contentUnderstanding").GetProperty("ownDeployments").GetString()
+            .Should().Contain(StampResourceGroup);
+        handler.RequestedUris.Select(u => u.AbsolutePath).Should().NotContain(
+            p => p.Contains("sprk-acme-prod-docintel/deployments", StringComparison.Ordinal),
+            "only OpenAI and AIServices accounts carry model deployments");
+    }
+
+    [Fact]
+    public async Task CheckAsync_Rerun_OtherUsageInTheSubscriptionStillCounts()
+    {
+        // 150 used in westus, of which 100 is the stamp's own: 150 - 100 + 100 = 150 > 100.
+        var (probe, _) = EbillingProbe(gpt52Current: 150, gpt52Limit: 100, stamp: ExistingAcmeStamp);
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeFalse("usage that is not the stamp's own deployment is never credited");
+        result.Diagnostic.Should().Contain("observed usage 150 - this stamp's own existing deployments 100 (replaced by the run) + requested 100 = projected 150")
+            .And.Contain("SHORTFALL: 50");
+    }
+
+    [Fact]
+    public async Task CheckAsync_FreshStamp_ResourceGroupMissing_IsUnchanged()
+    {
+        // No stamp yet: 100 used by something else + 100 requested = 200 > 100, exactly as before ISS-061.
+        var (probe, _) = EbillingProbe(gpt52Current: 100, gpt52Limit: 100);
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeFalse();
+        result.Diagnostic.Should().Contain("observed usage 100 + requested 100 = projected 200").And.Contain("SHORTFALL: 100")
+            .And.Contain("not found");
+        result.Headroom.GetProperty("contentUnderstanding").GetProperty("perModel")
+            .GetProperty("OpenAI.DataZoneStandard.gpt-5.2").GetProperty("ownExisting").GetDouble().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CheckAsync_OwnDeploymentsUnreadable_GivesNoCredit_AndSaysSo()
+    {
+        var (probe, _) = EbillingProbe(gpt52Current: 100, gpt52Limit: 100, stamp: _ =>
+            ArmSdkTestFakes.JsonResponse(HttpStatusCode.Forbidden, ArmSdkTestFakes.ArmErrorBody("AuthorizationFailed", "no read")));
+
+        var result = await probe.CheckAsync(EbillingInput("true"), CancellationToken.None);
+
+        result.Passed.Should().BeFalse("an unreadable stamp keeps the stricter pre-ISS-061 rule");
+        result.Diagnostic.Should().Contain("unreadable (HTTP 403 AuthorizationFailed");
+    }
+
+    [Fact]
+    public async Task CheckAsync_Rerun_OpenAiFitsWithoutTheDoubleCount()
+    {
+        // gpt-4o: 300 limit, 300 used of which 150 is the stamp's own -> 300 - 150 + 150 = 300 fits;
+        // before ISS-061 the same usage projected 450.
+        var openAiUsage = """
+            { "value": [ { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt-4o", "localizedValue": "gpt-4o" }, "currentValue": 300.0, "limit": 300.0 },
+                          { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.gpt4.1-mini", "localizedValue": "gpt-4.1-mini" }, "currentValue": 200.0, "limit": 2000.0 },
+                          { "unit": "Count", "name": { "value": "OpenAI.DataZoneStandard.text-embedding-3-large", "localizedValue": "e3l" }, "currentValue": 350.0, "limit": 1000.0 } ] }
+            """;
+        var handler = ArmSdkTestFakes.NewHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path.EndsWith("/usages", StringComparison.Ordinal)
+                ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, openAiUsage)
+                : ExistingAcmeStamp(path)!;
+        });
+        var probe = new ArmCognitiveServicesTpmProbe(ArmSdkTestFakes.NewArmClient(handler), NullLogger<ArmCognitiveServicesTpmProbe>.Instance);
+
+        var result = await probe.CheckAsync(EbillingInput(null), CancellationToken.None);
+
+        result.Passed.Should().BeTrue();
+        result.Headroom.GetProperty("perModel").GetProperty("OpenAI.DataZoneStandard.gpt-4o")
+            .GetProperty("ownExisting").GetDouble().Should().Be(150);
+        result.Headroom.GetProperty("perModel").GetProperty("OpenAI.DataZoneStandard.text-embedding-3-large")
+            .GetProperty("ownExisting").GetDouble().Should().Be(350, "the CU account's embedding deployment is credited only to the CU check");
+    }
+
+    [Fact]
+    public void CreditByQuotaName_CountsOnlyMatchingModelSkuRegionAndAccount()
+    {
+        var own = new OwnDeployments(new[]
+        {
+            new OwnDeployment(CuAccount, "westus", "gpt-5.2", "DataZoneStandard", 100),
+            new OwnDeployment(CuAccount, "westus", "gpt-5.2", "GlobalStandard", 40),        // other SKU = other quota
+            new OwnDeployment(CuAccount, "eastus", "gpt-5.2", "DataZoneStandard", 30),      // other region
+            new OwnDeployment(OpenAiAccount, "westus", "gpt-5.2", "DataZoneStandard", 20),  // other account
+            new OwnDeployment(CuAccount, "West US", "text-embedding-3-large", "datazonestandard", 50),
+            new OwnDeployment(CuAccount, "westus", "o3", "DataZoneStandard", 70),           // not in the catalog
+        }, "test");
+
+        var credit = own.CreditByQuotaName(
+            PinnedModelCatalog.ContentUnderstandingDeployments, "westus", d => d.AccountName == CuAccount);
+
+        credit.Should().BeEquivalentTo(new Dictionary<string, double>
+        {
+            ["OpenAI.DataZoneStandard.gpt-5.2"] = 100,
+            ["OpenAI.DataZoneStandard.text-embedding-3-large"] = 50,
+        });
+    }
+
+    [Fact]
+    public void Evaluate_OwnExistingAboveObserved_FloorsAtZero()
+    {
+        // Usage can lag a deployment change; never let the credit make projected smaller than the request.
+        var usage = new[] { new CognitiveServicesUsageEntry("Standard.gpt-4o", CurrentValue: 50, Limit: 150) };
+
+        var result = ArmCognitiveServicesTpmProbe.Evaluate(Region, SingleModelRequest, usage,
+            ownExistingByQuotaName: new Dictionary<string, double> { ["gpt-4o"] = 150 });
+
+        result.Passed.Should().BeTrue();
+        result.Headroom.GetProperty("perModel").GetProperty("gpt-4o").GetProperty("projected_after").GetDouble().Should().Be(150);
     }
 
     private static PreflightProbeInput EbillingInput(string? ebilling) => new(
@@ -255,7 +441,7 @@ public sealed class ArmCognitiveServicesTpmProbeTests
         var result = await probe.CheckAsync(EbillingInput(ebilling), CancellationToken.None);
 
         result.Passed.Should().BeTrue();
-        handler.RequestedUris.Should().ContainSingle();
+        UsageRequests(handler).Should().ContainSingle();
         result.Headroom.TryGetProperty("contentUnderstanding", out _).Should().BeFalse();
     }
 
