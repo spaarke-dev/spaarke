@@ -168,4 +168,44 @@ public class DocumentEntityMappingTests
 
         actual.Should().Be("A long free-text value with punctuation, and a newline.\nSecond line.");
     }
+
+    [Fact]
+    public void MapToDocumentSearchDetails_WithCreatorAndModifierLookups_ReturnsTheirNames()
+    {
+        // GitHub #3500: the search's batched detail read. No other document read fills CreatedBy / ModifiedBy, so before this
+        // read a search result never showed who created or last changed the document.
+        var id = Guid.NewGuid();
+        var modifiedOn = new DateTime(2026, 12, 4, 10, 30, 0, DateTimeKind.Utc);
+        var entity = new Entity("sprk_document", id)
+        {
+            ["sprk_documentname"] = "Lease.pdf",
+            ["createdby"] = new EntityReference("systemuser", Guid.NewGuid()) { Name = "Avery Creator" },
+            ["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid()) { Name = "Jordan Editor" },
+            ["modifiedon"] = modifiedOn,
+            ["sprk_filesize"] = 2048,
+            ["sprk_filetldr"] = "A short lease.",
+            ["sprk_graphdriveid"] = "drive-1",
+        };
+
+        var result = DataverseServiceClientImpl.MapToDocumentSearchDetails(entity);
+
+        result.Id.Should().Be(id.ToString());
+        result.CreatedBy.Should().Be("Avery Creator");
+        result.ModifiedBy.Should().Be("Jordan Editor");
+        result.ModifiedOn.Should().Be(modifiedOn);
+        result.FileSize.Should().Be(2048);
+        result.Tldr.Should().Be("A short lease.");
+        result.GraphDriveId.Should().Be("drive-1");
+    }
+
+    [Fact]
+    public void MapToDocumentSearchDetails_WithoutCreatorAndModifierLookups_LeavesThemEmpty()
+    {
+        var entity = new Entity("sprk_document", Guid.NewGuid()) { ["sprk_documentname"] = "Lease.pdf" };
+
+        var result = DataverseServiceClientImpl.MapToDocumentSearchDetails(entity);
+
+        result.CreatedBy.Should().BeNull();
+        result.ModifiedBy.Should().BeNull();
+    }
 }

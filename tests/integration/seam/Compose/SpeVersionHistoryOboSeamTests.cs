@@ -533,6 +533,8 @@ public sealed class DocumentVersionSeamFixture : ComposeFidelitySeamFixture
             throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default) =>
             throw new NotSupportedException(NotModelled);
+        public Task<IReadOnlyList<DocumentEntity>> GetDocumentSearchDetailsAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct = default) =>
+            throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByConversationIndexAsync(string conversationIndexPrefix, Guid? excludeDocumentId = null, CancellationToken ct = default) =>
             throw new NotSupportedException(NotModelled);
 

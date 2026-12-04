@@ -591,8 +591,9 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
             // Every document in the index exists in Dataverse (GitHub #3351 drops one that does not).
             var documents = new Mock<IDocumentDataverseService>();
             documents
-                .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string id, CancellationToken _) => new DocumentEntity { Id = id, Name = id });
+                .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) =>
+                    (IReadOnlyList<DocumentEntity>)ids.Select(id => new DocumentEntity { Id = id.ToString(), Name = "Existing document" }).ToList());
 
             return new SemanticSearchService(
                 deployment.Object,

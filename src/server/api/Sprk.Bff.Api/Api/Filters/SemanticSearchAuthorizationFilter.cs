@@ -921,9 +921,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// </para>
     /// <para>
     /// Bounded at 3×, not more: every fetched row is enriched from Dataverse by
-    /// <c>EnrichResultsWithDataverseMetadataAsync</c> before it reaches here, so the candidate pool is
-    /// not free — a large factor buys recall with latency the caller pays on every keystroke-driven
-    /// search.
+    /// <c>EnrichResultsWithDataverseMetadataAsync</c> before it reaches here (one Dataverse query per
+    /// 50 rows since #3500), so the candidate pool is not free — a large factor buys recall with
+    /// latency the caller pays on every keystroke-driven search.
     /// </para>
     /// </remarks>
     private const int CrossRecordOverFetchFactor = 3;
