@@ -215,7 +215,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         var counts = new RunCounts();
         await EvaluatePolicyAsync(ToPolicyRow(row), counts, cancellationToken).ConfigureAwait(false);
-        return new PolicyReevaluationResult(counts.IsSuccess, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary());
+        // ISS-064: for ONE policy, "could not be evaluated here" is not a success the caller can rely on (the nightly run's tolerance of it
+        // is about the OTHER policies), so a publish that re-evaluates its own policy reports it failed.
+        return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary());
     }
 
     /// <summary>The one subject a matter scope is allowed on (task 102b, D-165).</summary>
@@ -313,7 +315,30 @@ public sealed class SignalReevaluationJob : IScheduledJob
             if (lane == SignalWriter.LaneDo) counts.DoLanePolicies++;
             else counts.DecideLanePolicies++;
 
-            var evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            SignalEvaluation evaluation;
+            try
+            {
+                evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && TryClassifyMissingSchema(ex, out var missing))
+            {
+                // ISS-064: the policy's subject table or a column it names is not in THIS environment's schema (the stamp's solution is
+                // older or narrower than the policy), so it cannot be evaluated here. Only the evaluation's own read is classified, and
+                // only by the Dataverse "no such table/column" fault; every other fault still fails the run (the catch below).
+                counts.PoliciesEvaluated--;
+                if (lane == SignalWriter.LaneDo) counts.DoLanePolicies--;
+                else counts.DecideLanePolicies--;
+                if (counts.UnevaluablePolicies.TryAdd(policy.Code, missing))
+                {
+                    _logger.LogWarning(OntologyWriterEvents.PolicyUnevaluableInEnvironment,
+                        "Policy {PolicyCode} cannot be evaluated in this environment (a table or column it names is not in the Dataverse " +
+                        "schema); it was skipped, nothing was changed for it, and the run is not failed for it. Reason: {Reason}",
+                        policy.Code, missing);
+                }
+
+                return;
+            }
+
             if (!evaluation.PolicyValid)
             {
                 // Logged and metered by the validator gate (50301). Nothing is closed on an unknown truth value.
@@ -474,6 +499,46 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 "Policy {PolicyCode} could not be re-evaluated this run ({ExceptionType}); its Signals were not changed.",
                 policy.Code, ex.GetType().Name);
         }
+    }
+
+    /// <summary>
+    /// Dataverse error <c>0x80041103</c> (QueryBuilderNoAttribute) as a signed 32-bit integer, which is how
+    /// <see cref="OrganizationServiceFault.ErrorCode"/> exposes it: a query named an attribute its table does not have (the house idiom,
+    /// <c>RecordOwnershipResolver.AttributeDoesNotExistErrorCode</c>).
+    /// </summary>
+    private const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
+
+    /// <summary>The most characters of the Dataverse fault message the log line and the result JSON carry for an unevaluable policy.</summary>
+    internal const int MaxUnevaluableReasonLength = 300;
+
+    /// <summary>
+    /// ISS-064: whether <paramref name="ex"/> (or an exception it wraps) is Dataverse answering that the query's table or one of its columns
+    /// does not exist in this environment. Precise by design: the typed fault with code <c>0x80041103</c> (locale-independent), or the
+    /// fault text Dataverse gives for a missing column or table ("doesn't contain attribute", "Could not find a property named", "was not
+    /// found in the MetadataCache", "Resource not found for the segment"). A timeout, a privilege refusal, a throttle, a transport fault, a
+    /// bad value or any other exception is NOT one and keeps failing the run. <paramref name="reason"/> is the matching fault's message,
+    /// capped (it names the table or column, never record data).
+    /// </summary>
+    internal static bool TryClassifyMissingSchema(Exception ex, out string reason)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var message = e.Message ?? string.Empty;
+            if ((e is System.ServiceModel.FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == AttributeDoesNotExistErrorCode)
+                || message.Contains("doesn't contain attribute", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("does not contain attribute", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("does not contain an attribute", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("was not found in the MetadataCache", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Resource not found for the segment", StringComparison.OrdinalIgnoreCase))
+            {
+                reason = message.Length <= MaxUnevaluableReasonLength ? message : message[..MaxUnevaluableReasonLength] + "...";
+                return true;
+            }
+        }
+
+        reason = string.Empty;
+        return false;
     }
 
     /// <summary>Task 033 (FR-16, D-32): open Signals of a policy that is Off or Retired close PolicyRetired. A policy that is not
@@ -1346,17 +1411,17 @@ public sealed class SignalReevaluationJob : IScheduledJob
     {
         var duration = _timeProvider.GetElapsedTime(started);
         var now = _timeProvider.GetUtcNow();
-        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction());
+        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction(), counts.Unevaluable);
         // THE HEARTBEAT (ADR-036 A1 rule 5) and the run-level last-evaluated (D-61): every attempt.
         _logger.Log(success ? LogLevel.Information : LogLevel.Warning, OntologyWriterEvents.EvaluatorHeartbeat,
             "[SIGNAL-EVALUATOR] heartbeat outcome={Outcome} lastEvaluated={LastEvaluated:o} policies={Policies} hits={Hits} " +
             "written={Written} reraised={Reraised} updated={Updated} closed={Closed} supersededClosed={SupersededClosed} policyRetiredClosed={PolicyRetiredClosed} reassigned={Reassigned} refused={Refused} " +
             "unchanged={Unchanged} suppressed={Suppressed} quietWindow={QuietWindow} dateUnchanged={DateUnchanged} awaitingEvidence={AwaitingEvidence} noDatedEvidence={NoDatedEvidence} clearedMarked={ClearedMarked} missingInputs={MissingInputs} " +
-            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} attempt={Attempt} durationMs={DurationMs} " +
+            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} unevaluable={Unevaluable} attempt={Attempt} durationMs={DurationMs} " +
             "trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             success ? "succeeded" : "failed", now, counts.PoliciesEvaluated, counts.Hits, counts.Written, counts.Reraised,
             counts.Updated, counts.Closed, counts.SupersededClosed, counts.RetiredClosed, counts.Reassigned, counts.Refused, counts.Unchanged, counts.Suppressed,
-            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, context.Attempt,
+            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, counts.Unevaluable, context.Attempt,
             (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
         return duration;
     }
@@ -1758,6 +1823,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
         public int PoliciesEvaluated, DecideLanePolicies, DoLanePolicies, InvalidPolicies, PolicyFailures, ScopedNotEvaluated;
         public int Hits, Written, Reraised, Updated, Closed, Reassigned, Refused, ChangedSinceRead;
 
+        /// <summary>ISS-064: policies whose subject table or a named column is not in this environment's schema (policy code to the
+        /// Dataverse fault's capped message). Not a failure: they are excluded from <see cref="IsSuccess"/> and kept visible in the
+        /// log (50319), the result JSON and <c>ontology.evaluator.policies_unevaluable</c>.</summary>
+        public Dictionary<string, string> UnevaluablePolicies { get; } = new(StringComparer.Ordinal);
+
+        public int Unevaluable => UnevaluablePolicies.Count;
+
         /// <summary>K1: the part of <see cref="Refused"/> that is a Dataverse privilege refusal (deterministic, so not retried by a trigger).</summary>
         public int AccessDenied;
         public int SupersededClosed, RetiredClosed;
@@ -1820,7 +1892,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         public string FailureSummary() =>
             $"refused={Refused}, invalidPolicies={InvalidPolicies}, policyFailures={PolicyFailures}, unparseableKeys={UnparseableKeys}, " +
-            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}";
+            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}, unevaluable={Unevaluable}";
 
         public IReadOnlyDictionary<string, long> ByAction() => new Dictionary<string, long>(StringComparer.Ordinal)
         {
@@ -1840,6 +1912,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
             doLanePolicies = DoLanePolicies,
             invalidPolicies = InvalidPolicies,
             policyFailures = PolicyFailures,
+            unevaluable = Unevaluable,
+            unevaluablePolicies = UnevaluablePolicies
+                .OrderBy(u => u.Key, StringComparer.Ordinal)
+                .Select(u => new { policyCode = u.Key, reason = u.Value })
+                .ToArray(),
             scopedNotEvaluated = ScopedNotEvaluated,
             hits = Hits,
             written = Written,

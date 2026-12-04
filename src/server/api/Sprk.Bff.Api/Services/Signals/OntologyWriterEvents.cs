@@ -31,8 +31,8 @@ public static class OntologyWriterEvents
     /// <c>rule_type_unsupported</c>, <c>rule_body_too_large</c>, <c>schema_invalid</c>, <c>compile_refused</c>,
     /// <c>template_token_outside_read_set</c>, <c>template_malformed</c> and <c>internal_error</c> (task 022
     /// rework round 1 review finding #7; <c>rule_body_too_large</c> added in round 2). Structured properties: <c>policyVersionId</c>, <c>policyCode</c> and
-    /// <c>reason</c> ONLY — never the rule body, the message template, or the validator's field-level error
-    /// text (all of which may echo admin-authored config content).
+    /// <c>reason</c> and (ISS-064) <c>detail</c>, the compiler's or validator's refusal message capped at 300 characters
+    /// — never the rule body or the message template.
     /// </summary>
     public static readonly EventId PolicyVersionInvalid = new(50301, nameof(PolicyVersionInvalid));
 
@@ -79,6 +79,13 @@ public static class OntologyWriterEvents
 
     /// <summary>Task 031 (D-35): a no-core Signal was reassigned to its item's current owner.</summary>
     public static readonly EventId NoCoreSignalReassigned = new(50308, nameof(NoCoreSignalReassigned));
+
+    /// <summary>ISS-064: a policy's subject table, or a column its rule names, does not exist in this environment's Dataverse schema (its
+    /// solution is older or narrower than the policy), so it cannot be evaluated HERE. Logged at Warning, once per policy per run, by
+    /// <see cref="SignalReevaluationJob"/>. The run still succeeds (the other policies were evaluated) and the policy is listed in the result
+    /// JSON's <c>unevaluablePolicies</c> and metered on <c>ontology.evaluator.policies_unevaluable</c>. Structured properties:
+    /// <c>PolicyCode</c>, <c>Reason</c> (the Dataverse fault's message, capped at 300 characters) ONLY.</summary>
+    public static readonly EventId PolicyUnevaluableInEnvironment = new(50319, nameof(PolicyUnevaluableInEnvironment));
 
     /// <summary>Task 033: a policy's CURRENT version has a passed <c>sprk_inforceto</c> (no version is in force). Nothing is
     /// evaluated, closed or raised for it; the run is failed. Structured properties: <c>policyCode</c>, <c>versionId</c>, <c>inForceTo</c>.</summary>
