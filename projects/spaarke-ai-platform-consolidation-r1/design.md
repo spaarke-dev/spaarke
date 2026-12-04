@@ -1,6 +1,6 @@
 # Spaarke AI Platform Consolidation R1: design
 
-> **Status**: Draft for owner review, 2026-12-04. Stop point: owner review, then `/design-to-spec`.
+> **Status**: Owner-reviewed 2026-12-04. Engine (b) approved, and the owner said "proceed as per recommendations" (§12). Next: `/design-to-spec`.
 > **Branch**: `work/spaarke-ai-platform-consolidation-r1` (off origin/master `7ef5d4f70d`) · **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1`
 > **Portfolio**: Epic #421 · label `spaarke-ai-platform-consolidation-r1` (issues also carry `ai-platform-consolidation`)
 > **Binding constraints**: root `CLAUDE.md` §10 (BFF hygiene) and §11 (component justification); `.claude/constraints/bff-extensions.md`; `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` (PR #3665, pending owner approval).
@@ -20,7 +20,7 @@ Also touched, outside the hot-path surfaces: `src/client/shared/Spaarke.UI.Compo
 
 ## Summary for the owner
 
-- **Engine (your question).** Recommend **(b), intake's stage runner, generalised**, with one refinement: its durable step list becomes the coded workflow's own shape. Spaarke then has one multi-step model ("a playbook is a coded workflow whose steps are Actions") that runs either in request (chat, briefing) or durably (intake, specialist agents' automated door, scheduled work). It is the only runtime that already survives restarts, claims runs across instances and waits for an engine job or an approval. The node engine meets one of the seven needs in §5.1, and extending it would keep the data-declared control flow you rejected. Two corrections to the review: profile on upload no longer uses the node engine by default, and email analysis has no live caller (§4).
+- **Engine (your question). Decided 2026-12-04: (b), approved.** Recommended **(b), intake's stage runner, generalised**, with one refinement: its durable step list becomes the coded workflow's own shape. Spaarke then has one multi-step model ("a playbook is a coded workflow whose steps are Actions") that runs either in request (chat, briefing) or durably (intake, specialist agents' automated door, scheduled work). It is the only runtime that already survives restarts, claims runs across instances and waits for an engine job or an approval. The node engine meets one of the seven needs in §5.1, and extending it would keep the data-declared control flow you rejected. Two corrections to the review: profile on upload no longer uses the node engine by default, and email analysis has no live caller (§4).
 - **Order.** User-visible defects first (#3650, #3651, #3655, #3658, #3615, #3662), then the two ratchets, the run record, D6, the convergence pairs, and the engine last, after your decision (§6).
 - **Second role** (§10): cross-project AI coordination. You confirmed the fold-in of copilot-platform-coordination here on 2026-12-04. The registers move into `coordination/` in one PR that also re-points the R4 package guard. Then this session tells the six AI sessions.
 - **Decisions needed** (§12): the engine; confirming the fold-in here; #3654; approval of PR #3665.
@@ -347,10 +347,12 @@ The register wins where this summary differs.
 
 ## 12. Decisions for the owner
 
-1. **The engine** (§5): approve the recommendation, or pick (a) or (c).
-2. **Coordination** (§10): the fold-in is confirmed (2026-12-04). Still open: your go for the move PR (§10.2, it changes a guard and a constraint), and whether the register-only standing OK carries over.
-3. **#3654**: honour `AutoEnqueueAi` and `AutoIndexToRag`, or delete them and their deployment settings. Recommendation: delete, unless a customer stamp sets them to false today.
-4. **PR #3665**: approve, so PR #3213 can be rebased and merged with it.
+| # | Decision | Outcome (2026-12-04) |
+|---|---|---|
+| 1 | **The engine** (§5) | **Approved: (b), intake's stage runner, generalised**, as the durable run mode for coded workflows, with the §5.2 refinement (owner: "yes approve option (b) for the engine; proceed as per recommendations"). Carried out per §5.3–§5.5: the extraction is done together with intake-pipeline-r1 after its Phase 1 closes; callers move in the §5.4 order, each behind a parity test; the ADR-039 Path-B amendment (§9) goes in with the first kernel PR |
+| 2 | **Coordination** (§10) | Fold-in confirmed; go for the move PR (#3670); the register-only standing OK carries over |
+| 3 | **#3654** | Per the recommendation ("proceed as per recommendations"): delete `AutoEnqueueAi` and `AutoIndexToRag` and their deployment settings, **unless** a customer stamp sets either to false today. Checked in Phase 3, before the PR |
+| 4 | **PR #3665** | **Still open**: approve it so PR #3213 can be rebased and merged with it |
 
 ## Sources
 
