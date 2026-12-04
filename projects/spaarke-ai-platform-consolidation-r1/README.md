@@ -12,6 +12,7 @@ The shared Spaarke AI layer below the orchestrators. The owner's rule (2026-12-0
 | [current-task.md](current-task.md) | Where the project stands and what happens next |
 
 **In scope**: the `ai-platform-consolidation` issues #3650–#3664 and #3615, decision D6, the convergence pairs in #3664, and PR #3213 (to merge with PR #3665).
+**Second role** (owner, relayed 2026-12-04): cross-project AI coordination. The tenant inventory, rules R1–R8, R4 rows and the coordination map move here from `projects/copilot-platform-coordination/` (design §10). Until that move merges, R4 rows still go to the copilot-platform-coordination session.
 **Not in scope**: product work owned by mcp-r2 (MCP host, plugin), intake-pipeline-r1 (NDA harness, doors), specialist-legal-agents-r1 (profiles, agents) and accelerator-r1 (Cowork and Word packaging). See design §1.
 
 **Origin**: `projects/specialist-legal-agents-r1/notes/ai-platform-plan-2026-12-04.md`, Wave B; the four-part review in `projects/specialist-legal-agents-r1/notes/ai-component-assessment-2026-12-04/` (both on branch `work/specialist-legal-agents-r1`).

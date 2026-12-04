@@ -11,7 +11,7 @@
   <bff-api>YES: Services/Ai/** (PlaybookOrchestrationService and node executors, DetachedPlaybookRunner, PlaybookRunRecordStore, AppOnlyAnalysisService, RagService, VisualizationService, Narrators/**), Services/Jobs/RecordSyncJob.cs, Services/RecordMatching/**, Services/Workspace/BriefingService.cs, Api/Ai/PlaybookRunEndpoints.cs, Api/Ai/ChatEndpoints.cs (dead playbook-dispatch remnants), Api/DocumentOperationsEndpoints.cs, Infrastructure/DI/AnalysisServicesModule.cs and JobProcessingModule.cs. Engine work (§5) also touches Services/Intake/** after intake-pipeline-r1 agrees. Api/Mcp/** only for #3615, after mcp-r2 agrees.</bff-api>
   <spaarke-ai>YES: src/solutions/SpaarkeAi/src/components/conversation/usePlaybookOptions.ts and its test (#3650), plus SprkChat types. Narrow.</spaarke-ai>
   <ci-workflows>NO: the two ratchet guards are ArchTests in tests/Spaarke.ArchTests, which the existing test workflows already run.</ci-workflows>
-  <skill-directives>NO: no .claude/skills or .claude/constraints edits planned. PR #3213 edits .claude/adr, .claude/patterns/CAPABILITY-INDEX.md and .claude/FAILURE-MODES.md, which are not skill directives.</skill-directives>
+  <skill-directives>YES: .claude/constraints/copilot-tenant.md (register paths and the coordination session, §10.2). No .claude/skills edits. PR #3213 also edits .claude/adr, .claude/patterns/CAPABILITY-INDEX.md and .claude/FAILURE-MODES.md.</skill-directives>
   <root-CLAUDE-md>NO</root-CLAUDE-md>
 </hot-path-declaration>
 ```
@@ -22,7 +22,8 @@ Also touched, outside the hot-path surfaces: `src/client/shared/Spaarke.UI.Compo
 
 - **Engine (your question).** Recommend **(b), intake's stage runner, generalised**, with one refinement: its durable step list becomes the coded workflow's own shape. Spaarke then has one multi-step model ("a playbook is a coded workflow whose steps are Actions") that runs either in request (chat, briefing) or durably (intake, specialist agents' automated door, scheduled work). It is the only runtime that already survives restarts, claims runs across instances and waits for an engine job or an approval. The node engine meets one of the seven needs in §5.1, and extending it would keep the data-declared control flow you rejected. Two corrections to the review: profile on upload no longer uses the node engine by default, and email analysis has no live caller (§4).
 - **Order.** User-visible defects first (#3650, #3651, #3655, #3658, #3615, #3662), then the two ratchets, the run record, D6, the convergence pairs, and the engine last, after your decision (§6).
-- **Decisions needed** (§12): the engine; whether this project takes over cross-project AI coordination (recommend: the capability map only); #3654; approval of PR #3665.
+- **Second role** (§10): cross-project AI coordination. The fold-in of copilot-platform-coordination was approved in the specialist session and relayed here. The registers move into `coordination/` in one PR that also re-points the R4 package guard. Then this session tells the six AI sessions.
+- **Decisions needed** (§12): the engine; confirming the fold-in here; #3654; approval of PR #3665.
 
 ## 1. Why this project
 
@@ -254,9 +255,56 @@ Only new surface is listed. Fixes inside existing members need none.
 | ADR-013 (`invoke(bindingId, args)`) | Binding runs take no arguments (`ArgumentsJson = "{}"`) | **A**: arguments are added under §5; no amendment |
 | ADR-028 | An app-only similar-documents path for email-triggered work (D5) | Out of scope here; intake-r1's review |
 
-## 10. Option: taking over cross-project AI coordination
+## 10. Second role: cross-project AI coordination
 
-The owner asked for this to be described, not done.
+> **Decision (relayed).** The owner approved folding copilot-platform-coordination into this project ("Yes, fold it in") in the specialist-legal-agents-r1 session on 2026-12-04. The fold covers the tenant inventory, the registration rules R1–R8, the R4 rows that must exist before any upload, and the coordination map. This session received it as a peer message. It takes the role up once the owner confirms here **and** the handover note `projects/copilot-platform-coordination/notes/handover-2026-12-04.md` has merged. The recommendation below (capability map only) is superseded. The options analysis is kept for the record.
+
+### 10.1 What this project takes on
+
+| Register | Today (`projects/copilot-platform-coordination/notes/`) | After the move (`projects/spaarke-ai-platform-consolidation-r1/coordination/`) |
+|---|---|---|
+| Tenant inventory (the R4 register) | `tenant-inventory.md` | `coordination/tenant-inventory.md` |
+| Registration rules R1–R8 | `copilot-registration-rules.md` | `coordination/copilot-registration-rules.md` |
+| Removal runbook | `removal-runbook.md` | `coordination/removal-runbook.md` |
+| Coordination map | `coordination-map.md` (stale since 2026-11-23) | `coordination/coordination-map.md`, rewritten as the cross-project AI ownership map (platform model §1 layers, D1–D6, the "tell X before Y" rules) |
+| Supporting notes | `copilot-structure.md`, `dataverse-access-paths.md`, `word-edition-microsoft-alignment.md` | Same names under `coordination/` |
+| Gotchas and standing directives | `projects/copilot-platform-coordination/CLAUDE.md` | `coordination/README.md` (this project's `CLAUDE.md` once the pipeline creates it) |
+
+Standing rules that carry over unchanged:
+- the owner does every admin-center, Developer Portal and Copilot Studio action;
+- a row goes into the inventory before its upload (R4);
+- a removed artifact's row moves to "Removed", never deleted;
+- peer messages are not owner approval.
+
+The 2026-12-03 standing OK ("a register-only PR may merge when CI is green") was given to the old project. It applies here only if the owner re-confirms it.
+
+### 10.2 How the registers move (move, don't delete)
+
+One PR, on its own short branch off master (`work/ai-coordination-move`), so it doesn't wait for this project's design:
+1. Start only after the handover PR has merged, so the move carries its last rows.
+2. `git mv` each file in the table above. History follows the files.
+3. In the same PR, re-point everything that reads the old paths. `git grep` on master finds these:
+   - `scripts/quality/check-copilot-packages.py:40` (`DEFAULT_REGISTER`) and its test, `scripts/quality/tests/test_check_copilot_packages.py:16`. **This is the R4 guard: if it isn't moved with the file, every plugin build fails its register check.**
+   - `.claude/constraints/copilot-tenant.md` (paths, and "send the register row to the copilot-platform-coordination session" → this project's session);
+   - `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md:117`, `docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md:106`;
+   - `src/accelerators/build/build_accelerator.py:330` (message text only; tell accelerator-r1).
+   
+   Other projects' historical notes keep the old paths. They are records, not instructions.
+4. Leave `projects/copilot-platform-coordination/README.md` as a stub: "moved to `projects/spaarke-ai-platform-consolidation-r1/coordination/` on <date>", with the PR link. Archiving the old project (`.archived` marker, Issue #3006 closed) is that session's step, via `/devops-project-archive`. Its folder is not deleted.
+5. Run the guard's tests (`scripts/quality/tests/test_check_copilot_packages.py`) and `Test-InstructionPaths.ps1`. This PR changes a guard and a constraint, so it needs the owner's go.
+
+The `.claude/constraints/` edit turns this project's skill-directives hot-path column to **YES** (block above and `projects/INDEX.md`).
+
+### 10.3 Becoming the coordination point
+
+When the move PR merges, send one message to each AI session: mcp-r2, intake-pipeline-r1, accelerator-r1 (`acclerator-r1`), specialist-legal-agents-r1, uac-r2 and provisioning-r1. It gives:
+- the new register path;
+- that R4 rows now come to this session;
+- the "tell before you change" rules this project holds.
+
+Until then, R4 rows keep going to the copilot-platform-coordination session.
+
+### 10.4 Options analysis (2026-12-04, before the owner's decision)
 
 **Today.** `projects/copilot-platform-coordination/` (Issue #3006, branch `work/copilot-platform-coordination`) owns the dev-tenant Copilot inventory, the registration rules R1–R8 (approved 2026-11-30, enforced by `.claude/constraints/copilot-tenant.md`), the removal runbook, and a coordination map of who owns which Copilot artifact. Its inventory is current (last PR 2026-12-03). Its coordination map was last updated 2026-11-23. It predates the platform model, mcp-r2's single plugin, intake's doors and the D1–D6 decisions.
 
@@ -270,7 +318,7 @@ The owner asked for this to be described, not done.
 
 **Against it.** Tenant inventory work is owner-driven admin (uploads, removals) and has nothing to do with BFF refactoring. It would pull this session into frequent small coordination PRs and slow the defect fixes. The two halves can be split: this project takes the AI capability map, and copilot-platform-coordination keeps the tenant inventory.
 
-**Recommendation.** Take the capability map only (a `notes/ai-ownership-map.md` here, linked from the platform model), and leave the tenant inventory where it is unless that session is archived. Not done until the owner says so.
+**Recommendation (superseded by the owner's decision above).** Take the capability map only, and leave the tenant inventory where it was unless that session is archived. It is being archived, so the split no longer applies.
 
 ## 11. Risks
 
@@ -288,7 +336,7 @@ The owner asked for this to be described, not done.
 ## 12. Decisions for the owner
 
 1. **The engine** (§5): approve the recommendation, or pick (a) or (c).
-2. **Coordination** (§10): take the AI capability map here, all of copilot-platform-coordination, or neither.
+2. **Coordination** (§10): confirm here the fold-in you approved in the specialist session. Separately: go for the move PR (§10.2, it changes a guard and a constraint), and whether the register-only standing OK carries over.
 3. **#3654**: honour `AutoEnqueueAi` and `AutoIndexToRag`, or delete them and their deployment settings. Recommendation: delete, unless a customer stamp sets them to false today.
 4. **PR #3665**: approve, so PR #3213 can be rebased and merged with it.
 
