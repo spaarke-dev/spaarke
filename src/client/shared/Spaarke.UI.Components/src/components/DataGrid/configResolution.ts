@@ -191,6 +191,9 @@ export function parseLayoutColumns(layoutXml: string | undefined): {
   }
 }
 
+/** A Dataverse logical-name shape: letters, digits, underscore; not starting with a digit. */
+const LOGICAL_NAME = /^[a-z_][a-z0-9_]*$/i;
+
 /**
  * The attribute logical names the grid needs entity metadata for: every layoutXml
  * column, every column the config record declares, and every attribute a filter
@@ -203,6 +206,11 @@ export function parseLayoutColumns(layoutXml: string | undefined): {
  * option-set chip without options. Returns `undefined` when nothing is declared,
  * so the caller falls back to the argument-less call.
  *
+ * Only primary-entity logical names are returned: link-entity aliased columns
+ * (`alias.attr`), `_x_value` lookup keys (mapped to `x`) and anything that is not a
+ * logical-name shape are dropped or normalised, so `getEntityMetadata` is never asked
+ * for a name it may reject.
+ *
  * Pure; order-stable; de-duplicated.
  */
 export function collectRequestedAttributeNames(
@@ -210,8 +218,16 @@ export function collectRequestedAttributeNames(
   configRecord: DataGridConfiguration | null | undefined
 ): string[] | undefined {
   const names = new Set<string>();
-  const add = (name: unknown): void => {
-    if (typeof name === 'string' && name.trim().length > 0) names.add(name.trim());
+  const add = (raw: unknown): void => {
+    if (typeof raw !== 'string') return;
+    let name = raw.trim();
+    // A link-entity column ("alias.sprk_name") belongs to another entity: not an attribute of the primary one.
+    if (name.length === 0 || name.includes('.')) return;
+    // A Web API lookup key ("_x_value") is the attribute "x" (layoutXml does not normally carry it; row keys do).
+    const lookupKey = /^_(.+)_value$/.exec(name);
+    if (lookupKey) name = lookupKey[1];
+    if (!LOGICAL_NAME.test(name)) return;
+    names.add(name);
   };
 
   for (const col of parseLayoutColumns(layoutXml).columns) add(col.name);

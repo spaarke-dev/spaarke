@@ -138,6 +138,21 @@ describe('collectRequestedAttributeNames', () => {
     ]);
   });
 
+  it('requests only primary-entity logical names: link-entity aliases dropped, _x_value mapped to x', () => {
+    const layout =
+      "<grid name='result' object='1' jump='sprk_name' select='1'><row name='result' id='sprk_invoiceid'>" +
+      "<cell name='sprk_name' width='200'/><cell name='sprk_matter' width='120'/>" +
+      "<cell name='_sprk_client_value' width='120'/><cell name='a_1b2c.sprk_name' width='120'/>" +
+      "<cell name='bad name' width='50'/><cell name='1abc' width='50'/></row></grid>";
+    const names = collectRequestedAttributeNames(layout, {
+      _version: '1.0',
+      source: { type: 'inline', fetchXml: FETCH, layoutXml: layout },
+      columns: { 'alias.statuscode': { width: 90 } },
+    } as DataGridConfiguration);
+    expect([...(names ?? [])].sort()).toEqual(['sprk_client', 'sprk_matter', 'sprk_name']);
+    expect(collectRequestedAttributeNames("<grid><row><cell name='a.b'/></row></grid>", null)).toBeUndefined();
+  });
+
   it('returns undefined when nothing is declared, and tolerates a null configuration and malformed layout', () => {
     expect(collectRequestedAttributeNames(undefined, null)).toBeUndefined();
     expect(collectRequestedAttributeNames('<grid', undefined)).toBeUndefined();
