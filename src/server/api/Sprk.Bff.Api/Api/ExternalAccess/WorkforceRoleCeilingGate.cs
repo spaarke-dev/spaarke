@@ -271,13 +271,23 @@ internal static class WorkforceRoleCeilingGate
         (DecisionRecordTable, AccessRights.Read), (SignalTable, AccessRights.Read));
 
     /// <summary>
-    /// <c>GET /invoice-submissions/firm-records</c>: Read on the three core tables whose ids it returns, and Create on
-    /// <c>sprk_invoicesubmission</c>. The handler offers only the records the caller can submit on, so this mirrors
+    /// <c>GET /invoice-submissions/firm-records</c>, the route's own ceiling: Create on <c>sprk_invoicesubmission</c>, the part
+    /// every kind's submit shares. The core tables are NOT here (owner 2026-12-03, #3159): the handler offers a kind only when
+    /// the role admits <see cref="SubmitInvoiceFlowTo"/> for its table, so a role that submits to projects only can still use
+    /// the picker (it is offered projects), and a kind the role cannot submit to is never offered. This mirrors
     /// <c>/me/entitlements</c> offering a service-request type only when the role holds Create on it.
     /// </summary>
     internal static readonly IReadOnlyList<WorkforceCeilingRequirement> ListInvoiceFirmRecords = Set(
-        (MatterTable, AccessRights.Read), (ProjectTable, AccessRights.Read), (WorkAssignmentTable, AccessRights.Read),
         (InvoiceSubmissionTable, AccessRights.Create));
+
+    /// <summary>
+    /// The whole submit flow for ONE core table (<paramref name="coreTable"/>), as the firm-records picker offers it: Read on the
+    /// table whose ids it returns, plus <see cref="SubmitInvoiceTo"/> for it (the submit route's own set). The picker lists a
+    /// kind only when the role admits this set; <c>GET /me</c>'s <c>canSubmitInvoice</c> uses the same member, so the flag and the
+    /// picker cannot disagree.
+    /// </summary>
+    internal static IReadOnlyList<WorkforceCeilingRequirement> SubmitInvoiceFlowTo(string coreTable) =>
+        SubmitInvoiceTo(coreTable).Concat(Set((coreTable, AccessRights.Read))).ToArray();
 
     /// <summary>
     /// The table whose rows a <c>/me/entitlements</c> module code shows (review round 1 F2; design note §5: "never shows a
