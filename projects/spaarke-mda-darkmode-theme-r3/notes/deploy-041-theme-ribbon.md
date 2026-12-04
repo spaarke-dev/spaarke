@@ -172,3 +172,11 @@ Inputs: one-table list + the sprk_matter part of command-bar-standard.json (10 a
 Result 17:4xZ–17:43:09Z: **stopped before any import or publish.** Both packages packed; `Import-SolutionScoped.ps1` refused (D-103): publishing `sprk_matter` would also publish a pending, unpublished change that is not ours: the "Matter main form" (systemform 4fa382f2-c273-f011-b4cb-6045bdd6a665). Not from spike A (it used form copies, all reverted).
 Checked afterwards (read-only): no `SpaarkeThemeSwitchRibbons` solution on dev; sprk_matter still has its 1 old theme menu and no ThemeSwitch; the application ribbon still has its 6 theme nodes. Dev unchanged apart from the step-3 web resource.
 Waiting on the owner: publish or discard the pending Matter form change first, or re-run with `-AllowPendingCollateral` (publishes it too).
+
+## Step 5 retry: pilot -Apply, sprk_matter only (owner published the Matter main form and all customizations first; uac-r2 clear again)
+Finished 18:31:37Z, exit 0: "APPLIED and VERIFIED". sprk_matter: removed 19 old theme nodes, added 13 (switch on grid and form). Application ribbon: the 6 `sprk.Global.ThemeMenu.*` nodes removed. New unmanaged solution `SpaarkeThemeSwitchRibbons` imported and scoped-published (1 entity); ApplicationRibbon imported and scoped-published; no tenant-wide publish. Verify: one switch on grid and form, none on a subgrid, 10 command-bar changes in place, all 240 before-commands present, all 220 before-controls accounted for; application: all 424 before-commands present. WorkDir: scratchpad `pilot/work2` (before.json there).
+Note: during the SpaarkeMaster unpack pac printed "Could not find a part of the path ...\botcomponents\cr140_SpaarkeDataverseMCP.topic..." (Windows path length under the long scratchpad WorkDir). Only RibbonDiffs are read from that export, so no effect here; use a short -WorkDir (e.g. C:\tmp\ts) for the full run.
+
+## Step 6: -Verify -BeforeList, three reads
+Run 1 PASSED; run 2 FAILED (old `sprk.ThemeMenu.Matter.*` commands still present and the new switch commands missing their rule/function — one server still serving cached commands); run 3 PASSED. This is the known per-server ribbon command cache lag (commands/rules cached for hours); not re-imported.
+Browser check: the in-app browser needs a sign-in; asked the owner to look.
