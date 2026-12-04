@@ -357,7 +357,7 @@ public class BudgetInquiryEmailFilingTests
                 .ReturnsAsync(Guid.NewGuid());
 
             var dispatcher = new CommunicationChannelDispatcher(
-                new ICommunicationChannelSender[] { new AcceptingSender() }, Array.Empty<ICommunicationArchiver>());
+                new ICommunicationChannelSender[] { new AcceptingSender(Sent) }, Array.Empty<ICommunicationArchiver>());
 
             IThreadResolver? threadResolver = realThreads
                 ? new ThreadResolver(
@@ -374,6 +374,9 @@ public class BudgetInquiryEmailFilingTests
         }
 
         public CommunicationService Service { get; }
+
+        /// <summary>DI-195 (#3617): every request the channel was handed, in order (what the core finally sent, with its Reply-To).</summary>
+        public List<ChannelSendRequest> Sent { get; } = [];
 
         public RecordOwnershipResolverDouble Ownership { get; }
 
@@ -424,12 +427,15 @@ public class BudgetInquiryEmailFilingTests
         }
     }
 
-    private sealed class AcceptingSender : ICommunicationChannelSender
+    private sealed class AcceptingSender(List<ChannelSendRequest> sent) : ICommunicationChannelSender
     {
         public CommunicationType SupportedType => CommunicationType.Email;
 
-        public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = "<inquiry@contoso.com>" });
+        public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default)
+        {
+            sent.Add(request);
+            return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = "<inquiry@contoso.com>" });
+        }
     }
 
     // =====================================================================================

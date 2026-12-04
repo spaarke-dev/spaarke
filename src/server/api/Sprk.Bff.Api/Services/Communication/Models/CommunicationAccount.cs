@@ -12,6 +12,13 @@ public sealed class CommunicationAccount
     public string? DisplayName { get; init; }
     public AccountType AccountType { get; init; }
 
+    /// <summary>
+    /// DI-195 (#3617): true only when Dataverse returned <c>sprk_accounttype</c> for this row. <see cref="AccountType"/> reads as
+    /// <see cref="Models.AccountType.SharedAccount"/> when the column is absent, so a check that must know the type is really Shared
+    /// reads this first. False for a row cached before this flag existed (it is read again within the cache's TTL).
+    /// </summary>
+    public bool AccountTypeIsSet { get; init; }
+
     /// <summary>Maps to Dataverse field sprk_sendenabled.</summary>
     public bool SendEnabled { get; init; }
 

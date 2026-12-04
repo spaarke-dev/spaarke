@@ -10,8 +10,8 @@
  * The server re-checks the caller's effective level on every grant (ADR-028 A1); this only decides what is shown.
  *
  * THE DIALOG. `InviteUserDialog`, a `SprkModal` child of the record (Cancel on the left; Esc and the backdrop close neither the
- * dialog nor the record and keep what was typed; the x and Cancel close it; focus returns to the control that opened it,
- * `useChildDialog`). It lists only the levels at or below the caller's own and shows the server's refusals verbatim. A grant
+ * dialog nor the record and keep what was typed; the x and Cancel close it; the SprkModal returns focus to the control that
+ * opened it, #2707). It lists only the levels at or below the caller's own and shows the server's refusals verbatim. A grant
  * in flight holds the record (`onBusyChange`). After a grant the host asks the Contacts section to re-read
  * (`refreshSection('contacts')`), so the new grant shows in "Access you granted".
  */

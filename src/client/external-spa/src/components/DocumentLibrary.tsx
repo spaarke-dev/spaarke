@@ -17,7 +17,8 @@
  *
  * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload AND the list's
  * `canDelete` (R4 D-27: the delete route's list-level answer, absent = no), a row the caller
- * created (creator stamp = the signed-in principal) shows Delete, which asks first (shared ConfirmModal). 204 removes the
+ * created (creator stamp = the signed-in principal) and whose own `canDelete` (#3433: answered for a Dataverse-decided caller
+ * only) is absent or `true` shows Delete, which asks first (shared ConfirmModal). 204 removes the
  * row; a 403 / 409 / 503 / 500 shows a message and the row stays. Without `caller`, or for a View-only caller, there is no
  * Delete.
  *
@@ -71,16 +72,9 @@ import {
   type DocumentRoot,
   type ODataDocument,
 } from '../api/web-api-client';
-import { isCreatedByCaller, type CallerIdentity } from '../api/delete-own';
+import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
-import {
-  currentFocusTarget,
-  type FocusTarget,
-  restoreFocusTo,
-  useChildDialog,
-  useOfferCreateAction,
-  type CreateActionReporter,
-} from './createAction';
+import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
 import { bffApiCall, bffApiBlob, problemMessage } from '../auth/bff-client';
 import { levelVerdictOf, listCreateRightOf } from './record/recordAccess';
 import { gridDataverseClient } from '../services/gridDataverseClient';
@@ -119,6 +113,15 @@ function gridRowOf(doc: ODataDocument): Record<string, unknown> {
 /** The document a grid row stands for (the row is `gridRowOf`'s: the route's document plus the grid's own members). */
 function documentOfRow(row: Record<string, unknown>): ODataDocument {
   return row as unknown as ODataDocument;
+}
+
+/**
+ * The accessible name of a row action, made specific to its row: "Download Contract.pdf". A row with no usable name (missing,
+ * empty or blank) gets the plain action name instead ("Download"), never "Download undefined".
+ */
+function actionName(verb: string, row: Record<string, unknown>, plain: string = verb): string {
+  const name = documentOfRow(row).sprk_name;
+  return typeof name === 'string' && name.trim() ? `${verb} ${name}` : plain;
 }
 
 /** What the grid's error banner says when the list could not be read (a message fit for users: no status, no detail). */
@@ -742,6 +745,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
   // The BFF's `canDelete` on this record's document list (R4 D-27, #2962): the delete route's list-level answer, which
   // carries the workforce role's Delete. Only `true` offers Delete; null (not said, or not loaded yet) and false hide it.
+  // The per-row half (#3433) travels on each row, not here.
   const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   // True once a list read has answered, so a re-read after an upload does not withdraw the section's Upload (and with it
   // the control focus returns to).
@@ -751,9 +755,8 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // Bumped after an upload or a delete: the grid re-reads page 1 (`rowSourceKey`).
   const [reloadCount, setReloadCount] = React.useState<number>(0);
   const upload = useChildDialog();
+  // The version history's dialog (a SprkModal) returns focus to the control that opened it when it closes (#2707).
   const [versionHistoryDoc, setVersionHistoryDoc] = React.useState<ODataDocument | null>(null);
-  // The control that opened the version history, so focus returns to it when the dialog closes.
-  const versionInvoker = React.useRef<FocusTarget | null>(null);
   // Documents whose download is in flight: a second click on the same row waits for the first.
   const downloading = React.useRef<Set<string>>(new Set());
   // Task 066: why the last download failed (null = none); cleared when the next download starts.
@@ -864,15 +867,30 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // the server would refuse), and `isVisible` shows it only on a row the caller created (the server re-checks; a refusal
   // is shown as an error). R4 D-27 (#2962): the list's `canDelete` must also be a known `true` (the delete route's own
   // list-level answer, which carries the workforce role's Delete), so a role that may create but not delete a document is
-  // offered no Delete the route would refuse with 403. A failed read hides it too.
+  // offered no Delete the route would refuse with 403. A failed read hides it too. #3433: for a Dataverse-decided caller the
+  // per-row half is now answered too — the row's own `canDelete` (the route's check of Dataverse's Delete on that row), which
+  // `rowDeleteAllowed` reads; it can only hide Delete, and is absent for every other caller.
   const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;
     return [
       ...(canActOnDocuments
         ? [
-            { id: ACTION_DOWNLOAD, label: 'Download', icon: <ArrowDownloadRegular />, isVisible: hasFile },
-            { id: ACTION_VERSIONS, label: 'Version history', icon: <HistoryRegular />, isVisible: hasFile },
+            {
+              id: ACTION_DOWNLOAD,
+              label: 'Download',
+              ariaLabel: (row: Record<string, unknown>) => actionName('Download', row),
+              icon: <ArrowDownloadRegular />,
+              isVisible: hasFile,
+            },
+            {
+              id: ACTION_VERSIONS,
+              label: 'Version history',
+              ariaLabel: (row: Record<string, unknown>) =>
+                actionName('View version history for', row, 'View version history'),
+              icon: <HistoryRegular />,
+              isVisible: hasFile,
+            },
           ]
         : []),
       ...(caller && deleteAllowed
@@ -880,8 +898,10 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
             {
               id: ACTION_DELETE,
               label: 'Delete',
+              ariaLabel: (row: Record<string, unknown>) => actionName('Delete', row),
               icon: <DeleteRegular />,
-              isVisible: (row: Record<string, unknown>) => isCreatedByCaller(documentOfRow(row), caller),
+              isVisible: (row: Record<string, unknown>) =>
+                isCreatedByCaller(documentOfRow(row), caller) && rowDeleteAllowed(documentOfRow(row)),
             },
           ]
         : []),
@@ -896,7 +916,6 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           void handleDownload(doc);
           break;
         case ACTION_VERSIONS:
-          versionInvoker.current = currentFocusTarget();
           setVersionHistoryDoc(doc);
           break;
         case ACTION_DELETE:
@@ -1008,11 +1027,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           documentId={versionHistoryDoc.sprk_documentid}
           documentName={versionHistoryDoc.sprk_name}
           open={versionHistoryDoc !== null}
-          onClose={() => {
-            setVersionHistoryDoc(null);
-            restoreFocusTo(versionInvoker.current);
-            versionInvoker.current = null;
-          }}
+          onClose={() => setVersionHistoryDoc(null)}
         />
       )}
     </div>

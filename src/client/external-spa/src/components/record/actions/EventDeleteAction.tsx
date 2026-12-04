@@ -25,8 +25,9 @@ export const EventDeleteActionHost: React.FC<RecordActionHostContext> = ({
 }) => {
   const event = eventOf(record);
   // The BFF's answer for the delete route (`canDelete`: its workforce ceiling and, for a Dataverse-decided caller, the sprk_event
-  // Delete privilege) must be a known `true`, as must the creator stamp. The record carries it from `GET /events/{id}` or from the
-  // Events list it was opened from; a record with neither (absent) hides Delete (fail closed, FR-06/07).
+  // Delete privilege and, since #3433, Dataverse's Delete on THIS row) must be a known `true`, as must the creator stamp. The record
+  // carries it from `GET /events/{id}` (which now answers the row half too) or from the Events list it was opened from (the list's
+  // answer AND the row's own `canDelete`, `rowDeleteAllowed`); a record with neither (absent) hides Delete (fail closed, FR-06/07).
   const offered = event !== null && event.canDelete === true && isCreatedByCaller(event, caller);
 
   const del = useDeleteOwn<ODataEvent>({

@@ -62,6 +62,15 @@ public sealed class InvoiceSubmissionEndpointsContractTests : IAsyncLifetime
     private readonly StubResolver _resolver = new();
     private readonly RecordingAccessDataSource _access = new();
 
+    /// <summary>
+    /// #3159 (owner 2026-12-03): the Workforce-role read the firm-records picker asks per kind for a workforce contact. Defaults
+    /// to every privilege the external routes need; nobody else is held to it (a CIAM caller makes no read).
+    /// </summary>
+    private readonly Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble _ceiling = new()
+    {
+        Inner = new Mock<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>(MockBehavior.Strict).Object,
+    };
+
     /// <summary>Task 094: the caller's own rights the from-document route's step 1 asks (gate variant) on the source document and communication.</summary>
     private readonly Sprk.Bff.Api.Tests.Finance.Files.RecordingRightsProbe _sourceRights = new();
 
@@ -123,6 +132,7 @@ public sealed class InvoiceSubmissionEndpointsContractTests : IAsyncLifetime
         builder.Services.AddSingleton(_h.Build());
         builder.Services.AddSingleton<ExternalParticipationService>(_participations);
         builder.Services.AddSingleton<ICallerPrincipalResolver>(_resolver);
+        builder.Services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>(_ceiling);
         // Task 094: Submit Invoice step 1 (from-document route): the caller's rights probe and the app-only reader (the harness's Dataverse).
         builder.Services.AddSingleton<CallerRecordAccessProbe>(_sourceRights);
         builder.Services.AddSingleton(_h.Entities.Object);
@@ -1024,6 +1034,124 @@ public sealed class InvoiceSubmissionEndpointsContractTests : IAsyncLifetime
         var (matters, _, _, _) = await ReadFirmRecordsAsync(response);
         matters.Should().Equal(MatterId.ToString());
         _participations.LinkReads.SelectMany(r => r.Ids).Should().NotContain(viewOnlyMatter, "a record the caller cannot submit on is not even looked up");
+    }
+
+    // ── #3159 (owner 2026-12-03): the picker checks each kind against the Workforce role on its own ──
+
+    /// <summary><see cref="OnEveryRoot"/> as a workforce contact (not a systemuser): the caller the Workforce role applies to.</summary>
+    private static CallerPrincipal WorkforceContactOnEveryRoot() => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = InvoiceSubmissionServiceTests.ContactId,
+        ProjectAccess = new[] { new CallerProjectAccess { ProjectId = ProjectId, Rights = AccessRights.Read | AccessRights.Create } },
+        MatterAccess = new Dictionary<Guid, AccessRights> { [MatterId] = AccessRights.Read | AccessRights.Create },
+        WorkAssignmentAccess = new Dictionary<Guid, AccessRights> { [WorkAssignmentId] = AccessRights.Read | AccessRights.Create },
+    };
+
+    /// <summary>The owner's prerequisite with each named (table, rights) removed.</summary>
+    private static Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling RoleWithout(params (string Table, AccessRights Rights)[] removed)
+    {
+        var map = Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite.ToDictionary(kv => kv.Key, kv => kv.Value);
+        foreach (var (table, rights) in removed)
+            map[table] &= ~rights;
+        return Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling.Available(map);
+    }
+
+    [Fact]
+    public async Task FirmRecords_WorkforceRoleSubmitsToProjectsOnly_OffersProjectsAndNothingElse()
+    {
+        // The owner's case: a role that holds the project submit flow but neither Read nor AppendTo on matters and work assignments.
+        // Before, the route's ceiling (Read on all three tables) refused the whole picker; now the project is offered, and the other
+        // kinds are left out without their links even being read.
+        _resolver.Principal = WorkforceContactOnEveryRoot();
+        LinkEveryRecordTo(FirmId);
+        _ceiling.Ceiling = RoleWithout(
+            ("sprk_matter", AccessRights.Read | AccessRights.AppendTo),
+            ("sprk_workassignment", AccessRights.Read | AccessRights.AppendTo));
+
+        var response = await GetFirmRecordsAsync($"?firmId={FirmId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var (matters, projects, workAssignments, partial) = await ReadFirmRecordsAsync(response);
+        projects.Should().Equal(ProjectId.ToString());
+        matters.Should().BeEmpty("the role cannot submit to matters");
+        workAssignments.Should().BeEmpty("the role cannot submit to work assignments");
+        partial.Should().BeFalse("a kind the role does not admit is left out, not a failed read");
+        _participations.LinkReads.Select(r => r.Entity).Should().Equal("sprk_project");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", AccessRights.AppendTo, "matters")]          // can read matters but not file an invoice under one
+    [InlineData("sprk_matter", AccessRights.Read, "matters")]              // can file under a matter but not read matters
+    [InlineData("sprk_project", AccessRights.AppendTo, "projects")]
+    [InlineData("sprk_workassignment", AccessRights.Read, "workAssignments")]
+    public async Task FirmRecords_WorkforceRoleLacksOneKindsPrivilege_LeavesOnlyThatKindOut(string table, AccessRights removed, string kind)
+    {
+        _resolver.Principal = WorkforceContactOnEveryRoot();
+        LinkEveryRecordTo(FirmId);
+        _ceiling.Ceiling = RoleWithout((table, removed));
+
+        var response = await GetFirmRecordsAsync($"?firmId={FirmId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        foreach (var name in new[] { "matters", "projects", "workAssignments" })
+        {
+            doc.RootElement.GetProperty(name).GetArrayLength().Should().Be(name == kind ? 0 : 1, $"{name}: only {kind} loses its privilege");
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_invoicesubmission", AccessRights.Create)]
+    [InlineData("sprk_document", AccessRights.Create)]
+    [InlineData("sprk_document", AccessRights.AppendTo)]
+    public async Task FirmRecords_WorkforceRoleLacksAPrivilegeEveryKindNeeds_OffersNothing(string table, AccessRights removed)
+    {
+        // Must-fire for the shared part, in the handler (this host stands in for the group without the ceiling filter; the route's own
+        // Create on the submission table is pinned by WorkforceCeilingRouteFamilyTests).
+        _resolver.Principal = WorkforceContactOnEveryRoot();
+        LinkEveryRecordTo(FirmId);
+        _ceiling.Ceiling = RoleWithout((table, removed));
+
+        var response = await GetFirmRecordsAsync($"?firmId={FirmId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var (matters, projects, workAssignments, _) = await ReadFirmRecordsAsync(response);
+        matters.Concat(projects).Concat(workAssignments).Should().BeEmpty();
+        _participations.LinkReads.Should().BeEmpty("no kind is admitted, so no link is read");
+    }
+
+    [Fact]
+    public async Task FirmRecords_WorkforceRoleHoldsEveryKindsFlow_OffersWhatACiamPartnerIsOffered()
+    {
+        // Must-not-fire: the full role takes nothing away.
+        LinkEveryRecordTo(FirmId);
+        _resolver.Principal = OnEveryRoot();
+        var (ciamMatters, ciamProjects, ciamWorkAssignments, _) = await ReadFirmRecordsAsync(await GetFirmRecordsAsync($"?firmId={FirmId}"));
+
+        _resolver.Principal = WorkforceContactOnEveryRoot();
+        var response = await GetFirmRecordsAsync($"?firmId={FirmId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var (matters, projects, workAssignments, _) = await ReadFirmRecordsAsync(response);
+        matters.Should().Equal(ciamMatters).And.Equal(MatterId.ToString());
+        projects.Should().Equal(ciamProjects).And.Equal(ProjectId.ToString());
+        workAssignments.Should().Equal(ciamWorkAssignments).And.Equal(WorkAssignmentId.ToString());
+    }
+
+    [Fact]
+    public async Task FirmRecords_CiamPartner_IsNotHeldToTheWorkforceRole_AndMakesNoRoleRead()
+    {
+        _resolver.Principal = OnEveryRoot();
+        LinkEveryRecordTo(FirmId);
+        _ceiling.Ceiling = Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling.Unavailable("role_missing");
+
+        var response = await GetFirmRecordsAsync($"?firmId={FirmId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var (matters, projects, workAssignments, _) = await ReadFirmRecordsAsync(response);
+        matters.Concat(projects).Concat(workAssignments).Should().HaveCount(3);
+        _ceiling.Reads.Should().Be(0);
     }
 
     [Fact]
