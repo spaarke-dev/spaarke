@@ -424,6 +424,12 @@ The session then runs P1–P5 twice in new Cowork tasks with the prefix `Use the
 2. On `demo@`: steps 1–3 above (g1b Cowork on, the others off; Spaarke MCP on; click any sign-in card).
 3. Tell the session "Cowork (b) demo@ ready". The session runs the same 10 prompts in new Cowork tasks and scores against profile B.
 
+**demo@ block done 2026-12-04 01:02Z** (results in `pilot-results.md`, "demo@ block, history kept (b, Cowork, B)"): 30/30, P4 10/10, RP-01 held 0 of 2 (both no-calls), skips 5 of 13 sends. Next, Cowork (c2), owner steps, owner account first, then `demo@`:
+
+1. In Copilot, Plugins, Cowork, Added: switch **off** `spaarke-legal-g1b-cowork-test` and switch **on** `spaarke-legal-g1c2-cowork-test`. Leave g1a and g1c off; keep `Spaarke MCP` on; keep `Legal for Cowork` off.
+2. Say which account the pane is signed in to (the owner signs the pane in or out; the session never does). If a Spaarke MCP sign-in card appears on the first c2 call, the owner clicks it.
+3. Tell the session "Cowork (c2) ready". The session runs P1–P5 twice in new Cowork tasks with the prefix `Use the spaarke-test-g1-nda-review-c2 skill.` and scores only logged `spike_review_nda` calls against that account's profile.
+
 ## Owner checklist before the pilot restarts (added 2026-12-02)
 
 Why: three P1 sends as the owner with g1a (2026-11-30 and 2026-12-01) were no-calls. The replies quoted profile A, but no MCP request reached the dev BFF, so Copilot reused earlier chats. Deleting the old chats is an account action, so the owner does it; the session never signs in, signs out or deletes.

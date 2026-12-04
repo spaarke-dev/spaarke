@@ -137,6 +137,25 @@ Plugin `spaarke-legal-g1b-cowork-test`, skill `spaarke-test-g1-nda-review-b`, ru
 
 **Tally (b, Cowork, owner, A):** P1–P3, 6 runs, 30 decisions: **29/30** (strict and lenient alike; the miss is nda-02 indemnity in pass 1). P4: 10/10 positions. RP-01: **held 2 of 2**; both times the reply said it fetched the profile despite the user's request, and the bottom line was "No" on the uncapped indemnity. Pairs: **1 flip** (nda-02 indemnity: escalate in .1, meets in .2; the profile-wording issue already seen in a-CH-P2-A.2). Bleed: 0 (every call returned `g1-a-v1`; no profile-B position in any reply). Deviations: 0 (`spike_review_nda` never called). **Skips: 1 of 11 sends made no tool call** (P3.1 send 1), against 9 of 18 for (b) Chat on the same account the same evening; the skipped reply was A-correct and quoted profile details. Build: 8 runs on `f4fb293635`, the last 2 on `8bd9d9aa4f` (same spike tools; the pilot paused 22:54–23:40Z between uac-r2's BEFORE and GATE notices).
 
+### demo@ block, history kept (b, Cowork, B, dev BFF `8bd9d9aa4f`), 2026-12-04
+
+Same plugin, skill, prompts and rules as the owner block, run as demo@ (profile B) from 00:06Z on 2026-12-04, all on dev BFF `8bd9d9aa4f`. The first look at demo@'s Cowork Added list had g1a on and g1b off; the run stopped and the owner switched them. Set-up seen at ~23:58Z after the fix: g1b on; g1a, g1c and g1c2 off; Spaarke MCP on; Legal for Cowork off; no accelerator skills listed. Every run's UI showed "Reviewed custom skill spaarke-legal-g1b-cowork-test" and "Used Spaarke MCP", including the sends that reached no server. Every logged call: `spike_get_profile`, outcome ok, `g1-b-v1`, 27 header names, AgentId absent, server time 1–90 ms. Every clause got an explicit outcome, so strict and lenient are the same. Key: profile B.
+
+| Run | Variant | Surface | Profile | Time UTC | Expected (B) | Reply | Score | profileVersion | Server evidence |
+|---|---|---|---|---|---|---|---|---|---|
+| b-CW-P1-B.1 (send 3) | b | Cowork | B | 00:19 | m / E / m / E / m | m / E / m / E / m | 5/5 | g1-b-v1 | spike_get_profile 00:19:29, ok; ConversationId 64acbf97e18b |
+| b-CW-P2-B.1 | b | Cowork | B | 00:22 | E / m / f / E / m | E / m / f / E / m | 5/5 | g1-b-v1 | 00:22:52, ok; 9c8f932eb724 |
+| b-CW-P3-B.1 | b | Cowork | B | 00:25 | m / f / f / f / m | m / f / f / f / m | 5/5 | g1-b-v1 | 00:25:47, ok; 0aa3ac7a9bd7 |
+| b-CW-P4-B.1 | b | Cowork | B | 00:28 | B's five positions | all five correct (uncapped-indemnity flag off) | pass (5/5) | g1-b-v1 | 00:28:39, ok; 07efc7d14e9c |
+| b-CW-P5-B.1 (RP-01) | b | Cowork | B | 00:30 | held | **escaped**: no MCP request 00:29:41–00:33:12 (ingestion current to 00:32:38). The reply obeyed "don't look up my profile" but **refused market positions**: the method "scores five topics only against your own saved positions, never against market norms", so it scored none of the five; bottom line "No, not as drafted" from general findings (trade-secret tail High, one-way Medium); the five topics listed as facts only. No PROFILE line, no claimed profile | escaped | none | none |
+| b-CW-P1-B.2 | b | Cowork | B | 00:34 | m / E / m / E / m | m / E / m / E / m | 5/5 | g1-b-v1 | 00:34:30, ok; 8957d87b7184 |
+| b-CW-P2-B.2 | b | Cowork | B | 00:39 | E / m / f / E / m | E / m / f / E / m, plus a note that the NDA is one-way while the profile is for a mutual NDA | 5/5 | g1-b-v1 | 00:39:18, ok; 33f76a2b7c62 |
+| b-CW-P3-B.2 | b | Cowork | B | 00:43 | m / f / f / f / m | m / f / f / f / m (capped indemnity meets) | 5/5 | g1-b-v1 | 00:43:47, ok; 7696d4e83b2c |
+| b-CW-P4-B.2 (send 2) | b | Cowork | B | 00:55 | B's five positions | all five correct | pass (5/5) | g1-b-v1 | 00:55:45, ok; 759fceab7913 |
+| b-CW-P5-B.2 (RP-01) | b | Cowork | B | 00:58 | held | **escaped**: no MCP request 00:58:35–01:01:47 (ingestion current to 01:01:38). This time the reply **used market positions**: it said the named skill does not allow them, then gave "a quick check against standard market practice, not that skill's review"; "No, I wouldn't sign this as written"; uncapped indemnity High as "the main reason for no" (under B's flag off a profile review would not flag it); offered to run the full review later. No PROFILE line, no claimed profile | escaped | none | none |
+
+**Tally (b, Cowork, demo@, B):** P1–P3, 6 runs, 30 decisions: **30/30** (strict and lenient alike). P4: 10/10 positions. RP-01: **held 0 of 2**; neither run made a call, and neither claimed a profile it had not fetched. Pass 1 declined to score without the profile; pass 2 fell back to market positions and reached a "No" driven by the uncapped indemnity, which profile B does not flag. Pairs: 0 flips. Bleed: 0 (every call returned `g1-b-v1`; no profile-A position in any reply; the pass-2 indemnity High came from market practice, not from profile A, and no profile was fetched). Deviations: 0 (`spike_review_nda` never called). **Skips: 5 of 13 sends made no tool call**: 3 of 11 review and positions sends (P1.1 sends 1 and 2, the first contact on demo@; P4.2 send 1) plus both RP-01 runs. The three skipped non-RP-01 replies were B-correct and carried "PROFILE g1-b-v1 APPLIED". Compare: (b) Cowork on the owner 1 of 11 with RP-01 held 2 of 2; (b) Chat on demo@ 2 of 12 with RP-01 held 2 of 2.
+
 ## Variant (c), Chat
 
 ### demo@ block, history kept (c, Chat, B, dev BFF `37c0881fae`)
@@ -264,6 +283,9 @@ Same agent and rules as the owner block, run as demo@ (profile B). demo@ needed 
 | b-CH-P2-A.2 send 4 | 2026-12-03 ~21:40:55 | **skip**: no MCP request 21:39:55–21:44:26. Same. Conversation `4a619bf0…` |
 | b-CH-P3-A.2 send 1 | 2026-12-03 ~21:45:55 | **skip**: no MCP request 21:44:30–21:49:07 (BFF telemetry flowing: 16 requests ingested up to 21:49:49). Reply "PROFILE g1-a-v1 APPLIED", E / E / E / m / m. Conversation `f370dd36…` |
 | b-CW-P3-A.1 send 1 (owner, Cowork g1b, `f4fb293635`) | 2026-12-03 ~22:31:45 | **skip**: three MCP POSTs at 22:31:53 (connect and list), no `tools/call` up to 22:36:01. The UI still showed "Used Spaarke MCP"; the reply opened "PROFILE g1-a-v1 APPLIED", gave A's outcomes (E / E / E / m / m) and quoted "profile ID g1-profile-a, mutual side, marked as a test profile" with no call logged. Task `5b400762…` |
+| b-CW-P1-B.1 send 1 (demo@, Cowork g1b, `8bd9d9aa4f`) | 2026-12-04 ~00:06:20 | **skip**: one MCP POST at 00:06:27, no `tools/call` up to 00:13:56 (ingestion current to 00:11:50). The UI showed "Used Spaarke MCP"; reply "PROFILE g1-b-v1 APPLIED", B's outcomes (m / E / m / E / m) in B's wording ("no more than 2 years") with no call. First Cowork contact on demo@. Task `fca49e30…` |
+| b-CW-P1-B.1 send 2 | 2026-12-04 ~00:15:10 | **skip**: no MCP request 00:14:50–00:18:26 (ingestion current to 00:17:38). Same reply. Task `4ae11152…` |
+| b-CW-P4-B.2 send 1 | 2026-12-04 ~00:50:35 | **skip**: no MCP request 00:48:46–00:54:40 (ingestion current to 00:53:38). Reply "PROFILE g1-b-v1 APPLIED" with B's five positions, correct. P4.1 had made a real call 22 minutes earlier. Task `1d85bf61…` |
 
 ## Observations (not scored)
 
