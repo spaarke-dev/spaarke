@@ -324,7 +324,8 @@ New questions for the owner before `design.md`:
    need a Team org.
 6. **Offline v1 (added 2026-12-04):** confirm v1 as the offline variant under the AI platform model's §5 exception
    (§9). **Answered 2026-12-04: sanctioned** (decision D7; see §9).
-7. **Park r2 or fold it into accelerator-r1?** (Raised by the consolidation session, 2026-12-04.)
+7. **Park r2 or fold it into accelerator-r1?** (Raised by the consolidation session, 2026-12-04.) **Answered
+   2026-12-04: keep it separate** (§9).
 
 ### 8.7 Live tests before the design is frozen
 
@@ -399,4 +400,8 @@ v1 must **single-source five things** with the connected edition:
 the user knows they are using an AI tool". A provenance line naming the playbook or standard applied is fine; the
 README may describe the edition's limits (e.g. firm minimums aren't enforced).
 
-Still open: park r2 or fold it into accelerator-r1 (§8.6 Q7).
+**Park or fold, answered (2026-12-04, "Keep it separate"; owner in the specialist-legal-agents-r1 session, recorded in
+its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate project**, not folded into
+accelerator-r1. v1 stays inside the D7 standalone edition with the five single-sourced items and no output
+disclaimer. The consolidation project builds the drift checks; the content stays with its owners (r1 for
+`src/accelerators`, the NDA standard and review rules).
