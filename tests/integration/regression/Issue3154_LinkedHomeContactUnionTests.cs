@@ -915,7 +915,8 @@ public class Issue3154_LinkedHomeContactUnionTests
         store.Setup(s => s.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ContactLookup.Of(new ContactBindingRow(
                 LinkedContact, 0, HomeOid.ToString("D"), ContactBindingDecision.WorkforceHomePlaneValue,
-                RawExternalTenantId: HomeTenant.ToString("D")) { RemovedMarkerUnproven = true }));
+                RawExternalTenantId: HomeTenant.ToString("D"))
+            { RemovedMarkerUnproven = true }));
         var binder = new ContactIdentityBinder(store.Object, Tenants(CustomerTenant), new FakeTimeProvider(Now),
             NullLogger<ContactIdentityBinder>.Instance, NoOwnerUnderTest);
 
