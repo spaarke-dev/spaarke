@@ -19,8 +19,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
-using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -118,6 +118,38 @@ public sealed class ExternalEventResolverFieldsWriteTests
             "an unreadable record type is not an absent one: the create is never written without its type bind");
     }
 
+    // ── #1409: a root-name read that fails refuses the create; a 404 does not ──────────────────────────────────
+
+    [Theory]
+    [InlineData(RootAnswer.Fault)]
+    [InlineData(RootAnswer.Transport)]
+    public async Task CreateEvent_WhenTheRootNameReadFails_RefusesTheCreate_AndPostsNothing(RootAnswer root)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(binding, recordType: RecordTypeAnswer.Row, root);
+
+        var act = () => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+
+        var refused = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refused.StatusCode.Should().Be(503);
+        refused.Code.Should().Be("event_root_unreadable");
+        refused.Title.Should().NotContainEquivalentOf("to-do");
+        wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post,
+            "an unreadable root is not a nameless one: the create is never written with an empty regarding name");
+    }
+
+    [Fact]
+    public async Task CreateEvent_WhenTheRootIsNotFound_ProceedsWithAnEmptyRegardingName()
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(binding, recordType: RecordTypeAnswer.Row, RootAnswer.NotFound);
+
+        await service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+
+        var body = Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!);
+        body["sprk_regardingrecordname"].Should().Be(string.Empty, "a 404 keeps the empty name; only a failed read refuses");
+    }
+
     // ── An invalid request makes no Dataverse call at all ──────────────────────────────────────────────────────
 
     [Fact]
@@ -168,6 +200,8 @@ public sealed class ExternalEventResolverFieldsWriteTests
 
     private enum RecordTypeAnswer { Row, None, Fault }
 
+    public enum RootAnswer { Name, NotFound, Fault, Transport }
+
     private static Dictionary<string, string?> Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -176,7 +210,7 @@ public sealed class ExternalEventResolverFieldsWriteTests
     }
 
     private static (ExternalDataService Service, RecordingHandler Wire, ListLogger Log) NewService(
-        ExternalDataService.TodoRootBinding binding, RecordTypeAnswer recordType)
+        ExternalDataService.TodoRootBinding binding, RecordTypeAnswer recordType, RootAnswer root = RootAnswer.Name)
     {
         var wire = new RecordingHandler(request =>
         {
@@ -194,7 +228,15 @@ public sealed class ExternalEventResolverFieldsWriteTests
                 };
             }
             if (url.Contains($"/{binding.EntitySet}({RootId})"))
-                return Json(HttpStatusCode.OK, $"{{\"{binding.DisplayNameAttribute}\":\"The Root\"}}");
+            {
+                return root switch
+                {
+                    RootAnswer.NotFound => Json(HttpStatusCode.NotFound, "{}"),
+                    RootAnswer.Fault => Json(HttpStatusCode.InternalServerError, "{}"),
+                    RootAnswer.Transport => throw new HttpRequestException("connection reset"),
+                    _ => Json(HttpStatusCode.OK, $"{{\"{binding.DisplayNameAttribute}\":\"The Root\"}}"),
+                };
+            }
             return Json(HttpStatusCode.NotFound, "{}");
         });
 
