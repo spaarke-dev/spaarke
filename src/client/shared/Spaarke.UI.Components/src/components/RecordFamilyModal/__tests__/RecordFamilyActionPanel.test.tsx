@@ -41,7 +41,7 @@ const SKIPPED_RULES_TEXT =
 
 /** #2181: the fixed line naming the Copy rules skipped for Sync Mode One-time, built from the structured column list only. */
 const oneTimeText = (columns: string) =>
-  `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns}. An administrator can set these rules to Manual Refresh to push them.`;
+  `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
 
 const MATTER = 'aaaaaaaa-0000-0000-0000-000000000001';
 const EVENT_A = 'eeeeeeee-0000-0000-0000-00000000000a';
@@ -293,7 +293,7 @@ describe('RecordFamilyActionPanel', () => {
       preview: b =>
         b.targetEntity === 'sprk_event'
           ? previewBody([CHANGE_A], { skippedRuleCount: 1, oneTimeRuleColumns: [] })
-          : (({ changes, ...rest }) => ({ ...rest, changes }))(previewBody([{ ...CHANGE_A, recordId: INVOICE_A }])),
+          : previewBody([{ ...CHANGE_A, recordId: INVOICE_A }]),
     });
     renderPanel({ authenticatedFetch: fetchFn, rows: [...ROWS, { table: 'sprk_invoice', id: INVOICE_A }] });
 

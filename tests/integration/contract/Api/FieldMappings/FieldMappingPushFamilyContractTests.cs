@@ -368,6 +368,46 @@ public partial class FieldMappingPushFamilyContractTests
         warnings.Should().NotContain("None of this profile's rules is set to be pushed.");
     }
 
+    /// <summary>
+    /// #2181, the case the issue is about: a profile that pushes something AND has a new rule left at One-time. The preview lists
+    /// the Manual Refresh rule's change and names the One-time rule's column; the apply writes the Manual Refresh column only and
+    /// names the One-time column too. (Covers the preview return and the main apply return, not only the no-rule early return.)
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AProfileThatPushes_WithANewOneTimeRule_NamesIt_OnThePreviewAndTheApply(bool preview)
+    {
+        var manual = PushHost.Rule(Column, 0, Column, 0);
+        manual.SyncMode = SyncMode.ManualRefresh;
+        var oneTime = PushHost.Rule("sprk_other", 0, "sprk_other", 0);
+        oneTime.SyncMode = SyncMode.OneTime;
+        await using var world = await World.StartAsync(writable: [ChildA], rules: [manual, oneTime]);
+        world.Dataverse.Current[ChildA] = "OLD";
+
+        var response = await world.PostAsync(preview
+            ? new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = true, childIds = (Guid[]?)null }
+            : new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = false, childIds = (Guid[]?)[ChildA] });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = JsonNode.Parse(body)!;
+        json["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal("sprk_other");
+        json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).Should().ContainSingle(w =>
+            w.Contains("\"sprk_other\"", StringComparison.Ordinal) && w.Contains("Manual Refresh", StringComparison.Ordinal));
+        if (preview)
+        {
+            json["changes"]!.AsArray().Should().ContainSingle().Which!["column"]!.GetValue<string>().Should().Be(Column);
+            world.Host.Writes.Should().BeEmpty("a preview writes nothing");
+        }
+        else
+        {
+            json["updatedCount"]!.GetValue<int>().Should().Be(1);
+            world.Host.Writes.Should().NotBeEmpty().And.OnlyContain(w => w.Payload.ContainsKey(Column) && !w.Payload.ContainsKey("sprk_other"));
+        }
+    }
+
     /// <summary>Task 076c: an active profile whose rules are all off returns no rules at all. A preview must still answer AS a
     /// preview (the Family page throws on a 200 that is not), and an apply keeps its ordinary answer.</summary>
     [Theory]

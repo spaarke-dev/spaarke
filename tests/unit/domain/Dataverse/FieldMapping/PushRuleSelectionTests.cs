@@ -93,6 +93,31 @@ public class PushRuleSelectionTests
         selected.Warnings.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// #2181, must not fire: a filing column (a typed filing lookup or the regarding pair) stays One-time by its class, so a rule
+    /// onto one is skipped and counted as before but never told to become Manual Refresh. Must fire alongside: the plain rule of
+    /// the same profile is named.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_workassignment", "sprk_regardingmatter")]
+    [InlineData("sprk_workassignment", " SPRK_RegardingProject ")]
+    [InlineData("sprk_project", "sprk_regardingrecordid")]
+    [InlineData("sprk_project", "sprk_regardingrecordtype@odata.bind")]
+    [InlineData("sprk_event", "sprk_regardingservicerequest")]
+    public void AOneTimeRuleOntoAFilingColumn_IsSkipped_ButNotNamedAsOneTime(string table, string column)
+    {
+        var filing = Rule(column, syncMode: SyncMode.OneTime);
+        var plain = Rule("sprk_description", syncMode: SyncMode.OneTime);
+
+        var selected = PushRuleSelection.Select([filing, plain], table, includeAssignedTo: false, (_, _) => false);
+
+        PushRuleSelection.IsFilingColumn(table, column).Should().BeTrue();
+        selected.Rules.Should().BeEmpty();
+        selected.SkippedCount.Should().Be(2, "selection is unchanged: the filing rule is still skipped and counted");
+        selected.OneTimeRuleColumns.Should().Equal("sprk_description");
+        selected.Warnings.Should().ContainSingle().Which.Should().Contain("\"sprk_description\"");
+    }
+
     /// <summary>#2181, must not fire: a Manual Refresh rule, and a rule with no target column, are not named as One-time.</summary>
     [Fact]
     public void AManualRefreshRule_AndARuleWithNoTarget_AreNotNamedAsOneTime()

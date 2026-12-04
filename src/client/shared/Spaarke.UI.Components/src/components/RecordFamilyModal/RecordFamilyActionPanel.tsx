@@ -133,7 +133,7 @@ const SKIPPED_RULES_TEXT =
  * never shown.
  */
 export function oneTimeRulesText(columns: readonly string[]): string {
-  return `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns.join(', ')}. An administrator can set these rules to Manual Refresh to push them.`;
+  return `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns.join(', ')}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
 }
 
 type Phase =
