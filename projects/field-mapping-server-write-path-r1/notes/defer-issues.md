@@ -581,4 +581,4 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1409 (existing to-do issue; comment added for the event create) |
 | **Class** | Known limit, same as the to-do create. `GetRootDisplayNameAsync` treats a failed read as "no row", so the create proceeds with an empty `sprk_regardingrecordname` and a log line. Never refuses a create. |
 | **Need** | One fix for both creates: a fail-loud read, and refuse with 503 if the name is required. |
-| **Status** | Filed (on #1409). |
+| **Status** | Fix in review: task 078, PR #3629 (both creates refuse a failed read with a 503 after the access gate). Close when it merges. |
