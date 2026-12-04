@@ -122,6 +122,16 @@ no `MainTab.Actions` group at all: the app drops a button whose command its own 
 (2026-11-30, converged about 5 h after the import). Not re-imported (a re-import restarts the wait). Re-check later; no conclusion
 on render until the client feed has the command.
 
+Second check (2026-12-04 02:01Z–02:04Z, 1 h 13 min after GO 1, read-only): **still not rendered** on the grid bar or its overflow.
+The app's own ribbon feed, fetched twice from the page (`GetClientMetadata`, MetadataType `ribbon`, AppId Matter Management,
+119 MB, `cache-control: no-store`), has **0** `SpikeB` matches (any case). That feed does carry per-table theme menus (1,172
+`ThemeMenu` matches, e.g. `sprk.ThemeMenu.WorkAssignment.EnableRule`), so the search works. It also carries no
+`sprk.Global.ThemeMenu` element, but that is not a comparison: task 002 found the global actions' location
+(`Mscrm.GlobalTab.ApplicationCommon`) does not exist in the base ribbon, so they never render. Reading: the app feed has not picked
+up the import at all yet (whole elements missing, not only the command), consistent with the lag. If it still has 0 matches after
+about 5–6 h while `RetrieveEntityRibbon` stays 8/8, that is the spike's negative finding (the app feed does not take
+application-ribbon template-location actions) rather than lag.
+
 | Surface | Spike command rendered? |
 |---|---|
 | `sprk_budget` HomepageGrid (view) | not yet (client feed lag); server definition complete |
