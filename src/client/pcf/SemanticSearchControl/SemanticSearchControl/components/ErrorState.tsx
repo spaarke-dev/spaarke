@@ -19,6 +19,7 @@ import {
 } from '@fluentui/react-components';
 import { ErrorCircle20Regular, ArrowClockwise20Regular } from '@fluentui/react-icons';
 import { IErrorStateProps } from '../types';
+import { UNSUPPORTED_RECORD_TYPE_MESSAGE } from '../services/recordSearchScope';
 
 const useStyles = makeStyles({
   container: {
@@ -54,6 +55,11 @@ const useStyles = makeStyles({
 
 // User-friendly error messages mapping
 const getErrorMessage = (message: string, retryable: boolean): string => {
+  // A record type search does not support (#3635): already user-facing copy.
+  if (message === UNSUPPORTED_RECORD_TYPE_MESSAGE) {
+    return message;
+  }
+
   // Network errors
   if (
     message.toLowerCase().includes('network') ||
