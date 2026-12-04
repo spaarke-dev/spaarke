@@ -7,7 +7,6 @@
  * and Fluent v9; only
  * the network seam, the shared grid and the browser-only helpers are substituted.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

@@ -25,8 +25,10 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -91,7 +93,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
         upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
         var created = await upload.Content.ReadFromJsonAsync<ExternalDocumentDto>();
-        upload.Headers.Location!.ToString().Should().Be($"/api/v1/external/{segment}/{RecordA}/documents/{created!.SprkDocumentid}");
+        // #2687: Location names the content read, a route that exists; the download below follows it.
+        upload.Headers.Location!.ToString().Should().Be($"/api/v1/external/{segment}/{RecordA}/documents/{created!.SprkDocumentid}/content");
 
         // The row is bound to the ROUTE record through that type's own lookup, and owned/stored from that record.
         var row = _fixture.Data.Documents.Should().ContainSingle().Subject;
@@ -105,8 +108,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         _fixture.Uploads.Should().ContainSingle().Which.Container.Should().Be(
             segment == "servicerequests" ? Fixture.BusinessUnitContainer : Fixture.RecordContainer);
 
-        using var download = await client.GetAsync(
-            $"/api/v1/external/{segment}/{RecordA}/documents/{created.SprkDocumentid}/content");
+        using var download = await client.GetAsync(upload.Headers.Location);
         download.StatusCode.Should().Be(HttpStatusCode.OK);
         (await download.Content.ReadAsByteArrayAsync()).Should().Equal(bytes);
 
@@ -506,6 +508,141 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         (await response.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!.CanDelete.Should().BeFalse();
     }
 
+    // #3433: the privilege's depth is judged against each row's owner, so the list-level answer can say yes where the delete
+    // route's own row check (Dataverse's Delete on the ROW, delete-own step 2b) says no. For a Dataverse-decided caller each row
+    // the caller created carries that row answer; every other row is false; a contact's rows carry nothing.
+    private const string DocumentSet = "sprk_documents";
+
+    /// <summary>A Dataverse-decided systemuser whose list-level <c>canDelete</c> is true on <paramref name="segment"/>'s RecordA.</summary>
+    private CallerPrincipal DataverseDecidedDeleter(string segment)
+    {
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege, DocumentDeletePrivilege);
+        return SystemUserReading(segment, RecordA, dataverseDecides: true);
+    }
+
+    /// <summary>Each listed row's <c>canDelete</c>: <see langword="null"/> when the row carries none.</summary>
+    private static async Task<(bool? Envelope, Dictionary<Guid, bool?> Rows)> CanDeleteOfListAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        bool? Of(System.Text.Json.JsonElement e) => e.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+        return (Of(root), root.GetProperty("value").EnumerateArray()
+            .ToDictionary(r => Guid.Parse(r.GetProperty("sprk_documentid").GetString()!), Of));
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_RowCanDelete_IsTheDeleteRoutesOwnRowAnswer_OnEachRowTheCallerCreated(string segment)
+    {
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var granted = _fixture.Data.Seed(KindOf(segment), RecordA, "granted.pdf", "d", "i1", caller);
+        var denied = _fixture.Data.Seed(KindOf(segment), RecordA, "denied.pdf", "d", "i2", caller);
+        var unanswered = _fixture.Data.Seed(KindOf(segment), RecordA, "unanswered.pdf", "d", "i3", caller);
+        var notMine = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i4");
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, granted, AccessRights.Read | AccessRights.Delete)
+            .AnswerAppOnly(CallerUser, DocumentSet, denied, AccessRights.Read | AccessRights.Write)
+            .AnswerAppOnly(CallerUser, DocumentSet, unanswered, null)
+            .AnswerAppOnly(CallerUser, DocumentSet, notMine, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue("the privilege is held: the list-level answer is unchanged");
+        rows[granted].Should().BeTrue("Dataverse grants the caller Delete on this row");
+        rows[denied].Should().BeFalse("the privilege's depth does not reach this row: the route would answer 403");
+        rows[unanswered].Should().BeFalse("an unanswered question offers no Delete (the route would answer 503)");
+        rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        _fixture.Probe.AppOnlyCalls.Where(c => c.EntitySet == DocumentSet).Select(c => c.RecordId)
+            .Should().BeEquivalentTo(new[] { granted, denied, unanswered }, "only the caller's own rows are asked, once each");
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_WithoutTheListLevelAnswer_EveryRowCanDeleteIsFalse_AndNoRowIsAsked(string segment)
+    {
+        _fixture.Probe.AnswerAppOnly(CallerUser, EntitySetOf(segment), RecordA, AccessRights.Read | AccessRights.Write | AccessRights.AppendTo)
+            .HoldsAppOnly(CallerUser, DocumentCreatePrivilege);
+        var caller = _fixture.Principal = SystemUserReading(segment, RecordA, dataverseDecides: true);
+        var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, mine, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeFalse();
+        rows[mine].Should().BeFalse("the row answer never widens the list-level answer");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet);
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsCarryNoCanDelete_WithoutAskingAnyRow(string segment)
+    {
+        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
+        // the route decides), so a caller with many documents of their own keeps Delete. A row they did not create stays false.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var ids = Enumerable.Range(1, Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1)
+            .Select(n => _fixture.Data.Seed(KindOf(segment), RecordA, $"mine-{n}.pdf", "d", $"i{n}", caller))
+            .ToList();
+        foreach (var id in ids)
+            _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, id, AccessRights.Read | AccessRights.Delete);
+        var notMine = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i-staff");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows.Should().HaveCount(ids.Count + 1);
+        ids.Select(id => rows[id]).Should().OnlyContain(v => v == null,
+            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "no row is asked above the limit");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ARowStampedByTheSystemUsersLinkedContact_IsTheCallersOwn_AndIsAsked(string segment)
+    {
+        // Owner decision 2026-10-11 (b): a systemuser created a row it created as its linked contact before a licence was added
+        // (sprk_createdbycontact = its linked contact). That row is the caller's own, so its row Delete is asked and answered.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var asContact = _fixture.Data.Seed(KindOf(segment), RecordA, "as-contact.pdf", "d", "i1", WorkforceContact());
+        caller.ContactId.Should().Be(WorkforceContact().ContactId, "the row is stamped with the caller's linked contact");
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, asContact, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[asContact].Should().BeTrue("the linked contact's stamp is the caller's own, and Dataverse grants Delete on the row");
+        _fixture.Probe.AppOnlyCalls.Where(c => c.EntitySet == DocumentSet).Select(c => c.RecordId)
+            .Should().Equal(new[] { asContact }, "the caller's own row is asked once");
+    }
+
+    [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task List_ForAContact_RowsCarryNoCanDelete_AndDataverseIsAskedNothing(string segment)
+    {
+        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; nothing is asked of Dataverse.
+        var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
+        var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().NotBeNull();
+        rows[mine].Should().BeNull("a contact's row carries no canDelete");
+        _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
+    }
+
     // =====================================================================
     // Task 054 review: the list says whether the caller can upload (so the SPA offers Upload only to one who can)
     // =====================================================================
@@ -556,21 +693,28 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     // R4 task 002 (FR-06): the list's canCreate also carries the upload route's workforce ceiling, so a workforce contact
     // whose role cannot create documents is not offered an upload the route refuses with the ceiling's 403.
+    // #2688 (R4 D-3): driven over HTTP for every parent type, not the service request only.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task List_ForAWorkforceContact_CanCreate_FollowsTheUploadRoutesCeiling(bool roleHoldsDocumentCreate)
+    [InlineData("servicerequests", true)]
+    [InlineData("servicerequests", false)]
+    [InlineData("projects", true)]
+    [InlineData("projects", false)]
+    [InlineData("matters", true)]
+    [InlineData("matters", false)]
+    [InlineData("workassignments", true)]
+    [InlineData("workassignments", false)]
+    public async Task List_ForAWorkforceContact_CanCreate_FollowsTheUploadRoutesCeiling(string segment, bool roleHoldsDocumentCreate)
     {
         _fixture.WorkforceCeiling.Reset();
-        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+        _fixture.Principal = WorkforceContactCollaboratingOn(segment, RecordA);
         if (!roleHoldsDocumentCreate)
             _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Create);
 
         try
         {
             using var client = _fixture.CreateAuthenticatedClient();
-            using var list = await client.GetAsync($"/api/v1/external/servicerequests/{RecordA}/documents");
-            using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+            using var list = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+            using var upload = await client.PostAsync($"/api/v1/external/{segment}/{RecordA}/documents", FileForm());
 
             list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling needs Read only");
             (await list.Content.ReadFromJsonAsync<ExternalDocumentListResponse>())!.CanCreate.Should().Be(roleHoldsDocumentCreate);
@@ -591,6 +735,10 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     [InlineData("servicerequests", false)]
     [InlineData("projects", true)]
     [InlineData("projects", false)]
+    [InlineData("matters", true)]
+    [InlineData("matters", false)]
+    [InlineData("workassignments", true)]
+    [InlineData("workassignments", false)]
     public async Task List_ForAWorkforceContact_CanDelete_FollowsTheDeleteRoutesCeiling(string segment, bool roleHoldsDocumentDelete)
     {
         _fixture.WorkforceCeiling.Reset();
@@ -652,13 +800,18 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         if (segment == "servicerequests")
             return CollaborateOn(segment, record);
 
+        // #2688: the grant is held on the ROUTE's type (a project, matter or work assignment), as Principal builds it; only the
+        // plane and the identity are the workforce contact's.
         var contact = WorkforceContact();
+        var holds = Principal(segment, record, ExternalAccessLevel.Collaborate);
         return new CallerPrincipal
         {
             Plane = contact.Plane,
             ContactId = contact.ContactId,
             Email = contact.Email,
-            ProjectAccess = new[] { CallerProjectAccess.FromLevel(record, ExternalAccessLevel.Collaborate) },
+            ProjectAccess = holds.ProjectAccess,
+            MatterAccess = holds.MatterAccess,
+            WorkAssignmentAccess = holds.WorkAssignmentAccess,
         };
     }
 
@@ -1665,6 +1818,53 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     };
 
     // =====================================================================
+    // spaarke-intake-pipeline-r1 task 021c-5: an upload never starts the Front Door run. The requester chooses the documents to review
+    // and submits them (POST .../servicerequests/{id}/submit); the upload route is back to its pre-021 behaviour. The intake run
+    // store is the intake test bed's in-memory Dataverse, so a run the upload started would be visible here.
+    // =====================================================================
+
+    [Fact]
+    public async Task UploadDocumentForParent_ToAnNdaRequestWithTheFrontDoorOn_Is201_AndStartsNoRun()
+    {
+        SeedIntakeRequest(RecordA, channel: null, stage: null);
+        _fixture.IntakeOptions.CurrentValue = new IntakePipelineOptions
+        {
+            Doors = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [FrontDoorIntake.DoorName] = true },
+        };
+        _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var upload = await client.PostAsync($"/api/v1/external/servicerequests/{RecordA}/documents", FileForm());
+
+        upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
+        IntakeRunJobs().Should().BeEmpty("the submit route, not the upload, sends the intake run");
+        (await _fixture.Intake.Store.ReadRunAsync(IntakeRunStore.RunIdFor(RecordA, FrontDoorIntake.PassKey), CancellationToken.None))
+            .Should().BeNull("no run is created on upload");
+        _fixture.Intake.Dataverse.Get(IntakeRunStore.RequestEntity, RecordA).Contains(IntakeRunStore.RequestIntakeStage)
+            .Should().BeFalse("the request enters the pipeline at submit");
+        _fixture.SubmittedJobs.Should().NotBeEmpty("the upload's own profile job is unchanged");
+    }
+
+    private IReadOnlyList<JobContract> IntakeRunJobs() =>
+        _fixture.SubmittedJobs.Where(j => j.JobType == IntakeRunJobHandler.JobTypeName).ToList();
+
+    /// <summary>A service request as the intake store reads it (synthetic): by default a Front Door NDA request at stage Submitted with no run.</summary>
+    private void SeedIntakeRequest(
+        Guid requestId, int requestType = FrontDoorIntake.NdaRequestType, int? channel = IntakeChannels.FrontDoor,
+        int? stage = IntakeRequestStages.Submitted)
+    {
+        var row = new Entity(IntakeRunStore.RequestEntity, requestId)
+        {
+            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
+        };
+        if (channel is { } c)
+            row[IntakeRunStore.RequestChannel] = new OptionSetValue(c);
+        if (stage is { } s)
+            row[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(s);
+        _fixture.Intake.Dataverse.Seed(row);
+    }
+
+    // =====================================================================
     // Fixture
     // =====================================================================
 
@@ -1763,8 +1963,19 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         /// <summary>Task 036: the caller's own Dataverse rights, as the upload route asks a Dataverse-decided caller for them.</summary>
         public CallerRecordAccessProbeDouble Probe { get; } = new();
 
+        /// <summary>
+        /// spaarke-intake-pipeline-r1 task 021a: the intake run store's Dataverse (the intake test bed's in-memory boundary), fresh per
+        /// test. Its default request and document rows use ids no route test names.
+        /// </summary>
+        internal IntakeRunTestBed Intake { get; private set; } = new();
+
+        /// <summary>Tasks 021a/021c-5: the host's intake switches; default: the code defaults (the Front Door off).</summary>
+        internal TestOptionsMonitor IntakeOptions { get; } = new(new IntakePipelineOptions());
+
         public void Reset()
         {
+            Intake = new IntakeRunTestBed();
+            IntakeOptions.CurrentValue = new IntakePipelineOptions();
             Data.Reset();
             Probe.Reset();
             Principal = null;
@@ -1962,6 +2173,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                     });
                 services.RemoveAll<JobSubmissionService>();
                 services.AddSingleton(jobs.Object);
+
+                // Tasks 021a/021c-5: the REAL Front Door intake over the REAL intake run store, whose Dataverse is the intake test bed's
+                // in-memory boundary (read per request, so each test's fresh bed is the one used); the job queue is the double above.
+                // The host's intake switches are this fixture's, so a test that turns the door on turns it on for every route.
+                services.RemoveAll<IOptionsMonitor<IntakePipelineOptions>>();
+                services.AddSingleton<IOptionsMonitor<IntakePipelineOptions>>(IntakeOptions);
+                services.RemoveAll<FrontDoorIntake>();
+                services.AddScoped(sp => new FrontDoorIntake(
+                    Intake.Store, sp.GetRequiredService<JobSubmissionService>(), Intake.CreateClassifier(), Intake.Time,
+                    NullLogger<FrontDoorIntake>.Instance));
 
                 services.AddSingleton<ILoggerProvider>(Logs);
             });
@@ -2194,13 +2415,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return row;
         }
 
-        /// <summary>Seeds a document filed to <paramref name="parentId"/> through <paramref name="kind"/>'s lookup.</summary>
-        public Guid Seed(DocumentParentKind kind, Guid parentId, string name, string driveId, string itemId)
+        /// <summary>Seeds a document filed to <paramref name="parentId"/> through <paramref name="kind"/>'s lookup, stamped as
+        /// created by <paramref name="creator"/> when one is given (#3433).</summary>
+        public Guid Seed(DocumentParentKind kind, Guid parentId, string name, string driveId, string itemId, CallerPrincipal? creator = null)
         {
             var payload = BuildDocumentCreatePayload(kind, parentId,
                 new ExternalUploadedFilePointers(driveId, itemId, name, 3, null), RecordOwnershipResolverDouble.DefaultTeamId);
+            if (creator is not null)
+                StampCreator(payload, creator);
             var id = Guid.NewGuid();
-            lock (_documents) _documents.Add(new StoredDocument(id, name, driveId, itemId, payload, null));
+            lock (_documents) _documents.Add(new StoredDocument(id, name, driveId, itemId, payload, creator));
             return id;
         }
 
@@ -2231,7 +2455,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                     // Task 130-0 fix round 2 (K1): a row's links are set explicitly (none here); unset links hide the row.
                     .Select(d => ListWithUnsetLinks
                         ? new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name }
-                        : new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name, InvoiceLinks = Array.Empty<Guid>() })
+                        : new ExternalDocumentDto
+                        {
+                            SprkDocumentid = d.Id.ToString(),
+                            SprkName = d.Name,
+                            InvoiceLinks = Array.Empty<Guid>(),
+                            // #3433: the creator stamps the real read selects, as StampCreator wrote them (a systemuser's person
+                            // stamp, else the contact's).
+                            SprkCreatedbypersonValue = d.Creator?.SystemUserId?.ToString(),
+                            SprkCreatedbycontactValue = d.Creator is { SystemUserId: null } contact ? contact.ContactId.ToString() : null,
+                        })
                     .ToList(),
             });
         }

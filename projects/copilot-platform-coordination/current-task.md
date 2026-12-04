@@ -10,7 +10,7 @@
 |---|---|
 | **Active work** | Keep `notes/tenant-inventory.md` current as peer sessions upload and remove test artifacts; carry the open owner decisions |
 | **Next action** | Wait for peer reports (below); record each upload (R4 row before upload) and removal (move to "Removed") |
-| **Uncommitted** | none. Open PR #3583 (G1c2 register rows → master); merge needs the owner OK |
+| **Uncommitted** | none. PR #3583 (G1c2 rows) merged 2026-12-03 (6e0bca31c7). Register-only PRs: standing OK to merge when green (project CLAUDE.md) |
 
 ## Done so far
 
@@ -21,7 +21,7 @@
 
 ## Open owner items
 
-1. **Rules R1–R8 APPROVED 2026-11-30** (dev tenant only; R7 kept). Enforcement in `.claude/constraints/copilot-tenant.md` (guard, hook, §17 row) — merged PR #3453 2026-12-01; builders told to wire `--package` 2026-12-03.
+1. **Rules R1–R8 APPROVED 2026-11-30** (dev tenant only; R7 kept). Enforcement in `.claude/constraints/copilot-tenant.md` (guard, hook, §17 row) — merged PR #3453 2026-12-01; builders told to wire `--package` 2026-12-03. Wired: spaarke plugin build (mcp-r1 PR #3584, merged 2026-12-03 defa4b8235); accelerator (Word Probe hard gate; NDA `--for-upload`) in PR #3592, not merged.
 2. Runbook: S5 removed (X13). D6/D7: owner said delete (not yet done). D5: recommend delete (`notes/dataverse-access-paths.md` §4). D2–D4 sharing (All users) until their replacement ships.
 3. Word edition: owner chose the full Word review 2026-11-30 (per acclerator-r1); rule 4.2 withdrawn for Word; routing risk tested in WP-10. Specialist D-A13 still to reconcile. Rows before WP-8, WP-9, WP-10, AD-1 (AD-1 also waits on the app-id scheme decision). Dataverse paths: `notes/dataverse-access-paths.md` proposed rule 1–4 awaiting owner.
 

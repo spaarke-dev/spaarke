@@ -363,6 +363,20 @@ jobs:
         working-directory: src/client/code-pages/SemanticSearch
         run: npm run typecheck
 
+      # #2699: the external SPA's tests/** were never type-checked (tsconfig.json covers src/ only and vitest
+      # transpiles without checking). typecheck:tests runs the same ratchet over tsconfig.test.json (src + tests):
+      # src/** must be clean, a tests/** error fails unless tsc-tests-baseline.json lists it, and a listed error that
+      # no longer occurs fails (--fail-on-stale). Like the two above, it resolves the shared lib from SOURCE through
+      # its own node_modules, so it runs before any shared-lib install. The SPA's vitest suite runs nightly in
+      # client-tests.yml (deliberately not per PR).
+      - name: Install external-spa deps
+        working-directory: src/client/external-spa
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: external-spa — tests tsc ratchet
+        working-directory: src/client/external-spa
+        run: npm run typecheck:tests
+
       - name: Install Spaarke.Auth deps
         working-directory: src/client/shared/Spaarke.Auth
         run: npm install --legacy-peer-deps --no-audit --no-fund
@@ -571,14 +585,15 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
-      - name: Remove-WorktreeSafe (Pester)
+      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25) and the external SPA deploy-ref guard (G-28).
+      - name: Script guards (Pester)
         shell: pwsh
         run: |
           # Pinned like the other Pester jobs, so a new Pester major cannot silently change this job. (-MinimumVersion
           # installed the newest; Pester 6.2.0 fails these files at load on at least one dev machine.)
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------

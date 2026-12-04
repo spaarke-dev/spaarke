@@ -111,6 +111,44 @@ describe('the approval item shows the edits left to make by hand', () => {
     expect(screen.queryByText(/changes to make by hand/i)).toBeNull();
   });
 
+  it('a run with several documents names the document of each edit (1-based), and the same index in two documents shows twice', async () => {
+    // Task 021c-3: each subject numbers its edits from 0; the server lists by subject, then index, and says which subject.
+    setup({
+      count: 3,
+      shown: 3,
+      edits: [
+        { index: 3, code: 'not_unique', topicId: 'nda.term', subject: 0 },
+        { index: 1, code: 'edit_invalid', topicId: 'nda.term', subject: 1 },
+        { index: 3, code: 'not_found', topicId: 'nda.assignment', subject: 1 },
+      ],
+    });
+
+    const rows = within(within(await screen.findByTestId('step-found')).getByTestId('by-hand')).getAllByTestId(
+      'by-hand-edit'
+    );
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent(`Document 1: nda.term - ${REFUSED_EDIT_LABELS.not_unique}`);
+    expect(rows[1]).toHaveTextContent(`Document 2: nda.term - ${REFUSED_EDIT_LABELS.edit_invalid}`);
+    expect(rows[2]).toHaveTextContent(`Document 2: nda.assignment - ${REFUSED_EDIT_LABELS.not_found}`);
+  });
+
+  it.each([
+    ['no subject member', undefined],
+    ['a null subject', null],
+  ])('an edit with %s shows no document label, exactly as a run with one document', async (_name, subject) => {
+    setup({
+      count: 1,
+      shown: 1,
+      edits: [{ index: 0, code: 'not_found', topicId: 'nda.a', ...(subject !== undefined ? { subject } : {}) }],
+    });
+
+    const row = within(await screen.findByTestId('step-found')).getByTestId('by-hand-edit');
+
+    expect(row.textContent).toBe(`nda.a - ${REFUSED_EDIT_LABELS.not_found}`);
+    expect(row).not.toHaveTextContent(/Document/);
+  });
+
   it('a code the map does not hold shows the generic label, never the raw code or any other text', async () => {
     setup({ count: 1, shown: 1, edits: [{ index: 0, code: 'a_future_code', topicId: 'nda.a' }] });
 

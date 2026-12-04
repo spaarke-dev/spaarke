@@ -167,10 +167,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// The tenant key is <c>null</c> on single-org deployments (consistent with <c>AutoFileGate</c> /
     /// <c>AssociationContext.TenantKey</c>); the gate + signer then resolve the global config + secret. The
     /// footer is rendered to match <see cref="SendCommunicationRequest.BodyFormat"/> (this DTO carries a single
-    /// body + format, not separate HTML/text fields) — a visible <c>&lt;hr/&gt;&lt;p&gt;</c> disclosure for HTML,
-    /// a plain <c>---</c> block for text — so it stays TRANSPARENT (ADR-028: no hidden/invisible markup) and is
-    /// quoted back on reply for the <c>TrackingTokenRung</c> (task 013).
+    /// body + format, not separate HTML/text fields) — a small, muted but visible <c>&lt;p&gt;</c> under a faint
+    /// divider for HTML (<see cref="HtmlFooterStyle"/>), a plain <c>---</c> block for text — so it stays
+    /// TRANSPARENT (ADR-028: no hidden/invisible markup) and is quoted back on reply for the
+    /// <c>TrackingTokenRung</c> (task 013), which reads the token from the text, not from the markup.
     /// </remarks>
+    /// <summary>
+    /// Inline style of the HTML tracking footer (owner feedback 2026-12-03, spaarkeai-mcp-bff-api-r2 task 049: the
+    /// full-size footer under a full-width rule was confusing and took a lot of space). Small grey text under a faint
+    /// top border: still visible (never <c>display:none</c>, which ADR-028's transparent disclosure forbids and which
+    /// some clients drop on reply, losing the token), but out of the way. Inline because mail clients ignore
+    /// <c>&lt;style&gt;</c> blocks; long tokens may wrap anywhere.
+    /// </summary>
+    internal const string HtmlFooterStyle =
+        "margin:16px 0 0;padding-top:4px;border-top:1px solid #e0e0e0;font-size:8pt;line-height:1.3;color:#8a8a8a;overflow-wrap:anywhere;word-break:break-all;";
+
     private async Task<SendCommunicationRequest> ApplyTrackingFooterAsync(
         SendCommunicationRequest request, string correlationId, CancellationToken ct)
     {
@@ -214,7 +225,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 .Replace("{signed-token}", token, StringComparison.Ordinal);
 
             var body = request.BodyFormat == BodyFormat.HTML
-                ? $"{request.Body}<hr />\n<p>{System.Net.WebUtility.HtmlEncode(footerText)}</p>"
+                ? $"{request.Body}\n<p style=\"{HtmlFooterStyle}\">{System.Net.WebUtility.HtmlEncode(footerText)}</p>"
                 : $"{request.Body}\n\n---\n{footerText}";
 
             return request with { Body = body };

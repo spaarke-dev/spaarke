@@ -240,9 +240,9 @@ export const SubmitInvoiceAction: React.FC<RecordActionHostContext> = ({
   // FOCUS (iss052 fix round 1). The link button goes away with this dialog, and the child record's own close looks for a row of
   // the child (a work assignment has no Invoices rows), so focus would fall to the page body. The control that opened this
   // dialog (the record's "Submit invoice" button, remembered as the dialog is shown) is handed to the child as its trigger, so
-  // closing the child puts focus back on it. The child opens one task later: this dialog's close has then unmounted it and run
-  // its own focus restore (`useChildDialog`, also a zero-delay task, queued first), so that restore cannot land behind the
-  // child, and the child remembers the trigger, not a control of the dialog that is gone.
+  // closing the child puts focus back on it. The child opens one task later, once this dialog's close has unmounted it, and
+  // the opener is focused first, so the child remembers the trigger, not a control of the dialog that is gone. This dialog's
+  // own focus return (its SprkModal, #2707) then finds focus on the trigger or inside the child and leaves it there.
   const openChild = useChildRecordOpener();
   const opener = React.useRef<HTMLElement | null>(null);
   const pendingChild = React.useRef<number | undefined>(undefined);

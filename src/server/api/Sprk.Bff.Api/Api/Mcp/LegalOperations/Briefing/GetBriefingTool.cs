@@ -112,10 +112,11 @@ internal sealed class GetBriefingTool : McpToolDefinition
     public const string Description =
         "Use for: showing the signed-in user's Spaarke AI Daily Briefing, the same briefing the Spaarke Console shows them: a short summary "
         + "and key takeaways, and per section (tasks, documents, matters and so on) the items that need attention. Where the host shows widgets, "
-        + "the briefing widget lists every section. Use it when the user asks what needs their attention today, what is due or overdue, or what "
-        + "changed in their matters. The optional dueWithinDays (1 to 31, default 5) and recencyHours (1 to 744, default 168, one week) set how far ahead and "
+        + "the briefing widget lists every section. Use it when the user asks for their briefing, what needs their attention today across their "
+        + "work, or what changed in their matters. The optional dueWithinDays (1 to 31, default 5) and recencyHours (1 to 744, default 168, one week) set how far ahead and "
         + "back it looks. It can take up to half a minute. "
-        + "Not for: one matter's summary or finances; searching records or documents; the Decide lane (use spaarke_show_decisions); "
+        + "Not for: listing tasks or to-dos, or which of them are due or overdue (use spaarke_list_tasks); one matter's summary or "
+        + "finances; searching records or documents; the Decide lane (use spaarke_show_decisions); "
         + "emailing or changing the briefing.";
 
     private static readonly JsonSerializerOptions Json = DecisionToolCall.Json;

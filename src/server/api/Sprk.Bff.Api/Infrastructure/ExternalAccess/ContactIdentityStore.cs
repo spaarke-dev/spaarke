@@ -1558,7 +1558,9 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
 
     /// <summary>
     /// The <c>error.code</c> of a Dataverse error body (e.g. <c>0x80060888</c>), or null when the body is not that JSON shape.
-    /// Never the message: a syntax error's message echoes the request's whole <c>$filter</c> (r3 task 047, UAC re-check). Pure.
+    /// Never the message: a syntax error's message echoes the request's whole <c>$filter</c> (r3 task 047, UAC re-check). Also
+    /// null when the code is not code-shaped (<see cref="IsCodeShaped"/>), so free text in the code field never reaches a
+    /// log (#3313). Pure.
     /// </summary>
     public static string? ErrorCodeOf(string? body)
     {
@@ -1571,6 +1573,7 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
                    && error.ValueKind == JsonValueKind.Object
                    && error.TryGetProperty("code", out var code)
                    && code.ValueKind == JsonValueKind.String
+                   && IsCodeShaped(code.GetString())
                 ? code.GetString()
                 : null;
         }
@@ -1604,9 +1607,7 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
                 else if (reader.CurrentDepth == 2 && depthOneProperty == "error" && reader.ValueTextEquals("code"))
                 {
                     var code = reader.Read() && reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
-                    return code is { Length: > 0 and <= 64 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-')
-                        ? code
-                        : null;
+                    return IsCodeShaped(code) ? code : null;
                 }
             }
         }
@@ -1617,6 +1618,13 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
 
         return null;
     }
+
+    /// <summary>
+    /// True when a Dataverse error code is a short code-shaped token (ASCII letters, digits, <c>_ . -</c>, 1 to 64
+    /// characters), so a message or column value placed in the code field can never reach a log as "the code". Pure.
+    /// </summary>
+    private static bool IsCodeShaped(string? code)
+        => code is { Length: > 0 and <= 64 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 
     /// <summary>True when a Dataverse error body says the alternate key in the URL is not defined.</summary>
     public static bool IsKeyMissing(string? body)
@@ -2539,8 +2547,8 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
         catch (Exception ex)
         {
             // A timeout surfaces as TaskCanceledException without ct being cancelled — a failure, not a cancel.
-            _logger.LogWarning(ex, "[ID-BIND] {Method} {Path} threw", method, path);
-            return new StoreWriteResult(StoreWriteStatus.Failed, Error: ex.Message);
+            _logger.LogWarning("[ID-BIND] {Method} {Path} threw | ExceptionType {ExceptionType}", method, path, ex.GetType().Name); // #3313: type only, never the text
+            return new StoreWriteResult(StoreWriteStatus.Failed, Error: ex.GetType().Name);
         }
     }
 
@@ -2592,8 +2600,8 @@ public sealed class DataverseContactIdentityStore : IContactIdentityStore
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[ID-BIND] GET {Path} threw — treated as could-not-read (deny)", logLabel ?? path);
-            return (LookupStatus.Failed, default, null, ex.Message);
+            _logger.LogWarning("[ID-BIND] GET {Path} threw — treated as could-not-read (deny) | ExceptionType {ExceptionType}", logLabel ?? path, ex.GetType().Name); // #3313: type only, never the text
+            return (LookupStatus.Failed, default, null, ex.GetType().Name);
         }
     }
 

@@ -11,7 +11,7 @@ import gates  # noqa: E402
 
 TOPICS = {"nda.term", "nda.remedies"}
 VALID_MD = """---
-name: sample-skill
+name: spaarke-sample-skill
 description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (use review-contract).
 license: Proprietary
 metadata:
@@ -29,7 +29,7 @@ TOOL_PY = 'import argparse\nimport json\nimport sibling\nfrom lxml import etree\
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.skill = os.path.join(self.tmp, "sample-skill")
+        self.skill = os.path.join(self.tmp, "spaarke-sample-skill")
         os.makedirs(os.path.join(self.skill, "references"))
         os.makedirs(os.path.join(self.skill, "scripts"))
         os.makedirs(os.path.join(self.skill, "assets"))
@@ -62,14 +62,23 @@ class GateTests(unittest.TestCase):
         self.assertIn("frontmatter-keys", self.rules())
 
     def test_name_folder_and_format(self):
-        self.md("name: sample-skill", "name: Sample_Skill")
+        self.md("name: spaarke-sample-skill", "name: Sample_Skill")
         self.assertTrue({"name-format", "name-folder"} <= self.rules())
+
+    def test_name_prefix(self):
+        """R3 (copilot-tenant.md): every Spaarke skill name starts with 'spaarke-'."""
+        self.assertNotIn("name-prefix", self.rules())  # must not fire: spaarke-sample-skill
+        for name in ("nda-review", "spaarke", "spaarkenda-review"):  # must fire
+            os.rename(self.skill, os.path.join(self.tmp, name))
+            self.skill = os.path.join(self.tmp, name)
+            self.md("name: spaarke-sample-skill", f"name: {name}")
+            self.assertIn("name-prefix", self.rules(), name)
 
     def test_name_collision_and_trademark(self):
         for name, rule in (("review-contract", "name-collision"), ("copilot-nda", "trademark")):
             os.rename(self.skill, os.path.join(self.tmp, name))
             self.skill = os.path.join(self.tmp, name)
-            self.md("name: sample-skill", f"name: {name}")
+            self.md("name: spaarke-sample-skill", f"name: {name}")
             self.assertIn(rule, self.rules(), name)
 
     def test_description_rules(self):

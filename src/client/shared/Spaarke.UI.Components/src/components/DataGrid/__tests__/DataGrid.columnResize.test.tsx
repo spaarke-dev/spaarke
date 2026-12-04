@@ -300,7 +300,48 @@ describe.each<Variant>(['config-only', 'host seams'])('DataGrid column sizing (%
     expect(widthOf('Name')).toBe(dragged);
     // Shrinking works too, down to the column's minimum and no further.
     await dragColumnEdge('Name', -1000);
-    expect(widthOf('Name')).toBe(150); // max(80, 300 × 0.5)
+    // Once the user sets a width, the drag floor is the fixed 80px floor, not the label-derived fit minimum (#3008).
+    expect(widthOf('Name')).toBe(80);
+  });
+
+  // #3008 follow-up: the label-derived minimum is for the container fit only; it must not stop a user narrowing a column.
+  it('(g) a column with a long header label can still be dragged narrower than its fit minimum', async () => {
+    const original = METADATA.attributes.sprk_type.displayName;
+    METADATA.attributes.sprk_type.displayName = 'Document Type'; // 13 characters + 56 = 160 > the configured 150
+    try {
+      containerWidth = 1000;
+      await renderLoaded(variant);
+      expect(widthOf('Document Type')).toBe(150); // the fit minimum equals the configured width
+      await dragColumnEdge('Document Type', -60);
+      expect(widthOf('Document Type')).toBe(90);
+    } finally {
+      METADATA.attributes.sprk_type.displayName = original;
+    }
+  });
+
+  // D-31 (#3008): a column's minimum depends on its header label, so a squeezed grid still shows short labels in full.
+  // Estimate: about 8px a character plus 56px of padding and sort chevron, never more than the configured width.
+  it('(e) squeezed to the minimums, short header labels keep room to show in full', async () => {
+    containerWidth = 300; // far below the 950px of configured widths: every column sits at its minimum
+    await renderLoaded(variant);
+    expect(widthOf('Type')).toBeGreaterThanOrEqual(88); // 4 characters + 56
+    expect(widthOf('Added')).toBeGreaterThanOrEqual(96); // 5 characters + 56 (the old floor was 80)
+    // The wide free-text columns give way to them: 0.35 of the configured width, no more.
+    expect(widthOf('Name')).toBe(105);
+    expect(widthOf('Summary')).toBe(126);
+  });
+
+  it('(f) a header label longer than the configured width is not forced past that width', async () => {
+    const longLabel = 'Date the document was first added to the record';
+    const original = METADATA.attributes.sprk_added.displayName;
+    METADATA.attributes.sprk_added.displayName = longLabel;
+    try {
+      containerWidth = 300;
+      await renderLoaded(variant);
+      expect(widthOf(longLabel)).toBe(140); // the configured width: the label would need more, the column never exceeds it
+    } finally {
+      METADATA.attributes.sprk_added.displayName = original;
+    }
   });
 
   it('(a) keeps a dragged width when the host re-renders with new inline callbacks and context', async () => {

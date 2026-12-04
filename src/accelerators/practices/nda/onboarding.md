@@ -1,6 +1,6 @@
 # Onboarding module: NDA
 
-Copied into `accelerator-setup/references/onboarding-nda.md` at build time.
+Copied into `spaarke-accelerator-setup/references/onboarding-nda.md` at build time.
 
 ## Extra questions (Full path only)
 
@@ -13,7 +13,7 @@ Copied into `accelerator-setup/references/onboarding-nda.md` at build time.
 
 | Skill | Why |
 |---|---|
-| nda-review | Packaged redline set against your playbook |
+| spaarke-nda-review | Packaged redline set against your playbook |
 | Legal for Cowork review-contract | Non-NDA contracts |
 | Word legal plugin | Quick in-place review of a document open in Word |
 

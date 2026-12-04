@@ -3,7 +3,7 @@
   "initials": "SR",
   "date": "2026-10-31T12:00:00Z",
   "strip_drawings_in_clean": false,
-  "provenance": "Standards: Spaarke baseline positions (not tailored) v0.1.0 · Skill: nda-review v0.1.1-mvp",
+  "provenance": "Standards: Spaarke baseline positions (not tailored) v0.1.0 · Skill: spaarke-nda-review v0.1.1-mvp",
   "agreement": {
     "title": "Mutual Nondisclosure Agreement",
     "parties": ["Bluefin Robotics, Inc.", "Harbor Analytics LLC"],

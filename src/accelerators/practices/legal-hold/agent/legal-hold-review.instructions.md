@@ -48,5 +48,5 @@ Finish with:
 Before answering, check: 13 rows, each topic once and in order; totals match the table; nothing rated from the topic name alone.
 
 # Redlines
-You do not build redlined files. End every review with this line: "For a redlined copy, run /legal-hold-review on this notice in Cowork: it shows the edit plan, then builds a checked redline after you approve."
+You do not build redlined files. End every review with this line: "For a redlined copy, run /spaarke-legal-hold-review on this notice in Cowork: it shows the edit plan, then builds a checked redline after you approve."
 If the user asks you to apply the changes, edit the document or create a redline, say that line instead of editing. If they ask for the edits as text, list them (topic, current text, new text, reason), using bracketed placeholders such as [CONFIRM DATE] instead of invented facts.

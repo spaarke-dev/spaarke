@@ -4,6 +4,36 @@ Each entry here has a matching GitHub issue (project rule, `CLAUDE.md` §2 Proce
 **Issue: PENDING** was recorded by a sub-agent that may not file issues; the main session files it and replaces the
 marker with the issue number.
 
+## Owner triage after the archive (2026-12-03)
+
+The owner ruled that every open issue is handed off **to be fixed, not deferred**. Each row has a named owner and a board
+Priority. "Asked" means the receiving session has the hand-off and is waiting for the owner's go in that session; the
+project label moves only when that session confirms. This table overrides the Status lines in the entries below.
+
+| Issue | Entry | Priority | Owner | State (2026-12-03) |
+|---|---|---|---|---|
+| #3159 | D-41 | P1 | spa-r4 (this project) | To fix here. Owner decided: a workforce contact may submit invoices. ebilling-r1: no route change; uac-r2 reviews the ceiling and `/me` change |
+| #3576 | D-54 | P1 | spa-r4 | To fix here, with #3159 (same `/me` organization signal); uac-r2 reviews |
+| #2693 | D-4 | P2 | spa-r4 | To fix here |
+| #2699 | D-5 | P2 | spa-r4 | To fix here |
+| #3201 | D-42 | P2 | spa-r4 | To fix here |
+| #2964 | D-29 | P3 | spa-r4 | To fix here |
+| #2975 | D-30 | P3 | spa-r4 | To fix here |
+| #3149 | D-38 | P3 | spa-r4 | To fix here |
+| #3331 | D-48 | P3 | spa-r4 | To fix here |
+| #2534 | R3 ISS-031 | P2 | spa-r4 | Moved here: auth-system-of-record-r1 has been inactive since 2026-10-10, and the issue names R4 as its fallback |
+| #1840 | R3 ISS-008 | P3 | spa-r4 | Moved here (no active owner); the removal is a live solution change and needs the owner's go |
+| #1737 | R3 DEF-002 | P2 | spa-r4 | Blocked on #1562 (provisioning-r1), which waits on the owner's Model 1 mailbox decision |
+| #2960 | D-25 | — | **owner to decide** | Not assigned in the owner's triage |
+| #2707 | D-7 | P2 | spa-r4 | Owner direction 2026-12-03: fix here. The theme session handed over its findings (no code). Gaps vs `createAction.tsx`: opener gone at close, opener removed right after refocus, popup-menu opener |
+| #2704 | D-8 | P2 | spa-r4 | Handed over with #2707 (same SprkModal file and tests). Probably fixed by SprkModal's open-edge Tabster layer; prove with a no-wait test, then remove the ~350 ms `settleModalizer` waits |
+| #2809 | D-14 | P3 | spaarke-ontology-platform-r1 | Accepted, scheduled 2026-12-03; label moved |
+| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Accepted; label moved |
+| #2823, #3050, #3046, #2961 | D-16, D-36, D-35, D-26 | P2 | code-reuse-r1 (`reuse-governance-tightening-r1`) | Accepted (owner confirmed there), started 2026-12-03; one DataGrid PR in this order |
+| #3129, #3008 | D-37, D-31 | P3 | code-reuse-r1 (`reuse-governance-tightening-r1`) | As above |
+| #2686 | D-1 | P1 | field-mapping-r1 | Accepted (owner's go there), scheduled as field-mapping task 070; uac-r2 reviews before merge |
+| #3433, #3313, #2687, #2688, #2854, #3153, #2270, #3154, #2800, #2278 | D-52, D-46, D-2, D-3, D-19, D-39, R3, D-40, D-13, R3 | P1 (D-52), P2/P3 | unified-access-control-r2 | All accepted (owner: "Take all ten"), labels moved; worked in this order. D-52 started 2026-12-03. D-40 design goes to the owner first (ADR-028 A9). D-13 waits until BFF `bacb39b0a7` is live and retested. #2278 is a dry run, then the owner's go per environment. D-39 will change the SPA's tab gating; uac-r2 sends the shape |
+
 | # | Found | Item | Severity | Issue |
 |---|-------|------|----------|-------|
 | D-1 | 2026-11-11, task 002 review pass 2 (F1, pre-existing) | External event create does not write the ADR-024 resolver fields | Defect (user-visible) | #2686 |
@@ -586,9 +616,9 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** On a newly provisioned customer, every external record's Documents section shows a load error and no Upload.
 
-**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiWorklistConfigSeeder.cs`, `AppConfigSeedModule.cs` ~:149-153) and `Handlers/E2EAcceptance/WorklistConfigurationVerifier.cs`. Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
+**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiFixedGridConfigSeeder.cs`, `ExternalRecordDocumentsGridConfiguration.cs`, `AppConfigSeedModule.cs` registration (1d)) and `Handlers/E2EAcceptance/GridConfigurationRowVerifier.cs` (H13 step 7g). Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
 
-**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Proposed owner: `customer-provisioning-orchestration-r1`; it stays on R4's label until that project accepts. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
+**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Owner: `customer-provisioning-orchestration-r1` (accepted 2026-12-03). Status: Fixed by the #3426 PR (H12b scope `external-record-documents` + H13 step 7g); live on a stamp once the L2 Worker is deployed. Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
 
 ## D-52 — External documents: Delete can still be offered to a Dataverse-decided caller whose row Delete is denied (https://github.com/spaarke-dev/spaarke/issues/3433)
 
