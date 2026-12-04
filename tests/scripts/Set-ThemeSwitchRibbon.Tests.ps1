@@ -39,6 +39,9 @@ BeforeAll {
         $map
     }
     function Get-ChildProcessResult([string[]] $Arguments) {
+        # A run that swaps in a fixture table list must swap in a standard too: the real standard names the real tables, and the loader
+        # refuses a standard that names a table the list does not hold.
+        if (($Arguments -contains '-TablesPath') -and ($Arguments -notcontains '-StandardPath')) { $Arguments = @($Arguments) + @('-StandardPath', (Join-Path $script:Fx 'command-bar' 'empty.json')) }
         $out = & $script:Pwsh -NoProfile -File $script:ScriptPath @Arguments 2>&1 | Out-String
         [pscustomobject] @{ ExitCode = $LASTEXITCODE; Output = $out }
     }
@@ -710,6 +713,261 @@ Describe 'command-bar change kinds (one fixture and test per kind; the input tas
     }
 }
 
+Describe 'command-bar relabel, icon and move (task 044 fixtures: the shapes the owner-approved standard uses)' {
+    BeforeAll {
+        $script:CbDir = Join-Path $script:Fx 'command-bar'
+        $script:CbExport = Join-Path $script:CbDir 'ribbondiff-matter-form.xml'
+        function Merge-Fixture([string] $Kind, [xml] $Doc = (Read-Doc $script:CbExport)) {
+            $standard = Read-CommandBarStandard (Join-Path $script:CbDir "$Kind.json") (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter')
+            $changes = (Get-CommandBarChanges $standard 'sprk_matter').Apply
+            [void] (Merge-TableRibbonDiff $Doc 'sprk_matter' $script:Template $changes)
+            [pscustomobject] @{ Doc = $Doc; Changes = $changes }
+        }
+        function Get-Attrs($Doc, [string] $Id) {
+            $node = $Doc.SelectSingleNode("//*[@Id='$Id']")
+            $map = @{}
+            foreach ($a in $node.Attributes) { $map[$a.Name] = $a.Value }
+            $map
+        }
+        # Every owned node except the named ones is byte-identical to the export.
+        function Assert-Untouched([xml] $After, [string[]] $Except) {
+            $before = Get-OwnedNodes (Read-Doc $script:CbExport)
+            $now = Get-OwnedNodes $After
+            @($now.Keys | Sort-Object) | Should -Be @($before.Keys | Sort-Object)
+            foreach ($id in $before.Keys) { if ($Except -notcontains $id) { $now[$id] | Should -BeExactly $before[$id] -Because "$id must be unchanged" } }
+        }
+    }
+
+    It 'relabel: LabelText and Alt change on the named button, every other attribute and node stay as exported, and a second pass changes nothing' {
+        $was = Get-Attrs (Read-Doc $script:CbExport) 'sprk.Matter.NewWizard.Grid.Button'
+        $r = Merge-Fixture 'relabel'
+        $now = Get-Attrs $r.Doc 'sprk.Matter.NewWizard.Grid.Button'
+        $now['LabelText'] | Should -Be 'New Matter'
+        $now['Alt'] | Should -Be 'New Matter'
+        foreach ($name in $was.Keys | Where-Object { $_ -ne 'LabelText' }) { $now[$name] | Should -Be $was[$name] -Because "$name was not part of the relabel" }
+        @($now.Keys | Where-Object { -not $was.ContainsKey($_) } | Sort-Object) | Should -Be @('Alt')
+        Assert-Untouched $r.Doc -Except @('sprk.Matter.NewWizard.Grid.CustomAction')
+        $once = $r.Doc.OuterXml
+        [void] (Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes)
+        $r.Doc.OuterXml | Should -BeExactly $once
+    }
+
+    It 'icon: all three image attributes are set to the web resource, an existing ModernImage is replaced, and nothing else on the control changes' {
+        $was = Get-Attrs (Read-Doc $script:CbExport) 'sprk.Matter.NewWizard.Grid.Button'
+        $was['ModernImage'] | Should -Be 'CommandBarNewIcon'
+        $r = Merge-Fixture 'icon'
+        $event = Get-Attrs $r.Doc 'sprk.Wizard.Matter.CreateEvent.Button'
+        foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $event[$name] | Should -Be '$webresource:sprk_CalendarAdd.svg' }
+        $new = Get-Attrs $r.Doc 'sprk.Matter.NewWizard.Grid.Button'
+        foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $new[$name] | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
+        foreach ($name in 'Command', 'LabelText', 'Sequence', 'TemplateAlias') { $new[$name] | Should -Be $was[$name] }
+        Assert-Untouched $r.Doc -Except @('sprk.Wizard.Matter.CreateEvent.CustomAction', 'sprk.Matter.NewWizard.Grid.CustomAction')
+        $once = $r.Doc.OuterXml
+        [void] (Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes)
+        $r.Doc.OuterXml | Should -BeExactly $once
+    }
+
+    It 'move within a group: a Sequence change reorders the control and nothing else, and is idempotent' {
+        $before = Read-Doc $script:CbExport
+        $before.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Sequence') | Should -Be '54'
+        $r = Merge-Fixture 'move'
+        $r.Doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Sequence') | Should -Be '49'
+        $r.Doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Location') | Should -Be 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'
+        Assert-Untouched $r.Doc -Except @('sprk.Wizard.Matter.FindSimilar.CustomAction')
+        $once = $r.Doc.OuterXml
+        [void] (Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes)
+        $r.Doc.OuterXml | Should -BeExactly $once
+    }
+
+    It 'a move across groups cannot be written: Location is not an attribute set may change, so the schema refuses it' {
+        $path = Join-Path $TestDrive 'move-location.json'
+        Set-Content -LiteralPath $path -Value '{"version":1,"tables":{"sprk_matter":[{"kind":"set","bar":"Form","row":"r","control":"sprk.Wizard.Matter.FindSimilar.Button","attributes":{"Location":"Mscrm.Form.sprk_matter.MainTab.Management.Controls._children"},"ownedBy":"x"}]}}'
+        { Read-CommandBarStandard $path (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter') } | Should -Throw '*does not match*'
+    }
+}
+
+Describe 'the checked-in command-bar standard (task 044: the owner-approved review page, source only)' {
+    BeforeAll {
+        $script:Schema = Join-Path $script:Dir 'command-bar-standard.schema.json'
+        $script:Config = Read-ThemeSwitchTables (Join-Path $script:Dir 'theme-switch.tables.json')
+        $script:RealStandard = Read-CommandBarStandard (Join-Path $script:Dir 'command-bar-standard.json') $script:Schema $script:Config.Tables
+        $script:Entries = @(foreach ($p in $script:RealStandard.tables.PSObject.Properties) { foreach ($e in @($p.Value)) { [pscustomobject] @{ Table = $p.Name; Entry = $e } } })
+        $script:ReviewPath = Join-Path $script:RepoRoot 'projects' 'spaarke-mda-darkmode-theme-r3' 'notes' 'ribbon-review' 'command-bars.json'
+        $script:SourceEntities = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities'
+        $script:EntityFolders = @{}
+        foreach ($d in Get-ChildItem -LiteralPath $script:SourceEntities -Directory) { $script:EntityFolders[$d.Name.ToLowerInvariant()] = $d.FullName }
+        function Get-TableSourceDoc([string] $Table) {
+            $doc = New-Object xml
+            $doc.PreserveWhitespace = $true
+            if ($script:EntityFolders.ContainsKey($Table) -and (Test-Path (Join-Path $script:EntityFolders[$Table] 'RibbonDiff.xml'))) { $doc.Load((Join-Path $script:EntityFolders[$Table] 'RibbonDiff.xml')); return $doc }
+            New-EmptyRibbonDiff
+        }
+        function Get-NodeSet([xml] $Doc) { @($Doc.SelectNodes('//*[@Id or @HideActionId]') | ForEach-Object { $_.OuterXml } | Sort-Object) -join "`n" }
+    }
+
+    It 'covers the 32 customized tables, and its entries are hide (applied now) plus set, group and remove (waiting for their owner)' {
+        @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,remove=3,set=21'
+        foreach ($e in $script:Entries) { $e.Entry.kind -in 'hide', 'set', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
+    }
+
+    It 'every approved review row maps to an entry, and every entry traces to a review row or a numbered owner decision' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'projects' 'spaarke-mda-darkmode-theme-r3' 'notes' 'ribbon-review' 'command-bars.json'))) {
+        $review = Get-Content -Raw $script:ReviewPath | ConvertFrom-Json -Depth 30
+        $expected = [System.Collections.Generic.HashSet[string]]::new()
+        $tables = @($review.tables | Where-Object { @($_.bars.PSObject.Properties.Value | Where-Object { $_.currentKind -ne 'platform-default' }).Count -gt 0 })
+        $tables.Count | Should -Be 32
+        foreach ($t in $tables) {
+            foreach ($bar in 'HomepageGrid', 'Form', 'SubGrid') {
+                foreach ($row in @($t.bars.$bar.proposed | Where-Object { $_ -and $_.change -ne 'keep' })) { [void] $expected.Add("$($t.table)/$bar/$($row.id)") }
+            }
+        }
+        $expected.Count | Should -Be 510
+        $rows = @($script:Entries | ForEach-Object { $_.Entry.row -split ' \+ ' })
+        $decision = @($rows | Where-Object { $_ -match '^d\d+:' })
+        $plain = @($rows | Where-Object { $_ -notmatch '^d\d+:' })
+        @($plain | Where-Object { -not $expected.Contains($_) }) | Should -HaveCount 0 -Because 'an entry with no review row behind it'
+        @($expected | Where-Object { $plain -notcontains $_ }) | Should -HaveCount 0 -Because 'a review row with no entry'
+        # the group row repeats its members' codes (they also have their own icon rows), so uniqueness is checked over the other kinds
+        $single = @($script:Entries | Where-Object { $_.Entry.kind -ne 'group' } | ForEach-Object { $_.Entry.row -split ' \+ ' } | Where-Object { $_ -notmatch '^d\d+:' })
+        ($single | Sort-Object -Unique).Count | Should -Be $single.Count -Because 'a review row is mapped once'
+        # the decision-numbered rows: d2 one per table form (Email a Link), d4 one (Create To Do icon), d6 two (Project and Event Playbook Library)
+        @($decision | Where-Object { $_ -like 'd2:*' }) | Should -HaveCount 32
+        @($decision | Where-Object { $_ -like 'd4:*' }) | Should -HaveCount 1
+        @($decision | Where-Object { $_ -like 'd6:*' } | Sort-Object) | Should -Be @('d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button', 'd6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button')
+        $decision.Count | Should -Be 35
+    }
+
+    It 'decision 7: Check Access is hidden on every table''s form; decision 2: Email a Link on every form; decision 6: Playbook Library is removed on Matter, Project and Event' {
+        foreach ($p in $script:RealStandard.tables.PSObject.Properties) {
+            $list = @($p.Value)
+            @($list | Where-Object { $_.kind -eq 'hide' -and $_.bar -eq 'Form' -and $_.location -eq "AccessChecker.OpenDialog.$($p.Name).Button" }) | Should -HaveCount 1 -Because $p.Name
+            @($list | Where-Object { $_.kind -eq 'hide' -and $_.bar -eq 'Form' -and $_.location -eq "Mscrm.Form.$($p.Name).SendSelected" }) | Should -HaveCount 1 -Because $p.Name
+        }
+        foreach ($t in 'sprk_matter', 'sprk_project', 'sprk_event') {
+            @(@($script:RealStandard.tables.$t) | Where-Object { $_.kind -eq 'remove' -and $_.control -like 'sprk.Wizard.*.PlaybookLibrary.Button' }) | Should -HaveCount 1 -Because $t
+        }
+    }
+
+    It 'the Matter form Create menu is a group after New Matter holding the five owner-named commands, and it waits for #3642 and #3641' {
+        $group = @($script:RealStandard.tables.sprk_matter | Where-Object kind -eq 'group')
+        $group | Should -HaveCount 1
+        $group[0].menu.label | Should -Be 'Create'
+        $group[0].menu.location | Should -Be 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'
+        @($group[0].members) | Should -Be @('CreateEvent', 'CreateProject', 'CreateTodo', 'SummarizeFiles', 'FindSimilar' | ForEach-Object { "sprk.Wizard.Matter.$_.Button" })
+        $group[0].ownedBy | Should -BeLike '*#3642*'
+        $group[0].ownedBy | Should -BeLike '*#3641*'
+        $group[0] | Get-Member -Name agreement | Should -BeNullOrEmpty
+    }
+
+    It 'applies hides now and holds every other row for its owner: no row carries an agreement, and the waiting rows name the right issue' {
+        $apply = 0; $waiting = @()
+        foreach ($p in $script:RealStandard.tables.PSObject.Properties) {
+            $c = Get-CommandBarChanges $script:RealStandard $p.Name
+            $apply += @($c.Apply).Count
+            $waiting += @($c.Waiting)
+            @($c.Apply | Where-Object { $_.kind -ne 'hide' }) | Should -HaveCount 0 -Because "only hides apply before an agreement: $($p.Name)"
+        }
+        $apply | Should -Be 338
+        $waiting | Should -HaveCount 25
+        @($script:Entries | Where-Object { $_.Entry.PSObject.Properties.Name -contains 'agreement' }) | Should -HaveCount 0
+        @($waiting | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
+        $owners = $waiting | Group-Object { if ($_.ownedBy -like '*#3643*') { '#3643' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=12,#3642+#3641=1,#3643=10,#3644=1'
+        # a native-create New button names its owner and is skipped, not applied
+        @($waiting | Where-Object { $_.control -eq 'sprk.NativeCreate.sprk_matter.Form.New' }) | Should -HaveCount 1
+    }
+
+    It 'native-create, wizard and Document New buttons are relabelled with the owner-approved label and the Add icon, with no leading "+"' {
+        foreach ($e in $script:Entries | Where-Object { $_.Entry.kind -eq 'set' -and $_.Entry.attributes.PSObject.Properties.Name -contains 'LabelText' }) {
+            $e.Entry.attributes.LabelText | Should -Match '^[A-Z][a-z]+ \S' -Because $e.Entry.row
+            $e.Entry.attributes.LabelText | Should -Not -Match '^\+'
+            $e.Entry.attributes.Alt | Should -Be $e.Entry.attributes.LabelText
+            foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $e.Entry.attributes.$name | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
+        }
+    }
+
+    It 'dry run over the real standard exits 0, counts the applied and skipped rows, and names a skipped native-create row' {
+        $r = Get-ChildProcessResult @()
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match '338 change\(s\) to apply, 25 skipped'
+        $r.Output | Should -Match 'SKIPPED[^\r\n]*sprk_matter/Form/sprk\.NativeCreate\.sprk_matter\.Form\.New'
+        $r.Output | Should -Match 'DRY RUN PASSED'
+    }
+
+    It 'merges into every table''s checked-in RibbonDiff: all rows land as written, the owners'' rows are the only difference between "agreed" and "waiting", and a repeat pass is stable' {
+        $failures = [System.Collections.Generic.List[string]]::new()
+        @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32 -Because 'an empty standard would make this loop pass without checking anything'
+        foreach ($p in $script:RealStandard.tables.PSObject.Properties) {
+            $table = $p.Name
+            $c = Get-CommandBarChanges $script:RealStandard $table
+            $all = @($c.Apply) + @($c.Waiting)
+            try {
+                # applying only what is agreed leaves every waiting target as exported
+                $now = Get-TableSourceDoc $table
+                $source = Get-TableSourceDoc $table
+                [void] (Merge-TableRibbonDiff $now $table $script:Template @($c.Apply))
+                foreach ($w in @($c.Waiting)) {
+                    $ids = @($w.control, $w.customAction, $w.menu.id | Where-Object { $_ })
+                    foreach ($id in $ids) {
+                        $a = $now.SelectSingleNode("//*[@Id='$id']"); $b = $source.SelectSingleNode("//*[@Id='$id']")
+                        if (($null -eq $a) -ne ($null -eq $b) -or ($a -and $a.OuterXml -ne $b.OuterXml)) { $failures.Add("$table : waiting row changed '$id' before its agreement") }
+                    }
+                }
+                # applying everything: each row lands
+                $doc = Get-TableSourceDoc $table
+                [void] (Merge-TableRibbonDiff $doc $table $script:Template $all)
+                foreach ($row in $all) {
+                    switch ($row.kind) {
+                        'hide' { if (-not $doc.SelectSingleNode("//*[@HideActionId='sprk.$($row.location).Hide' and @Location='$($row.location)']")) { $failures.Add("$table : missing hide of $($row.location)") } }
+                        'set' {
+                            $node = $doc.SelectSingleNode("//*[@Id='$($row.control)']")
+                            foreach ($a in $row.attributes.PSObject.Properties) {
+                                $actual = if ($a.Name -eq 'Sequence') { $doc.SelectSingleNode("//*[@Id='$($row.control)']/ancestor::*[local-name()='CustomAction'][1]").GetAttribute('Sequence') } else { $node.GetAttribute($a.Name) }
+                                if ($actual -ne $a.Value) { $failures.Add("$table : $($row.control) $($a.Name) is '$actual', wanted '$($a.Value)'") }
+                            }
+                        }
+                        'remove' { if ($doc.SelectSingleNode("//*[@Id='$($row.customAction)' or @Id='$($row.control)']")) { $failures.Add("$table : $($row.control) is still present after remove") } }
+                        'group' {
+                            $menu = $doc.SelectSingleNode("//*[@Id='$($row.menu.id)']")
+                            if (-not $menu) { $failures.Add("$table : Create menu missing") } else { foreach ($m in $row.members) { $loc = $doc.SelectSingleNode("//*[local-name()='CustomAction'][.//*[@Id='$m']]"); if (-not $loc -or $loc.GetAttribute('Location') -ne "$($row.menu.id).Controls._children") { $failures.Add("$table : $m is not placed in the Create menu") } } }
+                        }
+                    }
+                }
+                # a repeat pass leaves the same nodes (the theme CustomAction may be re-ordered by the second pass, so compare the node set), and later passes are byte-stable
+                $first = Get-NodeSet $doc
+                [void] (Merge-TableRibbonDiff $doc $table $script:Template $all)
+                $second = $doc.OuterXml
+                [void] (Merge-TableRibbonDiff $doc $table $script:Template $all)
+                if ($first -ne (Get-NodeSet $doc)) { $failures.Add("$table : a repeat pass changed the node set") }
+                if ($second -ne $doc.OuterXml) { $failures.Add("$table : the merge is not stable after the second pass") }
+            } catch { $failures.Add("$table : $($_.Exception.Message)") }
+        }
+        $failures | Should -HaveCount 0 -Because ($failures -join '; ')
+    }
+
+    It 'every web resource a row names has a source file, and the five new Fluent icons are well-formed (viewBox, currentColor, no fixed size)' {
+        $names = @($script:Entries | Where-Object { $_.Entry.kind -eq 'set' } | ForEach-Object { $_.Entry.attributes.PSObject.Properties.Value } | Where-Object { $_ -like '$webresource:*' } | ForEach-Object { $_.Substring('$webresource:'.Length) } | Sort-Object -Unique)
+        $names.Count | Should -BeGreaterThan 6
+        $webResources = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'WebResources'
+        $assets = Join-Path $script:RepoRoot 'src' 'client' 'assets' 'icons'
+        foreach ($n in $names) {
+            ((Test-Path (Join-Path $webResources $n)) -or (Test-Path (Join-Path $assets $n))) | Should -BeTrue -Because "$n has no source file"
+        }
+        foreach ($icon in 'ArrowUpload', 'CalendarAdd', 'DocumentSearch', 'FolderAdd', 'TextDescription') {
+            $svg = Join-Path $assets "sprk_$icon.svg"
+            $text = Get-Content -Raw -LiteralPath $svg
+            { [xml] $text } | Should -Not -Throw
+            $doc = [xml] $text
+            $doc.svg.viewBox | Should -Be '0 0 20 20'
+            $doc.svg.fill | Should -Be 'currentColor'
+            $doc.svg.width | Should -BeNullOrEmpty
+            $doc.svg.height | Should -BeNullOrEmpty
+            @($doc.svg.path).Count | Should -BeGreaterThan 0
+            $names | Should -Contain "sprk_$icon.svg"
+        }
+    }
+}
+
 Describe '-Verify checks (offline live-ribbon fixtures)' {
     It 'passes a table with one switch on each of its HomepageGrid and Form bars' {
         (Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter')).Count | Should -Be 0
@@ -1198,7 +1456,7 @@ param([string] $EnvironmentUrl, [string] $ZipPath, [string] $SolutionUniqueName,
 Describe '-Apply (every outside call mocked; pac prints noise and its export, unpack and pack run through the real wrappers)' {
     BeforeAll {
         $script:Config = [pscustomobject] @{ Tables = @('sprk_matter', 'sprk_project'); SourceSolutions = @('SpaarkeMaster') }
-        $script:NoStandard = Get-Content -Raw (Join-Path $script:Dir 'command-bar-standard.json') | ConvertFrom-Json -Depth 20
+        $script:NoStandard = Get-Content -Raw (Join-Path $script:Fx 'command-bar' 'empty.json') | ConvertFrom-Json -Depth 20
         $script:SolutionXml = '<?xml version="1.0" encoding="utf-8"?><ImportExportXml><SolutionManifest><UniqueName>SpaarkeMaster</UniqueName><LocalizedNames><LocalizedName description="Master" languagecode="1033" /></LocalizedNames><Descriptions /><Version>9.9.9.9</Version><Managed>0</Managed><Publisher><UniqueName>examplepub</UniqueName><CustomizationPrefix>sprk</CustomizationPrefix></Publisher><RootComponents><RootComponent type="1" schemaName="sprk_matter" behavior="0" /></RootComponents><MissingDependencies><MissingDependency /></MissingDependencies></SolutionManifest></ImportExportXml>'
         function Invoke-Apply([string] $Work, $Standard = $script:NoStandard, $Config = $script:Config, [switch] $AllowPendingCollateral) {
             Invoke-ThemeSwitchApply $Config $Standard $script:Template @('SpaarkeMaster') 'ApplicationRibbon' 'SpaarkeThemeSwitchRibbons' $Work -AllowPendingCollateral:$AllowPendingCollateral

@@ -49,6 +49,17 @@ pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com 
 
 `Set-AccessRibbon.ps1`, `Set-CreatePrivilegeRibbon.ps1` or `scripts/Deploy-SecureChildNewCommands.ps1`. Each one exports, merges and re-imports the whole ribbon of a table, so two interleaved runs lose one run's change. Unified-access-control-r2 sequences entity-ribbon changes.
 
+## The authored command-bar standard (task 044)
+
+`command-bar-standard.json` holds the owner-approved command bars for the 32 customized tables, written from `projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review/command-bars.json` (the whole review page was approved) and `notes/decisions.md#ribbon-review-answers`. Source only: nothing here has been imported. The import is task 041, and `-Apply` is the owner's go.
+
+- **Row codes.** `row` is `<table>/<bar>/<control id>`, the review's own key. A hidden parent covers its children, so the child codes are joined onto the parent's `row` with ` + `. A `d<n>:` prefix marks a row that comes from owner decision n and has no review row (`d2` Email a Link on every form, `d4` the Create To Do icon, `d6` Playbook Library on the Project and Event forms). The mapping from every review row to its entry is in `projects/spaarke-mda-darkmode-theme-r3/notes/task-044-notes.md`.
+- **Applied now: the 338 hides.** They are platform buttons, so no owner has to agree.
+- **Held for an owner: 25 rows** (set, group and remove on other projects' buttons). Each carries `ownedBy` and no `agreement`, so the dry run lists it as SKIPPED. Add the `agreement` issue-comment URL once the owner of the button agrees, and the next run applies it. Owners: field-mapping-server-write-path-r1 (#3643, the native-create New buttons, 10 rows), the wizard ribbon family (#3642, 12 rows), the Matter Create menu (#3642 and smart-todo #3641, 1 row), the Create To Do icon (#3641, 1 row), the Document grid New button (#3644, 1 row).
+- **Web resources that must exist before the import.** The five new Fluent icons are `src/client/assets/icons/sprk_CalendarAdd.svg`, `sprk_FolderAdd.svg`, `sprk_DocumentSearch.svg`, `sprk_TextDescription.svg` and `sprk_ArrowUpload.svg` (Fluent System Icons, 20 px Regular, MIT). Create them as `sprk_` web resources in the unmanaged solution before a row that names them applies. The Add icon `sprk_/icons/cmd/add.svg` and the Create To Do icon `sprk_/icons/apps/microsoft-to-do.svg` already exist under `src/dataverse/solutions/SpaarkeMaster/WebResources/`.
+- **Tables added to the list.** `sprk_kpiassessment` and `sprk_memo` are in `theme-switch.tables.json` because the loader refuses a standard that names a table outside it. Both appear in a Spaarke app, and both carry review rows. Remove them from the list and the standard together to undo.
+- **Not expressible with the five kinds.** Moving New into the first group is a change of `Location`, which `set` cannot make, so those rows carry the relabel and the icon only. The decision-10 unhides are not written; see the task notes.
+
 ## Add a table
 
 1. Add its logical name (lower case) to `theme-switch.tables.json`, in sorted order.

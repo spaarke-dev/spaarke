@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "set", "bar": "Form", "row": "fx-icon-fluent", "control": "sprk.Wizard.Matter.CreateEvent.Button", "attributes": { "Image16by16": "$webresource:sprk_CalendarAdd.svg", "Image32by32": "$webresource:sprk_CalendarAdd.svg", "ModernImage": "$webresource:sprk_CalendarAdd.svg" }, "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" },
+      { "kind": "set", "bar": "HomepageGrid", "row": "fx-icon-replace", "control": "sprk.Matter.NewWizard.Grid.Button", "attributes": { "Image16by16": "$webresource:sprk_/icons/cmd/add.svg", "Image32by32": "$webresource:sprk_/icons/cmd/add.svg", "ModernImage": "$webresource:sprk_/icons/cmd/add.svg" }, "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

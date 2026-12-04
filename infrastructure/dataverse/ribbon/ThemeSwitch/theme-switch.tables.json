@@ -68,9 +68,11 @@
     "sprk_invoiceapproval",
     "sprk_invoicecorrection",
     "sprk_invoicesubmission",
+    "sprk_kpiassessment",
     "sprk_matter",
     "sprk_mattersubtype_ref",
     "sprk_mattertype_ref",
+    "sprk_memo",
     "sprk_organization",
     "sprk_organizationtype_ref",
     "sprk_outputtypes",
@@ -113,7 +115,8 @@
   "basis": [
     "Owner decision 2026-12-04 (decisions.md#ribbon-review-answers, row 8): only tables in a Spaarke app navigation.",
     "List built from the ribbon review (notes/ribbon-review.md section 6): 102 sprk_ tables (91 without a switch plus the 11 that carry the per-table copies today) and contact, which is in the Matter Management and Administration navigation.",
-    "Not listed, no navigation entry in any Spaarke app (sub-area only): sprk_accounttype_ref, sprk_analysisworkingversion, sprk_attachmentartifact, sprk_budgetbucket, sprk_communicationattachment, sprk_countryregion_ref, sprk_deliverytemplate, sprk_eventlog, sprk_externalserviceconfig, sprk_fileversion, sprk_kpiassessment, sprk_memo, sprk_report, sprk_uploadcontext.",
-    "account and email added by the main session 2026-12-04: the app ribbon feed shows them in Matter Management (and account in Spaarke Platform), the owner-approved review page lists them as Spaarke-app tables with command-bar changes, and both are in the SpaarkeMaster export."
+    "Not listed, no navigation entry in any Spaarke app (sub-area only): sprk_accounttype_ref, sprk_analysisworkingversion, sprk_attachmentartifact, sprk_budgetbucket, sprk_communicationattachment, sprk_countryregion_ref, sprk_deliverytemplate, sprk_eventlog, sprk_externalserviceconfig, sprk_fileversion, sprk_report, sprk_uploadcontext.",
+    "account and email added by the main session 2026-12-04: the app ribbon feed shows them in Matter Management (and account in Spaarke Platform), the owner-approved review page lists them as Spaarke-app tables with command-bar changes, and both are in the SpaarkeMaster export.",
+    "sprk_kpiassessment and sprk_memo added by task 044 (2026-12-04) for the same reason: the app ribbon feed shows them in a Spaarke app (sprk_kpiassessment: Matter Management and Spaarke Platform; sprk_memo: Spaarke Platform), the owner-approved review page carries command-bar rows for them, and command-bar-standard.json cannot name a table that is not in this list (the loader refuses the file). Both are in the SpaarkeMaster export. Remove them from this list and from command-bar-standard.json together if the owner does not want the switch there."
   ]
 }
