@@ -77,3 +77,23 @@ Implementer negative control: with the change removed, 9 of its 65 new tests fai
 - #3685 (task/fm-080: cc7bf1b8ea, 3c3067170d, 54f0220def, 1b750031c8). Open. It waits on UAC-r2's access review, then the owner's merge.
 - word-add-in-r1 has been told: its 154/155 wait for this PR on master before dev, and its 156 criterion is covered by the push contract tests.
 - Not deployed.
+
+## UAC-r2 access review
+
+- Verdict at 1b750031c8: ACCESS PASS with conditions.
+- **F1 (must do), fixed in 4ff2cf0114:**
+  - when the push asks the caller's rights, a child the caller may not write fails before any rule, with `field_mapping.push.child_not_writable`;
+  - it is not a skip, not a per-field result and not an email-document warning, and it is never left to the write.
+  - Test: `Apply_AChildTheCallerMayNotWrite_Fails_AsNotWritable_NotAsAnEmailDocumentSkip`.
+- **Nits, done:**
+  - the source guard matches any reference;
+  - the apply test's mutation note is corrected.
+- **Accepted limits (in the PR):**
+  - K1: the one bit for a writable child can come from a field-secured link column;
+  - K2: with OBO unavailable, every document child counts as not writable (fails closed);
+  - K3: one rights lookup per child per push.
+- Gates at 4ff2cf0114:
+  - filtered suites: 3121/3121 passed;
+  - ArchTests: 2996/2996 passed;
+  - format clean.
+- Sent to UAC-r2 for confirmation; the owner merges after that.
