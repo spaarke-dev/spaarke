@@ -240,6 +240,7 @@ The full log is in `notes/session27-owner-decisions-and-research.md` (numbered r
 
 **Builds and tests:**
 - `Sprk.Bff.Api.Tests` silently vanishes from a root `dotnet test` when it fails to build; for interface changes, build `Spaarke.sln`.
+- **`tests/Spaarke.ArchTests` is NOT in `Spaarke.sln` (2026-12-04):** a solution build + `dotnet test --no-build` runs its STALE binary against the new sources; after a master merge that gave 7 false failures (route census, owner-write census) at 2,991 instead of 2,996 tests. Build `tests/Spaarke.ArchTests` on its own first.
 - `tests/integration/{auth,seam}/**` are globbed into the UNIT csproj; prove a filter with `--list-tests`.
 - Never pipe a command whose exit code you need, and never `--no-build` after an unguarded build. Chain a push AFTER a build/test only with `&&` (2026-10-07: a failed build was pushed).
 - Concurrent suites give timing flakes; launch long suites with `run_in_background`, never `&`.
