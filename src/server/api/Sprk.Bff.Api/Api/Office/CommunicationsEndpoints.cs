@@ -482,6 +482,7 @@ public static class OfficeCommunicationsEndpoints
         CommunicationService communicationService,
         IncomingAssociationResolver associationResolver,
         OfficeSearchService searchService,
+        ICommunicationDataverseService recordTypes,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken ct)
@@ -528,13 +529,13 @@ public static class OfficeCommunicationsEndpoints
 
             // SAME read-only evaluate path as the Communication-group suggest endpoint — reuse, not fork — and the
             // SAME caller-scoped trimming (task 161): a candidate the caller cannot read is absent from the
-            // decision itself, so neither its id nor a status computed with it reaches the response. The helper
-            // also resolves each readable candidate's DISPLAY NAME (task 042 / FR-B2) — the persisted provenance
-            // carries IDs, not names, and the shared candidate model (`derivePrimaryReview`) is designed to receive
-            // `targetName` — from the same delegated read that decided it was readable.
+            // decision itself, so neither its id nor a status computed with it reaches the response. Provenance stores
+            // ids, not display values, so the helper also reads each readable candidate's display NAME (task 042 /
+            // FR-B2) and record NUMBER (the column its sprk_recordtype_ref row names) from the same delegated read that
+            // decided it was readable; they are returned as the `names` and `numbers` maps, keyed by targetId.
             var (message, associationContext) = await communicationService.ReconstructEnvelopeAsync(communicationId, ct);
             var scoped = await SuggestionCandidateAccess.EvaluateForCallerAsync(
-                communicationId, message, associationContext, associationResolver, userClient, logger, ct);
+                communicationId, message, associationContext, associationResolver, userClient, recordTypes, logger, ct);
             var suggestions = scoped.Suggestions;
             var names = scoped.Names;
 
@@ -555,6 +556,7 @@ public static class OfficeCommunicationsEndpoints
                 Subject = subject,
                 Suggestions = suggestions,
                 Names = names,
+                Numbers = scoped.Numbers,
                 FilingAccess = filingAccess
             });
         }
@@ -756,11 +758,18 @@ public sealed class CommunicationSuggestionsResponse
     public required SuggestAssociationsResponse Suggestions { get; init; }
 
     /// <summary>
-    /// Resolved display names keyed by candidate <c>targetId</c> (GUID string). The persisted provenance
-    /// carries IDs, not names, so the client folds these into the candidate model's <c>targetName</c>
-    /// (which is designed to be catalog-resolved). Absent keys fall back to the id (task 042).
+    /// Display names keyed by candidate <c>targetId</c> (GUID string), read as the caller. Provenance stores ids,
+    /// not display values, so this map is where a candidate's name comes from. An absent key means the record has no
+    /// name to show (task 042).
     /// </summary>
     public IReadOnlyDictionary<string, string> Names { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Record numbers keyed by candidate <c>targetId</c> (GUID string), exactly like <see cref="Names"/>, read as the
+    /// caller in the same request as the name. An entry exists only for a candidate the caller can read whose table's
+    /// <c>sprk_recordtype_ref</c> row names a number column with a non-empty value.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Numbers { get; init; } = new Dictionary<string, string>();
 
     /// <summary>
     /// Whether the caller can file a document to each named candidate, keyed by candidate <c>targetId</c>

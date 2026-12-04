@@ -1399,6 +1399,20 @@ Detail: [`projects/spaarkeai-word-add-in-r1/notes/076-record-numbering.md`](../p
 .\Repair-SecureFlagNulls.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com" -Verify    # exit 0 = no NULL, default No
 ```
 
+### `Repair-AssociationProvenanceDisplayValues.ps1`
+**Purpose:** One-time rewrite of `sprk_communication.sprk_associationprovenance` rows written before provenance version 2 to the id-only form: provenance stores ids, not display values; names are resolved for the reader at display time. Removes `name="…"` / `number="…"` from `record-name-match:` and `contact-name-match:` contributors and the file name from `attachment-document:` contributors (adds `targetid=` when the row still fits the 10,000-character column), replaces the `semantic:` index match reasons with a fixed reason, and sets `"version": 2` on each row it changes. The `ai-classify:` signal is unchanged. Only that column is written, only on rows whose JSON changes, with each row's own ETag (`If-Match`). A stored value is removed up to the next known key, so a pre-2026-07-22 value holding a raw `"` goes whole. A row that would grow past the cap under the default JSON escaping is retried with relaxed escaping; a row still over the cap is skipped, counted, and makes the run exit 1 (dry run and `-Apply`). Malformed JSON is skipped and counted. Prints counts only.
+**Usage:** 🔴 One-time per environment, after deploying a BFF that writes provenance version 2; idempotent (a re-run reports every row as already id-only). `-SelfTest` runs the transform offline.
+**Lifecycle:** ✅ Maintained (added 2026-12-04, `unified-access-control-r2`)
+**Dependencies:** Azure CLI (`az login`, Write on `sprk_communication`), PowerShell 7.3+ (`#Requires -Version 7.3`)
+**Owner:** `unified-access-control-r2`
+**Last Used:** Never run against an environment (self-test only).
+
+```powershell
+.\Repair-AssociationProvenanceDisplayValues.ps1 -SelfTest                                                       # offline transform check, exit 0 = pass
+.\Repair-AssociationProvenanceDisplayValues.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com"          # dry run (counts only)
+.\Repair-AssociationProvenanceDisplayValues.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com" -Apply   # PATCH If-Match:<row ETag>, counts
+```
+
 ### `Set-ExternalFlagForB2BGuests.ps1`
 **Purpose:** Data step that sets `sprk_isexternal = Yes` on B2B guest system users (`#EXT#` in `systemuser.domainname`) who are outsiders; nothing else is changed. Since task 114 (owner round 67) a BLANK flag means NOT external — "+ User" and the Assigned-To rule share with the user, internal-only messages reach them, and a Restricted record keeps their share — so outsider guests must be marked explicitly. JSON report of every guest with its class, home directory and action.
 **Modes (one is required):** `-CustomerTenantIds <guid[]>` on a **Model 1** stamp (spaarkeai-word-add-in-r1 task 126, owner 2026-10-13; ADR-028 A8/A9) — the stamp's `WorkforceIdentity__CustomerTenantIds__N` list. Each guest's email domain is resolved with Graph `findTenantInformationByDomainName` (the operator's `az login` Graph token); the customer's own staff (a listed directory, or a `systemuserid` in `-InternalUserIds`) are never written, a guest of another directory not already Yes is set to Yes (No is the column default, not a decision), and an unresolvable or inconsistent guest is reported as "review" and never written. Guards: the stamp's own directory or an empty id is refused as a customer directory; `-Apply` is refused when guests resolve to other directories but none to the customer's. Each PATCH uses the row's ETag. `-AllGuestsExternal` where every guest is an outsider (the task 114 behaviour: every guest still blank or No is set).
