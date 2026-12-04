@@ -4,7 +4,7 @@
     <title>Ribbon review: every Spaarke ribbon customization, keep / fix / remove (read-only)</title>
     <phase>4 Theme switch reach</phase>
     <gate>ready: needs 002, 004 (both done)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a notes file and issue texts; read-only on dev; no code change. Has constraints and an owner-decision boundary.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -97,7 +97,9 @@
     <criterion testable="true">Negative: no Dataverse write and no ribbon source change in this task (git diff touches only the note, TASK-INDEX and this POML).</criterion>
   </acceptance-criteria>
 
-  <notes>Owner request 2026-12-04. Known starting points: #3393 (global SprkChat button), the global SidePaneManager action at the same missing location, the 11 per-table theme menus, the duplicated WorkAssignment theme block, `ThemeMenuRibbons/` with the wrong `sprk_eventtype`.</notes>
+  <notes>Completed 2026-12-04. Read-only: 5 app feeds (GetClientMetadata), 39 RetrieveEntityRibbon calls, RetrieveApplicationRibbon, ribbondiffs, 25 web resource reads; no Dataverse write, no ribbon source edit. Output: notes/ribbon-review.md and notes/ribbon-review/command-bars.json (119 tables, 357 bars, 469 elements). Deviation from step 5 (owner request): no GitHub issues filed; 8 draft issue texts are in ribbon-review.md section 11 and 13 owner decisions in section 10. No out-of-scope defect was filed (owner to see the review first).
+
+  rework: none task 043</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

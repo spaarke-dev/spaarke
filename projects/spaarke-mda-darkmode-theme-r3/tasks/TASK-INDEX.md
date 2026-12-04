@@ -30,7 +30,7 @@
 | 040 | Theme switch per table + command-bar standard + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004, 043 | serial | sonnet / xhigh |
 | 041 | Import Theme switch + command bars on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 044, 022 | main (owner go) | sonnet / high |
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
-| 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | 🔲 [open] | 002, 004 | main | sonnet / high |
+| 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 002, 004 | main | sonnet / high |
 | 044 | Command-bar standard per table, owner-approved (owner, 2026-12-04) | 4 Switch reach | 🔲 [open] | 040, 043 | serial | sonnet / high |
 | 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔄 [wip] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | 🔲 [open] | 045, 041 | main | sonnet / high |
