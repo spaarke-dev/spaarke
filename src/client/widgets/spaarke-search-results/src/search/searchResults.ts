@@ -11,6 +11,11 @@
  * `nextOffset` (null: none is advised). A document search over every record never advises one; the tool tells the model to narrow the search
  * to one matter, project or invoice, and this widget says the same.
  *
+ * Opening a document (the buttons on a document hit): the widget also calls `spaarke_get_document` ({ documentId }), whose `structuredContent` is
+ * `{ document, regardingMatter?, regardingProject?, links?: { desktopUrl?, webUrl? }, linksError?: { reasonCode, message } }` (camelCase; one of
+ * `links` / `linksError` is set) or, for a failure, `{ reasonCode, message, status, correlationId? }`. `desktopUrl` is an Office protocol link
+ * (`ms-word:ofe|u|https://...`); both links are checked here before they reach the host's `openLink`.
+ *
  * Gaps against the component's props (`SearchResultItem`: `id, title, excerpt, score, url?`; `SearchResultsData`: `query, results`):
  *  - There is NO score: the tools expose none (ADR-015, 022). `score` is a required number, so this module sets it to 0 and the shell hides the
  *    badge (a "0%" badge would say the hit is irrelevant). See notes/035-decisions.md D-035-score.
@@ -22,6 +27,8 @@ import type { SearchResultItem } from '../../../../shared/Spaarke.AI.Widgets/src
 
 export const SEARCH_DOCUMENTS_TOOL = 'spaarke_search_documents';
 export const FIND_RECORDS_TOOL = 'spaarke_find_records';
+/** The tool the Open buttons call for a document's links (read-only; the same access check as the search). */
+export const GET_DOCUMENT_TOOL = 'spaarke_get_document';
 
 /** The index's warning code for a page that may be incomplete (`SearchWarningCode.PartialResults`). */
 export const PARTIAL_RESULTS_CODE = 'PARTIAL_RESULTS';
@@ -34,6 +41,8 @@ export interface SearchHit {
   title: string;
   excerpt: string;
   link?: string;
+  /** A document hit's file type as the index holds it (an extension such as "docx", no dot); absent for a record or a document without one. */
+  fileType?: string;
 }
 
 /** One successful page of hits. */
@@ -77,6 +86,52 @@ export function safeLink(value: unknown): string | undefined {
   }
 }
 
+export type DesktopApp = 'Word' | 'Excel' | 'PowerPoint';
+
+const DESKTOP_APP_BY_EXTENSION: Record<string, DesktopApp> = {
+  doc: 'Word',
+  docx: 'Word',
+  docm: 'Word',
+  dot: 'Word',
+  dotx: 'Word',
+  dotm: 'Word',
+  xls: 'Excel',
+  xlsx: 'Excel',
+  xlsm: 'Excel',
+  ppt: 'PowerPoint',
+  pptx: 'PowerPoint',
+  pptm: 'PowerPoint',
+};
+
+/** The Office desktop app a file type opens in, or null (pdf, eml, msg, txt and anything unknown have none). Case-insensitive; a leading dot is optional. */
+export function desktopAppOf(fileType: unknown): DesktopApp | null {
+  const raw = text(fileType);
+  if (!raw) return null;
+  const extension = raw.replace(/^\./, '').toLowerCase();
+  return Object.prototype.hasOwnProperty.call(DESKTOP_APP_BY_EXTENSION, extension)
+    ? DESKTOP_APP_BY_EXTENSION[extension]
+    : null;
+}
+
+const DESKTOP_LINK = /^(?:ms-word|ms-excel|ms-powerpoint):(?:ofe|ofv)\|u\|(\S+)$/;
+
+/**
+ * A desktop link the widget may hand the host: `ms-word:` / `ms-excel:` / `ms-powerpoint:` + `ofe|u|` or `ofv|u|` + an absolute https URL, or
+ * nothing. Any other scheme or shape (`javascript:`, `data:`, an http inner URL, an unknown protocol, junk) is refused. The accepted value is
+ * returned as the tool sent it (the Office handler is sensitive to re-encoding); only its checked form decides.
+ */
+export function safeDesktopLink(value: unknown): string | undefined {
+  const raw = text(value);
+  if (!raw) return undefined;
+  const match = DESKTOP_LINK.exec(raw);
+  if (!match) return undefined;
+  try {
+    return new URL(match[1]).protocol === 'https:' ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sentenceCase(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
@@ -97,6 +152,7 @@ function documentHit(item: Record<string, unknown>): SearchHit | undefined {
     title: text(item.name) ?? 'Untitled document',
     excerpt: lineOf([text(item.fileType), parent], text(item.snippet)),
     link: safeLink(item.openLink),
+    fileType: text(item.fileType),
   };
 }
 
@@ -170,6 +226,35 @@ export function parseSearchResult(
   // A failure the tool described (its message says what to fix, never record text), or the transport's fixed text.
   const message = (isRecord(structured) ? text(structured.message) : undefined) ?? text(failure?.message);
   return { status: 'error', message: message ?? COULD_NOT_LOAD };
+}
+
+/** What to tell the reader when a document's links cannot be had and the tool gave no text of its own. */
+export const DOCUMENT_NOT_OPENABLE = "This document can't be opened from here. Open it from the Spaarke Console.";
+
+export type ParsedDocumentLinks =
+  { status: 'links'; webUrl?: string; desktopUrl?: string } | { status: 'error'; message: string };
+
+/**
+ * Reads the answer of `spaarke_get_document`. `links` is read only from a successful call; each link is checked (`safeLink`,
+ * `safeDesktopLink`) and one that fails the check is dropped. Anything else is an error carrying the text to show: the tool's `linksError.message`,
+ * a failure's `message`, the transport's text, or a fixed sentence.
+ */
+export function parseDocumentLinks(
+  structured: unknown,
+  failure?: { isError?: boolean; message?: string }
+): ParsedDocumentLinks {
+  if (isRecord(structured) && failure?.isError !== true && isRecord(structured.links)) {
+    return {
+      status: 'links',
+      webUrl: safeLink(structured.links.webUrl),
+      desktopUrl: safeDesktopLink(structured.links.desktopUrl),
+    };
+  }
+  const message =
+    (isRecord(structured) && isRecord(structured.linksError) ? text(structured.linksError.message) : undefined) ??
+    (isRecord(structured) ? text(structured.message) : undefined) ??
+    text(failure?.message);
+  return { status: 'error', message: message ?? DOCUMENT_NOT_OPENABLE };
 }
 
 /** The component's props for the hits shown so far. `score` is 0 and never shown (see the file header). */

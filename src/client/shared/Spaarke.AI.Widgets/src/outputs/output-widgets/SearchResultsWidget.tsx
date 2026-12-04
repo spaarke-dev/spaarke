@@ -55,7 +55,13 @@ export interface SearchResultsData {
   results: SearchResultItem[];
 }
 
-export type SearchResultsWidgetProps = OutputWidgetProps<SearchResultsData>;
+export type SearchResultsWidgetProps = OutputWidgetProps<SearchResultsData> & {
+  /**
+   * Optional host-supplied content for one result, rendered in the card body under the excerpt when it returns a non-null node (for example
+   * "Open in browser" buttons). Absent: nothing extra is drawn, so existing users (the Console) are unchanged.
+   */
+  renderResultActions?: (result: SearchResultItem) => React.ReactNode;
+};
 
 // ---------------------------------------------------------------------------
 // Styles — Fluent v9 tokens only (ADR-021)
@@ -144,6 +150,7 @@ export default function SearchResultsWidget({
   isLoading,
   error,
   className,
+  renderResultActions,
 }: SearchResultsWidgetProps): React.ReactElement {
   const styles = useStyles();
 
@@ -208,6 +215,7 @@ export default function SearchResultsWidget({
                 <Text size={300} className={styles.excerpt}>
                   {result.excerpt}
                 </Text>
+                {renderResultActions?.(result) ?? null}
               </div>
             </Card>
           ))}
