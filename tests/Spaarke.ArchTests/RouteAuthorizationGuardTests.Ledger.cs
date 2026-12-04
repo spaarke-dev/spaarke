@@ -3698,7 +3698,10 @@ public partial class RouteAuthorizationGuardTests
             "The resolved caller principal's own access context: ExternalUserContextEndpoint.HandleAsync (the mapped handler) returns "
             + "Handle's answer (ExternalUserContextEndpoint.cs:46, :75 — caller.ReadableProjects; :86 — caller.ReadableRecordLevels, the "
             + "caller's own MatterAccess / WorkAssignmentAccess filtered to Read, r4 task 008) plus the caller's own firms "
-            + "(ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync: the caller contact's memberships only, id and name). "
+            + "(ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync, ExternalUserContextEndpoint.cs:382: the caller contact's "
+            + "memberships only, id and name), and per listed record its action flags (r4 #3576/#3159, :189, :208): the route ceilings and "
+            + "the grant, revoke and submit filters' own decisions (:258, :270 DecideGrantorAsync; :288 DecideSubmitCallerAsync) on the "
+            + "same principal's RightsOn, over ONE read of the caller's own contact memberships (:358). Flags authorize nothing. "
             + "Takes no id."),
         Permanent("GET /api/v1/external/me/entitlements", PermanentBasis.CallerScopedOnly, "167",
             "The caller principal's own module entitlements (MeEntitlementsEndpoint.cs:32). Takes no id."),

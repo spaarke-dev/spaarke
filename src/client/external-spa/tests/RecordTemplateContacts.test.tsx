@@ -56,7 +56,7 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { renderRecordSection } from '../src/components/record/sections';
 import { CONTACTS_INVITE_INTRO } from '../src/components/record/sections/ContactsSection';
 import type { RecordSectionId, RecordTemplateConfig } from '../src/components/record/recordTemplate.types';
-import { inviteActionLevelOf, inviteLevelOf } from '../src/components/record/recordAccess';
+import { inviteActionLevelOf, inviteLevelOf, mayRevokeIssuedGrants } from '../src/components/record/recordAccess';
 import { activateBackend, clearActiveBackend } from '../src/auth/backend-selection';
 import { canInvite, grantableLevels } from '../src/hooks/useAccessLevel';
 import { installLayout, uninstallLayout } from './jsdomLayout';
@@ -72,10 +72,24 @@ const PROJECT = guid(101);
 const MATTER = guid(201);
 const ME = guid(7);
 
-const meOf = (level: string | null, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+/**
+ * The project entry's action flags as the BFF computes them (#3576): Collaborate and Full Access may invite and list their
+ * grants (a contact in an organization), View Only may do neither. A test passes its own to model any other server answer;
+ * `null` leaves the entry without flags (a BFF that predates them).
+ */
+const flagsOf = (level: string | null): Record<string, unknown> =>
+  level === 'Collaborate' || level === 'FullAccess'
+    ? { canInvite: true, canListIssuedGrants: true, canRevokeIssuedGrants: true }
+    : { canInvite: false, canListIssuedGrants: false, canRevokeIssuedGrants: false };
+
+const meOf = (
+  level: string | null,
+  extra: Record<string, unknown> = {},
+  flags: Record<string, unknown> | null = flagsOf(level)
+): Record<string, unknown> => ({
   contactId: ME,
   email: 'grantor@firm-a.example',
-  projects: level === null ? [] : [{ projectId: PROJECT, accessLevel: level }],
+  projects: level === null ? [] : [{ projectId: PROJECT, accessLevel: level, ...(flags ?? {}) }],
   ...extra,
 });
 
@@ -220,9 +234,9 @@ describe('Contacts section: who may invite (owner C4)', () => {
   );
 
   it(
-    'must-fire: a workforce caller (`/me` systemUserId set, even with a linked contact) at Collaborate gets no Invite user, no intro and no grants read (the server answers it 403 use_manage_access)',
+    'must-fire: a workforce caller (`/me` systemUserId set, even with a linked contact) at Collaborate, whose entry the BFF flags false (403 use_manage_access), gets no Invite user, no intro and no grants read',
     async () => {
-      install(meOf('Collaborate', { systemUserId: guid(55) }));
+      install(meOf('Collaborate', { systemUserId: guid(55) }, { canInvite: false, canListIssuedGrants: false }));
       const dialog = await openRecord();
       await settledAfterReads();
 
@@ -253,7 +267,7 @@ describe('Contacts section: who may invite (owner C4)', () => {
     SLOW
   );
 
-  describe('plane and organization (F1: no offered action may answer 403)', () => {
+  describe("the server's flags decide (#3576, FR-06/07: no offered action may answer 403)", () => {
     const BACKEND = {
       customerKey: 'contoso',
       displayName: 'Contoso',
@@ -262,11 +276,15 @@ describe('Contacts section: who may invite (owner C4)', () => {
     };
     afterEach(() => clearActiveBackend());
 
-    it(
-      'must-fire: a workforce-plane contact (no systemUserId) at Collaborate gets no Invite user, no intro and no grants read (the grant routes apply the Workforce-role ceiling)',
-      async () => {
-        activateBackend('workforce', BACKEND);
-        install(meOf('Collaborate'));
+    it.each([
+      ['false (the grant and list routes refuse)', { canInvite: false, canListIssuedGrants: false }],
+      ['null (a read the BFF could not complete)', { canInvite: null, canListIssuedGrants: null }],
+      ['absent (a BFF that predates them)', null],
+    ])(
+      'must-fire: a Collaborate partner whose flags are %s gets no Invite user, no intro and no grants read',
+      async (_label, flags) => {
+        activateBackend('ciam', BACKEND);
+        install(meOf('Collaborate', {}, flags));
         const dialog = await openRecord();
         await settledAfterReads();
 
@@ -281,24 +299,25 @@ describe('Contacts section: who may invite (owner C4)', () => {
     );
 
     it(
-      'must-not-fire: a partner-plane (CIAM) contact at the same level still gets Invite user and the issued grants',
+      'must-fire: a CIAM partner whose firms is absent and whose entry has no canInvite gets no Invite user (firms is not consulted)',
       async () => {
         activateBackend('ciam', BACKEND);
-        install(meOf('Collaborate'));
+        install(meOf('Collaborate', {}, { canListIssuedGrants: true }));
         const dialog = await openRecord();
 
-        expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
         expect(await within(dialog).findByText('Access you granted', undefined, WAIT)).toBeTruthy();
-        expect(h.listContactGrants).toHaveBeenCalledWith('project', PROJECT);
+        await settle();
+        expect(inviteButton(dialog)).toBeNull();
+        expect(within(dialog).queryByText(CONTACTS_INVITE_INTRO)).toBeNull();
       },
       SLOW
     );
 
     it(
-      'must-fire: a partner whose /me says it belongs to no organization (firms: []) gets no Invite user and no intro (403 no_organization), but still sees what it granted',
+      'must-fire: a partner in no organization (canInvite false, canListIssuedGrants true: 403 no_organization) gets no Invite user and no intro, but still sees what it granted',
       async () => {
         activateBackend('ciam', BACKEND);
-        install(meOf('Collaborate', { firms: [] }));
+        install(meOf('Collaborate', { firms: [] }, { canInvite: false, canListIssuedGrants: true }));
         const dialog = await openRecord();
 
         expect(await within(dialog).findByText('Access you granted', undefined, WAIT)).toBeTruthy();
@@ -311,15 +330,30 @@ describe('Contacts section: who may invite (owner C4)', () => {
       SLOW
     );
 
+    it(
+      'must-not-fire (capability restored): a workforce-plane contact whose entry the BFF flags canInvite true gets Invite user and the issued grants',
+      async () => {
+        activateBackend('workforce', BACKEND);
+        install(meOf('Collaborate', {}, { canInvite: true, canListIssuedGrants: true }));
+        const dialog = await openRecord();
+
+        expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
+        expect(await within(dialog).findByText('Access you granted', undefined, WAIT)).toBeTruthy();
+        expect(within(dialog).getByText(CONTACTS_INVITE_INTRO)).toBeTruthy();
+        expect(h.listContactGrants).toHaveBeenCalledWith('project', PROJECT);
+      },
+      SLOW
+    );
+
     it.each([
-      ['a firm', { firms: [{ firmId: guid(31), name: 'Firm A' }] }],
-      ['firms absent (eBilling off: unknown, not none)', {}],
-      ['firms null (unreadable: unknown, not none)', { firms: null }],
+      ['firms empty', { firms: [] }],
+      ['firms absent', {}],
+      ['firms null', { firms: null }],
     ])(
-      'must-not-fire: a partner with %s still gets Invite user',
+      'must-not-fire: a partner flagged canInvite true with %s still gets Invite user (the flag, not firms, decides)',
       async (_label, extra) => {
         activateBackend('ciam', BACKEND);
-        install(meOf('Collaborate', extra));
+        install(meOf('Collaborate', extra, { canInvite: true, canListIssuedGrants: true }));
         const dialog = await openRecord();
 
         expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
@@ -328,21 +362,137 @@ describe('Contacts section: who may invite (owner C4)', () => {
       SLOW
     );
 
-    it('inviteLevelOf and inviteActionLevelOf: the workforce plane and an empty firms list, nothing else, change the answer', () => {
-      const ctx = (extra: Record<string, unknown> = {}) => meOf('FullAccess', extra) as never;
-      expect(inviteLevelOf('projects', PROJECT, ctx(), 'workforce')).toBeUndefined();
-      expect(inviteLevelOf('projects', PROJECT, ctx(), 'ciam')).toBe(AccessLevel.FullAccess);
-      expect(inviteLevelOf('projects', PROJECT, ctx(), null)).toBe(AccessLevel.FullAccess);
-      expect(inviteActionLevelOf('projects', PROJECT, ctx(), 'workforce')).toBeUndefined();
-      expect(inviteActionLevelOf('projects', PROJECT, ctx({ firms: [] }), 'ciam')).toBeUndefined();
-      expect(inviteActionLevelOf('projects', PROJECT, ctx({ firms: [] }), null)).toBeUndefined();
-      // The list rule does not ask an organization.
-      expect(inviteLevelOf('projects', PROJECT, ctx({ firms: [] }), 'ciam')).toBe(AccessLevel.FullAccess);
-      expect(inviteActionLevelOf('projects', PROJECT, ctx({ firms: [{ firmId: guid(31), name: 'F' }] }), 'ciam')).toBe(
+    const ONE_GRANT = {
+      grants: [
+        {
+          accessRecordId: 'g-1',
+          contactId: 'c-colleague',
+          fullName: 'Casey Colleague',
+          email: 'colleague@firm-a.example',
+          accessLevel: AccessLevel.ViewOnly,
+          expiryDate: null,
+        },
+      ],
+    };
+
+    it.each([
+      ['false (a workforce role without Write on the grant row)', false],
+      ['null', null],
+      ['absent', undefined],
+    ])(
+      'must-fire (F1): with canListIssuedGrants true and canRevokeIssuedGrants %s the list shows without Revoke',
+      async (_label, revoke) => {
+        activateBackend('workforce', BACKEND);
+        install(
+          meOf(
+            'Collaborate',
+            {},
+            {
+              canInvite: true,
+              canListIssuedGrants: true,
+              ...(revoke === undefined ? {} : { canRevokeIssuedGrants: revoke }),
+            }
+          )
+        );
+        h.listContactGrants.mockResolvedValue(ONE_GRANT);
+        const dialog = await openRecord();
+
+        expect(await within(dialog).findByText('Casey Colleague', undefined, WAIT)).toBeTruthy();
+        await settle();
+        expect(within(dialog).queryByRole('button', { name: /Revoke access for/ })).toBeNull();
+      },
+      SLOW
+    );
+
+    it(
+      'must-not-fire: with canRevokeIssuedGrants true each row offers Revoke',
+      async () => {
+        activateBackend('workforce', BACKEND);
+        install(meOf('Collaborate', {}, { canListIssuedGrants: true, canRevokeIssuedGrants: true }));
+        h.listContactGrants.mockResolvedValue(ONE_GRANT);
+        const dialog = await openRecord();
+
+        expect(
+          await within(dialog).findByRole('button', { name: /Revoke access for Casey Colleague/ }, WAIT)
+        ).toBeTruthy();
+      },
+      SLOW
+    );
+
+    it(
+      'must-fire (no second rule, uac-r2 review of #3630): an entry that says canInvite and canListIssuedGrants true at a View Only display level offers Invite user and reads the grants',
+      async () => {
+        // The display level counts Create; the route's grant ceiling needs only Read and Write. The flags are the route's answer,
+        // so the display level must not hide what they allow.
+        activateBackend('ciam', BACKEND);
+        install(meOf('ViewOnly', {}, { canInvite: true, canListIssuedGrants: true }));
+        const dialog = await openRecord();
+        await settledAfterReads();
+
+        expect(inviteButton(dialog)).not.toBeNull();
+        await waitFor(() => expect(h.listContactGrants).toHaveBeenCalled());
+      },
+      SLOW
+    );
+
+    it(
+      'must-not-fire: an entry whose projectId is upper-case still offers Invite user',
+      async () => {
+        activateBackend('ciam', BACKEND);
+        install({
+          contactId: ME,
+          email: 'grantor@firm-a.example',
+          projects: [
+            {
+              projectId: PROJECT.toUpperCase(),
+              accessLevel: 'Collaborate',
+              canInvite: true,
+              canListIssuedGrants: true,
+            },
+          ],
+        });
+        const dialog = await openRecord();
+
+        expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
+      },
+      SLOW
+    );
+
+    it('mayRevokeIssuedGrants: only an explicit true on the project entry', () => {
+      const ctx = (flags: Record<string, unknown> | null) => meOf('Collaborate', {}, flags) as never;
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canRevokeIssuedGrants: true }))).toBe(true);
+      expect(mayRevokeIssuedGrants('projects', PROJECT.toUpperCase(), ctx({ canRevokeIssuedGrants: true }))).toBe(true);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canRevokeIssuedGrants: false }))).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canListIssuedGrants: true }))).toBe(false);
+      expect(mayRevokeIssuedGrants('matters', PROJECT, ctx({ canRevokeIssuedGrants: true }))).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, null)).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, { contactId: ME, email: 'x', projects: null } as never)).toBe(
+        false
+      );
+    });
+
+    it('inviteLevelOf and inviteActionLevelOf: only the entry flags change the answer', () => {
+      const ctx = (flags: Record<string, unknown> | null, extra: Record<string, unknown> = {}) =>
+        meOf('FullAccess', extra, flags) as never;
+      expect(inviteActionLevelOf('projects', PROJECT, ctx({ canInvite: true }))).toBe(AccessLevel.FullAccess);
+      expect(inviteActionLevelOf('projects', PROJECT, ctx({ canInvite: false }))).toBeUndefined();
+      expect(inviteActionLevelOf('projects', PROJECT, ctx({ canInvite: null }))).toBeUndefined();
+      expect(inviteActionLevelOf('projects', PROJECT, ctx(null))).toBeUndefined();
+      // The list flag is its own: the invite flag does not open the list, nor the list flag the invite.
+      expect(inviteLevelOf('projects', PROJECT, ctx({ canListIssuedGrants: true }))).toBe(AccessLevel.FullAccess);
+      expect(inviteLevelOf('projects', PROJECT, ctx({ canInvite: true }))).toBeUndefined();
+      expect(inviteActionLevelOf('projects', PROJECT, ctx({ canListIssuedGrants: true }))).toBeUndefined();
+      // firms is not consulted either way.
+      expect(inviteActionLevelOf('projects', PROJECT, ctx({ canInvite: true }, { firms: [] }))).toBe(
         AccessLevel.FullAccess
       );
-      expect(inviteActionLevelOf('projects', PROJECT, ctx({ firms: null }), 'ciam')).toBe(AccessLevel.FullAccess);
-      expect(inviteActionLevelOf('projects', PROJECT, ctx(), 'ciam')).toBe(AccessLevel.FullAccess);
+      expect(
+        inviteActionLevelOf(
+          'projects',
+          PROJECT,
+          ctx({ canInvite: false }, { firms: [{ firmId: guid(31), name: 'F' }] })
+        )
+      ).toBeUndefined();
     });
   });
 
@@ -404,21 +554,45 @@ describe('Contacts section: who may invite (owner C4)', () => {
 
   it('inviteLevelOf and the capability helpers agree: Collaborate and Full Access, levels at or below the caller', () => {
     const ctx = (level: string | null) => meOf(level) as never;
-    expect(inviteLevelOf('projects', PROJECT, ctx('Collaborate'), null)).toBe(AccessLevel.Collaborate);
-    expect(inviteLevelOf('projects', PROJECT.toUpperCase(), ctx('FullAccess'), null)).toBe(AccessLevel.FullAccess);
-    expect(inviteLevelOf('projects', PROJECT, ctx('ViewOnly'), null)).toBeUndefined();
-    expect(inviteLevelOf('projects', PROJECT, ctx(null), null)).toBeUndefined();
-    expect(inviteLevelOf('projects', PROJECT, null, null)).toBeUndefined();
-    expect(inviteLevelOf('matters', PROJECT, ctx('FullAccess'), null)).toBeUndefined();
-    expect(inviteLevelOf(undefined, PROJECT, ctx('FullAccess'), null)).toBeUndefined();
-    // A workforce systemuser is never offered it (the server's grantor filter refuses it), a contact with a per-record level still is.
-    const withExtra = (extra: Record<string, unknown>) => meOf('FullAccess', extra) as never;
-    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55) }), null)).toBeUndefined();
+    expect(inviteLevelOf('projects', PROJECT, ctx('Collaborate'))).toBe(AccessLevel.Collaborate);
+    expect(inviteLevelOf('projects', PROJECT.toUpperCase(), ctx('FullAccess'))).toBe(AccessLevel.FullAccess);
+    expect(inviteLevelOf('projects', PROJECT, ctx('ViewOnly'))).toBeUndefined();
+    expect(inviteLevelOf('projects', PROJECT, ctx(null))).toBeUndefined();
+    expect(inviteLevelOf('projects', PROJECT, null)).toBeUndefined();
+    expect(inviteLevelOf('matters', PROJECT, ctx('FullAccess'))).toBeUndefined();
+    expect(inviteLevelOf(undefined, PROJECT, ctx('FullAccess'))).toBeUndefined();
+    // uac-r2 review of #3630: the FLAG alone decides. Must-fire: a true flag on a level the client cannot read, or on a
+    // display level of View Only (it counts Create; the route's grant ceiling needs only Read and Write), still offers
+    // Invite and the list, with Collaborate as the dialog's ceiling (a true flag means the route grants Collaborate or higher).
     expect(
-      inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55), writeAccessPerRecord: true }), null)
+      inviteActionLevelOf('projects', PROJECT, meOf('Superuser', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    expect(
+      inviteLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canListIssuedGrants: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    // Must-not-fire: a Full Access caller keeps Full Access as the ceiling; a false flag on Full Access hides both.
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.FullAccess);
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: false }) as never)
+    ).toBeUndefined();
+    expect(
+      inviteLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canListIssuedGrants: false }) as never)
+    ).toBeUndefined();
+    // A workforce systemuser is refused by the BFF's flags (the grantor filter's use_manage_access); a contact with a per-record
+    // level the BFF flags is offered it. The client reads the flag, not systemUserId.
+    const withExtra = (extra: Record<string, unknown>, flags: Record<string, unknown> | null) =>
+      meOf('FullAccess', extra, flags) as never;
+    const refused = { canInvite: false, canListIssuedGrants: false };
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55) }, refused))).toBeUndefined();
+    expect(
+      inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: guid(55), writeAccessPerRecord: true }, refused))
     ).toBe(undefined);
-    expect(inviteLevelOf('projects', PROJECT, withExtra({ systemUserId: null }), null)).toBe(AccessLevel.FullAccess);
-    expect(inviteLevelOf('projects', PROJECT, withExtra({ writeAccessPerRecord: true }), null)).toBe(
+    expect(inviteLevelOf('projects', PROJECT, withExtra({ writeAccessPerRecord: true }, flagsOf('FullAccess')))).toBe(
       AccessLevel.FullAccess
     );
 
