@@ -55,7 +55,6 @@ function RecordNumberLink({
   number: string;
   className: string;
 }): React.ReactElement {
-  const stop = (e: React.SyntheticEvent): void => e.stopPropagation();
   return (
     <a
       className={className}
@@ -63,8 +62,11 @@ function RecordNumberLink({
       target="_blank"
       rel="noopener noreferrer"
       title={`Open ${number} in a new tab`}
-      onClick={stop}
-      onKeyDown={stop}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        // Only the keys the card acts on stop here; Escape and the rest still reach a host dialog.
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+      }}
     >
       {number}
     </a>
@@ -183,33 +185,35 @@ export function CandidateCard({
     );
   }
 
+  // The radio is the identity text, not the whole card, so the record-number link is never inside it (a link nested in
+  // a radio is hidden from or misread by screen readers; task 153 review). The card box stays the mouse target and
+  // draws the focus ring while its radio has keyboard focus.
   return (
     <div className={s.cardCell}>
-      <div
-        role="radio"
-        aria-checked={selected}
-        aria-label={`${displayNumber ? displayNumber + ' ' : ''}${displayName}`}
-        tabIndex={readOnly ? -1 : 0}
-        className={mergeClasses(s.card, selected && selectedClass)}
-        onClick={() => !readOnly && onSelect()}
-        onKeyDown={e => {
-          if (readOnly) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect();
-          }
-        }}
-      >
+      <div className={mergeClasses(s.card, selected && selectedClass)} onClick={() => !readOnly && onSelect()}>
         <div className={s.cardHeadRow}>
           <Text className={s.cardIdentity}>
-            {displayNumber ? (
-              <>
-                {numberNode(s.recNum)}
+            {displayNumber ? numberNode(s.recNum) : null}
+            <span
+              role="radio"
+              aria-checked={selected}
+              aria-label={`${displayNumber ? displayNumber + ' ' : ''}${displayName}`}
+              tabIndex={readOnly ? -1 : 0}
+              className={s.cardRadio}
+              onKeyDown={e => {
+                if (readOnly) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect();
+                }
+              }}
+            >
+              {displayNumber ? (
                 <span className={s.cardName}> : {displayName}</span>
-              </>
-            ) : (
-              <span className={s.recNum}>{displayName}</span>
-            )}
+              ) : (
+                <span className={s.recNum}>{displayName}</span>
+              )}
+            </span>
           </Text>
           <span className={s.pctTag}>{pct(candidate.confidence)}</span>
         </div>

@@ -94,13 +94,34 @@ describe.each([
     expect(h.onUndo).not.toHaveBeenCalled();
   });
 
-  it('Enter or Space on the link does not select the card', () => {
-    const h = renderCard({ compact });
+  it('Enter or Space on the link stops at the link; Escape still reaches the host (a dialog closes on it)', () => {
+    const hostKeyDown = jest.fn();
+    const onSelect = jest.fn();
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <div onKeyDown={e => hostKeyDown(e.key)}>
+          <Card
+            candidate={candidate()}
+            selected={false}
+            tone="select"
+            showConfirm={false}
+            busy={false}
+            readOnly={false}
+            compact={compact}
+            onSelect={onSelect}
+            onConfirm={jest.fn()}
+          />
+        </div>
+      </FluentProvider>
+    );
 
     fireEvent.keyDown(numberLink(), { key: 'Enter' });
     fireEvent.keyDown(numberLink(), { key: ' ' });
+    expect(hostKeyDown).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
 
-    expect(h.onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(numberLink(), { key: 'Escape' });
+    expect(hostKeyDown).toHaveBeenCalledWith('Escape');
   });
 
   it('a read-only card still links the number', () => {
@@ -140,6 +161,38 @@ describe.each([
     expect(href.startsWith('https://org.crm.dynamics.com/main.aspx?')).toBe(true);
     expect(href).toContain('appid=11111111-2222-4333-8444-555555555555');
     expect(href).toContain(`id=${MATTER_ID}`);
+  });
+});
+
+describe('default card: the link is not inside the radio (task 153 review)', () => {
+  it('the radio keeps its name and state, and does not contain the link', () => {
+    renderCard({ selected: true });
+
+    const radio = screen.getByRole('radio', { name: new RegExp(`${NUMBER} ${NAME}`) });
+    expect(radio.getAttribute('aria-checked')).toBe('true');
+    expect(radio.contains(numberLink())).toBe(false);
+  });
+
+  it('Enter or Space on the radio selects the card; on a read-only card they do nothing', () => {
+    const h = renderCard();
+    fireEvent.keyDown(screen.getByRole('radio'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('radio'), { key: ' ' });
+    expect(h.onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it('a read-only card radio is not focusable and ignores keys', () => {
+    const h = renderCard({ readOnly: true });
+    const radio = screen.getByRole('radio');
+    expect(radio.getAttribute('tabindex')).toBe('-1');
+    fireEvent.keyDown(radio, { key: 'Enter' });
+    fireEvent.click(radio);
+    expect(h.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('a card with no number keeps the radio, named by the display name', () => {
+    renderCard({ candidate: candidate({ recordNumber: undefined }) });
+
+    expect(screen.getByRole('radio', { name: NAME })).toBeTruthy();
   });
 });
 
