@@ -182,7 +182,9 @@ public class InquiryEmailSender(
         try
         {
             var receiving = await accounts.QueryReceiveEnabledAccountsStrictAsync(limit.Token).ConfigureAwait(false);
-            var collected = receiving.Select(a => ApExportDeliveryService.MailboxKey(a.EmailAddress)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            // Collected = read at its Inbox, where a reply lands: an account monitoring another folder does not capture the reply (Codex P2 on #3625).
+            var collected = receiving.Where(MonitorsInbox)
+                .Select(a => ApExportDeliveryService.MailboxKey(a.EmailAddress)).OfType<string>().ToHashSet(StringComparer.Ordinal);
             bool IsCollected(string? address) => ApExportDeliveryService.MailboxKey(address) is { } key && collected.Contains(key);
 
             if (ClaimedAddresses(principal).Any(IsCollected))

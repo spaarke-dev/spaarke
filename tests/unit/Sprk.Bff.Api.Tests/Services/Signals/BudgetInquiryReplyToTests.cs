@@ -164,6 +164,16 @@ public class BudgetInquiryReplyToTests
         AssertUnchanged(await Resolve(Sut(Accounts([new Acct(Mailbox, UserType), GoodIntake]), new OwnMailbox())));
     }
 
+    [Fact(DisplayName = "DI-195: the sender's receive-enabled account monitors another folder: not collected, so Reply-To adds the intake")]
+    public async Task SenderMonitorsAnotherFolder_NotCollected_ReplyToIntake()
+    {
+        var routing = await Resolve(Sut(Accounts([new Acct(SignInName, UserType, Folder: "Archive"), new Acct(Mailbox, UserType, Folder: "Archive"), GoodIntake]), new OwnMailbox()));
+
+        routing.ReplyTo.Should().Equal(Mailbox, Intake);
+        routing.RepliesNotTracked.Should().BeFalse();
+        routing.NotChecked.Should().BeFalse();
+    }
+
     [Fact(DisplayName = "DI-195: addresses compare by the mailbox key: another case and a +tag are the same mailbox")]
     public async Task CollectedComparison_UsesTheMailboxKey()
     {
