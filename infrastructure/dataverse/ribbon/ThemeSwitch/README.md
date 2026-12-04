@@ -1,0 +1,59 @@
+# Theme switch ribbon (Light / Dark)
+
+One definition of the Light/Dark Theme switch, merged into each listed table's own entity ribbon. Project: spaarke-mda-darkmode-theme-r3 (FR-18).
+
+| File | What it is |
+|---|---|
+| `theme-switch.template.xml` | The one definition. `{table}` is the table's logical name. Two placements per table: the home grid and the main form, in the Actions group. Light and Dark only. |
+| `theme-switch.tables.json` | The tables that get the switch: every table in a Spaarke app's navigation. Adding a table is one line. `sourceSolutions` names the unmanaged solution(s) whose fresh export supplies each table's current ribbon. |
+| `command-bar-standard.json` | Per-table command-bar changes (hide, set, remove), merged in the same pass so each table is imported once. Schema: `command-bar-standard.schema.json`. Content is authored from the approved command-bar review. |
+| `Set-ThemeSwitchRibbon.ps1` | Dry run (default), `-Apply`, `-Verify`. |
+| `fixtures/` | Inputs and expected outputs for `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1`. |
+
+## Rules
+
+- The switch sits on the HomepageGrid and main Form command bars only. It is never defined for a sub-grid, a wizard, a modal or a side pane.
+- It offers Light and Dark. The stored choice is the whole model.
+- Both placements carry the `Spaarke.Theme.isEnabled` enable rule (it runs the on-load enforcement and the header logo swap) and call only the existing `sprk_ThemeMenu.js` functions. No new logic lives in ribbon XML (ADR-006).
+- Every node the script owns has an id starting `sprk.ThemeSwitch.{table}.`. The merge removes nodes whose id starts `sprk.ThemeMenu.`, `sprk.Global.ThemeMenu.` or `sprk.ThemeSwitch.`, and nothing else; every other command, rule and label of the table is kept as exported.
+- An unmanaged ribbon import replaces a table's whole ribbon customisation, so the merge always starts from a fresh export. A stale export is refused (`../Test-RibbonExportCurrent.ps1`), and a merge that would drop a command it does not own throws before anything is imported.
+- Never import a ribbon through SpaarkeCore. The script throws on it.
+- A command-bar change that touches a control another project owns carries `ownedBy`. It is applied only once `agreement` records where that owner agreed; until then it is listed as SKIPPED.
+
+## Run
+
+```powershell
+# Dry run: writes nothing; exit 0 = pass. Validates the template, the table list and the command-bar standard,
+# and lists checked-in ribbon sources that still hold sprk.ThemeMenu.* nodes.
+pwsh ./Set-ThemeSwitchRibbon.ps1
+
+# Dry run plus a read-only look at each listed table's effective ribbon on an environment
+pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com
+
+# Apply (live write; the owner gives the go): before-list, fresh exports, checks, merge, scoped import, verify
+pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com -Apply
+
+# Verify (read-only; exit 0 = pass). -BeforeList is the before.json that -Apply wrote.
+pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com -Verify -BeforeList <WorkDir>/before.json
+```
+
+`-Apply` records the live command list of every listed table and of the application ribbon, exports the application ribbon solution and the source solution(s) fresh, builds a ribbon-only package (default solution name `SpaarkeThemeSwitchRibbons`; the first run creates it, later runs regenerate it from the table list), runs every check, merges, packs, and imports each package with `scripts/Import-SolutionScoped.ps1` (which publishes only that solution's components). It then runs `-Verify` with a bounded retry while the effective ribbon catches up with the publish.
+
+`-Verify` fails on a per-entity `sprk.ThemeMenu.*` node, a switch on a sub-grid bar, two switches on one bar, a missing switch on the home grid or form bar of a listed table, a switch whose command or enable rule is not wired, a command-bar standard gap, a theme node left in the application ribbon, and, with `-BeforeList`, any command that was there before the import and is gone.
+
+## Never run it at the same time as
+
+`Set-AccessRibbon.ps1`, `Set-CreatePrivilegeRibbon.ps1` or `scripts/Deploy-SecureChildNewCommands.ps1`. Each one exports, merges and re-imports the whole ribbon of a table, so two interleaved runs lose one run's change. Unified-access-control-r2 sequences entity-ribbon changes.
+
+## Add a table
+
+1. Add its logical name (lower case) to `theme-switch.tables.json`, in sorted order.
+2. Run the dry run, then `-Apply` when the owner gives the go.
+
+## Tests
+
+```powershell
+Invoke-Pester tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1
+```
+
+No network and no Dataverse call: the merge and verify functions run over `fixtures/`, every outside call is mocked, and the parameter guards, `-Verify` and the dry run run as child processes over offline live-ribbon fixtures (`-LiveRibbonDir`).

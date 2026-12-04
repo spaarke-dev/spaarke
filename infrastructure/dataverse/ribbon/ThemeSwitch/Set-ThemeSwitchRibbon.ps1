@@ -1,0 +1,727 @@
+<#
+.SYNOPSIS
+    The Light/Dark Theme switch on every listed table's own command bars, from ONE definition - dry run (default), -Apply,
+    -Verify.
+
+.DESCRIPTION
+    spaarke-mda-darkmode-theme-r3 task 040 (FR-18). Spike B showed that a template-location action in the application ribbon
+    never reaches the app, so the switch is merged into each table's own entity ribbon, at the two locations the earlier
+    per-table menus already used (Mscrm.HomepageGrid.<table>.MainTab.Actions, Mscrm.Form.<table>.MainTab.Actions).
+
+      theme-switch.template.xml      the one definition ({table} placeholder)
+      theme-switch.tables.json       the tables that get it (adding a table is one line)
+      command-bar-standard.json      per-table command-bar changes (hide / set / remove), merged in the SAME per-table pass so
+                                     each table is imported once (content: task 044; schema: command-bar-standard.schema.json)
+
+      DRY RUN (default; writes nothing, exit 0 = pass): validates the template, the table list and the command-bar standard
+        (changes that touch another project's control without a recorded agreement are listed as SKIPPED); git-greps the
+        checked-in ribbon sources for leftover sprk.ThemeMenu.* nodes (the SpaarkeMaster exports are re-exported by task 041
+        and are only listed). With -EnvironmentUrl it also reads each listed table's effective ribbon (RetrieveEntityRibbon,
+        read-only) and lists the theme nodes found.
+
+      -Apply (LIVE WRITE - the main session runs it, after the owner's go): records every listed table's and the application
+        ribbon's live command list (before.json); exports the application ribbon solution and the source solution(s) FRESH
+        (never a checked-in copy: those lag the environment, and an unmanaged ribbon import REPLACES a table's whole ribbon
+        customisation); builds a ribbon-only package holding the listed tables' exported RibbonDiffs; refuses, writing
+        nothing, when a listed table is in none of the exports or an export lacks, or holds a different version of, anything
+        the environment holds (../Test-RibbonExportCurrent.ps1; for the application ribbon, a sprk.* command the live ribbon
+        has); per table removes every node whose Id starts with sprk.ThemeMenu. / sprk.Global.ThemeMenu. / sprk.ThemeSwitch.
+        and nothing else, adds the expanded template and that table's command-bar changes; removes the sprk.Global.ThemeMenu.*
+        action from the application ribbon (it never rendered: its location is absent) and keeps every other global action;
+        packs and imports each package with scripts/Import-SolutionScoped.ps1 (publishes only that solution's components,
+        D-83); then runs -Verify with the same bounded retry as Set-CreatePrivilegeRibbon.ps1.
+
+      -Verify (read-only; exit 0 = PASS): FAILS on a per-entity sprk.ThemeMenu.* node, a theme switch on a SubGrid bar, two
+        switches on one bar, a missing switch on the HomepageGrid or Form bar of a listed table, a switch whose command or
+        enable rule is not wired, a command-bar standard gap on a listed table, a theme node left in the application ribbon,
+        or (with -BeforeList) a command present before the import that is gone.
+
+    Never run -Apply at the same time as Set-AccessRibbon.ps1, Set-CreatePrivilegeRibbon.ps1 or
+    scripts/Deploy-SecureChildNewCommands.ps1: each one exports, merges and re-imports the whole ribbon of a table, so two
+    interleaved runs lose one run's change (unified-access-control-r2 owns entity-ribbon sequencing). Never import a ribbon
+    through SpaarkeCore.
+
+.PARAMETER EnvironmentUrl
+    The Dataverse org URL (https://<org>.crm.dynamics.com). Required for -Apply and -Verify (unless -LiveRibbonDir).
+
+.PARAMETER Solutions
+    -Apply: the unmanaged solution(s) whose export supplies each listed table's current ribbon (every listed table must be
+    in one of them). Default: sourceSolutions of theme-switch.tables.json. Never SpaarkeCore.
+
+.PARAMETER ApplicationSolution
+    -Apply: the solution holding only the application ribbon. Default ApplicationRibbon.
+
+.PARAMETER RibbonSolution
+    -Apply: the ribbon-only solution the script generates from the listed tables and imports. Default
+    SpaarkeThemeSwitchRibbons (created by the first -Apply; each later run regenerates it from the table list).
+
+.PARAMETER BeforeList
+    -Verify only: the before.json -Apply wrote.
+
+.PARAMETER WorkDir
+    Where the exports, the package and before.json go. Default: a new folder under the temp directory.
+
+.PARAMETER LiveRibbonDir
+    Offline fixtures: a folder with <table>.xml (an effective ribbon) per table and _application.xml. -Verify and the dry
+    run read these instead of the environment. Used by the tests.
+
+.EXAMPLE
+    pwsh ./Set-ThemeSwitchRibbon.ps1                                                       # dry run, sources only
+    pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com  # + live read
+    pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Apply
+    pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Verify -BeforeList <WorkDir>/before.json
+#>
+[CmdletBinding()]
+param(
+    [string] $EnvironmentUrl,
+    [string[]] $Solutions,
+    [string] $ApplicationSolution = 'ApplicationRibbon',
+    [string] $RibbonSolution = 'SpaarkeThemeSwitchRibbons',
+    [switch] $Apply,
+    [switch] $Verify,
+    [string] $BeforeList,
+    [string] $WorkDir,
+    [string] $LiveRibbonDir,
+    [string] $TablesPath,
+    [string] $StandardPath,
+    [string] $TemplatePath
+)
+
+$ErrorActionPreference = 'Stop'
+$script:Here = $PSScriptRoot
+$script:EnvUrl = $null
+$script:LiveDir = $null
+# Every node whose Id starts with one of these is a theme node: the earlier per-table menus, the global action, and this
+# script's own output. Nothing else is ever removed.
+$script:ThemePrefixes = @('sprk.ThemeMenu.', 'sprk.Global.ThemeMenu.', 'sprk.ThemeSwitch.')
+$script:AllowedWebResources = @('sprk_ThemeMenu.js', 'sprk_ThemeMenu16.svg', 'sprk_ThemeMenu32.svg', 'sprk_ThemeLight16.svg', 'sprk_ThemeDark16.svg')
+$script:SectionOrder = @('CustomActions', 'Templates', 'CommandDefinitions', 'RuleDefinitions', 'LocLabels')
+$script:RuleOrder = @('TabDisplayRules', 'DisplayRules', 'EnableRules')
+
+# -- Inputs ----------------------------------------------------------------------------------------------------------
+
+function Read-ThemeSwitchTables([string] $Path) {
+    $cfg = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    $tables = @($cfg.tables)
+    if ($tables.Count -eq 0) { throw "${Path} lists no table." }
+    foreach ($t in $tables) {
+        if ($t -cnotmatch '^[a-z][a-z0-9_]*$') { throw "${Path}: '$t' is not a lower-case logical name." }
+    }
+    $dupes = @($tables | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
+    if ($dupes.Count -gt 0) { throw "${Path} lists a table twice: $($dupes -join ', ')." }
+    [pscustomobject] @{ Tables = $tables; SourceSolutions = @($cfg.sourceSolutions) }
+}
+
+# Loader for command-bar-standard.json: schema check, then every table must be one the switch is merged into.
+function Read-CommandBarStandard([string] $Path, [string] $SchemaPath, [string[]] $Tables) {
+    $text = Get-Content -Raw -LiteralPath $Path
+    $errors = $null
+    $valid = Test-Json -Json $text -SchemaFile $SchemaPath -ErrorVariable errors -ErrorAction SilentlyContinue
+    if (-not $valid) { throw "$Path does not match $SchemaPath`: $(@($errors | ForEach-Object { $_.ToString() }) -join '; ')" }
+    $standard = $text | ConvertFrom-Json -Depth 20
+    foreach ($name in @($standard.tables.PSObject.Properties | ForEach-Object Name)) {
+        if ($Tables -notcontains $name) { throw "${Path}: table '$name' is not in theme-switch.tables.json." }
+    }
+    return $standard
+}
+
+# A change that touches a control another project owns is applied only once that project's agreement is recorded.
+function Get-CommandBarChanges($Standard, [string] $Table) {
+    $apply = New-Object System.Collections.Generic.List[object]
+    $waiting = New-Object System.Collections.Generic.List[object]
+    $entry = if ($Standard) { $Standard.tables.PSObject.Properties[$Table] }
+    foreach ($change in @(if ($entry) { $entry.Value })) {
+        if ($change.ownedBy -and -not $change.agreement) { $waiting.Add($change) } else { $apply.Add($change) }
+    }
+    [pscustomobject] @{ Apply = $apply.ToArray(); Waiting = $waiting.ToArray() }
+}
+
+# -- The definition --------------------------------------------------------------------------------------------------
+
+function Get-ThemeSwitchFragment([string] $Table, [string] $TemplatePath) {
+    [xml] $doc = (Get-Content -Raw -LiteralPath $TemplatePath).Replace('{table}', $Table)
+    return $doc
+}
+
+# What the expanded template must be (acceptance: two locations, Light and Dark only, no sub-grid, no placeholder, the
+# enable rule on the shared command, existing resources only, ADR-006 commands only). Returns a list of failures.
+function Test-ThemeSwitchFragment([xml] $Fragment, [string] $Table) {
+    $failures = New-Object System.Collections.Generic.List[string]
+    $root = $Fragment.DocumentElement
+    $text = $Fragment.OuterXml
+    $prefix = "sprk.ThemeSwitch.$Table."
+
+    $actions = @($root.SelectNodes("*[local-name()='CustomActions']/*[local-name()='CustomAction']"))
+    $locations = @($actions | ForEach-Object { $_.GetAttribute('Location') })
+    $expected = @("Mscrm.HomepageGrid.$Table.MainTab.Actions.Controls._children", "Mscrm.Form.$Table.MainTab.Actions.Controls._children")
+    if ($actions.Count -ne 2 -or @($expected | Where-Object { $locations -notcontains $_ }).Count -gt 0) {
+        $failures.Add("must define exactly the HomepageGrid and Form Actions locations of $Table (found: $($locations -join ', '))")
+    }
+    if ($text -match 'SubGrid') { $failures.Add('names a SubGrid location') }
+    if ($text -cmatch 'Auto') { $failures.Add('offers or mentions Auto') }
+    if ($text -match '[{}]') { $failures.Add('a placeholder was left unexpanded') }
+    foreach ($e in @($root.SelectNodes('//*[@Id]'))) {
+        if (-not $e.GetAttribute('Id').StartsWith($prefix, [StringComparison]::Ordinal)) { $failures.Add("id '$($e.GetAttribute('Id'))' does not start with $prefix") }
+    }
+
+    foreach ($m in [regex]::Matches($text, '\$webresource:([^"]+)')) {
+        if ($script:AllowedWebResources -notcontains $m.Groups[1].Value) { $failures.Add("uses a web resource that is not an existing Theme asset: $($m.Groups[1].Value)") }
+    }
+    $labels = @{}
+    foreach ($l in @($root.SelectNodes("//*[local-name()='LocLabel']"))) { $labels[$l.GetAttribute('Id')] = $l.SelectSingleNode('.//*[local-name()="Title"]').GetAttribute('description') }
+    foreach ($flyout in @($root.SelectNodes('//*[local-name()="FlyoutAnchor"]'))) {
+        $buttons = @($flyout.SelectNodes('.//*[local-name()="Button"]'))
+        $names = @($buttons | ForEach-Object { $labels[$_.GetAttribute('LabelText').Replace('$LocLabels:', '')] })
+        if ($names.Count -ne 2 -or $names[0] -ne 'Light' -or $names[1] -ne 'Dark') { $failures.Add("flyout $($flyout.GetAttribute('Id')) must offer exactly Light and Dark (found: $($names -join ', '))") }
+        $command = $root.SelectSingleNode("//*[local-name()='CommandDefinition' and @Id='$($flyout.GetAttribute('Command'))']")
+        $enableRef = if ($command) { $command.SelectSingleNode('.//*[local-name()="EnableRule"]') }
+        $ruleId = if ($enableRef) { $enableRef.GetAttribute('Id') }
+        $rule = if ($ruleId) { $root.SelectSingleNode("//*[local-name()='RuleDefinitions']//*[local-name()='EnableRule' and @Id='$ruleId']/*[local-name()='CustomRule']") }
+        if (-not $rule -or $rule.GetAttribute('FunctionName') -ne 'Spaarke.Theme.isEnabled' -or $rule.GetAttribute('Library') -ne '$webresource:sprk_ThemeMenu.js') {
+            $failures.Add("flyout $($flyout.GetAttribute('Id')) has no Spaarke.Theme.isEnabled enable rule")
+        }
+    }
+    foreach ($f in @($root.SelectNodes('//*[local-name()="JavaScriptFunction"]'))) {
+        $value = $f.SelectSingleNode('*[local-name()="StringParameter"]').GetAttribute('Value')
+        if ($f.GetAttribute('FunctionName') -ne 'Spaarke.Theme.setTheme' -or @('light', 'dark') -notcontains $value) { $failures.Add("command calls $($f.GetAttribute('FunctionName'))($value); only Spaarke.Theme.setTheme('light'|'dark') is allowed") }
+    }
+    return , $failures
+}
+
+# -- Ribbon XML merge (pure: no Dataverse call) -----------------------------------------------------------------------
+
+function Test-ThemeId([string] $Id) {
+    foreach ($p in $script:ThemePrefixes) { if ($Id.StartsWith($p, [StringComparison]::Ordinal)) { return $true } }
+    return $false
+}
+
+function New-EmptyRibbonDiff {
+    [xml] '<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><CustomActions /><Templates><RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates></Templates><CommandDefinitions /><RuleDefinitions><TabDisplayRules /><DisplayRules /><EnableRules /></RuleDefinitions><LocLabels /></RibbonDiffXml>'
+}
+
+# Gets a child section, creating it where RibbonDiffXml's schema order wants it.
+function Get-RibbonSection([System.Xml.XmlElement] $Parent, [string] $Name, [string[]] $Order) {
+    $existing = $Parent.SelectSingleNode("*[local-name()='$Name']")
+    if ($existing) { return $existing }
+    $element = $Parent.OwnerDocument.CreateElement($Name)
+    $index = [array]::IndexOf($Order, $Name)
+    $next = $Parent.ChildNodes | Where-Object { $_ -is [System.Xml.XmlElement] -and [array]::IndexOf($Order, $_.LocalName) -gt $index } | Select-Object -First 1
+    if ($next) { [void] $Parent.InsertBefore($element, $next) } else { [void] $Parent.AppendChild($element) }
+    return $element
+}
+
+function Get-RuleSection([System.Xml.XmlElement] $Root, [string] $Name) {
+    $rules = Get-RibbonSection $Root 'RuleDefinitions' $script:SectionOrder
+    Get-RibbonSection $rules $Name $script:RuleOrder
+}
+
+function Get-CommandIds([System.Xml.XmlElement] $Root) {
+    @($Root.SelectNodes("*[local-name()='CommandDefinitions']/*[local-name()='CommandDefinition']") | ForEach-Object { $_.GetAttribute('Id') } | Sort-Object -Unique)
+}
+
+# The Id of every CustomAction, CommandDefinition, rule and LocLabel of a RibbonDiffXml (what must survive a merge).
+function Get-RibbonNodeIds([System.Xml.XmlElement] $Root) {
+    @($Root.SelectNodes("*[local-name()='CustomActions']/*[@Id] | *[local-name()='CommandDefinitions']/*[@Id] | *[local-name()='RuleDefinitions']/*/*[@Id] | *[local-name()='LocLabels']/*[@Id]") |
+            ForEach-Object { $_.GetAttribute('Id') } | Sort-Object -Unique)
+}
+
+# Removes the theme nodes (top-level CustomActions, CommandDefinitions, rules and LocLabels whose Id has a theme prefix).
+# A document loaded with PreserveWhitespace also loses the indentation in front of each removed node.
+function Remove-ThemeNodes([System.Xml.XmlElement] $Root) {
+    $removed = New-Object System.Collections.Generic.List[string]
+    $containers = @()
+    foreach ($n in 'CustomActions', 'CommandDefinitions', 'LocLabels') {
+        $c = $Root.SelectSingleNode("*[local-name()='$n']"); if ($c) { $containers += $c }
+    }
+    foreach ($n in $script:RuleOrder) {
+        $c = $Root.SelectSingleNode("*[local-name()='RuleDefinitions']/*[local-name()='$n']"); if ($c) { $containers += $c }
+    }
+    foreach ($container in $containers) {
+        foreach ($node in @($container.ChildNodes)) {
+            if ($node -isnot [System.Xml.XmlElement] -or -not (Test-ThemeId $node.GetAttribute('Id'))) { continue }
+            $previous = $node.PreviousSibling
+            if ($previous -and $previous.NodeType -in 'Whitespace', 'SignificantWhitespace') { [void] $container.RemoveChild($previous) }
+            [void] $container.RemoveChild($node)
+            $removed.Add($node.GetAttribute('Id'))
+        }
+    }
+    return , $removed
+}
+
+function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change) {
+    $actions = Get-RibbonSection $Root 'CustomActions' $script:SectionOrder
+    switch ($Change.kind) {
+        'hide' {
+            $id = "sprk.$($Change.location).Hide"
+            foreach ($old in @($actions.SelectNodes("*[local-name()='HideCustomAction' and @HideActionId='$id']"))) { [void] $actions.RemoveChild($old) }
+            $hide = $Root.OwnerDocument.CreateElement('HideCustomAction')
+            $hide.SetAttribute('HideActionId', $id)
+            $hide.SetAttribute('Location', $Change.location)
+            [void] $actions.AppendChild($hide)
+        }
+        'set' {
+            $control = $actions.SelectSingleNode(".//*[@Id='$($Change.control)']")
+            if (-not $control) { throw "command-bar change '$($Change.row)': control '$($Change.control)' is not defined in this table's RibbonDiff." }
+            foreach ($a in $Change.attributes.PSObject.Properties) { $control.SetAttribute($a.Name, [string] $a.Value) }
+        }
+        'remove' {
+            foreach ($old in @($actions.SelectNodes("*[local-name()='CustomAction' and @Id='$($Change.customAction)']"))) { [void] $actions.RemoveChild($old) }
+        }
+        default { throw "command-bar change '$($Change.row)': kind '$($Change.kind)' is not supported by this script." }
+    }
+}
+
+# One table: remove the theme nodes, add the expanded definition, apply the table's command-bar changes. Fails closed: a
+# command that was there and is not theme is never allowed to disappear.
+function Merge-TableRibbonDiff([xml] $Doc, [string] $Table, [string] $TemplatePath, [object[]] $Changes = @()) {
+    $root = $Doc.DocumentElement
+    if ($root.LocalName -ne 'RibbonDiffXml') { throw "Expected a RibbonDiffXml root for $Table, found '$($root.LocalName)'." }
+    $beforeCommands = Get-CommandIds $root
+    $removed = Remove-ThemeNodes $root
+
+    $fragment = (Get-ThemeSwitchFragment $Table $TemplatePath).DocumentElement
+    $targets = @{
+        CustomActions      = Get-RibbonSection $root 'CustomActions' $script:SectionOrder
+        CommandDefinitions = Get-RibbonSection $root 'CommandDefinitions' $script:SectionOrder
+        EnableRules        = Get-RuleSection $root 'EnableRules'
+        LocLabels          = Get-RibbonSection $root 'LocLabels' $script:SectionOrder
+    }
+    $sources = @{
+        CustomActions      = $fragment.SelectSingleNode("*[local-name()='CustomActions']")
+        CommandDefinitions = $fragment.SelectSingleNode("*[local-name()='CommandDefinitions']")
+        EnableRules        = $fragment.SelectSingleNode("*[local-name()='RuleDefinitions']/*[local-name()='EnableRules']")
+        LocLabels          = $fragment.SelectSingleNode("*[local-name()='LocLabels']")
+    }
+    $added = New-Object System.Collections.Generic.List[string]
+    foreach ($name in 'CustomActions', 'CommandDefinitions', 'EnableRules', 'LocLabels') {
+        foreach ($node in @($sources[$name].ChildNodes)) {
+            if ($node -isnot [System.Xml.XmlElement]) { continue }
+            [void] $targets[$name].AppendChild($Doc.ImportNode($node, $true))
+            $added.Add($node.GetAttribute('Id'))
+        }
+    }
+    foreach ($change in $Changes) { Invoke-CommandBarChange $root $change }
+
+    $afterCommands = Get-CommandIds $root
+    $lost = @($beforeCommands | Where-Object { -not (Test-ThemeId $_) -and $afterCommands -notcontains $_ })
+    if ($lost.Count -gt 0) { throw "The merge dropped existing command(s) of ${Table}: $($lost -join ', '). Nothing should be imported." }
+    $stale = @($root.SelectNodes('//*[@Id]') | ForEach-Object { $_.GetAttribute('Id') } |
+            Where-Object { $_.StartsWith('sprk.ThemeMenu.', [StringComparison]::Ordinal) -or $_.StartsWith('sprk.Global.ThemeMenu.', [StringComparison]::Ordinal) })
+    if ($stale.Count -gt 0) { throw "A per-entity theme node survived the merge of ${Table}: $($stale -join ', ')." }
+    $unique = @($added | Sort-Object -Unique).Count
+    if ($added.Count -ne $unique) { throw "The template defines an id twice for $Table." }
+    [pscustomobject] @{ Table = $Table; Removed = $removed.ToArray(); Added = $added.ToArray(); Commands = $afterCommands }
+}
+
+# The application ribbon: only the theme action goes. An application ribbon import replaces the whole ribbon, so every
+# other node (the other global actions) must be exactly as exported.
+function Merge-ApplicationRibbonDiff([xml] $Doc) {
+    $root = $Doc.DocumentElement
+    if ($root.LocalName -ne 'RibbonDiffXml') { throw "Expected a RibbonDiffXml root for the application ribbon, found '$($root.LocalName)'." }
+    $before = Get-RibbonNodeIds $root
+    $removed = Remove-ThemeNodes $root
+    $after = Get-RibbonNodeIds $root
+    $lost = @($before | Where-Object { -not (Test-ThemeId $_) -and $after -notcontains $_ })
+    if ($lost.Count -gt 0) { throw "The application ribbon merge dropped: $($lost -join ', '). Nothing should be imported." }
+    [pscustomobject] @{ Removed = $removed.ToArray() }
+}
+
+function Save-RibbonXml([xml] $Doc, [string] $Path) {
+    $settings = New-Object System.Xml.XmlWriterSettings
+    $settings.Indent = $true
+    $settings.Encoding = New-Object System.Text.UTF8Encoding($false)
+    $writer = [System.Xml.XmlWriter]::Create($Path, $settings)
+    try { $Doc.Save($writer) } finally { $writer.Dispose() }
+}
+
+# -- Live reads --------------------------------------------------------------------------------------------------------
+
+function Get-DvToken {
+    $token = & az account get-access-token --resource "$script:EnvUrl/" --query accessToken -o tsv 2>$null
+    if (-not $token) { throw "No token for $script:EnvUrl. Run: az login" }
+    return $token
+}
+
+function Invoke-Dv([string] $Relative, [string] $Token) {
+    Invoke-RestMethod -Uri "$script:EnvUrl/api/data/v9.2/$Relative" -Method Get -Headers @{
+        Authorization = "Bearer $Token"; Accept = 'application/json'; 'OData-Version' = '4.0'; 'OData-MaxVersion' = '4.0'
+    }
+}
+
+function Expand-RibbonXml([string] $Base64) {
+    Add-Type -AssemblyName System.IO.Compression
+    $bytes = [Convert]::FromBase64String($Base64)
+    $stream = New-Object System.IO.MemoryStream(, $bytes)
+    try {
+        $zip = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Read)
+        $reader = New-Object System.IO.StreamReader($zip.Entries[0].Open())
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose(); $zip.Dispose() }
+    }
+    catch [System.IO.InvalidDataException] {
+        $stream = New-Object System.IO.MemoryStream(, $bytes)
+        $gzip = New-Object System.IO.Compression.GZipStream($stream, [System.IO.Compression.CompressionMode]::Decompress)
+        $reader = New-Object System.IO.StreamReader($gzip)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+}
+
+# The EFFECTIVE ribbon of a table (home grid, form and sub-grid bars).
+function Get-LiveRibbon([string] $Table, [string] $Token) {
+    if ($script:LiveDir) { return [xml] (Get-Content -Raw -LiteralPath (Join-Path $script:LiveDir "$Table.xml")) }
+    $response = Invoke-Dv ("RetrieveEntityRibbon(EntityName='$Table',RibbonLocationFilter=Microsoft.Dynamics.CRM.RibbonLocationFilters'All')") $Token
+    [xml] (Expand-RibbonXml $response.CompressedEntityXml)
+}
+
+function Get-LiveApplicationRibbon([string] $Token) {
+    if ($script:LiveDir) { return [xml] (Get-Content -Raw -LiteralPath (Join-Path $script:LiveDir '_application.xml')) }
+    $response = Invoke-Dv 'RetrieveApplicationRibbon()' $Token
+    [xml] (Expand-RibbonXml $response.CompressedApplicationRibbonXml)
+}
+
+function Get-LiveCommandIds([System.Xml.XmlNode] $Ribbon) {
+    @($Ribbon.SelectNodes('//*[local-name()="CommandDefinition"]') | ForEach-Object { $_.GetAttribute('Id') }) | Sort-Object -Unique
+}
+
+# The bar a control sits on, from the nearest ancestor whose Id names one (Mscrm.HomepageGrid. / Mscrm.Form. / Mscrm.SubGrid.).
+function Get-ControlBar([System.Xml.XmlNode] $Control) {
+    for ($n = $Control.ParentNode; $n -is [System.Xml.XmlElement]; $n = $n.ParentNode) {
+        $id = $n.GetAttribute('Id')
+        if ($id.StartsWith('Mscrm.HomepageGrid.', [StringComparison]::Ordinal)) { return 'HomepageGrid' }
+        if ($id.StartsWith('Mscrm.Form.', [StringComparison]::Ordinal)) { return 'Form' }
+        if ($id.StartsWith('Mscrm.SubGrid.', [StringComparison]::Ordinal)) { return 'SubGrid' }
+    }
+    return 'unknown'
+}
+
+# A command-bar standard gap, or $null.
+function Test-StandardChange([System.Xml.XmlNode] $Ribbon, $Change) {
+    switch ($Change.kind) {
+        'hide' {
+            if ($Ribbon.SelectSingleNode("//*[@Id='$($Change.location)']")) { return "command-bar standard ($($Change.row)): $($Change.location) is still on the $($Change.bar) bar" }
+        }
+        'set' {
+            $control = $Ribbon.SelectSingleNode("//*[@Id='$($Change.control)']")
+            if (-not $control) { return "command-bar standard ($($Change.row)): control $($Change.control) is not on the $($Change.bar) bar" }
+            foreach ($a in $Change.attributes.PSObject.Properties) {
+                if ($control.GetAttribute($a.Name) -ne [string] $a.Value) { return "command-bar standard ($($Change.row)): $($Change.control) $($a.Name) is '$($control.GetAttribute($a.Name))', expected '$($a.Value)'" }
+            }
+        }
+        'remove' {
+            if ($Change.control -and $Ribbon.SelectSingleNode("//*[@Id='$($Change.control)']")) { return "command-bar standard ($($Change.row)): control $($Change.control) is still on the $($Change.bar) bar" }
+        }
+    }
+    return $null
+}
+
+# -Verify for one table. Returns the failures.
+function Test-LiveTable([string] $Table, [System.Xml.XmlNode] $Ribbon, [string[]] $Before = @(), [object[]] $Changes = @()) {
+    $failures = New-Object System.Collections.Generic.List[string]
+    $ids = @(Get-LiveCommandIds $Ribbon)
+    if ($ids.Count -eq 0) { $failures.Add('the effective ribbon could not be read (no command definitions)') }
+
+    $old = @($Ribbon.SelectNodes('//*[@Id]') | ForEach-Object { $_.GetAttribute('Id') } |
+            Where-Object { $_.StartsWith('sprk.ThemeMenu.', [StringComparison]::Ordinal) -or $_.StartsWith('sprk.Global.ThemeMenu.', [StringComparison]::Ordinal) })
+    if ($old.Count -gt 0) { $failures.Add("per-entity sprk.ThemeMenu.* node(s) are still in the ribbon: $(@($old | Select-Object -First 3) -join ', ')$(if ($old.Count -gt 3) { " (+$($old.Count - 3) more)" })") }
+
+    $flyouts = @($Ribbon.SelectNodes('//*[local-name()="FlyoutAnchor"]') | Where-Object { Test-ThemeId $_.GetAttribute('Id') })
+    $byBar = @{ HomepageGrid = @(); Form = @(); SubGrid = @(); unknown = @() }
+    foreach ($f in $flyouts) { $byBar[(Get-ControlBar $f)] += $f }
+    if ($byBar.SubGrid.Count -gt 0) { $failures.Add("a theme switch sits on a SubGrid bar ($($byBar.SubGrid[0].GetAttribute('Id'))); the switch never goes on a sub-grid") }
+    foreach ($bar in 'HomepageGrid', 'Form') {
+        if ($byBar[$bar].Count -eq 0) { $failures.Add("no theme switch on the $bar bar") }
+        elseif ($byBar[$bar].Count -gt 1) { $failures.Add("two theme switches on the $bar bar ($(@($byBar[$bar] | ForEach-Object { $_.GetAttribute('Id') }) -join ', '))") }
+    }
+    foreach ($f in @($byBar.HomepageGrid + $byBar.Form | Where-Object { $_.GetAttribute('Id').StartsWith("sprk.ThemeSwitch.$Table.", [StringComparison]::Ordinal) })) {
+        $command = $Ribbon.SelectSingleNode("//*[local-name()='CommandDefinition' and @Id='$($f.GetAttribute('Command'))']")
+        $enableRef = if ($command) { $command.SelectSingleNode('.//*[local-name()="EnableRule"]') }
+        $ruleId = if ($enableRef) { $enableRef.GetAttribute('Id') }
+        $rule = if ($ruleId) { $Ribbon.SelectSingleNode("//*[local-name()='RuleDefinitions']//*[local-name()='EnableRule' and @Id='$ruleId']/*[local-name()='CustomRule']") }
+        if (-not $rule -or $rule.GetAttribute('FunctionName') -ne 'Spaarke.Theme.isEnabled') { $failures.Add("$($f.GetAttribute('Id')): the switch command has no Spaarke.Theme.isEnabled enable rule") }
+        foreach ($b in @($f.SelectNodes('.//*[local-name()="Button"]'))) {
+            if (-not $Ribbon.SelectSingleNode("//*[local-name()='CommandDefinition' and @Id='$($b.GetAttribute('Command'))']//*[@FunctionName='Spaarke.Theme.setTheme']")) {
+                $failures.Add("$($b.GetAttribute('Id')): its command does not call Spaarke.Theme.setTheme")
+            }
+        }
+    }
+    foreach ($change in $Changes) { $gap = Test-StandardChange $Ribbon $change; if ($gap) { $failures.Add($gap) } }
+    foreach ($command in @($Before | Where-Object { $_ })) {
+        if (-not (Test-ThemeId $command) -and $ids -notcontains $command) { $failures.Add("a command present before the import is gone: $command") }
+    }
+    return , $failures
+}
+
+# -Verify for the application ribbon.
+function Test-LiveApplication([System.Xml.XmlNode] $Ribbon, [string[]] $Before = @()) {
+    $failures = New-Object System.Collections.Generic.List[string]
+    $ids = @(Get-LiveCommandIds $Ribbon)
+    if ($ids.Count -eq 0) { $failures.Add('the application ribbon could not be read (no command definitions)') }
+    $theme = @($Ribbon.SelectNodes('//*[@Id]') | ForEach-Object { $_.GetAttribute('Id') } | Where-Object { Test-ThemeId $_ })
+    if ($theme.Count -gt 0) { $failures.Add("theme node(s) are still in the application ribbon: $(@($theme | Select-Object -First 3) -join ', ')") }
+    foreach ($command in @($Before | Where-Object { $_ })) {
+        if (-not (Test-ThemeId $command) -and $ids -notcontains $command) { $failures.Add("a command present before the import is gone: $command") }
+    }
+    return , $failures
+}
+
+function Invoke-Verify($Tables, $Standard, [System.Collections.IDictionary] $BeforeByTable) {
+    $token = if ($script:LiveDir) { $null } else { Get-DvToken }
+    $failed = 0
+    foreach ($table in $Tables) {
+        $before = @(if ($BeforeByTable -and $BeforeByTable.Contains($table)) { $BeforeByTable[$table] })
+        $changes = (Get-CommandBarChanges $Standard $table).Apply
+        $failures = Test-LiveTable $table (Get-LiveRibbon $table $token) $before $changes
+        if ($failures.Count -eq 0) { Write-Host "[PASS] ${table}: one switch on the HomepageGrid and Form bars, none on a SubGrid$(if ($changes.Count) { "; $($changes.Count) command-bar change(s) in place" })$(if ($before.Count) { "; all $($before.Count) before-commands present" })" }
+        else { $failed++; foreach ($f in $failures) { Write-Host "[FAIL] ${table}: $f" -ForegroundColor Red } }
+    }
+    $beforeApp = @(if ($BeforeByTable -and $BeforeByTable.Contains('(application)')) { $BeforeByTable['(application)'] })
+    $appFailures = Test-LiveApplication (Get-LiveApplicationRibbon $token) $beforeApp
+    if ($appFailures.Count -eq 0) { Write-Host "[PASS] (application): no theme node$(if ($beforeApp.Count) { "; all $($beforeApp.Count) before-commands present" })" }
+    else { $failed++; foreach ($f in $appFailures) { Write-Host "[FAIL] (application): $f" -ForegroundColor Red } }
+    return $failed
+}
+
+# -- Apply ---------------------------------------------------------------------------------------------------------------
+
+function Invoke-Pac([string[]] $Arguments) {
+    & $script:PacExe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "pac $($Arguments[0..1] -join ' ') failed ($LASTEXITCODE)." }
+}
+
+function Export-UnpackedSolution([string] $Name, [string] $Dir) {
+    $zip = Join-Path $Dir "$Name.zip"
+    $unpacked = Join-Path $Dir "$Name.unpacked"
+    Invoke-Pac @('solution', 'export', '--environment', $script:EnvUrl, '--name', $Name, '--path', $zip, '--overwrite')
+    Invoke-Pac @('solution', 'unpack', '--zipfile', $zip, '--folder', $unpacked, '--packagetype', 'Unmanaged', '--allowDelete', 'true')
+    return $unpacked
+}
+
+function Invoke-ExportCurrentCheck([string] $UnpackedDir, [string] $Token) {
+    @(& (Join-Path (Split-Path -Parent $script:Here) 'Test-RibbonExportCurrent.ps1') -EnvironmentUrl $script:EnvUrl -Token $Token -UnpackedDir $UnpackedDir)
+}
+
+function Invoke-ScopedImport([string] $Zip, [string] $Solution) {
+    $repoRoot = (& git -C $script:Here rev-parse --show-toplevel).Trim()
+    & (Join-Path $repoRoot 'scripts/Import-SolutionScoped.ps1') -EnvironmentUrl $script:EnvUrl -ZipPath $Zip -SolutionUniqueName $Solution
+}
+
+# The application ribbon's own stale-export guard (Test-RibbonExportCurrent.ps1 reads per-table folders only): a sprk.*
+# command the live application ribbon has and the export lacks would be deleted by the import.
+function Test-ApplicationExportCurrent([xml] $Export, [xml] $Live) {
+    $have = @(Get-CommandIds $Export.DocumentElement)
+    @(Get-LiveCommandIds $Live | Where-Object { $_.StartsWith('sprk.', [StringComparison]::Ordinal) -and $have -notcontains $_ } | ForEach-Object { "(application): command $_ missing" })
+}
+
+# A ribbon-only package (the unpacked layout pac solution pack reads) holding each listed table as an entity shell with its
+# exported RibbonDiff. Tables found in none of the exports are returned in Missing; nothing is built for them.
+function New-RibbonPackage([string[]] $SourceDirs, [string[]] $Tables, [string] $Staging, [string] $UniqueName) {
+    $missing = New-Object System.Collections.Generic.List[string]
+    $shells = New-Object System.Collections.Generic.List[object]
+    foreach ($table in $Tables) {
+        $folder = $null
+        foreach ($dir in $SourceDirs) {
+            $entities = Join-Path $dir 'Entities'
+            if (-not (Test-Path -LiteralPath $entities)) { continue }
+            $folder = Get-ChildItem -LiteralPath $entities -Directory | Where-Object { $_.Name.ToLowerInvariant() -eq $table } | Select-Object -First 1
+            if ($folder) { break }
+        }
+        if (-not $folder) { $missing.Add($table); continue }
+        $target = Join-Path $Staging "Entities/$($folder.Name)"
+        New-Item -ItemType Directory -Force -Path $target | Out-Null
+        $diffPath = Join-Path $folder.FullName 'RibbonDiff.xml'
+        if (Test-Path -LiteralPath $diffPath) { Copy-Item -LiteralPath $diffPath -Destination (Join-Path $target 'RibbonDiff.xml') -Force }
+        else { Save-RibbonXml (New-EmptyRibbonDiff) (Join-Path $target 'RibbonDiff.xml') }
+        [xml] $source = Get-Content -Raw -LiteralPath (Join-Path $folder.FullName 'Entity.xml')
+        $name = $source.DocumentElement.SelectSingleNode('Name')
+        $shell = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<Entity xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`">`n" +
+            "  <Name LocalizedName=`"$([Security.SecurityElement]::Escape($name.GetAttribute('LocalizedName')))`" OriginalName=`"$([Security.SecurityElement]::Escape($name.GetAttribute('OriginalName')))`">$($name.InnerText)</Name>`n" +
+            "  <EntityInfo>`n    <entity Name=`"$($name.InnerText)`" unmodified=`"1`">`n      <attributes />`n    </entity>`n  </EntityInfo>`n  <RibbonDiffXml />`n</Entity>`n"
+        [IO.File]::WriteAllText((Join-Path $target 'Entity.xml'), $shell, (New-Object System.Text.UTF8Encoding($false)))
+        $shells.Add([pscustomobject] @{ Table = $table; Folder = $folder.Name; SchemaName = $name.InnerText })
+    }
+    if ($missing.Count -eq 0) {
+        $other = Join-Path $Staging 'Other'
+        New-Item -ItemType Directory -Force -Path $other | Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'Customizations.xml'),
+            "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<ImportExportXml xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`">`n  <Entities />`n  <Roles />`n  <Workflows />`n  <FieldSecurityProfiles />`n  <Templates />`n  <EntityMaps />`n  <EntityRelationships />`n  <OrganizationSettings />`n  <optionsets />`n  <CustomControls />`n  <EntityDataProviders />`n  <Languages>`n    <Language>1033</Language>`n  </Languages>`n</ImportExportXml>`n",
+            (New-Object System.Text.UTF8Encoding($false)))
+        # The publisher block comes from a fresh export, never a checked-in copy (the publisher can change on the environment).
+        [xml] $solution = Get-Content -Raw -LiteralPath (Join-Path $SourceDirs[0] 'Other/Solution.xml')
+        $manifest = $solution.DocumentElement.SelectSingleNode('SolutionManifest')
+        $manifest.SelectSingleNode('UniqueName').InnerText = $UniqueName
+        $manifest.SelectSingleNode('Version').InnerText = '1.0.0.0'
+        $names = $manifest.SelectSingleNode('LocalizedNames'); $names.RemoveAll()
+        $label = $solution.CreateElement('LocalizedName'); $label.SetAttribute('description', 'Spaarke Theme Switch Ribbons'); $label.SetAttribute('languagecode', '1033'); [void] $names.AppendChild($label)
+        $descriptions = $manifest.SelectSingleNode('Descriptions'); $descriptions.RemoveAll()
+        $note = $solution.CreateElement('Description'); $note.SetAttribute('description', 'Generated by Set-ThemeSwitchRibbon.ps1: the Light/Dark Theme switch and command-bar standard on each listed table. Ribbon only.'); $note.SetAttribute('languagecode', '1033'); [void] $descriptions.AppendChild($note)
+        $components = $manifest.SelectSingleNode('RootComponents'); $components.RemoveAll()
+        foreach ($shell in $shells) {
+            $c = $solution.CreateElement('RootComponent'); $c.SetAttribute('type', '1'); $c.SetAttribute('schemaName', $shell.SchemaName); $c.SetAttribute('behavior', '2'); [void] $components.AppendChild($c)
+        }
+        $manifest.SelectSingleNode('MissingDependencies').RemoveAll()
+        Save-RibbonXml $solution (Join-Path $other 'Solution.xml')
+    }
+    [pscustomobject] @{ Missing = $missing.ToArray(); Shells = $shells.ToArray() }
+}
+
+function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [string[]] $Solutions, [string] $ApplicationSolution, [string] $RibbonSolution, [string] $WorkDir) {
+    $token = Get-DvToken
+    $tables = $Config.Tables
+    Write-Host "APPLY to $script:EnvUrl: $($tables.Count) table(s) from $($Solutions -join ', '), application ribbon from $ApplicationSolution, package $RibbonSolution. Work folder: $WorkDir"
+
+    # 1. The live command lists before anything changes.
+    $beforeByTable = [ordered] @{}
+    foreach ($table in $tables) { $beforeByTable[$table] = @(Get-LiveCommandIds (Get-LiveRibbon $table $token)) }
+    $beforeByTable['(application)'] = @(Get-LiveCommandIds (Get-LiveApplicationRibbon $token))
+    $beforePath = Join-Path $WorkDir 'before.json'
+    $beforeByTable | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $beforePath -Encoding utf8
+    Write-Host "Recorded the live before-list: $beforePath"
+
+    # 2. Export fresh, build the package, check everything. Nothing is imported unless all of it passes.
+    $applicationDir = Export-UnpackedSolution $ApplicationSolution $WorkDir
+    $sourceDirs = @(foreach ($solution in $Solutions) { Export-UnpackedSolution $solution $WorkDir })
+    $staging = Join-Path $WorkDir "$RibbonSolution.unpacked"
+    $package = New-RibbonPackage $sourceDirs $tables $staging $RibbonSolution
+    if ($package.Missing.Count -gt 0) { throw "Table(s) in none of the exported solution(s) ($($Solutions -join ', ')): $($package.Missing -join ', '). Nothing was imported." }
+    $lost = @(Invoke-ExportCurrentCheck $staging $token)
+    if ($lost.Count -gt 0) { throw "The export lacks, or holds an older version of, what the environment holds ($($lost -join '; ')); importing it would delete them. Nothing was imported." }
+    $applicationFile = Join-Path $applicationDir 'Other/RibbonCustomization.xml'
+    [xml] $applicationRibbon = Get-Content -Raw -LiteralPath $applicationFile
+    $lostApplication = @(Test-ApplicationExportCurrent $applicationRibbon (Get-LiveApplicationRibbon $token))
+    if ($lostApplication.Count -gt 0) { throw "The application ribbon export lacks what the environment holds ($($lostApplication -join '; ')); importing it would delete them. Nothing was imported." }
+
+    # 3. Merge (still nothing imported; a merge that would drop a command throws here).
+    foreach ($table in $tables) {
+        $diffPath = Join-Path $staging "Entities/$(($package.Shells | Where-Object Table -eq $table).Folder)/RibbonDiff.xml"
+        [xml] $doc = Get-Content -Raw -LiteralPath $diffPath
+        $changes = Get-CommandBarChanges $Standard $table
+        foreach ($w in $changes.Waiting) { Write-Host "  SKIPPED ${table}: $($w.row) touches $($w.ownedBy)'s control and has no recorded agreement" -ForegroundColor Yellow }
+        $result = Merge-TableRibbonDiff $doc $table $TemplatePath $changes.Apply
+        Save-RibbonXml $doc $diffPath
+        Write-Host "  $($table.PadRight(30)) removed $($result.Removed.Count) theme node(s), added $($result.Added.Count)"
+    }
+    $applicationResult = Merge-ApplicationRibbonDiff $applicationRibbon
+    Save-RibbonXml $applicationRibbon $applicationFile
+    Write-Host "  (application) removed: $($applicationResult.Removed -join ', ')"
+
+    # 4. Pack and import (D-83: each import publishes only its own solution's components).
+    $packages = @(
+        @{ Name = $RibbonSolution; Folder = $staging }
+        @{ Name = $ApplicationSolution; Folder = $applicationDir }
+    )
+    foreach ($p in $packages) {
+        $packed = Join-Path $WorkDir "$($p.Name).merged.zip"
+        Invoke-Pac @('solution', 'pack', '--zipfile', $packed, '--folder', $p.Folder, '--packagetype', 'Unmanaged')
+        try { Invoke-ScopedImport $packed $p.Name }
+        catch { throw "Scoped import of $($p.Name) failed: $($_.Exception.Message) Re-run -Apply (idempotent)." }
+    }
+
+    # 5. Verify, retrying while the effective ribbon catches up with the publish.
+    $failed = Invoke-Verify $tables $Standard $beforeByTable
+    $attempt = 1
+    foreach ($delay in @(15, 30, 45, 60, 30)) {
+        if ($failed -eq 0) { break }
+        Write-Host "Verify attempt $attempt failed on $failed table(s); the effective ribbon can lag the publish - retrying in $delay s." -ForegroundColor Yellow
+        Start-Sleep -Seconds $delay
+        $attempt++
+        $failed = Invoke-Verify $tables $Standard $beforeByTable
+    }
+    if ($failed -gt 0) { Write-Host "APPLIED, but VERIFY FAILED on $failed table(s) after $attempt attempts - see above." -ForegroundColor Red; return 1 }
+    Write-Host 'APPLIED and VERIFIED.' -ForegroundColor Green
+    return 0
+}
+
+# -- Dry run ---------------------------------------------------------------------------------------------------------------
+
+function Invoke-ThemeSwitchDryRun($Config, $Standard, [string] $TemplatePath) {
+    $problems = New-Object System.Collections.Generic.List[string]
+    Write-Host "DRY RUN - nothing is written. $($Config.Tables.Count) table(s) in theme-switch.tables.json."
+
+    $sample = Get-ThemeSwitchFragment $Config.Tables[0] $TemplatePath
+    foreach ($f in (Test-ThemeSwitchFragment $sample $Config.Tables[0])) { $problems.Add("template: $f") }
+    foreach ($table in $Config.Tables) {
+        $doc = New-EmptyRibbonDiff
+        try { [void] (Merge-TableRibbonDiff $doc $table $TemplatePath) } catch { $problems.Add("template does not merge for ${table}: $($_.Exception.Message)") }
+    }
+    Write-Host "Template: $(if ($problems.Count -eq 0) { 'valid; expands and merges for every listed table' } else { 'INVALID' })"
+
+    $skipped = 0; $applied = 0
+    foreach ($table in $Config.Tables) {
+        $changes = Get-CommandBarChanges $Standard $table
+        $applied += $changes.Apply.Count
+        foreach ($w in $changes.Waiting) { $skipped++; Write-Host "  SKIPPED ${table}: $($w.row) touches $($w.ownedBy)'s control; no recorded agreement" -ForegroundColor Yellow }
+    }
+    Write-Host "Command-bar standard: $applied change(s) to apply, $skipped skipped (waiting for another project's agreement)."
+
+    # Leftover theme nodes in the checked-in sources. SpaarkeMaster's exports are re-exported from dev by task 041.
+    $repoRoot = (& git -C $script:Here rev-parse --show-toplevel).Trim()
+    $files = @(& git -C $repoRoot grep -l -F -e 'sprk.ThemeMenu.' -- '*.xml' ':!projects/**' ':!tests/**' ':!infrastructure/dataverse/ribbon/ThemeSwitch/**' | Where-Object { $_ })
+    $pending = @($files | Where-Object { $_ -like 'src/dataverse/solutions/SpaarkeMaster/Entities/*' })
+    foreach ($f in @($files | Where-Object { $_ -notlike 'src/dataverse/solutions/SpaarkeMaster/Entities/*' })) { $problems.Add("stale theme ribbon source still holds sprk.ThemeMenu.* nodes: $f") }
+    Write-Host "Checked-in ribbon sources with sprk.ThemeMenu.* nodes outside this folder: $($files.Count - $pending.Count) stale; $($pending.Count) SpaarkeMaster RibbonDiff export(s) pending the task 041 re-export."
+    $global = @(& git -C $repoRoot grep -l -F -e 'sprk.Global.ThemeMenu.' -- '*.xml' ':!projects/**' ':!tests/**' ':!infrastructure/dataverse/ribbon/ThemeSwitch/**' | Where-Object { $_ })
+    if ($global.Count -gt 0) { Write-Host "Application ribbon snapshot(s) still showing the global theme action (removed on dev by -Apply; refresh after task 041): $($global -join ', ')" }
+
+    if ($script:LiveDir -or $script:EnvUrl) {
+        Write-Host "Live theme nodes ($(if ($script:LiveDir) { "fixtures in $script:LiveDir" } else { "RetrieveEntityRibbon on $script:EnvUrl, read-only" })):"
+        $token = if ($script:LiveDir) { $null } else { Get-DvToken }
+        foreach ($table in $Config.Tables) {
+            $ribbon = Get-LiveRibbon $table $token
+            $ids = @($ribbon.SelectNodes('//*[local-name()="FlyoutAnchor"]') | ForEach-Object { $_.GetAttribute('Id') } | Where-Object { Test-ThemeId $_ })
+            $old = @($ids | Where-Object { -not $_.StartsWith('sprk.ThemeSwitch.', [StringComparison]::Ordinal) }).Count
+            Write-Host ("  {0,-30} per-entity menus {1}, ThemeSwitch menus {2}" -f $table, $old, ($ids.Count - $old))
+        }
+        $app = Get-LiveApplicationRibbon $token
+        $appTheme = @($app.SelectNodes('//*[@Id]') | ForEach-Object { $_.GetAttribute('Id') } | Where-Object { Test-ThemeId $_ })
+        Write-Host "  (application)                  theme node(s): $($appTheme.Count)"
+    }
+
+    if ($problems.Count -gt 0) {
+        foreach ($p in $problems) { Write-Host "[FAIL] $p" -ForegroundColor Red }
+        Write-Host "DRY RUN FAILED: $($problems.Count) problem(s)." -ForegroundColor Red
+        return 1
+    }
+    Write-Host 'DRY RUN PASSED.' -ForegroundColor Green
+    return 0
+}
+
+# -- Main ------------------------------------------------------------------------------------------------------------------
+
+# Dot-sourcing (the tests) loads the functions only.
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+if ($Apply -and $Verify) { throw 'Use -Apply OR -Verify (-Apply runs -Verify itself).' }
+if (($Apply -or $Verify) -and -not $EnvironmentUrl -and -not ($Verify -and $LiveRibbonDir)) { throw '-EnvironmentUrl is required for -Apply and -Verify.' }
+# pwsh -File passes -Solutions A,B as one string: split on commas before checking.
+$named = @(@($Solutions) + $ApplicationSolution + $RibbonSolution | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($named -contains 'SpaarkeCore') { throw 'Never import a ribbon through SpaarkeCore (ribbon-edit skill).' }
+if ($Solutions) { $Solutions = @($Solutions | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+if ($EnvironmentUrl) { $script:EnvUrl = $EnvironmentUrl.TrimEnd('/') }
+if ($LiveRibbonDir) { $script:LiveDir = $LiveRibbonDir }
+if (-not $TablesPath) { $TablesPath = Join-Path $PSScriptRoot 'theme-switch.tables.json' }
+if (-not $StandardPath) { $StandardPath = Join-Path $PSScriptRoot 'command-bar-standard.json' }
+if (-not $TemplatePath) { $TemplatePath = Join-Path $PSScriptRoot 'theme-switch.template.xml' }
+
+$config = Read-ThemeSwitchTables $TablesPath
+if (-not $Solutions) { $Solutions = $config.SourceSolutions }
+$standard = Read-CommandBarStandard $StandardPath (Join-Path $PSScriptRoot 'command-bar-standard.schema.json') $config.Tables
+
+if ($Verify) {
+    $beforeByTable = $null
+    if ($BeforeList) {
+        $beforeByTable = @{}
+        (Get-Content -Raw -LiteralPath $BeforeList | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $beforeByTable[$_.Name] = @($_.Value) }
+    }
+    $failed = Invoke-Verify $config.Tables $standard $beforeByTable
+    if ($failed -gt 0) { Write-Host "VERIFY FAILED on $failed table(s)." -ForegroundColor Red; exit 1 }
+    Write-Host 'VERIFY PASSED.' -ForegroundColor Green
+    exit 0
+}
+
+if (-not $Apply) { exit (Invoke-ThemeSwitchDryRun $config $standard $TemplatePath) }
+
+if (-not $WorkDir) { $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('theme-switch-ribbon-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+$script:PacExe = (Get-Command pac -CommandType Application -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.cmd', '.exe', '.bat' } | Select-Object -First 1).Source
+if (-not $script:PacExe) { throw 'pac CLI not found: need pac.cmd or pac.exe on PATH.' }
+exit (Invoke-ThemeSwitchApply $config $standard $TemplatePath $Solutions $ApplicationSolution $RibbonSolution $WorkDir)

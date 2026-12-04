@@ -27,7 +27,7 @@
 | 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | ✅ [done] | 013, 020 | Group C | sonnet / high |
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | ✅ [done] | 011, 013, 020 | Group C | opus / high |
 | 033 | VisualHost "+" dialog titles (FR-17) | 3 Bypassing surfaces | ✅ [done] | none | Group B | sonnet / high |
-| 040 | Theme switch per table + command-bar standard + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004, 043 | serial | sonnet / xhigh |
+| 040 | Theme switch per table + command-bar standard + script (FR-18) | 4 Switch reach | ✅ [done] | 002, 004, 043 | serial | sonnet / xhigh |
 | 041 | Import Theme switch + command bars on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 044, 022 | main (owner go) | sonnet / high |
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
 | 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 002, 004 | main | sonnet / high |

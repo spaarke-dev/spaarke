@@ -4,7 +4,7 @@
     <title>One Theme switch definition merged per table, command-bar standard, dry-run/-Apply/-Verify script; remove stale sources</title>
     <phase>4 Theme switch reach</phase>
     <gate>blocked: needs 043 (002, 004 done)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates a new deployment script and Pester test (code files), 6+ steps, and changes the shared entity-ribbon sources that other projects' commands live in</rigor-reason>
     <model-tier>sonnet</model-tier>

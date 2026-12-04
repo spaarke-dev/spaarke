@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Command-bar standard (read by Set-ThemeSwitchRibbon.ps1)",
+  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a platform control), set (attributes of a control this table's RibbonDiff defines), remove (a CustomAction this table's RibbonDiff defines). A change that touches a control another project owns carries ownedBy; it is applied only when agreement is also set.",
+  "type": "object",
+  "required": ["version", "tables"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "tables": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            { "$ref": "#/definitions/hide" },
+            { "$ref": "#/definitions/set" },
+            { "$ref": "#/definitions/remove" }
+          ]
+        }
+      }
+    }
+  },
+  "definitions": {
+    "bar": { "enum": ["HomepageGrid", "Form", "SubGrid"] },
+    "trace": {
+      "type": "object",
+      "properties": {
+        "row": { "type": "string", "minLength": 1, "description": "The approved review row (notes/ribbon-review) this change implements." },
+        "ownedBy": { "type": "string", "minLength": 1, "description": "The other project or family that owns the control. Without agreement the change is skipped and reported." },
+        "agreement": { "type": "string", "minLength": 1, "description": "Where that owner agreed (issue comment URL)." }
+      }
+    },
+    "hide": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "location"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "hide" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "location": { "type": "string", "pattern": "^Mscrm\\.[A-Za-z0-9_.]+$", "description": "Id of the platform control to hide, e.g. Mscrm.HomepageGrid.sprk_matter.Charts. The HideActionId is sprk.<location>.Hide." }
+      }
+    },
+    "set": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "control", "attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "set" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "control": { "type": "string", "minLength": 1, "description": "Id of a Button or FlyoutAnchor in this table's exported RibbonDiff." },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "LabelText": { "type": "string" },
+            "Alt": { "type": "string" },
+            "ToolTipTitle": { "type": "string" },
+            "ToolTipDescription": { "type": "string" },
+            "Image16by16": { "type": "string" },
+            "Image32by32": { "type": "string" },
+            "ModernImage": { "type": "string" },
+            "Sequence": { "type": "string", "pattern": "^[0-9]+$" }
+          }
+        }
+      }
+    },
+    "remove": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "customAction"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "remove" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "customAction": { "type": "string", "minLength": 1, "description": "Id of a CustomAction in this table's exported RibbonDiff." },
+        "control": { "type": "string", "description": "Id of the control that CustomAction adds; -Verify fails while the live ribbon still has it." }
+      }
+    }
+  }
+}

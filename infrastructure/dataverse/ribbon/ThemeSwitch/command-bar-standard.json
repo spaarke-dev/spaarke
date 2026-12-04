@@ -1,0 +1,5 @@
+{
+  "$schema": "./command-bar-standard.schema.json",
+  "version": 1,
+  "tables": {}
+}
