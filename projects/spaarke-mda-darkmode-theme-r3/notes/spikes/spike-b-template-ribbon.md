@@ -132,6 +132,17 @@ up the import at all yet (whole elements missing, not only the command), consist
 about 5–6 h while `RetrieveEntityRibbon` stays 8/8, that is the spike's negative finding (the app feed does not take
 application-ribbon template-location actions) rather than lag.
 
+Third check (2026-12-04 04:17Z, 3.5 h after GO 1, after the owner ran Publish All; read-only): **still not rendered** (owner checked
+the Budget list and the Budget subgrid; the spike defines no subgrid button, only list and form). The app feed is byte-identical to
+02:02Z (119,325,552 bytes) and still has 0 `SpikeB` matches. In that feed:
+- Budget list (HomepageGrid) groups: Management, ModernClient, QuickPowerBI, Collaborate, Workflow, ExportData. **No Actions
+  group**: the app drops empty groups (118 other tables' HomepageGrid Actions groups are present), and the spike button was the
+  only control in it, so a grid button at `...MainTab.Actions` has nowhere to go even if the app took it.
+- Budget form groups include `Mscrm.Form.sprk_budget.MainTab.Actions`, yet the form button is absent too.
+So the app's ribbon does not take the application-ribbon template-location actions at all, while `RetrieveEntityRibbon` shows them.
+Publish All did not change it. Recommendation: record spike B as FAIL for the template route; task 040 uses per-table definitions
+(the route the 11 existing per-table theme menus already prove), and any grid button uses a group the app keeps (e.g. Management).
+
 | Surface | Spike command rendered? |
 |---|---|
 | `sprk_budget` HomepageGrid (view) | not yet (client feed lag); server definition complete |
