@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="153" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>The review panel card's record number is a link that opens the record in a new tab</title>
+    <phase>Phase 7: fixes before close (owner 2026-12-04)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx production code in a shared package used by three hosts, plus tests (root CLAUDE.md §8).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Main session; small client change.</model-tier-reason>
+    <effort>high</effort>
+    <deps>149</deps>
+    <tags>frontend, fluent-ui, react, testing</tags>
+  </metadata>
+
+  <prompt>Owner, 2026-12-04, after task 149's live check: "yes the title does now show. but also the number should be linked to open the record which should open in another tab".</prompt>
+
+  <goal>On every Related-to candidate card in the email review panel (`CandidateCard` in `Spaarke.Communication.Components/src/components/EmailAssociationsAndTracking/EmailConnectionsReviewRows.tsx`, compact reconcile variant and default variant), the record number is a link. Activating it opens that record in a new browser tab and does not select, confirm or undo the card. Hosts: the Console EmailWorkspace and ReconciliationWorkspace, and the CommunicationReconciliation code page (ReconciliationGrid → RelatedToCell). All three run inside Dataverse.</goal>
+
+  <justification>
+    <existing>`ConfirmedChip.onOpen` opens the confirmed record in a modal (`openRecordModal`); `CandidateCard` has no open path. URL builders exist in `@spaarke/ui-components`: `buildRecordUrl` (absolute, app-scoped via Xrm `clientUrl` + the page's `appid`) and `buildRegardingRecordUrl` (validated table name + GUID, null otherwise).</existing>
+    <extension>Extends `CandidateCard` rendering only; reuses both shared builders. No new prop, service, endpoint or package.</extension>
+    <cost-of-doing-nothing>A reviewer cannot check which record a suggestion points at without leaving the review: the number is plain text, so they confirm blind or go search for it.</cost-of-doing-nothing>
+  </justification>
+
+  <constraints>
+    <constraint source="owner 2026-12-04">Opens in a NEW tab (`target="_blank"`, `rel="noopener noreferrer"`), not a modal and not the current page.</constraint>
+    <constraint source="task scope">Only the record NUMBER is the link; the card's own click still selects it, and Confirm / Undo are unchanged. The confirmed chip (`ConfirmedChip`, modal open) is not changed.</constraint>
+    <constraint source="ADR-044">The id goes through `cleanGuid`. A link is rendered only when the table name and id validate (`buildRegardingRecordUrl` non-null); otherwise the number stays plain text.</constraint>
+    <constraint source="ADR-021">Fluent v9 semantic tokens only (dark-mode correct).</constraint>
+    <constraint source="project">`logic/connections` stays import-free. No server change. The CommunicationConnections PCF does not render this card and is not rebuilt.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/Spaarke.Communication.Components/src/components/EmailAssociationsAndTracking/EmailConnectionsReviewRows.tsx</file>
+      <file>src/client/shared/Spaarke.Communication.Components/src/components/EmailAssociationsAndTracking/EmailConnectionsReview.styles.ts</file>
+      <file>src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts</file>
+      <file>src/client/shared/Spaarke.UI.Components/src/utils/safeRegardingRecordUrl.ts</file>
+      <file>docs/standards/MODAL-DECISION-CRITERIA.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Must-fail-before test (new file under `EmailAssociationsAndTracking/__tests__/`): both variants render the number as a link with the record URL, `target="_blank"`, `rel` containing `noopener`; clicking it calls neither onSelect nor onConfirm; Enter on it does not select; no link for an invalid table name or a non-GUID id; no link when there is no number.</step>
+    <step>EmailConnectionsReviewRows.tsx: build the href once per card (validate with `buildRegardingRecordUrl`, then `buildRecordUrl` for the app-scoped absolute URL); render a `RecordNumberLink` in both variants; stop click and key propagation.</step>
+    <step>EmailConnectionsReview.styles.ts: a `recNumLink` style (brand link colour, underline on hover and focus-visible), keeping the number's weight and tabular figures.</step>
+    <step>Gates: package jest (all suites), eslint/prettier on touched files, tsc on touched files, CommunicationReconciliation `npm run build`, SpaarkeAi build check of the shared package.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>On a candidate card with a record number, the number is a link; it opens that record in a new tab.</criterion>
+    <criterion>Clicking or pressing Enter on the link does not select, confirm or undo the card.</criterion>
+    <criterion>Negative: a card with no number, an invalid table name or a non-GUID id shows plain text, no link.</criterion>
+    <criterion>Negative: the confirmed chip and the card's own select / Confirm / Undo behaviour are unchanged.</criterion>
+  </acceptance-criteria>
+</task>
