@@ -99,10 +99,12 @@ After converting, the placeholder OAuth ID must be replaced with a real Entra ap
 ### 3.3 What the research leaves out
 
 - **Word (Microsoft side).** Microsoft's own Legal plugin works in Word; it is largely built for Word and contract
-  review. What doesn't run in Word is **third-party** plugins: r1 found Spaarke's plugin is *listed* in Word but never
-  *runs* there (L21, L25), although third-party plugins do run in Cowork. So on Microsoft, Spaarke's Word path stays
-  playbook-file based (four-column Word copy, design §5.3). On Claude, whether Claude for Word runs third-party
-  plugins and skills is a separate question (see §7).
+  review. r1 first found Spaarke's plugin *listed* in Word but not *running* (L21, L25). **Superseded for Word
+  desktop (Windows) by r1's WP tests, 2026-11-25..27:** Word desktop runs **instructions-only** plugin skills, calls
+  Spaarke MCP tools from a skill, and runs fixed Office.js carried in the skill text (tracked changes, one comment per
+  change). It does **not** run a skill's Python scripts. Word for the web still listed but didn't run the plugin; Mac
+  is untested. The owner adopted a Word review skill (`<practice>-review-word`, instructions + fixed Office.js
+  applier) on 2026-11-30: r1 `notes/word-edition-design.md`. On Claude, see §8.3.
 - **The profile.** r1 keeps the profile as a user-owned file outside the package
   (`Documents/Cowork/Profile/legal-profile.md`), read fresh on each run (T-06). That is already platform-neutral, with
   no MCP needed. Serving it from Dataverse through MCP is a v2 option, not a prerequisite. (A Claude plugin has no
@@ -144,7 +146,10 @@ After converting, the placeholder OAuth ID must be replaced with a real Entra ap
 **Tested facts to carry over:**
 - Cowork runs uploaded plugin skills and their Python scripts (S1, S2, T-05).
 - A Claude-format zip converts but loses name and version (S1).
-- Word doesn't run third-party plugins such as Spaarke's (L21, L25); Microsoft's own Legal plugin does run there.
+- Word desktop (Windows) runs instructions-only third-party plugin skills and fixed Office.js in them, but not Python
+  scripts (r1 WP-1, WP-2, WP-5, WP-6; supersedes L21/L25 for desktop). Word for the web didn't run the plugin (T-12b).
+- The M365 admin center refuses an app id already uploaded through Cowork, even after removal: use a new app id for
+  admin deployment (r1, 2026-11-27).
 - Skill selection works by description match or `/skill` (S9).
 - `nda-library-review` scored 375/384 on 16 NDAs for 185 credits (POC Act 6c).
 
@@ -193,6 +198,7 @@ After converting, the placeholder OAuth ID must be replaced with a real Entra ap
 3. **Use each platform's strengths.** Elements may differ where Claude allows a better technical approach than
    Microsoft, or the reverse.
 4. **Word correction:** see §3.3. Third-party plugins don't run in Microsoft Word; Microsoft's own Legal plugin does.
+   (Superseded for Word desktop by r1's WP tests: instructions-only third-party skills do run there; §3.3.)
 5. **Research next:** Claude for Legal — what it provides, individual vs team setup, per-user and per-team practice
    configuration, extension (MCP, other plugins), and visuals (MCP Apps, React artifacts, widgets). Reports go to
    `notes/research/`.
@@ -249,8 +255,10 @@ Labels follow the reports: [C] cited, [I] inferred, [T]/[U] needs a live test.
   legal behaviour (counterparty redline review, tracked-changes mode, comment replies, defined terms) [C].
 - **Claude-account sign-in:** enabled skills, including plugin skills, are available under `/` [C]. Whether skill
   **scripts** run there is undocumented [U]. Design Word-facing skills as **instruction-only**, playbook in Markdown
-  references, which matches r1's Word approach. This is a Claude advantage over Microsoft, where Spaarke's plugin does
-  not run in Word (L21, L25), but it needs a live test (§8.5).
+  references, which matches r1's Word approach. (Update 2026-12-04: Microsoft Word desktop now also runs
+  instructions-only Spaarke skills and fixed Office.js in them (§3.3), so this is no longer a Claude-only advantage.
+  r1's `<practice>-review-word` skill is a candidate to reuse unchanged in Claude for Word if Claude's add-in runs
+  the same Office.js; add that to L2.)
 - **Cloud-provider sign-in (Azure AI Foundry):** keeps prompts inside the customer's Azure contract, no Claude seats;
   keyless with `gateway_auth_source=entra`; skills come from user upload or an admin **bootstrap endpoint** (≤ 20),
   not from plugins [C]. It needs an admin, so it is a v2 path (the BFF could serve the bootstrap endpoint), not "email a
@@ -322,7 +330,7 @@ Consolidated from the reports (each report has the detail):
 | # | Test | Decides |
 |---|---|---|
 | L1 | Upload a test `spaarke-legal` zip in chat and Cowork; run a skill whose Python engine reads a connected-folder `.docx` and writes one back; record Python version and `import docx, lxml` | Whether r1's engines ship in the Claude zip, and on which surfaces |
-| L2 | Claude for Word (Claude sign-in): is a plugin skill listed under `/`, does it run, do `scripts/` run, does tracked-changes output give one revision + one comment per clause | The Claude Word path (§8.3) |
+| L2 | Claude for Word (Claude sign-in): is a plugin skill listed under `/`, does it run, do `scripts/` run, does tracked-changes output give one revision + one comment per clause; does r1's fixed Office.js applier (from `<practice>-review-word`) run as written | The Claude Word path (§8.3); whether r1's Word skill is reused unchanged |
 | L3 | Does Anthropic's Legal plugin find `legal.local.md` in a Cowork connected folder, and does `commercial-legal:review` use a seeded profile held outside `~/.claude`? | Whether the positions overlay works without Anthropic's broken path |
 | L4 | Is `claude-for-legal` in Cowork Discover by default, or must it be added as a marketplace? | README install steps |
 | L5 | Re-upload of a self-uploaded plugin: update in place or duplicate; state kept? | Update procedure for zip users |
@@ -355,3 +363,11 @@ Consequences for v1, taken from the model's §2 (a chat orchestrator can't be tr
 - Firm floors can't be enforced in v1; the deterministic engines are the only local check. Say so in the README.
 - v1's positions seed (§8.4) is generated from the one NDA standard (decision D2: Mutual v1.2), not a separate copy.
 - v1 is the on-ramp to v2: the same skill names switch to calling the server once the connector is installed.
+
+**Reply from `specialist-legal-agents-r1` (2026-12-04):** no conflict. v2 as thin clients matches the model's §5, and
+the v1 labelling, the absence of a firm-floor claim and a seed generated from Mutual v1.2 are the right handling of
+§2. The offline-v1 exception is the owner's to confirm (specialist is putting it to the owner together with the
+thin-client question for r1). **Correction:** the three points were replaced by owner decisions D1–D6 (PR #3665 §7).
+Under D1 the server NDA review is intake's `IAgreementAi` harness, reached from Copilot through intake's submit tool
+inside the one Spaarke plugin (D4). So r2's v2 thin client targets that capability, not a playbook run. Coordination
+for all AI projects now runs through the AI platform consolidation session (tenant register, R4 rows).
