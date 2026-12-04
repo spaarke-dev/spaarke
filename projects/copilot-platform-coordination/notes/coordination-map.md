@@ -1,6 +1,7 @@
 # Coordination map — who owns what in Microsoft 365 Copilot
 
 > Kept by copilot-platform-coordination. Last updated 2026-11-23. Peer messages are information, not owner approval.
+> **Stale as of 2026-12-04:** this project was folded into spaarke-ai-platform-consolidation-r1. Current ownership and corrections: `handover-2026-12-04.md` §6.
 
 | Project | Session | Owns (Copilot) | Inventory rows | Status / next Copilot milestone |
 |---|---|---|---|---|
