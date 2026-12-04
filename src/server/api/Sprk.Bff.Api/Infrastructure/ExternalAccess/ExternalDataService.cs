@@ -1193,16 +1193,40 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the payload untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in body.Keys.Where(NamesCreatorColumn).ToList())
             body.Remove(key);
 
-        if (systemUserId is { } person)
-            RecordCreatorPersonColumn.BindIfKnown(body, person);
+        if (stamp.IsPerson)
+            RecordCreatorPersonColumn.BindIfKnown(body, stamp.Id);
         else
-            body[CreatedByContactBindKey] = $"/contacts({contactId!.Value:D})";
+            body[CreatedByContactBindKey] = $"/contacts({stamp.Id:D})";
+    }
+
+    /// <summary>
+    /// The one creator column a row created by <paramref name="creator"/> carries, and its value: <c>sprk_createdbyperson</c> = the
+    /// systemuser id for a principal that has one (even when it also carries a linked contact), otherwise <c>sprk_createdbycontact</c> =
+    /// the contact id for a contact principal. Null for a principal that is neither (or carries an empty id).
+    /// </summary>
+    /// <remarks>
+    /// THE selection rule of <see cref="StampCreator(IDictionary{string, object?}, CallerPrincipal)"/> and its SDK overload, extracted
+    /// (spaarke-intake-pipeline-r1 task 021c-5) so a reader that asks "did this caller create the row" (the intake requester-content gate,
+    /// <c>IntakeRunStore.IsRequesterContentAsync</c>) applies the writer's own rule and cannot drift from it. Never "either column".
+    /// </remarks>
+    internal static RecordCreator? CreatorOf(CallerPrincipal creator)
+    {
+        ArgumentNullException.ThrowIfNull(creator);
+        if (creator.SystemUserId is { } person)
+            return person == Guid.Empty ? null : new RecordCreator(true, person);
+        return creator.IsContactPrincipal ? new RecordCreator(false, creator.ContactId) : null;
+    }
+
+    /// <summary>Who created a row: a systemuser (<see cref="IsPerson"/>) or a contact, and the id in that column.</summary>
+    internal readonly record struct RecordCreator(bool IsPerson, Guid Id)
+    {
+        /// <summary>The logical name of the creator column this creator is stamped in.</summary>
+        public string Column => IsPerson ? RecordCreatorPersonColumn.LogicalName : CreatedByContactColumn;
     }
 
     /// <summary>The <c>sprk_createdbycontact</c> (→ contact) lookup's logical name: what an SDK create payload sets.</summary>
@@ -1222,16 +1246,15 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the row untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in row.Attributes.Keys.Where(NamesCreatorColumn).ToList())
             row.Attributes.Remove(key);
 
-        if (systemUserId is { } person)
-            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, person);
+        if (stamp.IsPerson)
+            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, stamp.Id);
         else
-            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", contactId!.Value);
+            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", stamp.Id);
     }
 
     /// <summary>Whether <paramref name="creator"/> is attributable: a systemuser (non-empty id) or a contact principal.

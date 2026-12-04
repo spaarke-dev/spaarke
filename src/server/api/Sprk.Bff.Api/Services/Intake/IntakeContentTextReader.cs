@@ -131,6 +131,46 @@ public class IntakeContentTextReader
     }
 
     /// <summary>
+    /// Task 021c-4: the SPE eTag of the document's file, read app-only and uncached after the same row read and pointer check as
+    /// <see cref="LocateSourceAsync"/>. It versions the subject classifier's cache key (ADR-009), so a replaced file is classified
+    /// again. Null when the document has no usable file or Graph gives no eTag. Transport faults throw.
+    /// </summary>
+    public virtual async Task<string?> ReadVersionTagAsync(Guid documentId, CancellationToken ct)
+    {
+        var source = await LocateSourceAsync(documentId, ct).ConfigureAwait(false);
+        if (source is null)
+        {
+            return null;
+        }
+
+        var metadata = await _spe.GetFileMetadataUncachedAsync(source.DriveId, source.ItemId, ct).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(metadata?.ETag) ? null : metadata.ETag;
+    }
+
+    /// <summary>
+    /// Task 021c-4: the generic document type the upload profile wrote on the row (<c>sprk_documenttype</c>, its display label), or null
+    /// while the profile has not set it (or the document is gone). Transport faults throw.
+    /// </summary>
+    public virtual async Task<string?> ReadProfileTypeLabelAsync(Guid documentId, CancellationToken ct)
+    {
+        Entity row;
+        try
+        {
+            row = await _entities.RetrieveAsync("sprk_document", documentId, [ProfileTypeColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+
+        return row.Contains(ProfileTypeColumn) && row.FormattedValues.TryGetValue(ProfileTypeColumn, out var label) && !string.IsNullOrWhiteSpace(label)
+            ? label
+            : null;
+    }
+
+    private const string ProfileTypeColumn = "sprk_documenttype";
+
+    /// <summary>
     /// Task 015: opens a file <see cref="LocateSourceAsync"/> verified, app-only through <see cref="ISpeFileOperations"/> (ADR-007).
     /// An empty download throws, so the caller's delivery retries rather than staging nothing.
     /// </summary>
