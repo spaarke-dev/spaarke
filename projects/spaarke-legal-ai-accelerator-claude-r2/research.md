@@ -322,6 +322,9 @@ New questions for the owner before `design.md`:
 5. **Which Claude plans are available for live tests L1–L7** (§8.7)? The owner's own account has Anthropic's Legal
    plugin and the Microsoft 365 connector (work account) connected; Team-only tests (L5's org upload, local Cowork)
    need a Team org.
+6. **Offline v1 (added 2026-12-04):** confirm v1 as the offline variant under the AI platform model's §5 exception
+   (§9).
+7. **Park r2 or fold it into accelerator-r1?** (Raised by the consolidation session, 2026-12-04.)
 
 ### 8.7 Live tests before the design is frozen
 
@@ -371,3 +374,11 @@ thin-client question for r1). **Correction:** the three points were replaced by 
 Under D1 the server NDA review is intake's `IAgreementAi` harness, reached from Copilot through intake's submit tool
 inside the one Spaarke plugin (D4). So r2's v2 thin client targets that capability, not a playbook run. Coordination
 for all AI projects now runs through the AI platform consolidation session (tenant register, R4 rows).
+
+**Consolidation session (2026-12-04):** r2's position is in the coordination map (PR #3676), citing this section at
+`a49a5e7ab4`. No register rows while r2 is pre-design. Rules for later:
+- Send the consolidation session an **R4 row before anything reaches the tenant**, including any OAuth client, Entra
+  app or connector registration for v2.
+- Under R1 there is **one tenant registration of the BFF MCP server (C1)**. v2's connector reuses it; r2 adds no
+  second registration.
+- Tell the consolidation session when the owner answers the offline-v1 question or the park/fold question (§8.6).
