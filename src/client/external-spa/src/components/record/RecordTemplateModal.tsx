@@ -41,8 +41,9 @@
  * (who they are, their project levels) is read once per opening, as R3 did, and handed to every section. Refresh re-runs
  * the record read, keeps the record on screen until the new answer arrives, and changes `refreshSignal`, on which every
  * section re-reads. Copy link writes `{origin}{path}?record={token}:{id}`. Submit invoice (Matter, Project, Work assignment;
- * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the caller's firms are linked
- * to the record, and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
+ * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the record's own `/me` entry says
+ * `canSubmitInvoice: true` (the BFF's answer of the submission flow's ceilings and the submit route's caller-and-record checks)
+ * AND one of the caller's `/me` `firms` lists the record in its firm-records read (the firm link, D-106), and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
  *
  * COLLAPSIBLE SECTIONS AND CHILD RECORDS (task 013, owner 2026-11-14). The modal tells every section card the record type and
  * the caller's hashed `/me` id (`RecordSectionStateContext`), so a collapsed section is remembered per user and type
