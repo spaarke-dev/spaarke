@@ -22,7 +22,6 @@
 | Who owns the NDA agent in the tenant (one Spaarke NDA agent per tenant?) | owner (specialist-legal-agents-r1 D-A11) | accelerator R1 close |
 | Whether "Spaarke AI" (D1) stays | owner | — |
 | Park accelerator-claude-r2, or fold it into accelerator-r1 | owner | — |
-| Who owns the checks for D7 items 1–4 below | owner | — |
 
 ## D7: what the standalone edition single-sources (owner, 2026-12-04)
 
@@ -35,13 +34,13 @@ None of the tiers uses a Spaarke server, and the review runs inside the skill. U
 
 | # | Single-sourced item | Status (2026-12-04) |
 |---|---|---|
-| 1 | The NDA standard (D2, Mutual v1.2), one file both editions build from | No check yet; owner not named |
-| 2 | The deterministic engines: `src/accelerators` is the one source, and intake's engine job is built from it | No check yet; owner not named |
-| 3 | The positions schema and topic ids, so a profile file imports into Spaarke (the upgrade path) | No check yet; owner not named |
-| 4 | The review rules: skill review text and the `agreement-edit-plan` Action prompt come from one source, or a drift check fails | Drift check not built; owner not named |
+| 1 | The NDA standard (D2, Mutual v1.2), one file both editions build from | Check to build: consolidation-r1, Phase 2b (D7-1). Content: intake-r1 |
+| 2 | The deterministic engines: `src/accelerators` is the one source, and intake's engine job is built from it | Check to build: consolidation-r1, Phase 2b (D7-2). Content: accelerator-r1; intake-r1 agrees its image build |
+| 3 | The positions schema and topic ids, so a profile file imports into Spaarke (the upgrade path) | Check to build: consolidation-r1, Phase 2b (D7-3), **after** the positions schema from specialist Phase 1. Content: specialist-legal-agents-r1 |
+| 4 | The review rules: skill review text and the `agreement-edit-plan` Action prompt come from one source, or a drift check fails | Check to build: consolidation-r1, Phase 2b (D7-4). Content: intake-r1 (the prompt), accelerator-r1 (the skill text) |
 | 5 | The package rules: same skill names, `scripts/quality/check-copilot-packages.py` on every build | **Enforced** since #3592 |
 
-This project reports drift it sees to the owning sessions and the owner.
+**Checks 1–4: built by spaarke-ai-platform-consolidation-r1** (owner, "Yes, consolidation", 2026-12-04, relayed by specialist-legal-agents-r1). Each ships with must-fire and must-not-fire controls. The content stays with its owners. This project reports drift it sees to the owning sessions and the owner.
 
 ## Notified (2026-11-23)
 
