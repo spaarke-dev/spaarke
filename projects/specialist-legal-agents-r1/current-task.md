@@ -26,7 +26,7 @@
    2. One run record: `sprk_playbookrun` (`PlaybookRunRecordStore`); intake's `sprk_processingjob` links to it.
    3. One agent-package rule across the Spaarke agent, intake's Copilot door and our specialist functions.
 
-   Also asked whether similar documents (`/api/ai/visualization/related`) and related-record matching get MCP exposure. intake-r1 and mcp-r1: no reply yet.
+   Also asked whether similar documents (`/api/ai/visualization/related`) and related-record matching get MCP exposure. mcp-r1: no reply yet.
    **mcp-r2 replied 2026-12-04:**
    - Points 1 and 2: agrees.
    - Point 3, a correction: r2 builds no declarative agent (owner decisions 2026-11-25: the legacy agent is removed; one route `/mcp/legal-operations`, one connector; routing misses are fixed in tool descriptions and skills). The only package is the Copilot plugin `src/solutions/CopilotPlugins/spaarke/` v1.1.0 (connector "Spaarke MCP", skills spaarke-decisions and spaarke-email, 19 model-visible tools). r2's proposed rule: specialist functions join that package as skills plus playbooks run through `spaarke_run_playbook`. No second package, connector or route unless G5/G2 shows it is needed, and then it is an owner decision; `/mcp/patents` was always foreseen as separate. So 023 must test routing among skills in that one plugin, not between declarative agents.
@@ -38,6 +38,12 @@
      - #3614: on dev, the "Quick Document Review" playbook has an AI node with no Action, so every run of it fails.
      - Read `/api/ai/visualization/related`'s open issue (r2 `notes/defer-issues.md`) before relying on that route.
    - Similar documents and record matching are outside r2's scope. They would come in as a server-side playbook step; message r2 first if a new tool is needed.
+   **intake-pipeline-r1 replied 2026-12-04, with a conflict on points 1 and 2, now an owner decision.** Intake already shipped an NDA review path (PR #3518 merged 2026-12-02, #3610 merged 2026-12-03; verified on master):
+   - The `IAgreementAi` facade runs `agreement-classify`, then `agreement-review`, which returns a schema-checked edit plan.
+   - The accelerator's deterministic engines then produce a redline, an external copy, a clean copy and a clause table in a Container Apps Job.
+   - Results are stored as a `sprk_analysis` plus output `sprk_documents`, with `sprk_processingjob` as the request record. No playbook run and no `sprk_playbookrun` are involved.
+
+   Points 1 and 2 as sent (review through a playbook, `sprk_playbookrun`) therefore conflict with shipped code. Intake has put this to the owner; mcp-r2's agreement assumed the playbook path. Intake agrees to point 3: FR-21 follows mcp-r2's package rule and takes identity from the user. FR-21 is Phase 2 and not started. Intake does not use document profiling or related-record matching today.
 
 ## Open items outside the task list
 
