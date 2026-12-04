@@ -14,7 +14,7 @@
   - **Next action**: owner decides the held items below; then close 045 (TASK-INDEX, POML `completed`, drift check, board 21).
 - Held in 045, owner to decide (rebuild-list section 10): office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs.
 - uac-r2 holds its SemanticSearch and upload-wizard deploys until master carries 1.1.96 (our PR); it deploys only the BFF.
-- Waiting on the owner: task 040 route after spike B FAIL (per-table definition); 051 also waits on 040. 051 also needs the "Enforced by" rows citing the 050 rule ids.
+- **Next: task 043** (ribbon review, read-only; owner 2026-12-04), then 040 (per-table route, owner "Yes, per-table route"; also carries the owner's command-bar standard: + icon New without "+", hide Show Chart / Email a Link / Flow, same order with New first). 051 waits on 040. 051 also needs the "Enforced by" rows citing the 050 rule ids.
 - intake-pipeline-r1 task 018 modal review sent (decisions.md 2026-11-30): RecordDecisions goes on task 061's inventory; the PR merging second deletes the DecisionItemWizard line from `scripts/quality/theme-guards.baseline.txt`.
 - #3461 (hide-until-hover scrollbar) is on master and merged here; its ThreadList, PdfHighlightViewer and InvoiceSubmissionWizard baseline lines are already removed (`9689a36915`).
 ## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)

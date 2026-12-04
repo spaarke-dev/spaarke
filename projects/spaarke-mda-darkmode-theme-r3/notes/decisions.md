@@ -81,3 +81,16 @@ Task 021 found that the code queries `sprk_userpreference` (singular; key `sprk_
 - **Task 061 inventory:** add `sprk_recorddecisions_launcher.js` / `sprk_recorddecisions` to the record launches moved in-app, mounting `RecordDecisionsPanel` in `SprkModal`.
 - **Task 050 baseline:** `DecisionItemWizard.tsx` (rule 4) is listed until intake-pipeline adds the attribute. The PR that merges second deletes the line.
 - **Hide-until-hover scrollbar (2026-11-30, branch `claude/auto-hide-scrollbar`, ADR-051 amendment session):** `thinScrollbarStyle` / `thinScrollbarDescendantStyle` keep their names and become hide-until-hover (thumb `colorNeutralStroke1`, transparent at rest, 8px), so the task 050 regex needs no change. That branch moves `ThreadList.tsx` onto the spread, so its `thin-scrollbar` baseline line goes stale: the PR that merges second deletes it. It also touches `SprkModal.tsx` scrollbar lines (textual contact only). The rest of #3455 stays a follow-up after both PRs merge.
+
+## 2026-12-04 — Theme switch route after spike B, and a ribbon review {#ribbon-route}
+Spike B (task 004) failed: a template-location action in the ApplicationRibbon reached the server ribbon but never the ribbon the app loads (`notes/spikes/spike-b-template-ribbon.md`).
+
+**Owner (2026-12-04): "Yes, per-table route".** Task 040 keeps one source definition, but the script merges it into each table's own entity ribbon from a fresh export, at the locations the 11 working per-table theme menus already use (`Mscrm.HomepageGrid.<table>.MainTab.Actions`, `Mscrm.Form.<table>.MainTab.Actions`). The table list is checked in; adding a table is one line. The global `sprk.Global.ThemeMenu.*` action is removed (it never rendered).
+
+**Owner (2026-12-04): "if we are updating ribbons we should review them to also see others that also need to be fixed or removed".** New task 043 (read-only) reviews every Spaarke ribbon customization in source and on dev before 040: does it reach the app, is its location valid, does its command's script exist, is it in source, is it duplicated or stale. Each gets keep / fix / remove. Theme items go into 040. Items owned by other projects are filed as issues and reported, not edited here. Every removal needs the owner's OK; every dev write stays in an owner-go task.
+
+**Owner (2026-12-04), command-bar standard, given on the Matter list view as an example:**
+- A New button uses the + icon and its label has no "+" (Matter shows "+New Matter" today; it should read "New Matter" with the + icon).
+- Hide "Show Chart", "Email a Link" and "Flow".
+Applied as a standard every Spaarke table's command bar is checked against in task 043 (list views; forms and subgrids are recorded so the owner can confirm whether the same applies there). The fixes ship in task 040's per-table merge, so each table goes through one import.
+- Second example, Project list view (2026-12-04): same "+New Project" label and the same three buttons, and the order differs from Matter ("+New Project" after Show Chart; New is first on Matter). Read as: the same button order on every table, New first. To be confirmed by the owner when task 043 reports.

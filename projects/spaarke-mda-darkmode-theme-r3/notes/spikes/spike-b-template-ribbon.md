@@ -141,7 +141,7 @@ the Budget list and the Budget subgrid; the spike defines no subgrid button, onl
 - Budget form groups include `Mscrm.Form.sprk_budget.MainTab.Actions`, yet the form button is absent too.
 So the app's ribbon does not take the application-ribbon template-location actions at all, while `RetrieveEntityRibbon` shows them.
 Publish All did not change it. Recommendation: record spike B as FAIL for the template route; task 040 uses per-table definitions
-(the route the 11 existing per-table theme menus already prove), and any grid button uses a group the app keeps (e.g. Management).
+(the route the 11 existing per-table theme menus already prove), placed in the same groups those use (`Mscrm.HomepageGrid.<table>.MainTab.Actions`, `Mscrm.Form.<table>.MainTab.Actions`; correction 2026-12-04: the app keeps the Actions group whenever a per-table button is in it, it was empty for the spike only because nothing from the spike reached the app).
 
 | Surface | Spike command rendered? |
 |---|---|
@@ -161,7 +161,7 @@ State of dev now: reverted and verified (04:40Z). `RetrieveApplicationRibbon` ha
 
 ## 8. Verdict
 
-The command reached the server ribbon (`RetrieveEntityRibbon` complete on every sample) but never reached the app: the ribbon feed the app loads (`GetClientMetadata`, MetadataType `ribbon`) held none of the five elements after 3.5 h and after the owner's Publish All, on the form as well as the list. A template-location action in the ApplicationRibbon is therefore not a working way to put the Theme switch on every table in this app. Separately, an empty HomepageGrid Actions group is dropped by the app, so a list-view button needs a group the app keeps (e.g. Management).
+The command reached the server ribbon (`RetrieveEntityRibbon` complete on every sample) but never reached the app: the ribbon feed the app loads (`GetClientMetadata`, MetadataType `ribbon`) held none of the five elements after 3.5 h and after the owner's Publish All, on the form as well as the list. A template-location action in the ApplicationRibbon is therefore not a working way to put the Theme switch on every table in this app. The app drops an empty HomepageGrid Actions group, but that is a consequence, not a second cause: the 11 working per-table theme menus sit in `Mscrm.HomepageGrid.<table>.MainTab.Actions` and render.
 
 For task 040: its escalation trigger fires (spike B failed). The per-table route (plan Risk Register row 2: one definition merged into each table's ribbon from a fresh export, as the 11 existing per-table theme menus already render) is an owner decision.
 
