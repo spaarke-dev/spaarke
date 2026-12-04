@@ -439,6 +439,21 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
   );
 
   it.each(OFFERING)(
+    'must-not-fire: $label whose /me entry carries the record id upper-case is still matched',
+    async ({ entity, kind, list }) => {
+      // The id has letters, so the upper-case entry differs from the record's lower-case id.
+      const id = 'abcdef12-3456-4789-8abc-def012345678';
+      install({
+        me: meOf({ firms: [FIRM_A] }, true, [[kind, id.toUpperCase()]]),
+        firmRecords: { [FIRM_A.firmId]: listing(list, id) },
+      });
+      const dialog = await openRecord({ entity, ids: [id] });
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
+    },
+    SLOW
+  );
+
+  it.each(OFFERING)(
     'must-not-fire (#3159, capability restored): $label for a workforce-plane contact whose /me entry says canSubmitInvoice true',
     async ({ entity, id, list }) => {
       // One-variable twin of the "offered" case: only the signed-in plane differs, and it is not consulted.

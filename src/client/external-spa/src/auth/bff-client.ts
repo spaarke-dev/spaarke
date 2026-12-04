@@ -157,7 +157,9 @@ export interface ExternalUserContextResponse {
   /**
    * The firms the caller can submit invoices for (ebilling-r1 task 051): only the caller's own, id and name. `[]` means
    * the caller belongs to no firm; `null` or absent (a BFF that predates it, eBilling off, or a read that failed) means
-   * unknown, never "no firm". Read only by the invoice submission firm step.
+   * unknown, never "no firm". Read by the invoice submission firm step, by the firm-records reads of the record view's
+   * "Submit invoice" (`submitInvoiceRightOf`) and of `SubmitInvoiceAction`'s record check, and — whether any firm is listed —
+   * by the Invoices grid command (`callerMaySubmitInvoices`).
    */
   firms?: Array<{ firmId: string; name: string }> | null;
   /**
@@ -204,9 +206,12 @@ export interface MeActionFlags {
   canInvite?: boolean | null;
   /** `GET /contact-grants` for this record would be admitted ("Access you granted"). */
   canListIssuedGrants?: boolean | null;
+  /** `POST /contact-grants/revoke` for a grant the caller issued on this record would be admitted (each row's "Revoke"). */
+  canRevokeIssuedGrants?: boolean | null;
   /**
-   * The caller-and-record part of `POST /{core}/{id}/invoice-submissions` would be admitted ("Submit invoice"; eBilling only).
-   * The firm's link to the record is still per firm: the firm-records read decides it.
+   * The submission flow for this record would be admitted ("Submit invoice"; eBilling only): the ceilings of
+   * `GET /invoice-submissions/firm-records`, `POST /{core}/{id}/invoice-submissions` and the status read after it, then the
+   * submit route's caller-and-record checks. The firm's link to the record is still per firm: the firm-records read decides it.
    */
   canSubmitInvoice?: boolean | null;
 }

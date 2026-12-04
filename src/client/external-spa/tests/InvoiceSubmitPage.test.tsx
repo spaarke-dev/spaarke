@@ -92,26 +92,35 @@ interface Script {
 const FIRM_ALPHA = { firmId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Alpha LLP' };
 const FIRM_BETA = { firmId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Beta & Co' };
 const FLAGGED_PROJECT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+type SubmitFlag = boolean | null | 'absent';
 /**
- * `/me` with these `firms`, and one project entry carrying the BFF's `canSubmitInvoice` (#3576 / #3159): by default `true`
- * when `firms` is non-empty, `false` when it is empty, and absent when `firms` is not an array (eBilling off: the BFF sends
- * neither). `'absent'` leaves the flag out.
+ * `/me` with these `firms`, and entries carrying the BFF's `canSubmitInvoice` (#3576 / #3159): a flagged-only project, the
+ * picker's project (`PROJECT_ID`) and its matter (`MATTER_ID`, a `records` entry). By default the flag is `true` when `firms`
+ * is non-empty, `false` when it is empty, and absent when `firms` is not an array (eBilling off: the BFF sends neither).
+ * `'absent'` leaves the flag out; `perRecord` overrides it for one record id (the picker lists only flagged records).
  */
 const meWith =
-  (firms: unknown, canSubmitInvoice: boolean | null | 'absent' = Array.isArray(firms) ? firms.length > 0 : 'absent') =>
-  () =>
-    json(200, {
+  (
+    firms: unknown,
+    canSubmitInvoice: SubmitFlag = Array.isArray(firms) ? firms.length > 0 : 'absent',
+    perRecord: Record<string, SubmitFlag> = {}
+  ) =>
+  () => {
+    const flag = (id: string) => {
+      const value = id in perRecord ? perRecord[id] : canSubmitInvoice;
+      return value === 'absent' ? {} : { canSubmitInvoice: value };
+    };
+    return json(200, {
       contactId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
       email: 'ann@firm.example',
       projects: [
-        {
-          projectId: FLAGGED_PROJECT,
-          accessLevel: 'Collaborate',
-          ...(canSubmitInvoice === 'absent' ? {} : { canSubmitInvoice }),
-        },
+        { projectId: FLAGGED_PROJECT, accessLevel: 'Collaborate', ...flag(FLAGGED_PROJECT) },
+        { projectId: PROJECT_ID, accessLevel: 'Collaborate', ...flag(PROJECT_ID) },
       ],
+      records: [{ recordType: 'matter', recordId: MATTER_ID, accessLevel: 'Collaborate', ...flag(MATTER_ID) }],
       firms,
     });
+  };
 
 let calls: Call[];
 let script: Script;
@@ -318,7 +327,8 @@ describe('InvoiceSubmitPage — submit', () => {
       renderPage(InvoiceSubmitPage, '/invoices/submit');
 
       // The picker offers the caller's projects, matters and work assignments (three reads), narrowed to the records
-      // linked to the firm. The availability probe is /me (its `firms`), not a list read; /me is read again for the firms.
+      // linked to the firm. The availability probe is /me (its `firms`), not a list read; /me is read again for the firms,
+      // and once more (once per page) for the records' `canSubmitInvoice` flags.
       const firmInvoiceNumber = await toDetails();
       expect(
         calls
@@ -329,6 +339,7 @@ describe('InvoiceSubmitPage — submit', () => {
         '/api/v1/external/invoice-submissions/firm-records', // the records linked to the firm (D-106)
         '/api/v1/external/me', // the availability probe
         '/api/v1/external/me', // the caller's firms (one here: no firm step)
+        '/api/v1/external/me', // the records' submit flags (#3576)
         '/api/v1/external/projects',
       ]);
       expect(calls.find(c => c.url.includes('/firm-records'))?.url).toContain(`firmId=${FIRM_ALPHA.firmId}`);
@@ -527,9 +538,8 @@ describe('InvoiceSubmitPage — Choose firm (owner, 2026-10-17: add a firm step)
 
   it.each([
     ['one firm', meWith([FIRM_ALPHA])],
-    ['no firm', meWith([])],
-    ['firms unknown (null: eBilling off or a failed read)', meWith(null)],
-    ['a /me that fails', () => problem(500, 'boom')],
+    // The firm names could not be read (firms null) while the BFF still flagged the records: the flag decides the picker.
+    ['firms unknown (null) but the records flagged', meWith(null, true)],
   ])(
     'with %s there is no firm step and no firmId is sent',
     async (_name, me) => {
@@ -546,6 +556,72 @@ describe('InvoiceSubmitPage — Choose firm (owner, 2026-10-17: add a firm step)
       const posts = submitCalls();
       expect(posts).toHaveLength(1);
       expect(posts[0].url).not.toContain('firmId');
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire (#3576): the picker lists only the records whose /me entry says canSubmitInvoice true',
+    async () => {
+      script.me = meWith([FIRM_ALPHA], true, { [PROJECT_ID]: false });
+      const { InvoiceSubmitPage } = await load();
+      renderPage(InvoiceSubmitPage, '/invoices/submit');
+
+      expect(await screen.findByRole('radio', { name: /Acme v\. Roadrunner/ }, SLOW)).toBeTruthy();
+      expect(screen.queryByRole('radio', { name: /Patent portfolio/ })).toBeNull();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['no firm (every flag false)', meWith([])],
+    ['flags absent', meWith([FIRM_ALPHA], 'absent')],
+  ])(
+    'must-fire (#3576): with %s no record is offered',
+    async (_name, me) => {
+      script.me = me;
+      const { InvoiceSubmitPage } = await load();
+      renderPage(InvoiceSubmitPage, '/invoices/submit');
+
+      expect(
+        await screen.findByText(
+          /You do not have a record to submit an invoice against|No record that you can submit/,
+          {},
+          SLOW
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole('radio', { name: /Acme v\. Roadrunner/ })).toBeNull();
+      expect(screen.queryByRole('radio', { name: /Patent portfolio/ })).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: an entry whose recordId is upper-case still flags its record',
+    async () => {
+      const upper = () => {
+        const body = {
+          contactId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+          email: 'ann@firm.example',
+          projects: [{ projectId: PROJECT_ID.toUpperCase(), accessLevel: 'Collaborate', canSubmitInvoice: true }],
+          records: [
+            {
+              recordType: 'matter',
+              recordId: MATTER_ID.toUpperCase(),
+              accessLevel: 'Collaborate',
+              canSubmitInvoice: true,
+            },
+          ],
+          firms: [FIRM_ALPHA],
+        };
+        return json(200, body);
+      };
+      script.me = upper;
+      const { InvoiceSubmitPage } = await load();
+      renderPage(InvoiceSubmitPage, '/invoices/submit');
+
+      expect(await screen.findByRole('radio', { name: /Acme v\. Roadrunner/ }, SLOW)).toBeTruthy();
+      expect(screen.getByRole('radio', { name: /Patent portfolio/ })).toBeTruthy();
     },
     SLOW
   );
@@ -629,7 +705,7 @@ describe('InvoiceSubmitPage — Choose firm (owner, 2026-10-17: add a firm step)
   it(
     'with firms unknown (null) the records are not narrowed (no firm-records read): the server checks the link on submit',
     async () => {
-      script.me = meWith(null);
+      script.me = meWith(null, true);
       const { InvoiceSubmitPage } = await load();
       renderPage(InvoiceSubmitPage, '/invoices/submit');
       expect(await screen.findByRole('radio', { name: /Acme v\. Roadrunner/ }, SLOW)).toBeTruthy();
@@ -644,7 +720,7 @@ describe('InvoiceSubmitPage — Choose firm (owner, 2026-10-17: add a firm step)
     async () => {
       // /me says null the first time (unknown), several firms after the refusal.
       let meReads = 0;
-      script.me = () => (++meReads <= 2 ? meWith(null)() : meWith([FIRM_ALPHA, FIRM_BETA])());
+      script.me = () => (++meReads <= 2 ? meWith(null, true)() : meWith([FIRM_ALPHA, FIRM_BETA])());
       let posts = 0;
       script.submit = () =>
         ++posts === 1 ? problem(400, undefined, 'ebilling.submission.firm_required') : ACCEPTED_202();
@@ -770,6 +846,20 @@ describe('InvoiceSubmitPage — ?invoiceRecord= preselect (R4 task 007, FR-10)',
       renderPage(InvoiceSubmitPage, `/invoices/submit?invoiceRecord=${encodeURIComponent(`project:${PROJECT_ID}`)}`);
       expect(isChecked(await recordRadio(/Patent portfolio/))).toBe(true);
       expect(isChecked(screen.getByRole('radio', { name: /Acme v\. Roadrunner/ }))).toBe(false);
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire (#3576): a linked record whose /me entry lacks canSubmitInvoice true is neither preselected nor offered',
+    async () => {
+      script.me = meWith([FIRM_ALPHA], true, { [MATTER_ID]: false });
+      const { InvoiceSubmitPage } = await load();
+      renderPage(InvoiceSubmitPage, MATTER_LINK);
+
+      expect(isChecked(await recordRadio(/Patent portfolio/))).toBe(false);
+      expect(screen.queryByRole('radio', { name: /Acme v\. Roadrunner/ })).toBeNull();
+      expect(isEnabled(await next())).toBe(false);
     },
     SLOW
   );
@@ -1199,7 +1289,7 @@ describe('InvoiceSubmitPage — eBilling off (FR-45)', () => {
   it(
     'a 503 that is an outage (another error code) does not read as disabled: the wizard is shown',
     async () => {
-      script.me = meWith(null);
+      script.me = meWith(null, true);
       script.probe = () => problem(503, 'Submissions could not be read.', 'ebilling.submission.record_unavailable');
       const { InvoiceSubmitPage } = await load();
       renderPage(InvoiceSubmitPage, '/invoices/submit');
@@ -1294,6 +1384,38 @@ describe('Invoices widget — Submit invoice entry (FR-18, FR-45)', () => {
     async (_name, flag) => {
       // One-variable twin of the first test: /me still lists a firm; only the server's flag differs.
       script.me = meWith([FIRM_ALPHA], flag);
+      const { InvoicesWidgetBody } = await load();
+      renderWidget(InvoicesWidgetBody);
+      await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+      await new Promise(r => setTimeout(r, 100));
+      expect(screen.queryByRole('button', { name: /submit invoice/i })).toBeNull();
+      expect(screen.getByTestId('invoices-grid')).toBeTruthy();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['null (eBilling off, or the firm names could not be read)', null],
+    ['empty', []],
+    ['not a list (a malformed /me)', 'firm-a'],
+  ] as const)(
+    'must-fire (K2): hands the grid no command when canSubmitInvoice is true but firms is %s (every submit path reads a firm first)',
+    async (_name, firms) => {
+      script.me = meWith(firms, true);
+      const { InvoicesWidgetBody } = await load();
+      renderWidget(InvoicesWidgetBody);
+      await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+      await new Promise(r => setTimeout(r, 100));
+      expect(screen.queryByRole('button', { name: /submit invoice/i })).toBeNull();
+      expect(screen.getByTestId('invoices-grid')).toBeTruthy();
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire (F1): a malformed /me whose projects is not a list hides the command and does not crash',
+    async () => {
+      script.me = () => json(200, { contactId: 'c', email: 'a@b.example', projects: null, firms: [FIRM_ALPHA] });
       const { InvoicesWidgetBody } = await load();
       renderWidget(InvoicesWidgetBody);
       await waitFor(() => expect(calls.length).toBeGreaterThan(0));

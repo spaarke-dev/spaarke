@@ -244,6 +244,8 @@ function meEntryOf(
   if (!root || !callerContext) return undefined;
   const wanted = recordId.toLowerCase();
   if (root === 'projects') {
+    // A malformed `/me` (no `projects` array) has no entry: hidden, never a crash.
+    if (!Array.isArray(callerContext.projects)) return undefined;
     return callerContext.projects.find(p => p.projectId.toLowerCase() === wanted);
   }
   const recordType = Object.prototype.hasOwnProperty.call(RECORD_TYPE_OF_ROOT, root)
@@ -322,6 +324,22 @@ export function inviteActionLevelOf(
   return level !== undefined && canInvite(level) ? level : undefined;
 }
 
+/**
+ * Whether the issued-grants list offers Revoke on each row of this PROJECT (`POST /contact-grants/revoke`): the entry must
+ * say `canRevokeIssuedGrants: true`, the BFF's answer of the revoke route's own decision (its Workforce-role ceiling, Write on
+ * the grant row, then the revoker's record check, a contact principal with Collaborate or Full Access). A caller whose role
+ * may list but not revoke sees the list without Revoke. `false`, `null` and absent all hide it. The list itself follows
+ * `inviteLevelOf` (`canListIssuedGrants`). A display rule only: the server re-checks every revoke.
+ */
+export function mayRevokeIssuedGrants(
+  root: string | undefined,
+  recordId: string,
+  callerContext: ExternalUserContextResponse | null
+): boolean {
+  if (root !== 'projects') return false;
+  return meEntryOf(root, recordId, callerContext)?.canRevokeIssuedGrants === true;
+}
+
 /** The rights a project caller's `/me` level gates (the message thread is not one: it follows the thread alone). */
 const LEVEL_GATED_RIGHTS: readonly RecordCreateActionId[] = ['upload', 'addEvent'];
 
@@ -385,7 +403,12 @@ export function invoiceKindOfEntity(entity: string): InvoiceCoreRecordKind | und
  */
 export type FirmRecordsRead = InvoiceFirmRecordsResponse | 'failed' | undefined;
 
-/** The ids of the caller's firms from `/me`: `[]` when `firms` is absent, null or empty (the `InvoicesWidget` rule). */
+/**
+ * The ids of the caller's firms from `/me`: `[]` when `firms` is absent, null or empty. Read by the record view's "Submit
+ * invoice" (`submitInvoiceRightOf`: each firm's firm-records read), by `actions/SubmitInvoiceAction.tsx` (the firm-records
+ * reads of its record check) and by the outcome section. The Invoices grid command does not use the ids, only whether any
+ * firm is listed (`callerMaySubmitInvoices`).
+ */
 export function callerFirmIdsOf(callerContext: ExternalUserContextResponse | null): readonly string[] {
   const firms = callerContext?.firms;
   return Array.isArray(firms) ? firms.map(f => f.firmId) : [];
@@ -397,13 +420,16 @@ export function callerFirmIdsOf(callerContext: ExternalUserContextResponse | nul
  * submit route's own decision: the Workforce-role ceiling the route declares, then the caller-and-record part of
  * `ExternalInvoiceSubmissionAuthorizationFilter` (not a systemuser, Read and Create on the record, at least one firm). It is
  * sent only with eBilling on. So a workforce contact whose role may submit IS offered it (owner, #3159), one whose role may
- * not is not, and no plane is guessed here. `false`, `null` and absent all hide it, silently. A display rule only: the server
- * re-checks every submission.
+ * not is not, and no plane is guessed here. `false`, `null` and absent all hide it, silently. `/me` must also list at least
+ * one firm (`firms` a non-empty array): every submit path reads a firm's firm-records first, so with `firms` null (eBilling
+ * off, or the firm names could not be read) or empty there is nothing to submit for. A malformed `/me` (`projects` or
+ * `records` not an array) hides it too. A display rule only: the server re-checks every submission.
  */
 export function callerMaySubmitInvoices(callerContext: ExternalUserContextResponse | null): boolean {
   if (!callerContext) return false;
+  if (!Array.isArray(callerContext.firms) || callerContext.firms.length === 0) return false;
   return (
-    callerContext.projects.some(p => p.canSubmitInvoice === true) ||
+    (Array.isArray(callerContext.projects) && callerContext.projects.some(p => p.canSubmitInvoice === true)) ||
     (Array.isArray(callerContext.records) && callerContext.records.some(r => r.canSubmitInvoice === true))
   );
 }

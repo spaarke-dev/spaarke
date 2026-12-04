@@ -56,7 +56,7 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { renderRecordSection } from '../src/components/record/sections';
 import { CONTACTS_INVITE_INTRO } from '../src/components/record/sections/ContactsSection';
 import type { RecordSectionId, RecordTemplateConfig } from '../src/components/record/recordTemplate.types';
-import { inviteActionLevelOf, inviteLevelOf } from '../src/components/record/recordAccess';
+import { inviteActionLevelOf, inviteLevelOf, mayRevokeIssuedGrants } from '../src/components/record/recordAccess';
 import { activateBackend, clearActiveBackend } from '../src/auth/backend-selection';
 import { canInvite, grantableLevels } from '../src/hooks/useAccessLevel';
 import { installLayout, uninstallLayout } from './jsdomLayout';
@@ -79,8 +79,8 @@ const ME = guid(7);
  */
 const flagsOf = (level: string | null): Record<string, unknown> =>
   level === 'Collaborate' || level === 'FullAccess'
-    ? { canInvite: true, canListIssuedGrants: true }
-    : { canInvite: false, canListIssuedGrants: false };
+    ? { canInvite: true, canListIssuedGrants: true, canRevokeIssuedGrants: true }
+    : { canInvite: false, canListIssuedGrants: false, canRevokeIssuedGrants: false };
 
 const meOf = (
   level: string | null,
@@ -361,6 +361,114 @@ describe('Contacts section: who may invite (owner C4)', () => {
       },
       SLOW
     );
+
+    const ONE_GRANT = {
+      grants: [
+        {
+          accessRecordId: 'g-1',
+          contactId: 'c-colleague',
+          fullName: 'Casey Colleague',
+          email: 'colleague@firm-a.example',
+          accessLevel: AccessLevel.ViewOnly,
+          expiryDate: null,
+        },
+      ],
+    };
+
+    it.each([
+      ['false (a workforce role without Write on the grant row)', false],
+      ['null', null],
+      ['absent', undefined],
+    ])(
+      'must-fire (F1): with canListIssuedGrants true and canRevokeIssuedGrants %s the list shows without Revoke',
+      async (_label, revoke) => {
+        activateBackend('workforce', BACKEND);
+        install(
+          meOf(
+            'Collaborate',
+            {},
+            {
+              canInvite: true,
+              canListIssuedGrants: true,
+              ...(revoke === undefined ? {} : { canRevokeIssuedGrants: revoke }),
+            }
+          )
+        );
+        h.listContactGrants.mockResolvedValue(ONE_GRANT);
+        const dialog = await openRecord();
+
+        expect(await within(dialog).findByText('Casey Colleague', undefined, WAIT)).toBeTruthy();
+        await settle();
+        expect(within(dialog).queryByRole('button', { name: /Revoke access for/ })).toBeNull();
+      },
+      SLOW
+    );
+
+    it(
+      'must-not-fire: with canRevokeIssuedGrants true each row offers Revoke',
+      async () => {
+        activateBackend('workforce', BACKEND);
+        install(meOf('Collaborate', {}, { canListIssuedGrants: true, canRevokeIssuedGrants: true }));
+        h.listContactGrants.mockResolvedValue(ONE_GRANT);
+        const dialog = await openRecord();
+
+        expect(
+          await within(dialog).findByRole('button', { name: /Revoke access for Casey Colleague/ }, WAIT)
+        ).toBeTruthy();
+      },
+      SLOW
+    );
+
+    it(
+      'must-not-fire (the level guard): an entry that says canInvite true at View Only gets no Invite user',
+      async () => {
+        activateBackend('ciam', BACKEND);
+        install(meOf('ViewOnly', {}, { canInvite: true, canListIssuedGrants: true }));
+        const dialog = await openRecord();
+        await settledAfterReads();
+
+        expect(inviteButton(dialog)).toBeNull();
+        expect(within(dialog).queryByText(CONTACTS_INVITE_INTRO)).toBeNull();
+        expect(h.listContactGrants).not.toHaveBeenCalled();
+      },
+      SLOW
+    );
+
+    it(
+      'must-not-fire: an entry whose projectId is upper-case still offers Invite user',
+      async () => {
+        activateBackend('ciam', BACKEND);
+        install({
+          contactId: ME,
+          email: 'grantor@firm-a.example',
+          projects: [
+            {
+              projectId: PROJECT.toUpperCase(),
+              accessLevel: 'Collaborate',
+              canInvite: true,
+              canListIssuedGrants: true,
+            },
+          ],
+        });
+        const dialog = await openRecord();
+
+        expect(await within(dialog).findByRole('button', { name: 'Invite user' }, WAIT)).toBeTruthy();
+      },
+      SLOW
+    );
+
+    it('mayRevokeIssuedGrants: only an explicit true on the project entry', () => {
+      const ctx = (flags: Record<string, unknown> | null) => meOf('Collaborate', {}, flags) as never;
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canRevokeIssuedGrants: true }))).toBe(true);
+      expect(mayRevokeIssuedGrants('projects', PROJECT.toUpperCase(), ctx({ canRevokeIssuedGrants: true }))).toBe(true);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canRevokeIssuedGrants: false }))).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, ctx({ canListIssuedGrants: true }))).toBe(false);
+      expect(mayRevokeIssuedGrants('matters', PROJECT, ctx({ canRevokeIssuedGrants: true }))).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, null)).toBe(false);
+      expect(mayRevokeIssuedGrants('projects', PROJECT, { contactId: ME, email: 'x', projects: null } as never)).toBe(
+        false
+      );
+    });
 
     it('inviteLevelOf and inviteActionLevelOf: only the entry flags change the answer', () => {
       const ctx = (flags: Record<string, unknown> | null, extra: Record<string, unknown> = {}) =>

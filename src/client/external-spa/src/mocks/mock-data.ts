@@ -17,10 +17,22 @@ export const MOCK_USER: ExternalUserContextResponse = {
   contactId: 'mock-contact-001',
   email: 'jane.smith@externalfirm.com',
   // R4 #3576: each entry carries the BFF's action flags. This mock is a CIAM partner in an organization with eBilling off
-  // (no `firms`, so `canSubmitInvoice` is absent): Collaborate may invite and list its grants, View Only may do neither.
+  // (no `firms`, so `canSubmitInvoice` is absent): Collaborate may invite, list and revoke its grants, View Only may do none of them.
   projects: [
-    { projectId: 'mock-project-001', accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true },
-    { projectId: 'mock-project-002', accessLevel: 'ViewOnly', canInvite: false, canListIssuedGrants: false },
+    {
+      projectId: 'mock-project-001',
+      accessLevel: 'Collaborate',
+      canInvite: true,
+      canListIssuedGrants: true,
+      canRevokeIssuedGrants: true,
+    },
+    {
+      projectId: 'mock-project-002',
+      accessLevel: 'ViewOnly',
+      canInvite: false,
+      canListIssuedGrants: false,
+      canRevokeIssuedGrants: false,
+    },
   ],
   // R4 task 008: matters and work assignments, with the levels Manage Access shows.
   records: [
@@ -30,6 +42,7 @@ export const MOCK_USER: ExternalUserContextResponse = {
       accessLevel: 'Collaborate',
       canInvite: true,
       canListIssuedGrants: true,
+      canRevokeIssuedGrants: true,
     },
     {
       recordType: 'workassignment',
@@ -37,6 +50,7 @@ export const MOCK_USER: ExternalUserContextResponse = {
       accessLevel: 'ViewOnly',
       canInvite: false,
       canListIssuedGrants: false,
+      canRevokeIssuedGrants: false,
     },
   ],
 };
