@@ -26,6 +26,8 @@
    - Defects and consolidation issues filed: #3650–#3664 (label `ai-platform-consolidation`).
    - Platform model doc: **PR #3665** (`docs/ai-platform-model`, worktree `C:\code_files\spaarke-wt-ai-platform-doc`), owner review before merge. Remove that worktree with `Remove-WorktreeSafe.ps1` after merge.
    - Five-project plan: `notes/ai-platform-plan-2026-12-04.md`, **owner approval pending**: a consolidation project, the Copilot-surface owner after mcp-r2's 090, accelerator-claude-r2, archiving mcp-r1.
+   - **Engine decided 2026-12-04 (owner, via consolidation):** intake's stage runner, generalised. Phase 1 builds on Actions and coded workflows, not the node engine.
+   - **Reports owed to the consolidation session** (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`; registers move to `projects/spaarke-ai-platform-consolidation-r1/coordination/` in PR #3670): PAT-cw install and removal; G1c2 upload times; removals at task 031; T1 at the next dev BFF master deploy.
    - 023 is re-scoped by the plan: "Copilot routes to the right role skill in the one plugin". History: `notes/handoff-history/2026-12-04-task022-item5a.md`.
 ## Open items outside the task list
 
