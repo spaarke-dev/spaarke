@@ -231,6 +231,8 @@ public class CommunicationsEndpointsContractTests : IClassFixture<OfficeCommunic
         suggestions.GetProperty("status").GetString().Should().Be("Resolved",
             "decided without the hidden record — with both, the engine would answer Ambiguous");
         payload.GetProperty("names").GetProperty(readable.ToString()).GetString().Should().Be("Acme v Widgets");
+        payload.GetProperty("numbers").ValueKind.Should().Be(JsonValueKind.Object,
+            "record numbers ride beside names as an additive map keyed by targetId");
         payload.GetProperty("filingAccess").TryGetProperty(readable.ToString(), out _).Should().BeTrue(
             "a readable, named candidate still carries its filing verdict (task 084)");
         _factory.Rung.Reset();
