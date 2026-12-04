@@ -29,6 +29,15 @@ import {
 import type { EmailConnectionsReviewProps, EmailTrackingPanelProps } from '../EmailAssociationsAndTracking.types';
 import { DEFAULT_LINK_CATALOG } from '../EmailConnectionsReview.helpers';
 
+/**
+ * Matches a candidate card's "{REC#} : {name}" line as one string. Since task 153 the number is its own element (a link
+ * to the record), so the line is split across elements; match the innermost element whose whole text is the line.
+ */
+function cardText(text: string) {
+  return (_content: string, el: Element | null): boolean =>
+    !!el && el.textContent === text && Array.from(el.children).every(c => c.textContent !== text);
+}
+
 function renderWithProvider(ui: React.ReactElement, theme = webLightTheme) {
   return render(<FluentProvider theme={theme}>{ui}</FluentProvider>);
 }
@@ -472,8 +481,8 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
     // Cards stay visible after confirm (they were hidden before item 2f) — the compact
     // card renders "{REC#} : {name}". The primary name also appears in the filed banner,
     // so match the card's specific "MAT-1 : …" / "ORG-1 : …" form.
-    expect(screen.getByText(/MAT-1 : Acme v Beta/)).toBeInTheDocument();
-    expect(screen.getByText(/ORG-1 : Acme Corp/)).toBeInTheDocument();
+    expect(screen.getByText(cardText('MAT-1 : Acme v Beta'))).toBeInTheDocument();
+    expect(screen.getByText(cardText('ORG-1 : Acme Corp'))).toBeInTheDocument();
     // The current primary (mtr-1) card carries Undo; the other candidate keeps Confirm (switch).
     expect(screen.getByTestId('candidate-undo')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
@@ -557,8 +566,8 @@ describe('R3-CARD-2: "See all" candidates modal (top-3 strip cap)', () => {
     fireEvent.click(screen.getByTestId('see-all-candidates'));
     const modal = screen.getByTestId('see-all-candidates-modal');
     // All four compact rows are present in the modal, the hidden 4th included.
-    expect(within(modal).getByText('MAT-1 : Alpha')).toBeInTheDocument();
-    expect(within(modal).getByText('MAT-4 : Delta')).toBeInTheDocument();
+    expect(within(modal).getByText(cardText('MAT-1 : Alpha'))).toBeInTheDocument();
+    expect(within(modal).getByText(cardText('MAT-4 : Delta'))).toBeInTheDocument();
     expect(within(modal).getAllByRole('button', { name: 'Confirm' })).toHaveLength(4);
   });
 
@@ -593,7 +602,7 @@ describe('R3-CARD-2: "See all" candidates modal (top-3 strip cap)', () => {
     renderWithProvider(<EmailConnectionsReview {...fourCandidateProps({ readOnly: true })} />);
     fireEvent.click(screen.getByTestId('see-all-candidates'));
     const modal = screen.getByTestId('see-all-candidates-modal');
-    expect(within(modal).getByText('MAT-4 : Delta')).toBeInTheDocument();
+    expect(within(modal).getByText(cardText('MAT-4 : Delta'))).toBeInTheDocument();
     expect(within(modal).queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument();
   });
 });

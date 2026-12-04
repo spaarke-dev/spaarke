@@ -198,6 +198,20 @@ export const useConnectionsReviewStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
   },
   cardName: { color: tokens.colorNeutralForeground2 },
+  // The compact card's number keeps the line's own weight; `recNumLink` adds the link look (task 153).
+  compactNumber: { fontVariantNumeric: 'tabular-nums' },
+  // The record number as a new-tab link (task 153): brand link colour, underline on hover and keyboard focus.
+  recNumLink: {
+    color: tokens.colorBrandForegroundLink,
+    textDecorationLine: 'none',
+    cursor: 'pointer',
+    ':hover': { color: tokens.colorBrandForegroundLinkHover, textDecorationLine: 'underline' },
+    ':focus-visible': {
+      textDecorationLine: 'underline',
+      outline: `${tokens.strokeWidthThick} solid ${tokens.colorStrokeFocus2}`,
+      borderRadius: tokens.borderRadiusSmall,
+    },
+  },
   pctTag: {
     flexShrink: 0,
     fontSize: tokens.fontSizeBase200,
