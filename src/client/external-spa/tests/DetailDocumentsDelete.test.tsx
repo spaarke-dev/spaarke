@@ -676,7 +676,8 @@ describe('delete own document', () => {
       expect(deleteDoc('Denied.pdf')).toBeNull();
       expect(deleteDoc('Odd.pdf')).toBeNull(); // only an explicit true (or nothing said) allows
       expect(deleteDoc('TheirsButTrue.pdf')).toBeNull(); // the row answer never stands in for the creator stamp
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(3);
+      // Row actions are named for their row since #3612 (#2961): "Delete <document name>".
+      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(3);
     },
     SLOW
   );
@@ -693,7 +694,8 @@ describe('delete own document', () => {
       await documentRow('Granted.pdf');
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(deleteDoc('Granted.pdf')).toBeNull();
+      expect(screen.queryAllByRole('button', { name: /^Delete\b/ })).toHaveLength(0);
     },
     SLOW
   );

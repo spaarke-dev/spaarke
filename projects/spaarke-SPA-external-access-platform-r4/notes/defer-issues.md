@@ -12,23 +12,23 @@ project label moves only when that session confirms. This table overrides the St
 
 | Issue | Entry | Priority | Owner | State (2026-12-03) |
 |---|---|---|---|---|
-| #3159 | D-41 | P1 | spa-r4 (this project) | To fix here. Owner decided: a workforce contact may submit invoices. ebilling-r1: no route change; uac-r2 reviews the ceiling and `/me` change |
-| #3576 | D-54 | P1 | spa-r4 | To fix here, with #3159 (same `/me` organization signal); uac-r2 reviews |
-| #2693 | D-4 | P2 | spa-r4 | To fix here |
-| #2699 | D-5 | P2 | spa-r4 | To fix here |
-| #3201 | D-42 | P2 | spa-r4 | To fix here |
-| #2964 | D-29 | P3 | spa-r4 | To fix here |
-| #2975 | D-30 | P3 | spa-r4 | To fix here |
-| #3149 | D-38 | P3 | spa-r4 | To fix here |
-| #3331 | D-48 | P3 | spa-r4 | To fix here |
+| #3159 | D-41 | P1 | spa-r4 (this project) | In progress. Owner decided: a workforce contact may submit invoices. Design (per-record `canInvite` / `canListIssuedGrants` / `canSubmitInvoice` on `/me`, from the routes' own extracted decisions) approved by uac-r2 and ebilling-r1 with conditions (parity tests, omit only on a read fault, one membership read). Both review the PR; the dev BFF deploy goes through uac-r2 |
+| #3576 | D-54 | P1 | spa-r4 | In progress, with #3159 (same `/me` change) |
+| #2693 | D-4 | P2 | spa-r4 | Done: PR #3599 (4c1c814f22). Reaches dev with the next SPA deploy |
+| #2699 | D-5 | P2 | spa-r4 | Done: PR #3603 (ebfa9e58a4) |
+| #3201 | D-42 | P2 | spa-r4 | Done: PR #3621 (a42f174dd6), owner said add the action. Reaches dev with the next SPA deploy |
+| #2964 | D-29 | P3 | spa-r4 | Done: PR #3603 |
+| #2975 | D-30 | P3 | spa-r4 | Done: PR #3605 (15c1044b66). Reaches dev with the next SPA deploy |
+| #3149 | D-38 | P3 | spa-r4 | Waiting on the owner: which of the three live checks to run (each needs a setting change, a test email or contrast mode) |
+| #3331 | D-48 | P3 | spa-r4 | Done: PR #3599 |
 | #2534 | R3 ISS-031 | P2 | spa-r4 | Moved here: auth-system-of-record-r1 has been inactive since 2026-10-10, and the issue names R4 as its fallback |
 | #1840 | R3 ISS-008 | P3 | spa-r4 | Moved here (no active owner); the removal is a live solution change and needs the owner's go |
 | #1737 | R3 DEF-002 | P2 | spa-r4 | Blocked on #1562 (provisioning-r1), which waits on the owner's Model 1 mailbox decision |
-| #2960 | D-25 | — | **owner to decide** | Not assigned in the owner's triage |
-| #2707 | D-7 | P2 | spa-r4 | Owner direction 2026-12-03: fix here. The theme session handed over its findings (no code). Gaps vs `createAction.tsx`: opener gone at close, opener removed right after refocus, popup-menu opener |
-| #2704 | D-8 | P2 | spa-r4 | Handed over with #2707 (same SprkModal file and tests). Probably fixed by SprkModal's open-edge Tabster layer; prove with a no-wait test, then remove the ~350 ms `settleModalizer` waits |
+| #2960 | D-25 | P3 | spa-r4 | Owner added it here 2026-12-03. After code-reuse-r1's DataGrid PR |
+| #2707 | D-7 | P2 | spa-r4 | Done: PR #3604 (c4ce28d603). Reaches dev with the next SPA deploy |
+| #2704 | D-8 | P2 | spa-r4 | Done: PR #3604 |
 | #2809 | D-14 | P3 | spaarke-ontology-platform-r1 | Accepted, scheduled 2026-12-03; label moved |
-| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Accepted; label moved |
+| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Done there: PR #3598, issue closed. Not live on any stamp until an L2 Worker deploy and run (owner's OK each) |
 | #2823, #3050, #3046, #2961 | D-16, D-36, D-35, D-26 | P2 | code-reuse-r1 (`reuse-governance-tightening-r1`) | Accepted (owner confirmed there), started 2026-12-03; one DataGrid PR in this order |
 | #3129, #3008 | D-37, D-31 | P3 | code-reuse-r1 (`reuse-governance-tightening-r1`) | As above |
 | #2686 | D-1 | P1 | field-mapping-r1 | Accepted (owner's go there), scheduled as field-mapping task 070; uac-r2 reviews before merge |
