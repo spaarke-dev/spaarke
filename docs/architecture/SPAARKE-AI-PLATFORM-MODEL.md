@@ -76,8 +76,32 @@ Every specialist capability (NDA review first) is one server-side service: an Ac
 
 Consequences:
 - **"Whose positions" is an explicit input**, not inferred from the caller. An automated run acts for an attorney with no one signed in, so the input names that attorney, and the service checks the run may act for them (ADR-028 review required, decision D5).
-- A client-only implementation (a skill that calls no Spaarke service) does not satisfy this. The Cowork accelerator skills become thin clients of the same server capability, unless a stated need requires an offline variant.
+- Inside Spaarke, a client-only implementation (a skill that calls no Spaarke service) does not satisfy this. The one sanctioned exception is the standalone edition (§5.1).
 - Both doors write the same run record.
+
+### 5.1 The standalone edition (owner, 2026-12-04)
+
+The Legal AI Accelerator (spaarke-legal-ai-accelerator-r1 for Copilot and Word; the v1 kit of spaarke-legal-ai-accelerator-claude-r2 for Claude) is a **sanctioned standalone edition** of the same capabilities. It is a zip file plus instructions that one user installs with a Cowork (or Claude) licence. There is no Spaarke tenant, server, connector or sign-in. It is not a duplicate to converge, and it does not become a thin client, because that would break its purpose.
+
+| | Standalone edition | Connected edition (Spaarke) |
+|---|---|---|
+| Install | A zip and instructions | Tenant, the one Spaarke plugin and connector |
+| Runs the review | Copilot, Cowork or Claude, inside the skill | The Spaarke server (intake's `IAgreementAi` service, D1) |
+| Positions | The user's own profile file | The server profile: firm → role → person → matter |
+| Firm floor | **Not enforced**; outputs say so ("applied by the assistant from your profile file, not verified by Spaarke") | Enforced on the server (§2) |
+| Results | Files in the user's folder | Spaarke records and the run record |
+| Automated door | None | Intake |
+
+**What it may own:** its orchestration, its storage and its packaging.
+**What it must not own a copy of.** These are single-sourced with the connected edition:
+
+1. **The standard.** One NDA standard (D2, Mutual v1.2), from one file both editions build from.
+2. **The deterministic engines** (redline, clean and external copies, clause table). `src/accelerators` is the one source, and intake's engine job is built from it.
+3. **The positions schema.** The profile file uses the same schema and topic ids as the server positions, so a user who moves to Spaarke imports it. This is the upgrade path.
+4. **The review rules.** The skill's review instructions and the server Action prompt (`agreement-edit-plan`) come from one source, or a check fails when they drift.
+5. **Package rules.** The same skill names, with `scripts/quality/check-copilot-packages.py` on every build (already enforced since #3592).
+
+The G1 evidence (§2) applies: in this edition the assistant applies positions with no server check, so positions can slip. The deterministic engines limit the damage, and the label says so. An optional **connected mode** may follow: when the Spaarke connector is present, the same skill calls the server capability.
 
 ## 6. Specialist agents: role agents and personal agents
 
@@ -103,7 +127,8 @@ A specialist agent is **the same capability layer with a layered profile**, not 
 | D3 | Intake keeps `sprk_processingjob` as its state machine and also writes a `sprk_playbookrun` row; fix #3615 first |
 | D4 | Copilot reaches the review through intake's submit tool (FR-21) inside the one Spaarke plugin |
 | D5 | Email-triggered work may retrieve precedent and documents without a signed-in user; the design needs an ADR-028 review before code |
-| D6 | One owner builds the similar-documents seam, party data on the files index and a filled records index |
+| D6 | One owner builds the similar-documents seam, party data on the files index and a filled records index (now the consolidation project) |
+| D7 | The Legal AI Accelerator is a sanctioned standalone edition that single-sources the standard, engines, positions schema, review rules and package rules with the connected edition (§5.1) |
 
 ## 8. Known divergences
 
@@ -133,3 +158,4 @@ The 2026-12-04 review found these gaps between this model and the code. Each is 
 | Date | Change |
 |---|---|
 | 2026-12-04 | Created from the owner's platform principles and the four-part review |
+| 2026-12-04 | §5.1 added: the accelerator is a sanctioned standalone edition (owner "Yes, sanction it"); D7 |
