@@ -97,16 +97,35 @@ zip and the plan is `<importexportxml><ribbons><ribbon /></ribbons></importexpor
 resources). The application ribbon has no read-back surface in the script; verify by `RetrieveEntityRibbon` (task step 6).
 
 Needed before GO 1: either fix those two lines in the library (with a test), or run `pac solution import --force-overwrite` and then
-POST that ParameterXml to `PublishXml` by hand. Owner/main session decides.
+POST that ParameterXml to `PublishXml` by hand. Owner chose "Fix script first": PR #3597 (merged 2026-12-03, fa250d3354; merged
+into this branch before GO 1).
 
 ## 6. Render results
 
-Pending owner go (GO 1).
+Before GO 1 (2026-12-04 00:4xZ, read-only): a new export of the dev ApplicationRibbon was byte-identical to `pre-import/`
+(`customizations.xml`, `solution.xml`, `[Content_Types].xml`, same SHA-256), so the spike zip was not rebuilt and `pre-import/` is
+still the revert copy. The `-PlanOnly` run gave `<ribbons><ribbon /></ribbons>` only. uac-r2 confirmed no other ribbon import was
+running or queued.
+
+Server side after GO 1 (all read-only):
+- `RetrieveApplicationRibbon`: all five `sprk.SpikeB.*` ids present.
+- `RetrieveEntityRibbon('sprk_budget')`: 8 of 8 samples carry both buttons, the command, the display rule and the enable rule; 12 of
+  12 earlier HomepageGrid/Form samples carry button and command. Both buttons sit as the only control in
+  `Mscrm.HomepageGrid.sprk_budget.MainTab.Actions` and `Mscrm.Form.sprk_budget.MainTab.Actions` (the template location expands).
+- `sprk_matter`'s entity ribbon also carries the definition (expected: `{!EntityLogicalName}` expands for every table; the
+  `EntityRule sprk_budget` display rule is what hides it elsewhere, and only the client shows that).
+
+Client side, first check (2026-12-04 ~00:52Z–01:00Z, 1366x900, two full navigations, `ribbondebug=true`): **not rendered yet.** The
+button is on neither the grid bar, the form bar nor their overflow menus. The Command checker for `HomePageGrid : sprk_budget` lists
+no `MainTab.Actions` group at all: the app drops a button whose command its own ribbon feed (`GetClientMetadata`, separate from
+`RetrieveEntityRibbon`) cannot resolve, and the then-empty group with it. This matches the known per-server command cache lag
+(2026-11-30, converged about 5 h after the import). Not re-imported (a re-import restarts the wait). Re-check later; no conclusion
+on render until the client feed has the command.
 
 | Surface | Spike command rendered? |
 |---|---|
-| `sprk_budget` HomepageGrid (view) | pending |
-| `sprk_budget` main form | pending |
+| `sprk_budget` HomepageGrid (view) | not yet (client feed lag); server definition complete |
+| `sprk_budget` main form | not yet (client feed lag); server definition complete |
 | Subgrid of `sprk_budget` (Matter main form, BILLING tab) | pending |
 | Another table's view and main form (`sprk_budgetbucket`) | pending |
 
@@ -114,10 +133,10 @@ Pending owner go (GO 1).
 
 | Step | Owner go | Result |
 |---|---|---|
-| GO 1: import `ApplicationRibbon_spikeb.zip` into dev and publish | pending owner go | not performed |
+| GO 1: import `ApplicationRibbon_spikeb.zip` into dev and publish | "Go, import it" (2026-12-03, in session; uac-r2 clear) | Done 2026-12-04 00:47:13Z–00:48:57Z: `Import-SolutionScoped.ps1`, scoped publish of the application ribbon only, no tenant-wide publish |
 | GO 2: revert by importing the fresh pre-import export unchanged | pending owner go | not performed |
 
-Final state of dev: unchanged. `sprk.SpikeB.*` is not present (checked in `RetrieveApplicationRibbon` on 2026-12-03).
+State of dev now: `sprk.SpikeB.*` is present in the application ribbon (GO 1). Revert copy: `pre-import/ApplicationRibbon_current.zip`.
 
 ## 8. Verdict
 
