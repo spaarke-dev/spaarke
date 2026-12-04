@@ -358,6 +358,113 @@ describe('persistOverrideReason', () => {
     expect(call[2].sprk_associationstatus).toBeUndefined();
   });
 
+  // Data minimisation: names are resolved through the reader's own access, so a form loaded before the server rewrote
+  // the column must not write the older display tokens back with the override reason.
+  it('an override save on a v1 document writes no name=/number= tokens and keeps everything else', async () => {
+    const ctx = mkCtx();
+    const v1 = {
+      version: 1,
+      direction: 'Incoming',
+      decision: { status: 'Suggested', autoFiled: false },
+      rungsFired: ['RecordNameMatch', 'ContactNameMatch', 'DocumentAssociation', 'SemanticMatch'],
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetEntity: 'sprk_matter',
+          targetId: 'aaaaaaaa-0000-4000-8000-000000000001',
+          targetName: 'Kept Target Name',
+          reinforcedConfidence: 0.9,
+          deterministicConfidence: 0.9,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'RecordNameMatch',
+              confidence: 0.9,
+              // A raw quote inside the name (written before values were escaped).
+              provenance:
+                'record-name-match:sprk_matter:where=subject:matched=name:name="Token "Quoted" Matter":' +
+                'number="TOK-0001":reason="name in subject"',
+            },
+            {
+              rung: 'DocumentAssociation',
+              confidence: 0.8,
+              provenance:
+                'attachment-document:document=dddddddd-0000-4000-8000-000000000001:name="Token Exhibit.pdf":' +
+                'link=sprk_matter:target=sprk_matter',
+            },
+            {
+              rung: 'SemanticMatch',
+              confidence: 0.7,
+              provenance: 'semantic:sprk_matter:score=0.81:Token Semantic Reason; name Token Matter',
+            },
+            { rung: 'ThreadContinuity', confidence: 0.6, provenance: 'thread:in-reply-to' },
+          ],
+        },
+        {
+          field: 'sprk_regardingperson',
+          targetEntity: 'contact',
+          targetId: 'aaaaaaaa-0000-4000-8000-000000000002',
+          reinforcedConfidence: 0.75,
+          deterministicConfidence: 0.75,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'ContactNameMatch',
+              confidence: 0.75,
+              provenance: 'contact-name-match:where=body:matched=fullname:name="Token Contact":reason="name in body"',
+            },
+          ],
+        },
+      ],
+      signals: [
+        {
+          category: 'SemanticMatch',
+          confidence: 0.7,
+          provenance: 'semantic:sprk_project:score=0.72:Token Signal Reason',
+          obligations: ['respond'],
+        },
+      ],
+    };
+
+    const res = await persistOverrideReason(
+      ctx,
+      JSON.stringify(v1),
+      'sprk_regardingmatter',
+      'wrong matter',
+      '2026-07-15T00:00:00.000Z'
+    );
+
+    expect(res.success).toBe(true);
+    const raw = (ctx.webApi.updateRecord as jest.Mock).mock.calls[0][2].sprk_associationprovenance as string;
+    expect(raw).not.toMatch(/name=|number=|Token|TOK-0001/);
+    const written = JSON.parse(raw);
+    const [matter, contact] = written.candidates;
+    expect(matter.contributors.map((c: { provenance: string }) => c.provenance)).toEqual([
+      'record-name-match:sprk_matter:where=subject:matched=name:reason="name in subject"',
+      'attachment-document:document=dddddddd-0000-4000-8000-000000000001:link=sprk_matter:target=sprk_matter',
+      'semantic:sprk_matter:score=0.81:hybrid record-index match',
+      'thread:in-reply-to',
+    ]);
+    expect(contact.contributors[0].provenance).toBe('contact-name-match:where=body:matched=fullname:reason="name in body"');
+    expect(written.signals[0].provenance).toBe('semantic:sprk_project:score=0.72:hybrid record-index match');
+    // Everything else is kept as it was.
+    expect(written.signals[0].obligations).toEqual(['respond']);
+    expect(matter.targetName).toBe('Kept Target Name');
+    expect(matter.contributors.map((c: { rung: string }) => c.rung)).toEqual(
+      v1.candidates[0]!.contributors.map(c => c.rung)
+    );
+    expect(written.rungsFired).toEqual(v1.rungsFired);
+    expect(written.decision).toEqual({
+      status: 'Suggested',
+      autoFiled: false,
+      overrideReason: 'wrong matter',
+      overriddenField: 'sprk_regardingmatter',
+      overriddenAt: '2026-07-15T00:00:00.000Z',
+    });
+  });
+
   it('fails gracefully when the provenance JSON is unparseable', async () => {
     const ctx = mkCtx();
     const res = await persistOverrideReason(ctx, '{bad', 'sprk_regardingmatter', 'x', '2026-07-15T00:00:00.000Z');

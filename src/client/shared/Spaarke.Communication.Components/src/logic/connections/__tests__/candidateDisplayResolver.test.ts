@@ -10,7 +10,7 @@ import {
   _resetRecordNumberFieldCacheForTests,
   type IPolymorphicWebApi,
 } from '@spaarke/ui-components';
-import { resolveCandidateDisplayValues } from '../candidateDisplayResolver';
+import { resolveCandidateDisplayValues, resolveCandidateDisplayValuesDetailed } from '../candidateDisplayResolver';
 import { candidateDisplayKey } from '../provenance';
 
 const M1 = 'cccccccc-0000-4000-8000-000000000001';
@@ -100,6 +100,46 @@ describe('resolveCandidateDisplayValues', () => {
     const values = await resolveCandidateDisplayValues(api, [{ entity: 'contact', id: C1 }]);
 
     expect(values.get(candidateDisplayKey('contact', C1))).toEqual({ name: undefined, recordNumber: undefined });
+  });
+
+  it('a catalog number column the table does not have is dropped and the read retried once with the name only', async () => {
+    // The catalog names sprk_matternumber, but the read fails on that column.
+    const api = webApi(
+      { sprk_matter: { [M1]: { sprk_mattername: 'Alpha Matter' } } },
+      (entity, query) => entity === 'sprk_matter' && query.includes('sprk_matternumber')
+    );
+
+    const values = await resolveCandidateDisplayValues(api, [
+      { entity: 'sprk_matter', id: M1 },
+      { entity: 'sprk_matter', id: M2 },
+    ]);
+
+    expect(values.get(candidateDisplayKey('sprk_matter', M1))).toEqual({ name: 'Alpha Matter', recordNumber: undefined });
+    // A record the name-only read does not return is still unreadable (fails closed).
+    expect(values.get(candidateDisplayKey('sprk_matter', M2))).toBeNull();
+    const reads = api.retrieveMultipleRecords.mock.calls.filter(([e]) => e === 'sprk_matter');
+    expect(reads).toHaveLength(2);
+    expect(reads[1][1]).toContain('$select=sprk_matterid,sprk_mattername&');
+  });
+
+  it('when the name-only retry also fails, the records stay unreadable (no further reads)', async () => {
+    const api = webApi({ sprk_matter: { [M1]: { sprk_mattername: 'Alpha Matter' } } }, entity => entity === 'sprk_matter');
+
+    const result = await resolveCandidateDisplayValuesDetailed(api, [{ entity: 'sprk_matter', id: M1 }]);
+
+    expect(result.values.get(candidateDisplayKey('sprk_matter', M1))).toBeNull();
+    // A failed read is reported as a failure (a caller may retry it), not as "the reader cannot read it".
+    expect(result.failed.has(candidateDisplayKey('sprk_matter', M1))).toBe(true);
+    expect(api.retrieveMultipleRecords.mock.calls.filter(([e]) => e === 'sprk_matter')).toHaveLength(2);
+  });
+
+  it('a record the read does not return is unreadable but not a failure', async () => {
+    const api = webApi({ sprk_matter: {} });
+
+    const result = await resolveCandidateDisplayValuesDetailed(api, [{ entity: 'sprk_matter', id: M1 }]);
+
+    expect(result.values.get(candidateDisplayKey('sprk_matter', M1))).toBeNull();
+    expect(result.failed.size).toBe(0);
   });
 
   it('an invalid table name or id never reaches a query and is unreadable', async () => {

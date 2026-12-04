@@ -62,6 +62,8 @@ import {
   connectionTarget,
   COMMUNICATION_REGARDING_FIELDS,
   candidateDisplayKey,
+  entityLabel,
+  looksLikeGuid,
   resolveCandidateDisplayValues,
   type CandidateDisplayLookup,
   type CandidateDisplayValue,
@@ -489,8 +491,23 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   // association's provenance-derived reference number, falling back to the denorm
   // number (correct for outbound). Both fall back to the denorm fields when nothing
   // is filed yet.
+  // Names are resolved through the reader's own access: a GUID-looking value (the id fallback of a lookup read without
+  // its formatted value, or of a name the reader could not read) is no name. Then the written denormalised name — only
+  // when it belongs to this record (the row's pair names it, or names nothing) — else the record type.
   const primaryFiledDisplay = primaryFiled ? resolveDisplay(primaryFiled.entity, primaryFiled.targetId) : undefined;
-  const cardName = primaryFiled ? (primaryFiledDisplay?.name ?? primaryFiled.targetName) : primaryDenorm.name;
+  const isName = (value: string | null | undefined): value is string =>
+    typeof value === 'string' && value.trim().length > 0 && !looksLikeGuid(value);
+  const denormNameForPrimary =
+    primaryFiled &&
+    isName(primaryDenorm.name) &&
+    (!primaryDenorm.pairId || cleanGuid(primaryDenorm.pairId) === cleanGuid(primaryFiled.targetId))
+      ? primaryDenorm.name
+      : undefined;
+  const cardName = primaryFiled
+    ? ([primaryFiledDisplay?.name, primaryFiled.targetName].find(isName) ??
+      denormNameForPrimary ??
+      entityLabel(primaryFiled.entity))
+    : primaryDenorm.name;
   const cardNumber = primaryFiled
     ? (primaryFiledDisplay?.recordNumber ?? primaryFiled.recordNumber ?? primaryDenorm.number)
     : primaryDenorm.number;
@@ -777,7 +794,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   );
 
   const hasNumber = typeof cardNumber === 'string' && cardNumber.trim().length > 0;
-  const hasName = typeof cardName === 'string' && cardName.trim().length > 0;
+  const hasName = typeof cardName === 'string' && cardName.trim().length > 0 && !looksLikeGuid(cardName);
 
   return (
     <div className={s.root}>

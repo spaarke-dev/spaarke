@@ -26,7 +26,7 @@ import { candidateDisplayKey, type CandidateDisplayValue } from './provenance';
  * The catalog is authoritative; this only keeps common targets from showing no name. (Moved from the
  * CommunicationConnections PCF so both surfaces share one copy.)
  */
-export const PRIMARY_NAME_FALLBACK: Readonly<Record<string, string>> = {
+export const PRIMARY_NAME_FALLBACK: Readonly<Partial<Record<string, string>>> = {
   contact: 'fullname',
   account: 'name',
   sprk_matter: 'sprk_mattername',
@@ -63,52 +63,59 @@ async function readRows(
   const select = [idAttr, ...fields].join(',');
   const filter = ids.map(id => `${idAttr} eq ${id}`).join(' or ');
   const result = await webApi.retrieveMultipleRecords(entity, `?$select=${select}&$filter=(${filter})`, ids.length);
-  return result.entities ?? [];
+  return result.entities;
 }
 
 async function resolveTable(
   webApi: IPolymorphicWebApi,
   entity: string,
   ids: string[],
-  out: Map<string, CandidateDisplayValue | null>
+  out: Map<string, CandidateDisplayValue | null>,
+  failed: Set<string>
 ): Promise<void> {
   const catalogName = await resolveRecordDisplayNameFieldName(webApi, entity);
   const nameField = catalogName ?? PRIMARY_NAME_FALLBACK[entity] ?? null;
   const numberField = await resolveRecordNumberFieldName(webApi, entity);
   const idAttr = `${entity}id`;
+  const allFields = [nameField, numberField].filter((f): f is string => !!f && f !== idAttr);
+
+  // The column sets to try, in order. A failed read is retried once without the number column (the catalog may name a
+  // number column this table does not have), then — for a guessed (fallback) name column only — without the name, so a
+  // readable record still shows its number and link. When every attempt fails the chunk is unreadable (fails closed).
+  const attempts: string[][] = [allFields];
+  if (numberField && allFields.includes(numberField)) attempts.push(allFields.filter(f => f !== numberField));
+  if (!catalogName && nameField && allFields.includes(nameField)) attempts.push(allFields.filter(f => f !== nameField));
 
   for (let i = 0; i < ids.length; i += IDS_PER_READ) {
     const chunk = ids.slice(i, i + IDS_PER_READ);
-    let fields = [nameField, numberField].filter((f): f is string => !!f && f !== idAttr);
+    let fields: string[] = allFields;
     let rows: Record<string, unknown>[] | null = null;
-    try {
-      rows = await readRows(webApi, entity, idAttr, fields, chunk);
-    } catch (err) {
-      // A guessed (fallback) name column may not exist on this table: read again without it, so a readable record still
-      // shows its number and link. Any other failure (no read privilege, network) leaves the chunk unreadable.
-      if (!catalogName && nameField) {
-        fields = fields.filter(f => f !== nameField);
-        try {
-          rows = await readRows(webApi, entity, idAttr, fields, chunk);
-        } catch {
-          rows = null;
-        }
+    let lastError: unknown;
+    for (const attempt of attempts) {
+      try {
+        rows = await readRows(webApi, entity, idAttr, attempt, chunk);
+        fields = attempt;
+        break;
+      } catch (err) {
+        lastError = err;
       }
-      if (rows === null) console.warn(`[CandidateDisplay] could not read ${entity} candidates:`, err);
     }
+    if (rows === null) console.warn(`[CandidateDisplay] could not read ${entity} candidates:`, lastError);
     const byId = new Map<string, Record<string, unknown>>();
     for (const row of rows ?? []) {
       const rowId = text(row[idAttr]);
       if (rowId) byId.set(cleanGuid(rowId), row);
     }
     for (const id of chunk) {
+      const key = candidateDisplayKey(entity, id);
       const row = byId.get(id);
+      if (rows === null) failed.add(key);
       out.set(
-        candidateDisplayKey(entity, id),
+        key,
         row
           ? {
               name: nameField && fields.includes(nameField) ? text(row[nameField]) : undefined,
-              recordNumber: numberField ? text(row[numberField]) : undefined,
+              recordNumber: numberField && fields.includes(numberField) ? text(row[numberField]) : undefined,
             }
           : null
       );
@@ -116,19 +123,32 @@ async function resolveTable(
   }
 }
 
+/** Display values plus the candidates whose read FAILED (an error, as opposed to a record the read did not return). */
+export interface CandidateDisplayResolution {
+  /** Every target: a value (readable) or `null` (not readable, or the read failed). */
+  values: Map<string, CandidateDisplayValue | null>;
+  /**
+   * Keys ({@link candidateDisplayKey}) whose read failed (network, throttling, a column error every retry hit). They are
+   * `null` in `values` too; a caller that keeps values (a panel's cache) should not keep these, so a later read can
+   * try again.
+   */
+  failed: Set<string>;
+}
+
 /**
  * Resolve display values for candidates through the reader's own access. Every target gets an entry: a value when the
  * reader can read the record, `null` when it cannot (not returned, an error, an invalid table name or id). Never
- * throws.
+ * throws. Failed reads are listed in `failed` as well.
  */
-export async function resolveCandidateDisplayValues(
+export async function resolveCandidateDisplayValuesDetailed(
   webApi: IPolymorphicWebApi,
   targets: readonly CandidateDisplayTarget[]
-): Promise<Map<string, CandidateDisplayValue | null>> {
+): Promise<CandidateDisplayResolution> {
   const out = new Map<string, CandidateDisplayValue | null>();
+  const failed = new Set<string>();
   const idsByTable = new Map<string, string[]>();
   for (const t of targets) {
-    const key = candidateDisplayKey(t.entity ?? '', t.id ?? '');
+    const key = candidateDisplayKey(t.entity, t.id);
     if (out.has(key)) continue;
     // Only a valid table name and GUID reach the query; anything else is not readable.
     const ref = normalizeRecordRef(t.entity, t.id);
@@ -144,12 +164,28 @@ export async function resolveCandidateDisplayValues(
   await Promise.all(
     Array.from(idsByTable.entries()).map(async ([entity, ids]) => {
       try {
-        await resolveTable(webApi, entity, ids, out);
+        await resolveTable(webApi, entity, ids, out, failed);
       } catch (err) {
         console.warn(`[CandidateDisplay] could not resolve ${entity} candidates:`, err);
-        for (const id of ids) out.set(candidateDisplayKey(entity, id), null);
+        for (const id of ids) {
+          const key = candidateDisplayKey(entity, id);
+          out.set(key, null);
+          failed.add(key);
+        }
       }
     })
   );
-  return out;
+  return { values: out, failed };
+}
+
+/**
+ * Resolve display values for candidates through the reader's own access. Every target gets an entry: a value when the
+ * reader can read the record, `null` when it cannot (not returned, an error, an invalid table name or id). Never
+ * throws.
+ */
+export async function resolveCandidateDisplayValues(
+  webApi: IPolymorphicWebApi,
+  targets: readonly CandidateDisplayTarget[]
+): Promise<Map<string, CandidateDisplayValue | null>> {
+  return (await resolveCandidateDisplayValuesDetailed(webApi, targets)).values;
 }

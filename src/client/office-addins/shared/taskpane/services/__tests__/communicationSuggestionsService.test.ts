@@ -87,6 +87,48 @@ describe('fetchEnginePreSelection', () => {
     expect(JSON.stringify(result)).not.toMatch(/Token Name|TOK-1/);
   });
 
+  it("shows the record number from the server's numbers map (keyed like names) when present", async () => {
+    const withNumbers = {
+      ...matterSuggestion(undefined, { '11111111-1111-1111-1111-111111111111': 'Smith v Jones' }),
+      numbers: { '11111111-1111-1111-1111-111111111111': 'MAT-2026-0042' },
+    };
+    mockGet.mockResolvedValueOnce(withNumbers);
+
+    const result = await fetchEnginePreSelection('<abc@contoso.com>');
+
+    expect(result!.predicted.name).toBe('Smith v Jones');
+    expect(result!.predicted.displayInfo).toBe('MAT-2026-0042');
+    // The provenance token's number is never the source.
+    expect(JSON.stringify(result)).not.toContain('REAL-2026-123');
+
+    mockGet.mockResolvedValueOnce(withNumbers);
+    const cards = await fetchRelatedCandidates('<abc@contoso.com>');
+    expect(cards[0]!.displayInfo).toBe('MAT-2026-0042');
+  });
+
+  it('no numbers map (an older server) or no key for the candidate → the match reason, as before', async () => {
+    mockGet.mockResolvedValueOnce(matterSuggestion());
+    const without = await fetchEnginePreSelection('<abc@contoso.com>');
+    expect(without!.predicted.displayInfo).toBe('Matched reference in subject line');
+
+    mockGet.mockResolvedValueOnce({
+      ...matterSuggestion(),
+      numbers: { '99999999-9999-9999-9999-999999999999': 'OTHER-1' },
+    });
+    const otherKey = await fetchEnginePreSelection('<abc@contoso.com>');
+    expect(otherKey!.predicted.displayInfo).toBe('Matched reference in subject line');
+    expect(JSON.stringify(otherKey)).not.toContain('OTHER-1');
+  });
+
+  it('must fire: a number= token in the provenance never becomes the record number, even with a numbers map', async () => {
+    mockGet.mockResolvedValueOnce({ ...matterSuggestion(), numbers: {} });
+
+    const result = await fetchEnginePreSelection('<abc@contoso.com>');
+
+    expect(result!.predicted.displayInfo).toBe('Matched reference in subject line');
+    expect(JSON.stringify(result)).not.toContain('REAL-2026-123');
+  });
+
   it('falls back to the id for the name when the server resolved none (matches the code page)', async () => {
     mockGet.mockResolvedValueOnce(matterSuggestion());
 

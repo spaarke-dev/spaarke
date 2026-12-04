@@ -547,6 +547,53 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
     expect(screen.getByTestId('cc-record-name')).not.toHaveTextContent('LITG-000001');
   });
 
+  // A filed lookup read without its formatted value carries the GUID as its name. Names are resolved through the reader's
+  // own access; when the reader cannot read the record the card shows the written denormalised name, else the type.
+  it('a GUID-looking filed name is no name: the card falls back to the denormalised name of the same record', async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+    const { context } = buildContext({
+      denorm: { number: null, name: 'Written Regarding Name', url: null, pairId: MATTER_ID },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Written Regarding Name'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
+  });
+
+  it('a GUID-looking filed name with no denormalised name shows the record type, never the GUID', async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+    const { context } = buildContext({
+      denorm: { number: null, name: null, url: null },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Matter'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
+  });
+
+  it("a denormalised name of another record than the filed primary is not used: the type label is", async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3';
+    const { context } = buildContext({
+      denorm: {
+        number: null,
+        name: 'Other Record Name',
+        url: null,
+        pairId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9',
+      },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Matter'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain('Other Record Name');
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
+  });
+
   it('number Link opens the filed matter record (filed association entity + id) via navigateTo', async () => {
     const MATTER_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
     const navigateTo = jest.fn().mockResolvedValue(undefined);
