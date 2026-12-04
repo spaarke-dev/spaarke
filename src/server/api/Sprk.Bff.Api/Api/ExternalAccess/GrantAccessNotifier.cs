@@ -239,7 +239,9 @@ public sealed class GrantAccessNotifier
     ///   <item>No licensed user carries the pair (<see cref="HomeLinkOutcome.NotLinked"/>): <c>null</c>, emailed as today.</item>
     ///   <item>Exactly one enabled user carries it (<see cref="HomeLinkOutcome.Enabled"/>): that sign-in is the user's, and
     ///   since #3154 (owner ruling "Yes, union") this contact's grants join the user's rights there, so the grant opens the
-    ///   record for this person: <c>null</c>, emailed as an unlinked contact is. Never routed to the internal notice.</item>
+    ///   record for this person: <c>null</c>, emailed as an unlinked contact is. Never routed to the internal notice. Since
+    ///   review round 2 the user's own No Access entries are asked first (as for the internal notice, AsFlagged): walled,
+    ///   <see cref="GrantNotificationOutcome.NotApplicable"/>; not answerable, <see cref="GrantNotificationOutcome.Failed"/>.</item>
     ///   <item>Only disabled users carry it (<see cref="HomeLinkOutcome.Disabled"/>): the portal admits that sign-in nowhere:
     ///   <see cref="GrantNotificationOutcome.NotApplicable"/>.</item>
     ///   <item>Could not tell — no readable stored tenant, a missing column, an ambiguous or failed link read, a read that
@@ -274,6 +276,20 @@ public sealed class GrantAccessNotifier
                 case HomeLinkOutcome.NotLinked:
                     return null;
                 case HomeLinkOutcome.Enabled:
+                    // #3154 review round 2: the user's own No Access entries bind the union — on a secure record (or one
+                    // under a secure parent) a walled user is vetoed at read, so the email must not name the record; a check
+                    // that cannot be answered tells nobody (fail closed; the grant stands).
+                    if (link.SystemUserId is not { } linkedUser)
+                        return GrantNotificationOutcome.Failed;
+                    switch (await CheckWallAsync(ExternalGrantRoot.LogicalNameFor(rootType), rootType, rootId,
+                                linkedUser, "home-linked user"))
+                    {
+                        case WallCheck.Walled:
+                            return GrantNotificationOutcome.NotApplicable;
+                        case WallCheck.Unreadable:
+                            return GrantNotificationOutcome.Failed;
+                    }
+
                     // #3154 (R4 D-40, owner ruling "Yes, union"): that sign-in resolves as the user, and this contact's grants
                     // join the user's rights there — so the grant does open the record for this person: emailed as today.
                     _logger.LogInformation(

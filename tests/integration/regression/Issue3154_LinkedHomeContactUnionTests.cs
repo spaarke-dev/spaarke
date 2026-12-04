@@ -197,6 +197,83 @@ public class Issue3154_LinkedHomeContactUnionTests
         set.LinkedContactRecordIds.Should().BeEmpty();
     }
 
+    // ── Review round 2 (item 5): the organization side of the linked wall — an entry naming an organization the LINKED
+    //    contact is an active member of binds as one naming that contact; its memberships unreadable removes everything ─────
+
+    private static readonly Guid LinkedOrg = Guid.Parse("a3154000-0000-4000-8000-0000000000d1");
+
+    private static ActiveOrgMemberships MemberOf(Guid organization) => new(new[] { organization }, new[] { organization }, false);
+
+    [Fact]
+    public async Task DenyEntryNamingTheLinkedContactsOrganization_OnASecureRecord_RemovesTheRecordWhole_OwnTermIncluded()
+    {
+        World Build()
+        {
+            var w = new World().GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess, direct: ExternalAccessLevel.FullAccess);
+            w.Participations.Flags[OwnMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
+            w.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+            return w;
+        }
+
+        var control = await Build().Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(OwnMatter).Should().BeTrue("control: with no deny entry the user reads its own secure record");
+
+        var world = Build();
+        world.DeniedForOrganization[LinkedOrg] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().BeFalse(
+            "an entry naming the linked contact's organization on a secure record removes it whole, as one naming the contact does");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DenyEntryNamingTheLinkedContactsOrganization_OnANonSecureRecord_CutsOnlyTheContactTerms_TheOwnTermStays()
+    {
+        World Build()
+        {
+            var w = new World().GrantLinked(OwnMatter, ExternalAccessLevel.FullAccess);
+            w.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+            return w;
+        }
+
+        var control = await Build().Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.RightsFor(OwnMatter).Should().Be(ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.FullAccess),
+            "control: with no deny entry the linked FullAccess grant composes above the own term");
+
+        var world = Build();
+        world.DeniedForOrganization[LinkedOrg] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.RightsFor(OwnMatter).Should().Be(MembershipRights,
+            "on a non-secure record the organization wall removes the contact-sourced contribution only; the own term stays");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+        set.LinkedContactOnlyRights.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheLinkedContactsOrganizationsUnreadable_RemovesEveryCandidate_OwnTermIncluded_FailClosed()
+    {
+        World Build(ActiveOrgMemberships memberships)
+        {
+            var w = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+            w.Participations.Memberships[LinkedContact] = memberships;
+            return w;
+        }
+
+        var control = await Build(MemberOf(LinkedOrg)).Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+        control.Contains(OwnMatter).Should().BeTrue("control: readable memberships, no entry");
+        control.Contains(LinkedMatter).Should().BeTrue("control: readable memberships, no entry");
+
+        var set = await Build(ActiveOrgMemberships.Failed).Sut().ComposeAsync(LinkedPrincipal(), Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().BeFalse("which walls name the linked contact's organizations cannot be told: all removed");
+        set.Contains(LinkedMatter).Should().BeFalse();
+        set.LinkedContactRecordIds.Should().BeEmpty();
+    }
+
     // ── Review round 1 (Q4): a wall naming the LINKED contact — whole on a secure record, the contact terms elsewhere ───────
 
     [Fact]
@@ -754,6 +831,9 @@ public class Issue3154_LinkedHomeContactUnionTests
         public PerContactParticipations Participations { get; } = new();
         public Dictionary<Guid, HashSet<Guid>> DeniedForContact { get; } = new();
         public HashSet<Guid> DeniedForSystemUser { get; } = new();
+
+        /// <summary>Deny entries naming an organization (the subject axis), by organization (review round 2, item 5).</summary>
+        public Dictionary<Guid, HashSet<Guid>> DeniedForOrganization { get; } = new();
         public Guid[] ExternalUsers { get; set; } = Array.Empty<Guid>();
 
         /// <summary>The live removed-marker read per contact (none removed by default).</summary>
@@ -835,21 +915,46 @@ public class Issue3154_LinkedHomeContactUnionTests
                 };
             }
 
+            // Review round 2 (item 5): the organization axis — an entry naming an organization a subject contact is an
+            // active member of (the subjects' OrganizationIds) — reported with its own kind, as the real reader does.
+            NoAccessListResult Decide(
+                Guid? systemUser, IEnumerable<Guid> contacts, IEnumerable<Guid> organizations,
+                IReadOnlyCollection<NoAccessCandidateRecord> candidates)
+            {
+                var kinds = new Dictionary<Guid, NoAccessSubjectKinds>();
+                foreach (var id in candidates.Select(c => c.RecordId).Distinct())
+                {
+                    var kind = NoAccessSubjectKinds.None;
+                    if (systemUser == SystemUser && DeniedForSystemUser.Contains(id))
+                        kind |= NoAccessSubjectKinds.SystemUser;
+                    if (contacts.Any(c => DeniedForContact.TryGetValue(c, out var d) && d.Contains(id)))
+                        kind |= NoAccessSubjectKinds.Contact;
+                    if (organizations.Any(o => DeniedForOrganization.TryGetValue(o, out var d) && d.Contains(id)))
+                        kind |= NoAccessSubjectKinds.Organization;
+                    if (kind != NoAccessSubjectKinds.None)
+                        kinds[id] = kind;
+                }
+
+                var result = Result(kinds.Keys, NoAccessSubjectKinds.None);
+                return new NoAccessListResult
+                {
+                    DeniedRecordIds = result.DeniedRecordIds,
+                    DenyingEntryIds = result.DenyingEntryIds,
+                    DenyingSubjectKinds = kinds,
+                    FailedClosed = false,
+                };
+            }
+
             var reader = new Mock<INoAccessListReader>(MockBehavior.Strict);
             reader.Setup(r => r.GetDeniedRecordsAsync(
                     It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<IReadOnlyCollection<NoAccessCandidateRecord>>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Guid? contact, IReadOnlyCollection<Guid> _, IReadOnlyCollection<NoAccessCandidateRecord> candidates, CancellationToken _) =>
-                    Result(candidates.Select(c => c.RecordId)
-                        .Where(id => contact is { } c && DeniedForContact.TryGetValue(c, out var d) && d.Contains(id)),
-                        NoAccessSubjectKinds.Contact));
+                .ReturnsAsync((Guid? contact, IReadOnlyCollection<Guid> organizations, IReadOnlyCollection<NoAccessCandidateRecord> candidates, CancellationToken _) =>
+                    Decide(null, contact is { } c ? new[] { c } : Array.Empty<Guid>(), organizations ?? Array.Empty<Guid>(), candidates));
             reader.Setup(r => r.GetDeniedRecordsAsync(
                     It.IsAny<NoAccessSubjects>(), It.IsAny<IReadOnlyCollection<NoAccessCandidateRecord>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((NoAccessSubjects subjects, IReadOnlyCollection<NoAccessCandidateRecord> candidates, CancellationToken _) =>
-                    Result(candidates.Select(c => c.RecordId).Where(id =>
-                            (subjects.SystemUserId == SystemUser && DeniedForSystemUser.Contains(id))
-                            || subjects.ContactIds.Any(c => DeniedForContact.TryGetValue(c, out var d) && d.Contains(id))),
-                        subjects.SystemUserId == SystemUser ? NoAccessSubjectKinds.SystemUser : NoAccessSubjectKinds.Contact));
+                    Decide(subjects.SystemUserId, subjects.ContactIds, subjects.OrganizationIds, candidates));
             return reader.Object;
         }
     }
@@ -901,8 +1006,11 @@ public class Issue3154_LinkedHomeContactUnionTests
         internal override Task<ContactRecordState> QueryContactStateAsync(Guid contactId, CancellationToken ct)
             => Task.FromResult(ContactStates.GetValueOrDefault(contactId, ContactRecordState.Active));
 
+        /// <summary>Each contact's active organization memberships (none by default; review round 2, item 5).</summary>
+        internal Dictionary<Guid, ActiveOrgMemberships> Memberships { get; } = new();
+
         internal override Task<ActiveOrgMemberships> ReadOrganizationMembershipsAsync(Guid contactId, CancellationToken ct = default)
-            => Task.FromResult(ActiveOrgMemberships.None);
+            => Task.FromResult(Memberships.GetValueOrDefault(contactId, ActiveOrgMemberships.None));
 
         public override Task<IReadOnlyDictionary<Guid, ReferencedOrganizations>> GetReferencedOrganizationIdsAsync(
             string entityType, IReadOnlyCollection<Guid> recordIds, CancellationToken ct = default)

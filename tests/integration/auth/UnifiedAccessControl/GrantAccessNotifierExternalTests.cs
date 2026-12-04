@@ -56,14 +56,15 @@ public class GrantAccessNotifierExternalTests
     // ── fixture ─────────────────────────────────────────────────────────────────────────────────────
 
     private GrantAccessNotifier Notifier(
-        string? portalUrl = Portal, string? customerId = CustomerKey, TimeSpan? sendTimeout = null)
+        string? portalUrl = Portal, string? customerId = CustomerKey, TimeSpan? sendTimeout = null,
+        SecureShareNoAccessGuard? guard = null)
     {
         var settings = new Dictionary<string, string?> { ["ExternalAccess:PortalUrl"] = portalUrl };
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var participations = new Mock<ExternalParticipationService>(
             new HttpClient(), Mock.Of<ITenantCache>(), config, Mock.Of<TokenCredential>(),
             Mock.Of<IHttpContextAccessor>(), NullLogger<ExternalParticipationService>.Instance, null!).Object;
-        var guard = new SecureShareNoAccessGuard(
+        guard ??= new SecureShareNoAccessGuard(
             participations, Mock.Of<INoAccessListReader>(), _identities.Object,
             Mock.Of<IGenericEntityService>(), NullLogger<SecureShareNoAccessGuard>.Instance);
 
@@ -390,12 +391,33 @@ public class GrantAccessNotifierExternalTests
         NoIdentityValueWasLogged();
     }
 
+    /// <summary>
+    /// #3154 review round 2: the REAL No Access guard over doubles at its boundary — the matter's flags
+    /// (<paramref name="flags"/>), the deny list (an entry naming <see cref="LicensedUser"/> on the matter when
+    /// <paramref name="walled"/>) and the identity store (the licensed user, no contact).
+    /// </summary>
+    private SecureShareNoAccessGuard WallGuard(RootRecordFlags flags, bool walled)
+    {
+        var participations = new Sprk.Bff.Api.Tests.AccessControl.GrantPolicyTestDoubles.FlagStubParticipationService(
+            defaultFlags: RootRecordFlags.None);
+        participations.Flags[_matter] = flags;
+        var denyList = new Sprk.Bff.Api.Tests.AccessControl.GrantPolicyTestDoubles.SeamNoAccessListReader();
+        if (walled)
+            denyList.DenySystemUserOnRecord(LicensedUser, _matter);
+        var identity = new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore();
+        identity.AddSystemUser(LicensedUser, Guid.NewGuid(), "licensed.user@customer.test");
+        return new SecureShareNoAccessGuard(participations, denyList, identity,
+            Sprk.Bff.Api.Tests.AccessControl.AssignedAccessTestDoubles.NoFilingRows(), NullLogger<SecureShareNoAccessGuard>.Instance);
+    }
+
+    private static readonly RootRecordFlags Secure = new(IsSecure: true, IsRestricted: false);
+
     [Fact]
     public async Task AWorkforceHomeContact_WhoseHomePairAnEnabledLicensedUserCarries_IsEmailed_TheGrantReachesThemThroughTheUnion()
     {
         var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
 
-        var outcome = await Notifier().NotifyContactGrantAsync(
+        var outcome = await Notifier(guard: WallGuard(RootRecordFlags.None, walled: false)).NotifyContactGrantAsync(
             ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
 
         outcome.Should().Be(GrantNotificationOutcome.Sent,
@@ -404,6 +426,48 @@ public class GrantAccessNotifierExternalTests
         _emails.Sent.Should().ContainSingle().Which.To.Should().Be(HomeAddress);
         _emails.Sent[0].LinkUrl.Should().Be(Link(_matter));
         _bell.Invocations.Should().BeEmpty("the licensed user is not sent the internal notice for a contact grant");
+        NoIdentityValueWasLogged();
+    }
+
+    // #3154 review round 2 (item 1): the linked user's own No Access entries bind the union, as they bind the internal notice.
+
+    [Fact]
+    public async Task AWorkforceHomeContact_WhoseLinkedUserIsWalledOffTheSecureRecord_IsNotEmailed_MustFire()
+    {
+        var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
+
+        var outcome = await Notifier(guard: WallGuard(Secure, walled: true)).NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.NotApplicable,
+            "the user is vetoed at read on the secure record, so the email must not name it");
+        _emails.Sent.Should().BeEmpty();
+        _bell.Invocations.Should().BeEmpty();
+        NoIdentityValueWasLogged();
+    }
+
+    [Fact]
+    public async Task AWorkforceHomeContact_WhoseLinkedUserIsNotWalledOffTheSecureRecord_IsEmailed_Control()
+    {
+        var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
+
+        var outcome = await Notifier(guard: WallGuard(Secure, walled: false)).NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.Sent);
+        _emails.Sent.Should().ContainSingle().Which.To.Should().Be(HomeAddress);
+    }
+
+    [Fact]
+    public async Task AWorkforceHomeContact_WhoseLinkedUsersWallCannotBeChecked_IsNotEmailed_FailClosed()
+    {
+        var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
+
+        var outcome = await Notifier(guard: WallGuard(RootRecordFlags.Unreadable, walled: false)).NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.Failed, "an unanswerable wall check tells nobody; the grant stands");
+        _emails.Sent.Should().BeEmpty();
         NoIdentityValueWasLogged();
     }
 
