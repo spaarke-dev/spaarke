@@ -740,3 +740,28 @@ Not done: F1 (above). No publish-size measurement (no package or new file in the
 **Known limit (K), filed per uac-r2:** a document Restricted between submit and the harness's content read is still read for that run. Suggested follow-up: re-check readability at the content-read step.
 
 **Also:** a comment by the state serializer's relaxed encoder: re-encode with the HTML-safe encoder if the raw column is ever returned to a browser (uac-r2 suggestion).
+
+## Dev engine image redeployed (2026-12-03, owner go)
+
+- CI's `build-intake-engine-image.yml` ran on the merge commit `2e39d49cab` (green, Trivy gate passed) and pushed tags `2e39d49cab…` and `2026.12.03-34`.
+- The dev engine job now runs that image, pinned by digest `sha256:28fe8bff…4921`, set with `az containerapp job update --image` (image only; environment, scale rule and identity unchanged). The job validated the pull at update.
+- Rollback: the previous digest `sha256:125e735f…eac`.
+- No job execution has run since 2026-11-27, so nothing was in flight. The job runs only when a message arrives; no test message was sent.
+- Multi-subject runs are now possible on dev once the Front Door door is switched on (the next step, owner go).
+
+## Follow-up fix: a Front Door draft no longer holds every run (2026-12-04, owner go "fix it first")
+
+**Defect (F1 on 021).** A Front Door draft is a `sprk_document` filed on its request through `sprk_relatedservicerequest`. `RecordContainerResolver` holds such a document as unverifiable (task 156: a document filed under a service request carries no copy of the request's root). `NdaIntakeHarness.DecideOutputDriveAsync` tolerated that code only for the request's decision, so the draft's decision refused every Front Door run with `output_container_refused`. The unit tests used seams, so they did not show it. A real-resolver test now pins the premise (`ChildRecordContainerResolutionTests.IntakeDraft.cs`).
+
+**Fix (harness only; resolver unchanged).** The draft's unverifiable refusal is excused only when the draft's STORED row, read at decision time, shows:
+1. `sprk_relatedservicerequest` names this run's request;
+2. no other link column is set (the union of the resolver's document entry and `DocumentLinkFields`, party links, the pair, and parent and canonical documents included; an unexpected value shape counts as set);
+3. the document's own container decision is the plain one (`Unresolved`); a secure or unreadable own flag refuses.
+
+On that path the request's decision is the only authority and must be positive: an unverifiable, refused, fail-closed or unresolved request decision holds. The old tolerance of an unverifiable request decision applies only when the draft's own decision succeeded. The decided container must still be the draft's drive. A row read fault other than not-found throws so the delivery retries.
+
+**Checks made in review.** The Front Door upload (`ExternalDataService.BuildDocumentCreatePayload`) sets only the parent link, the owner and the creator stamp; the creator columns are not link columns, so a real draft passes test 2. The upload decides its container with the same `ResolveForRecordAsync(sprk_servicerequest, id)` as the harness, so the drive check agrees. Strict reading kept: a draft that later gains a party link or a regarding pair holds (fail closed).
+
+**Access review.** uac-r2 set the three conditions above (stored row and every link column; request is the authority on the excused path; must-fire and must-not-fire tests with the real resolver). Re-read requested on the PR.
+
+**uac-r2 re-read (2026-12-04): PASS** on all three conditions; no access rule touched. Confirmed that holding on an `Unresolved` request decision on the excused path is the fail-closed choice. **Dev check owed on the first real Front Door run after the door go:** a plain request on dev must decide `ResolvedFallback` (its business-unit container), not `Unresolved`; otherwise every run holds (safely). The test world shows `ResolvedFallback`; dev data is not yet proven.
