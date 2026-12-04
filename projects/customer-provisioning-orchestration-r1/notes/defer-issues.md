@@ -1398,6 +1398,196 @@ Proposed sender definition (ontology-r1, 2026-12-03; NOT yet owner-confirmed —
 
 ---
 
+### ISS-064 — Nightly signal re-evaluation fails the whole run when one policy names a column the environment lacks
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-04 |
+| **Source** | ACME browser check 2026-12-04: Worklist "Last checked Nov 29"; App Insights `sprk-acme-prod-insights` (runs failed 12/1, 12/2, 12/3) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3689 |
+
+**Description**
+
+`SignalReevaluationJob` (cron 02:30 UTC) marks a run failed when any single policy is invalid or throws
+(`IsSuccess` requires `InvalidPolicies == 0 && PolicyFailures == 0`), and only a successful run writes
+`sprk:ontology:evaluator:last-success`. On ACME, the two intake policies seeded by H12b query
+`sprk_servicerequest.sprk_intakestage`, a column that SpaarkeMaster 1.3.4.0 does not have; the query faults every
+night, so every run fails and the Worklist "Last checked" has been frozen at Nov 29 since 12/1. The other six
+policies are never credited. The compiler checks static allow-lists only, so a missing column surfaces as a query-time
+exception that looks the same as a real fault. The 12/1–12/2 `compile_refused` results came from the BFF build before
+ACME's 12/3 upgrade (the allow-list entries are in 15c1044b66). A Billing row (BILL-SYSTEM-SUBMISSION,
+`rule_type_unsupported`) was also validated at 02:30 on 12/2 although `IsOntologyPolicy` excludes Billing rows from
+this job; the caller is not yet identified.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Signals/SignalReevaluationJob.cs` — `IsSuccess` (~:1793), `EvaluatePolicyAsync` (~:315), `RecordLastSuccessAsync` (~:1364)
+- `src/server/api/Sprk.Bff.Api/Services/Signals/PolicyVersionValidator.cs:714-719` (EventId 50301 logs the reason but not the compiler message)
+- KQL: `union traces, exceptions | where timestamp > ago(8d) | where tostring(customDimensions.CategoryName) has 'SignalReevaluation'`
+
+**Suggested fix**
+
+Classify a policy whose subject or a referenced column does not exist in this environment as "not evaluable here":
+log it (Warning, policy code + reason) with a metric and list it in the run's result, but do not count it against
+`IsSuccess`, so the other policies' results and last-success are recorded. Real faults (read faults, scope
+violations, partition skips) keep failing the run. Include the compiler message in the 50301 log line.
+
+**Estimated effort**: about 1 day with tests
+**Blockers**: none (a BFF deploy to ACME needs a uac-r2 gate and the owner's OK)
+**Related**: ISS-065 (H12b seeds policies the stamp cannot evaluate)
+
+---
+
+### ISS-065 — H12b creates policies enabled even when the stamp lacks a column the rule needs
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-04 |
+| **Source** | Same investigation as ISS-064 (ACME, 2026-12-04) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3690 |
+
+**Description**
+
+H12b (`DataverseWebApiPolicySeeder`, #3436) seeds all three embedded definitions (do-lane, know-promotion,
+intake-approval) and creates each new policy with `sprk_enabled = true`. It checks option labels against the live
+picklists but never checks that the rule body's subject and columns exist. On ACME (SpaarkeMaster 1.3.4.0, no
+`sprk_servicerequest.sprk_intakestage`) it created POL-INTAKE-TRIAGE and POL-INTAKE-APPROVAL enabled on 11/30, and
+the nightly job has failed on them every night since (ISS-064).
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiPolicySeeder.cs` (~:87 `PoliciesEnabledOnCreate`, ~:185 `OptionMaps.Check`, ~:636 create)
+- `config/intake-approval.policies.json`
+
+**Suggested fix**
+
+Before creating a policy, read the attribute metadata of the rule's subject and `when`/filter columns. When any is
+absent, create the policy with `sprk_enabled = false` and report it in the seeder result ("created disabled: column X
+missing"). Existing rows keep the rule that `sprk_enabled` is never written. A later run after the solution upgrade
+does not enable it either (admin decision), so the H13/handoff report should list policies left disabled.
+
+**Estimated effort**: about half a day with tests
+**Blockers**: none
+**Related**: ISS-064, #3436
+
+---
+
+### ISS-066 — @spaarke/auth silent sign-in times out on a cold cache inside Dataverse (redirect URI drops the response)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-04 |
+| **Source** | ACME browser check 2026-12-04 (invoice form, embedded InvoiceFiles page: "Sign-in could not be verified for this session"); reproduced by clearing the MSAL cache |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3691 |
+
+**Description**
+
+With an empty MSAL cache, `BrowserMsalStrategy` falls to `ssoSilent`, which loads Entra in a hidden iframe and waits
+for it to come back to `redirectUri`. `config.ts` defaults `redirectUri` to `window.location.origin`, and the stamp
+app's only SPA redirect URI is the Dataverse origin. Dynamics answers the origin by navigating to the app landing page
+(`/main.aspx?...`), which drops the URL fragment that carries the response. MSAL then fails with
+`BrowserAuthError: timed_out`. Measured on ACME: an iframe at `origin/#code=...` was at `/main.aspx?...` with no
+fragment within 500 ms. Whether MSAL catches the fragment first is a race, which is why a reload sometimes works.
+Pages with `requireSilentOnly` (InvoiceFiles and the other e-billing pages, `webresource/bffAuth.ts`) then show an
+auth error; pages without it fall back to a popup. This affects every surface's cold start, not only ACME.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.Auth/src/config.ts:154` (redirectUri default)
+- `src/client/shared/Spaarke.Auth/src/strategies/BrowserMsalStrategy.ts:203-214` (ssoSilent)
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/EntraAppReg/GraphAppRegistrationProvisioner.cs:90` (H3 sets `spa.redirectUris` to exactly the Dataverse origin)
+- Console: `[BrowserMsalStrategy] ssoSilent failed: BrowserAuthError: timed_out`
+
+**Suggested fix**
+
+The pattern Microsoft documents for silent flows: a blank redirect page that does not navigate. Ship a static blank
+HTML web resource in SpaarkeMaster, default `redirectUri` inside a Dataverse host to it, and register it as an SPA
+redirect URI on each BFF app registration (H3 for new stamps; a one-off Entra change on existing stamps and dev).
+Auth change: owner sign-off and two adversarial-verifier passes.
+
+**Estimated effort**: about 1–2 days including the solution release and app-registration changes
+**Blockers**: owner sign-off (auth); SpaarkeMaster release; live Entra change per environment
+**Related**: ADR-028 (INV-1–INV-5), `.claude/patterns/auth/spaarke-sso-binding.md`
+
+---
+
+### ISS-067 — DataGrid renders raw choice values and ISO dates in Xrm-hosted grids (metadata fetched without attribute names)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-04 |
+| **Source** | ACME browser check 2026-12-04: Console Invoices workspace shows status "1" and dates like `2026-11-28T00:00:00Z` |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3692 |
+
+**Description**
+
+`DataGrid.tsx` calls `retrieveEntityMetadata(entityName)` with no attribute list, and `XrmDataverseClient` passes
+that to `Xrm.Utility.getEntityMetadata(entityName)`. Without an attribute list Dataverse returns an EMPTY
+`Attributes` collection (verified on ACME: 0 attributes; with `['statuscode','sprk_invoicedate']`, 2 attributes of
+type 13 and 2). The grid then has no attribute type for any column, picks the default renderer, and prints the raw
+value. The Console Invoices grid uses a saved-query config with no `columns` block, so it depends entirely on that
+metadata. Same on dev (same config rows and view). Any Xrm-hosted grid without declared column types is affected.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx:1239`
+- `src/client/shared/Spaarke.UI.Components/src/services/XrmDataverseClient.ts:585-609`
+- `src/solutions/LegalWorkspace/src/sections/invoices.registration.ts:27-61` (config `d021827b-9b5e-f111-ab0c-7c1e521545d7`)
+
+**Suggested fix**
+
+Pass the grid's column names (from the layout/fetch XML) to `retrieveEntityMetadata`, and make
+`XrmDataverseClient` request exactly those attributes (it already notes that it must). Add a test with an Xrm stub that
+returns no attributes without names.
+
+**Estimated effort**: about half a day with tests
+**Blockers**: none
+**Related**: `docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md`
+
+---
+
+### ISS-068 — Matter form Billing tab shows the raw JSON of "Monthly Spend Timeline"
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-04 |
+| **Source** | ACME browser check 2026-12-04 (MTR-DEMO-001, Billing tab) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3693 |
+
+**Description**
+
+The Matter main form binds `sprk_monthlyspendtimeline` to the stock multi-line text control, so users see the field's
+stored JSON (`[{"month":"2026-01","spend":0},...]`, written by the finance rollup / spend snapshot job). No control in
+the repo renders it. Same on dev and in the shipped SpaarkeMaster form.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter/FormXml/main/{4fa382f2-c273-f011-b4cb-6045bdd6a665}.xml:696`
+- `src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/SpendSnapshotGenerationJobHandler.cs` (writer)
+- VisualHost chart rows (`infrastructure/dataverse/charts/matter-budget.json`, ISS-057)
+
+**Suggested fix**
+
+Render it with a chart (VisualHost, already shipped) if a spend-by-month chart definition fits; otherwise remove the
+raw text control from the form (the data stays for the rollups). Same check for the Project form, which has the same
+section.
+
+**Estimated effort**: a few hours plus a SpaarkeMaster release
+**Blockers**: SpaarkeMaster release to reach stamps
+**Related**: ISS-057
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
