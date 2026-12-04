@@ -1,6 +1,9 @@
+using System.Net;
+using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -28,16 +31,16 @@ namespace Sprk.Bff.Api.Tests.Integration.Regression;
 [Trait("category", "external-access")]
 public sealed class Issue3154_LinkedTermModuleDataTests
 {
-    private static readonly Guid Matter = Guid.Parse("a3154700-0000-4000-8000-00000000000a");
+    internal static readonly Guid Matter = Guid.Parse("a3154700-0000-4000-8000-00000000000a");
     private static readonly AccessRights Collaborate = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate);
 
-    private const string DocumentFetch =
+    internal const string DocumentFetch =
         "<fetch><entity name='sprk_document'><attribute name='sprk_documentid'/><attribute name='sprk_documentname'/>" +
         "<attribute name='sprk_matter'/></entity></fetch>";
 
     /// <summary>A home-linked licensed user holding Collaborate on the matter; <paramref name="linkedOnly"/>: all of it only
     /// through the linked contact's grant (else none of it).</summary>
-    private static CallerPrincipal LinkedUser(bool linkedOnly) => new()
+    internal static CallerPrincipal LinkedUser(bool linkedOnly) => new()
     {
         Plane = CallerPrincipalPlane.Workforce,
         ContactId = Guid.Parse("a3154700-0000-4000-8000-0000000000c1"),
@@ -189,5 +192,118 @@ public sealed class Issue3154_LinkedTermModuleDataTests
 
         ((IStatusCodeHttpResult)result).StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         calls.Should().Be(0);
+    }
+}
+
+/// <summary>
+/// #3154 part 5a, review finding K2: the same cases as <see cref="Issue3154_LinkedTermModuleDataTests"/>, driven through the REAL
+/// <c>POST /api/v1/external/api/dataverse/fetch</c> and <c>GET …/record/{entity}/{id}</c> routes on
+/// <see cref="ExternalTodoScopeTestFixture"/>, so the handlers' own wiring is under test: each must hand its pipeline the
+/// principal <see cref="ExternalModuleDataEndpoints.WithWorkforceCeilingAsync"/> bound, not the one it captured. The tests above
+/// supply their own pipeline lambda, so a handler that passed the captured principal would leave them green.
+/// <para>The app-only reads are offline here. <c>FetchService</c> needs a live ServiceClient, so a fetch that gets past the
+/// ceiling and the Tier-2 scope reaches the read and answers <c>DV_FETCH_INTERNAL_ERROR</c>, while a caller left with no
+/// accessible matter is answered 200 with no rows and no read. The record read goes through the fixture's
+/// <see cref="IDataverseService"/> mock, which answers, so the record route returns 200 and its reads are counted.</para>
+/// </summary>
+[Trait("category", "external-access")]
+public sealed class Issue3154_LinkedTermModuleDataRouteTests : IClassFixture<ExternalTodoScopeTestFixture>
+{
+    private const string Base = "/api/v1/external/api/dataverse";
+
+    /// <summary>The fetch route's answer when the scoped query was executed (offline, it cannot be).</summary>
+    private const string FetchReachedTheRead = "DV_FETCH_INTERNAL_ERROR";
+
+    private static readonly Guid Matter = Issue3154_LinkedTermModuleDataTests.Matter;
+
+    private readonly ExternalTodoScopeTestFixture _fixture;
+
+    public Issue3154_LinkedTermModuleDataRouteTests(ExternalTodoScopeTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.Reset();
+        _fixture.WorkforceCeiling.Reset();
+        DataverseMock.Invocations.Clear();
+    }
+
+    private Moq.Mock<IDataverseService> DataverseMock =>
+        Moq.Mock.Get(_fixture.Services.GetRequiredService<IDataverseService>());
+
+    /// <summary>The app-only record reads of <paramref name="entity"/> the host made.</summary>
+    private int RecordReads(string entity) => DataverseMock.Invocations
+        .Count(i => i.Method.Name == nameof(IDataverseService.RetrieveAsync) && i.Arguments.Count > 0 && Equals(i.Arguments[0], entity));
+
+    private static async Task<string?> ErrorCode(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        using var json = System.Text.Json.JsonDocument.Parse(body);
+        return json.RootElement.TryGetProperty("errorCode", out var code) ? code.GetString() : null;
+    }
+
+    // ── POST /fetch: the documents module under a matter ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Fetch_DocumentsOfALinkedOnlyMatter_RoleReadsMatterButNotDocument_Is200WithNoRows_AndNothingIsRead()
+    {
+        // Must fire: the role reads sprk_matter (the root) but not sprk_document (the module's table).
+        _fixture.Principal = Issue3154_LinkedTermModuleDataTests.LinkedUser(linkedOnly: true);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.DocumentTable, AccessRights.Read);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var fetch = await client.PostAsync($"{Base}/fetch",
+            JsonContent.Create(new FetchRequestDto("sprk_document", Issue3154_LinkedTermModuleDataTests.DocumentFetch, null)));
+
+        fetch.StatusCode.Should().Be(HttpStatusCode.OK,
+            "the bound principal holds no matter, so the route answers without a query: " + await fetch.Content.ReadAsStringAsync());
+        var body = await fetch.Content.ReadFromJsonAsync<FetchResponseDto>();
+        body!.Entities.Should().BeEmpty("the matter's documents are not returned when the role cannot read sprk_document");
+    }
+
+    [Theory]
+    [InlineData("linked-only, role holds Read on sprk_document", true, false)]   // must not: the contact reads them
+    [InlineData("the user's own, role lacks Read on sprk_document", false, true)] // must not: the ceiling never binds it
+    public async Task Fetch_DocumentsOfTheMatter_TheCallerKeepsTheMatter_TheScopedQueryRuns(
+        string because, bool linkedOnly, bool roleLacksDocumentRead)
+    {
+        _fixture.Principal = Issue3154_LinkedTermModuleDataTests.LinkedUser(linkedOnly);
+        if (roleLacksDocumentRead)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.DocumentTable, AccessRights.Read);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var fetch = await client.PostAsync($"{Base}/fetch",
+            JsonContent.Create(new FetchRequestDto("sprk_document", Issue3154_LinkedTermModuleDataTests.DocumentFetch, null)));
+
+        // Past the ceiling and the Tier-2 scope (the matter is kept), the scoped query is executed; offline it cannot answer.
+        fetch.StatusCode.Should().Be(HttpStatusCode.InternalServerError, because + ": " + await fetch.Content.ReadAsStringAsync());
+        (await ErrorCode(fetch)).Should().Be(FetchReachedTheRead, because);
+    }
+
+    // ── GET /record: the matters module ──────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("linked-only, role lacks Read on sprk_matter", true, true, HttpStatusCode.Forbidden)] // must fire
+    [InlineData("linked-only, role holds Read on sprk_matter", true, false, HttpStatusCode.OK)]     // must not
+    [InlineData("the user's own, role lacks Read on sprk_matter", false, true, HttpStatusCode.OK)]  // must not
+    public async Task Record_ALinkedOnlyMatter_FollowsTheModuleTablesCeiling(
+        string because, bool linkedOnly, bool roleLacksMatterRead, HttpStatusCode expected)
+    {
+        _fixture.Principal = Issue3154_LinkedTermModuleDataTests.LinkedUser(linkedOnly);
+        if (roleLacksMatterRead)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.MatterTable, AccessRights.Read);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var record = await client.GetAsync($"{Base}/record/sprk_matter/{Matter}?$select=sprk_matternumber");
+
+        record.StatusCode.Should().Be(expected, because + ": " + await record.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            (await CeilingRouteTestData.ReasonCode(record)).Should().Be(ExternalModuleDataEndpoints.DenyRecordNotAccessible);
+            RecordReads("sprk_matter").Should().Be(0, "a refused record is never read");
+        }
+        else
+        {
+            RecordReads("sprk_matter").Should().Be(1);
+        }
     }
 }
