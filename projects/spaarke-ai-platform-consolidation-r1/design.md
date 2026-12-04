@@ -347,7 +347,7 @@ The register wins where this summary differs.
 | Kind | Items |
 |---|---|
 | Reports owed to this session | specialist: PAT-cw install and removal, G1c2 upload times, removals at task 031, T1 closing at the next dev BFF master deploy; accelerator: WP-7 outcome and P1b removal, rows before WP-8, WP-9, WP-10, AD-1; provisioning-r1: a row before any dev upload; intake-r1: a row before its first tenant artifact (FR-21) |
-| Owner actions pending | Delete D6/D7; decide D5 (recommend delete); C3 install-scope screenshot (R7); confirm the X1 and X3 removals; D2–D4 sharing (break R7 until replaced); accelerator app-id scheme (AD-1); park accelerator-claude-r2, or fold it into accelerator-r1. Closed 2026-12-04 by decision D7: the accelerator's skills are not thin clients, and accelerator-claude-r2's v1 kit is part of the sanctioned standalone edition |
+| Owner actions pending | Delete D6/D7; decide D5 (recommend delete); C3 install-scope screenshot (R7); confirm the X1 and X3 removals; D2–D4 sharing (break R7 until replaced); accelerator app-id scheme (AD-1). Closed 2026-12-04 by decision D7: the accelerator's skills are not thin clients, and accelerator-claude-r2's v1 kit is part of the sanctioned standalone edition; accelerator-claude-r2 stays a separate project (owner, "Keep it separate", 2026-12-04, relayed by specialist-legal-agents-r1) |
 | Owner decisions pending | Dataverse access-path rules 1–4 (`dataverse-access-paths.md`); Word edition follow-ups (specialist D-A13, WP-10 routing with Microsoft's Legal plugin) |
 | Map corrections | Handover §6. Applied when the map is rewritten as the AI ownership map after the move |
 
