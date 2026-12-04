@@ -35,6 +35,10 @@
     <constraint source="existing narrowing">Same walk and batching as the communication leg: the first communication on the chain decides this leg; reads are batched over distinct communications, never one per row; app-only reader as today.</constraint>
     <constraint source="scope">No other leg changes; internal users are unaffected.</constraint>
     <constraint source="coordination">Tell uac-r2 before the first edit; uac-r2 gates the merge.</constraint>
+    <constraint source="review R2-M2a">Unreadable is defined: a null access value is not Restricted (visible on this leg); an absent column, a non-integer or an unknown option value hides.</constraint>
+    <constraint source="review R2-M2b">The batched read is CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync, shared with the communication-node rule in ExternalVisibility; those verdicts must not change. If they would, STOP and take it to uac-r2 for an owner decision.</constraint>
+    <constraint source="review R2-M2e">Before merge: a dry-run count on dev, counts only, sent to uac-r2: documents visible today whose first communication link is a Restricted communication; documents whose own access value is weaker than their communication's; documents reaching a communication only via sprk_parentdocument (incl. Office-saved .eml filed through a direct lookup, and chat/ACS attachments). uac-r2's spot count 2026-12-04: 4 documents link to a Restricted communication and all 4 carry their own Restricted value, so today's own-value leg hides them; 160 is still required because the mirror and 155's create path must not rely on that stamp. State in the notes whether the leg applies to non-email communications.</constraint>
+    <constraint source="review R2-M2f">A Limited communication: decide its treatment in the notes with uac-r2, or declare it a known limit.</constraint>
   </constraints>
 
   <knowledge>
@@ -76,6 +80,11 @@
     <criterion testable="true">External-flagged system users get the same outcomes as contacts; internal users are unaffected.</criterion>
     <criterion testable="true">No extra per-row read (test or code review asserts the batched read).</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Seeding proof once for the must-fire case.</criterion>
+    <criterion testable="true">A null communication access value leaves the document visible on this leg; an absent column, non-integer or unknown option hides it.</criterion>
+    <criterion testable="true">The communication-node verdicts in ExternalVisibility are unchanged (test).</criterion>
+    <criterion testable="true">An attachment with no sprk_relatedcommunication, under an .eml linked to a Restricted communication, is hidden.</criterion>
+    <criterion testable="true">The request count for N documents is unchanged (ReadCounter); the access value is read in the same $select.</criterion>
+    <criterion testable="true">The dev dry-run counts are recorded in notes/160-dry-run.md (counts only) and sent to uac-r2 before merge.</criterion>
   </acceptance-criteria>
 
   <execution>

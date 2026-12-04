@@ -21,7 +21,7 @@
   <goal>The inbound archive and attachment builders, send-time attachments, Office save children and standalone attachments linked to an existing C, `CrossPathLink` and `EmailArchiveCommunicationLinkSweepJob` all write C's mapped filing and `sprk_relatedcommunication` at create/link; the Office save resolves C's filing before the container and owner; the save response says where the email is filed when it differs from the pick.</goal>
 
   <context>
-    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §3.5, §5a R2/R9/R11, §5b field-mapping-r1 (Office save ordering, mapping source = record actually written) and uac-r2 conditions 3 and 4, §7 (owner Q1, Q3). field-mapping-r1 offered to take the field-mapping parts; the refusal of email-document lookups as mapping targets (create, push, Repair) is THEIR change (field-mapping-r1 task 080, pending the owner's go in their session), coordinated, not done here; it should be on master before 155 goes to dev.</background>
+    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §3.5, §5a R2/R9/R11, §5b field-mapping-r1 (Office save ordering, mapping source = record actually written) and uac-r2 conditions 3 and 4, §7 (owner Q1, Q3). field-mapping-r1 offered to take the field-mapping parts; the refusal of email-document lookups as mapping targets (create, push, Repair) is THEIR change (field-mapping-r1 task 080, pending the owner's go in their session), coordinated, not done here; it MUST be on master before 155 goes to dev.</background>
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingCommunicationProcessor.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (send-time attachments)</file>
@@ -47,10 +47,11 @@
     <constraint source="uac-r2 review M6">Copy the access stamps at create, not only the filing: an email document of C is created with `sprk_relatedcommunication` = C, the most restrictive of C's stored and inherited access value (`ApplyEmailCommunicationOutcome` sets it to null today), and the team owner `ResolveOwnerAsync` gives (never a user). Define the `NotPermitted` outcome in the task notes: whether anything is created, and under which record.</constraint>
     <constraint source="uac-r2 review M5">On the Office save (caller-driven), before any slot is written, `CallerRecordAccessProbe` confirms as the user Read + AppendTo on every record the slots will name; any "no" refuses the whole save with the non-existent-target body and nothing is written. Inbound, send and linker paths run as the app and write only C's stored filing (known limit, stated in the notes).</constraint>
     <constraint source="uac-r2 review S15">An Office save to a C filed to a secure record the caller cannot read creates nothing under that record, and `sprk_createdbyperson` is never set on a document in a record the caller cannot read.</constraint>
-    <constraint source="R11">`MessageAttachmentMaterializer` (chat) is out of scope; discriminate email by `sprk_sourcetype`. Invoice submission emails (`sprk_restrictedbysubmission`) are excluded.</constraint>
+    <constraint source="R11">`MessageAttachmentMaterializer` (chat) is out of scope; discriminate email documents by the link columns (review R2-S4). Invoice submission emails (`sprk_restrictedbysubmission`) are excluded.</constraint>
     <constraint source="ADR-002">No plugins; copy in the BFF create write.</constraint>
     <constraint source="§10 BFF hygiene">No new package or endpoint; publish-size delta measured.</constraint>
     <constraint source="coordination">Send the Office save and archive changes to field-mapping-r1 for review before merge; the inbound and linker changes to uac-r2 (the communications project is closed; fixed here, as ISS-043 was).</constraint>
+    <constraint source="review R2-S4">An email document is identified only by sprk_isemailarchive / sprk_relatedcommunication / sprk_parentdocument; sprk_sourcetype is not the discriminator (it is not BFF-owned).</constraint>
   </constraints>
 
   <knowledge>
@@ -102,6 +103,8 @@
     <criterion testable="true">CrossPathLink and the sweep job write C's filing when they link an archive to a Resolved C.</criterion>
     <criterion testable="true">Negative: chat/ACS and invoice-submission documents are unchanged.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Access stamps: C stored Standard with an inherited Restricted value gives the document Restricted.</criterion>
+    <criterion testable="true">NotPermitted (as defined in the notes) is tested: what is created, if anything, and under which record.</criterion>
   </acceptance-criteria>
 
   <notes>Design §3.5 lists `MessageAttachmentMaterializer`; R11 corrected it (chat, not email). Office save children today get their record from the pick; under A they get C's.</notes>

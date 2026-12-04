@@ -48,13 +48,18 @@
     <constraint source="owner Q1">A Suggested (unconfirmed) filing writes no document lookups.</constraint>
     <constraint source="owner Q2 / R3 / review S13">All of C's records are mirrored, limited to columns the shared mapping can derive; `sprk_relatedcommunication`, `sprk_parentdocument`, `sprk_email` and non-derivable columns are never touched. Every record, the primary included, goes to the matching `sprk_related{type}` lookup; no new direct-lookup writes (settled 2026-12-04: uac-r2 standing rule, field-mapping-r1 agrees — `DocumentLinkFields.All` already makes `sprk_related*` Filing edges). A direct lookup an email document already holds is cleared when the mirror owns that type.</constraint>
     <constraint source="R6">Mirror C's OWN regarding columns, not the thread's effective filing.</constraint>
-    <constraint source="owner Q5 / R11">Email documents only: archives of C and attachments of C (design §1). Hand-linked documents, chat/ACS messages and invoice-submission emails (`sprk_restrictedbysubmission`) are out of scope.</constraint>
+    <constraint source="owner Q5 / R11">Email documents only: archives of C and attachments of C (design §1), identified by sprk_isemailarchive / sprk_relatedcommunication / sprk_parentdocument. Hand-linked documents, chat/ACS messages and invoice-submission emails (`sprk_restrictedbysubmission`) are out of scope.</constraint>
     <constraint source="review S10, S12">Floor: after the mirror, no document's stored access value or isolation is lower than before when it held its own narrowing, and never lower than C's. An internal user with a No Access entry on C cannot read its documents after the mirror.</constraint>
     <constraint source="R1">`DocumentUrlIdentityResolution` Read-checks a mirrored slot as derived; list any other reader that trusts a document's own slot in the task notes for follow-up.</constraint>
     <constraint source="review N1, N2">The mirror runs only for `sprk_communication`, so the inner document re-file never re-enters it (no DI cycle; assert it). The CoreAncestorRestamper "logged, repaired by job" failure is a declared known limit.</constraint>
     <constraint source="design §3.6">Each changed document gets one search-index parent-field refresh (`ReplaceParentEntity`, documentId on every call). File moves stay with `DocumentContainerRelocator`.</constraint>
     <constraint source="ADR-002 / §10 BFF hygiene">No plugins; one server owner of E-1. Concrete DI registration; publish-size delta against fresh master; no new package.</constraint>
     <constraint source="deploy">Before dev: 160 on master; the external-access owner's OK (R8); field-mapping-r1 task 080 on master; uac-r2's gate. Dev BFF deploys only through uac-r2 on the owner's exact-SHA go.</constraint>
+    <constraint source="review R2-M3">Retry marker: a named column on sprk_communication holding a flag and a timestamp only (no ids or names), writable only by the BFF (field security like DocumentPointerBinding plus a RefuseAppOnlyWrite entry for every identity). Only 158's pass clears it, after a re-read shows alignment. It is a new Dataverse column: write its CLAUDE.md §11 justification in the notes and send the schema to uac-r2 before creating it.</constraint>
+    <constraint source="review R2-S4">An email document is defined only by sprk_isemailarchive, sprk_relatedcommunication and sprk_parentdocument (never sprk_sourcetype).</constraint>
+    <constraint source="review R2-S5">Clearing a direct lookup while setting the same record's sprk_related{type} must read as ParentsUnchanged; any other result is held, not written.</constraint>
+    <constraint source="review R2-S6, R2-S8">Re-align is capped at N attempts, then refile_unfinished + marker. The field-mapping batch push gets an unfinished outcome too. Inbound/thread callers log CRITICAL on an unfinished re-file.</constraint>
+    <constraint source="review R2-S8 N1">The wiring resolver, mirror, core, resolver is a constructor cycle: break it with Lazy&lt;&gt; or a scope factory, named in the code.</constraint>
   </constraints>
 
   <knowledge>
@@ -119,6 +124,12 @@
     <criterion testable="true">Negative (R1): the identity route shows no record name from a mirrored slot to a caller who cannot read that record.</criterion>
     <criterion testable="true">Idempotent: an aligned document is not written; each changed document gets one index refresh; the mirror never re-enters for a document.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. Seeding proofs for the caller check and the rollback guard only.</criterion>
+    <criterion testable="true">Concurrency bound (R2-S6): two concurrent C re-files (to Y and to Z), and one C re-file against the 158 pass, each end with the documents equal to C's final filing; past N re-align attempts the outcome is refile_unfinished with the marker set.</criterion>
+    <criterion testable="true">End to end with 160 (R2-S7): re-filing a Restricted C to R leaves its documents invisible to a contact of R.</criterion>
+    <criterion testable="true">Secondary records (S11): a contact of only a secondary record sees the document when C is Standard and its thread Open, and does not when C is Restricted.</criterion>
+    <criterion testable="true">Clearing a direct lookup while setting the same record's related lookup reads as ParentsUnchanged; any other outcome is held and not written.</criterion>
+    <criterion testable="true">The retry marker cannot be cleared by a user (form, Xrm.WebApi, child-records PATCH) and is cleared only by 158's pass after alignment.</criterion>
+    <criterion testable="true">An inbound or thread caller logs CRITICAL when a re-file is unfinished.</criterion>
   </acceptance-criteria>
 
   <notes>Owner answers: design §7. uac-r2 review: notes/144-uac-r2-review-2026-12-04.md. Run suites single-process with IDENTITY_ENDPOINT/IDENTITY_HEADER set.</notes>

@@ -43,6 +43,8 @@
     <constraint source="owner Q1, Q5">Suggested communications, hand-linked documents, chat/ACS messages and invoice-submission emails are skipped and counted.</constraint>
     <constraint source="ADR-052 / ADR-036 / ADR-008">Background work uses the existing scheduled pass or an `IScheduledJob`, no hand-rolled timer; the route is authorized at the endpoint with the admin policy.</constraint>
     <constraint source="public repo">Reports and committed notes hold counts and ids only, no names or email addresses.</constraint>
+    <constraint source="review R2-M3">The pass is the only clearer of 154's retry marker, and only after a re-read shows C and its documents aligned.</constraint>
+    <constraint source="review R2-S8">Apply is not offered to the owner until the external-access owner's OK is recorded in notes/158-backfill-dry-run.md.</constraint>
   </constraints>
 
   <knowledge>
@@ -98,6 +100,8 @@
     <criterion testable="true">The script writes no Dataverse rows itself; its default run changes nothing; Apply is never triggered by the session.</criterion>
     <criterion testable="true">After the owner's Apply, a dry run reports zero misaligned email documents apart from held rows.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Negative (S14): confirming a Suggested C (status change only) with no document drift writes nothing; with drift, the status change triggers alignment.</criterion>
+    <criterion testable="true">The retry marker is cleared only after a re-read shows alignment; a failed alignment leaves it set.</criterion>
   </acceptance-criteria>
 
   <execution>

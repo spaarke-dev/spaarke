@@ -18,7 +18,7 @@
 
   <prompt>Extract the document re-file sequence that `PUT /api/v1/documents/{id}` runs today into one method, make the route call it with no behaviour change, and add an ArchTest so no other code re-parents a `sprk_document` outside it.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF document write path and ownership resolution.</role>
-  <goal>One document re-file core (AppendTo check as the caller, isolation read, `ReparentAsync` with `SecureExitCaller`, `CoreAncestorRestamper.AfterWriteAsync`, `SecureChildReconciler.AfterRefileAsync`) used by the PUT route; the route's responses unchanged; an ArchTest that fails on any other `ReparentAsync` call for `sprk_document`.</goal>
+  <goal>One document re-file core (callers: request, impersonated user, none; clears allowed) (AppendTo check as the caller, isolation read, `ReparentAsync` with `SecureExitCaller`, `CoreAncestorRestamper.AfterWriteAsync`, `SecureChildReconciler.AfterRefileAsync`) used by the PUT route; the route's responses unchanged; an ArchTest that fails on any other `ReparentAsync` call for `sprk_document`.</goal>
 
   <context>
     <background>uac-r2 review 2026-12-04, item P-B / M2 (`notes/144-uac-r2-review-2026-12-04.md`): the sequence lives inline in `DataverseDocumentsEndpoints` (~:198-269 on master); the 144 mirror (154) and the delegated document re-file (156) must reuse it rather than call `ReparentAsync` alone.</background>
@@ -35,6 +35,9 @@
     <constraint source="review N3">The guard's allow-list names only the core. Other `ReparentAsync` callers for non-document tables are not affected.</constraint>
     <constraint source="ADR-008">Authorization stays at the endpoint seam the route uses today; the core receives the caller context, it does not invent one.</constraint>
     <constraint source="ADR-010">Concrete class; register only if the route's DI shape needs it.</constraint>
+    <constraint source="review R2-M1a">The guard enumerates every ReparentAsync caller. The four generic callers that can reach sprk_document with a variable table (OwnedChildWrite, DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints) are a ratchet baseline; a new caller fails the guard. Their runtime delegation tests are task 156.</constraint>
+    <constraint source="review R2-M1b">The extraction preserves every PUT-route step listed in the review note (Write filter; pointer-field 400; index drop; 404; plain update when no parent change; parent-document branch via InternalPlaneDocumentNarrowing, deny on fault; isolation fault = unknown; SecureExitCaller; RecordOwnerRefused 409; ParentsUnchanged gate; restamp on every update, CancellationToken.None, never throws; AfterRefileAsync arguments; re-read 200 body; 400/409 RecordOwnerUnsettled/500 mapping).</constraint>
+    <constraint source="review R2-M1c">The core takes a caller of one of three kinds (request / impersonated user / none) and changes that may include clears. With no caller, the AppendTo check is skipped only when the target is C's stored filing, and a move out of a secure record is held (not written). The PUT route passes the request caller and behaves exactly as today.</constraint>
   </constraints>
 
   <knowledge>
@@ -83,6 +86,10 @@
     <criterion testable="true">The core runs AppendTo, isolation read, ReparentAsync with SecureExitCaller, the ancestor restamp and the after-refile reconcile, in that order (unit test over the core).</criterion>
     <criterion testable="true">The guard fails on a seeded ReparentAsync call for sprk_document outside the core and passes on the code after this task.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Each PUT-route step in the review note list has a test that passes before and after the extraction.</criterion>
+    <criterion testable="true">The core accepts clears: an unfile through the core clears the lookups and runs the after-steps.</criterion>
+    <criterion testable="true">Caller kinds: request caller (AppendTo as the user), impersonated user (AppendTo as that user), no caller (target = C's stored filing only; a secure exit is held), each tested.</criterion>
+    <criterion testable="true">The guard lists the four generic callers as a baseline and fails on a fifth seeded caller.</criterion>
   </acceptance-criteria>
 
   <execution>

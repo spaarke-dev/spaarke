@@ -50,6 +50,8 @@
     <constraint source="ADR-008">Authorization stays at the endpoint (filter or the route's own check); no global middleware.</constraint>
     <constraint source="enforcement ladder">The guard is a source-scan ArchTest with must-fire and must-not-fire controls; a ratchet baseline if existing violations are found.</constraint>
     <constraint source="known limit">Direct Dataverse edits are not seen by the BFF; task 158's safety-net pass catches them.</constraint>
+    <constraint source="review R2-M1a">Each of the four generic ReparentAsync callers (OwnedChildWrite, DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints) gets a runtime test that an email document's re-file on that path never calls ReparentAsync on sprk_document: it delegates to C's re-file.</constraint>
+    <constraint source="review R2-S4">An email document is identified only by sprk_isemailarchive / sprk_relatedcommunication / sprk_parentdocument.</constraint>
   </constraints>
 
   <knowledge>
@@ -106,6 +108,7 @@
     <criterion testable="true">With field-mapping-r1's task 080 merged, a field-mapping push that would write a mirrored lookup of an email document is refused (named in a warning) and the document stays filed with C; plain-data Copy rules onto the email document still apply (this task is not done until that test passes).</criterion>
     <criterion testable="true">The guard fails on a seeded direct write of an email-document lookup and passes on master's code after this task.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">The field-mapping batch push reports an unfinished outcome (not success) when the delegated C re-file cannot finish.</criterion>
   </acceptance-criteria>
 
   <execution>
