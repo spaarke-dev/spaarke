@@ -4,7 +4,9 @@
     "SpaarkeMaster"
   ],
   "tables": [
+    "account",
     "contact",
+    "email",
     "sprk_agreementtype",
     "sprk_aiactiontype",
     "sprk_aichatcontextmap",
@@ -112,6 +114,6 @@
     "Owner decision 2026-12-04 (decisions.md#ribbon-review-answers, row 8): only tables in a Spaarke app navigation.",
     "List built from the ribbon review (notes/ribbon-review.md section 6): 102 sprk_ tables (91 without a switch plus the 11 that carry the per-table copies today) and contact, which is in the Matter Management and Administration navigation.",
     "Not listed, no navigation entry in any Spaarke app (sub-area only): sprk_accounttype_ref, sprk_analysisworkingversion, sprk_attachmentartifact, sprk_budgetbucket, sprk_communicationattachment, sprk_countryregion_ref, sprk_deliverytemplate, sprk_eventlog, sprk_externalserviceconfig, sprk_fileversion, sprk_kpiassessment, sprk_memo, sprk_report, sprk_uploadcontext.",
-    "Not listed, no navigation entry found in the checked-in sitemaps: account, email (platform tables; add one line each if the Spaarke Platform app navigation shows them)."
+    "account and email added by the main session 2026-12-04: the app ribbon feed shows them in Matter Management (and account in Spaarke Platform), the owner-approved review page lists them as Spaarke-app tables with command-bar changes, and both are in the SpaarkeMaster export."
   ]
 }
