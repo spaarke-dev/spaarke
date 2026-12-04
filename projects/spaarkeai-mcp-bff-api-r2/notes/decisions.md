@@ -264,3 +264,13 @@ Owner's words verbatim, then what each one means here.
 **Owner decision (2026-12-02, in this session): "for #3533 the direct link is fine".** Option C.
 
 `spaarke_compose_email` suggests, and `spaarke_send_email` accepts, only the documents whose `sprk_matter` is the matter. This is the same set the matter form, the external grid and the workspace show. Documents linked only through `sprk_related{type}` stay out. Listing them would mean reading with the app identity after a single matter-level Read, and that could name a document filed under another, secure matter. Options A (record-family reader as the caller) and B (direct or related, with a per-document Read) were not taken. #3533 is closed as not planned. The cut-at-50 and ordering fix (#3206) is separate, on `work/spaarkeai-mcp-bff-api-r2-3206`.
+
+## D-SLA-1: specialist-legal-agents-r1 alignment on shared Copilot resources (2026-12-04)
+
+The owner approved the coordination message. mcp-r2 replied, and specialist-legal-agents-r1 accepted the reply and recorded it (its commit f7c174c4db, notes/decisions.md 2026-12-04).
+
+1. **Review entry point.** The specialist review is a JPS playbook run through `spaarke_run_playbook` (`IPlaybookRunAi`). The attorney profile is resolved on the server as a playbook input. No separate review tool.
+2. **Run record.** `sprk_playbookrun` / `sprk_playbooknoderun` (`PlaybookRunRecordStore`) is the one record per AI run. Intake's `sprk_processingjob` links to the run rows and does not copy the result.
+3. **Package rule.** mcp-r2 builds no declarative agent; the owner's 2026-11-25 decisions stand: one route, one connector, no agent. Specialist functions join `src/solutions/CopilotPlugins/spaarke/` as skills, and their playbooks run through `spaarke_run_playbook`. A second package, connector or route only if their G5/G2 tests (task 023) show it is needed, and then the owner decides.
+
+specialist-legal-agents-r1 messages mcp-r2 before changing any `spaarke_run_playbook` argument or `sprk_playbookrun` column. It asks uac-r2 to take `spike_*` off dev when its Phase 1 starts. Similar documents and related-record matching are not in r2's scope; if they are added, they belong as a server-side playbook step.
