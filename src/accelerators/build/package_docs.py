@@ -316,8 +316,11 @@ def render_readme(out_path, version, created=None):
         "Optional, in Cowork: type /spaarke-accelerator-setup once to record your name and defaults.",
     ], 1):
         d.add_paragraph(f"{i}. {s}").paragraph_format.left_indent = Inches(0.25)
-    d.add_heading("Updating from version 0.1", level=2)
-    d.add_paragraph("Version 0.2 renamed the four skills to start with spaarke-. Before you extract this version, "
+    d.add_heading("Updating from an earlier version", level=2)
+    d.add_paragraph("From version 0.2: extract this version over it (the skill folders are replaced). Version 0.3 "
+                    "applies your house positions, the positions you always hold, to every NDA review. To record "
+                    "them, type /spaarke-accelerator-setup --section positions in Cowork.")
+    d.add_paragraph("From version 0.1: version 0.2 renamed the four skills to start with spaarke-. Before you extract this version, "
                     "move these old folders out of Documents/Cowork/Skills (to an archive folder, or delete them): "
                     + ", ".join(RENAMED_IN_0_2) + ". Otherwise Cowork lists each skill twice and may run the old "
                     "copy. If you built an agent from a recipe, paste its instructions again from the new recipe: "

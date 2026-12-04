@@ -3,7 +3,13 @@
 Python 3 standard library only.
 
 Usage:
-  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side mutual | --no-side] > playbook.json
+  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side mutual | --no-side] [--profile legal-profile.md] > playbook.json
+
+House positions (--profile): the attorney's own positions, recorded by spaarke-accelerator-setup in the profile's
+"## House positions" section, one per line as "<topic id>: <position>". They override the playbook's position on
+their topic. A line whose id belongs to another practice (another prefix) is not for this review and is skipped; a
+line with no topic id, or an unknown id of this practice, is reported under "unmapped_house_positions" for the skill
+to place by judgment. Problems in the profile never fail the parse: the playbook is still valid.
 
 Format (see references/playbook-format.md):
   # Playbook: NDA - Mutual
@@ -166,6 +172,68 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
             "intro": " ".join(intro), "topics": topics, "silent_topics": silent}
 
 
+HOUSE_HEADING_RE = re.compile(r"^##\s+House positions\s*$", re.IGNORECASE)
+HOUSE_LINE_RE = re.compile(r"^(?P<id>[a-z][a-z0-9]*\.[a-z0-9][a-z0-9-]*)\s*:\s*(?P<text>\S.*)$")
+HOUSE_NONE = {"(none)", "none", "n/a", "-", "[pending]", "[default]"}
+
+
+def house_positions(profile_text, catalogue_ids):
+    """The profile's '## House positions' entries for this catalogue's practice.
+
+    Returns (positions, unmapped, warnings): positions = [{topic, position}] in profile order (a repeated topic keeps
+    the last line, with a warning); unmapped = lines the skill must place by judgment (no topic id, or an id of this
+    practice that the catalogue does not know). Ids of another practice (prefix not in the catalogue) are skipped."""
+    prefixes = {i.split(".", 1)[0] for i in catalogue_ids}
+    by_topic, unmapped, warnings, inside = {}, [], [], False
+    for raw in profile_text.splitlines():
+        line = raw.strip()
+        if HOUSE_HEADING_RE.match(line):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if line.startswith("#"):
+            break  # the next section ends it
+        if line.startswith(">"):
+            continue  # a note (the template's explanation), never a position
+        line = re.sub(r"^[-*•]\s+", "", line).strip()
+        line = re.sub(r"\s*\[(?:DEFAULT|PENDING)\]\s*$", "", line, flags=re.IGNORECASE).strip()  # setup's markers
+        if not line or line.lower() in HOUSE_NONE:
+            continue
+        m = HOUSE_LINE_RE.match(line)
+        if not m:
+            unmapped.append(line)
+            continue
+        tid, text = m.group("id"), m.group("text").strip()
+        if tid.split(".", 1)[0] not in prefixes:
+            continue  # another practice's house position
+        if tid not in catalogue_ids:
+            warnings.append(f"house position topic {tid} is not in the topics catalogue")
+            unmapped.append(line)
+            continue
+        if tid in by_topic:
+            warnings.append(f"house position topic {tid} appears twice; the later line is used")
+            del by_topic[tid]
+        by_topic[tid] = text
+    return [{"topic": t, "position": p} for t, p in by_topic.items()], unmapped, warnings
+
+
+def apply_house_positions(result, positions, unmapped, warnings):
+    """Add the house positions to a parse result: each matching topic carries 'house_position', and 'house_suffix'
+    is the text the provenance line appends after the standards text (empty when there are none)."""
+    by_topic = {h["topic"]: h["position"] for h in positions}
+    for t in result["topics"]:
+        if t["id"] in by_topic:
+            t["house_position"] = by_topic[t["id"]]
+    result["house_positions"] = positions
+    result["unmapped_house_positions"] = unmapped
+    result["house_position_warnings"] = warnings
+    n = len(positions) + len(unmapped)
+    result["house_suffix"] = (f" + {n} house position{'s' if n != 1 else ''}"
+                              + (f" ({', '.join(h['topic'] for h in positions)})" if positions else "")) if n else ""
+    return result
+
+
 def load_catalogue(path):
     with open(path, encoding="utf-8") as f:
         cat = json.load(f)
@@ -179,11 +247,16 @@ def main(argv=None):
     ap.add_argument("--side", choices=sorted(SIDES), help="report silent topics for this side")
     ap.add_argument("--no-side", action="store_true",
                     help="non-contract document type (for example a legal hold notice): the header needs no Side")
+    ap.add_argument("--profile", help="the attorney profile (legal-profile.md): apply its '## House positions'")
     a = ap.parse_args(argv)
     try:
         with open(a.playbook, encoding="utf-8-sig") as f:
             text = f.read()
         cat = load_catalogue(a.topics)
+        profile_text = None
+        if a.profile:
+            with open(a.profile, encoding="utf-8-sig") as f:
+                profile_text = f.read()
     except (OSError, ValueError, KeyError) as ex:
         print(json.dumps({"error": str(ex)}), file=sys.stderr)
         return 2
@@ -192,6 +265,8 @@ def main(argv=None):
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
+    if profile_text is not None:
+        apply_house_positions(result, *house_positions(profile_text, cat))
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0

@@ -6,7 +6,7 @@ metadata:
   category: writing
   icon: DocumentSearch
   publisher: Spaarke
-  version: 0.1.2-poc
+  version: 0.1.3-poc
   homepage: https://spaarke.com
 ---
 
@@ -25,7 +25,7 @@ which item is missing.
 
 1. No NDA attached: offer upload, or list up to 5 recent files named like an NDA in the user's files.
 2. Read the attorney profile if present (`Documents/Cowork/Profile/legal-profile.md`): side,
-   posture, playbook folder, author name and initials, email behaviour.
+   posture, playbook folder, author name and initials, email behaviour, house positions.
 3. Ask ONE question card with only what has no saved default:
    - Our role: Disclosing / Receiving / Mutual
    - Approach: Balanced / Aggressive / Light touch (only Aggressive pushes clauses that already meet
@@ -40,9 +40,10 @@ which item is missing.
 ## 2. Standards
 
 Follow `references/standards-protocol.md`: find the playbook, validate it with
-`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`,
-and fix the provenance line. Silent topics take the baseline (`references/baseline-mutual.md`)
-and are marked "playbook silent". Never invent a position.
+`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile>`
+(leave out `--profile` when there is no profile), and fix the provenance line. Silent topics take the
+baseline (`references/baseline-mutual.md`) and are marked "playbook silent". The profile's house
+positions override the playbook on their topics (protocol, "House positions"). Never invent a position.
 
 ## 3. Read and map
 

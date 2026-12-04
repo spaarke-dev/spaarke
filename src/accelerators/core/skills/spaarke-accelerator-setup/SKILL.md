@@ -6,7 +6,7 @@ metadata:
   category: productivity
   icon: Settings
   publisher: Spaarke
-  version: 0.1.1-mvp
+  version: 0.1.2-mvp
   homepage: https://spaarke.com
 ---
 
@@ -17,7 +17,8 @@ question card (at most 7 options, always Skip and free text). Never send mail; n
 file without showing the change and getting a yes.
 
 Options: no option resumes `[PENDING]` steps; `--redo` reruns all and shows a diff before
-writing; `--section profile|playbook|try`; `--check` runs step 1 only.
+writing; `--section profile|positions|playbook|try`; `--check` runs step 1 only. `--section positions`
+asks only the house-positions question (step 2) and rewrites only that section of the profile.
 
 ## 0. Welcome
 
@@ -40,7 +41,11 @@ run here. Also report whether `spaarke-nda-review` is listed among the user's sk
 - Jurisdiction default (default Delaware)
 - Email after a review: Ask each time / Draft only / Send to me  (default Ask each time)
 
-Practice-specific questions are in `references/onboarding-nda.md`.
+Practice-specific questions are in `references/onboarding-nda.md` (Full only). Its house-positions
+question fills the profile's `## House positions` section: one `<topic id>: <position>` line each, ids
+from `references/topics.json`. Quick writes `(none) [DEFAULT]`. Check what you wrote:
+`python scripts/playbook_parse.py <the playbook in use> --topics references/topics.json --profile <profile>`; every
+house position must appear under `house_positions` (or `unmapped_house_positions` when it fits no topic).
 
 ## 3. Playbook
 

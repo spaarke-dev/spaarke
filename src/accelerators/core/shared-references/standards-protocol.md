@@ -21,7 +21,8 @@ use the baseline and say so.
 
 ## Validate before use
 
-Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`.
+Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`,
+adding `--profile <the attorney profile>` when the profile exists (it applies the house positions below).
 
 - Exit 3 (format violation): show the listed errors, do not guess. Offer to use the baseline instead.
 - `silent_topics`: for each, apply the baseline position and mark the topic "playbook silent;
@@ -29,6 +30,21 @@ Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.j
 - A `.docx` playbook cannot be validated by script in this version: read it, map each position to
   a topic id from `references/topics.json`, and say "Word playbook mapped by the model; not
   validated".
+
+## House positions (the attorney's overrides)
+
+The profile's `## House positions` are positions the attorney always holds. They apply on top of
+whichever standard you chose above, the baseline included, and win where they differ:
+
+- `house_positions`: for each `{topic, position}`, that position replaces the playbook's Preferred
+  position on the topic. A clause that meets the playbook (or its fallback) but not the house position
+  is a deviation, not compliant or fallback. The playbook's other lines on the topic (model language,
+  priority) still apply where they do not contradict it. In the review result, `basis` starts
+  `House position:` with the attorney's words.
+- `unmapped_house_positions`: positions with no topic id. Apply each where it fits by judgment, name
+  the topic you applied it to, and say "house position placed by the model" in its `basis`.
+- `house_position_warnings`: show them in one line; they never stop the review.
+- A house position never adds a topic: it only changes the position on a topic you already review.
 
 ## Provenance line (mandatory)
 
@@ -42,4 +58,5 @@ Every deliverable states, on page 1 and in chat, exactly one of:
 - `Standards: Spaarke baseline positions (not tailored) v<version>, applied to a <side> review` when
   the baseline's side differs from the review side
 
-followed by `· Skill: <name> v<version>`.
+then, when the parse returned a non-empty `house_suffix`, that text word for word (for example
+` + 2 house positions (nda.residuals, nda.governing-law-venue)`), followed by `· Skill: <name> v<version>`.
