@@ -51,6 +51,7 @@ import {
   listInvoiceFirms,
   probeInvoiceSubmission,
   submitInvoice,
+  toInvoiceSubmissionError,
 } from '../api/web-api-client';
 import { getExternalUserContext, type ExternalUserContextResponse } from '../auth/bff-client';
 import { PageContainer, NavigationBar } from '../components';
@@ -94,7 +95,14 @@ async function listSubmittableRecords(
   query: InvoiceRecordQuery,
   readMe: () => Promise<ExternalUserContextResponse>
 ): Promise<InvoiceCoreRecordList> {
-  const [list, me] = await Promise.all([listInvoiceCoreRecords(query), readMe()]);
+  // A failed /me read is mapped like the list's own failures (sign-in, unavailable, throttled), so the picker never shows
+  // the "could not be confirmed" text meant for an unanswered submit.
+  const [list, me] = await Promise.all([
+    listInvoiceCoreRecords(query),
+    readMe().catch((err: unknown) => {
+      throw toInvoiceSubmissionError(err);
+    }),
+  ]);
   return { ...list, records: list.records.filter(r => recordMaySubmitInvoice(me, r.kind, r.recordId)) };
 }
 

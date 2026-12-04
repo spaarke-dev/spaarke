@@ -569,6 +569,30 @@ describe('InvoiceSubmitPage — Choose firm (owner, 2026-10-17: add a firm step)
 
       expect(await screen.findByRole('radio', { name: /Acme v\. Roadrunner/ }, SLOW)).toBeTruthy();
       expect(screen.queryByRole('radio', { name: /Patent portfolio/ })).toBeNull();
+      // must-not-fire for the /me failure below: an answered /me shows no read error.
+      expect(screen.queryByText(/The service is unavailable right now/)).toBeNull();
+      expect(screen.queryByText(/could not be confirmed/)).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire (#3576 review): a 503 from the /me read behind the picker shows the unavailable message, not the unconfirmed-submit text',
+    async () => {
+      // /me is read three times before the picker: the probe, the firms, then the submit flags. Only the third fails, once.
+      const ok = meWith([FIRM_ALPHA]);
+      let meReads = 0;
+      script.me = () => {
+        meReads += 1;
+        return meReads === 3 ? problem(503, undefined, 'external.me.unavailable') : ok();
+      };
+      const { InvoiceSubmitPage } = await load();
+      renderPage(InvoiceSubmitPage, '/invoices/submit');
+
+      expect(await screen.findByText(/The service is unavailable right now/, {}, SLOW)).toBeTruthy();
+      expect(screen.queryByText(/could not be confirmed/)).toBeNull();
+      expect(screen.queryByRole('radio', { name: /Acme v\. Roadrunner/ })).toBeNull();
+      expect(meReads).toBe(3);
     },
     SLOW
   );
