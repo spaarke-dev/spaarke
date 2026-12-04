@@ -60,6 +60,7 @@
     <constraint source="review R2-S5">Clearing a direct lookup while setting the same record's sprk_related{type} must read as ParentsUnchanged; any other result is held, not written.</constraint>
     <constraint source="review R2-S6, R2-S8">Re-align is capped at N attempts, then refile_unfinished + marker. The field-mapping batch push gets an unfinished outcome too. Inbound/thread callers log CRITICAL on an unfinished re-file.</constraint>
     <constraint source="review R2-S8 N1">The wiring resolver, mirror, core, resolver is a constructor cycle: break it with Lazy&lt;&gt; or a scope factory, named in the code.</constraint>
+    <constraint source="field-mapping-r1 PR #3685">When this task lands, check the field-mapping admin guide row that says an email document's links follow a re-file of its email once task 154 ships; reword it to match what shipped.</constraint>
   </constraints>
 
   <knowledge>
