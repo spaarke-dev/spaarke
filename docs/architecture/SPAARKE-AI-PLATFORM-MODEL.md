@@ -81,11 +81,11 @@ Consequences:
 
 ### 5.1 The standalone edition (owner, 2026-12-04)
 
-The Legal AI Accelerator (spaarke-legal-ai-accelerator-r1 for Copilot and Word; the v1 kit of spaarke-legal-ai-accelerator-claude-r2 for Claude) is a **sanctioned standalone edition** of the same capabilities. It is a zip file plus instructions that one user installs with a Cowork (or Claude) licence. There is no Spaarke tenant, server, connector or sign-in. It is not a duplicate to converge, and it does not become a thin client, because that would break its purpose.
+The Legal AI Accelerator (spaarke-legal-ai-accelerator-r1 for Copilot and Word; the v1 kit of spaarke-legal-ai-accelerator-claude-r2 for Claude) is a **sanctioned standalone edition** of the same capabilities. It covers **all four accelerator tiers** (owner, 2026-12-04: "Yes, all tiers"): an individual's base and advanced tiers, installed from a zip file plus instructions with a Cowork (or Claude) licence; a team without IT, sharing Agent Builder agents; and a team with IT, where an admin deploys the packaged agents. In every tier there is no Spaarke tenant, server, connector or sign-in, and the review runs inside the skill. Tenant uploads in Spaarke's own dev tenant still follow the registration rules R1–R8. It is not a duplicate to converge, and it does not become a thin client, because that would break its purpose.
 
 | | Standalone edition | Connected edition (Spaarke) |
 |---|---|---|
-| Install | A zip and instructions | Tenant, the one Spaarke plugin and connector |
+| Install | One user: a zip and instructions. A team: shared Agent Builder agents, or packaged agents an admin deploys | Tenant, the one Spaarke plugin and connector |
 | Runs the review | Copilot, Cowork or Claude, inside the skill | The Spaarke server (intake's `IAgreementAi` service, D1) |
 | Positions | The user's own profile file | The server profile: firm → role → person → matter |
 | Firm floor | **Not enforced.** That is a property of the edition, not an on-output disclaimer (owner, 2026-12-04: the user knows they are using an AI tool) | Enforced on the server (§2) |
@@ -160,3 +160,4 @@ The 2026-12-04 review found these gaps between this model and the code. Each is 
 | 2026-12-04 | Created from the owner's platform principles and the four-part review |
 | 2026-12-04 | §5.1 added: the accelerator is a sanctioned standalone edition (owner "Yes, sanction it"); D7 |
 | 2026-12-04 | §5.1: no on-output disclaimer in the standalone edition (owner, relayed by the acclerator-r1 session) |
+| 2026-12-04 | §5.1: the standalone edition covers all four accelerator tiers, including team and IT installs (owner "Yes, all tiers", relayed by the acclerator-r1 session) |
