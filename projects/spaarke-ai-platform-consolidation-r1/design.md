@@ -196,6 +196,35 @@ Each move: an inventory of the playbooks that caller runs (#3661 seed and dev ro
 - **Step results on the row.** Results are references, not content (ADR-015); large or many steps need staging, as the NDA harness already does.
 - **Effort.** The kernel extraction plus arguments, cancel and the run record is likely the largest piece of r1. If time runs short, r1 delivers the kernel and the first two caller moves, and r2 finishes the retirement.
 
+### 5.6 Where the durable runs execute: BFF runner or Durable Task (open, 2026-12-04)
+
+Found while preparing the spec. ADR-052 signal F5 ("multi-step durable orchestration: waits, human gates, fan-out/fan-in") points to **Durable Task** in its own host (§7). A hand-rolled Service Bus state machine in the BFF is allowed only with a written reason. §5 did not weigh Durable Task. The owner then raised three facts:
+- a planned **task rules engine** project will likely use the Azure Durable Task Scheduler;
+- AI analysis loads may grow;
+- **Redis** is already in place.
+
+**What (b) decided is the model, not the host.** Control flow is in code, the steps are Actions, inputs are explicit (including "on behalf of"), there are waits, and there is one run record. The contract for that comes from intake's `IIntakeHarness`. That decision stands under either host.
+
+| Factor | BFF runner (intake's, generalised) | Durable Task Scheduler, own host |
+|---|---|---|
+| Already built | Yes: intake, ~450 tests, live on dev | No: a new worker deployable, a task hub per customer stamp (ADR-052 amendment), pipeline, identity, monitoring |
+| Shared with the rules engine | No: two durable orchestrators below the line, which the platform model forbids | Yes, if the rules engine adopts it: one orchestration host for Spaarke |
+| Volume | Every step writes `sprk_processingjob` under the app identity; at high volume Dataverse service-protection limits bite first. Strictly sequential: no fan-out | State in the scheduler's own store; fan-out/fan-in, durable timers and replay built in; workers scale on their own |
+| Redis's part | Can take the claim, heartbeat, cancel flag and idempotency off Dataverse (it is already the scheduled-job lease, `Infrastructure/Scheduling/RedisScheduledJobLease.cs:30`). That narrows the volume gap. It is not a store for state that waits for days (eviction, persistence tier), so step results and waits stay in Dataverse or blob | Not needed for orchestration state; still the BFF cache |
+| AI code location | In the BFF (facades, `ActionRunner`, Dataverse, SPE) | A Durable worker cannot reference `Sprk.Bff.Api` (signal B2). The workable pattern: **Durable orchestrates, the BFF executes**. Each activity is a Service Bus job to an existing BFF `IJobHandler`, and its result returns as an external event. The cost is one more hop and two places to debug |
+| Identity | App-only, in process | App-only across hosts. No user token leaves a request (ADR-052) |
+
+**Which loads need it.** The highest-volume AI work today, profile on upload, is one Action per document, queued per document. It needs no orchestrator: Service Bus and job handlers scale out. Durable Task pays off for **multi-step work at volume**: analysing a data room of hundreds of documents and then aggregating (fan-out/fan-in), many runs waiting at once on approvals or engine jobs, and long timers.
+
+**Recommendation.** Keep (b) as the model and decide the host **with** the rules engine, leaning to Durable Task if that project commits to it:
+1. Do not build a generalised hand-rolled kernel yet. Write the durable-workflow contract host-neutral: steps, inputs, waits, cancel, run record. Take it from `IIntakeHarness`.
+2. Intake keeps its runner unchanged; it is shipping.
+3. Agree one orchestration host with the rules-engine project.
+4. Run a short spike: the same NDA-shaped workflow on Durable Task Scheduler with BFF-executed activities, against intake's runner with Redis claims. Measure Dataverse writes per run, throughput at about 1,000 runs, per-step latency, and the cost and operations per stamp.
+5. Decide the host from the spike. If it is Durable, intake's runner moves onto it later behind the same contract, with its tests as the parity suite.
+
+Phases 1–5 and the caller moves that need no durability (profile fallback removal, pre-fill, REST endpoints) are not affected. Only the Phase 6 kernel waits for this.
+
 **If the owner prefers (c)**: durability has to be built into the coded-workflow runner, and intake keeps a separate runtime, so two multi-step runtimes remain. **If (a)**: §5.2 applies, and OQ-2 would need reopening.
 
 ## 6. Sequencing
