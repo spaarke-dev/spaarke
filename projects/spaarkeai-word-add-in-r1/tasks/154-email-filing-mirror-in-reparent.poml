@@ -46,7 +46,7 @@
     <constraint source="review M3">If a document move fails, or C's owner write is compensated after documents moved (CompensateAsync / RecordOwnerUnsettledException), re-align the documents to C's re-read filing. If that fails too: the filing PATCH, document PUT and child-records PATCH return 409 reasonCode=refile_unfinished with no record names; AI tools return a failed result; inbound/thread callers log CRITICAL; a durable marker on C makes 158's pass retry it regardless of recency. No route returns 2xx while a document of C differs from C.</constraint>
     <constraint source="review M5">On caller-driven paths (the C re-file routes), before any slot is written, CallerRecordAccessProbe confirms as the user Read + AppendTo on every record the mirrored slots will name (primary and secondaries). Any "no" refuses the whole operation with the same body as a non-existent target; nothing is written. App-context paths write only C's stored filing (known limit, stated in the task notes).</constraint>
     <constraint source="owner Q1">A Suggested (unconfirmed) filing writes no document lookups.</constraint>
-    <constraint source="owner Q2 / R3 / review S13">All of C's records are mirrored, limited to columns the shared mapping can derive; `sprk_relatedcommunication`, `sprk_parentdocument`, `sprk_email` and non-derivable columns are never touched. Whether the PRIMARY goes to the direct lookup or `sprk_related{type}` is OPEN (review note, open question): do not write lookups until it is settled.</constraint>
+    <constraint source="owner Q2 / R3 / review S13">All of C's records are mirrored, limited to columns the shared mapping can derive; `sprk_relatedcommunication`, `sprk_parentdocument`, `sprk_email` and non-derivable columns are never touched. Every record, the primary included, goes to the matching `sprk_related{type}` lookup; no new direct-lookup writes (settled 2026-12-04: uac-r2 standing rule, field-mapping-r1 agrees — `DocumentLinkFields.All` already makes `sprk_related*` Filing edges). A direct lookup an email document already holds is cleared when the mirror owns that type.</constraint>
     <constraint source="R6">Mirror C's OWN regarding columns, not the thread's effective filing.</constraint>
     <constraint source="owner Q5 / R11">Email documents only: archives of C and attachments of C (design §1). Hand-linked documents, chat/ACS messages and invoice-submission emails (`sprk_restrictedbysubmission`) are out of scope.</constraint>
     <constraint source="review S10, S12">Floor: after the mirror, no document's stored access value or isolation is lower than before when it held its own narrowing, and never lower than C's. An internal user with a No Access entry on C cannot read its documents after the mirror.</constraint>
@@ -80,7 +80,7 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Confirm on current master every BFF writer of C's regarding (design §5b list, including FieldMappingEndpoints / FieldMappingPushFamily) and the unfile path; record in `notes/154-mirror-notes.md`. Confirm the open lookup question (review note) is settled.</step>
+    <step order="1">Confirm on current master every BFF writer of C's regarding (design §5b list, including FieldMappingEndpoints / FieldMappingPushFamily) and the unfile path; record in `notes/154-mirror-notes.md`. Lookup rule: sprk_related* only (settled).</step>
     <step order="2">Must-fail-before tests for each criterion below.</step>
     <step order="3">Shared mapping in Spaarke.Dataverse; StageArchiveRecordLink uses it (D-218 superseded by name in the design note).</step>
     <step order="4">The mirror: caller check (M5), document moves through 159's core, C re-read, re-align, rollback handling, durable marker, 409 refile_unfinished, index refresh.</step>
@@ -91,7 +91,6 @@
 
   <escalation>
     <trigger>If any BFF writer of C's regarding does not go through ReparentAsync, or unfile takes another path, STOP and report before adding a second call site.</trigger>
-    <trigger>If the direct-vs-related lookup question is not settled when step 3 starts, STOP and ask.</trigger>
     <trigger>If version-conditioned ordering cannot give the concurrency criterion without a lock, STOP and take it to uac-r2 (lease contract change needs its sign-off).</trigger>
     <trigger>If the publish-size delta is ≥ 5 MB, STOP (root CLAUDE.md §10).</trigger>
   </escalation>
@@ -111,7 +110,7 @@
   <acceptance-criteria>
     <criterion testable="true">Re-filing a Resolved email C from X to Y leaves every email document of C filed to Y and not X. Tested routes include the Communication filing PATCH and the field-mapping push re-file of C (FieldMappingEndpoints ~:1858-1904).</criterion>
     <criterion testable="true">Unfiling C clears the mirrored lookups on every email document of C.</criterion>
-    <criterion testable="true">C filed to several records: every record is mirrored per the settled lookup rule; non-derivable columns and the three link columns are unchanged; a contact of only a secondary record sees the document per the narrowing; a secure secondary's container outcome is asserted (two secure answers hold the file).</criterion>
+    <criterion testable="true">C filed to several records: every record (primary included) is written to its sprk_related{type} lookup and no direct lookup is written; non-derivable columns and the three link columns are unchanged; a contact of only a secondary record sees the document per the narrowing; a secure secondary's container outcome is asserted (two secure answers hold the file).</criterion>
     <criterion testable="true">Negative: a Suggested C writes nothing; hand-linked, chat/ACS and invoice-submission documents are untouched.</criterion>
     <criterion testable="true">Negative (M5): a caller lacking Read or AppendTo on any record the slots would name is refused with the non-existent-target body, and nothing is written (C included).</criterion>
     <criterion testable="true">Concurrency (M1): a document re-file and a C re-file run concurrently; both end with the documents equal to C's final filing.</criterion>

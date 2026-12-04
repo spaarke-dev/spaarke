@@ -103,7 +103,7 @@
     <criterion testable="true">A non-lookup edit of an email document, and any edit of a non-email document, behave as before.</criterion>
     <criterion testable="true">Negative (M5, M7): a caller lacking Read or AppendTo on any record the mirrored slots would name gets a body byte-identical to not-found, and nothing is written.</criterion>
     <criterion testable="true">A mirror that cannot finish makes the document PUT and child-records PATCH return 409 refile_unfinished with no record names, and the AI tool a failed result.</criterion>
-    <criterion testable="true">With field-mapping-r1's task 080 merged, a matter→document push onto an email document is refused (this task is not done until that test passes).</criterion>
+    <criterion testable="true">With field-mapping-r1's task 080 merged, a field-mapping push that would write a mirrored lookup of an email document is refused (named in a warning) and the document stays filed with C; plain-data Copy rules onto the email document still apply (this task is not done until that test passes).</criterion>
     <criterion testable="true">The guard fails on a seeded direct write of an email-document lookup and passes on master's code after this task.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
