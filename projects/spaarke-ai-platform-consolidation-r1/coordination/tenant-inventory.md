@@ -1,7 +1,7 @@
 # Dev-tenant Copilot inventory
 
 > **Register of every Spaarke artifact in the dev tenant's Microsoft 365 Copilot surfaces** (Chat, Cowork, Word, Outlook, Home, Copilot Studio, Teams Developer Portal, plus the Entra apps that exist only for them).
-> **Owner of this file:** copilot-platform-coordination. **First written:** 2026-11-23 from repository notes. **Partly checked against the live tenant 2026-11-23** (owner screenshots: agents, Copilot Studio, Plugins page, sources/skills list). Rows marked ❓ still need an owner screenshot (list at the end).
+> **Owner of this file:** spaarke-ai-platform-consolidation-r1 (cross-project AI coordination; copilot-platform-coordination until 2026-12-04, then folded in by the owner). **First written:** 2026-11-23 from repository notes. **Partly checked against the live tenant 2026-11-23** (owner screenshots: agents, Copilot Studio, Plugins page, sources/skills list). Rows marked ❓ still need an owner screenshot (list at the end).
 > **Rule (R4):** a new artifact gets a row here, with owner project and removal plan, **before** it is uploaded. When an artifact is removed, move its row to "Removed" with the date; never delete a row.
 > **Who removes:** every tenant action (admin center, Cowork Customize, Copilot Studio, Teams Developer Portal, Entra) is done by **the owner**. The owning project's session writes the step-by-step instruction and records the result here. Claude sessions never click admin actions or handle secrets.
 

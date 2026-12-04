@@ -327,7 +327,7 @@ def main(argv=None):
             log(f"      {ln}")
         if a.for_upload and not passed:
             raise GateFailure("Copilot registration guard (--for-upload): fix the findings above, or send the "
-                              "register row to copilot-platform-coordination first (R4)")
+                              "register row to the AI coordination session (spaarke-ai-platform-consolidation-r1) first (R4)")
     except GateFailure as ex:
         log(f"\nBUILD FAILED: {ex}")
         return 1

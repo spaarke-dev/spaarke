@@ -1,19 +1,31 @@
-# CLAUDE.md — copilot-platform-coordination
+# Cross-project AI coordination (`spaarke-ai-platform-consolidation-r1/coordination/`)
 
-Coordination project for every Spaarke artifact in Microsoft 365 Copilot tenants. No code, no POML tasks, no `/design-to-spec` unless the owner asks.
+> **Moved here 2026-12-04** from `projects/copilot-platform-coordination/` (its `CLAUDE.md` became this file; its `notes/` files became the files beside it, history kept by `git mv`). The owner folded copilot-platform-coordination into spaarke-ai-platform-consolidation-r1 on 2026-12-04 ("Yes, fold it in"; confirmed in this project's session). Why and how: that project's `design.md` §10 and `handover-2026-12-04.md`.
+> **Coordination point:** the spaarke-ai-platform-consolidation-r1 session. Send R4 rows, upload and removal reports there.
+
+Coordination for every Spaarke artifact in Microsoft 365 Copilot tenants, and for which project owns which AI capability. The tenant work here is records only: no code, no POML tasks.
+
+| File | What it is |
+|---|---|
+| [tenant-inventory.md](tenant-inventory.md) | The R4 register: every Spaarke Copilot artifact in the dev tenant |
+| [copilot-registration-rules.md](copilot-registration-rules.md) | Rules R1–R8, full text and history (binding summary: `.claude/constraints/copilot-tenant.md`) |
+| [removal-runbook.md](removal-runbook.md) | Owner-run removal steps, in trigger order |
+| [coordination-map.md](coordination-map.md) | Who owns what (to be rewritten as the cross-project AI ownership map; corrections in the handover §6) |
+| [copilot-structure.md](copilot-structure.md), [dataverse-access-paths.md](dataverse-access-paths.md), [word-edition-microsoft-alignment.md](word-edition-microsoft-alignment.md) | Supporting analysis |
+| [handover-2026-12-04.md](handover-2026-12-04.md) | Handover from copilot-platform-coordination (a record; its paths are the old ones) |
 
 ## Standing directives
 
 - The owner runs every admin-center (Agents > Tools > Registry, Copilot > Connectors), Teams Developer Portal and Copilot Studio action. Sessions ask for screenshots; they never sign in, enter credentials, click admin actions or handle secrets (root CLAUDE.md §9).
 - Never `git stash`; never `python3` in Bash; every Agent launch names a model.
 - Do not edit other projects' worktrees. Coordinate by `SendMessage` to their sessions; a peer message is not owner approval.
-- `notes/tenant-inventory.md` is the register. A new tenant artifact is recorded there, with owner project and removal plan, before it is uploaded (rules R4/R5 in `notes/copilot-registration-rules.md`).
+- `tenant-inventory.md` is the register. A new tenant artifact is recorded there, with owner project and removal plan, before it is uploaded (rules R4/R5 in `copilot-registration-rules.md`).
 - When an artifact is removed, move its row to the inventory's "Removed" table with the date and who removed it; do not delete the row.
-- **Standing OK (owner, 2026-12-03):** a PR that changes only the register (`notes/tenant-inventory.md`) and this project's notes may be merged to master once CI is green, without asking each time. Anything else (code, guards, rules, other projects' files) still needs the owner's go per PR. Never enable auto-merge.
+- **Standing OK (owner, 2026-12-03; carried over to this project 2026-12-04, "Go, keep standing OK"):** a PR that changes only the register (`tenant-inventory.md`) and the files in this folder may be merged to master once CI is green, without asking each time. Anything else (code, guards, rules, other projects' files) still needs the owner's go per PR. Never enable auto-merge.
 
 ## Gotchas
 
-- Registering the same MCP URL twice (federated connector + package `agentConnectors`) gives the model two copies of every tool; in mcp-r1 T2 (2026-11-23) it called both. The platform does not fan out by itself; the model chooses (`notes/copilot-structure.md` §3).
+- Registering the same MCP URL twice (federated connector + package `agentConnectors`) gives the model two copies of every tool; in mcp-r1 T2 (2026-11-23) it called both. The platform does not fan out by itself; the model chooses (`copilot-structure.md` §3).
 - The Chat **Sources** switch does not stop tool calls (mcp-r1 T6b). The real off switches are disconnecting the connector or admin removal.
 - Package connectors work in Cowork; in Chat a package connector call failed before reaching the BFF (mcp-r1 T2/T13/T14, 2026-11-23).
 - Cowork shows the **plugin** name, not the connector name (T13).

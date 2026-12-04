@@ -103,7 +103,7 @@ A new area is a new route on the same host, for example `/mcp/billing-review`. D
    - the route lists only its own area's tools (`InitializeAndToolsList_WhenEnabledWithAValidToken_Succeed_AndListOnlyTheAreasTools`);
    - the kill switch still gives `503` `mcp.disabled` for the new route;
    - the conformance job runs against the new route (extend `tests/integration/Mcp.Conformance.Host/`).
-7. **Register it with Microsoft 365.** One connector per area, registered once per tenant, using the same Entra client and OAuth registration (a second area connector shares the sign-in, as Phase 0 T14 showed in Cowork). Follow [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) and tell copilot-platform-coordination (GitHub issue #3006). A plugin package for the area carries skills only.
+7. **Register it with Microsoft 365.** One connector per area, registered once per tenant, using the same Entra client and OAuth registration (a second area connector shares the sign-in, as Phase 0 T14 showed in Cowork). Follow [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) and tell the AI coordination session, spaarke-ai-platform-consolidation-r1 (GitHub issue #3667). A plugin package for the area carries skills only.
 8. **Deploy dark.** `Mcp:Enabled` already gates every route; turning it on in an environment is the owner's decision per environment.
 
 ## Verification
