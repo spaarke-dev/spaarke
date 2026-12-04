@@ -361,8 +361,9 @@ r2's position, sent to `specialist-legal-agents-r1` on 2026-12-04 (owner to conf
 | 3 One package rule, identity from the signed-in user | **Agree.** Same skill names in the Claude `plugin.json` and the M365 manifest; connector OAuth; no `AgentId` header | **Agree** for naming; v1 has no connector or app id |
 
 Consequences for v1, taken from the model's §2 (a chat orchestrator can't be trusted to apply rules):
-- v1 outputs must not claim server provenance. Label them "positions applied by Claude from your profile file, not
-  verified by Spaarke", with the standard/profile version the skill read.
+- v1 outputs must not claim server provenance. ~~Label them "positions applied by Claude from your profile file, not
+  verified by Spaarke"~~ (dropped by the D7 amendment below): outputs carry only a provenance line naming the playbook
+  or standard applied, and its version.
 - Firm floors can't be enforced in v1; the deterministic engines are the only local check. Say so in the README.
 - v1's positions seed (§8.4) is generated from the one NDA standard (decision D2: Mutual v1.2), not a separate copy.
 - v1 is the on-ramp to v2: the same skill names switch to calling the server once the connector is installed.
@@ -392,5 +393,10 @@ v1 must **single-source five things** with the connected edition:
 3. the positions schema and topic ids;
 4. the review rules (one source, or a drift check);
 5. the package rules.
+
+**D7 amended (2026-12-04; owner via acclerator-r1, relayed by specialist-legal-agents-r1; PR #3665 §5.1, commit
+`64914bb264`):** no disclaimers on standalone-edition outputs: "we do not need/want to constantly provide disclaimers.
+the user knows they are using an AI tool". A provenance line naming the playbook or standard applied is fine; the
+README may describe the edition's limits (e.g. firm minimums aren't enforced).
 
 Still open: park r2 or fold it into accelerator-r1 (§8.6 Q7).
