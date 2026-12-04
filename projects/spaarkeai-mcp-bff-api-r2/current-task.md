@@ -2,7 +2,7 @@
 
 > **Last Updated**: 2026-12-04 (after compaction)
 > **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: run C tabulated; D1 (#3616) and footer (#3595) live on dev, footer check PASS; waiting on the owner's routing re-run. **Side work:** #3636 live on dev `ace5b6e053` (candidate 60); dev check 901fe5c611: Open in browser PASS, Open in Word blocked by Copilot Cowork ("This link was blocked for safety"); Chat not tried.
-> **Exact next action:** owner answers "remove the Open in Word button, or test it in Copilot Chat first?". Remove → new branch off master, drop the desktop button + DESKTOP_NOT_OPENED from `src/client/widgets/spaarke-search-results/src/App.tsx` and its tests (keep Open in browser), PR, send to uac-r2. Test → browser pane, Copilot Chat mode, "Search Spaarke documents for Brightwater", Open in Word on the .docx hit, record in notes/deploy-dev-049.md. Then ask for the routing re-run, remove C:\wtso and C:\wtrd1 with Remove-WorktreeSafe.ps1. specialist-legal-agents-r1 alignment: D-SLA-1 in notes/decisions.md.
+> **Exact next action:** owner 2026-12-04: remove the desktop button, keep Open in browser (→ Word Online → Open in Desktop App), no download. **PR #3649** (branch `work/spaarkeai-mcp-bff-api-r2-search-no-desktop`, worktree C:\wtso, off master d367ce64cc): widget 171 + guard 49 pass, tsc clean, 908,161 B. Waiting on the owner's merge go; then ask uac-r2 for a candidate, and after LIVE check in Copilot that no Word button shows and Open in browser opens. Then ask for the routing re-run, remove C:\wtso and C:\wtrd1 with Remove-WorktreeSafe.ps1. specialist-legal-agents-r1 alignment: D-SLA-1 in notes/decisions.md.
 
 ## Quick Recovery
 | Field | Value |
@@ -24,7 +24,7 @@
 - #3206 branch (a828a2e8df): rebase, own PR. 090 wrap-up last.
 
 ## Open owner questions
-1. Search widget: remove "Open in Word" (Copilot Cowork blocks `ms-word:`) or test in Chat first?
+1. Merge go for PR #3649 (drop the Open in Word button), then a dev deploy go in uac-r2.
 2. Runs A/B: count as covered by run C?
 3. Re-run setup: non-admin test user, Dataverse connector off, spike tools off dev.
 4. Stray-process prevention proposal (watchdog + Bash pre-check).

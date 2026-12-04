@@ -159,3 +159,7 @@ The owner signed in. mcp-r2 asked Copilot "Search Spaarke documents for Brightwa
 - **Buttons:** every document hit has "Open in browser". The .docx hit also has "Open in Word", and the .eml hits have no desktop button, as designed.
 - **Open in browser: PASS.** Copilot asked "Open external link?" and showed the document's `spaarke.sharepoint.com/.../Doc.aspx?...action=default` address. mcp-r2 pressed "Open link". The browser pane then blocked the new tab, because a popup opens only from the user's own click, not an agent's. No warning bar appeared, so the host took the link.
 - **Open in Word: FAIL, host policy.** Copilot showed "This link was blocked for safety." The widget then showed its own notice: "Copilot did not open the desktop app. Use Open in browser." Cowork refuses the `ms-word:` protocol link. Chat was not tried.
+
+### Owner decision after the #3636 check (2026-12-04)
+
+The owner chose to remove the "Open in Word / Excel / PowerPoint" button and keep "Open in browser". Word Online's own "Open in Desktop App" opens the same document, and edits save back to it. The owner declined a "Download a copy" button: a downloaded file is a disconnected copy, and its edits do not save back to Spaarke. PR #3649 (widget-only; 171 + 49 tests pass; 908,161 B). After it merges, it goes to uac-r2 for the next candidate.
