@@ -300,6 +300,110 @@ public sealed class Issue3154_LinkedTermAffordanceTests : IClassFixture<External
                 .Select(p => p.GetProperty("contactId").GetString()).Should().Equal(Colleague.ToString());
         }
     }
+
+    // ── part 5b: a right Dataverse itself grants is never linked-only for the ceiling (review round 3) ─────────────────────
+    // For a caller Dataverse decides, the user's own term enters the composition at Read only, so the linked contact's Write and
+    // Create are recorded linked-only even where Dataverse grants them too. The Contact Read ceiling a reassign or an assignee on
+    // create asks of the linked term is then asked only when the user WITHOUT the link (Dataverse's answer included) lacks the
+    // right; otherwise the linked user keeps every action it has without the link. The role lacks Read on contact throughout.
+
+    /// <summary>A Dataverse-decided licensed user: its own term is Read on the matter (Dataverse's read set). <paramref name="linked"/>:
+    /// the linked contact's Collaborate grant on top, its Write and Create recorded linked-only (the realistic map). Dataverse answers
+    /// Write and AppendTo on the matter and the event Create privilege when <paramref name="dataverseWrites"/>, else Read only; it
+    /// gives Write on the event row and AppendTo on the Task type in every case.</summary>
+    private void DataverseDecidedUser(bool linked, bool dataverseWrites)
+    {
+        _fixture.Principal = new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = DerivedContact,
+            SystemUserId = SystemUserId,
+            Email = "pat.lawyer@customer.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            MatterAccess = new Dictionary<Guid, AccessRights> { [Matter] = linked ? Collaborate : AccessRights.Read },
+            WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+            DataverseConfirmsWrites = true,
+            LinkedContactOnlyRights = linked
+                ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+                {
+                    [(ExternalGrantRootType.Matter, Matter)] = AccessRights.Write | AccessRights.Create,
+                }
+                : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+            LinkedContactGrantsOpenRecords = linked,
+        };
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter,
+            dataverseWrites ? AccessRights.Read | AccessRights.Write | AccessRights.AppendTo : AccessRights.Read);
+        if (dataverseWrites)
+            _fixture.Probe.HoldsAppOnly(SystemUserId, Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_events", Event, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventTypeRef.EntitySet, EventTypeRef.Task, AccessRights.Read | AccessRights.AppendTo);
+        _fixture.ContactAccess.Answer = Knows(Colleague);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.ContactTable, AccessRights.Read);
+    }
+
+    [Theory]
+    [InlineData("linked, and Dataverse grants Write too", true, true, true)]         // must not fire: the realistic shape
+    [InlineData("no link, Dataverse grants Write", false, true, true)]                // control: the same user without the link
+    [InlineData("linked, Dataverse grants no Write: linked-only", true, false, false)] // must fire
+    public async Task Part5b_Reassign_AWriteDataverseGrants_IsNotLinkedOnly_AndCanReassignAgrees(
+        string because, bool linked, bool dataverseWrites, bool expected)
+    {
+        DataverseDecidedUser(linked, dataverseWrites);
+        OpenEventOnTheMatter();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var list = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        list.StatusCode.Should().Be(HttpStatusCode.OK, await list.Content.ReadAsStringAsync());
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        var row = (await Json(list)).GetProperty("value")[0];
+        row.GetProperty("canEdit").GetBoolean().Should().BeTrue("the edit right itself is not in question");
+        row.GetProperty("canReassign").GetBoolean().Should().Be(expected, "the list: " + because);
+        (await Json(get)).GetProperty("canReassign").GetBoolean().Should().Be(expected, "the single GET: " + because);
+
+        using var patch = await client.PatchAsync($"/api/v1/external/events/{Event}",
+            JsonContent.Create(new { assignedToContactId = Colleague }));
+        if (expected)
+        {
+            patch.StatusCode.Should().Be(HttpStatusCode.NoContent, because + ": " + await patch.Content.ReadAsStringAsync());
+            _fixture.Data.EventUpdates.Should().ContainSingle();
+        }
+        else
+        {
+            patch.StatusCode.Should().Be(HttpStatusCode.Forbidden, because + ": " + await patch.Content.ReadAsStringAsync());
+            (await ReasonCode(patch)).Should().Be(ExternalProjectDataEndpoints.EventAssignDeniedReasonCode);
+            _fixture.Data.EventUpdates.Should().BeEmpty("nothing is written");
+        }
+
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Theory]
+    [InlineData("linked, and Dataverse grants Create too", true, true, HttpStatusCode.Created)]          // must not fire
+    [InlineData("no link, Dataverse grants Create", false, true, HttpStatusCode.Created)]                 // control
+    [InlineData("linked, Dataverse grants no Create: linked-only", true, false, HttpStatusCode.Forbidden)] // must fire
+    public async Task Part5b_CreateEvent_WithAnAssignee_ACreateDataverseGrants_IsNotLinkedOnly(
+        string because, bool linked, bool dataverseWrites, HttpStatusCode expected)
+    {
+        DataverseDecidedUser(linked, dataverseWrites);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.PostAsJsonAsync($"/api/v1/external/matters/{Matter}/events",
+            new { sprk_name = "Hearing", sprk_duedate = "2026-12-01", eventType = "task", assignedToContactId = Colleague });
+
+        response.StatusCode.Should().Be(expected, because + ": " + await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            (await ReasonCode(response)).Should().Be(ExternalProjectDataEndpoints.EventAssignDeniedReasonCode);
+            _fixture.Data.CreateEventCallCount.Should().Be(0, "nothing is written");
+            _fixture.ContactAccess.Calls.Should().BeEmpty("the assignable set is not asked");
+        }
+        else
+        {
+            _fixture.Data.CreateEventCallCount.Should().Be(1);
+        }
+    }
 }
 
 /// <summary>

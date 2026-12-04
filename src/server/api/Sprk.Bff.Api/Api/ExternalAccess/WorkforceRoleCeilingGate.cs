@@ -411,6 +411,13 @@ internal static class WorkforceRoleCeilingGate
     /// <paramref name="roots"/> (<paramref name="used"/>) exists only through the systemuser's linked WorkforceHome contact's
     /// grants — the role must also hold <paramref name="required"/>, as the contact signing in itself would need (the
     /// in-handler checks <see cref="AssignEventContact"/> asks of a workforce contact). An unavailable role admits nothing.
+    /// <para>#3154 part 5b (review round 3): a right Dataverse itself grants is never linked-only. The map records every right
+    /// the linked grant adds above the user's own term, and for a caller Dataverse decides that term enters the composition
+    /// at Read only, so the map lists the linked grant's Write and Create even where Dataverse grants them too. For such a
+    /// caller a root whose map entry names <paramref name="used"/> is therefore asked again through
+    /// <paramref name="rightsWithoutLinkedTerm"/> — the caller's rights on it without the linked-only term, widened by
+    /// Dataverse's own answer (the route's <c>WithDataverseRightsAsync</c> path) — and needs the ceiling only when those
+    /// still lack <paramref name="used"/>. No reader keeps the map's answer (fail closed: the ceiling is required).</para>
     /// </summary>
     internal static async Task<bool> AdmitsLinkedTermAsync(
         CallerPrincipal principal,
@@ -418,6 +425,7 @@ internal static class WorkforceRoleCeilingGate
         IReadOnlyList<WorkforceCeilingRequirement> required,
         IEnumerable<(ExternalGrantRootType RootType, Guid RootId)> roots,
         AccessRights used,
+        Func<(ExternalGrantRootType RootType, Guid RootId), CancellationToken, Task<AccessRights>>? rightsWithoutLinkedTerm,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
@@ -426,9 +434,24 @@ internal static class WorkforceRoleCeilingGate
         if (!await AdmitsAsync(principal, privileges, required, ct).ConfigureAwait(false))
             return false;
 
-        var linkedOnly = principal.SystemUserId is not null
-                         && roots.Any(root => principal.LinkedContactOnlyRights.TryGetValue(root, out var only)
-                                              && (only & used) != AccessRights.None);
+        if (principal.SystemUserId is null)
+            return true;
+
+        var linkedOnly = false;
+        foreach (var root in roots)
+        {
+            if (!principal.LinkedContactOnlyRights.TryGetValue(root, out var only) || (only & used) == AccessRights.None)
+                continue;
+
+            // #3154 part 5b: what the user holds without the link (Dataverse's answer included) decides; the link adds nothing here.
+            if (principal.DataverseConfirmsWrites && rightsWithoutLinkedTerm is not null
+                && ((await rightsWithoutLinkedTerm(root, ct).ConfigureAwait(false)) & used) == used)
+                continue;
+
+            linkedOnly = true;
+            break;
+        }
+
         if (!linkedOnly)
             return true;
 

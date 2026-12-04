@@ -253,6 +253,60 @@ public class ExternalNotificationFeedTests
         feed.Value.Select(i => i.Id).Should().Equal(IdOf(row));
     }
 
+    // ── #3154 part 5b: the secure-root check on the feed's messages decides on the section's binding, not the unbound principal ──
+    // A message on the user's OWN project, also filed to a SECURE matter read only through the linked contact, is reported only
+    // where that contact's own feed could read the matter's messages (the role reads sprk_matter and sprk_communication).
+
+    /// <summary>A licensed user reading <paramref name="project"/> itself, and Read on the secure <paramref name="matter"/> — only
+    /// through its linked contact's grants when <paramref name="matterLinkedOnly"/>, else its own.</summary>
+    private static CallerPrincipal LinkedSystemUserWithOwnProject(Guid project, Guid matter, bool matterLinkedOnly) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Guid.NewGuid(),
+        SystemUserId = Guid.NewGuid(),
+        Email = "pat.lawyer@customer.test",
+        ProjectAccess = new[] { new CallerProjectAccess { ProjectId = project, Rights = AccessRights.Read } },
+        MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = AccessRights.Read },
+        LinkedContactOnlyRights = matterLinkedOnly
+            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, matter)] = AccessRights.Read }
+            : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+    };
+
+    public static TheoryData<string, bool, string?, bool> SecureRootOnTheLinkedTermCases => new()
+    {
+        // must fire: the contact's own feed could not read the secure matter
+        { "linked-only secure matter, role lacks Read on sprk_matter", true, "sprk_matter", false },
+        { "linked-only secure matter, role lacks Read on sprk_communication", true, "sprk_communication", false },
+        // must not fire: the role lets the contact read the matter's messages
+        { "linked-only secure matter, role holds the message read set", true, null, true },
+        // must not fire: the secure matter is the user's own, never ceiling-bound
+        { "the user's own secure matter, role lacks Read on sprk_matter", false, "sprk_matter", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(SecureRootOnTheLinkedTermCases))]
+    public async Task Part5b_AMessageAlsoFiledToASecureRootReadOnlyThroughTheLinkedTerm_FollowsTheSectionsBinding(
+        string because, bool matterLinkedOnly, string? roleLacksRead, bool expected)
+    {
+        var project = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        _roots.AddSecureRoot(ExternalGrantRootType.Matter, matter);
+        var dual = Message("sprk_regardingproject", project, Now.AddHours(-1));
+        dual["_sprk_regardingmatter_value"] = El(matter.ToString("D"));
+        _data.Name(project, "Project Alpha");
+        _data.Name(matter, "Matter Beta");
+        var ceiling = roleLacksRead is null
+            ? WorkforceRoleCeiling.Available(Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite)
+            : EveryRoutePrivilegeWithout(roleLacksRead, AccessRights.Read);
+
+        var feed = Body(await FeedForSystemUser(LinkedSystemUserWithOwnProject(project, matter, matterLinkedOnly), ceiling));
+
+        if (expected)
+            feed.Value.Select(i => i.Id).Should().Equal(new[] { IdOf(dual) }, because);
+        else
+            feed.Value.Should().BeEmpty(because);
+    }
+
     [Fact]
     public async Task LinkedTerm_TheEbillingSection_NeverReadsForASystemUser_WhateverTheRole()
     {
