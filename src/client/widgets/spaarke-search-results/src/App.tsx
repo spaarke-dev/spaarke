@@ -5,18 +5,19 @@
  * holds no token and opens no connection (empty CSP): every read is a tool call through the host, and a link opens only through the host's
  * `openLink`. Fluent v9 semantic tokens only; no colour is written here.
  *
- * Opening a document: every hit of a document search has an "Open in browser" button and, for a Word, Excel or PowerPoint file, an "Open in
- * Word" / "Open in Excel" / "Open in PowerPoint" button (record hits have none). A click asks `spaarke_get_document` for that document's links
- * through the same transport (once per document for the life of the opening result; a new result starts the cache again), then hands the chosen
- * link to the host's `openLink`. While a hit's links load, its buttons stay focusable (`disabledFocusable`, NFR-09). A link that is missing,
- * an answer that is an error, or a host that declines the link is said in a warning bar, never silently dropped. The hit's title link is
- * unchanged: it still opens the Dataverse record through the host.
+ * Opening a document: every hit of a document search has an "Open in browser" button (record hits have none). A click asks
+ * `spaarke_get_document` for that document's links through the same transport (once per document for the life of the opening result; a new
+ * result starts the cache again), then hands its browser link to the host's `openLink`. While a hit's links load, its button stays focusable
+ * (`disabledFocusable`, NFR-09). A link that is missing, an answer that is an error, or a host that declines the link is said in a warning bar,
+ * never silently dropped. The hit's title link is unchanged: it still opens the Dataverse record through the host.
+ *
+ * There is no "Open in Word" button: Copilot blocks `ms-word:` links "for safety" (dev check 2026-12-04), so it could only ever show a warning.
+ * An Office file opened in the browser opens in Word / Excel / PowerPoint Online, whose own "Open in Desktop App" edits the same document in place.
  *
  * Nothing the widget cannot do is drawn:
  *  - a hit with no link has a plain title (the component links a title only when it has a `url`);
  *  - "Load more" appears only when the tool advised a next offset AND the host sent the call's arguments (a further call needs them);
- *  - the score badge the component always draws is hidden, because the tools expose no score (D-035-score);
- *  - an Open in Word/Excel/PowerPoint button appears only for a file type that has a desktop app.
+ *  - the score badge the component always draws is hidden, because the tools expose no score (D-035-score).
  * Text from a hit is rendered by the component as React text, never HTML.
  */
 import * as React from 'react';
@@ -40,7 +41,6 @@ import { useWidgetMcpTransport } from '../../shared/mcp/widgetMcpTransport';
 import {
   DOCUMENT_NOT_OPENABLE,
   GET_DOCUMENT_TOOL,
-  desktopAppOf,
   nextCallArguments,
   noticesFor,
   parseDocumentLinks,
@@ -49,7 +49,6 @@ import {
   safeLink,
   toResultItems,
   type ParsedDocumentLinks,
-  type SearchHit,
   type SearchPage,
 } from './search/searchResults';
 
@@ -95,7 +94,6 @@ export const RESULT_WAIT_MS = 45_000;
 
 const NO_RESULT = 'No search results arrived. Ask again in the chat.';
 const LINK_NOT_OPENED = 'Your host did not open that link. Open the record from the Spaarke Console.';
-const DESKTOP_NOT_OPENED = 'Copilot did not open the desktop app. Use Open in browser.';
 
 const NO_PAGES: SearchPage[] = [];
 
@@ -112,8 +110,6 @@ interface LinkCache {
   byDocument: Map<string, Extract<ParsedDocumentLinks, { status: 'links' }>>;
 }
 
-type OpenTarget = 'browser' | 'desktop';
-
 function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
   const styles = useStyles();
   const { isConnected, error, openLink, toolResult, toolInput } = useMcpHost();
@@ -128,9 +124,9 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [linkError, setLinkError] = React.useState(false);
-  // The warning an Open button leaves: the tool's own text, the fixed sentence, or the desktop-app notice.
+  // The warning the Open button leaves when a document has no link: the tool's own text or the fixed sentence.
   const [openNotice, setOpenNotice] = React.useState<string | null>(null);
-  // The documents whose links are being fetched; each one's buttons are busy until its answer is in.
+  // The documents whose links are being fetched; each one's button is busy until its answer is in.
   const [fetching, setFetching] = React.useState<ReadonlySet<string>>(() => new Set());
   const [gaveUp, setGaveUp] = React.useState(false);
 
@@ -191,7 +187,7 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
   }, [next, loading, transport, toolResult]);
 
   // A link opens only through the host. The component renders a real anchor for a hit with a link (`target="_blank"`); a click on any anchor
-  // inside the list is taken here, never left to the frame, and handed to the host's openLink. The Open buttons are buttons, not anchors,
+  // inside the list is taken here, never left to the frame, and handed to the host's openLink. The Open button is a button, not an anchor,
   // so `closest('a')` finds nothing for them and this handler leaves them to their own onClick.
   const openThroughHost = React.useCallback(
     async (event: React.SyntheticEvent) => {
@@ -236,7 +232,7 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
   );
 
   const openDocument = React.useCallback(
-    async (documentId: string, target: OpenTarget) => {
+    async (documentId: string) => {
       if (fetching.has(documentId)) return; // a disabledFocusable button still reports a click on some hosts; one fetch per document at a time
       setLinkError(false);
       setOpenNotice(null);
@@ -254,7 +250,7 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
       }
       if (currentResult.current !== source) return; // a new search replaced the list while the links loaded
 
-      const url = links.status === 'links' ? (target === 'browser' ? links.webUrl : links.desktopUrl) : undefined;
+      const url = links.status === 'links' ? links.webUrl : undefined;
       if (links.status === 'error' || !url) {
         setOpenNotice(links.status === 'error' ? links.message : DOCUMENT_NOT_OPENABLE);
         return;
@@ -266,45 +262,27 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS }: { resultWaitMs?: number }) {
         opened = false;
       }
       if (currentResult.current !== source || opened) return;
-      if (target === 'browser') setLinkError(true);
-      else setOpenNotice(DESKTOP_NOT_OPENED);
+      setLinkError(true);
     },
     [fetching, linksOf, openLink]
   );
 
-  const hitById = React.useMemo(() => new Map<string, SearchHit>(shown.map(hit => [hit.id, hit])), [shown]);
   const documentsOnly = first !== null && first.kind === 'documents';
   const renderResultActions = React.useCallback(
     (result: SearchResultItem): React.ReactNode => {
-      const app = desktopAppOf(hitById.get(result.id)?.fileType);
       const busy = fetching.has(result.id);
-      // disabledFocusable, not disabled: a disabled button drops keyboard focus to the page (NFR-09). The labels stay; the busy state is
-      // the spinner beside them.
+      // disabledFocusable, not disabled: a disabled button drops keyboard focus to the page (NFR-09). The label stays; the busy state is
+      // the spinner beside it.
       return (
         <div className={styles.actions} role="group" aria-label={`Open ${result.title}`} aria-busy={busy}>
-          <Button
-            size="small"
-            appearance="secondary"
-            disabledFocusable={busy}
-            onClick={() => openDocument(result.id, 'browser')}
-          >
+          <Button size="small" appearance="secondary" disabledFocusable={busy} onClick={() => openDocument(result.id)}>
             Open in browser
           </Button>
-          {app ? (
-            <Button
-              size="small"
-              appearance="subtle"
-              disabledFocusable={busy}
-              onClick={() => openDocument(result.id, 'desktop')}
-            >
-              {`Open in ${app}`}
-            </Button>
-          ) : null}
           {busy ? <Spinner size="tiny" label="Getting the links" labelPosition="after" /> : null}
         </div>
       );
     },
-    [hitById, fetching, openDocument, styles.actions]
+    [fetching, openDocument, styles.actions]
   );
 
   const pastTheEnd = first !== null && shown.length === 0 && first.offset > 0;
