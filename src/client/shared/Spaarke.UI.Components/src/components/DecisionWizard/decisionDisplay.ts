@@ -248,6 +248,8 @@ const WARNING_TEXT: Record<string, string> = {
   inquiry_email_not_archived: 'The inquiry email was sent, but a copy of it could not be saved to the matter.',
   inquiry_replies_not_tracked:
     'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.',
+  inquiry_reply_routing_not_checked:
+    "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand.",
   // Task 168 (D-194): the task was created and the decision recorded; only the email did not go.
   assignee_email_not_sent: 'The task was assigned, but the email to the assignee could not be sent.',
   assignee_email_missing: 'The task was assigned, but the assignee has no email address, so no email was sent.',

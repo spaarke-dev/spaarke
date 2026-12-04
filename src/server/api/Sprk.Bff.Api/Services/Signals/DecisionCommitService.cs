@@ -153,7 +153,13 @@ public sealed record DecisionCommitStep(
     IReadOnlyList<DecisionCommitRef> PossiblyWritten,
     string? ReasonCode,
     string? Detail,
-    string? Warning = null);
+    string? Warning = null)
+{
+    /// <summary>DI-195 (#3617): further warnings of a finished step, after <see cref="Warning"/>. Not serialized (the step's JSON is unchanged);
+    /// they join the result's flat <c>warnings</c> list.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string>? AlsoWarnings { get; init; }
+}
 
 /// <summary>What happened to one Signal at step 6.</summary>
 /// <param name="State">Acted, Dismissed, InquirySent (D-119: left open, Acknowledged, linked to the record) or Unchanged.</param>
@@ -1581,7 +1587,13 @@ public sealed class DecisionCommitService
         var warnings = signals.Where(s => s.Warning is not null).Select(s => s.Warning!).ToList();
 
         // A step that finished (Done) with a warning of its own: the budget inquiry sent but its .eml was not archived (D-216).
-        warnings.AddRange(executed.Where(e => !string.IsNullOrEmpty(e.Warning)).Select(e => e.Warning!));
+        // DI-195 (#3617): a step can carry more than one (AlsoWarnings), so a failed archive does not hide the replies warning.
+        foreach (var step in executed)
+        {
+            if (!string.IsNullOrEmpty(step.Warning))
+                warnings.Add(step.Warning);
+            warnings.AddRange(step.AlsoWarnings ?? []);
+        }
 
         warnings.AddRange(await _followUps.AfterRecordedAsync(p.MatterId, executed, p.Resolution == Resolution.Dismissed ? p.Resolved : [], writeCt).ConfigureAwait(false));
         progress.FollowUpsRan = true;
@@ -2513,7 +2525,8 @@ public sealed class DecisionCommitService
             outcome.PossiblyWritten.Select(w => new DecisionCommitRef(w.Entity, w.Id)).ToList(),
             outcome.ReasonCode,
             outcome.Detail,
-            outcome.Warning);
+            outcome.Warning)
+        { AlsoWarnings = outcome.AlsoWarnings };
 
     private static IReadOnlyList<DecisionRecordStep> ProjectedSteps(Prepared p) =>
         p.Offered.Select(o => new DecisionRecordStep(

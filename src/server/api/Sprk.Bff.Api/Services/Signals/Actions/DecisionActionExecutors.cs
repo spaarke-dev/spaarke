@@ -114,6 +114,10 @@ public sealed record DecisionActionOutcome(
     string? Warning = null,
     DecisionSendFailure? SendFailure = null)
 {
+    /// <summary>DI-195 (#3617): further commit warnings of a finished step, after <see cref="Warning"/> (which stays the first). Server-side
+    /// only: the step's JSON still carries the one <see cref="Warning"/>; the commit result's flat <c>warnings</c> list carries them all.</summary>
+    internal IReadOnlyList<string>? AlsoWarnings { get; init; }
+
     /// <summary>Records whose write got no clear answer (5xx, timeout, transport failure): they MAY have changed. Empty unless
     /// <see cref="DecisionActionStatus.Failed"/>.</summary>
     public IReadOnlyList<DecisionRecordRef> PossiblyWritten => PossiblyWrittenRecords ?? [];
@@ -1866,10 +1870,15 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication));
                 // D-216: a sent inquiry whose .eml was not archived is still Done (the email is out), with a commit warning.
                 var done = DecisionActionOutcome.Done(code, [.. written]);
-                // DI-195 (#3617): one warning slot; the archival warning (the older, unchanged) wins, else replies that will not be tracked.
-                if (!string.IsNullOrWhiteSpace(result.ArchivalWarning))
-                    return done with { Warning = BudgetInquiryExecutor.EmailNotArchivedWarning };
-                return result.RepliesNotTracked ? done with { Warning = BudgetInquiryExecutor.RepliesNotTrackedWarning } : done;
+                // DI-195 (#3617): every warning that applies, in this order; the first stays the step's Warning (so a step with only the
+                // archival warning is exactly what it was), the rest ride as AlsoWarnings into the commit result's warnings list.
+                var warnings = new List<string>(3);
+                if (!string.IsNullOrWhiteSpace(result.ArchivalWarning)) warnings.Add(BudgetInquiryExecutor.EmailNotArchivedWarning);
+                if (result.RepliesNotTracked) warnings.Add(BudgetInquiryExecutor.RepliesNotTrackedWarning);
+                if (result.ReplyRoutingNotChecked) warnings.Add(BudgetInquiryExecutor.ReplyRoutingNotCheckedWarning);
+                return warnings.Count == 0
+                    ? done
+                    : done with { Warning = warnings[0], AlsoWarnings = warnings.Count > 1 ? warnings.Skip(1).ToList() : null };
             case BudgetInquiryOutcome.NotConfirmed or BudgetInquiryOutcome.Invalid:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter,
                     Fixed("The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));

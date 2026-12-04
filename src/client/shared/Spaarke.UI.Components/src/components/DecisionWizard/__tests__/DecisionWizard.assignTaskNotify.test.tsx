@@ -155,6 +155,14 @@ describe('Assign Task: Send email notification', () => {
     );
     expect(text).not.toContain('inquiry_replies_not_tracked');
   });
+
+  it('DI-195: an inquiry whose reply routing could not be checked reads as a sentence, not a code', () => {
+    const text = describeWarning('inquiry_reply_routing_not_checked');
+    expect(text).toBe(
+      "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand."
+    );
+    expect(text).not.toContain('inquiry_reply_routing_not_checked');
+  });
 });
 
 describe('must not fire', () => {
