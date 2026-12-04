@@ -139,6 +139,29 @@ public partial class FieldMappingPushFamilyContractTests
         world.Host.Writes.Should().BeEmpty("a preview writes nothing");
     }
 
+    /// <summary>Fail closed: when the marker read faults, the push fails before any child is written.</summary>
+    [Fact]
+    public async Task Apply_WhenTheMarkerReadFaults_WritesNothing()
+    {
+        await using var world = await DocumentFamilyAsync("sprk_isemailarchive", true);
+        world.Host.Entities
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_document" && q.ColumnSet.Columns.Contains("sprk_isemailarchive")),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("marker read failed"));
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            childIds = new[] { ChildA, ChildB },
+        });
+
+        response.IsSuccessStatusCode.Should().BeFalse(await response.Content.ReadAsStringAsync());
+        world.Host.Writes.Should().BeEmpty("nothing is written when the email documents cannot be told apart");
+    }
+
     /// <summary>Must not fire: a push onto another table never reads the document markers.</summary>
     [Fact]
     public async Task Apply_OntoAnotherTable_NeverReadsTheDocumentMarkers()

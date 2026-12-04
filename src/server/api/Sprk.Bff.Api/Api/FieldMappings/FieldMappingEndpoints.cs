@@ -1672,7 +1672,6 @@ public static class FieldMappingEndpoints
                             ErrorMessage = EmailDocumentMappingTargets.SkipWarning(rule.TargetField),
                             RecordId = childRecordId,
                         });
-                        emailDocumentSkippedColumns?.Add(rule.TargetField);
                         continue;
                     }
 
@@ -2051,6 +2050,13 @@ public static class FieldMappingEndpoints
                 }
 
                 fieldResults.AddRange(recordFieldResults);
+
+                // Task 080: a column is named only from a child whose results are reported (a child refused whole is not).
+                if (emailDocumentSkippedColumns is not null)
+                {
+                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped))
+                        emailDocumentSkippedColumns.Add(skip.TargetField);
+                }
             }
             catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnsettledException)
             {

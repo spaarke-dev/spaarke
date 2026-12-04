@@ -138,9 +138,10 @@ internal static class FieldMappingPushFamily
                     var childPlanned = planned
                         .Where(p => !EmailDocumentMappingTargets.Refuses(input.TargetEntity, p.Rule.TargetField, isEmailDocument))
                         .ToList();
+                    var childSkips = new List<FieldMappingResultDto>();
                     foreach (var refused in planned.Except(childPlanned))
                     {
-                        emailDocumentSkips.Add(new FieldMappingResultDto
+                        childSkips.Add(new FieldMappingResultDto
                         {
                             SourceField = refused.Rule.SourceField,
                             TargetField = refused.Rule.TargetField,
@@ -194,6 +195,8 @@ internal static class FieldMappingPushFamily
                         continue;
                     }
 
+                    // Task 080: listed only for a child the apply would write (as the apply reports it).
+                    emailDocumentSkips.AddRange(childSkips);
                     changes.AddRange(childChanges);
                 }
             }

@@ -1296,7 +1296,9 @@ internal sealed partial class RecordCreationService
                 if (EmailDocumentMappingTargets.Refuses(table, column, isEmailDocument))
                 {
                     // Task 080: an email document's record links follow its email (one writer); a mapping rule never fills one.
-                    report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappedValueEmailDocumentLink));
+                    report.Add(HoldsValue(row, column)
+                        ? RecordRepairField.Present(RecordRepairPart.Mapping, column)
+                        : RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappedValueEmailDocumentLink));
                     continue;
                 }
 
