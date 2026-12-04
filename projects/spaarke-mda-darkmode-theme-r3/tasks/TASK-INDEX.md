@@ -1,7 +1,7 @@
 # Task Index — spaarke-mda-darkmode-theme-r3
 
 > **Created**: 2026-11-29 by `task-create` (via `/project-pipeline`)
-> **Total**: 35 tasks · Rigor: FULL 21 · STANDARD 13 · MINIMAL 1 (043 added 2026-12-04, owner)
+> **Total**: 36 tasks · Rigor: FULL 22 · STANDARD 13 · MINIMAL 1 (043, 044 added 2026-12-04, owner)
 > Status tokens: `[open]` `[wip]` `[done]` `[escalated]` `[blocked]` `[cancelled]` `[deferred]` (task-create Step 5). After any status write run `pwsh scripts/check-task-status-drift.ps1`.
 
 ## Tasks
@@ -28,9 +28,10 @@
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | ✅ [done] | 011, 013, 020 | Group C | opus / high |
 | 033 | VisualHost "+" dialog titles (FR-17) | 3 Bypassing surfaces | ✅ [done] | none | Group B | sonnet / high |
 | 040 | Theme switch per table + command-bar standard + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004, 043 | serial | sonnet / xhigh |
-| 041 | Import Theme switch ribbon on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 022 | main (owner go) | sonnet / high |
+| 041 | Import Theme switch + command bars on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 044, 022 | main (owner go) | sonnet / high |
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
 | 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | 🔲 [open] | 002, 004 | main | sonnet / high |
+| 044 | Command-bar standard per table, owner-approved (owner, 2026-12-04) | 4 Switch reach | 🔲 [open] | 040, 043 | serial | sonnet / high |
 | 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔄 [wip] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | 🔲 [open] | 045, 041 | main | sonnet / high |
 | 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | ✅ [done] | 010–013, 020–023, 030–032 | serial | sonnet / high |
@@ -55,7 +56,7 @@ Concurrency cap: 6 agents per wave.
 - **Wave 3** (parallel, 4 agents): 021, 030, 031, 032. Prerequisites: 020, 011, 012, 013. Goal-eligible: NO. 021 is a SpaarkeAi hot path, and the wave spans 8 PCF consumers.
 - **Serial chain**: 022, then 023, then 042. They share `themeStorage.ts`, `useTheme.ts` and `App.tsx`. Goal-eligible: NO (1–2 task waves).
 - **After 022**: 025 (logo; `sprk_ThemeMenu.js` only), alongside 023. Its PR merges after 020's, which carries ADR-006 revision 2.2.
-- **After 004**: 043 (ribbon review, read-only), then 040, then 041 (main, owner go). Spike B failed: per-table route (decisions.md#ribbon-route).
+- **After 004**: 043 (ribbon review, read-only; owner reviews one page), then 040, then 044 (approved command bars), then 041 (main, owner go; one import per table). Spike B failed: per-table route (decisions.md#ribbon-route).
 - **After 023**: 050, then 051 (main, `.claude/`).
 - **Deploy**: 045 (main, owner go), then 046.
 - **Phase 6, only if spike A passes**: Group D (060; 064 cancelled by 001); then 061 with 062 (main, same PR); 063 (owner decision); then 065 (owner go). Goal-eligible: NO (deploy, ADR amendment, owner decisions).
@@ -76,7 +77,7 @@ Tasks in the same group can run simultaneously once prerequisites are met.
 
 ## Critical Path
 
-002 → 004 → 043 → 040 → 041 → 046 (Theme switch reach), and 003 → 060 → 061/062 → 065 (record launches).
+002 → 004 → 043 → 040 → 044 → 041 → 046 (Theme switch reach), and 003 → 060 → 061/062 → 065 (record launches).
 Theme module chain: 020 → 021 → 022 → 023 → 050.
 
 ## Main-session follow-ups

@@ -18,7 +18,7 @@
     <estimated-effort>4-6 hours</estimated-effort>
   </metadata>
 
-  <prompt>Author ONE source definition for the Light/Dark Theme switch, with a `{table}` placeholder, and a checked-in table list; plus `Set-ThemeSwitchRibbon.ps1` (dry run by default, `-Apply`, `-Verify`) that merges the definition into EACH listed table's own entity ribbon (HomepageGrid and main Form) from a fresh live export, replacing the 11 per-entity `sprk.ThemeMenu.*` copies, removes the global `sprk.Global.ThemeMenu.*` action, and applies the owner's command-bar standard fixes that task 043 hands over. Delete the stale theme ribbon sources. Source only: no Dataverse write in this task.</prompt>
+  <prompt>Author ONE source definition for the Light/Dark Theme switch, with a `{table}` placeholder, and a checked-in table list; plus `Set-ThemeSwitchRibbon.ps1` (dry run by default, `-Apply`, `-Verify`) that merges the definition into EACH listed table's own entity ribbon (HomepageGrid and main Form) from a fresh live export, replacing the 11 per-entity `sprk.ThemeMenu.*` copies, removes the global `sprk.Global.ThemeMenu.*` action, and applies the command-bar changes in `command-bar-standard.json` (content from task 044) in the same per-table merge, so each table is imported once. Delete the stale theme ribbon sources. Source only: no Dataverse write in this task.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse RibbonDiffXml (CustomAction, CommandDefinition, EnableRule, template locations), solution export/import and PowerShell with Pester.</role>
   <goal>`infrastructure/dataverse/ribbon/ThemeSwitch/` holds the one definition, `Set-ThemeSwitchRibbon.ps1`, a README and fixtures; `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1` passes over the fixtures; the stale theme ribbon sources are gone; the dry run exits 0 on the checked-in sources.</goal>
 
@@ -27,7 +27,7 @@
     <relevant-files>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/theme-switch.template.xml</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/theme-switch.tables.json (the table list from 043; adding a table is one line)</file>
-      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json (043's fixes per table: elements to hide, New-button label/icon, button order)</file>
+      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json (schema and loader here; content authored by task 044 from the owner-approved review)</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/README.md</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/</file>
