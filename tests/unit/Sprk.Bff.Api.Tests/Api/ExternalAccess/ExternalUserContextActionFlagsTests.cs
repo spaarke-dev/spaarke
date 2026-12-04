@@ -214,6 +214,22 @@ public sealed class ExternalUserContextActionFlagsTests
         map[ExternalGrantRootType.WorkAssignment].Should().Be(InvoiceCoreRecordKind.WorkAssignment);
     }
 
+    [Theory]
+    [InlineData(WorkforceRoleCeilingGate.MatterTable)]
+    [InlineData(WorkforceRoleCeilingGate.ProjectTable)]
+    [InlineData(WorkforceRoleCeilingGate.WorkAssignmentTable)]
+    public void The_submit_flow_ceiling_names_Read_on_its_own_core_table(string coreTable)
+    {
+        // ebilling-r1 #3632 narrows ListInvoiceFirmRecords to Create on the submission table; the picker then needs Read on the kind's
+        // own table (SubmitInvoiceFlowTo). Must-fire: without the explicit Read the flag could say yes for a kind the picker leaves out.
+        var ceiling = ExternalUserContextEndpoint.SubmitFlowCeiling(coreTable);
+
+        ceiling.Should().Contain(r => r.Table == coreTable && r.Rights.HasFlag(AccessRights.Read));
+        // Must-not-fire: the rest of the flow is still required (the submit and the status read).
+        ceiling.Should().Contain(WorkforceRoleCeilingGate.SubmitInvoiceTo(coreTable));
+        ceiling.Should().Contain(WorkforceRoleCeilingGate.ReadInvoiceSubmissionsWithInvoice);
+    }
+
     [Fact]
     public void A_value_outside_the_enum_has_no_invoice_kind()
     {
