@@ -151,3 +151,11 @@ The received message (owner's inbox, from the shared mailbox) ends with:
 - The text "This message is filed with Spaarke regarding a Spaarke record. Ref: <token>". Small grey text under a faint line, as #3595 intended.
 
 `sprk_body` stores the body without the footer: the footer is added at send time, not filed.
+
+### Search open buttons (#3636) on dev ace5b6e053, 2026-12-04 ~14:15Z (Cowork, browser pane, owner's account)
+
+The owner signed in. mcp-r2 asked Copilot "Search Spaarke documents for Brightwater". Copilot opened Cowork, which showed the Spaarke search window.
+
+- **Buttons:** every document hit has "Open in browser". The .docx hit also has "Open in Word", and the .eml hits have no desktop button, as designed.
+- **Open in browser: PASS.** Copilot asked "Open external link?" and showed the document's `spaarke.sharepoint.com/.../Doc.aspx?...action=default` address. mcp-r2 pressed "Open link". The browser pane then blocked the new tab, because a popup opens only from the user's own click, not an agent's. No warning bar appeared, so the host took the link.
+- **Open in Word: FAIL, host policy.** Copilot showed "This link was blocked for safety." The widget then showed its own notice: "Copilot did not open the desktop app. Use Open in browser." Cowork refuses the `ms-word:` protocol link. Chat was not tried.
