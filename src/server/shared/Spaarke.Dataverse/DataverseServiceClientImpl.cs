@@ -558,6 +558,34 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DocumentEntity>> GetDocumentSearchDetailsAsync(
+        IReadOnlyCollection<Guid> documentIds, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        var ids = documentIds.Where(id => id != Guid.Empty).Distinct().Select(id => (object)id).ToArray();
+        if (ids.Length == 0)
+        {
+            return Array.Empty<DocumentEntity>();
+        }
+
+        // One query for the page instead of one Retrieve per result (#3500). Only the columns a search result shows; no
+        // statecode filter, so an inactive document reads the same as through GetDocumentAsync.
+        var query = new QueryExpression("sprk_document")
+        {
+            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person
+            // (GitHub #3677).
+            ColumnSet = new ColumnSet(
+                "sprk_documentname", "createdon", "modifiedon",
+                "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
+            TopCount = ids.Length,
+        };
+        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids));
+
+        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        return results.Entities.Select(MapToDocumentEntity).ToList();
+    }
+
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
     {
         // task 064 (ADR-040 Path A, spec §13.5 / FR-22): sprk_chathistory is no longer selected —
