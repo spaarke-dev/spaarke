@@ -337,3 +337,9 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [x] **Wording:** on a matter with two or more law firms, Create Invoice's Firm step says "This record has more than one law firm. Pick the one that issued this invoice." It no longer says "Your account belongs to more than one firm". *(Claude 2026-12-01: pass on MAT-000113 → Billing → Invoices → New Invoice; cancelled, nothing submitted.)*
 - [x] **Firm list:** a list of two firms shows no scrollbar. *(Claude 2026-12-01: pass for two firms; a long list not tried, as there is no such record.)* A long list scrolls down only, with the thin grey scrollbar.
 - [ ] **Portal unchanged in words:** the firm portal's submit page still says "Your account belongs to more than one firm…" (its firm list gets the same thin scrollbar).
+
+## AH. Portal invoice submit: record list and "can submit" flag (#3632 + #3630, master 608b7b7cb9): after uac-r2's dev BFF candidate 60 (carries both) and spa-r4's next external portal deploy
+
+- [ ] **Partner firm user, unchanged:** in the firm portal, Submit invoice lists the same matters, projects and work assignments as before.
+- [ ] **Workforce user (only if dev has one set up):** the record list offers only the record types that user's role can submit invoices to, and the portal offers Submit invoice only on those records. A role that can submit to none of them sees an empty list, not an error.
+- **Not hand-checkable:** Retry on the record list after a failed or partial read (#3631) needs a failing read; covered by the wizard's tests.
