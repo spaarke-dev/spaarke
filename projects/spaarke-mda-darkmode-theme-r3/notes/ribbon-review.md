@@ -821,7 +821,9 @@ No issue was filed (owner wants to see the review first). Draft issue texts are 
 12. Default-bar tables (87 tables with no customization): apply the three hides to all of them (87 per-table imports of diffs; one merge) or only to tables users open? The review recorded all.
 13. Hiding "Show Chart", "Flow", "Email a Link" removes them for everyone, including users who use them; confirm that is intended.
 
-## 11. Draft issues (not filed)
+## 11. Draft issues (filed 2026-12-04 after the owner saw the review page)
+
+Filed as: drafts 1 and 2 -> comment on #3393; draft 3 -> comment on #3256; draft 4 -> #3641; draft 5 -> #3642; draft 6 -> #3643; draft 7 -> #3644; draft 8 -> #3645. Task 044 changes a button another project owns only after that project agrees on its issue (#3641 To Do, #3642 wizard family incl. Playbook Library and the Create menu, #3643 native-create New).
 
 Public-repo safe: rules and findings only. Labels shown are the owning project/family.
 
