@@ -772,3 +772,4 @@ On that path the request's decision is the only authority and must be positive: 
 - uac-r2 BEFORE from its local address, then this session added `IntakePipeline__Doors__FrontDoor = true` on `spaarke-bff-dev` at **2026-12-04T15:46:04Z** (read-back: true). Nothing else changed. Live code `ace5b6e053`.
 - Rollback: delete the setting (the door is off by default).
 - Owed on the first real run: confirm a plain request decides `ResolvedFallback` (else every run holds, safely).
+- **uac-r2 GATE PASS** for the door switch (15:46:04Z–16:17Z, code `ace5b6e053`): no intake or FrontDoor warnings. The window's 12 exceptions were inbound-email processing errors that predate the write (also at 04:53–05:08Z); uac-r2 is handling them. The setting stays on.
