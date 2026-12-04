@@ -32,7 +32,7 @@
 ## Peer coordination
 - **uac-r2**: dev deploys with the owner's go per SHA.
 - **specialist-legal-agents-r1** (starting session): its spike tools on dev `/mcp/legal-operations` compete in routing (21 `spike_get_profile` calls during run C).
-- **COPILOT-PLATFORM-COORDINATION:** register row C3 is v1.1.0.
+- **spaarke-ai-platform-consolidation-r1** (session `local_eb6b8a72-956c-4807-9ba2-543f707c39e9`): since 2026-12-04 it owns Copilot coordination (copilot-platform-coordination was folded in; the register, R1–R8 and the runbook are at `projects/spaarke-ai-platform-consolidation-r1/coordination/`, PR #3670). Send R4 rows and upload/removal reports there. Merge master before the next plugin build. C3 v1.1.0 sent 2026-12-04. Still owed: report T1 (spike tools off dev) when dev deploys from master without the spike branch. 2c7a4879e3 still carries the spike, so T1 is open (told it so 2026-12-04).
 
 ## Standing directives
 - Never `git stash`. Never `python`/`python3` in Bash. Every Agent launch names a model. Brief reviewers not to check out in this worktree.
