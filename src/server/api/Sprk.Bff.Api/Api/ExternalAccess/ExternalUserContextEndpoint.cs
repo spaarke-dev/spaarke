@@ -280,7 +280,10 @@ public static class ExternalUserContextEndpoint
         bool? canSubmit = null;
         if (ebillingOn)
         {
-            var core = new Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecord(InvoiceKindOf(rootType), recordId);
+            // A root type no invoice can be submitted against (none today) is a plain no: /me never fails over it.
+            if (InvoiceKindOf(rootType) is not { } kind)
+                return new ActionFlags(canInvite, canList, canRevoke, false);
+            var core = new Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecord(kind, recordId);
             canSubmit = await reads.CeilingAdmitsAsync(
                 $"submit:{core.EntityLogicalName}", SubmitFlowCeiling(core.EntityLogicalName));
             if (canSubmit is true)
@@ -319,11 +322,17 @@ public static class ExternalUserContextEndpoint
         _ => false,
     };
 
-    private static Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind InvoiceKindOf(ExternalGrantRootType rootType) => rootType switch
+    /// <summary>
+    /// The invoice core-record kind of a grant root, or <see langword="null"/> for a root type with none. Every arm is explicit so a new
+    /// root type is not silently treated as a work assignment; <c>ExternalUserContextActionFlagsTests</c> maps every enum value, so a new
+    /// one fails the build's tests until it is given an arm here (enforcement: unit test).
+    /// </summary>
+    internal static Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind? InvoiceKindOf(ExternalGrantRootType rootType) => rootType switch
     {
         ExternalGrantRootType.Matter => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.Matter,
         ExternalGrantRootType.Project => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.Project,
-        _ => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.WorkAssignment,
+        ExternalGrantRootType.WorkAssignment => Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecordKind.WorkAssignment,
+        _ => null,
     };
 
     /// <summary>

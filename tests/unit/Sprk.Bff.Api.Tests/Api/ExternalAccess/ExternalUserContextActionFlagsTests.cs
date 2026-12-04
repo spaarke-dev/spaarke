@@ -196,6 +196,27 @@ public sealed class ExternalUserContextActionFlagsTests
 
     private static ProjectAccessEntry Project(ExternalUserContextResponse me) => me.Projects.Should().ContainSingle().Subject;
 
+    // ── root type → invoice core-record kind (ebilling-r1 review nit) ────────────────────────────────────────────────
+
+    [Fact]
+    public void Every_grant_root_type_maps_to_its_own_invoice_kind()
+    {
+        // Must-fire: a new ExternalGrantRootType value fails here until InvoiceKindOf gives it an explicit arm (it would otherwise
+        // get no submit flag). Must-not-fire: the three roots map to their own kind, none to another's.
+        var map = Enum.GetValues<ExternalGrantRootType>().ToDictionary(t => t, ExternalUserContextEndpoint.InvoiceKindOf);
+
+        map.Should().NotContainValue(null, "every grant root type needs an explicit InvoiceKindOf arm");
+        map[ExternalGrantRootType.Matter].Should().Be(InvoiceCoreRecordKind.Matter);
+        map[ExternalGrantRootType.Project].Should().Be(InvoiceCoreRecordKind.Project);
+        map[ExternalGrantRootType.WorkAssignment].Should().Be(InvoiceCoreRecordKind.WorkAssignment);
+    }
+
+    [Fact]
+    public void A_value_outside_the_enum_has_no_invoice_kind()
+    {
+        ExternalUserContextEndpoint.InvoiceKindOf((ExternalGrantRootType)999).Should().BeNull();
+    }
+
     // ── canInvite ────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
