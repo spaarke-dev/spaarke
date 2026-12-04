@@ -1,7 +1,7 @@
 # Routing eval — run D (re-run of run C's misses)
 
 > Task 041, spec FR-17. Prepared by mcp-r2 on 2026-12-04. Run C results are in `notes/routing-eval-summary.md`; the run C sheet is `notes/routing-eval-C.md`.
-> Dev BFF: `2c7a4879e3`, which carries the D1 description fixes (#3616). Copilot package 1.1.0.
+> Dev BFF: `82100e5dfb` (live since 2026-12-04 21:27Z; carries the D1 description fixes, #3616). Copilot package 1.1.0.
 > The owner runs it; mcp-r2 tabulates. 59 prompts, about an hour.
 
 ## Why a re-run
