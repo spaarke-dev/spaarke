@@ -94,3 +94,10 @@ Spike B (task 004) failed: a template-location action in the ApplicationRibbon r
 - Hide "Show Chart", "Email a Link" and "Flow".
 Applied as a standard every Spaarke table's command bar is checked against in task 043 (list views; forms and subgrids are recorded so the owner can confirm whether the same applies there). The fixes ship in task 040's per-table merge, so each table goes through one import.
 - Second example, Project list view (2026-12-04): same "+New Project" label and the same three buttons, and the order differs from Matter ("+New Project" after Show Chart; New is first on Matter). Read as: the same button order on every table, New first. To be confirmed by the owner when task 043 reports.
+- **Matter main form command bar (owner, 2026-12-04, from a screenshot):**
+  - New Matter: + icon, label without "+", first button after Save.
+  - New "Create" group (menu) holding Create Event, Create Project, Create To Do, Summarize Files, Find Similar.
+  - Icons to add: Create Event, Create Project, Find Similar, Summarize Files, Upload Documents. Create To Do: the Microsoft To Do blue checkmark.
+  - Remove: Playbook Library. Hide: Check Access, Add to Queue, Queue Item Details.
+  - Not mentioned, so unchanged: Save, Delete, Refresh, Navigator, Push Updates, Access, Word Templates, Run Report, Share.
+  - Ownership to settle in 043 before any change: Playbook Library, Summarize Files and Find Similar are defined in the Matter, Event and Project ribbon sources under `infrastructure/dataverse/ribbon/`; Check Access and Access belong to the access-control ribbons (uac-r2).
