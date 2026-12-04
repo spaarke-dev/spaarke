@@ -835,6 +835,28 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($decision | Where-Object { $_ -like 'd4:*' }) | Should -HaveCount 1
         @($decision | Where-Object { $_ -like 'd6:*' } | Sort-Object) | Should -Be @('d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button', 'd6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button')
         $decision.Count | Should -Be 35
+        # each entry is tied to its review row's target and approved change, not only to its code string
+        $byCode = @{}
+        foreach ($t in $tables) { foreach ($bar in 'HomepageGrid', 'Form', 'SubGrid') { foreach ($row in @($t.bars.$bar.proposed | Where-Object { $_ })) { $byCode["$($t.table)/$bar/$($row.id)"] = $row } } }
+        foreach ($e in $script:Entries) {
+            $entry = $e.Entry
+            $first = ($entry.row -split ' \+ ')[0]
+            if ($first -match '^d\d+:') { continue }
+            $review = $byCode[$first]
+            $id = $first.Substring($first.IndexOf('/', $first.IndexOf('/') + 1) + 1)
+            $first | Should -BeLike "$($e.Table)/$($entry.bar)/*" -Because 'the row code names this table and bar'
+            switch ($entry.kind) {
+                'hide' { $entry.location | Should -Be $id -Because $first; $review.change | Should -Be 'hide' -Because $first }
+                'set' {
+                    $entry.control | Should -Be $id -Because $first
+                    $review.changes | Should -Contain ($(if ($entry.attributes.PSObject.Properties.Name -contains 'LabelText') { 'relabel' } else { 'icon' })) -Because $first
+                    if ($entry.attributes.PSObject.Properties.Name -contains 'LabelText') { $entry.attributes.LabelText | Should -Be $review.newLabel -Because $first }
+                    elseif ($review.newIcon) { $entry.attributes.ModernImage | Should -Be "`$webresource:sprk_$($review.newIcon).svg" -Because $first }
+                }
+                'remove' { $entry.control | Should -Be $id -Because $first; $review.change | Should -Be 'remove' -Because $first }
+                'group' { foreach ($m in $entry.members) { $byCode["$($e.Table)/$($entry.bar)/$m"].changes | Should -Contain 'group' -Because $m } }
+            }
+        }
     }
 
     It 'decision 7: Check Access is hidden on every table''s form; decision 2: Email a Link on every form; decision 6: Playbook Library is removed on Matter, Project and Event' {
@@ -859,22 +881,24 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         $group[0] | Get-Member -Name agreement | Should -BeNullOrEmpty
     }
 
-    It 'applies hides now and holds every other row for its owner: no row carries an agreement, and the waiting rows name the right issue' {
-        $apply = 0; $waiting = @()
+    It 'a platform hide applies without anyone''s agreement; every other row names its owner, applies only with an issue-comment agreement, and the held rows name the right issue' {
+        $apply = @(); $waiting = @()
         foreach ($p in $script:RealStandard.tables.PSObject.Properties) {
             $c = Get-CommandBarChanges $script:RealStandard $p.Name
-            $apply += @($c.Apply).Count
+            $apply += @($c.Apply)
             $waiting += @($c.Waiting)
-            @($c.Apply | Where-Object { $_.kind -ne 'hide' }) | Should -HaveCount 0 -Because "only hides apply before an agreement: $($p.Name)"
         }
-        $apply | Should -Be 338
-        $waiting | Should -HaveCount 25
-        @($script:Entries | Where-Object { $_.Entry.PSObject.Properties.Name -contains 'agreement' }) | Should -HaveCount 0
-        @($waiting | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
-        $owners = $waiting | Group-Object { if ($_.ownedBy -like '*#3643*') { '#3643' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
+        ($apply.Count + $waiting.Count) | Should -Be $script:Entries.Count
+        @($apply | Where-Object { $_.kind -ne 'hide' -and $_.agreement -notmatch '^https://github\.com/spaarke-dev/spaarke/issues/\d+#issuecomment-\d+$' }) | Should -HaveCount 0 -Because 'a non-hide row applies only with an agreement'
+        @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
+        @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
+        $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
+        $owned | Should -HaveCount 25
+        @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
+        $owners = $owned | Group-Object { if ($_.ownedBy -like '*#3643*') { '#3643' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
         ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=12,#3642+#3641=1,#3643=10,#3644=1'
-        # a native-create New button names its owner and is skipped, not applied
-        @($waiting | Where-Object { $_.control -eq 'sprk.NativeCreate.sprk_matter.Form.New' }) | Should -HaveCount 1
+        # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
+        @($owned | Where-Object { $_.kind -eq 'group' -and $_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*' }) | Should -HaveCount 1
     }
 
     It 'native-create, wizard and Document New buttons are relabelled with the owner-approved label and the Add icon, with no leading "+"' {
@@ -886,11 +910,13 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         }
     }
 
-    It 'dry run over the real standard exits 0, counts the applied and skipped rows, and names a skipped native-create row' {
+    It 'dry run over the real standard exits 0, counts the applied and skipped rows, and names every skipped row''s table' {
+        $apply = 0; $waiting = @()
+        foreach ($p in $script:RealStandard.tables.PSObject.Properties) { $c = Get-CommandBarChanges $script:RealStandard $p.Name; $apply += @($c.Apply).Count; $waiting += @($c.Waiting | ForEach-Object { [pscustomobject] @{ Table = $p.Name; Row = $_.row } }) }
         $r = Get-ChildProcessResult @()
         $r.ExitCode | Should -Be 0
-        $r.Output | Should -Match '338 change\(s\) to apply, 25 skipped'
-        $r.Output | Should -Match 'SKIPPED[^\r\n]*sprk_matter/Form/sprk\.NativeCreate\.sprk_matter\.Form\.New'
+        $r.Output | Should -Match "$apply change\(s\) to apply, $($waiting.Count) skipped"
+        foreach ($w in $waiting) { $r.Output | Should -Match ('SKIPPED ' + [regex]::Escape($w.Table) + ': ' + [regex]::Escape($w.Row)) }
         $r.Output | Should -Match 'DRY RUN PASSED'
     }
 

@@ -4,7 +4,7 @@
     <title>Command-bar standard: author the owner-approved command bars per table (source only)</title>
     <phase>4 Theme switch reach</phase>
     <gate>blocked: needs 040 (merge script); 043 done and the review page approved 2026-12-04</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes shared entity-ribbon content on many tables (other projects' commands live there), adds icon web resources and extends a deployment script's input with tests</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,7 +94,8 @@
     <criterion testable="true">No Dataverse write during this task.</criterion>
   </acceptance-criteria>
 
-  <notes>Owner examples 2026-12-04: Matter list ("+New Matter" label/icon; hide Show Chart, Email a Link, Flow), Project list (same, plus order), Matter form (New after Save; Create menu with Create Event, Create Project, Create To Do, Summarize Files, Find Similar; icons; remove Playbook Library; hide Check Access, Add to Queue, Queue Item Details).</notes>
+  <notes>Owner examples 2026-12-04: Matter list ("+New Matter" label/icon; hide Show Chart, Email a Link, Flow), Project list (same, plus order), Matter form (New after Save; Create menu with Create Event, Create Project, Create To Do, Summarize Files, Find Similar; icons; remove Playbook Library; hide Check Access, Add to Queue, Queue Item Details).
+  Completed 2026-12-04: see notes/task-044-notes.md (338 hides applied now, 25 rows held for owners; decision-10 unhides and the cross-group move escalated). rework: none task 044</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
