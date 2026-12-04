@@ -13,7 +13,7 @@
 | **Findings filed** | D-041-1 #3614: dev playbook "Quick Document Review" AI node has no Action → every run fails (data). D-041-2 #3615: get_playbook_run gives no failure category. F3 finance not_found with no snapshot = REST parity (D1 describes it). F4 App Insights misses some tool-call lines. |
 | **Re-run (owner)** | After D1 is on dev: non-admin test user, Dataverse connector off. Spike tools stay on dev (owner's call), so count `spike_*` picks as a confound in the re-run. Rows: B1–B4, P+Q, R+S, J, T1–T4, C3, H, I2, I8, K+L (after #3614). |
 | **PR #3595 footer** | Merged 16:48Z (8fdccb377a); live on dev in 8bd9d9aa4f; footer check PASS. |
-| **Dev BFF** | **`82100e5dfb` LIVE since 21:27Z 2026-12-04** (= 2c7a4879e3 + master 93627bc134: #3681, #3668, #3648, #3679; widgets unchanged; tools/list 30 incl. spike_*; GATE pending). Before it: 2c7a4879e3 (GATE PASS 17:21–17:59Z). Base ace5b6e053 carries the specialist spike branch (owner: "Keep the spike"). IntakePipeline FrontDoor door setting on (intake-pipeline-r1, owner go). |
+| **Dev BFF** | **`82100e5dfb` LIVE since 21:27Z 2026-12-04** (= 2c7a4879e3 + master 93627bc134: #3681, #3668, #3648, #3679; widgets unchanged; tools/list 30 incl. spike_*; GATE PASS 21:27–22:03Z, gated master 93627bc134). Before it: 2c7a4879e3 (GATE PASS 17:21–17:59Z). Base ace5b6e053 carries the specialist spike branch (owner: "Keep the spike"). IntakePipeline FrontDoor door setting on (intake-pipeline-r1, owner go). |
 | **Cleanup** | DONE 2026-12-04: C:\wtso, C:\wtrd1, C:\wtmail, C:\wtfm, C:\wtfoot removed with `Remove-WorktreeSafe.ps1` (all branches merged; only `pub/` build output discarded). X6 put "Buy printer paper" in the owner's Microsoft To Do (owner may delete). |
 
 ## Remaining project work
