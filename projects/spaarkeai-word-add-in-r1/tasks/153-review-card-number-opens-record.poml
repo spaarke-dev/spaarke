@@ -3,7 +3,7 @@
   <metadata>
     <title>The review panel card's record number is a link that opens the record in a new tab</title>
     <phase>Phase 7: fixes before close (owner 2026-12-04)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx production code in a shared package used by three hosts, plus tests (root CLAUDE.md §8).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -54,4 +54,10 @@
     <criterion>Negative: a card with no number, an invalid table name or a non-GUID id shows plain text, no link.</criterion>
     <criterion>Negative: the confirmed chip and the card's own select / Confirm / Undo behaviour are unchanged.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    <note>Completed 2026-12-04. PR #3637 merged b222fcc4e3 (owner go). Console deployed (run 47349250614); code page `sprk_communicationreconciliation` deployed from master b222fcc4e3 (owner go), read-back SHA-256 match. Owner live check: "it looks good now" (an earlier view showed the old card until the page reloaded; web resources are browser-cached).</note>
+    <note>rework: fix-round-1 task 153. One adversarial review pass found: Escape did not reach a host dialog while the link had focus (the link stopped every key); the link was nested inside `role="radio"` on the default card; the link focus outline was clipped; one key test checked nothing on the compact card. All fixed in 1c85301076: the link stops only Enter/Space, the radio role moved to the identity text, focus shown by underline + background, tests rewritten (3 fail on the first commit).</note>
+    <note>Owner decision 2026-12-04: no permanent underline on the number; the brand link colour (underline on hover) is enough.</note>
+  </notes>
 </task>
