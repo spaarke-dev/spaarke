@@ -163,3 +163,9 @@ The owner signed in. mcp-r2 asked Copilot "Search Spaarke documents for Brightwa
 ### Owner decision after the #3636 check (2026-12-04)
 
 The owner chose to remove the "Open in Word / Excel / PowerPoint" button and keep "Open in browser". Word Online's own "Open in Desktop App" opens the same document, and edits save back to it. The owner declined a "Download a copy" button: a downloaded file is a disconnected copy, and its edits do not save back to Spaarke. PR #3649 (widget-only; 171 + 49 tests pass; 908,161 B). After it merges, it goes to uac-r2 for the next candidate.
+
+### #3649 dev check — PASS (2026-12-04, dev BFF 2c7a4879e3, ~17:35Z)
+
+uac-r2 deployed 2c7a4879e3 (ace5b6e053 + master 7ef5d4f70d) on the owner's per-SHA go. The served search-results widget hash 1351B24A…C19C4 equals the build. Copilot Cowork, browser pane, owner's account, prompt "Search Spaarke documents for Brightwater":
+- The widget rendered, and every hit shows only "Open in browser", including the .docx hit "Brightwater Mutual NDA WP3 - Redline with Comments (internal).docx". No Word button.
+- Open in browser on that .docx → Copilot's "Open external link?" dialog with the spaarke.sharepoint.com contentstorage Doc.aspx URL. I pressed Cancel; the link itself was proved in the #3636 check.
