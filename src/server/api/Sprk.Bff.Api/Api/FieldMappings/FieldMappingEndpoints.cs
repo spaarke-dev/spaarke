@@ -577,7 +577,7 @@ public static class FieldMappingEndpoints
             if (selection.Warnings.Count > 0)
             {
                 logger.LogInformation(
-                    "Push skipped {Count} rule(s) whose target column only its typed writers write. ProfileId={ProfileId}",
+                    "Push named {Count} skipped rule(s) in its warnings. ProfileId={ProfileId}",
                     selection.Warnings.Count, profile.Id);
             }
 
@@ -598,6 +598,7 @@ public static class FieldMappingEndpoints
                     // DI-053: when rules were refused, their warnings say why; the generic sentence is only for a profile with nothing set to push.
                     Warnings = selection.Warnings.Count == 0 ? ["None of this profile's rules is set to be pushed."] : [.. selection.Warnings],
                     SkippedRuleCount = selection.SkippedCount,
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                     Preview = request.Preview ? true : null,
                     Changes = request.Preview ? [] : null,
                     SkippedNoWriteCount = request.Preview ? 0 : null,
@@ -689,6 +690,7 @@ public static class FieldMappingEndpoints
                         SkippedCount = 0,
                         Warnings = sourceRuleWarnings,
                         SkippedRuleCount = skippedRuleCount,
+                        OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                         Preview = request.Preview ? true : null,
                         Changes = request.Preview ? [] : null,
                         SkippedNoWriteCount = request.Preview ? 0 : null,
@@ -854,9 +856,11 @@ public static class FieldMappingEndpoints
                     participations.GetEffectiveRootRecordFlagsAsync,
                     ct,
                     logger);
-                return TypedResults.Ok(sourceRuleWarnings.Length == 0
-                    ? preview
-                    : preview with { Warnings = [.. preview.Warnings, .. sourceRuleWarnings] });
+                return TypedResults.Ok(preview with
+                {
+                    Warnings = [.. preview.Warnings, .. sourceRuleWarnings],
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
+                });
             }
 
             var refusals = refusedChildIds
@@ -878,6 +882,7 @@ public static class FieldMappingEndpoints
                     Errors = refusals,
                     Warnings = sourceRuleWarnings,
                     SkippedRuleCount = skippedRuleCount,
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                 });
             }
 
@@ -933,6 +938,7 @@ public static class FieldMappingEndpoints
                 FieldResults = fieldResults,
                 Warnings = sourceRuleWarnings,
                 SkippedRuleCount = skippedRuleCount,
+                OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
             });
         }
         catch (Exception ex)

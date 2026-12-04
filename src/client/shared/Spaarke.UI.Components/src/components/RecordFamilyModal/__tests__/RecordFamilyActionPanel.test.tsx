@@ -39,6 +39,10 @@ import { apiErrorFor, throwingAuthenticatedFetch } from '../../../__tests__/help
 const SKIPPED_RULES_TEXT =
   'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
 
+/** #2181: the fixed line naming the Copy rules skipped for Sync Mode One-time, built from the structured column list only. */
+const oneTimeText = (columns: string) =>
+  `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
+
 const MATTER = 'aaaaaaaa-0000-0000-0000-000000000001';
 const EVENT_A = 'eeeeeeee-0000-0000-0000-00000000000a';
 const EVENT_B = 'eeeeeeee-0000-0000-0000-00000000000b';
@@ -264,6 +268,37 @@ describe('RecordFamilyActionPanel', () => {
       await screen.findByText('Nothing to update: the selected records already have the current values.')
     ).toBeTruthy();
     expect(screen.queryByText(SKIPPED_RULES_TEXT)).toBeNull();
+  });
+
+  // #2181: a Copy rule left at the default Sync Mode (One-time) does nothing on a push; the preview names its column with the fix.
+  it('names each One-time column once across tables, with the fix, and never shows the server warning text', async () => {
+    const { fetchFn } = pushServer({
+      preview: b =>
+        previewBody([], {
+          skippedRuleCount: 2,
+          oneTimeRuleColumns: b.targetEntity === 'sprk_event' ? ['sprk_a', 'sprk_b'] : ['SPRK_A', 'sprk_c'],
+          warnings: ['Field-mapping rule targeting "sprk_a" was not pushed: server text.'],
+        }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [...ROWS, { table: 'sprk_invoice', id: INVOICE_A }] });
+
+    expect(await screen.findByText(oneTimeText('sprk_a, sprk_b, sprk_c'))).toBeTruthy();
+    expect(screen.getAllByText(/Not pushed because their Sync Mode is One-time/)).toHaveLength(1);
+    expect(screen.queryByText(/server text/)).toBeNull();
+    expect(screen.getByText(SKIPPED_RULES_TEXT)).toBeTruthy();
+  });
+
+  it('shows no One-time line when the response names none, or does not carry the field at all', async () => {
+    const { fetchFn } = pushServer({
+      preview: b =>
+        b.targetEntity === 'sprk_event'
+          ? previewBody([CHANGE_A], { skippedRuleCount: 1, oneTimeRuleColumns: [] })
+          : previewBody([{ ...CHANGE_A, recordId: INVOICE_A }]),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [...ROWS, { table: 'sprk_invoice', id: INVOICE_A }] });
+
+    expect(await screen.findByText(SKIPPED_RULES_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/Sync Mode is One-time/)).toBeNull();
   });
 
   it('"Update Assigned To" says access can change only where the fields grant it', async () => {
@@ -827,6 +862,20 @@ describe('recordFamilyPushService', () => {
       'server text C',
       'server text D',
     ]);
+  });
+
+  // #2181: the One-time columns are a structured list; the server's warning text is not read.
+  it('reads the One-time rule columns as strings only, and an absent or malformed list as none', () => {
+    expect(
+      parsePushResponse({
+        success: true,
+        preview: true,
+        oneTimeRuleColumns: ['sprk_a', 7, null, '', '  ', 'sprk_b', {}],
+      }).oneTimeRuleColumns
+    ).toEqual(['sprk_a', 'sprk_b']);
+    expect(parsePushResponse({ success: true }).oneTimeRuleColumns).toEqual([]);
+    expect(parsePushResponse({ success: true, oneTimeRuleColumns: 'sprk_a' }).oneTimeRuleColumns).toEqual([]);
+    expect(parsePushResponse({ success: true, oneTimeRuleColumns: { 0: 'sprk_a' } }).oneTimeRuleColumns).toEqual([]);
   });
 
   // Task 022 fix round 4: each source-rule code skips the record whole; the preview counts say so, singular and plural.

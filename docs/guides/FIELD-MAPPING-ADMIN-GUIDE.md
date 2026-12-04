@@ -30,6 +30,7 @@ There is **no custom admin app or PCF control** for this. Profiles and rules are
 | Copy config | `sprk_sourcefield`, `sprk_targetfield`, `sprk_sourcefieldtype`, `sprk_targetfieldtype` |
 | Default config | `sprk_defaultvalue` (literal, ≤100 chars) |
 | Concat/Template config | `sprk_expression` (format string, ≤2000 chars) with `{sprk_field}` placeholders |
+| Sync Mode | `sprk_syncmode` (choice: One-time / Manual Refresh), a Copy rule's setting. **New rules default to One-time**, which the "Push field updates" action skips; set Manual Refresh for a field the push should update. |
 | When mappings apply | **Creation time only** — the moment a wizard creates the child record. Existing records are refreshed only via the manual "Push Updates to Related Records" ribbon button (unchanged, separate mechanism). |
 
 ---
@@ -65,12 +66,28 @@ For each field you want to inherit, add one row to the `sprk_fieldmappingrule` s
 | **Source Field** (`sprk_sourcefield`) | Copy | Logical name on the **source** (parent) entity |
 | **Target Field** (`sprk_targetfield`) | Copy | Logical name on the **target** (child) entity |
 | **Source Field Type** / **Target Field Type** | Copy | Set to **Lookup** when either field is a lookup column (this drives `@odata.bind` binding for lookup-to-lookup copies); otherwise leave as the scalar type |
+| **Sync Mode** (`sprk_syncmode`) | Copy | **Set this on every Copy rule** — see the step below. A new rule defaults to **One-time** |
 | **Default Value** (`sprk_defaultvalue`) | Default | The literal string written to the target field |
 | **Expression** (`sprk_expression`) | Concat, Template | The format string — see the placeholder syntax below |
 
 5. Save each rule.
 
 **Expected output**: the subgrid lists one row per rule, with Mapping Type, Source Field / Target Field (or Default Value / Expression), Execution Order, and Is Active visible as columns.
+
+### Step 2a: Set Sync Mode on each Copy rule
+
+A Copy rule's **Sync Mode** says whether a push updates the field on existing records. A push runs from the record's Family view (the "Push Updates to Related Records" button opens it): its "Push field updates" action previews the changes, then applies them. Choose Sync Mode per rule:
+
+- **Manual Refresh** — for a field the parent may change later and the push should update on its existing children.
+- **One-time** — for a field copied only when the child record is created (the value is never refreshed by a push).
+
+**New rules default to One-time, so a push skips a new rule until you set it to Manual Refresh.** Three classes are decided by the system; leave them at One-time: Assigned-To columns are pushed only by "Update Assigned To" (the push with Assigned-To included), whatever their Sync Mode; display copies (for example an invoice's attorney and paralegal display columns) are never pushed; and filing columns (the lookup that files a child under its parent, or the regarding pair) stay One-time, because a push at Manual Refresh would re-file the child. Default, Concat and Template rules are create-time rules and are never pushed.
+
+The push preview lists each plain-data Copy rule it skipped because of One-time, by its target field, so you can see which rule did nothing. Set Sync Mode on the rule's form.
+
+`scripts/Set-FieldMappingRuleSyncMode.ps1` is an operator tool for an environment upgrade, not a per-rule fix: it sets **every** active Copy rule in the environment, across all profiles, to the value its class calls for (plain data to Manual Refresh), so it also overrides a plain-data rule you deliberately left at One-time. It needs PowerShell 7 and the operator's Azure CLI sign-in, is a dry run by default, writes only with `-Apply` (which re-reads each row it wrote), and `-Verify` checks every Copy rule and exits 1 while any is off its class. Run it with `-Apply` on a live environment only with the environment owner's OK.
+
+**Expected output**: each Copy rule you want pushed shows Sync Mode = Manual Refresh; the push preview no longer names it.
 
 ---
 
@@ -243,6 +260,7 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 | A new child record doesn't inherit any mapped fields | The profile isn't active | Open the profile, confirm `sprk_isactive` is checked. |
 | A new child record doesn't inherit any mapped fields | No `sprk_recordtype_ref` row exists for the source and/or target entity | Ask a developer to check the full `sprk_recordtype_ref` table (not a filtered query — a missing row won't show up in a search) and add the missing registry row if the entity is genuinely new. This happened for Report Card during initial seeding and required a developer-added registry row before a profile could reference it at all. |
 | Communication cannot be picked as a profile's Target Record Type | The environment has no `sprk_communication` row in `sprk_recordtype_ref` (no provisioning run since the worker got the seeder change) | Add the row with the values in "Email subject and body from an analysis", then create the profile. |
+| A push does not update a field I mapped | The rule's Sync Mode is One-time (the default for a new rule), so the push skips it; the push preview names the field | Set the rule's Sync Mode to Manual Refresh on its form (Step 2a). A filing or Assigned-To rule is not named here: see Step 2a for those classes. |
 | A specific field doesn't inherit, but others on the same profile do | That rule is inactive, or its `sprk_executionorder`/config is wrong | Open the individual rule; confirm `sprk_isactive` is checked and the mapping-type-specific fields (Source/Target Field for Copy, Default Value for Default, Expression for Concat/Template) are populated. |
 | A lookup field is left blank on the new record, but the source clearly had a value | `sprk_sourcefieldtype` and/or `sprk_targetfieldtype` aren't set to **Lookup** | Edit the rule and set both field-type columns to Lookup — a Copy rule between two lookup fields needs the type flags set correctly for the engine to build the `@odata.bind` binding instead of attempting a plain scalar copy. |
 | A Copy rule targets a field that doesn't exist on the target entity | Field names copied from another target's rule set without checking the actual target schema (see the field-name divergence note above) | Verify the target entity's real logical field name before saving the rule; correct the Target Field value. |

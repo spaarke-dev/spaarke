@@ -97,6 +97,13 @@ public record PushFieldMappingsResponse
     public int? SkippedRuleCount { get; init; }
 
     /// <summary>
+    /// #2181: the target columns of the Copy rules this push skipped because their Sync Mode is not Manual Refresh (One-time, the
+    /// default of a new rule). Each is counted in <see cref="SkippedRuleCount"/> and named in <see cref="Warnings"/>; this is the
+    /// structured list a client renders with its own text. Empty when no such rule was skipped; a column is listed once.
+    /// </summary>
+    public string[] OneTimeRuleColumns { get; init; } = [];
+
+    /// <summary>
     /// Task 040 (FR-34), preview only: the confirmed ids (<c>childIds</c>) the server did not derive as children of the source
     /// for the caller. They are not previewed, and an apply refuses them per id; the client says they will not be updated.
     /// </summary>
