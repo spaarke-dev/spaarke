@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="155" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 part 2: email documents created or linked after C exists copy C's filing in the same write</title>
+    <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
+    <gate>after 154</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF .cs on six create/link paths; tags bff-api, dataverse.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change across inbound, send, Office save and linker paths owned by three projects; Office save ordering decides container and owner.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>154</deps>
+    <tags>bff-api, dataverse, testing</tags>
+  </metadata>
+
+  <prompt>Make every creator or linker of an email document copy C's current (Resolved) filing in the same write, using task 154's shared mapping, so a document never starts misaligned; and make the Office save keep C where it is and report where it is filed.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in inbound email processing, the Office save pipeline and field mapping.</role>
+  <goal>The inbound archive and attachment builders, send-time attachments, Office save children and standalone attachments linked to an existing C, `CrossPathLink` and `EmailArchiveCommunicationLinkSweepJob` all write C's mapped filing and `sprk_relatedcommunication` at create/link; the Office save resolves C's filing before the container and owner; the save response says where the email is filed when it differs from the pick.</goal>
+
+  <context>
+    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §3.5, §5a R2/R9/R11, §5b field-mapping-r1 (Office save ordering, mapping source = record actually written) and uac-r2 conditions 3 and 4, §7 (owner Q1, Q3). field-mapping-r1 offered to take the field-mapping parts; the refusal of email-document lookups as mapping targets (create, push, Repair) is THEIR change, coordinated, not done here.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingCommunicationProcessor.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (send-time attachments)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Workers/Office/UploadFinalizationWorker.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Office/ReconciledEmailFiling.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CrossPathLink.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/EmailArchiveCommunicationLinkSweepJob.cs</file>
+      <file role="canonical-reference">task 154's shared mapping function (Spaarke.Dataverse Models.cs)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Office/ReconciledEmailFilingTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="154" status="pending">shared mapping function; the mirror</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner Q1">Copy only a Resolved / confirmed filing. A Suggested C gives its new documents no record lookup.</constraint>
+    <constraint source="owner Q3">An Office save never moves a filed C. When the user picks Y and C is filed to X, the new documents take X; the save response carries the filing outcome (`SaveResponse.EmailFiling`, task 131) naming X so the pane can say where it is filed (pane text is task 157). The task 140 rule stands: a save to the record a Suggested C points at confirms it.</constraint>
+    <constraint source="field-mapping-r1">Office save order: resolve C's filing first, then the container, then the owner team, then the upload. The create's field-mapping source is the record actually written, not the pick.</constraint>
+    <constraint source="uac-r2 condition 4 / R9">Every child document, parent-only Office children included, gets `sprk_relatedcommunication` = C at create.</constraint>
+    <constraint source="R2">Never file a document to a record the caller has no AppendTo on; when the caller cannot use C's record, the save's documents follow the existing refusal outcome (`NotPermitted`), and the response does not reveal C's filing to a caller who cannot read it.</constraint>
+    <constraint source="R11">`MessageAttachmentMaterializer` (chat) is out of scope; discriminate email by `sprk_sourcetype`. Invoice submission emails (`sprk_restrictedbysubmission`) are excluded.</constraint>
+    <constraint source="ADR-002">No plugins; copy in the BFF create write.</constraint>
+    <constraint source="§10 BFF hygiene">No new package or endpoint; publish-size delta measured.</constraint>
+    <constraint source="coordination">Send the Office save and archive changes to field-mapping-r1 for review before merge; the inbound and linker changes to uac-r2 (the communications project is closed; fixed here, as ISS-043 was).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange/act/assert</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Must-fail-before tests per path: inbound archive + attachments of an auto-filed (Resolved) C carry C's filing; a Suggested C's do not; send-time attachments copy C's filing; an Office save to an existing C filed to X with pick Y files the new documents to X and reports X; Office children carry sprk_relatedcommunication; CrossPathLink and the sweep job write C's filing when they link an archive.</step>
+    <step order="2">Implement per path with the shared mapping; Office save: reorder filing → container → owner → upload.</step>
+    <step order="3">Gates: BFF build; Communication, Office, Workers suites; ArchTests; publish-size delta; code-review + adr-check; one adversarial review (opus).</step>
+    <step order="4">Reviews: field-mapping-r1 (Office save, archive), uac-r2 (inbound, linkers). Update TASK-INDEX row 155 to `✅ [done]` when merged and verified.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If reordering the Office save (filing before container and owner) changes where a NEW capture's file lands, STOP and report: for a new capture the record must stay the user's pick.</trigger>
+    <trigger>If field-mapping-r1's refusal of email-document lookups as mapping targets is not merged when this task is ready, report it; do not implement their part here.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">the seven files under relevant-files marked modify</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/, Services/Office/ (new or extended tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Inbound: the archive and attachment documents of a Resolved C are created with C's mapped filing and sprk_relatedcommunication.</criterion>
+    <criterion testable="true">Negative: inbound documents of a Suggested C are created with no record lookup.</criterion>
+    <criterion testable="true">Send: every send-time attachment document carries C's filing, as the outbound archive does.</criterion>
+    <criterion testable="true">Office save, C filed to X, user picks Y: C is not moved; the new .eml and children are filed to X; the response's filing outcome names X.</criterion>
+    <criterion testable="true">Office save of a new capture with pick Y: the documents, container and owner are Y's (behaviour unchanged), and the mapping source is Y.</criterion>
+    <criterion testable="true">Negative: a caller who cannot read C's record gets the existing refusal outcome, and the response does not name C's record.</criterion>
+    <criterion testable="true">CrossPathLink and the sweep job write C's filing when they link an archive to a Resolved C.</criterion>
+    <criterion testable="true">Negative: chat/ACS and invoice-submission documents are unchanged.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Design §3.5 lists `MessageAttachmentMaterializer`; R11 corrected it (chat, not email). Office save children today get their record from the pick; under A they get C's.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

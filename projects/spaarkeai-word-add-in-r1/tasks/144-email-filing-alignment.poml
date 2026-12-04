@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="144" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Email Document and Communication always filed to the same record (umbrella for tasks 154-158)</title>
+    <phase>Phase 7: email filing alignment (owner 2026-11-27, decided 2026-12-04)</phase>
+    <gate>after 154, 155, 156, 157, 158</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Coordination only: the code is in tasks 154-158; this task closes when they do.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Status reconciliation and an owner end-to-end check; no code.</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Closes after all of 154-158.</parallel-reason>
+    <deps>154, 155, 156, 157, 158</deps>
+    <tags>testing</tags>
+  </metadata>
+
+  <prompt>Close task 144 once tasks 154-158 are done: confirm with the owner, end to end on dev, that an email's Communication, .eml and attachments are always filed to the same record, from Outlook and from Spaarke.</prompt>
+  <role>SPAARKE platform developer coordinating a multi-task change.</role>
+  <goal>Owner end-to-end check passed; TASK-INDEX row 144 `✅ [done]`; design note status set to implemented.</goal>
+
+  <context>
+    <background>Owner 2026-11-27: "The Communication&lt;&gt;Document&lt;&gt;Record should always follow each other." Decisions 2026-12-04: `notes/144-email-filing-alignment-design.md` §7. Inventory: `notes/144-email-filing-alignment-inventory.md`.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file role="modify">projects/spaarkeai-word-add-in-r1/tasks/TASK-INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="154" status="pending">mirror in ReparentAsync</dependency>
+      <dependency task="155" status="pending">copy at create/link</dependency>
+      <dependency task="156" status="pending">document re-file delegates</dependency>
+      <dependency task="157" status="pending">Outlook Change/Clear dialog</dependency>
+      <dependency task="158" status="pending">safety net and backfill</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner">The owner runs the backfill Apply (task 158) and the end-to-end check; this task records the results.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm 154-158 are `✅ [done]` and deployed (BFF via uac-r2; add-in on merge).</step>
+    <step order="2">Give the owner the end-to-end check: re-file in Email Reconciliation, Change and Clear in Outlook, a save to a different record, an inbound auto-filed email; each shows the Communication and its documents on the same record.</step>
+    <step order="3">Record the result; set the design note status to implemented; update TASK-INDEX row 144 to `✅ [done]`.</step>
+  </steps>
+
+  <outputs>
+    <output type="docs">projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md (status)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Tasks 154-158 are done and live on dev.</criterion>
+    <criterion testable="true">The owner's end-to-end check passes on every path in step 2.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="157" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 part 4: Outlook changes or clears an email's filing in a dialog, shows the status when only the Communication exists, and says where a save was filed</title>
+    <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
+    <gate>after 154, 155, 156</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies add-in .ts/.tsx and the BFF identity route; tags frontend, bff-api.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>A new Office dialog plus a server read that needs its own Read checks (R11); four add-in surfaces change together.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Needs 155's filing outcome and 156's delegated "File to record"; touches SaveFlow.tsx shared with earlier tasks.</parallel-reason>
+    <deps>154, 155, 156</deps>
+    <tags>frontend, react, fluent-ui, typescript, bff-api, testing</tags>
+  </metadata>
+
+  <prompt>Let the Outlook user change or clear where a saved email is filed without leaving Outlook, through a dialog in the Outlook window that calls the Communication re-file; show the email's status when only its Communication exists; and tell the user where a save was filed when it differs from their pick.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Office.js (dialog API), React 19 + Fluent v9 in the Office add-in, and the BFF identity route.</role>
+  <goal>(1) The saved view's "Filed to" row has a Change action that opens an Office dialog (`displayInIframe`, compact, themed, as Quick Save) with the existing record picker, offering Change (move) and Clear (unfile); both call `PATCH /api/communications/{id}/filing`; the pane refreshes. (2) The identity answer reports C's filing when only C exists, Read-checked. (3) A save whose response names a different filed record shows "This email is filed to {X}" with Change. (4) The email save does not create a second copy of an attachment already saved as an email document of C (name + size, task 145 identity). (5) A standalone saved attachment with no record offers "File to record" (owner Q9).</goal>
+
+  <context>
+    <background>Owner 2026-12-04: "can this be presented in a popup/modal type UX rather then an entire new navigation? its not ideal to require the user to go all the way to the system (i.e. they may never access Spaarke model driven app)". Earlier owner asks: 2026-11-30 "what if the user wants to change it?", 2026-12-02 "the user should be able to un-Related to a record in the add-in and have that reflected in the system". Design `notes/144-email-filing-alignment-design.md` §3.7 and §7 (Outlook re-file UX, Q3, Q9); §5a R11 (C-only status Read checks).</background>
+    <relevant-files>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/SaveFlow.tsx (saved view, filing notice, attachment skip)</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/RelatedRecordCard.tsx (Change action)</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/RelatedToPicker.tsx (reused in the dialog)</file>
+      <file role="new">src/client/office-addins/shared/commands/refileDialog.ts and its dialog page entry (webpack.config.js)</file>
+      <file role="canonical-reference">src/client/office-addins/shared/commands/quickSaveDialog.ts (DIALOG_OPTIONS, size, theme, displayInIframe)</file>
+      <file role="modify">the server handler of POST /api/documents/resolve-email-identity (C-only answer)</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/services/documentIdentityService.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="154" status="pending">re-file and unfile move the documents</dependency>
+      <dependency task="155" status="pending">save response names the filed record</dependency>
+      <dependency task="156" status="pending">"File to record" on an email document re-files C</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner 2026-12-04">The re-file happens inside Outlook in a dialog over the Outlook window; never a navigation to the model-driven app or Email Reconciliation.</constraint>
+    <constraint source="server rules">The dialog calls the existing Communication re-file; it never writes a document. The server decides access (Write on C, AppendTo on the target, F3); the dialog shows the server's refusal text and offers no client-side bypass. A Clear confirms first ("Remove this email and its saved files from {record}?").</constraint>
+    <constraint source="R11">The C-only identity answer Read-checks C and its record for the caller; a caller who cannot read the record gets "filed to a record you cannot open", no name.</constraint>
+    <constraint source="owner Q3">A save never moves C; the pane only tells the user and offers Change.</constraint>
+    <constraint source="ADR-012 project decision 2026-10-05">Reuse shared components by exact-path alias where possible; the add-in may not import the ui-components barrel.</constraint>
+    <constraint source="ADR-021">Fluent v9 semantic tokens only; light and dark themes.</constraint>
+    <constraint source="deploy">The add-in deploys on master merge; if the dialog needs a manifest change (new domain or permission), STOP: a package upload needs the owner.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file>projects/spaarkeai-word-add-in-r1/tasks/148-quick-save-dialog-compact-and-themed.poml</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/skills/office-addins-deploy/SKILL.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Quick Save dialog" location="src/client/office-addins/shared/commands/quickSaveDialog.ts">Office dialog in the host window: size, theme, displayInIframe, message passing back to the pane</pattern>
+      <pattern name="Theme management" location=".claude/patterns/pcf/theme-management.md">Light/dark tokens</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Must-fail-before tests: Change opens the dialog with the picker; choosing a record calls the filing PATCH with that record; Clear confirms then calls it with nulls; a server refusal is shown and nothing changes; after success the pane shows the new filing; the C-only identity answer shows "Filed to {record}" and the unreadable case shows no name; a save whose response names X shows the notice with Change; an attachment already saved as C's email document (same name and size) is not saved again; a standalone unfiled attachment offers File to record.</step>
+    <step order="2">Server: C-only identity answer with Read checks; unit tests.</step>
+    <step order="3">Client: dialog page and command (copy quickSaveDialog.ts options), pane wiring, notices, attachment skip by name + size.</step>
+    <step order="4">Gates: add-in jest (all suites), production typecheck 0, build; BFF build and Office/Documents suites; code-review + adr-check; one adversarial review (opus).</step>
+    <step order="5">After merge: add-in deploy on merge; BFF through uac-r2. Owner live check in new Outlook and classic. Update TASK-INDEX row 157 to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the dialog needs a manifest change or a new package upload, STOP and ask the owner.</trigger>
+    <trigger>If the filing PATCH does not move the documents on dev (154 not deployed), do not work around it on the client.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`quickSaveDialog.ts` opens the Quick Save dialog; `RelatedToPicker` picks a record in the pane; no add-in surface calls the Communication filing PATCH.</existing>
+    <extension>The new dialog reuses quickSaveDialog.ts's options and the picker; it is a separate command because Quick Save's page runs a save, not a re-file.</extension>
+    <cost-of-doing-nothing>An Outlook user cannot change or clear where an email is filed without opening the model-driven app, which the owner says some users never use.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Change filing from Outlook">
+      <steps><step>Open a saved email filed to {matter-a} in new Outlook, open Spaarke</step><step>Click Change, pick {matter-b}, confirm</step></steps>
+      <expected>The dialog closes; the pane says Filed to {matter-b}; in Spaarke the communication, its .eml and attachments are on {matter-b}.</expected>
+    </test>
+    <test name="Clear filing">
+      <steps><step>Click Change, then Clear, confirm</step></steps>
+      <expected>The pane shows the email as saved and not filed; the documents have no record in Spaarke.</expected>
+    </test>
+    <test name="Refused change">
+      <steps><step>Pick a record the user cannot file to</step></steps>
+      <expected>The dialog shows the server's message; nothing changes.</expected>
+    </test>
+    <test name="Dark mode">
+      <steps><step>Switch Outlook to dark theme and open the dialog</step></steps>
+      <expected>Dialog follows the dark theme (ADR-021), compact size as Quick Save.</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/office-addins/shared/commands/refileDialog.ts and the files under relevant-files marked modify</output>
+    <output type="test">src/client/office-addins/shared/taskpane/components/__tests__/ (new tests); BFF identity tests</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">From a saved email's view, Change opens a dialog over the Outlook window; picking a record re-files the email (C and its documents) and the pane shows the new filing.</criterion>
+    <criterion testable="true">Clear, after confirmation, unfiles the email and its documents; the pane shows it as saved and not filed.</criterion>
+    <criterion testable="true">Negative: a refused re-file shows the server's message and changes nothing; cancelling the dialog changes nothing.</criterion>
+    <criterion testable="true">An email whose Communication exists without an .eml shows "This email is in Spaarke, filed to {record}"; negative: a caller who cannot read the record sees no record name.</criterion>
+    <criterion testable="true">A save whose response names a filed record other than the pick shows where it is filed, with Change.</criterion>
+    <criterion testable="true">An attachment already saved as an email document of C (same name and size) is not saved again by the email save; a different file with the same name is.</criterion>
+    <criterion testable="true">A standalone saved attachment with no record offers File to record.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

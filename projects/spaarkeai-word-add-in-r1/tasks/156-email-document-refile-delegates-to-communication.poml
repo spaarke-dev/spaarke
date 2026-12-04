@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="156" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 part 3: re-filing an email document re-files its Communication (every BFF document write path), with a guard</title>
+    <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
+    <gate>after 154</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF endpoints and AI write nodes on an authorization path; adds an ArchTest guard; tags bff-api, auth.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Authorization decisions on four write paths (Write on C, AppendTo, F3, refusal that must not reveal C's filing).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>154</deps>
+    <tags>bff-api, auth, dataverse, testing</tags>
+  </metadata>
+
+  <prompt>Make every BFF path that writes a record lookup on an email document delegate to the Communication re-file (owner Q4: delegate), so an email document can never be filed apart from its Communication; back it with a source-scan guard.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path, endpoint filters and the record-access evaluator.</role>
+  <goal>`PUT /api/v1/documents/{id}`, `PATCH /api/v1/child-records/{table}/{id}`, `UpdateRecordActionCore` (chat update tool and playbook update node) and `DataverseUpdateHandler`, when the target is an email document and the write touches its record lookups, re-file C through the same rules as `PATCH /api/communications/{id}/filing`; the mirror (154) moves the documents. An ArchTest guard with must-fire and must-not-fire controls keeps new paths from writing email-document lookups directly.</goal>
+
+  <context>
+    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §5a R5, §5b uac-r2 condition (1) and its corrections, §7 owner Q4. Today "File to record" in the add-in for an unfiled email calls `PUT /api/v1/documents/{id}` and writes the document alone.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs (the C re-file entry point the delegation calls)</file>
+      <file role="new">tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/OwnedChildWriteCallerWriteAuthorizationNameGuardTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/CommunicationEndpoints.cs (PATCH /api/communications/{id}/filing rules)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="154" status="pending">the mirror inside ReparentAsync</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner Q4">Delegate, do not refuse: the email document's re-file becomes C's re-file with the same target.</constraint>
+    <constraint source="uac-r2 corrections">The delegated re-file needs Write on C, AppendTo on the target and F3 to leave a secure record. A caller who reached the document but cannot write C gets the route's own refusal, which must not reveal C's filing (no record name, id or type in the body).</constraint>
+    <constraint source="R5">Discriminate an email document by `sprk_isemailarchive`, `sprk_relatedcommunication`, or a `sprk_parentdocument` whose root is an email archive (task 154's definition). A write that does not touch record lookups (name, description) is unchanged. Writes that set or clear `sprk_relatedcommunication` / `sprk_parentdocument` on any document through the generic paths are refused (they would change what is an email document).</constraint>
+    <constraint source="owner Q9">"File to record" on an attachment saved earlier with no email and no record (task 143) is not an email document unless linked to a C; it keeps its own document re-file.</constraint>
+    <constraint source="ADR-008">Authorization stays at the endpoint (filter or the route's own check); no global middleware.</constraint>
+    <constraint source="enforcement ladder">The guard is a source-scan ArchTest with must-fire and must-not-fire controls; a ratchet baseline if existing violations are found.</constraint>
+    <constraint source="known limit">Direct Dataverse edits are not seen by the BFF; task 158's safety-net pass catches them.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Endpoint filters" location=".claude/patterns/api/endpoint-filters.md">Authorization at the endpoint</pattern>
+      <pattern name="Endpoint definition" location=".claude/patterns/api/endpoint-definition.md">Minimal API route shape</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Must-fail-before tests per path: re-file of an archive and of an attachment document re-files C (C and all its documents on the target); a caller without Write on C gets a refusal with no filing detail; a non-lookup edit is unchanged; setting sprk_relatedcommunication through child-records PATCH is refused; a standalone unlinked attachment keeps its own re-file.</step>
+    <step order="2">Implement the email-document detection once (shared helper next to task 154's definition) and the delegation on the four paths.</step>
+    <step order="3">ArchTest guard + controls (seeding proof once: remove the delegation on one path, see the guard fail, restore).</step>
+    <step order="4">Gates: BFF build; Documents, Dataverse, AI ActionCore suites; ArchTests; publish-size delta; code-review + adr-check; two adversarial reviews (auth).</step>
+    <step order="5">Send to uac-r2 for its gate. Update TASK-INDEX row 156 to `✅ [done]` when merged and verified.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a path writes email-document lookups that cannot reach the C re-file (no user context, e.g. a background writer), STOP and report it rather than writing the document alone.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`OwnedChildWriteCallerWriteAuthorizationNameGuardTests` guards a naming rule on the re-file, not which rows a path may write.</existing>
+    <extension>The guard follows that test's source-scan shape; it cannot extend it because it scans different call sites (document lookup writes) for a different rule.</extension>
+    <cost-of-doing-nothing>A new write path (another AI node, a new endpoint) could file an email's .eml to a record its Communication is not filed to, which is the misalignment the owner reported on 2026-12-02.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">the five files under relevant-files marked modify</output>
+    <output type="test">tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs and the per-path unit tests</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Re-filing an email archive or attachment document through any of the four paths re-files C to the same target; C and every email document of C end on the target.</criterion>
+    <criterion testable="true">Negative: a caller without Write on C, without AppendTo on the target, or leaving a secure record without F3 is refused, and the refusal body contains no record name, id or type of C's filing.</criterion>
+    <criterion testable="true">Negative: setting or clearing sprk_relatedcommunication / sprk_parentdocument through the generic paths is refused.</criterion>
+    <criterion testable="true">A non-lookup edit of an email document, and any edit of a non-email document, behave as before.</criterion>
+    <criterion testable="true">The guard fails on a seeded direct write of an email-document lookup and passes on master's code after this task.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="158" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 part 5: a safety-net pass keeps email documents aligned with their Communication, and the same pass backfills existing rows (dry run, then owner-run Apply)</title>
+    <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
+    <gate>after 154</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF background work and changes existing production data; tags bff-api, background, dataverse.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Bulk data change that moves ownership, containers and access; sequencing with uac-r2's migration gates.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>154</deps>
+    <tags>bff-api, background, dataverse, testing</tags>
+  </metadata>
+
+  <prompt>Add a pass that compares recently changed email Communications with their email documents and aligns any that differ through task 154's mirror, catching direct Dataverse edits and missed writes; run the same pass over all rows as a dry-run report, and leave Apply to the owner.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF background jobs and Dataverse data repair.</role>
+  <goal>The recent-changes pass runs the mirror for communications whose filing or documents changed (inside `SecureChildReconciliationJob`'s recent-changes pass, or an ADR-036 `IScheduledJob` of its own if that pass cannot carry it); an owner-run backfill (dry run by default) lists every misaligned email document with C, current lookups and the lookups it would write; Apply is run by the owner only.</goal>
+
+  <context>
+    <background>Design `notes/144-email-filing-alignment-design.md` §3.5 last paragraph, §5a R9, §5b uac-r2 conditions 3 and the B-cleanup sequencing (container migration verify and the strict flip, relocator in the same pass). Owner rule: any backfill Apply is the owner's to run.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciliationJob.cs</file>
+      <file role="new">scripts/Repair-EmailDocumentFiling.ps1 (dry run by default; -Apply)</file>
+      <file role="canonical-reference">task 154's EmailDocumentFilingMirror</file>
+      <file role="canonical-reference">an existing owner-run repair script under scripts/ with -WhatIf/-Apply (grep "Apply" in scripts/*.ps1 before writing)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="154" status="pending">the mirror</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner">The backfill never runs Apply by itself. Dry run first; the owner runs Apply after reading the report.</constraint>
+    <constraint source="uac-r2 / R9">Sequence Apply with uac-r2's container migration verify and the strict derived-container flip; ask uac-r2 for the go window before telling the owner Apply is ready. Files move through `DocumentContainerRelocator` (unchanged).</constraint>
+    <constraint source="owner Q1, Q5">Suggested communications, hand-linked documents, chat/ACS messages and invoice-submission emails are skipped and counted in the report.</constraint>
+    <constraint source="ADR-052 / ADR-036">Background work in the BFF uses the existing scheduled pass or an `IScheduledJob`; no new hand-rolled timer `BackgroundService`.</constraint>
+    <constraint source="public repo">The report and any committed note contain counts and ids only, no names or email addresses.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Scheduled jobs" location=".claude/patterns/api/scheduled-jobs.md">IScheduledJob shape, if a job of its own is needed</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Tests: the pass aligns a document whose lookups were edited directly; leaves an aligned one unwritten; skips Suggested, hand-linked, chat and invoice-submission rows.</step>
+    <step order="2">Implement the pass; gates (BFF build, Access and Communication suites, ArchTests, publish-size delta, code-review + adr-check, one adversarial review).</step>
+    <step order="3">Write the backfill script (dry run default). After 154 and this task are on dev, run the dry run on dev and write the counts to `notes/158-backfill-dry-run.md`.</step>
+    <step order="4">Ask uac-r2 for the Apply window; give the owner the dry-run report and the Apply command. Do not run Apply.</step>
+    <step order="5">After the owner's Apply: verify with a second dry run (zero misaligned), record it, update TASK-INDEX row 158 to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the dry run finds documents whose C is filed to a record in another secure container than the document's file, STOP and report to uac-r2 and the owner before Apply.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`SecureChildReconciliationJob`'s recent-changes pass re-owns and re-shares children every two minutes but compares no record lookups; no script repairs email document filing.</existing>
+    <extension>The pass is extended where it can carry the check; the script is new because no existing script targets email documents.</extension>
+    <cost-of-doing-nothing>Existing email documents stay filed apart from their Communication (none of today's inbound documents carry a record), and a direct Dataverse edit leaves a document misaligned for good.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciliationJob.cs</output>
+    <output type="code">scripts/Repair-EmailDocumentFiling.ps1</output>
+    <output type="docs">projects/spaarkeai-word-add-in-r1/notes/158-backfill-dry-run.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A document whose lookups were changed directly in Dataverse is re-aligned by the next pass.</criterion>
+    <criterion testable="true">An aligned document is not written by the pass.</criterion>
+    <criterion testable="true">Negative: Suggested, hand-linked, chat and invoice-submission rows are skipped and counted.</criterion>
+    <criterion testable="true">The script's default run writes nothing and reports counts per case; -Apply is never run by the session.</criterion>
+    <criterion testable="true">After the owner's Apply, a dry run reports zero misaligned email documents.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

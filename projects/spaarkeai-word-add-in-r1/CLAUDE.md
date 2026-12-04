@@ -7,8 +7,8 @@
 
 ## Project Status
 
-- **Phase**: Phase 6 — owner UAT rounds (042). **103 of 105 tasks ✅** (per `tasks/TASK-INDEX.md`, 2026-10-06); open: 042 (UAT, ongoing) and 090 (wrap-up with `/test-diet`).
-- **Last Updated**: 2026-10-06
+- **Phase**: Phase 7 — email filing alignment (task 144, split into 154–158 on 2026-12-04). **147 of 158 tasks ✅** (per `tasks/TASK-INDEX.md`); open: 144 + 154–158, 125, 126, 128, 135, 090 (wrap-up with `/test-diet`). Next: task 154.
+- **Last Updated**: 2026-12-04
 - **Live state**: [`current-task.md`](current-task.md) — the authoritative current state; this block is a summary only
 
 ---
