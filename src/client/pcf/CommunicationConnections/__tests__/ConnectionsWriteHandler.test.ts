@@ -447,11 +447,17 @@ describe('persistOverrideReason', () => {
       'semantic:sprk_matter:score=0.81:hybrid record-index match',
       'thread:in-reply-to',
     ]);
-    expect(contact.contributors[0].provenance).toBe('contact-name-match:where=body:matched=fullname:reason="name in body"');
+    expect(contact.contributors[0].provenance).toBe(
+      'contact-name-match:where=body:matched=fullname:reason="name in body"'
+    );
     expect(written.signals[0].provenance).toBe('semantic:sprk_project:score=0.72:hybrid record-index match');
     // Everything else is kept as it was.
     expect(written.signals[0].obligations).toEqual(['respond']);
-    expect(matter.targetName).toBe('Kept Target Name');
+    // A stored candidate name is a display value too: provenance stores ids, not display values.
+    expect(matter.targetName).toBeUndefined();
+    expect(raw).not.toContain('Kept Target Name');
+    // The row was cleaned, so it is now the id-only form.
+    expect(written.version).toBe(2);
     expect(matter.contributors.map((c: { rung: string }) => c.rung)).toEqual(
       v1.candidates[0]!.contributors.map(c => c.rung)
     );
@@ -463,6 +469,71 @@ describe('persistOverrideReason', () => {
       overriddenField: 'sprk_regardingmatter',
       overriddenAt: '2026-07-15T00:00:00.000Z',
     });
+  });
+
+  it('an override save removes a stored targetName from every candidate and marks the row version 2', async () => {
+    const ctx = mkCtx();
+    const v1 = {
+      version: 1,
+      decision: { status: 'Suggested' },
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetId: 'aaaaaaaa-0000-4000-8000-000000000001',
+          targetName: 'Name One',
+          contributors: [],
+        },
+        { field: 'sprk_regardingproject', targetId: 'aaaaaaaa-0000-4000-8000-000000000003', targetName: 'Name Two' },
+      ],
+      signals: [],
+    };
+
+    const res = await persistOverrideReason(
+      ctx,
+      JSON.stringify(v1),
+      'sprk_regardingmatter',
+      'r',
+      '2026-07-15T00:00:00.000Z'
+    );
+
+    expect(res.success).toBe(true);
+    const raw = (ctx.webApi.updateRecord as jest.Mock).mock.calls[0][2].sprk_associationprovenance as string;
+    expect(raw).not.toMatch(/Name One|Name Two|targetName/);
+    const written = JSON.parse(raw);
+    expect(written.candidates.map((c: { targetId: string }) => c.targetId)).toEqual([
+      'aaaaaaaa-0000-4000-8000-000000000001',
+      'aaaaaaaa-0000-4000-8000-000000000003',
+    ]);
+    expect(written.version).toBe(2);
+  });
+
+  it('must not fire: an override save on a row with nothing to remove keeps its version', async () => {
+    const ctx = mkCtx();
+    const clean = {
+      version: 1,
+      decision: { status: 'Suggested' },
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetId: 'aaaaaaaa-0000-4000-8000-000000000001',
+          contributors: [{ rung: 'ThreadContinuity', confidence: 0.6, provenance: 'thread:in-reply-to' }],
+        },
+      ],
+      signals: [],
+    };
+
+    const res = await persistOverrideReason(
+      ctx,
+      JSON.stringify(clean),
+      'sprk_regardingmatter',
+      'r',
+      '2026-07-15T00:00:00.000Z'
+    );
+
+    expect(res.success).toBe(true);
+    const written = JSON.parse((ctx.webApi.updateRecord as jest.Mock).mock.calls[0][2].sprk_associationprovenance);
+    expect(written.version).toBe(1);
+    expect(written.candidates[0].contributors[0].provenance).toBe('thread:in-reply-to');
   });
 
   it('fails gracefully when the provenance JSON is unparseable', async () => {

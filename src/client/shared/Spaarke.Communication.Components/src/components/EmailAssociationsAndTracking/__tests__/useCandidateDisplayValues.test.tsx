@@ -8,7 +8,8 @@
  *
  * Names and ids here are synthetic.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import * as React from 'react';
+import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import {
   _resetDisplayNameFieldCacheForTests,
   _resetRecordNumberFieldCacheForTests,
@@ -129,5 +130,23 @@ describe('useCandidateDisplayValues', () => {
     rerender({ w: api });
 
     await waitFor(() => expect(result.current.get(K1)).toEqual({ name: 'Alpha Matter', recordNumber: 'MAT-1' }));
+  });
+
+  // StrictMode mounts, unmounts and mounts again: a read started on the first mount must still update the remounted
+  // hook, not leave the candidate pending.
+  it('resolves values inside React.StrictMode', async () => {
+    const api = bridge(() => false);
+    function Probe(): React.JSX.Element {
+      const values = useCandidateDisplayValues(api, targets(M1));
+      const value = values.get(K1);
+      return <span data-testid="probe">{value === undefined ? 'pending' : (value?.name ?? 'unreadable')}</span>;
+    }
+    render(
+      <React.StrictMode>
+        <Probe />
+      </React.StrictMode>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe('Alpha Matter'));
   });
 });

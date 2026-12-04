@@ -243,6 +243,37 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(nulledBinds).toHaveLength(0);
   });
 
+  // Provenance stores ids, not display values: an unresolved candidate's targetName is its id, and the write must not
+  // store that id as the regarding name (the catalog read falls back to the name it is given when it reads nothing).
+  it('must fire: confirming a candidate whose name the reader cannot read writes an empty regarding name, never the id', async () => {
+    const props = baseProps({
+      associationProvenanceJson: provenance([cand('sprk_regardingmatter', 'sprk_matter', MTR3, 'Unread Matter', 0.82)]),
+    });
+    READABLE.delete(MTR3);
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Matter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
+    const payload = (props.writeContext.refileThroughBff as jest.Mock).mock.calls[0][2] as Record<string, unknown>;
+    expect(payload.sprk_regardingrecordname).toBe('');
+    expect(JSON.stringify(payload)).not.toContain('Unread Matter');
+    expect(payload.sprk_regardingrecordname).not.toBe(MTR3);
+  });
+
+  it('must not fire: confirming a candidate the reader can read writes its name', async () => {
+    const props = baseProps();
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
+    const payload = (props.writeContext.refileThroughBff as jest.Mock).mock.calls[0][2] as Record<string, unknown>;
+    expect(payload.sprk_regardingrecordname).toBe('Acme v Beta');
+  });
+
   it('UAC-r2 147 r1: with NO BFF re-file wired, a confirm is refused and nothing is written through webApi (fail closed)', async () => {
     const ctx = { ...makeWriteContext(), refileThroughBff: undefined };
     const props = baseProps({ writeContext: ctx });

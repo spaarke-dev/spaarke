@@ -395,6 +395,8 @@ const V1_NAME_TOKEN = /:name="[\s\S]*?"(?=:(?:number|reason|link|target)=|$)/g;
 const V1_NUMBER_TOKEN = /:number="[\s\S]*?"(?=:(?:name|reason|link|target)=|$)/g;
 const V1_SEMANTIC_TAIL = /^(semantic:[^:]*:score=[^:]*):[\s\S]*$/;
 const SEMANTIC_GENERIC_REASON = 'hybrid record-index match';
+/** The provenance version whose documents store ids, not display values (the server's AssociationProvenance.CurrentVersion). */
+const ID_ONLY_PROVENANCE_VERSION = 2;
 
 /**
  * One contributor or signal provenance string without its v1 display tokens: `name="…"` and `number="…"` on
@@ -411,21 +413,35 @@ function stripV1DisplayTokens(provenance: string): string {
   return provenance.replace(V1_SEMANTIC_TAIL, `$1:${SEMANTIC_GENERIC_REASON}`);
 }
 
-/** Apply {@link stripV1DisplayTokens} to every candidate contributor and signal of a parsed provenance document. */
-function stripV1DisplayTokensFromDoc(doc: Record<string, unknown>): void {
+/**
+ * Apply {@link stripV1DisplayTokens} to every candidate contributor and signal of a parsed provenance document, and
+ * remove each candidate's stored `targetName`. Returns whether anything was removed.
+ */
+function stripV1DisplayTokensFromDoc(doc: Record<string, unknown>): boolean {
+  let changed = false;
   const strip = (entry: unknown): void => {
     if (entry && typeof entry === 'object') {
       const e = entry as { provenance?: unknown };
-      if (typeof e.provenance === 'string') e.provenance = stripV1DisplayTokens(e.provenance);
+      if (typeof e.provenance === 'string') {
+        const stripped = stripV1DisplayTokens(e.provenance);
+        if (stripped !== e.provenance) changed = true;
+        e.provenance = stripped;
+      }
     }
   };
   if (Array.isArray(doc.candidates)) {
     for (const candidate of doc.candidates as unknown[]) {
-      const contributors = (candidate as { contributors?: unknown } | null)?.contributors;
-      if (Array.isArray(contributors)) contributors.forEach(strip);
+      if (!candidate || typeof candidate !== 'object') continue;
+      const c = candidate as { contributors?: unknown; targetName?: unknown };
+      if ('targetName' in c) {
+        delete c.targetName;
+        changed = true;
+      }
+      if (Array.isArray(c.contributors)) c.contributors.forEach(strip);
     }
   }
   if (Array.isArray(doc.signals)) (doc.signals as unknown[]).forEach(strip);
+  return changed;
 }
 
 /**
@@ -435,8 +451,9 @@ function stripV1DisplayTokensFromDoc(doc: Record<string, unknown>): void {
  * loop; out of R4 scope per task 042 constraint).
  *
  * The column is written back whole from the copy the form loaded. A form loaded before the server rewrote an older
- * (v1) document would write its display tokens back, so they are removed first ({@link stripV1DisplayTokens}); names
- * are resolved through the reader's own access. No `If-Match`: the host bridge (`Xrm.WebApi.updateRecord`, the PCF's
+ * (v1) document would write its display tokens and candidate `targetName`s back, so they are removed first
+ * ({@link stripV1DisplayTokensFromDoc}) and the row is marked version 2; names are resolved through the reader's own
+ * access. No `If-Match`: the host bridge (`Xrm.WebApi.updateRecord`, the PCF's
  * `context.webAPI`) takes no request headers, so it cannot send the row's etag.
  *
  * `nowIso` is injected so callers (and tests) control the timestamp; the App
@@ -461,7 +478,9 @@ export async function persistOverrideReason(
     return { success: false, error: 'provenance JSON was unparseable — override reason not persisted' };
   }
 
-  stripV1DisplayTokensFromDoc(doc);
+  // A row this cleans is now the id-only form (provenance version 2). It gains no `targetid=` on attachment tokens: the
+  // client has no reliable target for them. A row with nothing to remove keeps its version.
+  if (stripV1DisplayTokensFromDoc(doc)) doc.version = ID_ONLY_PROVENANCE_VERSION;
   const decision = (doc.decision as Record<string, unknown> | undefined) ?? {};
   decision.overrideReason = reason;
   decision.overriddenField = overriddenField;

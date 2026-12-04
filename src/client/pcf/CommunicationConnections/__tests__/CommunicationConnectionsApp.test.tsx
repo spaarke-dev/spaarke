@@ -51,6 +51,12 @@ jest.mock('@spaarke/ui-components', () => {
     // frame-walk regression.
     getXrm: jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/xrmContext').getXrm,
     applyResolverFields: jest.fn().mockResolvedValue({ recordNumber: null, displayName: null }),
+    // The confirm path's write handler (applyRegardingSelection) — stubbed so a confirm reaches applyResolverFields.
+    discoverNavProps: jest.fn().mockResolvedValue([]),
+    findRegardingCatalogEntry: (catalog: { entityType: string }[], entityType: string) =>
+      catalog.find(c => c.entityType === entityType),
+    nullRecordNumberWhenTargetHasNone: jest.fn(),
+    updateChildRecordViaBff: jest.fn().mockResolvedValue(undefined),
     // spaarke-modal-system P7 task 090 (FR-11/FR-18): CommunicationConnectionsApp.tsx
     // imports OOB_MODAL_SIZES from `@spaarke/ui-components` for its
     // navigateTo calls (handleCreateType / handleRecordNumberClick). Mirror
@@ -72,6 +78,7 @@ jest.mock('@spaarke/ui-components', () => {
   };
 });
 
+import { applyResolverFields } from '@spaarke/ui-components';
 import { CommunicationConnectionsApp } from '../CommunicationConnections/CommunicationConnectionsApp';
 
 // -----------------------------------------------------------------------------
@@ -312,6 +319,74 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
     await waitFor(() => expect(screen.getAllByText(/Readable Matter/).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/MAT-READ-3/).length).toBeGreaterThan(0);
     expect(document.body.innerHTML).not.toContain('TOK-000003');
+  });
+
+  /** A suggested (unfiled) matter candidate: the review modal renders it with a Confirm button. */
+  function suggestedMatterProvenance(matterId: string): string {
+    return JSON.stringify({
+      version: 2,
+      direction: 'incoming',
+      decision: { status: 'Suggested', autoFiled: false },
+      rungsFired: ['RecordNameMatch'],
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetEntity: 'sprk_matter',
+          targetId: matterId,
+          reinforcedConfidence: 0.6,
+          deterministicConfidence: 0.6,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'RecordNameMatch',
+              confidence: 0.6,
+              provenance: 'record-name-match:sprk_matter:where=subject:matched=name',
+            },
+          ],
+        },
+      ],
+      signals: [],
+    });
+  }
+
+  /** The recordName the confirm handed to applyResolverFields (its 7th argument). */
+  async function confirmAndReadRecordName(): Promise<unknown> {
+    const apply = applyResolverFields as unknown as jest.Mock;
+    apply.mockClear();
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    return apply.mock.calls[0][6];
+  }
+
+  it('must fire: confirming a candidate whose name the reader cannot read passes an empty name, never the id', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccce';
+    const { context } = buildContext({ provenance: suggestedMatterProvenance(MATTER_ID), readable: {} });
+    renderApp(context);
+
+    const recordName = await confirmAndReadRecordName();
+
+    expect(recordName).toBe('');
+    expect(recordName).not.toBe(MATTER_ID);
+  });
+
+  it('confirming a candidate passes the name the reader can read', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccf';
+    const { context } = buildContext({
+      provenance: suggestedMatterProvenance(MATTER_ID),
+      readable: { [MATTER_ID]: { test_name: 'Readable Confirm Matter', test_number: 'MAT-READ-4' } },
+    });
+    renderApp(context);
+    // Wait for the reader's own read to resolve the name before confirming.
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    await waitFor(() => expect(screen.getAllByText(/Readable Confirm Matter/).length).toBeGreaterThan(0));
+    const apply = applyResolverFields as unknown as jest.Mock;
+    apply.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    expect(apply.mock.calls[0][6]).toBe('Readable Confirm Matter');
   });
 
   it('refresh icon saves + refreshes the form (defensive)', async () => {
@@ -575,7 +650,7 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
     expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
   });
 
-  it("a denormalised name of another record than the filed primary is not used: the type label is", async () => {
+  it('a denormalised name of another record than the filed primary is not used: the type label is', async () => {
     const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3';
     const { context } = buildContext({
       denorm: {

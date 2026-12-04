@@ -33,12 +33,13 @@ export function useCandidateDisplayValues(
   const inFlightRef = React.useRef(new Set<string>());
   const [version, setVersion] = React.useState(0);
   const mountedRef = React.useRef(true);
-  React.useEffect(
-    () => () => {
+  // Set on every mount: StrictMode unmounts and mounts again, and a read started before that must still update.
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    []
-  );
+    };
+  }, []);
 
   // One stable string per distinct set of targets, so a re-derived (but equal) list does not re-run the effect.
   const targetsKey = React.useMemo(

@@ -181,7 +181,8 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
         const res = await applyRegardingSelection(writeContext, {
           entityType: c.entity,
           recordId: c.targetId,
-          recordName: c.targetName,
+          // Provenance stores ids, not display values: an unresolved candidate's name is its id, never a regarding name.
+          recordName: looksLikeGuid(c.targetName) ? '' : c.targetName,
         });
         if (!res.success) {
           setError(res.error ?? 'Could not file this association.');

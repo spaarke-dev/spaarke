@@ -59,7 +59,6 @@ import {
   deriveConnections,
   mergeFiledConnections,
   groupConnectionsByAction,
-  connectionTarget,
   COMMUNICATION_REGARDING_FIELDS,
   candidateDisplayKey,
   entityLabel,
@@ -449,6 +448,19 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     [displayValues]
   );
 
+  /**
+   * The selection a confirm writes. The record name is the one the reader can read, or empty: provenance stores ids, not
+   * display values, so the connection's `targetName` is the target id and must never be written as the regarding name.
+   */
+  const selectionFor = React.useCallback(
+    (entityType: string, recordId: string): IRegardingSelection => ({
+      entityType,
+      recordId,
+      recordName: resolveDisplay(entityType, recordId)?.name ?? '',
+    }),
+    [resolveDisplay]
+  );
+
   // Full review slot set (used to decide when to advance status to Resolved).
   const reviewSlots = React.useMemo<Connection[]>(() => {
     if (!provenance) return [];
@@ -554,17 +566,13 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
 
   const handleConfirm = React.useCallback(
     (conn: Connection, chosen?: { targetEntity: string; targetId: string; targetName?: string }): void => {
-      const selection: IRegardingSelection = chosen
-        ? {
-            entityType: chosen.targetEntity,
-            recordId: chosen.targetId,
-            // The name the reader can read (never one recorded in the provenance); the id otherwise.
-            recordName: resolveDisplay(chosen.targetEntity, chosen.targetId)?.name ?? chosen.targetId,
-          }
-        : connectionTarget(conn);
+      // The name the reader can read (never one recorded in the provenance); empty otherwise, never the id.
+      const selection = chosen
+        ? selectionFor(chosen.targetEntity, chosen.targetId)
+        : selectionFor(conn.entity, conn.targetId);
       void fileSelection(conn.field, selection);
     },
-    [fileSelection, resolveDisplay]
+    [fileSelection, selectionFor]
   );
 
   const handleAcceptAll = React.useCallback(
@@ -581,7 +589,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         const ordered = [...conns].reverse();
         try {
           for (const conn of ordered) {
-            const res = await applyRegardingSelection(writeCtx, connectionTarget(conn));
+            const res = await applyRegardingSelection(writeCtx, selectionFor(conn.entity, conn.targetId));
             if (!res.success) {
               setError(res.error ?? `Could not file ${conn.slotLabel}.`);
               // Persist the successes so far so the UI reflects reality (W1).
@@ -602,7 +610,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         }
       })();
     },
-    [writeCtx, confirmedFields, maybeAdvanceStatus]
+    [writeCtx, confirmedFields, maybeAdvanceStatus, selectionFor]
   );
 
   const handleLinkAnother = React.useCallback(
@@ -687,9 +695,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       // (already-confirmed) target is idempotent for its typed lookup and points
       // the denorm fields at it — additive, so sibling associations are untouched.
       setPrimaryField(conn.field);
-      void fileSelection(conn.field, connectionTarget(conn));
+      void fileSelection(conn.field, selectionFor(conn.entity, conn.targetId));
     },
-    [fileSelection]
+    [fileSelection, selectionFor]
   );
 
   const handleChange = React.useCallback((conn: Connection): void => {
