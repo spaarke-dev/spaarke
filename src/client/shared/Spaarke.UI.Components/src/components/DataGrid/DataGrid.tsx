@@ -924,20 +924,27 @@ const MIN_COLUMN_WIDTH = 80;
 const HEADER_CHAR_WIDTH = 8;
 /** Cell padding (24) plus the sort chevron (about 20) plus slack. */
 const HEADER_CHROME_WIDTH = 56;
+/** How far a short heading may push its column past the configured width: 13 characters ("Last Activity"). */
+const SHORT_HEADING_MAX_WIDTH = 13 * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
 
 /**
  * The narrowest a column may be squeezed to (D-31, #3008). The old rule, `max(80, 0.5 x width)`, left about 30px for a
  * header label once padding and the sort chevron were taken off, so short labels were cut ("Ty...") whenever the grid was
- * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), never more than the
- * configured width, with 80px as the floor. A wide free-text column gives way instead: 0.35 of its configured width, so
- * width flows from it to the short-label columns.
+ * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), with 80px as the
+ * floor. A wide free-text column gives way instead: 0.35 of its configured width, so width flows from it to the
+ * short-label columns.
+ *
+ * The label minimum may go past the configured width, up to {@link SHORT_HEADING_MAX_WIDTH}: a date column configured at
+ * 100px still shows "Created" in full (measured on DEV 2026-12-03: it needs about 103px). A longer heading claims no
+ * more than the larger of the two and truncates, so long headings cannot force the grid to scroll sideways.
  *
  * This is the minimum for the container fit only. A width the user dragged or the host saved clamps to
  * {@link MIN_COLUMN_WIDTH} alone (see `columnSizingOptions`), so it can be narrower than this.
  */
 function columnMinWidth(label: string, configuredWidth: number): number {
   const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
-  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), Math.min(labelWidth, configuredWidth));
+  const labelAllowance = Math.max(configuredWidth, SHORT_HEADING_MAX_WIDTH);
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), Math.min(labelWidth, labelAllowance));
 }
 
 /**
