@@ -1,4 +1,4 @@
-# Pester 5. Run: Invoke-Pester tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1
+# Pester 5 (fails under Pester 6). Run: Import-Module Pester -RequiredVersion 5.7.1; Invoke-Pester tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1
 # spaarke-mda-darkmode-theme-r3 task 040 (FR-18): infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1 merges ONE Theme
 # switch definition into each listed table's own entity ribbon. An unmanaged ribbon import REPLACES a table's whole ribbon customisation, so
 # the merge must keep every command it did not own, and nothing may be imported from a stale export.

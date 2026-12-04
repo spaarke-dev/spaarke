@@ -53,6 +53,7 @@ pwsh ./Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com 
 ## Tests
 
 ```powershell
+Import-Module Pester -RequiredVersion 5.7.1   # the tests fail under Pester 6
 Invoke-Pester tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1
 ```
 
