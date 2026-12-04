@@ -11,7 +11,7 @@
 | **Active work** | `design.md` written, waiting for owner review |
 | **Next action** | Owner reviews `design.md` and decides the engine question (§5) and the decisions in §11. Then `/design-to-spec` |
 | **Blocked on** | Owner review. PR #3213 merges only with PR #3665, after the owner approves #3665 |
-| **Coordination role** | Owner confirmed the fold-in in this session (2026-12-04, "Yes, confirmed"; first given in specialist-legal-agents-r1 as "Yes, fold it in"). Waiting for: the handover note from the copilot-platform-coordination session (`local_e3d83035-5033-4900-8d6f-f01158111e5c`), `projects/copilot-platform-coordination/notes/handover-2026-12-04.md`, and its PR; then the owner's go for the move PR (design §10.2). Only after it merges: tell mcp-r2, intake-pipeline-r1, acclerator-r1, specialist-legal-agents-r1, uac-r2 and provisioning-r1 |
+| **Coordination role** | Owner confirmed the fold-in in this session (2026-12-04, "Yes, confirmed"; first given in specialist-legal-agents-r1 as "Yes, fold it in"). Handover note received: `projects/copilot-platform-coordination/notes/handover-2026-12-04.md`, PR #3669 (the old session merges it when green). **This session is now the coordination point**: R4 rows and reports are recorded in the register at its current path until the move. Next: (1) once #3669 merges, tell mcp-r2, intake-pipeline-r1, acclerator-r1, specialist-legal-agents-r1, uac-r2 and provisioning-r1 (design §10.3); (2) the owner's go for the move PR (§10.2) and whether the register-only standing OK carries over. Open items: design §10.5 |
 
 ## Done so far
 

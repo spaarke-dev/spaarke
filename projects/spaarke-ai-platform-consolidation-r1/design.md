@@ -284,25 +284,37 @@ One PR, on its own short branch off master (`work/ai-coordination-move`), so it 
 1. Start only after the handover PR has merged, so the move carries its last rows.
 2. `git mv` each file in the table above. History follows the files.
 3. In the same PR, re-point everything that reads the old paths. `git grep` on master finds these:
-   - `scripts/quality/check-copilot-packages.py:40` (`DEFAULT_REGISTER`) and its test, `scripts/quality/tests/test_check_copilot_packages.py:16`. **This is the R4 guard: if it isn't moved with the file, every plugin build fails its register check.**
+   - `scripts/quality/check-copilot-packages.py:40` (`DEFAULT_REGISTER`) and its test, `scripts/quality/tests/test_check_copilot_packages.py:16`. **This is the R4 guard: if it isn't moved with the file, every plugin build fails its register check.** All three callers read the register through `DEFAULT_REGISTER` and pass no path of their own: CI Tier 2 (`.github/workflows/ci-tier2-advisory.yml:652`), the Spaarke plugin build (`src/solutions/CopilotPlugins/spaarke/scripts/build-plugin.mjs:19`) and the accelerator build (`src/accelerators/build/build_accelerator.py:204`). So one constant and its test re-point every check.
    - `.claude/constraints/copilot-tenant.md` (paths, and "send the register row to the copilot-platform-coordination session" → this project's session);
    - `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md:117`, `docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md:106`;
    - `src/accelerators/build/build_accelerator.py:330` (message text only; tell accelerator-r1).
    
    Other projects' historical notes keep the old paths. They are records, not instructions.
 4. Leave `projects/copilot-platform-coordination/README.md` as a stub: "moved to `projects/spaarke-ai-platform-consolidation-r1/coordination/` on <date>", with the PR link. Archiving the old project (`.archived` marker, Issue #3006 closed) is that session's step, via `/devops-project-archive`. Its folder is not deleted.
-5. Run the guard's tests (`scripts/quality/tests/test_check_copilot_packages.py`) and `Test-InstructionPaths.ps1`. This PR changes a guard and a constraint, so it needs the owner's go.
+5. Run the guard's tests (`scripts/quality/tests/test_check_copilot_packages.py`) and `Test-InstructionPaths.ps1`. Then run the plugin build's guard call with `--package` on the current C3 package, to show the moved register still passes. This PR changes a guard and a constraint, so it needs the owner's go.
+
+**Alternative the handover suggests: leave the register where it is.** Then only the "send the row to" wording in `copilot-tenant.md` changes, and no guard is touched. It costs less, but the live register would sit in an archived project's folder, which the next reader will take for history. Recommendation: move it, as the owner asked. The guard re-points through one constant, and its tests and a `--package` run prove the move in the same PR.
 
 The `.claude/constraints/` edit turns this project's skill-directives hot-path column to **YES** (block above and `projects/INDEX.md`).
 
 ### 10.3 Becoming the coordination point
 
-When the move PR merges, send one message to each AI session: mcp-r2, intake-pipeline-r1, accelerator-r1 (`acclerator-r1`), specialist-legal-agents-r1, uac-r2 and provisioning-r1. It gives:
-- the new register path;
-- that R4 rows now come to this session;
-- the "tell before you change" rules this project holds.
+The copilot-platform-coordination session handed over on 2026-12-04 (handover note, PR #3669) and is being archived. So this session is the coordination point now, before the move. Until the move PR merges, R4 rows and removal reports come to this session and are recorded in the register **at its current path**.
 
-Until then, R4 rows keep going to the copilot-platform-coordination session.
+Two messages go to each AI session: mcp-r2, intake-pipeline-r1, accelerator-r1 (`acclerator-r1`), specialist-legal-agents-r1, uac-r2 and provisioning-r1.
+1. **Once PR #3669 has merged**: this session is the coordination point. R4 rows and reports come here; the register path is unchanged for now. Also the "tell before you change" rules this project holds.
+2. **When the move PR merges**: the new register path.
+
+### 10.5 What the handover leaves open (from `handover-2026-12-04.md`)
+
+The register wins where this summary differs.
+
+| Kind | Items |
+|---|---|
+| Reports owed to this session | specialist: PAT-cw install and removal, G1c2 upload times, removals at task 031, T1 closing at the next dev BFF master deploy; accelerator: WP-7 outcome and P1b removal, rows before WP-8, WP-9, WP-10, AD-1; provisioning-r1: a row before any dev upload; intake-r1: a row before its first tenant artifact (FR-21) |
+| Owner actions pending | Delete D6/D7; decide D5 (recommend delete); C3 install-scope screenshot (R7); confirm the X1 and X3 removals; D2–D4 sharing (break R7 until replaced); accelerator app-id scheme (AD-1) |
+| Owner decisions pending | Dataverse access-path rules 1–4 (`dataverse-access-paths.md`); Word edition follow-ups (specialist D-A13, WP-10 routing with Microsoft's Legal plugin) |
+| Map corrections | Handover §6. Applied when the map is rewritten as the AI ownership map after the move |
 
 ### 10.4 Options analysis (2026-12-04, before the owner's decision)
 
