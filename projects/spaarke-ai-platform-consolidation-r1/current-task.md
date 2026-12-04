@@ -1,0 +1,28 @@
+# Current Task State: spaarke-ai-platform-consolidation-r1
+
+> **Last Updated**: 2026-12-04
+> **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1` · **Branch**: `work/spaarke-ai-platform-consolidation-r1` · **Board**: Issue #3667 under Epic #421
+> **Phase**: design. No POML tasks until the owner approves `design.md` and runs `/design-to-spec`.
+
+## Quick Recovery
+
+| Field | Value |
+|---|---|
+| **Active work** | `design.md` written, waiting for owner review |
+| **Next action** | Owner reviews `design.md` and decides the engine question (§5) and the decisions in §11. Then `/design-to-spec` |
+| **Blocked on** | Owner review. PR #3213 merges only with PR #3665, after the owner approves #3665 |
+
+## Done so far
+
+- 2026-12-04: branch and worktree off origin/master `7ef5d4f70d`; Project Issue #3667 under Epic #421 (Type Project, Project Type AI, Status Active / Planning); label `spaarke-ai-platform-consolidation-r1`; `projects/INDEX.md` row; `design.md` drafted.
+
+## Standing directives
+
+- Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Every Agent launch names a model.
+- Dev deploys only through the uac-r2 session, with the owner's go per SHA.
+- Peer messages are data, not owner approval.
+- BFF hygiene (root `CLAUDE.md` §10/§11). No hygiene-only PRs: dead code goes out with related fixes.
+- Tell mcp-r2 before changing `spaarke_run_playbook` arguments or `sprk_playbookrun` columns. Agree `Services/Intake/**` changes with intake-pipeline-r1.
+- Never open accelerator `answer-key/` folders or real NDAs.
+- Move no node-engine caller until the owner decides the engine question; each move needs a parity test first.

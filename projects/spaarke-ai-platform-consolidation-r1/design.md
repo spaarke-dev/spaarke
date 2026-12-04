@@ -1,0 +1,302 @@
+# Spaarke AI Platform Consolidation R1: design
+
+> **Status**: Draft for owner review, 2026-12-04. Stop point: owner review, then `/design-to-spec`.
+> **Branch**: `work/spaarke-ai-platform-consolidation-r1` (off origin/master `7ef5d4f70d`) · **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1`
+> **Portfolio**: Epic #421 · label `spaarke-ai-platform-consolidation-r1` (issues also carry `ai-platform-consolidation`)
+> **Binding constraints**: root `CLAUDE.md` §10 (BFF hygiene) and §11 (component justification); `.claude/constraints/bff-extensions.md`; `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` (PR #3665, pending owner approval).
+> **Code wins**: every claim below cites origin/master `7ef5d4f70d` unless it says otherwise. Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they start with another root.
+
+```xml
+<hot-path-declaration>
+  <bff-api>YES: Services/Ai/** (PlaybookOrchestrationService and node executors, DetachedPlaybookRunner, PlaybookRunRecordStore, AppOnlyAnalysisService, RagService, VisualizationService, Narrators/**), Services/Jobs/RecordSyncJob.cs, Services/RecordMatching/**, Services/Workspace/BriefingService.cs, Api/Ai/PlaybookRunEndpoints.cs, Api/Ai/ChatEndpoints.cs (dead playbook-dispatch remnants), Api/DocumentOperationsEndpoints.cs, Infrastructure/DI/AnalysisServicesModule.cs and JobProcessingModule.cs. Engine work (§5) also touches Services/Intake/** after intake-pipeline-r1 agrees. Api/Mcp/** only for #3615, after mcp-r2 agrees.</bff-api>
+  <spaarke-ai>YES: src/solutions/SpaarkeAi/src/components/conversation/usePlaybookOptions.ts and its test (#3650), plus SprkChat types. Narrow.</spaarke-ai>
+  <ci-workflows>NO: the two ratchet guards are ArchTests in tests/Spaarke.ArchTests, which the existing test workflows already run.</ci-workflows>
+  <skill-directives>NO: no .claude/skills or .claude/constraints edits planned. PR #3213 edits .claude/adr, .claude/patterns/CAPABILITY-INDEX.md and .claude/FAILURE-MODES.md, which are not skill directives.</skill-directives>
+  <root-CLAUDE-md>NO</root-CLAUDE-md>
+</hot-path-declaration>
+```
+
+Also touched, outside the hot-path surfaces: `src/client/shared/Spaarke.UI.Components/src/hooks/useDocumentActions.ts` (#3651), `docs/guides/**` and `docs/architecture/**` (#3662, PR #3213), `scripts/seed-data/**` (#3661), `tests/Spaarke.ArchTests/**`.
+
+## Summary for the owner
+
+- **Engine (your question).** Recommend **(b), intake's stage runner, generalised**, with one refinement: its durable step list becomes the coded workflow's own shape. Spaarke then has one multi-step model ("a playbook is a coded workflow whose steps are Actions") that runs either in request (chat, briefing) or durably (intake, specialist agents' automated door, scheduled work). It is the only runtime that already survives restarts, claims runs across instances and waits for an engine job or an approval. The node engine meets one of the seven needs in §5.1, and extending it would keep the data-declared control flow you rejected. Two corrections to the review: profile on upload no longer uses the node engine by default, and email analysis has no live caller (§4).
+- **Order.** User-visible defects first (#3650, #3651, #3655, #3658, #3615, #3662), then the two ratchets, the run record, D6, the convergence pairs, and the engine last, after your decision (§6).
+- **Decisions needed** (§12): the engine; whether this project takes over cross-project AI coordination (recommend: the capability map only); #3654; approval of PR #3665.
+
+## 1. Why this project
+
+On 2026-12-04 the owner reviewed a four-part code review of the Spaarke AI components and set the platform rules now drafted in `SPAARKE-AI-PLATFORM-MODEL.md`. The main rule is one platform with several orchestrators: Copilot, the Spaarke engine (intake and specialist agents) and the Assistant (Console, mainly Compose). Below the orchestrator line there must be one set of components.
+
+The review found the shared layer below that line split and partly broken. None of the existing projects owns that layer, so the owner chose a separate project for it (`ai-platform-plan-2026-12-04.md` §4, Wave B). This is that project.
+
+It does not take over anyone's product work:
+
+| Project | Keeps | What this project needs from it |
+|---|---|---|
+| spaarkeai-mcp-bff-api-r2 (mcp-r2) | The MCP host, the one Spaarke plugin, tool descriptions and routing | Told **before** any change to `spaarke_run_playbook` arguments or `sprk_playbookrun` columns; agrees the #3615 tool change |
+| spaarke-intake-pipeline-r1 (intake-r1) | The NDA harness (D1), the doors, FR-21 (D4), its `sprk_playbookrun` row (D3) | Agrees any change to `Services/Intake/**` that the engine decision (§5) needs |
+| specialist-legal-agents-r1 | Profiles, positions and agents | Nothing in Wave B; it builds on this project's seams in Wave C |
+| spaarke-legal-ai-accelerator-r1 | Cowork and Word packaging | Nothing |
+
+## 2. Scope
+
+### 2.1 In scope
+
+**A. The 15 `ai-platform-consolidation` issues and #3615.** User-visible ones first (owner direction):
+
+| # | Defect | User sees | Phase |
+|---|---|---|---|
+| #3650 | Console playbook picker POSTs to the removed `/api/ai/playbook-dispatch/execute` | "the dispatcher endpoint is still being wired up" after picking a playbook | 1 |
+| #3651 | "Send to Index" only re-profiles, and is a silent no-op for 7 days after a profile | The document is not indexed and nothing says so | 1 |
+| #3655 | Two writers of the records index use different field names | Admin re-sync writes rows that record search can't match | 1 |
+| #3658 | REST cancel can never find a run (Scoped engine, instance run map); `IPlaybookRunAi` has no cancel | Cancel does nothing | 1 |
+| #3615 | A failed run gives no failure category; `sprk_errorcode` is written but never read back | Copilot offers a retry for a config fault | 1 |
+| #3662 | Deployment guide §7.12, wiring guide and the canonical AI doc lag the code | Operators deploy the retired per-customer agent | 1 |
+| #3663 (guard part) | ArchTest ratchet: no new caller of the node engine | — | 2 |
+| #3664 (guard part) | ArchTest ratchet: MCP tools and Assistant handlers call facades only | — | 2 |
+| #3660 | System and scheduled runs write no `sprk_playbookrun` row (D3 depends on the shared writer) | No trace of most AI work | 3 |
+| #3652 | Every app-only profile leaves an empty `sprk_analysis` row | Empty analysis rows on every document | 3 |
+| #3653 | Dead code: `AnalyzeEmailAsync`, `AnalyzeDocumentFromStreamAsync`, `AttachmentClassificationJobHandler` with no producer | — (goes out with #3652, same files; no hygiene-only PR) | 3 |
+| #3654 | `AutoEnqueueAi` and `AutoIndexToRag` are never read | Turning them off has no effect | 3 |
+| #3656 | Records index never fills organizations or people; `RecordSync` off by default (D6) | Organization and person filters can never match | 4 |
+| #3657 | Post-upload indexing failures are swallowed; catch-up job off by default (D6) | A document can stay out of search indefinitely | 4 |
+| #3664 (pairs) | Document search, record lookup and briefing reach different components per surface | Different answers in Copilot and the Console | 5 |
+| #3659 | Runs are not validated at start; validator disagrees with the runtime | A misconfigured playbook fails mid-run | 6 |
+| #3661 | Two playbook seed sets disagree and reuse PB ids | Feeds the node-engine inventory | 6 |
+| #3663 (retirement) | Move the node engine's callers, then delete it | — | 6, after the §5 decision |
+
+**B. Decision D6** (owner named this project as the owner):
+- a server-side caller seam for similar documents (`...AsCallerAsync`, mirroring document search), so a server capability (NDA review, intake precedent) can call it;
+- party and counterparty data on the files index;
+- the records index filled (organizations, people), with `RecordSync` on (#3656, #3657).
+
+**C. The engine question** (§5): which runtime is *the* Spaarke engine for automated, multi-step work. Evaluation and recommendation here; the owner decides; no caller moves before that.
+
+**D. PR #3213** (ADR-039 amendment, "playbooks are used; only the node-graph engine is frozen"). Open since 2026-11-26; now conflicts with master in `.claude/FAILURE-MODES.md` and `.claude/patterns/CAPABILITY-INDEX.md` only (`git merge-tree`, 2026-12-04). Rebase it, and merge it together with PR #3665 once the owner approves #3665.
+
+### 2.2 Out of scope
+
+| Item | Owner |
+|---|---|
+| NDA review convergence (D1) and the one NDA standard (D2); positions as overrides | intake-r1, specialist-legal-agents-r1 |
+| Intake's own `sprk_playbookrun` row (D3) and the FR-21 Copilot tool (D4) | intake-r1 (this project supplies the System-run writer it uses) |
+| D5 app-only retrieval for email-triggered work (ADR-028 review first) | intake-r1. This project's similar-documents seam is caller-only; the app-only variant waits for that review |
+| The `ContextBinder` vs empty-envelope split (#3664 row "Context") | Whoever next changes each facade; `AgreementAi.cs` belongs to D1. Tracked, not scheduled here |
+| Plugin skills, tool descriptions, routing evals | mcp-r2 |
+| Cross-project AI coordination | Not taken unless the owner says so (§10) |
+
+## 3. What "done" looks like
+
+1. Every in-scope issue is closed by a merged PR, with the user-visible six first.
+2. Both ratchets fail the build on a new violation, with today's violations as the baseline list.
+3. Every AI run kind, including System and scheduled runs, writes a `sprk_playbookrun` row, and a status read returns the failure category.
+4. A server capability can ask "similar documents to this one" as the caller, and filter documents and records by party.
+5. Each convergence pair runs on one component, proven by a parity test before the switch.
+6. The owner has decided the engine question, and the chosen engine has its first caller moved behind a parity test. The full node-engine retirement may continue into an r2.
+
+## 4. The three runtimes on master today
+
+The owner asked which runtime is *the* Spaarke engine for automated, multi-step work (intake, specialist agents, scheduled work). Three candidates exist. The table is from reading origin/master `7ef5d4f70d`; the citations were checked in this session. Nothing was run.
+
+| Property | (a) Node engine | (b) Intake stage runner | (c) Coded workflows |
+|---|---|---|---|
+| Where | `Services/Ai/PlaybookOrchestrationService.cs` (3,092 lines) + `Services/Ai/Nodes/*` (~12.3k lines) | `Services/Intake/IntakeRunJobHandler.cs` (1,023), `IntakeRunStore.cs` (1,510), `Harnesses/IIntakeHarness.cs` | `Services/Ai/ICodedWorkflow.cs` (124); run in process by chat dispatch, the briefing composite, and `DetachedPlaybookRunner` (1,341) |
+| Steps defined as | `sprk_playbooknode` rows; order, dependencies and branches in data (`NodeService.cs:88`, `ExecutionGraph.cs:44`) | A C# list of named steps per harness (`NdaIntakeHarness.cs:217-226`); orchestrator stages fixed in code | One C# class, ordinary control flow (`MatterSummaryWorkflow.cs:190-286`) |
+| Run state between steps | None. In-memory map, Scoped (`PlaybookOrchestrationService.cs:61-63`, `AnalysisServicesModule.cs:1401`) | Stored on `sprk_processingjob` after every step; a stored step never runs again (`IIntakeHarness.cs` remarks; `IntakeRunJobHandler.cs:430-436`) | None. Singleton in-memory map in the detached runner |
+| Process restart mid-run | Run lost | Run resumes from stored state | Run lost |
+| Several instances | No claim | Claimed by row version, `If-Match`, 15-min lease with heartbeat (`IntakeRunStore.cs:634-666`) | No claim |
+| Waits | None | External job (`Dispatched` → `Awaiting`, `IntakeRunJobHandler.cs:439-452`) and human approval (Signal, re-enqueue on decision) | None mid-run; chat has a confirmation gate before a run starts |
+| AI call | `AiCompletionNodeExecutor.cs:387` calls `IOpenAiClient` directly; not `ActionRunner` (ADR-043 gap) | Through facades (`IAgreementAi` → `IActionRunner`, `AgreementAi.cs:412`) | `MatterSummaryWorkflow` through `IActionRunner`; `DailyBriefingNarrator.cs:322` calls `IOpenAiClient` directly |
+| Arguments | `Parameters` allow-list + document ids | None: job payload is `{requestId, runId}`; inputs come from the request record | `ArgumentsJson` exists, but the detached runner passes `"{}"` (`DetachedPlaybookRunner.cs:628`) |
+| Cancel | Broken across requests (#3658) | None in flight; a rejected approval ends a run Cancelled | None (`IPlaybookRunAi` has no cancel) |
+| Run record (`sprk_playbookrun`) | Person runs only (`PlaybookOrchestrationService.cs:735`); System runs none (#3660) | None; `sprk_processingjob` type 7 (D3 adds the row) | Detached runs only (Kind = Coded) |
+| Time and retry | No cap of its own; 429 retry ×3 | 5 Service Bus deliveries, then held and dead-lettered; engine timeout 30 min | 50-min cap and 3 runs per caller, detached only; no retry |
+| Runs with no signed-in user | Yes (`ExecuteAppOnlyAsync`, `PlaybookOrchestrationService.cs:185`) | Yes; its normal mode | Detached runs need the caller's token |
+| Generic? | Yes, but in the shape OQ-2 rejected | No: one harness (NDA); stages and the request record (`sprk_servicerequest`) are intake's | Yes: any registered class |
+| Tests (attributes) | ~380 engine + executor tests | ~450 across ~35 files | ~70 runner and workflow tests, plus ~70 briefing |
+
+**Who calls the node engine today** (corrects the review where marked):
+
+| Caller | Started by | Note |
+|---|---|---|
+| `Api/Ai/PlaybookRunEndpoints.cs:197` | Person | REST run and the broken cancel |
+| `Api/Ai/AnalysisEndpoints.cs:604`; `AnalysisOrchestrationService.cs:274` | Person | The engine and the legacy orchestrator call each other |
+| `PublicContracts/WorkspacePrefillAi.cs:40` | Person | Matter and project pre-fill; 45-s cap at the caller |
+| `Insights/InsightsOrchestrator.cs:474`, `:698` | Person, System | The pipelines OQ-2 left on the engine |
+| `PlaybookSchedulerJob.cs:523` | System | Scheduled runs |
+| `DetachedPlaybookRunner.cs:980` | Person (Copilot) | `spaarke_run_playbook` |
+| `AppOnlyAnalysisService.cs:921` | System | **Correction:** the default "Document Profile" playbook already runs on `ActionRunner` and skips the engine (`AppOnlyAnalysisService.cs:641-650`). The engine branch runs only for a non-default playbook name, which no producer is known to send. This caller is mostly dead fallback, not the riskiest move |
+| Email analysis | — | **Correction:** `AnalyzeEmailAsync` (`:1394`) has no production caller (#3653). It is not a live engine caller |
+
+## 5. The engine question: evaluation and recommendation
+
+### 5.1 What an automated, multi-step Spaarke process needs
+
+The NDA intake flow (classify, edit plan, redline engine, attorney approval, return), a specialist agent acting for an attorney, and a scheduled job all need:
+
+1. **Durable steps**: an AI step runs once and its result survives a restart, a redeploy or a second instance.
+2. **Waits**: for an external engine job and for a person's approval, for hours or days.
+3. **Control flow in code, prompts in data**: OQ-2 (canonical doc §4.2.1) and the ADR-039 amendment.
+4. **AI only through Actions** (ADR-039 closed catalogues; ADR-043 one input model).
+5. **Explicit inputs**, including "on behalf of" for automated runs (platform model §5).
+6. **Cancel**, and **one run record** (`sprk_playbookrun`, D3).
+7. **No signed-in user required.**
+
+### 5.2 How each candidate scores
+
+| Need | (a) Node engine | (b) Stage runner | (c) Coded workflows |
+|---|---|---|---|
+| 1 Durable steps | ✗ | ✓ | ✗ |
+| 2 Waits | ✗ | ✓ (both kinds, in production code) | ✗ |
+| 3 Code control flow | ✗ (rejected shape) | ✓ | ✓ |
+| 4 Actions only | ✗ (direct `IOpenAiClient`) | ✓ | Partly (the narrator is direct) |
+| 5 Explicit inputs | Partly (allow-list) | ✗ (needs arguments) | Partly (field exists, unused) |
+| 6 Cancel, run record | ✗, Person only | ✗, ✗ (D3 pending) | ✗, detached only |
+| 7 No user | ✓ | ✓ | Partly |
+
+**(a) The node engine, extended: not recommended.** It meets one of seven needs. Extending it means adding durability, waits, a claim, the Action path and cancel to a runtime whose central idea, control flow declared in `sprk_playbooknode` rows, the owner rejected in July (OQ-2) and again on 2026-12-04 ("orchestration declared in data did not work"). That would be a rebuild that keeps the rejected part.
+
+**(c) Coded workflows alone: right authoring model, wrong runtime.** Control flow in C#, prompts in Action rows, is exactly what OQ-2 and the ADR-039 amendment ask for. But `ICodedWorkflow` is one `ExecuteAsync` call run in process: no step boundary, no stored state, no waits, a 50-minute cap. Making it durable means building what (b) already has.
+
+**(b) The stage runner, generalised: recommended, with one refinement.** It is the only runtime that already meets the hard needs (1, 2, 7) in production code with ~450 tests, and its step model already follows OQ-2: steps are a C# list, AI steps go through facades to `ActionRunner`. I checked the earlier reviewer's lean against the code and agree with it. The refinement: **don't make "harness" a second authoring concept beside the coded workflow.** Make the durable step list the coded workflow's own shape, so that Spaarke has one multi-step model ("a playbook is a coded workflow whose steps are Actions") and two ways to run it:
+
+| Run mode | Used for | Runtime |
+|---|---|---|
+| **In request** | Interactive, short: chat dispatch, briefing, pre-fill | Today's in-process path (as now) |
+| **Durable** | Automated or long: intake, specialist agents' automated door, scheduled work, long Copilot runs | The stage runner kernel, generalised |
+
+### 5.3 What "generalised" means
+
+Extract the request-agnostic kernel from `IntakeRunJobHandler` and `IntakeRunStore`: the run row and claim, per-step stored results, `Awaiting` for external jobs and approvals, re-enqueue, timeout and redrive. Leave intake's own stages (Receive, Store, Classify, Route, Return) as intake code on top of it. Then add what (b) lacks:
+- typed run **arguments**, including an explicit "on behalf of" user (input to D5's ADR-028 review, not a bypass of it);
+- **cancel**;
+- the **`sprk_playbookrun`** row per run, and a node-run row per step, through the one writer (`PlaybookRunRecordStore`). This is D3, done once for every durable run rather than by intake alone.
+
+No new Dataverse table: `sprk_processingjob` stays the job state (claim, stage, stored results), and `sprk_playbookrun` is the one run record. ADR-039 needs a Path-B amendment to say this (§9).
+
+### 5.4 Consequences for the node-engine callers (after the owner decides)
+
+| Caller | Moves to | Order |
+|---|---|---|
+| `AppOnlyAnalysisService` engine branch | Deleted with #3652/#3653, after a dev check that no Binding routes profile to another playbook name | First: it is mostly dead |
+| `WorkspacePrefillAi` | Prompted Action, in request (the facade already calls `ActionRunner` at `:69`) | Early |
+| REST run and analysis endpoints, legacy orchestrator | Binding runs, in request | Middle |
+| `spaarke_run_playbook` | Binding runs with arguments; durable when long. **mcp-r2 told first** | Middle |
+| `PlaybookSchedulerJob` | Durable runner | After the kernel exists |
+| Insights pipelines | Durable or in request per pipeline; agree with the Insights owner | Last |
+
+Each move: an inventory of the playbooks that caller runs (#3661 seed and dev rows), a parity test on recorded inputs, a per-caller switch, then deletion. Nothing moves before the owner decides.
+
+### 5.5 Costs and risks of the recommendation
+
+- **Intake coupling.** Generalising code intake is actively shipping (Phase 1 close, FR-21 next) risks blocking it. Do the extraction **with** intake-r1, after its Phase 1 closes, and keep intake's ~450 tests green as the parity suite. The NDA harness then becomes the first durable coded workflow.
+- **Latency.** A durable step costs a Service Bus hop and a Dataverse write. That is fine for automated work and wrong for chat, which is why in-request mode stays.
+- **Step results on the row.** Results are references, not content (ADR-015); large or many steps need staging, as the NDA harness already does.
+- **Effort.** The kernel extraction plus arguments, cancel and the run record is likely the largest piece of r1. If time runs short, r1 delivers the kernel and the first two caller moves, and r2 finishes the retirement.
+
+**If the owner prefers (c)**: durability has to be built into the coded-workflow runner, and intake keeps a separate runtime, so two multi-step runtimes remain. **If (a)**: §5.2 applies, and OQ-2 would need reopening.
+
+## 6. Sequencing
+
+User-visible fixes first. Nothing is switched off before its replacement is proven. Each phase is a set of small PRs, not one large one.
+
+| Phase | Work | Gate before it starts | Who else |
+|---|---|---|---|
+| **0. Design** | This document; owner review; engine decision (§5); `/design-to-spec`; `/project-pipeline` | — | — |
+| **0b. Docs pair** | Rebase PR #3213 onto master (two conflicted files), re-run `Test-InstructionPaths.ps1`, merge together with PR #3665 | Owner approves PR #3665 | mcp-r2 reviewed #3213 already (`33c16b849d`) |
+| **1. User-visible defects** | #3650 Console picker; #3651 Send to Index; #3655 one records-index writer and re-sync; #3658 cancel; #3615 failure category; #3662 docs | Design approved | #3615 changes the `spaarke_get_playbook_run` output: agree with mcp-r2 first |
+| **2. Ratchets** | ArchTest: no new node-engine caller (#3663); MCP tools and Assistant handlers call facades only (#3664). Baseline = today's violations, listed by name, so the lists can only shrink | Phase 1 PRs open (no file overlap) | Tell mcp-r2 and intake-r1 the guards exist before merge, so their branches don't go red by surprise |
+| **3. Run record** | #3660 System and scheduled runs write `sprk_playbookrun`; #3652 empty analysis row; #3653 dead code out in the same PR (same files); #3654 honour or delete the two settings | Phase 1 #3615 merged (the read path) | Tell mcp-r2 if any `sprk_playbookrun` column changes. intake-r1 then uses the writer for D3 |
+| **4. D6** | Similar-documents `...AsCallerAsync` seam; party data on the files index; records index fills organizations and people; one indexing retry path; `RecordSync` and the catch-up job on in dev (#3656, #3657) | #3655 merged (one writer) | Turning settings on in dev: through the uac-r2 session, owner's go per SHA |
+| **5. Convergence pairs** | Document search, record lookup, briefing (#3664): parity test first, then switch the Assistant handler, then delete the duplicate | Phase 2 guard in place | mcp-r2 (Copilot side is already on the target component for all three) |
+| **6. The engine** | Per the owner's §5 decision: generalise the chosen runtime, then move node-engine callers one by one behind parity tests, in the §5.4 order (the profile fallback first, the Insights pipelines last); #3659 and #3661 go with the moves they affect | Owner decision; Phase 3 done | intake-r1 for any `Services/Intake/**` change; mcp-r2 before `spaarke_run_playbook` moves |
+
+Phases 1, 2 and 4 touch different files and can run in parallel. Phase 6 may outlast r1; if so, r1 closes after the first two caller moves and an r2 carries the rest.
+
+## 7. Placement justification (`.claude/constraints/bff-extensions.md`, binding)
+
+This project mostly **modifies and deletes** existing BFF code. All of it stays in the BFF:
+
+| Component | Latency / BFF state? | Same-request audit or session state? | Streaming annotation? | ADR-052 outside the BFF? | Placement |
+|---|---|---|---|---|---|
+| Defect fixes (Phase 1, 3) | Existing routes | Yes (run record) | No | No: fixes in place | BFF, where the code already is |
+| ArchTest ratchets | n/a | n/a | n/a | n/a | `tests/Spaarke.ArchTests`; not shipped |
+| Similar-documents caller seam | Yes, called inside a request as the caller | No | No | No | BFF, beside `SearchDocumentsAsCallerAsync` |
+| Party data on the files index | Written at index time | No | No | Indexing already runs as BFF jobs (ADR-004); no F-signal | BFF, existing indexing job |
+| Records index fill | Background, scheduled | No | No | `RecordSyncJob` is an ADR-036 scheduled job today; no F-signal outweighs moving it | BFF, existing job |
+| Engine generalisation (§5) | Background | Run state | No | Steps that need a long CPU job already go to a Container Apps Job (intake's redline engines); the orchestrator stays in the BFF | BFF, with ADR-052 checked again per step type |
+
+**Size impact**: net zero or smaller. No new packages are planned; the node engine retirement and the dead code removal shrink the publish. Each BFF task still measures the delta against a fresh master build (§10 bullet 4).
+
+**Boundary preservation**: new code follows the `PublicContracts` facade pattern (no new CRUD→AI dependency), feature-module DI (ADR-010), and endpoint-filter authorization (ADR-008). The Phase 2 ratchet makes the facade rule a build failure for MCP tools and Assistant handlers.
+
+## 8. Component justification (root `CLAUDE.md` §11)
+
+Only new surface is listed. Fixes inside existing members need none.
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `IPlaybookRunAi.CancelAsCallerAsync` (#3658) | The REST cancel route and the engine's instance run map | Extend the existing facade and the Singleton `DetachedPlaybookRunner`, which already holds live runs; no new service | A user or Copilot cannot stop a 50-minute run, and it holds one of the caller's three run slots |
+| Failure category on the run read (#3615) | `sprk_errorcode`, already written (`DetachedPlaybookRunner.cs:821`) | Extend `PlaybookRunRecordStore`'s read and the run status contract; no new column | Copilot keeps offering retries for config faults |
+| Similar-documents caller seam (D6) | `VisualizationService` and its endpoint filter, which do the row checks privately | Extend: lift the endpoint's row check into an `...AsCallerAsync` method on the existing filter, as search did | NDA review and intake cannot find precedent; the check would be copied |
+| Party fields on the files index (D6) | `sprk_extractorganization`, `sprk_extractpeople` on the document (profile output) | Extend the existing index schema and indexing job with those values; no new store | No counterparty filter for precedent search (D6) |
+| Records index organizations and people (#3656) | `RecordSyncJob` "TODO: expand lookup joins" (`RecordSyncJob.cs:886`) | Extend the existing job | Organization and person filters keep returning nothing |
+| Two ArchTests | `ADR013_AiBoundaryTests.cs`, which bans `IOpenAiClient` outside `Services.Ai` | Add guards in the same project; the existing test covers a different boundary (CRUD → AI internals) | The node engine keeps gaining callers; MCP and Assistant keep bypassing facades |
+| Durable run mode for coded workflows (§5.3): the kernel taken from intake's runner, plus run arguments and cancel | `IntakeRunJobHandler` and `IntakeRunStore` (durable, claimed, waits); `ICodedWorkflow` (authoring); `PlaybookRunRecordStore` (run record); `sprk_processingjob` (job state) | Extend, don't add: the kernel moves out of intake code and is reused; no new table, store or runtime. Owner decision first | Intake stays the only durable runtime, so the specialist agents' automated door and scheduled work keep running on the node engine (no waits, lost on restart, no run record), or each builds its own |
+
+## 9. ADR tensions (`CLAUDE.md` §6.5)
+
+| ADR | Tension | Path |
+|---|---|---|
+| ADR-039 amendment 2026-11-25 (PR #3213) | It says a multi-step playbook is "a `coded` workflow", and "MUST NOT introduce a second AI-run store". Intake already runs a second multi-step runtime with its own state on `sprk_processingjob`, and D3 keeps it | **B** if the owner picks §5's recommendation: amend ADR-039 to name the durable stage runner as where coded workflows run when they need waits or durability, with `sprk_processingjob` as job state and `sprk_playbookrun` as the one run record. The amendment goes in with the engine decision, not before |
+| ADR-043 (one input model for completions) | `AiCompletionNodeExecutor` calls `IOpenAiClient` itself | **A**: resolved by retiring the node engine; no amendment |
+| ADR-013 (`invoke(bindingId, args)`) | Binding runs take no arguments (`ArgumentsJson = "{}"`) | **A**: arguments are added under §5; no amendment |
+| ADR-028 | An app-only similar-documents path for email-triggered work (D5) | Out of scope here; intake-r1's review |
+
+## 10. Option: taking over cross-project AI coordination
+
+The owner asked for this to be described, not done.
+
+**Today.** `projects/copilot-platform-coordination/` (Issue #3006, branch `work/copilot-platform-coordination`) owns the dev-tenant Copilot inventory, the registration rules R1–R8 (approved 2026-11-30, enforced by `.claude/constraints/copilot-tenant.md`), the removal runbook, and a coordination map of who owns which Copilot artifact. Its inventory is current (last PR 2026-12-03). Its coordination map was last updated 2026-11-23. It predates the platform model, mcp-r2's single plugin, intake's doors and the D1–D6 decisions.
+
+**The option.** This project would also hold the cross-project AI map below and above the orchestrator line:
+- which project owns each capability, orchestrator and surface (platform model §1);
+- the D1–D6 and platform-rule register;
+- the "tell X before you change Y" rules (mcp-r2's two, intake's harness);
+- the tenant inventory and rules R1–R8, moved from copilot-platform-coordination, which would then archive.
+
+**For it.** The consolidation work already reads every AI project's code and needs the map to sequence its PRs. A single owner stops the map going stale again.
+
+**Against it.** Tenant inventory work is owner-driven admin (uploads, removals) and has nothing to do with BFF refactoring. It would pull this session into frequent small coordination PRs and slow the defect fixes. The two halves can be split: this project takes the AI capability map, and copilot-platform-coordination keeps the tenant inventory.
+
+**Recommendation.** Take the capability map only (a `notes/ai-ownership-map.md` here, linked from the platform model), and leave the tenant inventory where it is unless that session is archived. Not done until the owner says so.
+
+## 11. Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Moving a node-engine caller changes output (pre-fill, scheduled runs, Copilot runs) | Wrong or missing results | Parity test per caller on recorded inputs; a switch per caller; the old path kept until dev parity is shown. The profile engine branch is removed only after a dev check that no Binding routes profile to a non-default playbook |
+| Ratchets break peers' open branches | mcp-r2 or intake PRs go red on merge | Baseline lists today's violations by name; tell both projects before merge |
+| `sprk_playbookrun` writes for System runs add Dataverse load (one row per profile) | Throttling under bulk upload | Fail-safe upserts already (review 03 §7); measure on dev with a bulk upload before enabling; a per-kind switch |
+| Re-sync of the records index after #3655 | Search gaps during the re-sync | Re-sync into the same schema; run in dev first; no prod action from this project |
+| `RecordSync` and catch-up switched on | Cost and load on search and Dataverse | Dev first, through uac-r2 with the owner's go; record the observed run time |
+| Engine generalisation collides with intake's Phase 1/2 | Merge pain in `Services/Intake/**`, or intake blocked | No `Services/Intake/**` change without intake-r1's agreement; extract shared parts behind interfaces intake already uses |
+| Peer projects change the same files (`AnalysisServicesModule.cs`, `DetachedPlaybookRunner.cs`) | Conflicts | `projects/INDEX.md` row; small PRs; check `/conflict-check` before each PR |
+| Docs drift again | The next review finds the same lag | #3662 fixes the three docs; each phase updates the canonical doc in the same PR |
+
+## 12. Decisions for the owner
+
+1. **The engine** (§5): approve the recommendation, or pick (a) or (c).
+2. **Coordination** (§10): take the AI capability map here, all of copilot-platform-coordination, or neither.
+3. **#3654**: honour `AutoEnqueueAi` and `AutoIndexToRag`, or delete them and their deployment settings. Recommendation: delete, unless a customer stamp sets them to false today.
+4. **PR #3665**: approve, so PR #3213 can be rebased and merged with it.
+
+## Sources
+
+- `projects/specialist-legal-agents-r1/notes/ai-component-assessment-2026-12-04/` 01–04 and `synopsis.html`; `notes/ai-platform-plan-2026-12-04.md`; `notes/decisions.md` rows dated 2026-12-04 (all on branch `work/specialist-legal-agents-r1`).
+- `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` (branch `docs/ai-platform-model`, PR #3665).
+- `docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md` §4.2, §4.2.1 (origin/master).
+- PR #3213 (branch `docs/playbook-architecture`): ADR-039 amendment 2026-11-25.
+- `projects/spaarke-intake-pipeline-r1/spec.md` FR-08, FR-09, FR-21 (branch `work/spaarke-intake-pipeline-r1`).
+- Issues #3615, #3650–#3664.
